@@ -12,9 +12,10 @@ from contextlib import ExitStack, nullcontext
 from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
+import httpx
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
@@ -67,6 +68,7 @@ from simulate.selectors.agent_fix import (
 )
 from simulate.selectors.agent_fix_outside import (
     HELD_BACK_RULE,
+    attempts_used,
     outside_attempt_request,
     readable_cases,
 )
@@ -105,6 +107,7 @@ from simulate.tests.test_agent_fix_services import (
     KEYS,
     _candidate,
     _check,
+    _complete_check,
     _degraded,
     _executions,
     _finished_and_sealed,
@@ -255,6 +258,8 @@ def _add(fix_run, files=FIXED, attempt=1):
 
 def _finished(fix_run, label, *, state="completed", key=None):
     run = _run(fix_run.environment, keys=[KEYS[0]], key=key or label, fix_run=fix_run)
+    if state == "completed":
+        _complete_check(run)
     HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
         fix_label=label, state=state
     )
@@ -276,7 +281,9 @@ def _grade(fix_run, winner_id, *, evals=("relevance",), queued=1, lands=True):
     configs = _Configs(SimpleNamespace(id=name) for name in evals)
     sent = []
 
-    def queue(execution, chosen):
+    def queue(execution, chosen, *, keep_replaced):
+        # A fix's own check is a machine regrade: it never keeps a replaced answer.
+        assert keep_replaced is False
         sent.append(execution.id)
         if queued and lands:
             CallExecution.objects.filter(test_execution=execution).update(
@@ -984,14 +991,20 @@ class TestSubmit:
             payload=payload
         )
 
-        response = _submit(auth_client, source_run, base_commit=sent)
+        # The run now names a commit: its tree's listing is not asked of GitHub here.
+        with patch(
+            "simulate.services.agent_fix_tree.listed_tree_size", return_value=None
+        ):
+            response = _submit(auth_client, source_run, base_commit=sent)
+            started = AgentFixRun.no_workspace_objects.exists()
+            accepted = _submit(auth_client, source_run, base_commit="a" * 40)
 
         assert (response.status_code, response.json()["error"]) == (
             409,
             "fix_base_commit_moved",
         )
-        assert not AgentFixRun.no_workspace_objects.exists()
-        assert _submit(auth_client, source_run, base_commit="a" * 40).status_code == 201
+        assert not started
+        assert accepted.status_code == 201
 
     def test_a_run_takes_four_attempts(self, auth_client, source_run, temporal):
         previous = None
@@ -1095,9 +1108,7 @@ class TestLineage:
         mine = _check(
             first, label="c1-target", version_id=first_candidate.agent_version_id
         )
-        HostedHarnessJob.no_workspace_objects.filter(
-            id__in=[baseline.id, mine.id]
-        ).update(state="completed")
+        _complete_check(baseline, mine)
         close_fix_run(first.id, State.NO_IMPROVEMENT)
 
         second = _submit(
@@ -1138,9 +1149,7 @@ class TestLineage:
         )
         won = _add(first)
         baseline = _check(first, label="baseline-r1")
-        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
-            state="completed"
-        )
+        _complete_check(baseline)
         if first_won:
             AgentFixCandidate.no_workspace_objects.filter(id=won.id).update(
                 outcome="winner"
@@ -1464,9 +1473,7 @@ class TestLineage:
             _check(first, label=f"baseline-r{n}", keys=KEYS, repeat=n)
             for n in (1, 2, 3)
         ]
-        HostedHarnessJob.no_workspace_objects.filter(
-            id__in=[run.id for run in repeats]
-        ).update(state="completed")
+        _complete_check(*repeats)
         request = FixRequest.model_validate(first.request)
         nothing = outside_attempt_hold_usd(source_run, request, None)
         # Each repeat read again holds its evals only, not its simulation.
@@ -1498,9 +1505,7 @@ class TestLineage:
         _mapped_eval(source_run)
         first = _attempt(source_run, 1, state=State.RUNNING)
         baseline = _check(first, label="baseline-r1", keys=KEYS, repeat=1)
-        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
-            state="completed"
-        )
+        _complete_check(baseline)
         AgentFixRun.no_workspace_objects.filter(id=first.id).update(
             state=State.NO_IMPROVEMENT
         )
@@ -1516,6 +1521,40 @@ class TestLineage:
 
         assert again.id == baseline.id
 
+    def test_the_hold_and_next_attempt_do_not_reuse_an_errored_baseline(
+        self, source_run, temporal
+    ):
+        _mapped_eval(source_run)
+        first = _attempt(source_run, 1, state=State.RUNNING)
+        baseline = _check(first, label="baseline-r1", keys=KEYS, repeat=1)
+        for execution in _executions(baseline):
+            call = execution.call_execution
+            call.call_metadata = {
+                **(call.call_metadata or {}),
+                "hosted_harness_receipt": {
+                    "scenario_key": execution.source_scenario.scenario_key,
+                    "status": "errored",
+                    "failure": {"domain": "harness", "code": "sealed_without_door"},
+                    "sub_goals": [],
+                },
+            }
+            call.save(update_fields=["call_metadata"])
+        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
+            state="completed"
+        )
+        AgentFixRun.no_workspace_objects.filter(id=first.id).update(
+            state=State.NO_IMPROVEMENT
+        )
+        second = _attempt(source_run, 2, previous=first, state=State.RUNNING)
+        request = FixRequest.model_validate(second.request)
+
+        assert outside_attempt_hold_usd(
+            source_run, request, first
+        ) == outside_attempt_hold_usd(source_run, request, None)
+        assert (
+            _check(second, label="baseline-r1", keys=KEYS, repeat=1).id != baseline.id
+        )
+
     def test_a_claimed_repeat_is_graded_as_the_attempt_read_it_again(
         self, source_run, settings, temporal
     ):
@@ -1527,9 +1566,10 @@ class TestLineage:
             _check(first, label=f"baseline-r{n}", keys=KEYS, repeat=n)
             for n in (1, 2, 3)
         ]
+        _complete_check(*repeats)
         HostedHarnessJob.no_workspace_objects.filter(
             id__in=[run.id for run in repeats]
-        ).update(state="completed", graded_at=timezone.now())
+        ).update(graded_at=timezone.now())
         # The first repeat ran at 2, the later ones at 1; its winner claimed all three.
         _degraded(repeats[1], to=1)
         _degraded(repeats[2], to=1)
@@ -1540,8 +1580,9 @@ class TestLineage:
         # Asked at 1, the first repeat runs again; its winner claims it.
         own = _check(second, label="baseline-r1", keys=KEYS, repeat=1)
         assert own.id != repeats[0].id
+        _complete_check(own)
         HostedHarnessJob.no_workspace_objects.filter(id=own.id).update(
-            state="completed", graded_at=timezone.now()
+            graded_at=timezone.now()
         )
         AgentFixRun.no_workspace_objects.filter(id=second.id).update(
             state=State.NO_IMPROVEMENT
@@ -1567,9 +1608,7 @@ class TestLineage:
         )
         won = _add(first)
         baseline = _check(first, label="baseline-r1")
-        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
-            state="completed"
-        )
+        _complete_check(baseline)
         AgentFixCandidate.no_workspace_objects.filter(id=won.id).update(
             outcome="winner"
         )
@@ -1739,6 +1778,144 @@ class TestBrief:
         ).json()
 
         assert body["blocked"]["code"] == "fix_attempts_used"
+
+    def test_populates_the_brief_while_an_epoch_is_active_and_keeps_submit_locked(
+        self, auth_client, coding_client, environment, both_failing
+    ):
+        previous = _attempt(both_failing, 1, held=[HELD], state=State.NO_IMPROVEMENT)
+        AgentFixRun.no_workspace_objects.filter(id=previous.id).update(
+            request={**previous.request, "locked_paths": ["prompts/system.md"]}
+        )
+        active = _fix_run(both_failing, state=State.RUNNING)
+
+        response = coding_client.get(
+            f"{EPOCHS}/coding-agent-brief/",
+            {"source_run_id": str(both_failing.test_execution_id)},
+        )
+        submitted = _submit(auth_client, both_failing)
+
+        assert response.status_code == 200, response.content
+        body = response.json()
+        assert body["blocked"]["code"] == "fix_run_active"
+        assert body["files"] == sorted(BASE)
+        assert body["locked_paths"] == ["prompts/system.md"]
+        assert [one["key"] for one in body["targets"]] == [SEEN]
+        assert [one["scenario_key"] for one in body["failures"]] == [SEEN]
+        assert HELD not in json.dumps(body)
+        assert "greeted" in body["instructions"]
+        assert (
+            f"fagi epoch submit --run {both_failing.test_execution_id}"
+            in body["instructions"]
+        )
+        assert (submitted.status_code, submitted.json()["error"]) == (
+            409,
+            "fix_run_active",
+        )
+        assert submitted.json()["fix_run_id"] == str(active.id)
+        assert submitted.json()["environment_id"] == str(environment.id)
+
+    def test_populates_the_brief_while_an_issue_epoch_baseline_is_measuring(
+        self, auth_client, user, environment, source_run
+    ):
+        _receipts(
+            source_run,
+            {
+                KEYS[0]: {"refunded": False, "greeted": True},
+                KEYS[1]: {"refunded": True},
+            },
+        )
+        made = create_transcript_import(
+            environment=environment,
+            transcripts=[
+                TranscriptInput("issue case", "text", "User: hello\nAgent: bye")
+            ],
+            production=True,
+            user=user,
+        )
+        AgentFixIssueJob.no_workspace_objects.create(
+            organization_id=environment.organization_id,
+            workspace_id=environment.workspace_id,
+            environment=environment,
+            evidence_import=made,
+            baseline_run=_run(environment, key="issue-base"),
+        )
+
+        response = auth_client.get(
+            f"{EPOCHS}/coding-agent-brief/",
+            {"source_run_id": str(source_run.test_execution_id)},
+        )
+        submitted = _submit(auth_client, source_run)
+
+        assert response.status_code == 200, response.content
+        body = response.json()
+        assert body["blocked"]["code"] == "issue_epoch_measuring"
+        assert body["files"] == sorted(BASE)
+        assert [one["key"] for one in body["targets"]] == [KEYS[0]]
+        assert [one["scenario_key"] for one in body["failures"]] == [KEYS[0]]
+        assert "refunded" in body["instructions"]
+        assert (submitted.status_code, submitted.json()["error"]) == (
+            409,
+            "issue_epoch_measuring",
+        )
+
+    def test_prefers_attempts_used_over_active_epoch_when_no_attempts_remain(
+        self, auth_client, source_run
+    ):
+        previous = None
+        for number in range(1, 5):
+            previous = _attempt(source_run, number, previous=previous)
+        _fix_run(source_run, state=State.RUNNING)
+
+        body = auth_client.get(
+            f"{EPOCHS}/coding-agent-brief/",
+            {"source_run_id": str(source_run.test_execution_id)},
+        ).json()
+
+        assert body["blocked"]["code"] == "fix_attempts_used"
+
+    def test_usage_limit_overrides_active_epoch_blocker(self, auth_client, source_run):
+        _fix_run(source_run, state=State.RUNNING)
+        with (
+            patch(
+                "simulate.selectors.agent_fix.check_harness_action",
+                return_value={"allowed": False, "reason": "AI credits are used up"},
+            ),
+            patch("simulate.selectors.agent_fix_outside.run_source_archive") as archive,
+        ):
+            body = auth_client.get(
+                f"{EPOCHS}/coding-agent-brief/",
+                {"source_run_id": str(source_run.test_execution_id)},
+            ).json()
+
+        assert body["blocked"] == {
+            "code": "usage_limit",
+            "message": "AI credits are used up",
+        }
+        assert (body["files"], body["targets"], body["failures"]) == ([], [], [])
+        archive.assert_not_called()
+
+    def test_tree_blocker_overrides_active_epoch_blocker(self, auth_client, source_run):
+        _fix_run(source_run, state=State.RUNNING)
+        with (
+            patch(
+                "simulate.selectors.agent_fix_outside.tree_blocker",
+                return_value=HostedHarnessError(
+                    "fix_tree_too_large", "Too many files", status_code=422
+                ),
+            ),
+            patch("simulate.selectors.agent_fix_outside.run_source_archive") as archive,
+        ):
+            body = auth_client.get(
+                f"{EPOCHS}/coding-agent-brief/",
+                {"source_run_id": str(source_run.test_execution_id)},
+            ).json()
+
+        assert body["blocked"] == {
+            "code": "fix_tree_too_large",
+            "message": "Too many files",
+        }
+        assert (body["files"], body["targets"], body["failures"]) == ([], [], [])
+        archive.assert_not_called()
 
 
 SHOWN_TIERS = ("static", "target")
@@ -1983,10 +2160,11 @@ class TestOldEngineTemplate:
             _check(attempt, label="baseline-r1").id
         )
 
+    @pytest.mark.django_db(transaction=True)
     def test_a_model_call_is_refused_without_reaching_the_gateway(
         self, api_client, attempt
     ):
-        with patch("simulate.services.agent_fix_models.httpx.post") as gateway:
+        with patch.object(httpx.AsyncClient, "post", new_callable=AsyncMock) as gateway:
             response = _engine(
                 api_client,
                 "post",
@@ -2668,6 +2846,36 @@ class TestCodingAgentKey:
         assert submitted.status_code == 422, submitted.content
         assert submitted.json()["error"] == "fix_targets_held_back"
         assert not AgentFixRun.no_workspace_objects.exists()
+        # A run the key starts is one its routes cannot read: a person starts it.
+        for message in (body["blocked"]["message"], submitted.json()["message"]):
+            assert "Ask a person to run the environment again" in message
+
+    def test_a_key_whose_run_had_its_attempts_is_told_a_person_runs_it_again(
+        self, coding_client, both_failing
+    ):
+        previous = None
+        for number in range(1, 5):
+            previous = _attempt(both_failing, number, previous=previous)
+
+        response = _submit(coding_client, both_failing)
+
+        assert (response.status_code, response.json()["error"]) == (
+            409,
+            "fix_attempts_used",
+        )
+        assert "Ask a person to run the environment again" in response.json()["message"]
+
+    @pytest.mark.parametrize("reader", ["coding_agent_key", "coding_agent_mcp", None])
+    def test_only_a_coding_agent_is_told_a_person_runs_it_again(self, reader):
+        message = attempts_used(4, reader=reader).message
+
+        if reader is None:
+            assert message == (
+                "This run has had its 4 attempts. Run the environment again, then fix"
+                " the new run."
+            )
+        else:
+            assert "Ask a person to run the environment again" in message
 
     def test_the_key_never_reads_another_callers_verdict(
         self, coding_client, both_failing

@@ -26,6 +26,8 @@ import zipfile
 from pathlib import Path
 
 SHOWN = 40
+_SHARD_DIR = re.compile(r"^collected-ids-([a-z0-9_]+)-([1-9][0-9]*)$")
+_HEX64 = re.compile(r"[0-9a-f]{64}")
 # The run-time skips that are expected, as rules: a test-file glob AND a reason
 # pattern. A skip is allowed only when both match, so a rule cannot swallow a
 # new skip with another reason in a covered file, nor the same reason elsewhere.
@@ -57,40 +59,37 @@ def file_digest(path):
     return found.hexdigest()
 
 
-def main(argv):
-    if len(argv) < 3 or not argv[1].isdigit():
-        sys.stderr.write(__doc__ or "")
-        return 2
-    expected, paths = int(argv[1]), argv[2:]
-    if len(paths) != expected or expected < 2:
-        sys.stdout.write(
-            f"::error title=Collection records::found {len(paths)} records for {expected} shards"
-            " (a check of fewer than two proves nothing)\n"
-        )
-        return 1
-    # Equal digests are equal records. A record is about 10 MB, so the usual,
-    # equal case holds one of them in memory and not one per shard; all of
-    # them are loaded only to say how they differ.
+def _suite_of(path):
+    """Suite name from an Actions shard directory ``collected-ids-<suite>-<n>``."""
+    match = _SHARD_DIR.fullmatch(Path(path).parent.name)
+    return match.group(1) if match else None
+
+
+def _check_identical_records(paths, label):
+    """Verify every record file holds the exact same non-empty lines in order."""
+    expected = len(paths)
     if len({file_digest(path) for path in paths}) == 1:
         collected = read(paths[0])
         if collected:
+            prefix = f"{label}: " if label else ""
             sys.stdout.write(
-                f"{expected} shards collected the same {len(collected)} tests in the same order\n"
+                f"{prefix}{expected} shards collected the same {len(collected)} tests in the same order\n"
             )
-            return 0
+            return set(collected)
     records = [read(path) for path in paths]
     if not all(records):
         sys.stdout.write(
             "::error title=Collection records::a shard collected no test at all;"
             " a run that collects nothing proves nothing\n"
         )
-        return 1
+        return None
     odd = differing(records)
     if not odd and all(record == records[0] for record in records):
+        prefix = f"{label}: " if label else ""
         sys.stdout.write(
-            f"{expected} shards collected the same {len(records[0])} tests in the same order\n"
+            f"{prefix}{expected} shards collected the same {len(records[0])} tests in the same order\n"
         )
-        return 0
+        return set(records[0])
     for line, count in odd[:SHOWN]:
         sys.stdout.write(f"in {count} of {expected} shards: {line.partition(' ')[2]}\n")
     if odd:
@@ -114,7 +113,147 @@ def main(argv):
         " pytest-split can then run a test twice or never."
         " After the fix, re-run all jobs: a re-run of the failed jobs reads the same records.\n"
     )
-    return 1
+    return None
+
+
+def _check_shard_plan_records(paths, label):
+    """Verify a hybrid file-partitioned suite: identical plan + shared order, disjoint owned."""
+    plan_files = [Path(path).with_name("shard-plan.sha256") for path in paths]
+    shared_files = [Path(path).with_name("collected-ids-shared.txt") for path in paths]
+    if not (
+        all(p.is_file() for p in plan_files) and all(p.is_file() for p in shared_files)
+    ):
+        sys.stdout.write(
+            f"::error title=Collection records::{label or 'suite'}: mixed shard-plan and"
+            " whole-suite collection records; re-run all jobs\n"
+        )
+        return None
+    digests = []
+    for path in plan_files:
+        value = path.read_text(encoding="utf-8").strip()
+        if not _HEX64.fullmatch(value):
+            sys.stdout.write(
+                f"::error title=Collection records::{label or 'suite'}: invalid shard-plan digest\n"
+            )
+            return None
+        digests.append(value)
+    if len(set(digests)) != 1:
+        sys.stdout.write(
+            f"::error title=Collection records::{label or 'suite'}: shards disagree on shard-plan digest\n"
+        )
+        return None
+    if len({file_digest(path) for path in shared_files}) != 1:
+        shared_records = [read(path) for path in shared_files]
+        odd = differing(shared_records)
+        for line, count in odd[:SHOWN]:
+            sys.stdout.write(
+                f"in {count} of {len(paths)} shards (shared): {line.partition(' ')[2]}\n"
+            )
+        sys.stdout.write(
+            "::error title=Shards collected different tests::shared heavy files were not"
+            " collected identically in every shard. After the fix, re-run all jobs.\n"
+        )
+        return None
+    shared_lines = read(shared_files[0])
+    shared_counts = collections.Counter(shared_lines)
+    owned_seen = set()
+    for path in paths:
+        lines = read(path)
+        if not lines:
+            sys.stdout.write(
+                "::error title=Collection records::a shard collected no test at all;"
+                " a run that collects nothing proves nothing\n"
+            )
+            return None
+        counts = collections.Counter(lines)
+        if any(counts[line] < need for line, need in shared_counts.items()):
+            sys.stdout.write(
+                f"::error title=Collection records::{label or 'suite'}: shard record omits"
+                " shared heavy-file tests\n"
+            )
+            return None
+        owned_counts = counts - shared_counts
+        for line, qty in owned_counts.items():
+            if qty != 1 or line in owned_seen:
+                sys.stdout.write(
+                    f"::error title=Shards collected different tests::{label or 'suite'}:"
+                    f" duplicate owned test across shards: {line.partition(' ')[2]}\n"
+                )
+                return None
+            owned_seen.add(line)
+    union = set(shared_lines) | owned_seen
+    prefix = f"{label}: " if label else ""
+    sys.stdout.write(
+        f"{prefix}{len(paths)} shards verified shard plan {digests[0][:12]}"
+        f" ({len(shared_lines)} shared + {len(owned_seen)} owned = {len(union)} tests)\n"
+    )
+    return union
+
+
+def main(argv):
+    if len(argv) < 3 or not argv[1].isdigit():
+        sys.stderr.write(__doc__ or "")
+        return 2
+    expected, paths = int(argv[1]), argv[2:]
+    if len(paths) != expected or expected < 2:
+        sys.stdout.write(
+            f"::error title=Collection records::found {len(paths)} records for {expected} shards"
+            " (a check of fewer than two proves nothing)\n"
+        )
+        return 1
+    suites = [_suite_of(path) for path in paths]
+    if all(suite is not None for suite in suites):
+        by_suite = collections.defaultdict(list)
+        for suite, path in zip(suites, paths, strict=True):
+            by_suite[suite].append(path)
+    else:
+        by_suite = {None: list(paths)}
+    collected_by_suite = {}
+    for suite, suite_paths_list in sorted(
+        by_suite.items(), key=lambda pair: "" if pair[0] is None else pair[0]
+    ):
+        has_plan = any(
+            Path(p).with_name("shard-plan.sha256").is_file()
+            or Path(p).with_name("collected-ids-shared.txt").is_file()
+            for p in suite_paths_list
+        )
+        if has_plan:
+            union = _check_shard_plan_records(suite_paths_list, suite)
+        elif len(suite_paths_list) == 1:
+            lines = read(suite_paths_list[0])
+            if not lines:
+                sys.stdout.write(
+                    "::error title=Collection records::a shard collected no test at all;"
+                    " a run that collects nothing proves nothing\n"
+                )
+                return 1
+            sys.stdout.write(f"{suite}: 1 shard collected {len(lines)} tests\n")
+            union = set(lines)
+        else:
+            union = _check_identical_records(suite_paths_list, suite)
+        if union is None:
+            return 1
+        collected_by_suite[suite] = union
+    if len(collected_by_suite) > 1:
+        seen_digests = {}
+        overlaps = []
+        for suite, lines in collected_by_suite.items():
+            for line in lines:
+                digest = line.partition(" ")[0]
+                other = seen_digests.get(digest)
+                if other is not None and other != suite:
+                    overlaps.append((other, suite, line.partition(" ")[2]))
+                else:
+                    seen_digests[digest] = suite
+        if overlaps:
+            for left, right, test in sorted(overlaps)[:SHOWN]:
+                sys.stdout.write(f"in both {left} and {right}: {test}\n")
+            sys.stdout.write(
+                f"::error title=Suites collected overlapping tests::{len(overlaps)} test ids"
+                " were collected by more than one suite.\n"
+            )
+            return 1
+    return 0
 
 
 def runtime_skips(rows):
@@ -181,6 +320,30 @@ def check_terminals(expected, rows):
     if seen != eligible.keys():
         missing = [label for key, label, _ in expected if key not in seen]
         raise ValueError(f"{len(missing)} tests never finished; first: {missing[0]!r}")
+
+
+def apply_retries(rows, retries):
+    """The shard re-ran its failed tests once (backend-ci.yml, Run shard).
+
+    Each retry row replaces the failed row of the same test, and
+    check_terminals then judges the retry. Only a test whose first row has a
+    failed phase may have a retry row, and only one. A retry that skips at
+    run time did not pass: the step exits 0 for it, so it is refused here.
+    """
+    failed = {
+        key
+        for key, _, phases in rows
+        if any(status == "failed" for _, status, *_ in phases)
+    }
+    retried = {}
+    for row in retries:
+        key, label, phases = row
+        if key not in failed or key in retried:
+            raise ValueError(f"unexpected or repeated retry: {label!r}")
+        if any(status == "runtime-skip" for _, status, *_ in phases):
+            raise ValueError(f"a failed test skipped on its retry: {label!r}")
+        retried[key] = row
+    return [retried.get(row[0], row) for row in rows]
 
 
 RUNS = ("oss", "internal")
@@ -579,7 +742,7 @@ API_ATTEMPT_TIMEOUT_SECONDS = 60
 # The verdict makes many reads (both listings in each settle round, then up to
 # 42 downloads in 6 threads), so their budgets must not add up. Once
 # --terminal starts, no retry pause may end later than this many seconds on:
-# 90 s of settle pauses, a 300 s outage and 150 s of margin. After that a
+# 180 s of settle pauses, a 300 s outage and 60 s of margin. After that a
 # transient failure fails at once. retry_deadline holds that instant
 # (time.monotonic()); only the --terminal entry point sets it, so a lone read
 # (and a unit test) has no process cutoff.
@@ -704,9 +867,9 @@ def pages(endpoint, field):
 # The verdict knows every planned producer, so it reads both listings again,
 # in full, until each producer is listed as finished in this run attempt with
 # its artifact listed (the artifacts listing is held to the same rule), pausing
-# this many seconds between reads (90 in all). Then it judges what is listed:
+# this many seconds between reads (180 in all). Then it judges what is listed:
 # nothing missing is ever taken as present.
-SETTLE_PAUSES = (5, 10, 15, 30, 30)
+SETTLE_PAUSES = (5, 10, 15, 30, 30, 45, 45)
 # After a hosted rerun of preempted GCE shards, this run's listings are read
 # as well, but once: no settle rounds (each round is REST calls a routed group
 # spends that a hosted one does not; .github/scripts/gce_route.py
@@ -727,7 +890,7 @@ JOBS_PAGE_SIZE = 30
 # a pass. The jobs listing stays filter=all: producer_attempt finds the
 # producing attempt from the copies a later attempt lists, and filter=latest
 # would list only the copy, whose attempt is not the receipt's. On attempt 1
-# both listings fit (3 jobs pages, 1 artifacts page); a later attempt lists
+# both listings fit in 3 jobs pages and 1 artifacts page; a later attempt lists
 # every attempt's jobs and is refused, red, once it needs more pages.
 RERUN_PAGE_CAP = 4
 
@@ -856,16 +1019,47 @@ def download_artifact(artifact, repo, *, run=None, pause=None, clock=None):
 def verify_artifact(artifact, repo):
     raw = download_artifact(artifact, repo)
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        names = set(archive.namelist())
         receipt = json.loads(archive.read("receipt.json"))
         records = [
             json.loads(line) for line in archive.read("terminal.jsonl").splitlines()
         ]
-        collection = hashlib.sha256(archive.read("collected-ids.txt")).hexdigest()
-        inventory = None
-        if receipt["group"] == 1:
+        if "terminal-retry.jsonl" in names:
+            records = apply_retries(
+                records,
+                [
+                    json.loads(line)
+                    for line in archive.read("terminal-retry.jsonl").splitlines()
+                ],
+            )
+        has_plan = "shard-plan.sha256" in names
+        has_shared = "collected-ids-shared.txt" in names
+        if has_shared and not has_plan:
+            raise ValueError("collected-ids-shared.txt without shard-plan.sha256")
+        if has_plan:
+            if not has_shared:
+                raise ValueError("shard-plan.sha256 without collected-ids-shared.txt")
+            plan_sha = archive.read("shard-plan.sha256").decode("utf-8").strip()
+            if not _HEX64.fullmatch(plan_sha):
+                raise ValueError("invalid shard-plan.sha256")
+            shared_sha = hashlib.sha256(
+                archive.read("collected-ids-shared.txt")
+            ).hexdigest()
+            collection = ("plan", plan_sha, shared_sha)
             if archive.read("inventory-exit.txt") != b"0\n":
-                raise ValueError(f"eligible inventory failed for {receipt['suite']}")
+                raise ValueError(
+                    f"eligible inventory failed for {receipt['suite']}/{receipt['group']}"
+                )
             inventory = json.loads(archive.read("eligible.json"))
+        else:
+            collection = hashlib.sha256(archive.read("collected-ids.txt")).hexdigest()
+            inventory = None
+            if receipt["group"] == 1:
+                if archive.read("inventory-exit.txt") != b"0\n":
+                    raise ValueError(
+                        f"eligible inventory failed for {receipt['suite']}"
+                    )
+                inventory = json.loads(archive.read("eligible.json"))
     return receipt, records, collection, inventory
 
 
@@ -1017,7 +1211,10 @@ def verify_run():
     elif set(by_name) != wanted.keys():
         problems.append("the run does not have exactly one artifact per planned shard")
     plan_digest = hashlib.sha256(os.environ["SHARDS"].encode()).hexdigest()
-    identities = set()
+    suite_counts = collections.Counter(leg["suite"] for leg in legs)
+    shared_inputs = set()
+    suite_collections = collections.defaultdict(set)
+    expected_parts = collections.defaultdict(list)
     expected = {}
     outcomes = collections.defaultdict(list)
     skips = []
@@ -1098,27 +1295,44 @@ def verify_run():
                 {"suite": suite, "group": group, "runs": runs, **row}
                 for row in observed
             )
-            identities.add(
+            shared_inputs.add(
                 (
-                    collection,
                     receipt["ee"],
                     receipt["db"],
                     receipt["durations"],
                     receipt["temporal"],
                 )
             )
+            suite_collections[suite].add(collection)
             if inventory is not None:
-                expected[suite] = inventory
+                expected_parts[suite].append((group, inventory))
             outcomes[suite].extend(rows)
             sys.stdout.write(
                 f"{suite}/{group}: attempt {job['producer_attempt']}, artifact {artifact['id']} {artifact['digest']}\n"
             )
+    for suite, parts in expected_parts.items():
+        expected[suite] = [
+            row for _, inv in sorted(parts, key=lambda pair: pair[0]) for row in inv
+        ]
     if not problems:
         try:
-            if len(identities) != 1:
+            if len(shared_inputs) != 1 or any(
+                len(collections_seen) != 1
+                for collections_seen in suite_collections.values()
+            ):
                 raise ValueError(
                     "shards disagree on inputs or collection order; rerun all jobs"
                 )
+            for suite, collections_seen in suite_collections.items():
+                only = next(iter(collections_seen))
+                parts = expected_parts.get(suite, [])
+                if isinstance(only, tuple):
+                    if len(parts) != suite_counts[suite]:
+                        raise ValueError(
+                            f"{suite}: expected {suite_counts[suite]} shard inventories, got {len(parts)}"
+                        )
+                elif [group for group, _ in parts] != [1]:
+                    raise ValueError(f"{suite}: missing group 1 eligible inventory")
             all_ids = [
                 key for inventory in expected.values() for key, _, _ in inventory
             ]

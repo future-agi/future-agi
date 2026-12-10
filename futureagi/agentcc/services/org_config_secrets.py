@@ -1,17 +1,25 @@
 """Credentials in the gateway org config, as reads show them and saves keep them.
 
-Several sections of an org config hold credentials the gateway needs: MCP
-server and A2A agent auth, cache backend passwords and keys, alert channel
-and audit sink headers, and credentials written into a URL. ``_COLLECTIONS``
-lists, for each section, where its entries are, which fields decide where an
-entry's credentials are sent (its targets), and how a saved entry is matched
-to the stored one.
+Several sections of an org config hold credentials the gateway needs: A2A
+agent auth, cache backend passwords and keys, alert channel and audit sink
+headers, and credentials written into a URL. ``_COLLECTIONS`` lists, for
+each section, where its entries are, which fields decide where an entry's
+credentials are sent (its targets), and how a saved entry is matched to the
+stored one.
 
 A read shows each credential as ``ENCRYPTED_SENTINEL``, never any part of it.
 A save that sends the sentinel back keeps the value stored at the same place
 in the matching stored entry, unless the save also changes one of the
 entry's targets. The config push reads the model, so the gateway still
 receives the stored values.
+
+MCP servers are shared with ``agentcc.mcp_settings``, which shows and keeps
+each server's ``auth.token`` and ``auth.key``. This module handles only the
+rest: credentials in a server's URL and its header values, with the same
+placeholder and the same rule (one sent back is kept only for the same
+server and URL, its credentials aside). The MCP entry points below run
+``agentcc.mcp_settings``'s text check first, and restore the URL before it
+compares URLs.
 """
 
 import copy
@@ -21,12 +29,14 @@ from dataclasses import dataclass, field
 from functools import partial
 from urllib.parse import unquote_plus, urlsplit, urlunsplit
 
+from agentcc.mcp_settings import MCP_CREDENTIAL_CHANGED, MCPTextRefused
 from agentcc.services.credential_manager import is_secret_name
 from agentcc.services.outbound_settings import ENCRYPTED_SENTINEL
 
-# The org config sections that hold credentials, in the order a read masks
-# them.
-MASKED_SECTIONS = ("mcp", "a2a", "cache", "alerting", "audit")
+# The org config sections whose credentials only this module masks, in the
+# order a read masks them. The MCP section, shared with agentcc.mcp_settings,
+# has its own entry points below.
+MASKED_SECTIONS = ("a2a", "cache", "alerting", "audit")
 
 # Secret names is_secret_name does not cover, compared with separators and
 # case dropped.
@@ -78,6 +88,10 @@ class _Collection:
 
     ``targets`` are the fields that decide where the entry's credentials are
     sent, and ``defaults`` what the gateway reads an empty target as.
+
+    ``urls_and_headers_only`` limits the entry to the credentials in its URLs
+    and its header values: nothing else is masked, put back or compared
+    here, and the target URL is compared exactly, its credentials masked.
     """
 
     section: str
@@ -86,17 +100,15 @@ class _Collection:
     match: str = "name"
     targets: tuple = ()
     defaults: dict = field(default_factory=dict)
+    urls_and_headers_only: bool = False
 
 
 _AUTH_TARGETS = (("auth", "type"), ("auth", "header"))
 
 _COLLECTIONS = (
-    _Collection(
-        "mcp",
-        ("servers",),
-        targets=(("url",), ("transport",), ("command",), ("args",), *_AUTH_TARGETS),
-        defaults={("transport",): "http", ("auth", "type"): "none"},
-    ),
+    # auth.token and auth.key are agentcc.mcp_settings's, so they are left
+    # as they are here.
+    _Collection("mcp", ("servers",), targets=(("url",),), urls_and_headers_only=True),
     _Collection(
         "a2a",
         ("agents",),
@@ -538,7 +550,33 @@ def _masked_item(key, item):
     return _masked(item)
 
 
+def _is_url_field(key):
+    return _is_address_name(key) and not is_credential_name(key)
+
+
+def _masked_urls_and_headers(value):
+    """``value`` with URL credentials and header values masked, nothing else."""
+    if isinstance(value, dict):
+        masked = {}
+        for key, item in value.items():
+            if _is_headers_name(key) and isinstance(item, dict):
+                masked[key] = {
+                    name: _masked(header, secret_named=True)
+                    for name, header in item.items()
+                }
+            elif _is_url_field(key):
+                masked[key] = _masked_address(item)
+            else:
+                masked[key] = _masked_urls_and_headers(item)
+        return masked
+    if isinstance(value, list):
+        return [_masked_urls_and_headers(item) for item in value]
+    return value
+
+
 def _masked_entry(collection, entry_id, entry):
+    if collection.urls_and_headers_only:
+        return _masked_urls_and_headers(entry)
     return _masked(entry)
 
 
@@ -566,6 +604,29 @@ def _holds_sentinel(value):
     if isinstance(value, list):
         return any(_holds_sentinel(item) for item in value)
     return isinstance(value, str) and ENCRYPTED_SENTINEL in value
+
+
+def _urls_and_headers(value):
+    """The values of URL fields and header maps in ``value``, at any depth."""
+    if isinstance(value, dict):
+        found = []
+        for key, item in value.items():
+            is_headers = _is_headers_name(key) and isinstance(item, dict)
+            if is_headers or _is_url_field(key):
+                found.append(item)
+            else:
+                found.extend(_urls_and_headers(item))
+        return found
+    if isinstance(value, list):
+        return [found for item in value for found in _urls_and_headers(item)]
+    return []
+
+
+def _holds_kept_sentinel(collection, entry):
+    """Whether ``entry`` holds a sentinel this module puts back."""
+    if collection.urls_and_headers_only:
+        return _holds_sentinel(_urls_and_headers(entry))
+    return _holds_sentinel(entry)
 
 
 def _comparable(value, address, default):
@@ -596,6 +657,11 @@ def _target_changed(sent, stored, address=False, default=None):
 def _targets_changed(collection, incoming, stored):
     for path in collection.targets:
         sent = _value_at(incoming, path)
+        if collection.urls_and_headers_only:
+            # Compared exactly, with the credentials in it masked.
+            if _masked_address(sent) != _masked_address(_value_at(stored, path)):
+                return True
+            continue
         if sent == ENCRYPTED_SENTINEL:
             # A target that is itself a credential, sent back as the
             # sentinel, takes its stored value: it is unchanged.
@@ -664,6 +730,9 @@ def _restored(incoming, stored, collection, entry_id, address=False, plain=False
     if address:
         return _restored_address(incoming, stored, collection, entry_id)
     if incoming == ENCRYPTED_SENTINEL:
+        if collection.urls_and_headers_only and not plain:
+            # Not a URL or header value: agentcc.mcp_settings keeps it.
+            return incoming
         if isinstance(stored, str) and stored and stored != ENCRYPTED_SENTINEL:
             return stored
         raise OrgConfigSecretMissing(collection.section, entry_id)
@@ -673,7 +742,7 @@ def _restored(incoming, stored, collection, entry_id, address=False, plain=False
 def _restore_entry(collection, entry_id, incoming, stored):
     if (
         isinstance(stored, dict)
-        and _holds_sentinel(incoming)
+        and _holds_kept_sentinel(collection, incoming)
         and _targets_changed(collection, incoming, stored)
     ):
         raise OrgConfigSecretTargetChanged(collection.section, entry_id)
@@ -692,8 +761,8 @@ def restore_entry_secrets(section, entry_id, incoming, stored, path=None):
 
     ``stored`` is the saved entry with the same id, or None; ``path`` picks
     the collection of ``section`` when it has several. An entry that holds a
-    sentinel and changes any of its targets (the address, the transport, the
-    auth type or header, a bucket) raises OrgConfigSecretTargetChanged: a
+    sentinel and changes any of its targets (the address, the auth type or
+    header, a bucket) raises OrgConfigSecretTargetChanged: a
     credential sent with such a change must be a new one. A sentinel whose
     place in ``stored`` holds no non-empty string raises
     OrgConfigSecretMissing.
@@ -721,6 +790,55 @@ def restore_org_config_secrets(section, incoming, stored):
 
 
 # ---------------------------------------------------------------------------
+# MCP servers
+# ---------------------------------------------------------------------------
+
+
+def _refuse_mcp_text(sent, what):
+    """Refuse NUL or non-UTF-8 text in MCP settings as agentcc.mcp_settings does.
+
+    It runs before anything is put back, so a save gets the refusal that
+    module words, naming paths only, and not one from this module.
+    """
+    # Imported here: the serializers package imports this module.
+    from agentcc.serializers.provider_credential import (
+        nul_character_error,
+        unencodable_text_error,
+    )
+
+    reason = nul_character_error(sent, what) or unencodable_text_error(sent, what)
+    if reason:
+        raise MCPTextRefused(reason)
+
+
+def restore_mcp_secrets(incoming, stored):
+    """``incoming`` MCP section with URL credentials and header values put back.
+
+    ``stored`` is the MCP section of the active version, or None. Each
+    server is matched by its ID, and a placeholder in its URL or a header
+    value is kept only while its URL, credentials masked, is the one saved.
+    auth.token and auth.key are left for
+    agentcc.mcp_settings.mcp_with_saved_credentials, to be run on the result:
+    it compares the URL as saved, so the URL is put back first. NUL or
+    non-UTF-8 text raises MCPTextRefused before anything else, as that
+    function would.
+    """
+    _refuse_mcp_text(incoming, "mcp")
+    return restore_org_config_secrets("mcp", incoming, stored)
+
+
+def restore_mcp_server_secrets(server_id, incoming, stored):
+    """One MCP server's ``incoming`` settings, URL credentials and headers put back.
+
+    ``stored`` is the server of the same ID in the active version, or None.
+    See ``restore_mcp_secrets``; run
+    agentcc.mcp_settings.mcp_server_with_saved_credentials on the result.
+    """
+    _refuse_mcp_text(incoming, f"mcp.servers.{server_id}")
+    return restore_entry_secrets("mcp", server_id, incoming, stored)
+
+
+# ---------------------------------------------------------------------------
 # Comparing versions
 # ---------------------------------------------------------------------------
 
@@ -744,13 +862,20 @@ def _hidden_values(collection, entry):
     return found
 
 
-def _changed_where_reads_match(collection, old_entry, new_entry):
+def _changed_places(collection, old_entry, new_entry):
+    """Places where reads of both entries show the same and the values differ."""
     old_hidden = _hidden_values(collection, old_entry)
-    for place, (shown, raw) in _hidden_values(collection, new_entry).items():
-        old_shown, old_raw = old_hidden.get(place, (None, None))
-        if place in old_hidden and old_shown == shown and old_raw != raw:
-            return True
-    return False
+    return [
+        place
+        for place, (shown, raw) in _hidden_values(collection, new_entry).items()
+        if place in old_hidden
+        and old_hidden[place][0] == shown
+        and old_hidden[place][1] != raw
+    ]
+
+
+def _changed_where_reads_match(collection, old_entry, new_entry):
+    return bool(_changed_places(collection, old_entry, new_entry))
 
 
 def _unmatched_entries(collection, value):
@@ -791,3 +916,33 @@ def credentials_changed(section, old, new):
             if _changed_where_reads_match(collection, old_entry, new_entry):
                 return True
     return False
+
+
+def _set_at(value, place, item):
+    for key in place[:-1]:
+        value = value[key]
+    value[place[-1]] = item
+
+
+def mask_mcp_diff_pair(old, new, shown_old, shown_new):
+    """A diff's two MCP sections with URL credentials and header values masked.
+
+    ``shown_old`` and ``shown_new`` are the two as
+    agentcc.mcp_settings.masked_mcp_pair shows them, auth.token and auth.key
+    masked; ``old`` and ``new`` are the sections as stored. A URL or header
+    value that differs where both reads match shows in the new one as
+    MCP_CREDENTIAL_CHANGED, as a changed token does, never as either value.
+    """
+    collection = _collections("mcp")[0]
+    shown_old = mask_org_config_secrets("mcp", shown_old)
+    shown_new = mask_org_config_secrets("mcp", shown_new)
+    shown_entries = _entries_by_id(collection, shown_new)
+    before = _entries_by_id(collection, old)
+    for entry_id, entry in _entries_by_id(collection, new).items():
+        old_entry = before.get(entry_id)
+        shown = shown_entries.get(entry_id)
+        if old_entry is None or not isinstance(shown, dict):
+            continue
+        for place in _changed_places(collection, old_entry, entry):
+            _set_at(shown, place, MCP_CREDENTIAL_CHANGED)
+    return shown_old, shown_new

@@ -14,6 +14,7 @@ import {
   useAgentEnvironments,
   useAgentRuns,
   useAgentVersion,
+  useDeleteAgent,
   useSetObservability,
   useStoredAgent,
 } from "../agentDetail";
@@ -29,10 +30,11 @@ import {
 } from "../_fixtures/agentDetail";
 
 vi.mock("src/utils/axios", () => ({
-  default: { get: vi.fn(), put: vi.fn() },
+  default: { get: vi.fn(), put: vi.fn(), delete: vi.fn() },
   endpoints: {
     agentDefinitions: {
       detail: (id) => `/simulate/agent-definitions/${id}/`,
+      deleteOne: (id) => `/simulate/agent-definitions/${id}/delete/`,
       versionDetail: (id, v) =>
         `/simulate/agent-definitions/${id}/versions/${v}/`,
       edit: (id) => `/simulate/agent-definitions/${id}/edit/`,
@@ -230,6 +232,26 @@ describe("mapAgentDetail", () => {
     expect(a.activeVersionId).toBeNull();
     expect(a.versionCount).toBe(0);
   });
+
+  it("maps tracingSetup hints and defaults safely when omitted", () => {
+    expect(mapAgentDetail(CODE_AGENT_DETAIL).tracingSetup).toBeNull();
+    expect(
+      mapAgentDetail({
+        ...CODE_AGENT_DETAIL,
+        tracing_setup: {
+          entry: "src/agent.py",
+          instrumentor_packages: ["traceAI-langchain", "traceAI-anthropic"],
+          github_write_access: false,
+          github_app_configured: true,
+        },
+      }).tracingSetup,
+    ).toEqual({
+      entry: "src/agent.py",
+      instrumentorPackages: ["traceAI-langchain", "traceAI-anthropic"],
+      githubWriteAccess: false,
+      githubAppConfigured: true,
+    });
+  });
 });
 
 describe("mapVersionDetail", () => {
@@ -257,9 +279,11 @@ describe("mapVersionDetail", () => {
       preflight_status: "failed",
       check_step: null,
       check_failure: {
-        code: "agent_reading_unavailable",
-        message: "Reading the agent couldn't finish. Try again.",
-        retryable: true,
+        code: "agent_reading_call_limit",
+        message: "Stopped after too many steps.",
+        retryable: false,
+        calls: 61,
+        limit: 60,
       },
       environments_count: 2,
     };
@@ -271,9 +295,11 @@ describe("mapVersionDetail", () => {
       isDraft: true,
       environmentsCount: 2,
       checkFailure: {
-        code: "agent_reading_unavailable",
-        message: "Reading the agent couldn't finish. Try again.",
-        retryable: true,
+        code: "agent_reading_call_limit",
+        message: "Stopped after too many steps.",
+        retryable: false,
+        calls: 61,
+        limit: 60,
       },
     });
     expect(v).toMatchObject({ ...toVersion(failed), agentKind: "source" });
@@ -425,6 +451,41 @@ describe("hooks", () => {
       },
     );
     expect(spy).toHaveBeenCalledWith({ queryKey: ["agents", "detail", "a1"] });
+  });
+});
+
+describe("useDeleteAgent", () => {
+  it("drops every cache read for the deleted agent and keeps the others", async () => {
+    axios.delete.mockResolvedValue({ data: {} });
+    const { client, Wrapper } = makeWrapper();
+    const gone = [
+      ["agents", "detail", "a1"],
+      ["agents", "version", "a1", "v1"],
+      ["agents", "environments", "a1"],
+      ["agents", "runs", "a1", 15],
+      ["agents", "stored-agent", "a1", "v1"],
+      ["agents", "build-preflight", "a1", null],
+      ["agent-definition-versions", "a1"],
+      ["agents", "code", "tree", "a1", "v1"],
+      ["agents", "code", "file", "a1", "v1", "main.py"],
+    ];
+    const kept = [
+      ["agents", "runs", "a2", 15],
+      ["agents", "code", "tree", "a2", "v1"],
+    ];
+    [...gone, ...kept].forEach((queryKey) =>
+      client.setQueryData(queryKey, { cached: true }),
+    );
+    const { result } = renderHook(() => useDeleteAgent("a1"), {
+      wrapper: Wrapper,
+    });
+    await act(() => result.current.mutateAsync());
+    gone.forEach((queryKey) =>
+      expect(client.getQueryData(queryKey)).toBeUndefined(),
+    );
+    kept.forEach((queryKey) =>
+      expect(client.getQueryData(queryKey)).toEqual({ cached: true }),
+    );
   });
 });
 

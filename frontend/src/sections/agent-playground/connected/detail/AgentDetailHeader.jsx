@@ -20,7 +20,13 @@ import UploadVersionDialog from "./UploadVersionDialog";
 import { newVersionAction } from "./newVersionAction";
 import AgentMoreMenu from "./AgentMoreMenu";
 import { LineSkeleton, Pill } from "./bits";
-import { MONO, ago, syncTooltip, syncedText } from "./format";
+import {
+  MONO,
+  ago,
+  effectiveSourceCheckedAt,
+  syncTooltip,
+  syncedText,
+} from "./format";
 
 const SOURCE_ICONS = {
   github: "simple-icons:github",
@@ -57,7 +63,8 @@ const environmentsText = (count) => {
   return `${count} environment${count === 1 ? "" : "s"}`;
 };
 
-function NewVersionButton({ agent }) {
+// `onMade` gets the id of a version this button actually created.
+export function NewVersionButton({ agent, onMade }) {
   const { enqueueSnackbar } = useSnackbar();
   const { role } = useAuthContext();
   const canEdit = !!RolePermission.SIMULATION_AGENT[PERMISSIONS.UPDATE][role];
@@ -70,6 +77,7 @@ function NewVersionButton({ agent }) {
       { kind: "sync" },
       {
         onSuccess: (data) => {
+          if (!data.up_to_date) onMade?.(data.version.id);
           const label = data.version.version_name_display;
           const current = isProviderSource(agent.source)
             ? `${label} already matches what's on ${sourceLabel(agent.source)}`
@@ -116,19 +124,32 @@ function NewVersionButton({ agent }) {
           agent={agent}
           open
           onClose={() => setAdding(false)}
+          onMade={onMade}
         />
       )}
       {adding && next.kind === "manual" && (
-        <AddVersionDialog agent={agent} open onClose={() => setAdding(false)} />
+        <AddVersionDialog
+          agent={agent}
+          open
+          onClose={() => setAdding(false)}
+          onMade={onMade}
+        />
       )}
       {adding && next.kind === "edit" && (
-        <SyncAgentDialog agent={agent} onClose={() => setAdding(false)} />
+        <SyncAgentDialog
+          agent={agent}
+          onClose={() => setAdding(false)}
+          onMade={onMade}
+        />
       )}
     </>
   );
 }
 
-NewVersionButton.propTypes = { agent: PropTypes.object.isRequired };
+NewVersionButton.propTypes = {
+  agent: PropTypes.object.isRequired,
+  onMade: PropTypes.func,
+};
 
 function SyncedAt({ checkedAt, intervalSeconds }) {
   const tip = syncTooltip(intervalSeconds);
@@ -169,9 +190,7 @@ export default function AgentDetailHeader({
   const openManager = () =>
     navigate(paths.dashboard.simulate.environments.detail(managedBy.id));
   const where = isCode
-    ? source
-      ? sourceLabel(source)
-      : null
+    ? null
     : agent.assistantId ||
       agent.contactNumber ||
       agent.livekitAgentName ||
@@ -180,11 +199,7 @@ export default function AgentDetailHeader({
   const envs = environmentsText(agent.environmentCount);
   const pieces = [
     where && (
-      <Box
-        component="span"
-        key="where"
-        sx={isCode ? undefined : { fontFamily: MONO }}
-      >
+      <Box component="span" key="where" sx={{ fontFamily: MONO }}>
         {where}
       </Box>
     ),
@@ -192,7 +207,7 @@ export default function AgentDetailHeader({
     source === "github" && agent.sourceCheckIntervalSeconds > 0 && (
       <SyncedAt
         key="synced"
-        checkedAt={agent.sourceCheckedAt}
+        checkedAt={effectiveSourceCheckedAt(agent)}
         intervalSeconds={agent.sourceCheckIntervalSeconds}
       />
     ),

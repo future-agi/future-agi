@@ -1,4 +1,4 @@
-"""MCP server and A2A agent credentials in the gateway org config.
+"""A2A agent credentials in the gateway org config.
 
 Reads show each stored credential as the placeholder. A save that sends the
 placeholder back keeps the value stored at the same place, unless the save
@@ -6,6 +6,9 @@ also changes where the credential is sent, and the gateway still receives the
 stored values. Every member of the organization reads the placeholder.
 Provider lookups by name stay within the request's workspace and the
 organization-level providers.
+
+MCP server tokens and keys are covered by test_mcp_saved_credentials.py, and
+MCP URL credentials and header values by test_org_config_credential_registry.py.
 """
 
 import json
@@ -36,19 +39,16 @@ from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import clear_workspace_context
 
-MCP_TOKEN = "test-mcp-token-1"
-MCP_NEW_TOKEN = "test-mcp-token-2"
-MCP_KEY = "test-mcp-key-1"
 A2A_TOKEN = "test-a2a-token-1"
+A2A_NEW_TOKEN = "test-a2a-token-2"
+A2A_OTHER_TOKEN = "test-a2a-token-3"
 PROVIDER_KEY = "test-provider-key-1"
 EXTRA_CONFIG_SECRET = "test-extra-config-secret-1"
-STORED_VALUES = (MCP_TOKEN, MCP_KEY, A2A_TOKEN)
-ELSEWHERE_URL = "http://mcp/elsewhere"
-_ENTRIES = {"mcp": "servers", "a2a": "agents"}
+STORED_VALUES = (A2A_TOKEN, A2A_OTHER_TOKEN)
+ELSEWHERE_URL = "http://a2a/elsewhere"
 
 GATEWAY_CONFIG = "/agentcc/gateways/default/config/"
 UPDATE_CONFIG = "/agentcc/gateways/default/update-config/"
-UPDATE_MCP_SERVER = "/agentcc/gateways/default/update-mcp-server/"
 UPDATE_PROVIDER = "/agentcc/gateways/default/update-provider/"
 REMOVE_PROVIDER = "/agentcc/gateways/default/remove-provider/"
 ORG_CONFIGS = "/agentcc/org-configs/"
@@ -75,30 +75,7 @@ ROLES = {
 }
 
 
-def _mcp(token=MCP_TOKEN):
-    return {
-        "enabled": True,
-        "servers": {
-            "server-a": {
-                "url": "http://mcp/server-a",
-                "transport": "http",
-                "auth": {"type": "bearer", "token": token},
-            },
-            "server-b": {
-                "url": "http://mcp/server-b",
-                "transport": "http",
-                "auth": {"type": "api_key", "header": "X-API-Key", "key": MCP_KEY},
-            },
-            "server-c": {
-                "url": "http://mcp/server-c",
-                "transport": "http",
-                "auth": {"type": "none", "token": ""},
-            },
-        },
-    }
-
-
-def _a2a():
+def _a2a(token=A2A_TOKEN):
     return {
         "enabled": True,
         "agents": {
@@ -106,9 +83,17 @@ def _a2a():
                 "url": "http://a2a/agent-a",
                 "auth": {
                     "type": "bearer",
-                    "token": A2A_TOKEN,
+                    "token": token,
                     "header": "Authorization",
                 },
+            },
+            "agent-b": {
+                "url": "http://a2a/agent-b",
+                "auth": {"type": "bearer", "token": A2A_OTHER_TOKEN},
+            },
+            "agent-c": {
+                "url": "http://a2a/agent-c",
+                "auth": {"type": "none", "token": ""},
             },
         },
     }
@@ -122,13 +107,12 @@ def _token(entry):
     return entry["auth"]["token"]
 
 
-def _config(organization, version=1, is_active=True, mcp_token=MCP_TOKEN):
+def _config(organization, version=1, is_active=True, a2a_token=A2A_TOKEN):
     return AgentccOrgConfig.no_workspace_objects.create(
         organization=organization,
         version=version,
         is_active=is_active,
-        mcp=_mcp(mcp_token),
-        a2a=_a2a(),
+        a2a=_a2a(a2a_token),
     )
 
 
@@ -231,26 +215,13 @@ def provider_push():
 
 @pytest.mark.integration
 class TestSerializerShowsThePlaceholder:
-    def test_mcp_and_a2a_credentials_read_as_the_placeholder(self, organization):
+    def test_a2a_credentials_read_as_the_placeholder(self, organization):
         config = _config(organization)
 
         data = AgentccOrgConfigSerializer(config).data
 
-        servers = data["mcp"]["servers"]
-        assert servers["server-a"] == {
-            "url": "http://mcp/server-a",
-            "transport": "http",
-            "auth": {"type": "bearer", "token": ENCRYPTED_SENTINEL},
-        }
-        assert servers["server-b"]["auth"] == {
-            "type": "api_key",
-            "header": "X-API-Key",
-            "key": ENCRYPTED_SENTINEL,
-        }
-        # An empty token is shown as it is.
-        assert servers["server-c"]["auth"] == {"type": "none", "token": ""}
-        assert data["mcp"]["enabled"] is True
-        assert data["a2a"]["agents"]["agent-a"] == {
+        agents = data["a2a"]["agents"]
+        assert agents["agent-a"] == {
             "url": "http://a2a/agent-a",
             "auth": {
                 "type": "bearer",
@@ -258,6 +229,9 @@ class TestSerializerShowsThePlaceholder:
                 "header": "Authorization",
             },
         }
+        assert _token(agents["agent-b"]) == ENCRYPTED_SENTINEL
+        # An empty token is shown as it is.
+        assert agents["agent-c"]["auth"] == {"type": "none", "token": ""}
         assert data["a2a"]["enabled"] is True
 
     def test_the_model_instance_keeps_the_stored_values(self, organization):
@@ -265,106 +239,99 @@ class TestSerializerShowsThePlaceholder:
 
         data = AgentccOrgConfigSerializer(config).data
 
-        assert _token(data["mcp"]["servers"]["server-a"]) == ENCRYPTED_SENTINEL
-        assert config.mcp == _mcp()
+        assert _token(data["a2a"]["agents"]["agent-a"]) == ENCRYPTED_SENTINEL
         assert config.a2a == _a2a()
         config.refresh_from_db()
-        assert config.mcp == _mcp()
         assert config.a2a == _a2a()
 
 
 class TestMaskAndRestoreHelpers:
     def test_mask_leaves_a_section_without_entries_as_it_is(self):
-        assert mask_org_config_secrets("mcp", None) is None
-        assert mask_org_config_secrets("mcp", {}) == {}
+        assert mask_org_config_secrets("a2a", None) is None
+        assert mask_org_config_secrets("a2a", {}) == {}
         assert mask_org_config_secrets("a2a", {"enabled": False}) == {"enabled": False}
 
     def test_mask_covers_nested_secret_names_and_lists(self):
         section = {
-            "servers": {
-                "server-a": {
-                    "url": "http://mcp/server-a",
+            "agents": {
+                "agent-a": {
+                    "url": "http://a2a/agent-a",
                     "headers": {"Authorization": "test-header-value-1"},
                     "api_keys": ["test-list-value-1"],
                 },
             },
         }
 
-        masked = mask_org_config_secrets("mcp", section)
+        masked = mask_org_config_secrets("a2a", section)
 
-        server = masked["servers"]["server-a"]
-        assert server["url"] == "http://mcp/server-a"
-        assert server["headers"] == {"Authorization": ENCRYPTED_SENTINEL}
-        assert server["api_keys"] == [ENCRYPTED_SENTINEL]
-        assert section["servers"]["server-a"]["api_keys"] == ["test-list-value-1"]
+        agent = masked["agents"]["agent-a"]
+        assert agent["url"] == "http://a2a/agent-a"
+        assert agent["headers"] == {"Authorization": ENCRYPTED_SENTINEL}
+        assert agent["api_keys"] == [ENCRYPTED_SENTINEL]
+        assert section["agents"]["agent-a"]["api_keys"] == ["test-list-value-1"]
 
     def test_mask_reads_entry_ids_as_ids(self):
         # An entry id that reads like a secret name is an id, not a key.
-        section = {"servers": {"token": "http://mcp/token"}}
+        section = {"agents": {"token": "http://a2a/token"}}
 
-        assert mask_org_config_secrets("mcp", section) == section
+        assert mask_org_config_secrets("a2a", section) == section
 
     def test_restore_round_trips_every_masked_value(self):
-        stored = _mcp()
+        stored = _a2a()
 
         restored = restore_org_config_secrets(
-            "mcp", mask_org_config_secrets("mcp", stored), stored
+            "a2a", mask_org_config_secrets("a2a", stored), stored
         )
 
         assert restored == stored
 
     def test_restore_with_nothing_stored_names_the_entry_only(self):
         incoming = {
-            "servers": {
-                "server-new": {"auth": _bearer(ENCRYPTED_SENTINEL)},
+            "agents": {
+                "agent-new": {"auth": _bearer(ENCRYPTED_SENTINEL)},
             },
         }
 
         with pytest.raises(OrgConfigSecretMissing) as raised:
-            restore_org_config_secrets("mcp", incoming, _mcp())
+            restore_org_config_secrets("a2a", incoming, _a2a())
 
         message = str(raised.value)
-        assert "server-new" in message
-        assert "mcp" in message
+        assert "agent-new" in message
+        assert "a2a" in message
         for value in STORED_VALUES:
             assert value not in message
 
     def test_restore_refuses_a_placeholder_over_an_empty_stored_value(self):
-        server = _mcp()["servers"]["server-c"]
-        server["auth"]["token"] = ENCRYPTED_SENTINEL
-        incoming = {"servers": {"server-c": server}}
+        agent = _a2a()["agents"]["agent-c"]
+        agent["auth"]["token"] = ENCRYPTED_SENTINEL
+        incoming = {"agents": {"agent-c": agent}}
 
         with pytest.raises(OrgConfigSecretMissing) as raised:
-            restore_org_config_secrets("mcp", incoming, _mcp())
+            restore_org_config_secrets("a2a", incoming, _a2a())
 
         assert not isinstance(raised.value, OrgConfigSecretTargetChanged)
 
     @pytest.mark.parametrize(
-        ("section", "entry_id", "path", "changed"),
+        ("entry_id", "path", "changed"),
         [
-            ("mcp", "server-a", ("url",), "http://mcp/elsewhere"),
-            ("mcp", "server-a", ("transport",), "stdio"),
-            ("mcp", "server-a", ("command",), "test-command"),
-            ("mcp", "server-a", ("args",), ["--test-arg"]),
-            ("mcp", "server-a", ("auth", "type"), "api_key"),
-            ("mcp", "server-b", ("auth", "header"), "X-Other-Key"),
-            ("a2a", "agent-a", ("url",), "http://a2a/elsewhere"),
-            ("a2a", "agent-a", ("auth", "type"), "api_key"),
-            ("a2a", "agent-a", ("auth", "header"), "X-Other-Header"),
+            ("agent-a", ("url",), "http://a2a/elsewhere"),
+            ("agent-a", ("auth", "type"), "api_key"),
+            ("agent-a", ("auth", "header"), "X-Other-Header"),
+            ("agent-b", ("auth", "header"), "X-Other-Header"),
         ],
     )
     def test_restore_refuses_a_placeholder_when_the_target_changes(
-        self, section, entry_id, path, changed
+        self, entry_id, path, changed
     ):
-        stored = _mcp() if section == "mcp" else _a2a()
-        incoming = mask_org_config_secrets(section, stored)
-        entry = incoming[_ENTRIES[section]][entry_id]
+        stored = _a2a()
+        incoming = mask_org_config_secrets("a2a", stored)
+        entry = incoming["agents"][entry_id]
         for key in path[:-1]:
             entry = entry[key]
         entry[path[-1]] = changed
 
         with pytest.raises(OrgConfigSecretTargetChanged) as raised:
-            restore_org_config_secrets(section, incoming, stored)
+            restore_org_config_secrets("a2a", incoming, stored)
 
         message = str(raised.value)
         assert entry_id in message
@@ -373,18 +340,16 @@ class TestMaskAndRestoreHelpers:
             assert value not in message
 
     def test_restore_keeps_the_placeholder_when_other_fields_change(self):
-        stored = _mcp()
-        incoming = mask_org_config_secrets("mcp", stored)
-        incoming["servers"]["server-a"]["tools_cache_ttl"] = "30s"
-        agents = mask_org_config_secrets("a2a", _a2a())
+        stored = _a2a()
+        agents = mask_org_config_secrets("a2a", stored)
         agents["agents"]["agent-a"]["description"] = "Updated agent"
 
-        restored = restore_org_config_secrets("mcp", incoming, stored)
-        restored_agents = restore_org_config_secrets("a2a", agents, _a2a())
+        restored = restore_org_config_secrets("a2a", agents, stored)
 
-        assert _token(restored["servers"]["server-a"]) == MCP_TOKEN
-        assert restored["servers"]["server-a"]["tools_cache_ttl"] == "30s"
-        assert _token(restored_agents["agents"]["agent-a"]) == A2A_TOKEN
+        agent = restored["agents"]["agent-a"]
+        assert _token(agent) == A2A_TOKEN
+        assert agent["description"] == "Updated agent"
+        assert _token(restored["agents"]["agent-b"]) == A2A_OTHER_TOKEN
 
     def test_restore_reads_empty_target_fields_as_their_defaults(self):
         # No auth type is "none", and an empty header is no header.
@@ -411,15 +376,15 @@ class TestMaskAndRestoreHelpers:
         assert _token(restored["agents"]["agent-a"]) == A2A_TOKEN
 
     def test_restore_takes_a_new_credential_with_a_new_target(self):
-        stored = _mcp()
-        incoming = mask_org_config_secrets("mcp", stored)
-        incoming["servers"]["server-a"]["url"] = "http://mcp/elsewhere"
-        incoming["servers"]["server-a"]["auth"]["token"] = MCP_NEW_TOKEN
+        stored = _a2a()
+        incoming = mask_org_config_secrets("a2a", stored)
+        incoming["agents"]["agent-a"]["url"] = ELSEWHERE_URL
+        incoming["agents"]["agent-a"]["auth"]["token"] = A2A_NEW_TOKEN
 
-        restored = restore_org_config_secrets("mcp", incoming, stored)
+        restored = restore_org_config_secrets("a2a", incoming, stored)
 
-        assert restored["servers"]["server-a"]["url"] == "http://mcp/elsewhere"
-        assert _token(restored["servers"]["server-a"]) == MCP_NEW_TOKEN
+        assert restored["agents"]["agent-a"]["url"] == ELSEWHERE_URL
+        assert _token(restored["agents"]["agent-a"]) == A2A_NEW_TOKEN
 
 
 # ---------------------------------------------------------------------------
@@ -439,14 +404,12 @@ class TestGatewayConfigRead:
         response = role_client(role).get(GATEWAY_CONFIG)
 
         assert response.status_code == 200, response.data
-        result = response.data["result"]
-        servers = result["mcp"]["servers"]
-        assert servers["server-a"]["auth"]["token"] == ENCRYPTED_SENTINEL
-        assert servers["server-b"]["auth"]["key"] == ENCRYPTED_SENTINEL
-        assert servers["server-b"]["auth"]["header"] == "X-API-Key"
-        agent = result["a2a"]["agents"]["agent-a"]
+        agents = response.data["result"]["a2a"]["agents"]
+        agent = agents["agent-a"]
         assert agent["auth"]["token"] == ENCRYPTED_SENTINEL
+        assert agent["auth"]["header"] == "Authorization"
         assert agent["url"] == "http://a2a/agent-a"
+        assert _token(agents["agent-b"]) == ENCRYPTED_SENTINEL
         body = _body(response)
         for value in STORED_VALUES:
             assert value not in body
@@ -484,15 +447,15 @@ class TestOrgConfigRead:
             for value in STORED_VALUES:
                 assert value not in body
         for row in listed.data["result"]:
-            assert _token(row["mcp"]["servers"]["server-a"]) == ENCRYPTED_SENTINEL
+            assert _token(row["a2a"]["agents"]["agent-a"]) == ENCRYPTED_SENTINEL
         shown = retrieved.data["result"]
         assert _token(shown["a2a"]["agents"]["agent-a"]) == ENCRYPTED_SENTINEL
         shown = active.data["result"]
-        assert _token(shown["mcp"]["servers"]["server-a"]) == ENCRYPTED_SENTINEL
+        assert _token(shown["a2a"]["agents"]["agent-b"]) == ENCRYPTED_SENTINEL
 
     def test_diff_holds_no_stored_credential(self, organization, auth_client):
         older = _config(organization, version=1, is_active=False)
-        config = _config(organization, version=2, mcp_token=MCP_NEW_TOKEN)
+        config = _config(organization, version=2, a2a_token=A2A_NEW_TOKEN)
 
         response = auth_client.get(
             f"{ORG_CONFIGS}{config.id}/diff/?compare_to={older.id}"
@@ -500,10 +463,13 @@ class TestOrgConfigRead:
 
         assert response.status_code == 200, response.data
         body = _body(response)
-        for value in (*STORED_VALUES, MCP_NEW_TOKEN):
+        for value in (*STORED_VALUES, A2A_NEW_TOKEN):
             assert value not in body
-        assert response.data["result"]["from_version"] == 1
-        assert response.data["result"]["to_version"] == 2
+        result = response.data["result"]
+        assert result["from_version"] == 1
+        assert result["to_version"] == 2
+        # Both versions read the same, so the rotation is marked instead.
+        assert result["a2a"]["credentials_changed"] is True
 
     def test_diff_shows_the_placeholder_on_both_sides_of_a_changed_agent(
         self, organization, auth_client
@@ -511,9 +477,9 @@ class TestOrgConfigRead:
         older = _config(organization, version=1, is_active=False)
         moved = _a2a()
         moved["agents"]["agent-a"]["url"] = "http://a2a/agent-moved"
-        moved["agents"]["agent-a"]["auth"]["token"] = "test-a2a-token-2"
+        moved["agents"]["agent-a"]["auth"]["token"] = A2A_NEW_TOKEN
         config = AgentccOrgConfig.no_workspace_objects.create(
-            organization=organization, version=2, is_active=True, mcp=_mcp(), a2a=moved
+            organization=organization, version=2, is_active=True, a2a=moved
         )
 
         response = auth_client.get(
@@ -528,194 +494,12 @@ class TestOrgConfigRead:
         assert _token(agents["new"]["agent-a"]) == ENCRYPTED_SENTINEL
         body = _body(response)
         assert A2A_TOKEN not in body
-        assert "test-a2a-token-2" not in body
+        assert A2A_NEW_TOKEN not in body
 
 
 # ---------------------------------------------------------------------------
 # Saves: the placeholder keeps the stored value
 # ---------------------------------------------------------------------------
-
-
-@pytest.mark.integration
-@pytest.mark.api
-class TestUpdateMcpServer:
-    def _post(self, client, server_id, auth, **fields):
-        config = {
-            "url": f"http://mcp/{server_id}",
-            "transport": "http",
-            "auth": auth,
-            **fields,
-        }
-        return client.post(
-            UPDATE_MCP_SERVER,
-            {"server_id": server_id, "config": config},
-            format="json",
-        )
-
-    def _assert_unchanged(self, organization, before, gateway_push):
-        active = _active(organization)
-        assert active.pk == before.pk
-        assert active.mcp == _mcp()
-        assert _versions(organization) == 1
-        gateway_push.assert_not_called()
-
-    def test_placeholder_keeps_the_stored_token(
-        self, organization, auth_client, gateway_push
-    ):
-        _config(organization)
-
-        response = self._post(auth_client, "server-a", _bearer(ENCRYPTED_SENTINEL))
-
-        assert response.status_code == 200, response.data
-        active = _active(organization)
-        assert active.version == 2
-        assert active.mcp["servers"]["server-a"]["auth"]["token"] == MCP_TOKEN
-        assert active.mcp["servers"]["server-b"] == _mcp()["servers"]["server-b"]
-        # The gateway receives the stored token.
-        pushed = gateway_push.call_args.args[1]
-        assert pushed.mcp["servers"]["server-a"]["auth"]["token"] == MCP_TOKEN
-
-    def test_new_token_is_stored(self, organization, auth_client, gateway_push):
-        _config(organization)
-
-        response = self._post(auth_client, "server-a", _bearer(MCP_NEW_TOKEN))
-
-        assert response.status_code == 200, response.data
-        active = _active(organization)
-        assert active.mcp["servers"]["server-a"]["auth"]["token"] == MCP_NEW_TOKEN
-
-    @pytest.mark.parametrize(
-        ("server_id", "auth"),
-        [
-            ("server-new", _bearer(ENCRYPTED_SENTINEL)),
-            ("server-c", {"type": "none", "token": ENCRYPTED_SENTINEL}),
-        ],
-    )
-    def test_placeholder_with_nothing_stored_is_refused(
-        self, organization, auth_client, gateway_push, server_id, auth
-    ):
-        before = _config(organization)
-
-        response = self._post(auth_client, server_id, auth)
-
-        assert response.status_code == 400
-        assert server_id in json.dumps(response.data)
-        self._assert_unchanged(organization, before, gateway_push)
-
-    def test_changed_url_with_the_placeholder_is_refused(
-        self, organization, auth_client, gateway_push
-    ):
-        before = _config(organization)
-
-        response = self._post(
-            auth_client,
-            "server-a",
-            _bearer(ENCRYPTED_SENTINEL),
-            url=ELSEWHERE_URL,
-        )
-
-        assert response.status_code == 400
-        assert "server-a" in json.dumps(response.data)
-        # The stored url and token both stay as they were.
-        self._assert_unchanged(organization, before, gateway_push)
-
-    def test_changed_url_with_a_new_token_is_saved(
-        self, organization, auth_client, gateway_push
-    ):
-        _config(organization)
-
-        response = self._post(
-            auth_client,
-            "server-a",
-            _bearer(MCP_NEW_TOKEN),
-            url=ELSEWHERE_URL,
-        )
-
-        assert response.status_code == 200, response.data
-        server = _active(organization).mcp["servers"]["server-a"]
-        assert server["url"] == ELSEWHERE_URL
-        assert _token(server) == MCP_NEW_TOKEN
-
-    def test_changed_cache_ttl_with_the_placeholder_keeps_the_stored_token(
-        self, organization, auth_client, gateway_push
-    ):
-        _config(organization)
-
-        response = self._post(
-            auth_client,
-            "server-a",
-            _bearer(ENCRYPTED_SENTINEL),
-            tools_cache_ttl="30s",
-        )
-
-        assert response.status_code == 200, response.data
-        server = _active(organization).mcp["servers"]["server-a"]
-        assert server["tools_cache_ttl"] == "30s"
-        assert _token(server) == MCP_TOKEN
-
-    def test_changed_auth_header_with_the_placeholder_key_is_refused(
-        self, organization, auth_client, gateway_push
-    ):
-        before = _config(organization)
-        auth = {
-            "type": "api_key",
-            "header": "X-Other-Key",
-            "key": ENCRYPTED_SENTINEL,
-        }
-
-        response = self._post(auth_client, "server-b", auth)
-
-        assert response.status_code == 400
-        assert "server-b" in json.dumps(response.data)
-        self._assert_unchanged(organization, before, gateway_push)
-
-    def test_http_transport_over_none_stored_keeps_the_stored_token(
-        self, organization, auth_client, gateway_push
-    ):
-        # The gateway calls a server with no transport over HTTP, so sending
-        # "http" for it is not a change.
-        config = _config(organization)
-        del config.mcp["servers"]["server-a"]["transport"]
-        config.save(update_fields=["mcp"])
-
-        response = self._post(auth_client, "server-a", _bearer(ENCRYPTED_SENTINEL))
-
-        assert response.status_code == 200, response.data
-        server = _active(organization).mcp["servers"]["server-a"]
-        assert server["transport"] == "http"
-        assert _token(server) == MCP_TOKEN
-
-    def test_url_with_surrounding_spaces_keeps_the_stored_token(
-        self, organization, auth_client, gateway_push
-    ):
-        _config(organization)
-
-        response = self._post(
-            auth_client,
-            "server-a",
-            _bearer(ENCRYPTED_SENTINEL),
-            url=" http://mcp/server-a ",
-        )
-
-        assert response.status_code == 200, response.data
-        server = _active(organization).mcp["servers"]["server-a"]
-        assert _token(server) == MCP_TOKEN
-
-    def test_stdio_transport_with_the_placeholder_is_refused(
-        self, organization, auth_client, gateway_push
-    ):
-        before = _config(organization)
-
-        response = self._post(
-            auth_client,
-            "server-a",
-            _bearer(ENCRYPTED_SENTINEL),
-            transport="stdio",
-        )
-
-        assert response.status_code == 400
-        assert "server-a" in json.dumps(response.data)
-        self._assert_unchanged(organization, before, gateway_push)
 
 
 @pytest.mark.integration
@@ -727,15 +511,10 @@ class TestUpdateConfig:
         _config(organization)
 
         patch_body = {
-            "mcp": {
-                "servers": {
-                    "server-a": {"auth": {"token": ENCRYPTED_SENTINEL}},
-                    "server-b": {"auth": {"key": ENCRYPTED_SENTINEL}},
-                },
-            },
             "a2a": {
                 "agents": {
                     "agent-a": {"auth": {"token": ENCRYPTED_SENTINEL}},
+                    "agent-b": {"auth": {"token": ENCRYPTED_SENTINEL}},
                 },
             },
         }
@@ -745,8 +524,24 @@ class TestUpdateConfig:
         assert response.status_code == 200, response.data
         active = _active(organization)
         assert active.version == 2
-        assert active.mcp == _mcp()
         assert active.a2a == _a2a()
+        # The gateway receives the stored tokens.
+        pushed = gateway_push.call_args.args[1]
+        assert pushed.a2a == _a2a()
+
+    def test_new_token_in_a_patch_is_stored(
+        self, organization, auth_client, gateway_push
+    ):
+        _config(organization)
+        agent = {"auth": {"token": A2A_NEW_TOKEN}}
+        patch_body = {"a2a": {"agents": {"agent-a": agent}}}
+
+        response = auth_client.post(UPDATE_CONFIG, patch_body, format="json")
+
+        assert response.status_code == 200, response.data
+        agents = _active(organization).a2a["agents"]
+        assert _token(agents["agent-a"]) == A2A_NEW_TOKEN
+        assert _token(agents["agent-b"]) == A2A_OTHER_TOKEN
 
     def test_placeholder_for_an_unknown_agent_is_refused(
         self, organization, auth_client, gateway_push
@@ -830,44 +625,35 @@ class TestOrgConfigCreate:
         read = auth_client.get(f"{ORG_CONFIGS}active/")
         assert read.status_code == 200, read.data
         shown = read.data["result"]
-        assert _token(shown["mcp"]["servers"]["server-a"]) == ENCRYPTED_SENTINEL
+        assert _token(shown["a2a"]["agents"]["agent-a"]) == ENCRYPTED_SENTINEL
 
-        response = auth_client.post(
-            ORG_CONFIGS,
-            {"mcp": shown["mcp"], "a2a": shown["a2a"]},
-            format="json",
-        )
+        response = auth_client.post(ORG_CONFIGS, {"a2a": shown["a2a"]}, format="json")
 
         assert response.status_code == 200, response.data
         active = _active(organization)
         assert active.version == 2
-        assert active.mcp == _mcp()
         assert active.a2a == _a2a()
         # The response shows the new version with the placeholder.
         body = _body(response)
         for value in STORED_VALUES:
             assert value not in body
         pushed = org_config_push.call_args.args[1]
-        assert pushed.mcp == _mcp()
+        assert pushed.a2a == _a2a()
 
     def test_read_back_config_with_a_changed_url_is_refused(
         self, organization, auth_client, org_config_push
     ):
         before = _config(organization)
         shown = auth_client.get(f"{ORG_CONFIGS}active/").data["result"]
-        shown["mcp"]["servers"]["server-a"]["url"] = ELSEWHERE_URL
+        shown["a2a"]["agents"]["agent-a"]["url"] = ELSEWHERE_URL
 
-        response = auth_client.post(
-            ORG_CONFIGS,
-            {"mcp": shown["mcp"], "a2a": shown["a2a"]},
-            format="json",
-        )
+        response = auth_client.post(ORG_CONFIGS, {"a2a": shown["a2a"]}, format="json")
 
         assert response.status_code == 400
-        assert "server-a" in json.dumps(response.data)
+        assert "agent-a" in json.dumps(response.data)
         active = _active(organization)
         assert active.pk == before.pk
-        assert active.mcp == _mcp()
+        assert active.a2a == _a2a()
         assert _versions(organization) == 1
         org_config_push.assert_not_called()
 
@@ -875,16 +661,16 @@ class TestOrgConfigCreate:
         self, organization, auth_client, org_config_push
     ):
         before = _config(organization)
-        mcp = _mcp()
-        mcp["servers"]["server-new"] = {
-            "url": "http://mcp/server-new",
+        a2a = _a2a()
+        a2a["agents"]["agent-new"] = {
+            "url": "http://a2a/agent-new",
             "auth": {"type": "bearer", "token": ENCRYPTED_SENTINEL},
         }
 
-        response = auth_client.post(ORG_CONFIGS, {"mcp": mcp}, format="json")
+        response = auth_client.post(ORG_CONFIGS, {"a2a": a2a}, format="json")
 
         assert response.status_code == 400
-        assert "server-new" in json.dumps(response.data)
+        assert "agent-new" in json.dumps(response.data)
         assert _active(organization).pk == before.pk
         assert _versions(organization) == 1
         org_config_push.assert_not_called()

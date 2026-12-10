@@ -43,6 +43,7 @@ import {
   useEnvironmentVersions,
 } from "src/api/simulate-environments/versions";
 import { refreshReadiness } from "src/api/simulate-environments/readiness";
+import { useEnvironmentSourceReview } from "src/api/simulate-environments/sourceImports";
 import { CreditExhaustionBanner } from "src/components/CreditExhaustionBanner";
 import { LoadingScreen } from "src/components/loading-screen";
 import { useCreditExhaustion } from "src/hooks/use-credit-exhaustion";
@@ -235,7 +236,22 @@ export default function EnvironmentWorkspace() {
     (["reading", "awaiting_approval"].includes(designReviewStatus) ||
       (designReviewStatus === "approved" &&
         SOURCE_REVIEW_STAGES.includes(jobStage)));
-  const sourcedReady = sourcedReview && designReviewStatus !== "reading";
+  const approvedSources = sourcedReview && designReviewStatus === "approved";
+  const {
+    data: approvedSourceReview,
+    isError: approvedSourceError,
+    errorUpdateCount: approvedSourceErrorCount,
+  } = useEnvironmentSourceReview(approvedSources ? reviewId : null);
+  const addingSources =
+    approvedSources &&
+    !approvedSourceError &&
+    (approvedSourceReview
+      ? ["accepting", "accepted"].includes(approvedSourceReview.state) ||
+        (approvedSourceReview.state === "ready" &&
+          !approvedSourceReview.acceptance_error)
+      : approvedSourceErrorCount === 0);
+  const sourcedReady =
+    sourcedReview && designReviewStatus !== "reading" && !addingSources;
   const reviewStage =
     !sourcedReview &&
     (SOURCE_REVIEW_STAGES.includes(jobStage) ||
@@ -264,13 +280,14 @@ export default function EnvironmentWorkspace() {
       split,
       exclude,
       maxCredits,
+      rerun,
     }) => {
       // Run-all names no scenarios (or only the left-out ones), so a suite past 1,000 can start; a composition
       // with unscorable cases names the rest instead. Run-all of a split sends no
       // keys: the server runs the split's.
       const leftOut = new Set(exclude || []);
       const scenarioIds =
-        ids === undefined && !split && unscorable.size
+        ids === undefined && !split && !rerun && unscorable.size
           ? (
               await resolveScenarioSelection(env.id, {
                 mode: "all",
@@ -293,6 +310,7 @@ export default function EnvironmentWorkspace() {
         split ?? null,
         excludeIds ?? null,
         maxCredits ?? null,
+        rerun ?? null,
       ]);
       if (pendingSubmission.current?.selection !== selection) {
         pendingSubmission.current = {
@@ -310,6 +328,7 @@ export default function EnvironmentWorkspace() {
         split,
         excludeIds,
         maxCredits,
+        rerun,
       );
     },
     onSuccess: (run) => {
@@ -357,7 +376,7 @@ export default function EnvironmentWorkspace() {
   const startRun = (
     ids,
     trials = 1,
-    { initialPicks, seed, exclude, maxCredits } = {},
+    { initialPicks, seed, exclude, maxCredits, rerun } = {},
   ) => {
     const effectiveTrials = lockedRepeats ?? trials;
     if (source !== "harness") {
@@ -374,6 +393,7 @@ export default function EnvironmentWorkspace() {
         initialPicks,
         seed,
         maxCredits,
+        rerun,
         request: runRequests.current,
       });
       return;
@@ -384,6 +404,7 @@ export default function EnvironmentWorkspace() {
       seed,
       exclude,
       maxCredits,
+      rerun,
     });
   };
   // The table's Run with a plan already open only changes its scenarios; a re-run (with its own picks) starts anew.
@@ -442,7 +463,7 @@ export default function EnvironmentWorkspace() {
     <RunDialog
       key={JSON.stringify([runDialog.initialPicks, runDialog.seed])}
       open
-      env={env}
+      env={composition ? { ...env, composition } : env}
       scenarioIds={runDialog.ids}
       excludeIds={runDialog.exclude}
       unscorableKeys={[...unscorable]}
@@ -450,6 +471,9 @@ export default function EnvironmentWorkspace() {
       // The detail the Evaluations tab reads, so an evaluation added from the plan shows in it at once.
       evaluations={
         backed ? evalDetailQuery.data?.evaluations?.selected : envState?.evals
+      }
+      suggestedEvaluations={
+        backed ? evalDetailQuery.data?.evaluations?.suggested : undefined
       }
       onScenarioIdsChange={setRunPlanKeys}
       onTrialsChange={(trials) =>
@@ -504,6 +528,7 @@ export default function EnvironmentWorkspace() {
           seed,
           split,
           maxCredits,
+          rerun: runDialog.rerun,
         })
       }
       submitting={runMutation.isPending}
@@ -715,7 +740,10 @@ export default function EnvironmentWorkspace() {
     return <LoadingScreen />;
   }
 
-  if ((env?.awaitingApproval && !design && !reviewStage) || sourcedReady) {
+  if (
+    (env?.awaitingApproval && !design && !reviewStage && !addingSources) ||
+    sourcedReady
+  ) {
     return (
       <Box
         sx={{
@@ -1192,6 +1220,7 @@ export default function EnvironmentWorkspace() {
           step={liveStep}
           stopping={stopping}
           startedAt={buildStartedAt}
+          attempt={jobStatus?.attempt}
           readsAgent={readsAgent}
           onOpenLogs={backed ? () => openBuildLogs(null) : undefined}
         />
@@ -1282,7 +1311,20 @@ export default function EnvironmentWorkspace() {
               working={chat.working}
               stopping={chat.stopping}
               frozen={!envLive || chat.frozen}
-              frozenReason={!envLive ? CONSOLE_COPY.frozen : chat.frozenReason}
+              frozenReason={
+                !envLive
+                  ? buildFailed
+                    ? CONSOLE_COPY.stopped
+                    : CONSOLE_COPY.frozen
+                  : chat.frozenReason
+              }
+              emptyMessage={
+                !envLive
+                  ? buildFailed
+                    ? CONSOLE_COPY.stopped
+                    : CONSOLE_COPY.emptyBuilding
+                  : undefined
+              }
               answerWithOptions={chat.answerWithOptions}
               onCollapse={collapse}
               collapseRef={collapseRef}
@@ -1359,6 +1401,8 @@ export default function EnvironmentWorkspace() {
           log={buildLog}
           loading={buildLogsQuery.isLoading}
           error={buildLogsQuery.error}
+          onRetry={buildLogsQuery.refetch}
+          retrying={Boolean(buildLogsQuery.isFetching)}
           title={buildLog?.title || "Build log"}
           subtitle={
             buildLog?.live || building

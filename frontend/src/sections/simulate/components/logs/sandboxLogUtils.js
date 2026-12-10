@@ -97,16 +97,27 @@ export function firstErrorOf(log) {
   return null;
 }
 
-/** A short excerpt around a log's first error, for failure banners. */
+/** Prefer the final runtime-validation failure over errors in dependency cleanup logs. */
 export function errorExcerptOf(log, before = 4, after = 2) {
-  const hit = firstErrorOf(log);
+  let runtimeFailure = null;
+  const buildSteps =
+    log?.kind === "build" && log?.outcome === "failed" ? log.steps || [] : [];
+  for (const step of buildSteps) {
+    for (const line of step.lines || []) {
+      if (/\bRuntimeValidationError:/.test(line.text || "")) {
+        runtimeFailure = { step, line };
+      }
+    }
+  }
+  const hit = runtimeFailure || firstErrorOf(log);
   if (!hit) return null;
   const { step, line } = hit;
   const lines = step.lines || [];
-  const index = lines.indexOf(line);
+  let end = lines.indexOf(line);
+  while (lines[end + 1]?.level === "error") end += 1;
   return {
     step,
-    lines: lines.slice(Math.max(0, index - before), index + 1 + after),
+    lines: lines.slice(Math.max(0, end - before), end + 1 + after),
   };
 }
 

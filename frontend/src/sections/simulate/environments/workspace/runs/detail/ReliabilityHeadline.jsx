@@ -1,129 +1,106 @@
 import PropTypes from "prop-types";
-import { Box, Stack, Tooltip, Typography } from "@mui/material";
+import { Stack, Tooltip, Typography } from "@mui/material";
 
 import { useRunReliability } from "src/api/simulate-environments/runAnalytics";
 
-// Below this many scenarios the backend withholds the range; rates read as more
-// certain than they are, so the header falls back to raw counts.
-const MIN_INTERVAL_SCENARIOS = 10;
-
 const percent = (value) => `${Math.round(value)}%`;
 
-function Stat({ label, value, help }) {
-  return (
-    <Tooltip arrow title={help}>
-      <Box sx={{ minWidth: 0 }}>
-        <Typography noWrap sx={{ typography: "s3", color: "text.secondary" }}>
-          {label}
-        </Typography>
-        <Typography
-          noWrap
-          sx={{
-            typography: "s2",
-            fontWeight: 500,
-            fontVariantNumeric: "tabular-nums",
-          }}
-        >
-          {value}
-        </Typography>
-      </Box>
-    </Tooltip>
-  );
-}
-Stat.propTypes = {
-  label: PropTypes.string.isRequired,
-  value: PropTypes.string.isRequired,
-  help: PropTypes.string.isRequired,
-};
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-/** pass^1, pass^k and the pass^1 95% range for a finished run. */
-export default function ReliabilityHeadline({ executionId, enabled }) {
-  const { data: reliability } = useRunReliability(executionId, { enabled });
-  if (!enabled || reliability?.pass_hat_1 == null) return null;
-
-  const {
-    k,
-    pass_hat_1: passHat1,
-    pass_hat_k: passHatK,
-    pass_hat_k_scenarios: passHatKScenarios,
-    pass_hat_k_passed: passHatKPassed,
-    pass_hat_k_excluded: passHatKExcluded,
-  } = reliability;
-  const conclusive = (reliability.rows ?? []).filter((row) => row.evaluated);
+// The pass rate's hover: the counts behind it, the conversations', then the
+// reliability figures (pass^1, pass^k, the range) and what they leave out.
+function PassedHelp({ reliability }) {
+  const counts = reliability.scenario_result_counts;
+  // The server can leave `k` null and send the trial count as `trials`.
+  const k = reliability.k ?? reliability.trials ?? 1;
   const interval = reliability.pass_rate_interval;
-  const countsOnly = conclusive.length < MIN_INTERVAL_SCENARIOS;
-  const scenarioNoun = (n) => `scenario${n === 1 ? "" : "s"}`;
-
+  const figures = [
+    reliability.pass_hat_1 != null &&
+      `pass^1 ${percent(reliability.pass_hat_1)}`,
+    k > 1 &&
+      reliability.pass_hat_k != null &&
+      `pass^${k} ${percent(reliability.pass_hat_k)}`,
+    interval &&
+      `95% range ${percent(interval.low)} to ${percent(interval.high)}`,
+  ].filter(Boolean);
+  const left = [
+    reliability.inconclusive > 0 &&
+      `${plural(reliability.inconclusive, "trial")} inconclusive`,
+    reliability.excluded_not_comparable > 0 &&
+      `${plural(reliability.excluded_not_comparable, "trial")} not comparable`,
+  ].filter(Boolean);
+  const rest = [
+    k > 1 && counts.failed && `${counts.failed} failed`,
+    counts.flaky && `${counts.flaky} flaky`,
+    counts.not_scored && `${counts.not_scored} not scored`,
+  ].filter(Boolean);
   return (
-    <Stack
-      direction="row"
-      spacing={2.5}
-      alignItems="center"
-      sx={{ flexShrink: 0, minWidth: 0 }}
-    >
-      {/* Too few scenarios for a rate: show the pooled trial count, labelled
-          as reliability, rather than a scenario average it would not match.
-          It leaves errors out, so it is never read as the run's pass rate. */}
-      {countsOnly ? (
-        <Stat
-          label="Reliability (errors excluded)"
-          value={`${reliability.trials_passed} / ${reliability.trials_evaluated}`}
-          help={`Pooled across conclusive trials. pass^1 is shown as a rate from ${MIN_INTERVAL_SCENARIOS} scenarios.`}
-        />
-      ) : (
-        <Stat
-          label="pass^1"
-          value={percent(passHat1)}
-          help="Average per-trial pass rate: each scenario's passed trials over its conclusive trials, averaged across scenarios."
-        />
-      )}
-      {/* pass^k covers fewer scenarios than pass^1 when some had an
-          inconclusive trial, so it always names its own denominator. */}
-      {passHatK != null && (
-        <Stat
-          label={`pass^${k}`}
-          value={
-            countsOnly
-              ? `${passHatKPassed} / ${passHatKScenarios} ${scenarioNoun(passHatKScenarios)}`
-              : `${percent(passHatK)} of ${passHatKScenarios} ${scenarioNoun(passHatKScenarios)}`
-          }
-          help={`Share of scenarios that passed all ${k} trials.${
-            passHatKExcluded
-              ? ` ${passHatKExcluded} ${scenarioNoun(passHatKExcluded)} with an inconclusive trial ${passHatKExcluded === 1 ? "is" : "are"} left out, so this can differ from pass^1's scenario set.`
-              : ""
-          }`}
-        />
-      )}
-      {interval ? (
-        <Stat
-          label="95% range"
-          value={`${percent(interval.low)}–${percent(interval.high)}`}
-          help={`Range for pass^1 across ${interval.scenarios} scenarios. Trials of one scenario are counted together, never as independent samples.`}
-        />
-      ) : (
-        countsOnly && (
-          <Stat
-            label="95% range"
-            value="-"
-            help={`Needs ${MIN_INTERVAL_SCENARIOS} or more scenarios with a conclusive trial; this run has ${conclusive.length}.`}
-          />
-        )
-      )}
-      {reliability.inconclusive > 0 && (
-        <Stat
-          label="Inconclusive"
-          value={`${reliability.inconclusive} trial${reliability.inconclusive === 1 ? "" : "s"}`}
-          help="Infra, simulator or missing-evidence results. They say nothing about the agent, so they are left out of the reliability rates."
-        />
-      )}
-      {reliability.excluded_not_comparable > 0 && (
-        <Stat
-          label="Not comparable"
-          value={`${reliability.excluded_not_comparable} trial${reliability.excluded_not_comparable === 1 ? "" : "s"}`}
-          help="Did not start from the seeded records, so they cannot show whether results repeat. They are left out of pass^1, pass^k and the range."
-        />
+    <Stack spacing={0.25}>
+      <span>
+        {k > 1
+          ? `${counts.passed ?? 0} of ${counts.scored ?? 0} passed all ${k} trials`
+          : `${counts.passed ?? 0} passed · ${counts.failed ?? 0} failed of ${counts.scored ?? 0} scored`}
+      </span>
+      {rest.length > 0 && <span>{rest.join(" · ")}</span>}
+      {k > 1 &&
+        reliability.trials_evaluated > 0 &&
+        reliability.trials_passed != null && (
+          <span>{`${percent((reliability.trials_passed / reliability.trials_evaluated) * 100)} of conversations passed`}</span>
+        )}
+      {figures.length > 0 && <span>{figures.join(" · ")}</span>}
+      {left.length > 0 && (
+        <span>{`Left out of these: ${left.join(" · ")}`}</span>
       )}
     </Stack>
+  );
+}
+PassedHelp.propTypes = { reliability: PropTypes.object.isRequired };
+
+/**
+ * The run's one pass number, as a neutral chip beside its status: a scenario
+ * passed only if every trial passed, as the runs list and Compare read it.
+ */
+export default function ReliabilityHeadline({ executionId, enabled }) {
+  const { data: reliability } = useRunReliability(executionId, { enabled });
+  const counts = reliability?.scenario_result_counts;
+  if (!enabled || !counts) return null;
+  const scored = counts.scored > 0 && reliability.scenario_pass_rate != null;
+
+  return (
+    <Tooltip
+      arrow
+      title={scored ? <PassedHelp reliability={reliability} /> : ""}
+      disableHoverListener={!scored}
+      disableFocusListener={!scored}
+    >
+      <Typography
+        noWrap
+        tabIndex={scored ? 0 : undefined}
+        sx={{
+          px: 0.75,
+          height: 22,
+          display: "inline-flex",
+          alignItems: "center",
+          flexShrink: 0,
+          borderRadius: 0.5,
+          border: "1px solid",
+          borderColor: "divider",
+          typography: "s3",
+          fontWeight: "fontWeightSemiBold",
+          color: "text.primary",
+          fontVariantNumeric: "tabular-nums",
+          "&:focus-visible": {
+            outline: "2px solid",
+            outlineColor: "border.focus",
+            outlineOffset: 2,
+          },
+        }}
+      >
+        {scored
+          ? `${percent(reliability.scenario_pass_rate)} passed`
+          : "Nothing scored"}
+      </Typography>
+    </Tooltip>
   );
 }
 ReliabilityHeadline.propTypes = {

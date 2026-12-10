@@ -135,10 +135,14 @@ export const stoppingStep = ({ events, outputs, designApproved } = {}) =>
     },
   );
 
-export const buildStartTime = (status, { events, approvedAt } = {}) =>
-  (status?.stage !== "queued" && status?.attempt_started_at) ||
-  approvedAt ||
-  events?.[0]?.emitted_at;
+export const buildStartTime = (status, { events, approvedAt } = {}) => {
+  if (status?.stage !== "queued" && status?.attempt_started_at)
+    return status.attempt_started_at;
+  // A later attempt counts only its own time, so it has none while it queues:
+  // the approval or the first event would also count the wait before a retry.
+  if (status?.attempt > 1) return null;
+  return approvedAt || events?.[0]?.emitted_at;
+};
 
 const plural = (n, one, many = `${one}s`) =>
   `${n.toLocaleString()} ${n === 1 ? one : many}`;
@@ -288,6 +292,7 @@ export function stopCase(status, step) {
   if (status?.stage === "canceled") return "canceled";
   const failure = status?.failure || {};
   if (failure.domain === "infrastructure") return "ours";
+  if (step.phase === "agent") return "agent";
   if (step.phase === "checks")
     return step.stage === "connecting_agent" || failure.domain === "agent"
       ? "checks"
@@ -304,8 +309,28 @@ const rejectedTool = (failure) =>
 export function stopSentence(status, step) {
   const kind = stopCase(status, step);
   const words = BUILD_STOPPED_COPY.sentence;
-  if (kind === "checks")
-    return status?.failure?.person_message || words.checks;
+  const failure = status?.failure;
+  if (
+    failure?.stage === "understanding_agent" &&
+    failure.person_message &&
+    [
+      "reading_job_invalid",
+      "job_validation_failed",
+      "livekit_agent_name_missing",
+      "livekit_phone_number_invalid",
+      "agent_prompt_missing",
+      "agent_prompt_too_long",
+      "phone_number_invalid",
+      "phone_dialer_config_invalid",
+    ].includes(failure.code)
+  ) {
+    return failure.person_message;
+  }
+  if (kind === "checks") return status?.failure?.person_message || words.checks;
+  if (kind === "agent")
+    return (
+      status?.failure?.person_message || status?.failure?.message || words.agent
+    );
   if (
     (kind === "world" || kind === "scenarios") &&
     step.stage === "validating_environment"

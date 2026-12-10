@@ -187,6 +187,7 @@ const EPOCH_NULLABLE_REFS = [
   "checked_version",
   "current_agent_version",
   "closed_by",
+  "queue",
 ];
 const AGENT_FIX_ISSUE_NULLABLE_REFS = {
   SimulationEvidenceCall: ["goals"],
@@ -240,12 +241,14 @@ const AGENT_FIX_ISSUE_NULLABLE_REFS = {
   // has no agent. An attempt's verdict has no ending or failure before it ends.
   AgentFixCodingAgentBrief: ["agent", "blocked"],
   AgentFixAttemptVerdict: ["failure"],
+  AgentFixQueue: [],
 };
-// A locked version's locker and unlocker, and a lock preview's refusal, are sent as null.
+// A locked version's locker and unlocker, and a lock preview's refusal, are sent as null,
+// as is the ready release of a lock that takes no ready release's split.
 // A lock refusal has no nested ref; it is listed so its scalar fields keep their null.
 const HARNESS_LOCKED_VERSION_NULLABLE_REFS = {
-  HarnessLockedVersion: ["locked_by", "unlocked_by"],
-  HarnessLockPreview: ["refusal"],
+  HarnessLockedVersion: ["locked_by", "unlocked_by", "ready_release"],
+  HarnessLockPreview: ["refusal", "ready_release"],
   HarnessLockRefusal: [],
 };
 // An environment with no Fix run reads null; a readiness row or worker with nothing to
@@ -291,6 +294,15 @@ const EVIDENCE_IMPORT_NULLABLE_REFS = {
   EvidenceDatasetColumns: ["expected"],
   EvidenceImportRunEpoch: ["cost_limit_usd"],
 };
+// An ask's evaluation listing and check: an evaluation not applied to the run has no
+// config id, an input nothing suggests a kind for has none, and a listing with
+// nothing to say has no refusal. The check's own refusal is null when it would launch.
+const ASK_LISTING_NULLABLE_REFS = {
+  AskEvaluationInput: [],
+  AskEvaluation: [],
+  AskEvaluationsResponse: ["unavailable"],
+  AskCheckResponse: ["refusal"],
+};
 const RUN_BUDGET_NULLABLE_REFS = {
   HarnessRunCostEstimate: [],
   RunCostSummary: [],
@@ -312,10 +324,13 @@ const NULLABLE_FIELDS_ONLY = {
   CallExecutionRerun: ["max_credits"],
 };
 const NULLABLE_REFS = {
+  // A checking or paused adaptation has no final proof, failure, or composition yet.
+  HarnessAdaptationDesign: [],
   ...AGENT_FIX_ISSUE_NULLABLE_REFS,
   ...EVIDENCE_IMPORT_NULLABLE_REFS,
   ...HARNESS_LOCKED_VERSION_NULLABLE_REFS,
   ...HARNESS_READINESS_NULLABLE_REFS,
+  ...ASK_LISTING_NULLABLE_REFS,
   ...RUN_BUDGET_NULLABLE_REFS,
   // No nested refs; listed so a member's issue ids and a last page's next keep null.
   HarnessSuiteMember: [],
@@ -324,6 +339,11 @@ const NULLABLE_REFS = {
   AgentDefinitionListPaginatedResponse: [],
   // An agent without linked observability has no Observe project.
   AgentDefinitionListResponse: ["observe_project"],
+  // Tracing setup hints omit entry when absent.
+  AgentTracingSetup: [],
+  // Global sample folders have no organization, workspace, parent or creator.
+  // No nested refs; listed so those fields' x-nullable keeps null.
+  PromptFolder: [],
   // Client libraries: notice is null when no deprecated client is active;
   // replacement is null for current, maintained and unidentified rows.
   ClientLibraryItem: ["replacement"],
@@ -350,6 +370,8 @@ const NULLABLE_REFS = {
   ],
   CreatePlanRequest: ["source_workspace_id"],
   ManagedSettingItem: ["last_plan"],
+  // SDK URLs are null on Future AGI Cloud, where the SDK defaults apply.
+  DeploymentInfoResult: ["sdk_urls"],
 };
 
 function hasNullableFields(name) {
@@ -1280,6 +1302,9 @@ export type ${jsonAlias} = JsonValueApi;`,
         ["label", "string"],
         ["created_by", "HarnessVersionPersonApi"],
         ["origin", "string"],
+        ["source_kind?", `${typeName}SourceKind`],
+        ["bundle_digest?", "string"],
+        ["built_at?", "string"],
         ["hash", "string"],
         ["parent_id", "string"],
         ["derived_from_agent_version_id", "string"],
@@ -1849,6 +1874,8 @@ export type ${jsonAlias} = JsonValueApi;`,
     for (const [anchor, label] of [
       ['"label": zod.string().min(1)', "label"],
       ['"origin": zod.string().min(1)', "origin"],
+      ['"bundle_digest": zod.string().min(1)', "bundle_digest"],
+      ['"built_at": zod.string().datetime({"offset":true})', "built_at"],
       ['"hash": zod.string().min(1)', "hash"],
       ['"parent_id": zod.string().uuid()', "parent_id"],
       [
@@ -1933,6 +1960,10 @@ export type ${jsonAlias} = JsonValueApi;`,
         [
           /("candidate_state": zod\.enum\(\[[^\]]*\]\)(?:\.describe\([^)]*\))?)/g,
           "candidate_state",
+        ],
+        [
+          /("source_kind": zod\.enum\(\[[^\]]*\]\)(?:\.describe\([^)]*\))?)/g,
+          "source_kind",
         ],
       ]) {
         zod = assertReplaceRegexInNamedBlock(
@@ -2033,7 +2064,10 @@ export type ${jsonAlias} = JsonValueApi;`,
       [`"piece": zod.enum(['agent', 'environment', 'suite'])`, "piece"],
       ['"bundle_cached": zod.boolean()', "bundle_cached"],
       [`"split": zod.enum(['train', 'test'])`, "split"],
-      [`"blocked_code": zod.enum(['production_only', 'all_cases_blocked'])`, "blocked_code"],
+      [
+        `"blocked_code": zod.enum(['production_only', 'all_cases_blocked'])`,
+        "blocked_code",
+      ],
     ]) {
       zod = assertReplaceInNamedBlock(
         zod,

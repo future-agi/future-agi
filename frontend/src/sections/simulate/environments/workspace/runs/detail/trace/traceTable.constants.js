@@ -1,5 +1,9 @@
 import { AGENT_TYPES } from "src/sections/agents/constants";
-import { SCORING_STATUS, STATUS_META } from "../../runs.constants";
+import {
+  SCENARIO_RESULT_META,
+  SCORING_STATUS,
+  STATUS_META,
+} from "../../runs.constants";
 
 // Trace-table vocabulary and grouping logic, ported from the designer's
 // TraceTable. Kept colour-free (colours are theme tokens named by status role,
@@ -13,12 +17,15 @@ import { SCORING_STATUS, STATUS_META } from "../../runs.constants";
   evaluations aren't listed here: they come from the calls API, and the picker
   offers each one on its own.
 */
+export const CHECKBOX_COL_WIDTH = 44;
+export const CALL_DETAILS_COL_WIDTH = 360;
+
 export const TRACE_COLUMNS = [
   {
     key: "callDetails",
     label: "Run details",
     defaultOn: true,
-    width: 200,
+    width: CALL_DETAILS_COL_WIDTH,
     group: "Run details",
   },
   {
@@ -183,6 +190,13 @@ export const GROUPINGS = [
   { id: "", label: "No grouping", icon: "solar:list-linear" },
 ];
 
+// Only on runs whose calls have planned actors, as the Actor filter is.
+export const ACTOR_GROUPING = {
+  id: "actor",
+  label: "Actor",
+  icon: "solar:users-group-rounded-linear",
+};
+
 export const STATUS_CHIPS = [
   { id: "all", label: "All", role: null },
   { id: "queued", label: "Queued", role: null },
@@ -194,6 +208,16 @@ export const STATUS_CHIPS = [
   { id: "inconclusive", label: "Inconclusive", role: null },
   { id: "no_score", label: STATUS_META.no_score.label, role: null },
   { id: "passed", label: "Passed", role: "success" },
+];
+
+// The quick filter once the server counts scenarios: each chip counts
+// scenarios with that result across their trials.
+export const SCENARIO_CHIPS = [
+  { id: "all", label: "All", role: null },
+  ...["running", "failed", "flaky", "passed", "not_scored"].map((id) => {
+    const { role, label } = SCENARIO_RESULT_META[id];
+    return { id, label, role: role === "neutral" ? null : role };
+  }),
 ];
 
 export const neutralCheckboxSx = {
@@ -226,6 +250,19 @@ export const pinnedLeftSx = {
   position: "sticky",
   left: 0,
   bgcolor: "background.paper",
+};
+
+// Right hairline on the last sticky-left column, drawn as a shadow so it
+// overlaps the next column's left divider rather than doubling it.
+export const pinnedEdgeSx = {
+  boxShadow: (theme) => `1px 0 0 ${theme.palette.divider}`,
+};
+
+// Fixed width for the Run details column across band, header, group and call rows.
+export const callDetailsWidthSx = {
+  width: CALL_DETAILS_COL_WIDTH,
+  minWidth: CALL_DETAILS_COL_WIDTH,
+  maxWidth: CALL_DETAILS_COL_WIDTH,
 };
 
 export const bandCellSx = {
@@ -342,8 +379,10 @@ export const CHECK_LINE_COPY = {
   notScored: (n) => `${n} couldn't score`,
   notMeasured: (n) => `${n} not measured`,
   waitingAll: (total) => `${total} waiting`,
-  showMore: (n) => `+ ${n} more`,
-  showLess: "Show less",
+  showMore: "Show all",
+  showLess: "Hide",
+  noSubGoals: "No sub-goals",
+  critical: "critical",
   state: {
     failed: "Failed",
     passed: "Passed",
@@ -361,7 +400,7 @@ export const TEXT_COL_WIDTH = { long: 260, short: 200 };
 
 // The head width of each fixed column.
 export const TRACE_HEAD_WIDTH = {
-  callDetails: 200,
+  callDetails: CALL_DETAILS_COL_WIDTH,
   persona: 200,
   scenario: TEXT_COL_WIDTH.long,
   situation: TEXT_COL_WIDTH.long,

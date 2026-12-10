@@ -2,13 +2,14 @@ name: Backend CI
 
 on:
   pull_request:
-    # Only these three activity types. A run started by any other one (a body
-    # or title edit, a label) becomes this workflow's newest suite for the
-    # head commit, and GitHub then ignores the older suite's required check,
-    # so the PR cannot be enqueued (#4332, #4001). A retarget starts no run:
-    # the merge queue re-tests every dev merge, but a PR moved onto main is
-    # not re-tested until a push (see e2e/README.md).
-    types: [opened, synchronize, reopened]
+    # Only these activity types. A run started by any other one (a body or
+    # title edit, a label) becomes this workflow's newest suite for the head
+    # commit, and GitHub then ignores the older suite's required check, so the
+    # PR cannot be enqueued (#4332, #4001). A retarget starts no run: the merge
+    # queue re-tests every dev merge, but a PR moved onto main is not re-tested
+    # until a push (see e2e/README.md). A draft's runs skip the heavy jobs;
+    # ready_for_review starts the full run, which becomes the newest suite.
+    types: [opened, synchronize, reopened, ready_for_review]
     # Every base branch, so stacked PRs into feature branches get CI too.
   push:
     branches: [dev, main]
@@ -51,8 +52,9 @@ on:
     inputs:
       backend_setup:
         type: choice
+        # Every other event uses tuned; baseline is the rollback and the control.
         description: Frozen shard dependency/service setup for a paired timing run
-        default: baseline
+        default: tuned
         options: [baseline, overlap, tuned]
 
 permissions:
@@ -69,12 +71,20 @@ concurrency:
   # a head_ref group with internal dev runs and cancel them.
   # Manual profiles can be dispatched together without replacing a pending trial.
   group: backend-ci-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event_name == 'push' && (github.ref == 'refs/heads/dev' && 'dev-push' || github.sha) || github.ref }}-${{ github.workflow == 'Retarget proof' && github.run_id || 'candidate' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # A pull request that re-enters the merge queue on the same base keeps its
+  # queue ref (gh-readonly-queue/<branch>/pr-<n>-<base sha>) but gets a new
+  # commit: its first run supersedes the stale commit's run instead of waiting
+  # behind it. A manual re-run (attempt 2+) never cancels, but it joins the same
+  # group and can displace a run still pending there, so never re-run a
+  # merge-group run by hand.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'merge_group' && github.run_attempt == '1') }}
 
 env:
   # Shard counts. "pytest shard N" runs everything but the Metrics suite on
   # every selected backend change; "metrics shard N" runs its complementary
-  # suite on the same candidates and full controls. The Metrics suite was
+  # suite on the same candidates and full controls, except a pull request
+  # into dev that changes no Metrics input (ci_scope.py METRICS_INPUTS): its
+  # rollup and the merge queue run that suite. The Metrics suite was
   # measured at about 368 test-minutes; its two longest cases run about 19
   # minutes each against the real pass deadline, which bounds every shard.
   # Every leg also pays about 11 minutes before its first test (dependency
@@ -150,7 +160,7 @@ jobs:
     needs: queue-pool
     if: ${{ !cancelled() }}
     runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
-    timeout-minutes: 5
+    timeout-minutes: 8
     permissions:
       contents: read
     steps:
@@ -159,6 +169,8 @@ jobs:
           persist-credentials: false
       - name: Exercise the candidate policy against Git fixtures
         run: python3 -I .github/scripts/test_ci_scope.py
+      - name: Impact-log selection arms on Git fixtures
+        run: python3 -I .github/scripts/test_ci_impact.py
       - name: '"CI ran on this base" verdicts on recorded API payloads'
         run: python3 -I .github/scripts/test_ci_base_gate.py
       - name: Registry pull retries on a fake registry
@@ -169,16 +181,28 @@ jobs:
         run: python3 -I .github/scripts/test_check_buildx_driver_image.py
       - name: Every setup-buildx driver image comes from the pinned pull
         run: python3 -I .github/scripts/check_buildx_driver_image.py
+      - name: Public E2E cache secret guard on fixtures
+        run: python3 -I .github/scripts/test_check_public_cache_inputs.py
+      - name: The public E2E cache build takes no secret inputs
+        run: python3 -I .github/scripts/check_public_cache_inputs.py
       - name: Queue runner pool fork check on a fake API
         run: python3 -I .github/scripts/test_merge_group_forks.py
       - name: GCE shard routing and watchdog on constructed API payloads
         run: python3 -I .github/scripts/test_gce_route.py
+      - name: E2E image handoff on a fake docker and gh
+        run: python3 -I .github/scripts/test_e2e_images.py
+      - name: Test CI asset verification and failure paths
+        run: python3 -I -m unittest discover -s futureagi/.ci -p 'test_*.py' -v
 
   changes:
     needs: queue-pool
     if: ${{ !cancelled() }}
     runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read # the ci:full label, read when the run starts
+      actions: read # the previous head's receipt, for a push that only merges dev
     outputs:
       queue_target: ${{ steps.queue.outputs.target }}
       backend: ${{ steps.filter.outputs.backend }}
@@ -189,6 +213,7 @@ jobs:
       scope: ${{ steps.filter.outputs.scope }}
       shards: ${{ steps.shards.outputs.matrix }}
       internal: ${{ steps.overlay.outputs.internal }}
+      pytest_workers: ${{ steps.workers.outputs.count }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -206,13 +231,74 @@ jobs:
           [[ $BASE_REF == refs/heads/* ]]
           git check-ref-format "$BASE_REF"
           printf 'target=%s\n' "${BASE_REF#refs/heads/}" >> "$GITHUB_OUTPUT"
+      - name: Read the ci:full label
+        id: label
+        # Read now, not from the event: a re-run replays the event payload,
+        # which predates a label added after it. ci:full keeps the full
+        # backend suite on a pull request into dev whose paths the merge
+        # queue would otherwise test alone. Any failure keeps the suite.
+        # The base too: a retarget starts no run, and main has no merge
+        # queue, so a re-run after a move off dev runs the full suite.
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          if live=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.base.ref, .labels[].name'); then
+            read -r base <<<"$live"
+            if [[ $base != dev ]] || tail -n +2 <<<"$live" | grep -qxF ci:full; then full=true; else full=false; fi
+            if tail -n +2 <<<"$live" | grep -qxF ci:xdist; then xdist=true; else xdist=false; fi
+          else
+            echo "::warning title=Backend scope::Could not read the labels; the full backend suite runs."
+            full=true xdist=false
+          fi
+          echo "full=$full" >> "$GITHUB_OUTPUT"
+          echo "xdist=$xdist" >> "$GITHUB_OUTPUT"
+      - name: Pick the pytest workers per shard
+        id: workers
+        # pytest-xdist workers in each main and Metrics shard (-n). The
+        # BACKEND_PYTEST_WORKERS repository variable sets it for every run;
+        # unset, 0 or 1 runs today's single process. The ci:xdist label runs
+        # 4 for that pull request only. Anything but a number warns and runs
+        # one process. 14 is the conftest cap, MAX_XDIST_WORKERS (one Redis
+        # db per worker; test_backend_pytest_workers.py pins it).
+        env:
+          REQUESTED: ${{ vars.BACKEND_PYTEST_WORKERS }}
+          LABEL: ${{ steps.label.outputs.xdist }}
+        run: |
+          n=0
+          if [[ $LABEL == true ]]; then
+            n=4
+          elif [[ $REQUESTED =~ ^[0-9]{1,3}$ ]]; then
+            n=$((10#$REQUESTED))
+          elif [[ -n $REQUESTED ]]; then
+            echo "::warning title=Pytest workers::BACKEND_PYTEST_WORKERS is not a number; the shards run one process."
+          fi
+          if (( n > 14 )); then
+            echo "::warning title=Pytest workers::$n workers exceed the cap; the shards run 14."
+            n=14
+          fi
+          if (( n < 2 )); then n=0; fi
+          echo "count=$n" >> "$GITHUB_OUTPUT"
       - name: Plan from the event base and complete candidate diff
         id: filter
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           CI_SCOPE_MODE: ${{ vars.CI_SCOPE_MODE }}
+          CI_FULL_LABEL: ${{ steps.label.outputs.full }}
+          # "on" runs the full backend suite on every pull request again.
+          BACKEND_FULL_ON_PULL_REQUESTS: ${{ vars.BACKEND_FULL_ON_PULL_REQUESTS }}
           STANDALONE_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'e2e-standalone') }}
+          # A push that only merges dev into the pull request keeps the
+          # previous head's green backend verdict when its own patch is
+          # byte-identical (ci_scope.carry_candidate). "off" runs the suite.
+          BACKEND_CARRY: ${{ vars.BACKEND_CARRY }}
+          # Only a synchronize payload (a push) names the previous head.
+          BEFORE_SHA: ${{ github.event.before }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
         # Bootstrap is workflow policy; never execute a candidate loader.
         run: |
           set -euo pipefail
@@ -295,16 +381,30 @@ jobs:
                  splits: $n, group: range(1; $n + 1)}]'
           }
           [[ "$METRICS" == true || "$METRICS" == false ]]
-          [[ "$BACKEND" == "$METRICS" ]]
+          # Metrics implies the backend suite; the backend suite can run without it.
+          [[ $METRICS == false || $BACKEND == true ]]
           [[ "$AGENTIC_EVAL" == true || "$AGENTIC_EVAL" == false ]]
           [[ $SPLITS =~ ^[1-9][0-9]*$ && $METRICS_SPLITS =~ ^[1-9][0-9]*$ && $AGENTIC_EVAL_SPLITS =~ ^[1-9][0-9]*$ ]]
           main='[]' metrics='[]' agentic_eval='[]'
           if [[ $BACKEND == true ]]; then
             main=$(legs main pytest "not metrics and not agentic_eval" 45 "$SPLITS")
-            metrics=$(legs metrics metrics metrics 50 "$METRICS_SPLITS")
             agentic_eval=$(legs agentic_eval "agentic eval" agentic_eval 30 "$AGENTIC_EVAL_SPLITS")
           fi
+          if [[ $METRICS == true ]]; then
+            metrics=$(legs metrics metrics metrics 50 "$METRICS_SPLITS")
+          fi
           echo "matrix=$(jq -nc --argjson a "$main" --argjson b "$metrics" --argjson c "$agentic_eval" '{include: ($a + $b + $c)}')" >> "$GITHUB_OUTPUT"
+      # Draft pull requests: the plan above is unchanged, but the heavy jobs
+      # (plan, the shards and the other suites) carry the draft condition and
+      # skip. "Backend Tests Pass" still runs and fails on every draft's run,
+      # never skipped: its check sits on the head commit, which another pull
+      # request can share, and a skipped required check counts as passing.
+      # Marking the pull request ready for review starts a full run, which
+      # becomes the newest suite for the head commit.
+      - name: Draft pull request, heavy suites wait for ready for review
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft
+        run: |
+          echo "::notice title=Draft pull request::Backend Tests Pass fails and the backend suites are skipped while this pull request is a draft. Mark it ready for review to start the full run."
 
   update-safety:
     name: OSS migrations and unattended update safety
@@ -383,19 +483,28 @@ jobs:
     # is the newest one the timings job saved on a dev push, or the committed
     # .test_durations when there is none.
     needs: [changes, queue-pool]
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.backend == 'true' }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.backend == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     permissions:
       contents: read
       actions: read # read the dev timing and database dump artifacts
     runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
-    # 12, not 5: room for the bounded Temporal (180 s) and lock wheel (4 min
-    # step cap) fetches on a cold cache when GitHub is failing.
-    timeout-minutes: 12
+    # Room for the bounded Temporal (180 s) and lock wheel (11 min step cap,
+    # with the hdbscan build) fetches on a cold cache when GitHub is failing
+    # (19 minutes before),
+    # plus the two steps (30 minutes, capped) that migrate this run's own
+    # dump when no saved one matched, and 3 for an ancestor's dump.
+    timeout-minutes: 55
     outputs:
-      db_artifact: ${{ steps.saved-db.outputs.artifact }}
-      db_recipe: ${{ steps.saved-db.outputs.recipe }}
+      db_artifact: ${{ steps.saved-db.outputs.artifact || steps.seeded-db.outputs.artifact }}
+      db_recipe: ${{ steps.saved-db.outputs.recipe || steps.seeded-db.outputs.recipe }}
+      # 'true' only when the dump handed out is one an earlier run saved.
+      db_reused: ${{ steps.saved-db.outputs.artifact != '' }}
+      # 'true' only when the plan migrated an ancestor's dump forward.
+      db_forward: ${{ steps.seeded-db.outputs.forward == 'true' }}
     env: &backend_database_env
       LITELLM_MODE: PRODUCTION
+      # Bundled price map: no fetch from raw.githubusercontent.com at import.
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
       CH25_DATABASE: test_tfc
       CH_DATABASE: test_tfc
       OBSERVED_CATALOG_TEST_CH_HOST: 127.0.0.1
@@ -459,16 +568,23 @@ jobs:
               echo '::warning title=Timings::Could not restore committed timings'
             fi
           fi
-      - name: Test CI asset verification and failure paths
-        run: python3 -I -m unittest discover -s futureagi/.ci -p 'test_*.py' -v
       - name: Raise known long tests to their weight floors (raise only)
         # The saved timings keep each test's last time, and pytest-split runs a
         # test alone in its group only while its weight is high enough. One
         # fast sample of a bimodal test would fill its group with other tests.
         # Applied once, here, so every shard plans from the same bytes.
         run: python3 -I futureagi/.ci/duration_floors.py apply futureagi/.ci/test_duration_floors.json futureagi/.test_durations
+      - name: Build deterministic hybrid file-level shard plan for main
+        run: python3 -I futureagi/.ci/shard_plan.py build futureagi futureagi/.test_durations "$SPLITS" futureagi/.ci-shard-plan.json --suite main
       - name: Restore pinned Temporal archive
+        if: github.event_name != 'merge_group'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/temporal-archive
+          key: temporal-test-server-linux-x64-${{ hashFiles('futureagi/.ci/temporal-test-server.sh') }}
+      - name: Restore pinned Temporal archive (read-only in merge groups)
+        if: github.event_name == 'merge_group'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}/temporal-archive
           key: temporal-test-server-linux-x64-${{ hashFiles('futureagi/.ci/temporal-test-server.sh') }}
@@ -478,18 +594,30 @@ jobs:
       # of once per job: every `uv sync` that selects one skips it with
       # --no-install-package and installs this copy offline (lock-wheels action).
       # The sha256 uv.lock records at this commit is the only trust anchor.
+      # --build: also one wheel of each sdist-only package (hdbscan), built
+      # here from the sdist uv.lock pins instead of in every shard.
       - name: Key the lock wheels by their uv.lock hashes
         id: lock-wheels
-        run: python3 -I futureagi/.ci/lock_wheels.py key futureagi/uv.lock >> "$GITHUB_OUTPUT"
+        run: python3 -I futureagi/.ci/lock_wheels.py key --build futureagi/uv.lock >> "$GITHUB_OUTPUT"
       - name: Restore lock wheels (verified against uv.lock before use)
+        if: github.event_name != 'merge_group'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}/lock-wheels-cache
           key: ${{ steps.lock-wheels.outputs.key }}
+      - name: Restore lock wheels read-only in merge groups (verified against uv.lock before use)
+        if: github.event_name == 'merge_group'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/lock-wheels-cache
+          key: ${{ steps.lock-wheels.outputs.key }}
       - name: Prefetch and verify lock wheels once per run
-        # The script stops retrying after 180 s; this caps a stalled transfer.
-        timeout-minutes: 4
-        run: python3 -I futureagi/.ci/lock_wheels.py fetch futureagi/uv.lock "$RUNNER_TEMP/lock-wheels-cache" "$RUNNER_TEMP/lock-wheels"
+        # The script stops each fetch's retries after 180 s and the build
+        # after 240 s (10 minutes in all); this caps a stalled transfer.
+        timeout-minutes: 11
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I futureagi/.ci/lock_wheels.py fetch --build futureagi/uv.lock "$RUNNER_TEMP/lock-wheels-cache" "$RUNNER_TEMP/lock-wheels"
       - name: Distribute verified lock wheels to backend jobs
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -497,10 +625,19 @@ jobs:
           path: ${{ runner.temp }}/lock-wheels/*.whl
           if-no-files-found: error
           compression-level: 0
+      - name: Save built lock wheels for refs outside the dev cache scope
+        if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ steps.lock-wheels.outputs.key }}
+          path: ${{ runner.temp }}/lock-wheels/*.whl
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
       # One read of the saved dump per run, not one per shard: the GITHUB_TOKEN
       # API quota is per repository. Queue and fork runs read it with no
-      # secret; a miss or any error leaves the shards migrating from zero.
-      - name: Fetch the newest dev-push dump for these migrate inputs
+      # secret; a miss or any error leaves the next two steps to migrate once.
+      - name: Fetch the newest saved dump for these migrate inputs
         id: saved-db
         env:
           GH_TOKEN: ${{ github.token }}
@@ -515,11 +652,70 @@ jobs:
               echo '::warning title=Database dump::The saved dump is not a complete record; shards migrate from zero'
             fi
           fi
+      # No exact dump, but this checkout may only add migration files to an
+      # ancestor's migrate inputs (a migration landed on dev or in this
+      # change), or change settings modules but not the part that builds the
+      # schema settings (futureagi/.ci/schema_settings.py, from
+      # tfc.settings.test): then seed.sh restores that ancestor's saved dump
+      # and migrates it forward instead of migrating from zero. The control
+      # job compares the result with a fresh migrate and fails the run on a
+      # difference.
+      # First attempts only, so "Re-run all jobs" after such a failure
+      # migrates from zero. A queue entry is a new first attempt each time:
+      # the repository variable BACKEND_DB_FORWARD=off turns this step off.
+      # Any failure here logs `dump-fallback:` and leaves the from-zero
+      # migrate below as it was.
+      - name: Fetch an ancestor's saved dump to migrate forward
+        id: base-db
+        if: steps.saved-db.outputs.artifact == '' && github.run_attempt == '1' && vars.BACKEND_DB_FORWARD != 'off'
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The checkout is one commit deep; its object still names its parents.
+          parent=$(git cat-file -p HEAD | sed -n 's/^parent //p' | head -n 1)
+          if [[ -z $parent ]] || ! git fetch --no-tags --quiet --depth=20 --filter=blob:none origin "$parent"; then
+            echo "dump-fallback: could not read this checkout's history; migrating from zero"
+            exit 0
+          fi
+          if python3 -I futureagi/.ci/fetch_migrated_db.py --ancestor-of "$parent" "$RUNNER_TEMP/base-db"; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          fi
+      # No saved dump matched (a new migration, or none saved yet): migrate
+      # once here, without the private package, and hand that dump to every
+      # leg instead of each leg migrating from zero. Either step failing or
+      # timing out leaves the outputs empty, so the legs migrate as before.
+      - name: Start the test services for this run's own dump
+        id: seed-env
+        if: steps.saved-db.outputs.artifact == ''
+        continue-on-error: true
+        timeout-minutes: 10
+        uses: ./.github/actions/backend-test-packages/environment
+        with:
+          profile: ${{ inputs.backend_setup || 'tuned' }}
+          # Migrate needs no object store. MinIO is the one image from GHCR,
+          # whose rate limit failed this step four times in one queue burst
+          # (8 Dec), and every shard then migrated from zero.
+          services: test-db test-redis test-clickhouse
+          install-apt: "false"
+          # Off the hosted pool, the caches stay apart as the shards' do.
+          uv-cache: ${{ needs.queue-pool.outputs.pool == 'blacksmith' && 'false' || 'true' }}
+          apt-cache-prefix: ${{ needs.queue-pool.outputs.pool == 'blacksmith' && 'mq-bs-' || '' }}
+      - name: Migrate once and record this run's own dump
+        id: seeded-db
+        if: steps.seed-env.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 20
+        working-directory: futureagi
+        env:
+          ANCESTOR: ${{ steps.base-db.outputs.found == 'true' && 'base-db' || '' }}
+        run: bash ../.github/actions/backend-test-packages/database/seed.sh
       - name: Hand the saved dump to this run's jobs
-        if: steps.saved-db.outputs.artifact != ''
+        if: steps.saved-db.outputs.artifact != '' || steps.seeded-db.outputs.artifact != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: ${{ steps.saved-db.outputs.artifact }}
+          name: ${{ steps.saved-db.outputs.artifact || steps.seeded-db.outputs.artifact }}
           path: ${{ runner.temp }}/migrated-db/
           if-no-files-found: error
           compression-level: 0
@@ -534,9 +730,11 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: test-durations-plan
-          path: futureagi/.test_durations
-          # .test_durations is a dotfile and upload-artifact@v4 defaults
-          # include-hidden-files: false, dropping it even when named literally.
+          path: |
+            futureagi/.test_durations
+            futureagi/.ci-shard-plan.json
+          # .test_durations and .ci-shard-plan.json are dotfiles and
+          # upload-artifact@v4 defaults include-hidden-files: false.
           include-hidden-files: true
           if-no-files-found: error
       # Routed merge groups only: the dispatched GCE shard run reads the shard
@@ -549,8 +747,8 @@ jobs:
         if: inputs.shard_runner == 'gce' && github.event_name == 'merge_group'
         env:
           SHARDS: ${{ needs.changes.outputs.shards }}
-          DB_ARTIFACT: ${{ steps.saved-db.outputs.artifact }}
-          DB_RECIPE: ${{ steps.saved-db.outputs.recipe }}
+          DB_ARTIFACT: ${{ steps.saved-db.outputs.artifact || steps.seeded-db.outputs.artifact }}
+          DB_RECIPE: ${{ steps.saved-db.outputs.recipe || steps.seeded-db.outputs.recipe }}
         run: |
           set -euo pipefail
           plan="$RUNNER_TEMP/shard-plan"
@@ -591,7 +789,7 @@ jobs:
     # are different values of the one variable, and each requires its own
     # fork check (gce_route.fork_check, queue-pool) to pass.
     needs: [changes, plan, shard-runner, queue-pool, gce]
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && needs.changes.outputs.backend == 'true' && (needs.gce.result == 'skipped' || needs.gce.result == 'success' && needs.gce.outputs.leg == 'hosted') }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && needs.changes.outputs.backend == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.gce.result == 'skipped' || needs.gce.result == 'success' && needs.gce.outputs.leg == 'hosted') }}
     permissions:
       contents: read
     # Hosted ubuntu-24.04 unless all of these hold: a merge group, in this
@@ -605,8 +803,13 @@ jobs:
     # these strings ignoring case, so Blacksmith selects the same as blacksmith.
     runs-on: ${{ (github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && ((vars.BACKEND_QUEUE_RUNNER == 'blacksmith' && needs.queue-pool.outputs.pool == 'blacksmith') || (vars.BACKEND_QUEUE_RUNNER == 'blacksmith-overflow' && needs.shard-runner.outputs.runner == 'blacksmith' && needs.queue-pool.outputs.pool == 'blacksmith'))) && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: ${{ matrix.timeout }}
+    # A merge group stops at its first red shard: the gate needs every shard,
+    # so the siblings cannot change the verdict, and the entry leaves the
+    # queue without waiting for the slowest shard. A shard is red only after
+    # its failed tests' one retry (Run shard). Pull requests and pushes run
+    # every shard, for the full list of failures.
     strategy:
-      fail-fast: false
+      fail-fast: ${{ github.event_name == 'merge_group' }}
       matrix: ${{ fromJSON(needs.changes.outputs.shards) }}
     defaults:
       run:
@@ -693,18 +896,30 @@ jobs:
       - name: Prefetch service images in the background
         # Pull-only on purpose: compose has no cross-invocation locking, so a
         # background `up` can race the health gate's `up` on container creation
-        # when pulls are cold and the uv cache is warm. Concurrent pulls of the
-        # same image are safe at the daemon level; the gate stays the only
-        # invocation that creates containers. Rate limits and transient
+        # when pulls are cold and the uv cache is warm. The gate stays the only
+        # invocation that creates containers, and it never pulls: it waits for
+        # this prefetch (environment/setup.sh) and runs `up --pull never`, so
+        # the only pull is the retried one here. Rate limits and transient
         # registry errors are retried (.github/scripts/registry-retry.sh). It
         # starts after the EE checkout, which drops its token, so the
         # candidate's script never runs beside that credential.
+        env:
+          SERVICES: ${{ matrix.suite == 'metrics' && 'test-db test-redis test-clickhouse' || '' }}
         run: |
-          nohup bash "$GITHUB_WORKSPACE/.github/scripts/registry-retry.sh" "Service image prefetch" docker compose -f docker-compose.test.yml -p futureagi-test pull --quiet > /tmp/compose-up.log 2>&1 &
+          rm -f "$RUNNER_TEMP/service-pull.status"
+          : > "$RUNNER_TEMP/service-pull.log"
+          nohup bash -c '
+            read -r -a services <<< "${SERVICES:-}"
+            bash "$GITHUB_WORKSPACE/.github/scripts/registry-retry.sh" "Service image prefetch" docker compose -f docker-compose.test.yml -p futureagi-test pull --quiet ${services[@]+"${services[@]}"}
+            echo "$?" > "$RUNNER_TEMP/service-pull.status"
+          ' >> "$RUNNER_TEMP/service-pull.log" 2>&1 &
 
       - uses: ./.github/actions/backend-test-packages/environment
         with:
-          profile: ${{ inputs.backend_setup || 'baseline' }}
+          profile: ${{ inputs.backend_setup || 'tuned' }}
+          services: ${{ matrix.suite == 'metrics' && 'test-db test-redis test-clickhouse' || '' }}
+          install-apt: ${{ matrix.suite != 'metrics' && 'true' || 'false' }}
+          include-torch: ${{ matrix.suite == 'agentic_eval' && 'true' || 'false' }}
           # The same setup steps on either pool. Off the hosted pool (the guard
           # above ran) the uv cache is off, neither restored nor saved, and the
           # apt packages cache under an mq-bs- key that no hosted, dev, main,
@@ -718,6 +933,8 @@ jobs:
         # artifact and no verdict reads it. The script bounds all its reads to
         # 60 s, so this timeout is only a backstop.
         timeout-minutes: 2
+        env:
+          SERVICES: ${{ matrix.suite == 'metrics' && 'test-db test-redis test-clickhouse' || '' }}
         run: python3 -I .ci/service_receipt.py "$RUNNER_TEMP/shard-receipt/services.json"
 
       - name: Fetch this run's pinned Temporal archive
@@ -748,6 +965,19 @@ jobs:
         env:
           RECIPE: ${{ steps.db-key.outputs.key }}
         run: |
+          # Pre-warm repo and hot runtime bytecode on idle CPUs during DB
+          # restore to eliminate the cold .pyc stampede across xdist workers.
+          (
+            site=$(.venv/bin/python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')
+            hot=()
+            for pkg in django rest_framework pydantic pytest _pytest clickhouse_connect clickhouse_driver sqlglot litellm openai temporalio celery psycopg; do
+              [[ -d "$site/$pkg" ]] && hot+=("$site/$pkg")
+            done
+            .venv/bin/python -m compileall -q -j 4 \
+              -x '(^|/)(\.venv|\.git|node_modules|model_serving|agentic_eval|code-executor|ee/cloud)/' \
+              . "${hot[@]}" >/dev/null 2>&1 || true
+          ) &
+          compile_pid=$!
           bash ../.github/actions/backend-test-packages/database/verify-record.sh "$RUNNER_TEMP/migrated-db" "$RECIPE"
           db=(docker compose -f docker-compose.test.yml -p futureagi-test exec -T test-db)
           "${db[@]}" createdb -U test_user test_tfc_test
@@ -756,10 +986,23 @@ jobs:
           # sidecar with FI_CH25_SCHEMA_APPLY_STRICT. The dump is Postgres only.
           CI_PRESEED_DIGEST="$RUNNER_TEMP/replayed" uv run pytest .ci/migrated_db.py -q
           cmp "$RUNNER_TEMP/replayed" "$RUNNER_TEMP/migrated-db/preseed"
+          wait "$compile_pid" || true
 
       - name: Migrate the test database from zero (no dump for this key)
         if: steps.saved-db.outcome != 'success'
         run: uv run pytest .ci/migrated_db.py --create-db -q
+
+      - name: Copy the migrated database for each pytest worker
+        # pytest-django gives xdist worker gwN the database test_tfc_test_gwN.
+        # A copy of the migrated one is kept (--reuse-db), not migrated again.
+        # Nothing to copy for one process (0 workers).
+        env:
+          WORKERS: ${{ matrix.suite != 'agentic_eval' && needs.changes.outputs.pytest_workers || '0' }}
+        run: |
+          db=(docker compose -f docker-compose.test.yml -p futureagi-test exec -T test-db)
+          for ((i = 0; i < WORKERS; i++)); do
+            "${db[@]}" createdb -U test_user -T test_tfc_test "test_tfc_test_gw$i"
+          done
 
       - name: Apply pinned sharding plan
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -768,11 +1011,11 @@ jobs:
           path: futureagi
 
       - name: Exercise terminal recording with the installed shard pytest
-        if: matrix.group == 1 && matrix.suite == 'main'
-        run: uv run --no-sync python -I .ci/test_collected_ids.py PluginProtocolTest RecordTest
+        if: matrix.group == 1 && matrix.suite == 'agentic_eval'
+        run: uv run --no-sync python -I .ci/test_collected_ids.py PluginProtocolTest RecordTest ImpactRecorderTest
 
       - name: Check capability fixtures before the legacy EE decorator (one process)
-        if: matrix.group == 1 && matrix.suite == 'main'
+        if: matrix.group == 1 && matrix.suite == 'agentic_eval'
         run: |
           uv run pytest -v -n 0 -o usefixtures=check_capability_isolation \
             'tfc/capabilities/tests/test_enforcement_matrix.py::TestExpiredDeniesLockedFeatures::test_unlocked_feature_allowed_when_expired[optimization]' \
@@ -782,16 +1025,25 @@ jobs:
             tfc/tests/test_ee_gating.py::TestRequireEEFeatureDecorator::test_sync_fn_passes_in_ee
 
       - name: Collect the eligible inventory without sharding
-        if: matrix.group == 1
+        if: matrix.group == 1 || (matrix.suite == 'main' && needs.gce.outputs.leg != 'gce')
         env:
           PYTHONPATH: .ci
+          SUITE: ${{ matrix.suite }}
+          GROUP: ${{ matrix.group }}
           SUITE_MARKERS: ${{ matrix.markers }}
+          SHARD_PLAN: ${{ matrix.suite == 'main' && needs.gce.outputs.leg != 'gce' && '.ci-shard-plan.json' || '' }}
         run: |
           mkdir -p "$RUNNER_TEMP/shard-receipt"
           # A failure in the independent inventory must not preempt the real shard.
           # The terminal verifier requires a successful exit as well as the inventory.
+          plan_args=()
+          if [[ -n ${SHARD_PLAN:-} ]]; then
+            plan_args=(--ci-shard-plan="$SHARD_PLAN" --ci-shard-group="$GROUP")
+          fi
           status=0
           uv run pytest --collect-only -q --ignore=tests/stress -p collected_ids \
+            --ci-suite="$SUITE" \
+            ${plan_args[@]+"${plan_args[@]}"} \
             --ci-eligible-ids="$RUNNER_TEMP/shard-receipt/eligible.json" \
             -m "($PYTEST_MARKERS) and $SUITE_MARKERS" > "$RUNNER_TEMP/collection.log" || status=$?
           printf '%s\n' "$status" > "$RUNNER_TEMP/shard-receipt/inventory-exit.txt"
@@ -800,16 +1052,35 @@ jobs:
       - name: Run shard
         id: run-shard
         env:
+          # Agentic eval stays one process: its serial tests need --dist loadgroup.
+          WORKERS: ${{ matrix.suite != 'agentic_eval' && needs.changes.outputs.pytest_workers || '0' }}
           SUITE: ${{ matrix.suite }}
           GROUP: ${{ matrix.group }}
           SHARDS: ${{ needs.changes.outputs.shards }}
           SUITE_MARKERS: ${{ matrix.markers }}
           SUITE_SPLITS: ${{ matrix.splits }}
+          SHARD_PLAN: ${{ matrix.suite == 'main' && needs.gce.outputs.leg != 'gce' && '.ci-shard-plan.json' || '' }}
           DB_KEY: ${{ steps.db-key.outputs.key }}
           PYTHONPATH: .ci
+          # Dev pushes only: record which files each test file runs, for the
+          # test-impact-map (timings job). Nothing reads it to pick tests yet.
+          CI_IMPACT_MAP: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && 'record' || '' }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/shard-receipt"
+          impact=
+          if [[ ${CI_IMPACT_MAP:-} == record ]]; then
+            mkdir -p "$RUNNER_TEMP/impact-data"
+            impact=--ci-impact-map=$RUNNER_TEMP/impact-data/impact.json
+          fi
+          plan_args=()
+          if [[ -n ${SHARD_PLAN:-} ]]; then
+            plan_args=(
+              --ci-shard-plan="$SHARD_PLAN"
+              --ci-collected-shared-ids="$RUNNER_TEMP/shard-receipt/collected-ids-shared.txt"
+              --ci-shard-plan-digest="$RUNNER_TEMP/shard-receipt/shard-plan.sha256"
+            )
+          fi
           ee=oss
           if [[ $IS_INTERNAL_RUN == true ]]; then ee=$(git -C ee/cloud rev-parse HEAD); fi
           [[ $(git rev-parse HEAD) == "$GITHUB_SHA" ]]
@@ -819,12 +1090,26 @@ jobs:
             --arg durations "$(sha256sum .test_durations | cut -d' ' -f1)" \
             --arg temporal "$(sha256sum "$TEMPORAL_TEST_SERVER" | cut -d' ' -f1)" \
             '$ARGS.named' > "$RUNNER_TEMP/shard-receipt/receipt.json"
+          retry=$RUNNER_TEMP/shard-retry
+          mkdir -p "$retry"
+          # A worker that dies (the hang watchdog) ends the session, as one process does.
+          # worksteal: an idle worker takes queued tests from a busy one
+          # (--dist load pre-assigns them and leaves workers idle at the end).
+          xdist=
+          if (( ${WORKERS:-0} > 1 )); then
+            xdist=$WORKERS
+            echo "Pytest workers: $WORKERS" >> "$GITHUB_STEP_SUMMARY"
+          fi
           # pytest.ini adds -v; -q restores compact module progress. Verbose
           # auto-generated parameter IDs can exceed 1 MiB and stall Actions log
           # processing after the tests have passed. Keep full JUnit results.
-          uv run pytest -q -ra --ignore=tests/stress -p collected_ids \
+          status=0
+          uv run pytest -q -ra --ignore=tests/stress -p collected_ids ${xdist:+-n "$xdist" --max-worker-restart=0 --dist worksteal} \
+            --ci-suite="$SUITE" \
+            ${plan_args[@]+"${plan_args[@]}"} \
             --ci-collected-ids="$RUNNER_TEMP/shard-receipt/collected-ids.txt" \
             --ci-terminal-ids="$RUNNER_TEMP/shard-receipt/terminal.jsonl" \
+            --ci-failed-ids="$retry/failed-ids.txt" \
             --ci-test-timeout=${{ matrix.suite == 'metrics' && 1500 || 600 }} \
             --ci-test-timeout-overrides=.ci/test_timeout_overrides.json \
             --ci-hang-dump="$RUNNER_TEMP/shard-receipt/hang-traceback.txt" \
@@ -834,8 +1119,52 @@ jobs:
             --durations-path .test_durations \
             --durations=25 --durations-min=1.0 \
             ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && '--store-durations' || '' }} \
-            --junitxml=junit-${{ matrix.group }}.xml
+            ${impact:+"$impact"} \
+            --junitxml=junit-${{ matrix.group }}.xml || status=$?
+          # A finished session (exit 1, the file written at its end; the hang
+          # watchdog writes none) with 1 to 10 failed tests re-runs them once,
+          # in a new process: more failures are a break, not a flake. The ids
+          # are read from the file (pytest's @file), since one can exceed the
+          # argument size limit. The shard passes only if each of them passes
+          # again; terminal parity reads the retry's receipt as well
+          # (check_collected_ids.py apply_retries). No splitting, no durations,
+          # no collection record: those belong to the first pass.
+          failed=0
+          if [[ $status == 1 && -f $retry/failed-ids.txt ]]; then failed=$(( $(wc -l < "$retry/failed-ids.txt") )); fi
+          if (( failed >= 1 && failed <= 10 )); then
+            retried=$RUNNER_TEMP/shard-receipt/terminal-retry.jsonl
+            echo "::group::Retry of $failed failed test(s)"
+            status=0
+            uv run pytest -q -ra -n 0 -p collected_ids \
+              --ci-terminal-ids="$retried" \
+              --ci-test-timeout=${{ matrix.suite == 'metrics' && 1500 || 600 }} \
+              --ci-test-timeout-overrides=.ci/test_timeout_overrides.json \
+              --ci-hang-dump="$RUNNER_TEMP/shard-receipt/hang-traceback.txt" \
+              -m "($PYTEST_MARKERS) and $SUITE_MARKERS" \
+              "@$retry/failed-ids.txt" || status=$?
+            echo "::endgroup::"
+            # pytest exits 0 when an id selects nothing: count the retry's rows.
+            if [[ $status == 0 && ! -f $retried ]]; then
+              status=1
+            elif [[ $status == 0 ]] && (( $(wc -l < "$retried") != failed )); then
+              status=1
+            fi
+            if [[ $status == 0 ]]; then
+              # Full ids: the receipt's labels are cut at 300 characters.
+              jq -Rn --arg suite "$SUITE" --argjson group "$GROUP" --arg sha "$GITHUB_SHA" \
+                '{suite: $suite, group: $group, sha: $sha, passed_on_retry: [inputs]}' \
+                "$retry/failed-ids.txt" > "flaky-tests-$SUITE-$GROUP.json"
+              echo "::warning title=Flaky tests::$failed test(s) failed, then passed on retry (step summary; flaky-tests-$SUITE-$GROUP.json in junit-results-$SUITE-$GROUP)"
+              {
+                echo "### Passed on retry (flaky): $failed"
+                echo '```'
+                cat "$retry/failed-ids.txt"
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
           echo "Restore through last test: $(( $(date +%s) - $(cat "$RUNNER_TEMP/backend-setup-start") ))s" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
 
       - name: Upload JUnit results
         # Skip when the shard never ran: a missing-file error here would bury
@@ -844,7 +1173,11 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: junit-results-${{ matrix.suite }}-${{ matrix.group }}
-          path: futureagi/junit-${{ matrix.group }}.xml
+          # The tests that passed on retry ride along: a merge group's run
+          # lists its artifacts in one page (gce_route RERUN_PARITY_PAGES).
+          path: |
+            futureagi/junit-${{ matrix.group }}.xml
+            futureagi/flaky-tests-${{ matrix.suite }}-${{ matrix.group }}.json
           overwrite: true
           if-no-files-found: error
 
@@ -869,10 +1202,23 @@ jobs:
           include-hidden-files: true
           overwrite: true
 
+      - name: Upload impact data (dev pushes only)
+        # The timings job merges these into test-impact-map only when every
+        # leg passed and uploaded one. A shard whose recorder wrote nothing
+        # uploads nothing (ignore); the map then waits for the next push.
+        if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: impact-data-${{ matrix.suite }}-${{ matrix.group }}
+          path: ${{ runner.temp }}/impact-data/impact.json
+          retention-days: 3
+          overwrite: true
+          if-no-files-found: ignore
+
       - name: Dump service logs on failure
         if: failure()
         run: |
-          cat /tmp/compose-up.log || true
+          cat "$RUNNER_TEMP/service-pull.log" || true
           docker compose -f docker-compose.test.yml -p futureagi-test ps
           docker compose -f docker-compose.test.yml -p futureagi-test logs --tail 200
 
@@ -882,59 +1228,113 @@ jobs:
     # sharing one database, so the shards deselect them. This job runs them
     # against two Granian workers on the test database pytest creates.
     name: SAML multiworker races
-    # plan: this run's verified lock wheels (en-core-web-sm).
+    # plan: this run's verified lock wheels (en-core-web-sm, hdbscan) and DB dump.
     needs: [changes, plan, queue-pool]
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && needs.changes.outputs.backend == 'true' }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && needs.changes.outputs.backend == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: 20
     defaults:
       run:
         working-directory: futureagi
     env:
+      LITELLM_MODE: PRODUCTION
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
       CH25_DATABASE: test_tfc
       CH_DATABASE: test_tfc
+      FI_CH_TEST_SIDECAR_NATIVE_PORT: "19000"
+      FI_CH_TEST_SIDECAR_HTTP_PORT: "18123"
+      FI_CH25_SCHEMA_APPLY_STRICT: "1"
       PYTHONHASHSEED: "0"
+      UV_PYTHON: "3.12.3"
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: ${{ needs.queue-pool.outputs.pool != 'blacksmith' }}
 
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with:
           enable-cache: ${{ needs.queue-pool.outputs.pool != 'blacksmith' }}
+          prune-cache: false
+          cache-suffix: no-torch-v2
           cache-dependency-glob: futureagi/uv.lock
 
       - uses: ./.github/actions/backend-test-packages
         with:
           cache-key-prefix: ${{ needs.queue-pool.outputs.pool == 'blacksmith' && 'mq-bs-' || '' }}
 
-      - name: Install dependencies
-        run: uv sync --frozen --all-extras --no-install-package en-core-web-sm
-
-      - uses: ./.github/actions/backend-test-packages/lock-wheels
-
       - name: Start test services
+        # Overlap service image pull/startup with frozen dependency sync.
         # Only the pull retries; a failed `up` is a real service failure.
         run: |
-          bash "$GITHUB_WORKSPACE/.github/scripts/registry-retry.sh" "Service image pull" docker compose -f docker-compose.test.yml -p futureagi-test pull --quiet
-          docker compose -f docker-compose.test.yml -p futureagi-test up -d --wait --wait-timeout 180
+          (
+            bash "$GITHUB_WORKSPACE/.github/scripts/registry-retry.sh" "Service image pull" docker compose -f docker-compose.test.yml -p futureagi-test pull --quiet test-db test-redis test-clickhouse &&
+            docker compose -f docker-compose.test.yml -p futureagi-test up -d --pull never --wait --wait-timeout 180 test-db test-redis test-clickhouse
+          ) > "$RUNNER_TEMP/saml-services.log" 2>&1 &
+          service_pid=$!
+          torch_pkgs=$(python3 -I .ci/lock_wheels.py skip-torch-cuda uv.lock)
+          torch_skip_flags=()
+          while IFS= read -r pkg; do
+            [[ -n $pkg ]] && torch_skip_flags+=(--no-install-package "$pkg")
+          done <<< "$torch_pkgs"
+          sync_status=0
+          uv sync --frozen --all-extras --no-install-package en-core-web-sm --no-install-package hdbscan --no-compile-bytecode --link-mode hardlink ${torch_skip_flags[@]+"${torch_skip_flags[@]}"} || sync_status=$?
+          service_status=0
+          wait "$service_pid" || service_status=$?
+          cat "$RUNNER_TEMP/saml-services.log"
+          if (( sync_status || service_status )); then
+            printf 'dependency sync=%d service health=%d\n' "$sync_status" "$service_status" >&2
+            exit 1
+          fi
+
+      - uses: ./.github/actions/backend-test-packages/lock-wheels
+        with:
+          built: "true"
+
+      - name: Key of the migrated database for this checkout
+        id: db-key
+        run: |
+          key=$(bash ../.github/actions/backend-test-packages/database/key.sh)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch the saved dump only for the identical recipe
+        id: saved-db
+        if: needs.plan.outputs.db_artifact != '' && needs.plan.outputs.db_recipe == steps.db-key.outputs.key
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.plan.outputs.db_artifact }}
+          path: ${{ runner.temp }}/migrated-db
+
+      - name: Restore the migrated database (exact key hit only)
+        if: steps.saved-db.outcome == 'success'
+        env:
+          RECIPE: ${{ steps.db-key.outputs.key }}
+        run: |
+          bash ../.github/actions/backend-test-packages/database/verify-record.sh "$RUNNER_TEMP/migrated-db" "$RECIPE"
+          db=(docker compose -f docker-compose.test.yml -p futureagi-test exec -T test-db)
+          "${db[@]}" createdb -U test_user test_tfc_test
+          python3 -I .ci/db_dump.py restore "$RUNNER_TEMP/migrated-db/dump.sql.gz" test_user test_tfc_test "${db[@]}"
+          CI_PRESEED_DIGEST="$RUNNER_TEMP/replayed" uv run pytest .ci/migrated_db.py -q
+          cmp "$RUNNER_TEMP/replayed" "$RUNNER_TEMP/migrated-db/preseed"
 
       - name: Create and migrate the test database
-        # Collecting the module needs the database; without SAML_MULTIWORKER
-        # every case skips, and --reuse-db (pytest.ini) keeps the database.
+        # Fallback on dump miss: collecting the module needs the database;
+        # without SAML_MULTIWORKER every case skips, and --reuse-db keeps it.
+        if: steps.saved-db.outcome != 'success'
         run: uv run pytest saml2_auth/tests/test_multiworker.py -m multiworker --create-db -q
 
       - name: Run the races against two workers
         run: |
+          : > "$RUNNER_TEMP/saml-worker.pids"
           for port in 38001 38002; do
             DJANGO_SETTINGS_MODULE=tfc.settings.test PG_DB=test_tfc_test \
             BASE_URL=http://127.0.0.1:38001 APP_URL=127.0.0.1:38001 \
             SAML_TX_B_BARRIERS_ENABLED=1 \
-              uv run granian --interface asgi --host 127.0.0.1 --port "$port" \
+              .venv/bin/granian --interface asgi --host 127.0.0.1 --port "$port" \
               --workers 1 tfc.asgi:application > "$RUNNER_TEMP/worker-$port.log" 2>&1 &
+            printf '%s\n' "$!" >> "$RUNNER_TEMP/saml-worker.pids"
           done
           for port in 38001 38002; do
-            timeout 120 bash -c "until curl -s -o /dev/null http://127.0.0.1:$port/health/; do sleep 2; done"
+            timeout 120 bash -c "until curl -s -o /dev/null http://127.0.0.1:$port/health/; do sleep 1; done"
           done
           SAML_MULTIWORKER=1 SAML_WORKER_URLS=http://127.0.0.1:38001,http://127.0.0.1:38002 \
             uv run pytest saml2_auth/tests/test_multiworker.py -m multiworker -q -ra
@@ -946,29 +1346,73 @@ jobs:
           docker compose -f docker-compose.test.yml -p futureagi-test logs --tail 100
 
       - name: Stop the workers
-        # The two `uv run granian` workers above run in the background and
-        # hold uv's cache lock. If they are still alive, setup-uv's post step
-        # waits the full lock timeout (300 s) to prune the cache and then
-        # fails with exit code 2, turning this job red after the races pass.
         if: always()
         run: |
-          pkill -TERM -f 'granian --interface asgi' || true
-          for _ in $(seq 1 15); do pgrep -f 'granian --interface asgi' >/dev/null || exit 0; sleep 1; done
-          pkill -KILL -f 'granian --interface asgi' || true
+          pids=()
+          if [[ -f "$RUNNER_TEMP/saml-worker.pids" ]]; then
+            mapfile -t pids < "$RUNNER_TEMP/saml-worker.pids"
+          fi
+          for pid in "${pids[@]}"; do
+            [[ -n $pid ]] && kill -TERM "$pid" 2>/dev/null || true
+          done
+          for _ in $(seq 1 10); do
+            alive=0
+            for pid in "${pids[@]}"; do
+              if [[ -n $pid ]] && kill -0 "$pid" 2>/dev/null; then alive=1; break; fi
+            done
+            (( alive == 0 )) && break
+            sleep 0.5
+          done
+          for pid in "${pids[@]}"; do
+            [[ -n $pid ]] && kill -KILL "$pid" 2>/dev/null || true
+          done
+          pkill -KILL -f '[g]ranian --interface asgi' 2>/dev/null || true
 
   migrated-database:
-    # The control for every shard that restored the saved dump: it migrates
-    # this checkout from zero and fails the run if the dump differs. It runs
-    # beside the shards, never before them. On dev pushes it saves the next
-    # public dump (.github/actions/backend-test-packages/database).
+    # The control for every shard that restored the plan job's dump, saved or
+    # migrated by the plan itself: it migrates this checkout from zero and
+    # fails the run if the dump differs. It runs beside the shards, never
+    # before them. It saves the next public dump on dev pushes, and on pull
+    # requests from this repository and merge groups into dev whose plan
+    # found no saved one, so the runs after a new migration restore instead
+    # of migrating (.github/actions/backend-test-packages/database). A merge
+    # group saves only when every queued pull request comes from this
+    # repository: never one that holds a fork's pull request (the members
+    # step below). Its dump is then taken under the same checks as a dev
+    # push's (futureagi/.ci/fetch_migrated_db.py).
     name: Fresh migrate and database dump
     needs: [changes, plan]
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && needs.changes.outputs.backend == 'true' }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && needs.changes.outputs.backend == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: read # a merge group's fork check reads each member's pull request
     env: *backend_database_env
     steps:
       - uses: actions/checkout@v4
+      - name: Save only a merge group whose pull requests all come from this repository
+        # A fork could change a helper a migration imports: the migrate-inputs
+        # key does not cover it, and the control below compares the dump with
+        # a migrate of that same code, so it cannot tell. The check runs from
+        # the landed dev tip (merge_group_forks.py --save-gate), never from
+        # this group's own code. A fork member, an API error, or a dev tip
+        # whose script has no save gate writes no save=true: no save.
+        id: members
+        if: github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/dev' && needs.plan.outputs.db_reused != 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.event.merge_group.base_ref }}
+        run: |
+          check="$RUNNER_TEMP/merge_group_forks.py"
+          if git fetch --no-tags --quiet --depth=1 origin "$BASE_REF" &&
+            git show FETCH_HEAD:.github/scripts/merge_group_forks.py > "$check"; then
+            python3 -I "$check" --save-gate
+          else
+            echo "::notice title=Database dump::not saving this merge group's dump: could not read the fork check from dev"
+          fi
       - name: Derive the release pointer (internal runs only)
         # Empty unless this is a release-please pull request into main; then
         # EE pairs only with the release train's pointer (checkout-ee).
@@ -987,10 +1431,12 @@ jobs:
 
       - uses: ./.github/actions/backend-test-packages/database
         with:
-          profile: ${{ inputs.backend_setup || 'baseline' }}
+          profile: ${{ inputs.backend_setup || 'tuned' }}
           artifact: ${{ needs.plan.outputs.db_artifact }}
           recipe: ${{ needs.plan.outputs.db_recipe }}
-          save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
+          forward: ${{ needs.plan.outputs.db_forward }}
+          save: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && needs.changes.outputs.internal == 'true' && needs.plan.outputs.db_reused != 'true') || (github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/dev' && needs.plan.outputs.db_reused != 'true' && steps.members.outputs.save == 'true') }}
+          record-inputs: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
       - name: Upload the files the fresh migrate touched (observation only)
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -1008,9 +1454,9 @@ jobs:
   agentic-eval:
     # This suite has its own pytest root and is excluded from the backend shards.
     name: Evaluator test setup and offline suite
-    # plan: this run's verified lock wheels (en-core-web-sm).
+    # plan: this run's verified lock wheels (en-core-web-sm) and migrated DB dump.
     needs: [changes, plan, queue-pool]
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && needs.changes.outputs.backend == 'true' }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && needs.changes.outputs.backend == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: 25
     defaults:
@@ -1021,38 +1467,75 @@ jobs:
       LITELLM_LOCAL_MODEL_COST_MAP: "True"
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       NLTK_DOWNLOAD_MISSING: "false"
+      CH25_DATABASE: test_tfc
+      CH_DATABASE: test_tfc
+      FI_CH_TEST_SIDECAR_NATIVE_PORT: "19000"
+      FI_CH_TEST_SIDECAR_HTTP_PORT: "18123"
       PYTHONHASHSEED: "0"
+      UV_PYTHON: "3.12.3"
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: ${{ needs.queue-pool.outputs.pool != 'blacksmith' }}
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with:
           enable-cache: ${{ needs.queue-pool.outputs.pool != 'blacksmith' }}
           cache-dependency-glob: futureagi/uv.lock
       - uses: ./.github/actions/backend-test-packages
         with:
           cache-key-prefix: ${{ needs.queue-pool.outputs.pool == 'blacksmith' && 'mq-bs-' || '' }}
-      - name: Install frozen backend and test dependencies
-        run: uv sync --frozen --extra dev --no-install-package en-core-web-sm
-      - uses: ./.github/actions/backend-test-packages/lock-wheels
       - name: Start test dependencies
+        # Overlap service image pull/startup with frozen dependency sync.
         # Only the pull retries; a failed `up` is a real service failure.
         run: |
-          bash "$GITHUB_WORKSPACE/.github/scripts/registry-retry.sh" "Service image pull" docker compose -f docker-compose.test.yml -p futureagi-test pull --quiet
-          docker compose -f docker-compose.test.yml -p futureagi-test up -d --wait --wait-timeout 180
+          (
+            bash "$GITHUB_WORKSPACE/.github/scripts/registry-retry.sh" "Service image pull" docker compose -f docker-compose.test.yml -p futureagi-test pull --quiet test-db test-redis test-clickhouse &&
+            docker compose -f docker-compose.test.yml -p futureagi-test up -d --pull never --wait --wait-timeout 180 test-db test-redis test-clickhouse
+          ) > "$RUNNER_TEMP/eval-services.log" 2>&1 &
+          service_pid=$!
+          sync_status=0
+          uv sync --frozen --extra dev --no-install-package en-core-web-sm --no-compile-bytecode --link-mode hardlink || sync_status=$?
+          service_status=0
+          wait "$service_pid" || service_status=$?
+          cat "$RUNNER_TEMP/eval-services.log"
+          if (( sync_status || service_status )); then
+            printf 'dependency sync=%d service health=%d\n' "$sync_status" "$service_status" >&2
+            exit 1
+          fi
+      - uses: ./.github/actions/backend-test-packages/lock-wheels
+      - name: Key of the migrated database for this checkout
+        id: db-key
+        run: |
+          key=$(bash ../.github/actions/backend-test-packages/database/key.sh)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+      - name: Fetch the saved dump only for the identical recipe
+        id: saved-db
+        if: needs.plan.outputs.db_artifact != '' && needs.plan.outputs.db_recipe == steps.db-key.outputs.key
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.plan.outputs.db_artifact }}
+          path: ${{ runner.temp }}/migrated-db
+      - name: Restore the migrated database (exact key hit only)
+        if: steps.saved-db.outcome == 'success'
+        env:
+          RECIPE: ${{ steps.db-key.outputs.key }}
+        run: |
+          bash ../.github/actions/backend-test-packages/database/verify-record.sh "$RUNNER_TEMP/migrated-db" "$RECIPE"
+          db=(docker compose -f docker-compose.test.yml -p futureagi-test exec -T test-db)
+          "${db[@]}" createdb -U test_user test_tfc_test
+          python3 -I .ci/db_dump.py restore "$RUNNER_TEMP/migrated-db/dump.sql.gz" test_user test_tfc_test "${db[@]}"
+          CI_PRESEED_DIGEST="$RUNNER_TEMP/replayed" uv run pytest .ci/migrated_db.py -q
+          cmp "$RUNNER_TEMP/replayed" "$RUNNER_TEMP/migrated-db/preseed"
       - name: Run evaluator suite from the backend working directory
         id: evaluator-suite
         # The backend cwd is required by existing fixtures' relative paths.
         # Keep the nested root: importing the parent conftest would hide a
-        # regression in agentic_eval's own Django setup.
+        # regression in agentic_eval's own Django setup. --reuse-db reuses the
+        # restored dump above (or migrates from zero if no dump matched).
         run: |
           uv run --no-sync python -m pytest \
             -c agentic_eval/pytest.ini --confcutdir=agentic_eval agentic_eval \
-            -q -ra --color=no --junitxml=agentic-eval-junit.xml
+            --reuse-db -q -ra --color=no --junitxml=agentic-eval-junit.xml
       - name: Retain evaluator results
         if: ${{ !cancelled() && steps.evaluator-suite.conclusion != 'skipped' }}
         uses: actions/upload-artifact@v4
@@ -1067,7 +1550,7 @@ jobs:
   extended-overlay:
     name: Extended overlay cloud tests
     needs: [changes, plan]
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && needs.changes.outputs.backend == 'true' && needs.changes.outputs.internal == 'true' }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && needs.changes.outputs.backend == 'true' && needs.changes.outputs.internal == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env: *backend_database_env
@@ -1092,7 +1575,7 @@ jobs:
         with: *ee_checkout
       - uses: ./.github/actions/backend-test-packages/environment
         with:
-          profile: ${{ inputs.backend_setup || 'baseline' }}
+          profile: ${{ inputs.backend_setup || 'tuned' }}
       # The shared frozen --all-extras install includes audio. Do not resync
       # here: lock-wheels has already installed the verified model artifact.
       - name: Verify the audio extra in the shard environment
@@ -1495,8 +1978,9 @@ jobs:
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && needs.gce.result == 'success' && needs.gce.outputs.leg == 'gce' && needs.gce-result.result == 'success' && needs.gce-result.outputs.rerun != '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ matrix.timeout }}
+    # As the test job: a merge group stops at its first red shard.
     strategy:
-      fail-fast: false
+      fail-fast: ${{ github.event_name == 'merge_group' }}
       matrix: ${{ fromJSON(needs.gce-result.outputs.rerun) }}
     defaults:
       run:
@@ -1587,9 +2071,11 @@ jobs:
     # Save the merged .test_durations as both a cache and a run artifact:
     # refs that cannot restore dev's caches can still plan from its timings. Not a
     # dependency of "Backend Tests Pass": a failure here costs balance, not
-    # correctness, and it still turns this run red.
+    # correctness, and it still turns this run red. The impact map steps at
+    # the end never do: each continues on error, so the timings above stay
+    # the run's result.
     name: Save test timings (dev pushes)
-    needs: [plan, test]
+    needs: [changes, plan, test]
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -1626,6 +2112,106 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           overwrite: true
+      # The test impact map: which test files ran, read or listed each
+      # repository file on this commit. Only when every planned leg passed and
+      # delivered its piece; otherwise the previous map stays the newest.
+      # The impact-log job of pull requests reads it (ci_impact.py).
+      - name: Fetch the shards' impact data
+        id: impact-data
+        if: needs.test.result == 'success'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/download-artifact@v4
+        with:
+          pattern: impact-data-*
+          path: ${{ runner.temp }}/impact/pieces
+      - name: Merge the impact map (every planned leg or none)
+        id: impact-map
+        if: steps.impact-data.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          SHARDS: ${{ needs.changes.outputs.shards }}
+        run: |
+          python3 -I futureagi/.ci/merge_impact_map.py \
+            "$RUNNER_TEMP/impact/pieces" . "$RUNNER_TEMP/impact/map/impact-map.json"
+      - name: Save the impact map
+        if: steps.impact-map.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-impact-map
+          path: ${{ runner.temp }}/impact/map/impact-map.json
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
+  impact-log:
+    # Log mode for coverage-based test selection (BACKEND_IMPACT_MODE=log).
+    # Every test still runs. After the shards, this writes what each
+    # selection arm (ci_impact.py) would have skipped, its test-minutes, and
+    # which failing tests it would have skipped. Nothing reads it to decide a
+    # check: no job needs this one, it is not a need of "Backend Tests Pass",
+    # and the job continues on error, so its failure leaves the run's result
+    # alone. Ordinary pull requests into dev from this repository only.
+    name: Impact log (no effect on checks)
+    needs: [changes, test]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && vars.BACKEND_IMPACT_MODE == 'log' && github.workflow == 'Backend CI' && github.base_ref == 'dev' && github.event.pull_request.head.repo.full_name == github.repository && needs.changes.outputs.backend == 'true' && (needs.test.result == 'success' || needs.test.result == 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    permissions:
+      contents: read
+      actions: read # the newest dev push's test-impact-map artifact
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Fetch this run's sharding plan
+        uses: actions/download-artifact@v4
+        with:
+          name: test-durations-plan
+          path: ${{ runner.temp }}/impact/plan
+      - name: Fetch the main suite's shard receipts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: collected-ids-main-*
+          path: ${{ runner.temp }}/impact/receipts
+      - name: Log what each selection arm would skip
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SCOPE: ${{ needs.changes.outputs.scope }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_REF: ${{ github.head_ref }}
+          CI_FULL_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'ci:full') }}
+          BACKEND_FULL_ON_PULL_REQUESTS: ${{ vars.BACKEND_FULL_ON_PULL_REQUESTS }}
+        # The base's blob, as the changes job runs ci_scope.py: the pull
+        # request cannot rewrite the rule it is measured by.
+        run: |
+          policy=$(jq -r '.policy_base // empty' <<<"$SCOPE")
+          if ! [[ $policy =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "$policy:.github/scripts/ci_impact.py"; then
+            echo "::notice title=Impact log::The base has no ci_impact.py; nothing to log."
+            exit 0
+          fi
+          # ci_impact.py imports the same base's ci_scope.py (GLOBAL_INPUTS).
+          mkdir -p "$RUNNER_TEMP/impact-policy"
+          git show "$policy:.github/scripts/ci_impact.py" > "$RUNNER_TEMP/impact-policy/ci_impact.py"
+          git show "$policy:.github/scripts/ci_scope.py" > "$RUNNER_TEMP/impact-policy/ci_scope.py"
+          python3 -I "$RUNNER_TEMP/impact-policy/ci_impact.py" log \
+            --timings "$RUNNER_TEMP/impact/plan/.test_durations" \
+            --receipts "$RUNNER_TEMP/impact/receipts" \
+            --out "$RUNNER_TEMP/impact/impact-log.json"
+      - name: Keep the record for the gate analysis
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: impact-log
+          path: ${{ runner.temp }}/impact/impact-log.json
+          if-no-files-found: ignore
+          retention-days: 14
+          overwrite: true
 
   collection:
     # pytest-split runs each test exactly once only when every shard collects
@@ -1638,7 +2224,10 @@ jobs:
     # this run. Skipped otherwise; its result is not read here.
     needs: [changes, test, queue-pool, gce, gce-records, gce-result, gce-rerun]
     # The shards ran as the hosted test job, or on the GCE pool (gce leg).
-    if: ${{ !cancelled() && (needs.test.result != 'skipped' || needs.gce.outputs.leg == 'gce') }}
+    # Not in a merge group whose hosted shards failed or were cancelled
+    # (fail-fast leaves the siblings without records): the gate is red
+    # anyway, and the entry leaves the queue sooner.
+    if: ${{ !cancelled() && (needs.test.result != 'skipped' || needs.gce.outputs.leg == 'gce') && (github.event_name != 'merge_group' || needs.test.result == 'success' || needs.test.result == 'skipped') }}
     runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 5
     # No permissions block: the workflow default (contents: read), as before
@@ -1688,7 +2277,8 @@ jobs:
           python3 -I futureagi/.ci/check_collected_ids.py "$(jq '.include | length' <<<"$SHARDS")" \
             "$RUNNER_TEMP"/collected/*/collected-ids.txt
       - name: Name weight floors whose test no shard collected (warns only)
-        if: ${{ !cancelled() }}
+        # The floors name Metrics tests: a run without its legs collects none.
+        if: ${{ !cancelled() && needs.changes.outputs.metrics == 'true' }}
         run: python3 -I futureagi/.ci/duration_floors.py check futureagi/.ci/test_duration_floors.json "$RUNNER_TEMP"/collected/*/collected-ids.txt
 
   terminal-parity:
@@ -1699,7 +2289,8 @@ jobs:
       actions: read
     name: Backend terminal inventory qualification
     needs: [changes, test, queue-pool, gce, gce-result, gce-rerun]
-    if: ${{ !cancelled() && (needs.test.result != 'skipped' || needs.gce.outputs.leg == 'gce') }}
+    # As collection: not in a merge group whose hosted shards are red.
+    if: ${{ !cancelled() && (needs.test.result != 'skipped' || needs.gce.outputs.leg == 'gce') && (github.event_name != 'merge_group' || needs.test.result == 'success' || needs.test.result == 'skipped') }}
     runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     # Usually about 15 s. Room for the listings to catch up (90 s of pauses)
     # while API reads are also being retried, so a run that still lacks a
@@ -1784,18 +2375,26 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
+          # For a later push that only merges dev (ci_scope.carry_source):
+          # the pull request's own patch, and whether the Metrics legs ran.
+          PLAN: ${{ needs.changes.outputs.scope }}
+          METRICS: ${{ needs.changes.outputs.metrics }}
         run: |
           set -euo pipefail
           commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA")
           # GITHUB_SHA is the merge of the head onto the base tip this run used.
           jq -e --arg head "$HEAD_SHA" '(.parents | length) == 2 and .parents[1].sha == $head' <<<"$commit" > /dev/null
           mkdir -p "$RUNNER_TEMP/ci-candidate"
+          # An unreadable plan records null, which no later push can match.
+          own_diff=$(jq -c '.own_diff_sha256 | strings // null' <<<"$PLAN" 2> /dev/null || true)
           jq -n --arg kind "$KIND" --argjson pr "$PR" --arg head "$HEAD_SHA" --arg base_ref "$BASE_REF" \
             --arg base_sha "$(jq -r '.parents[0].sha' <<<"$commit")" --arg merge_sha "$GITHUB_SHA" \
             --arg merge_tree "$(jq -r '.commit.tree.sha' <<<"$commit")" \
             --argjson run_id "$GITHUB_RUN_ID" --argjson run_attempt "$GITHUB_RUN_ATTEMPT" --arg scope "$SCOPE" \
+            --argjson own_diff "${own_diff:-null}" --argjson metrics "$([[ $METRICS == true ]] && echo true || echo false)" \
             '{schema: 1, kind: $kind, scope: $scope, pr: $pr, head_sha: $head, base_ref: $base_ref, base_sha: $base_sha,
-              merge_sha: $merge_sha, merge_tree: $merge_tree, run_id: $run_id, run_attempt: $run_attempt}' \
+              merge_sha: $merge_sha, merge_tree: $merge_tree, run_id: $run_id, run_attempt: $run_attempt,
+              own_diff_sha256: $own_diff, metrics: $metrics}' \
             | tee "$RUNNER_TEMP/ci-candidate/receipt.json"
       - uses: actions/upload-artifact@v4
         with:
@@ -1824,6 +2423,9 @@ jobs:
         code-executor-base-pin,
         queue-pool,
       ]
+    # Never skipped, a draft's run included: a skipped required check counts
+    # as passing for every pull request on this head commit. On a draft the
+    # suites skipped, so the last step fails the gate.
     if: ${{ always() }}
     runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 5
@@ -1834,7 +2436,25 @@ jobs:
         name: Require exactly the outcomes the change plan selected
         env:
           NEEDS: ${{ toJSON(needs) }}
+          SCOPE: ${{ needs.changes.outputs.scope }}
+          BACKEND: ${{ needs.changes.outputs.backend }}
+        # The summary says what ran and never decides the verdict: the jq
+        # below is the last command, and policy tests read the script from
+        # here to the end of this file.
         run: |
+          {
+            if jq -e '.backend_left_to_queue == true' <<<"$SCOPE" > /dev/null 2>&1; then
+              echo "Backend suite skipped on this pull request: no app ran. Every changed path is frontend, docs, e2e or Markdown that no backend test reads. The merge queue runs the full suite. To run it here, add the ci:full label: the Backend CI full label workflow re-runs this run once it ends (on a fork pull request, re-run all jobs by hand)."
+            elif run=$(jq -e '.backend_carried_from | numbers' <<<"$SCOPE" 2> /dev/null); then
+              echo "Backend suite carried: this push only merged dev, and the pull request's own patch is byte-identical to the previous head's, which passed the full suite in run $run. The merge queue tests the new base. To run it here, add the ci:full label: the Backend CI full label workflow re-runs this run once it ends."
+            elif jq -e '.metrics_left_to_queue == true' <<<"$SCOPE" > /dev/null 2>&1; then
+              echo "Backend suite ran without the Metrics suite: no changed path is a Metrics input (futureagi/tracer/** or a global input, ci_scope.py METRICS_INPUTS). The rollup and the merge queue run it. To run it here, add the ci:full label: the Backend CI full label workflow re-runs this run once it ends (on a fork pull request, re-run all jobs by hand)."
+            elif [[ $BACKEND == true ]]; then
+              echo "Backend suite: full. Every app ran."
+            else
+              echo "Backend suite not selected: $(jq -r '.reason // "unknown"' <<<"$SCOPE" 2> /dev/null)."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY" || true
           jq -e '
             def flag: if . == "true" then true elif . == "false" then false else error("invalid plan flag") end;
             def status: if . then "success" else "skipped" end;
@@ -1890,9 +2510,17 @@ jobs:
               end;
             .changes.outputs as $p | ($p.backend|flag) as $b | ($p.metrics|flag) as $m |
             ($p.update_safety|flag) as $u | ($p.executor_base|flag) as $x | ($p.internal|flag) as $i |
-            .changes.result == "success" and .["policy-self-test"].result == "success" and ($m == $b) and
+            .changes.result == "success" and .["policy-self-test"].result == "success" and (($m | not) or $b) and
+            # The Metrics flag and the planned matrix agree: a plan that wants
+            # Metrics but planned no Metrics leg (or the reverse) is red.
+            ($m == ($p.shards | fromjson | .include | any(.suite == "metrics"))) and
             .["update-safety"].result == (($b or $u)|status) and
             .["code-executor-base-pin"].result == ($x|status) and
             ([.plan, {result: shards($b)}, .collection, .["terminal-parity"], .["saml-multiworker"], .["migrated-database"],
               .["agentic-eval"], .["slim-smoke"]] | all(.result == ($b|status)))
           ' <<<"$NEEDS"
+      - name: Fail while the pull request is a draft
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.draft }}
+        run: |
+          echo "::error title=Draft pull request::The suites are skipped while this pull request is a draft. Mark it ready for review to run them."
+          exit 1

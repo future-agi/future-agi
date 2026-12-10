@@ -88,6 +88,8 @@ export const toVersion = (v) => ({
         missing: v.check_failure.missing ?? [],
         invalid: v.check_failure.invalid ?? [],
         files: v.check_failure.files ?? [],
+        calls: v.check_failure.calls ?? null,
+        limit: v.check_failure.limit ?? null,
       }
     : null,
   environmentsCount: v.environments_count ?? 0,
@@ -163,6 +165,24 @@ export const mapAgentDetail = (raw) => ({
   observabilityProviderId: raw.observability_provider ?? null,
   epochConstraints: raw.epoch_constraints ?? null,
   mustPassSummary: raw.must_pass_summary ?? null,
+  tracingSetup: raw.tracing_setup
+    ? {
+        entry: raw.tracing_setup.entry ?? null,
+        instrumentorPackages: Array.isArray(
+          raw.tracing_setup.instrumentor_packages,
+        )
+          ? raw.tracing_setup.instrumentor_packages.filter(Boolean)
+          : [],
+        githubWriteAccess:
+          typeof raw.tracing_setup.github_write_access === "boolean"
+            ? raw.tracing_setup.github_write_access
+            : null,
+        githubAppConfigured:
+          typeof raw.tracing_setup.github_app_configured === "boolean"
+            ? raw.tracing_setup.github_app_configured
+            : false,
+      }
+    : null,
 });
 
 const toStoredAgent = (d) => ({
@@ -376,16 +396,36 @@ const invalidateVersions = (queryClient, agentId) =>
 export function useDeleteAgent(agentId) {
   const queryClient = useQueryClient();
   return useMutation({
+    meta: { errorHandled: true },
     mutationFn: () =>
       axios.delete(endpoints.agentDefinitions.deleteOne(agentId)),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
+    onSuccess: () => {
+      [
+        agentDetailQueryKey(agentId),
+        ["agents", "version", agentId],
+        ["agents", "environments", agentId],
+        ["agents", "runs", agentId],
+        ["agents", "stored-agent", agentId],
+        ["agents", "build-preflight", agentId],
+        ["agent-definition-versions", agentId],
+      ].forEach((queryKey) => queryClient.removeQueries({ queryKey }));
+      queryClient.removeQueries({
+        predicate: ({ queryKey }) =>
+          queryKey[0] === "agents" &&
+          queryKey[1] === "code" &&
+          queryKey[3] === agentId,
+      });
+      return queryClient.invalidateQueries({
+        queryKey: ["agents", "connected"],
+      });
+    },
   });
 }
 
 export function useEditVoiceCredentials(agentId) {
   const queryClient = useQueryClient();
   return useMutation({
+    meta: { errorHandled: true },
     mutationFn: (body) =>
       axios.put(endpoints.agentDefinitions.edit(agentId), body),
     onSuccess: () => invalidateVersions(queryClient, agentId),
@@ -551,6 +591,7 @@ export function useObserveSetupCode() {
 export function useChangeVersion(agentId) {
   const queryClient = useQueryClient();
   return useMutation({
+    meta: { errorHandled: true },
     mutationFn: async (/** @type {Record<string, any>} */ body) =>
       (
         await axios.post(
@@ -595,6 +636,7 @@ export function useRestoreVersion(agentId) {
 export function useSetProduction(agentId) {
   const queryClient = useQueryClient();
   return useMutation({
+    meta: { errorHandled: true },
     mutationFn: async ({ versionId }) =>
       (
         await axios.post(
@@ -615,6 +657,7 @@ export function useSetProduction(agentId) {
 export function useRetryVersion(agentId) {
   const queryClient = useQueryClient();
   return useMutation({
+    meta: { errorHandled: true },
     mutationFn: ({ versionId }) =>
       axios.post(
         endpoints.agentDefinitions.retryVersion(agentId, versionId),
@@ -627,6 +670,7 @@ export function useRetryVersion(agentId) {
 export function useDiscardVersion(agentId) {
   const queryClient = useQueryClient();
   return useMutation({
+    meta: { errorHandled: true },
     mutationFn: ({ versionId }) =>
       axios.post(
         endpoints.agentDefinitions.discardVersion(agentId, versionId),
@@ -640,6 +684,7 @@ export function useDiscardVersion(agentId) {
 export function useSetEnvironmentPolicy(agentId) {
   const queryClient = useQueryClient();
   return useMutation({
+    meta: { errorHandled: true },
     mutationFn: ({ environmentId, policy, versionId }) =>
       axios.post(
         endpoints.agentDefinitions.environmentAgentPolicy(environmentId),
@@ -671,6 +716,13 @@ export function useBuildPreflight(agentId, versionId, { enabled = true } = {}) {
     enabled: !!agentId && enabled,
     staleTime: 0,
     refetchOnMount: "always",
+    // A version still being checked turns ready or failed on its own.
+    refetchInterval: (query) =>
+      (query?.state?.data?.checks ?? []).some(
+        (check) => check.status === "in_progress",
+      )
+        ? CHECK_POLL_MS
+        : false,
   });
 }
 

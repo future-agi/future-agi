@@ -33,6 +33,7 @@ from simulate.pydantic_schemas.agent_fix import (
 from simulate.selectors.agent_fix import (
     FINISHED_RUN_STATES,
     SplitHistory,
+    candidate_display_number,
     carried_held_back_keys,
     default_max_minutes,
     environment_split_history,
@@ -55,6 +56,7 @@ from simulate.selectors.agent_fix import (
     source_run_usage,
     variations_blocker,
     was_the_retry,
+    with_spend,
     written_variations,
 )
 from simulate.selectors.evidence_import import evidence_origins
@@ -69,6 +71,7 @@ from simulate.services.agent_fix_notify import (
     dedupe_notify_user_ids,
     notify_fix_run_completed,
 )
+from simulate.services.agent_fix_tree import TreeCheck, require_tree_within_limits
 from simulate.services.alk_simulate_ingestion import GROUPED_SCENARIOS_ORIGIN
 from simulate.services.harness_agent_versions import (
     discard_agent_version,
@@ -84,6 +87,7 @@ from simulate.services.harness_versioning.locked_versions import (
 )
 from simulate.services.hosted_harness import (
     HostedHarnessError,
+    max_executions_per_run,
     request_cancellation,
 )
 from simulate.services.hosted_harness_conversation import CHAT_CHECKPOINT_MAX_SCENARIOS
@@ -156,6 +160,7 @@ def launch_fix_run(
     diagnosis_override: str | None = None,
     notify_user_ids: Sequence[str] = (),
     rca_synthesis: str | None = None,
+    tree_check: TreeCheck | None = None,
 ) -> AgentFixRun:
     """Start fixing the agent of a finished run on the scenarios the user chose; without
     ``max_minutes``, within the time the launch form suggests for the run's suite,
@@ -167,7 +172,9 @@ def launch_fix_run(
             "fix_source_not_a_run", "Epoch starts from a run", status_code=422
         )
     # Usage is checked below, to answer with the usage refusal itself.
-    if blocked := launch_blocker(source_run, usage=False):
+    if blocked := launch_blocker(
+        source_run, usage=False, tree_check=tree_check, defer_tree=True
+    ):
         raise blocked
     kind = agent_kind(environment)
     if refused := sorted(set(surfaces) - kind.surfaces):
@@ -336,6 +343,10 @@ def launch_fix_run(
     if variations:
         # The builder's turn that writes the variations bills as authoring.
         require_harness_authoring(str(environment.organization_id))
+    # Last, as it may read the stored archive: no candidate of a tree over the limits
+    # could be compared with it, so the base version's runs would be paid for nothing.
+    if tree_check is None:
+        require_tree_within_limits(source_run)
     return create_fix_run(
         source_run,
         base_version_id=base_version_id,
@@ -374,7 +385,7 @@ def require_variation_room(largest: int, failing_cases: int) -> None:
             f" {CHAT_CHECKPOINT_MAX_SCENARIOS} scenarios",
             status_code=422,
         )
-    max_executions = int(getattr(settings, "HARNESS_MAX_EXECUTIONS_PER_RUN", 200))
+    max_executions = max_executions_per_run()
     if failing_cases + added > max_executions:
         raise HostedHarnessError(
             "run_too_large",
@@ -403,7 +414,7 @@ def retry_fix_run(failed: AgentFixRun, *, user: Any) -> AgentFixRun:
             "the run this epoch started from was deleted",
             status_code=409,
         )
-    if blocked := launch_blocker(source_run, usage=False):
+    if blocked := launch_blocker(source_run, usage=False, defer_tree=True):
         raise blocked
     require_agent_fix_usage(str(original.organization_id))
     if (
@@ -418,6 +429,7 @@ def retry_fix_run(failed: AgentFixRun, *, user: Any) -> AgentFixRun:
             raise blocked
         _require_variation_room(source_run, len(failing_targets(original)))
         require_harness_authoring(str(original.organization_id))
+    require_tree_within_limits(source_run)
     # The models the failed fix lost recently, with when: the retry's first launch starts
     # without them. Its last error stays with it.
     lost_models = recent_lost_models(original.engine_notes)
@@ -470,7 +482,7 @@ def continue_fix_run(
             "the run this epoch started from was deleted",
             status_code=409,
         )
-    if blocked := launch_blocker(source_run, usage=False):
+    if blocked := launch_blocker(source_run, usage=False, defer_tree=True):
         raise blocked
     # Outside the transaction: checks org AI credits against billing at call time.
     require_agent_fix_usage(str(original.organization_id))
@@ -484,6 +496,7 @@ def continue_fix_run(
             raise blocked
         _require_variation_room(source_run, len(failing_targets(original)))
         require_harness_authoring(str(original.organization_id))
+    require_tree_within_limits(source_run)
 
     max_total_usd = Decimal(BUDGET_CREDITS_MAX) / Decimal(100)
     new_total_usd = Decimal(budget_credits) / Decimal(100)
@@ -735,6 +748,35 @@ def _signal_stop(fix_run_id: Any) -> None:
         close_fix_run(fix_run_id, AgentFixRun.State.STOPPED)
 
 
+def stop_if_budget_exhausted(fix_run: AgentFixRun) -> bool:
+    """Stop running work when recorded spend reaches the Epoch's limit.
+
+    Admission holds budget for work not billed yet. A full reservation is not
+    exhaustion: use the same actual model, simulation and eval spend as the UI.
+    The existing close path revokes the engine token and cancels its open runs.
+    """
+    current = with_spend(
+        AgentFixRun.no_workspace_objects.filter(
+            id=fix_run.id, state=AgentFixRun.State.RUNNING
+        ).only("id", "spent_usd")
+    ).first()
+    if current is None:
+        return False
+    spent = Decimal(getattr(current, "fix_spent_usd", 0))
+    budget = Decimal(str(fix_run.request["budget_usd"]))
+    if spent < budget:
+        return False
+    close_fix_run(
+        fix_run.id,
+        AgentFixRun.State.OUT_OF_BUDGET,
+        failure={
+            "code": "fix_budget_exhausted",
+            "message": "The epoch reached its budget. Raise the budget to continue.",
+        },
+    )
+    return True
+
+
 def close_fix_run(
     fix_run_id: Any,
     state: AgentFixRun.State,
@@ -747,7 +789,8 @@ def close_fix_run(
     so a close that failed halfway finishes on the next."""
     with transaction.atomic():
         locked = AgentFixRun.no_workspace_objects.select_for_update().get(id=fix_run_id)
-        if locked.state in AgentFixRun.ACTIVE_STATES:
+        was_active = locked.state in AgentFixRun.ACTIVE_STATES
+        if was_active:
             locked.state = state
             locked.failure = failure
             locked.finished_at = timezone.now()
@@ -762,6 +805,8 @@ def close_fix_run(
                 ]
             )
             logger.info("agent_fix_run_closed", fix_run=str(locked.id), state=state)
+            if not _is_verify_change(locked) and not is_recheck(locked):
+                transaction.on_commit(_promote_queued_after_close)
     _cancel_open_check_runs(locked)
     _set_aside_rejected(locked)
     drop_variation_rows(locked)
@@ -771,6 +816,16 @@ def close_fix_run(
     stop_writing(locked)
     notify_fix_run_completed(locked.id)
     return locked
+
+
+def _promote_queued_after_close() -> None:
+    # Imported here: agent_fix_sandbox imports close_fix_run.
+    from simulate.services.agent_fix_sandbox import promote_queued_fix_runs
+
+    try:
+        promote_queued_fix_runs()
+    except Exception:  # noqa: BLE001 - promotion failure must never break close cleanup
+        logger.exception("agent_fix_close_promote_failed")
 
 
 def _cancel_open_check_runs(fix_run: AgentFixRun) -> None:
@@ -1006,7 +1061,7 @@ def _not_outside_the_epoch(
 ) -> HostedHarnessError:
     """The refusal for a candidate that is not its Epoch's winner, in words that say where
     the candidate is: still being checked, passed but not picked, or refused."""
-    named = f"This version is Candidate {candidate.attempt} of Epoch {number}"
+    named = f"This version is Candidate {candidate_display_number(candidate)} of Epoch {number}"
     ships = ships_only_with_a_reason(candidate)
     # An Epoch that ended before checking relabels the pending candidates its report
     # never named REJECTED, with no verdict: unchecked as much as one still pending. In

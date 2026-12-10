@@ -22,6 +22,7 @@ import {
 } from "src/sections/simulate/environments/workspace/runs/runs.constants";
 import { TRIAL_UNDER_WAY } from "src/sections/simulate/environments/workspace/runs/detail/trialChanges.constants";
 import { fetchRunCalls, runSummaryKey } from "./runCalls";
+import { scenarioCountsOf } from "./runs";
 
 /**
  * The run/execution DETAIL data source.
@@ -35,7 +36,7 @@ import { fetchRunCalls, runSummaryKey } from "./runCalls";
  * @typedef {Object} RunIdentity
  * @property {string} id            The execution id.
  * @property {string} executionId   Same as `id` (routing convenience).
- * @property {number} ordinal       "Run N" — stamped from newest-first order.
+ * @property {?number} ordinal      "Run N" — stamped from newest-first order; null on check runs.
  * @property {string} letter        `String(ordinal)`; the identity-chip glyph.
  * @property {string} color         Ordinal-keyed identity colour (hex).
  * @property {?string} name         The environment name (from `envName` opt).
@@ -47,7 +48,7 @@ import { fetchRunCalls, runSummaryKey } from "./runCalls";
  * @property {?string} executionStatus  The execution's own status
  *                                   (`completed`, `evaluating`, …).
  * @property {string} runState      Execution lifecycle shared with the runs list.
- * @property {?{id: string, label: string}} fixRun  The fix that started this
+ * @property {?{id: string, label: string, source_execution_id?: ?string}} fixRun  The fix that started this
  *                                   check run; null on the user's own runs.
  */
 
@@ -90,12 +91,14 @@ import { fetchRunCalls, runSummaryKey } from "./runCalls";
  */
 export function buildRunIdentity(row, envName = null) {
   if (!row) return null;
+  const ordinal = row.ordinal ?? null;
   return {
     id: row.id,
     executionId: row.executionId,
-    ordinal: row.ordinal,
-    letter: String(row.ordinal),
-    color: runColor(row.ordinal),
+    ordinal,
+    runNumber: row.runNumber ?? row.run_number ?? ordinal,
+    letter: ordinal != null ? String(ordinal) : "R",
+    color: runColor(ordinal ?? 1),
     name: envName,
     agentVersion: row.agentVersion ?? null,
     startedAt: row.startedAt ?? null,
@@ -175,7 +178,8 @@ export function buildRunStats(kpis, row) {
  * @param {string} runTestId   The run-test id (owns the executions list).
  * @param {string} executionId The execution row to detail.
  * @param {{ envName?: string, callsShown?: boolean }} [opts]  `callsShown`:
- *   the calls table is (or is about to be) mounted and feeds this read.
+ *   the calls table is (or is about to be) mounted, counts the whole run and
+ *   feeds this read.
  * @returns {{ identity: ?RunIdentity, stats: RunStats, isLoading: boolean }}
  */
 export function useRunDetail(
@@ -192,7 +196,7 @@ export function useRunDetail(
       const current = queryClient.getQueryData(runSummaryKey(executionId));
       return current?.requestedAt > data.requestedAt ? current : data;
     },
-    // The calls table's own polls keep this fresh while it's shown.
+    // The calls table's own polls keep this fresh while it feeds it.
     enabled: !!executionId && !callsShown,
     // Like the calls table, a finished run is read again while calls are scoring.
     refetchInterval: (query) =>
@@ -213,36 +217,71 @@ export function useRunDetail(
   const scoringPending = query.data?.summary?.scoring?.pending > 0;
   const identity = useMemo(() => {
     if (!execution) return null;
+    const ordinal = execution.ordinal ?? null;
+    const totalCalls = summary?.total ?? 0;
+    const outcomes = summary?.outcomes || {};
+    const liveCalls = (outcomes.queued ?? 0) + (outcomes.in_progress ?? 0);
+    const terminalCalls =
+      (outcomes.passed ?? 0) +
+      (outcomes.failed ?? 0) +
+      (outcomes.inconclusive ?? 0) +
+      (outcomes.no_score ?? 0) +
+      (outcomes.error ?? 0) +
+      (outcomes.cancelled ?? 0);
+    // Safety net: if every counted call has ended and none are live/in-flight,
+    // never show a stale "Queued" status or an active Stop button.
+    const allCallsEnded =
+      totalCalls > 0 && liveCalls === 0 && terminalCalls >= totalCalls;
+    const staleQueued =
+      allCallsEnded &&
+      (execution.status === "pending" || execution.status === "queued");
+    const runStateStatus = staleQueued
+      ? scoringPending
+        ? "evaluating"
+        : "completed"
+      : execution.status;
     return {
       id: execution.id,
       executionId: execution.id,
-      ordinal: execution.ordinal,
-      letter: String(execution.ordinal),
-      color: runColor(execution.ordinal),
+      ordinal,
+      runNumber: execution.run_number ?? ordinal,
+      letter: ordinal != null ? String(ordinal) : "R",
+      color: runColor(ordinal ?? 1),
       name: envName ?? null,
       agentVersion: execution.agent_version ?? null,
       startedAt: execution.started_at ?? null,
       status:
         execution.status === "cancelling"
           ? "cancelling"
-          : ACTIVE_EXECUTION_STATUSES.has(execution.status)
-            ? "running"
-            : execution.status === "failed"
-              ? "failed"
-              : execution.status === "cancelled"
-                ? "cancelled"
-                : summary?.outcomes?.passed > 0
-                  ? "passed"
-                  : "failed",
-      runState: runStateFor(execution.status, execution.stop, {
-        errored: summary?.outcomes?.error ?? 0,
-        passed: summary?.outcomes?.passed ?? 0,
-        failed: summary?.outcomes?.failed ?? 0,
-        connectedCalls: execution?.connected_calls ?? 0,
-      }),
+          : staleQueued
+            ? summary?.outcomes?.passed > 0
+              ? "passed"
+              : "failed"
+            : ACTIVE_EXECUTION_STATUSES.has(execution.status)
+              ? "running"
+              : execution.status === "failed"
+                ? "failed"
+                : execution.status === "cancelled"
+                  ? "cancelled"
+                  : summary?.outcomes?.passed > 0
+                    ? "passed"
+                    : "failed",
+      runState: runStateFor(
+        runStateStatus,
+        execution.stop,
+        {
+          errored: summary?.outcomes?.error ?? 0,
+          passed: summary?.outcomes?.passed ?? 0,
+          failed: summary?.outcomes?.failed ?? 0,
+          connectedCalls: execution?.connected_calls ?? 0,
+        },
+        execution.status_reason,
+      ),
+      statusReason: execution.status_reason ?? null,
       stop: execution.stop ?? null,
       voice: execution.agent_type === "voice",
-      stoppable: STOPPABLE_EXECUTION_STATUSES.has(execution.status),
+      stoppable:
+        !allCallsEnded && STOPPABLE_EXECUTION_STATUSES.has(execution.status),
       // Evals can only be graded again once the execution is `completed`.
       executionStatus: execution.status ?? null,
       scoringPending,
@@ -262,7 +301,7 @@ export function useRunDetail(
       readinessSelection: execution.readiness_selection ?? null,
       // Said by the server when the run replayed a build without its environment's actors.
       buildNotice: execution.build_notice ?? null,
-      // A fix's check run: `{ id, label }` of the fix that started it, else null.
+      // A fix's check run: `{ id, label, source_execution_id }` of the fix that started it, else null.
       fixRun: execution.fix_run ?? null,
       // Must-pass cases this run failed, by name.
       mustPassFailed: Array.isArray(execution.must_pass_failed)
@@ -300,7 +339,11 @@ export function useRunDetail(
   }, [execution, envName, summary, scoringPending]);
   const stats = useMemo(
     () => ({
-      total: summary?.total ?? 0,
+      // The run's scenarios, as its Test runs table and chips count them; its
+      // calls from a server that only counts calls.
+      total: execution?.scenarios_total ?? summary?.total ?? 0,
+      calls: summary?.total ?? 0,
+      scenarioCounts: scenarioCountsOf(execution),
       passed: summary?.outcomes?.passed ?? 0,
       failed:
         (summary?.outcomes?.failed ?? 0) + (summary?.outcomes?.error ?? 0),
@@ -522,7 +565,12 @@ export function callTranscript(raw) {
     const startB = b.start_time_seconds;
     if (startA == null) return startB == null ? 0 : 1;
     if (startB == null) return -1;
-    return startA - startB;
+    // The agent's tool call carries the start of the turn whose reply reports
+    // its result, so on a tie it goes first.
+    return (
+      startA - startB ||
+      Number(a.speaker_role !== "tool") - Number(b.speaker_role !== "tool")
+    );
   });
 }
 
@@ -710,7 +758,8 @@ export function mapCallDetail(raw) {
     direction: raw.call_type ?? null,
     phone: raw.phone_number ?? null,
     provider: raw.provider ?? null,
-    durationS: raw.duration ?? raw.duration_seconds ?? null,
+    // A chat call's `duration` is 0; `duration_seconds` is right for chat and voice.
+    durationS: raw.duration_seconds ?? raw.duration ?? null,
     persona: raw.persona ?? null,
     // Absent without actors or faults.
     trial_state: raw.trial_state ?? null,
@@ -746,6 +795,7 @@ export function mapCallDetail(raw) {
       raw.recordings && typeof raw.recordings === "object"
         ? raw.recordings
         : {},
+    visualEvidence: raw.visual_evidence ?? null,
     evalResults,
   };
 }
@@ -937,6 +987,9 @@ export function useCallTraces(executionId, callExecutionId) {
       return response.data;
     },
     enabled: !!executionId && !!callExecutionId,
+    // No meta.errorHandled, so a failed read gets the app's usual error toast. The drawer reads this on every tab
+    // (the Participants trace links use it too); the Traces panel, which also shows the failure with a Retry, is on
+    // one tab only.
   });
   const traces = useMemo(
     () => (query.data?.traces ?? []).map(traceRow),
@@ -946,6 +999,11 @@ export function useCallTraces(executionId, callExecutionId) {
     projectId: query.data?.project_id ?? null,
     traces,
     isError: query.isError,
+    // A read in flight while this call has no successful result yet; a read after one keeps it and only fetches.
+    isLoading: query.isLoading,
+    isFetching: query.isFetching,
+    // Reads this call's traces again, under the same key.
+    refetch: query.refetch,
   };
 }
 

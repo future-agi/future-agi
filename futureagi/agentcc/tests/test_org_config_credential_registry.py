@@ -1,11 +1,15 @@
 """Org config credentials in the sections reads mask, read by any member and saved.
 
 Each kind of credential is covered: MCP and A2A URLs with credentials in
-them, alert channel URLs and headers, audit sink URLs and headers, and cache
-backend passwords and keys. For each one a Viewer reads the placeholder,
-saving the read config back keeps the stored value, a save that sends the
-placeholder with a new destination is refused, and a new value with a new
-destination is saved. Error answers and logs never repeat a stored value.
+them, MCP header values, alert channel URLs and headers, audit sink URLs and
+headers, and cache backend passwords and keys. For each one a Viewer reads
+the placeholder, saving the read config back keeps the stored value, a save
+that sends the placeholder with a new destination is refused, and a new value
+with a new destination is saved. Error answers and logs never repeat a stored
+value.
+
+MCP server auth.token and auth.key are agentcc.mcp_settings's, covered by
+test_mcp_saved_credentials.py; here only their order with the URL is.
 """
 
 import json
@@ -23,17 +27,27 @@ from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import WorkspaceMembership
 from agentcc.contracts import gateway_admin
+from agentcc.mcp_settings import (
+    MCP_CREDENTIAL_CHANGED,
+    MCPCredentialNotKept,
+    masked_mcp_settings,
+    mcp_with_saved_credentials,
+)
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.serializers.org_config import AgentccOrgConfigSerializer
 from agentcc.services import outbound_settings
 from agentcc.services.gateway_client import GatewayClientError
 from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
+    OrgConfigSecretMissing,
     OrgConfigSecretTargetChanged,
     OrgConfigTextRefused,
+    mask_org_config_secrets,
     mask_url,
     refuse_control_characters,
     restore_entry_secrets,
+    restore_mcp_secrets,
+    restore_mcp_server_secrets,
 )
 from agentcc.services.outbound_settings import ENCRYPTED_SENTINEL
 from agentcc.services.settings_errors import (
@@ -57,6 +71,13 @@ UPDATE_MCP_SERVER = f"{GATEWAY}update-mcp-server/"
 ORG_CONFIGS = "/agentcc/org-configs/"
 ACTIVE = "/agentcc/org-configs/active/"
 
+# What a save whose database write fails answers where the view has its own
+# database error answer (update-config and a new org config version).
+DB_SAVE_FAILED = "The config could not be saved. Check the values and retry."
+
+MCP_URL_USER = "test-mcp-user-1"
+MCP_URL_PASS = "test-mcp-pass-1"
+MCP_URL_KEY = "test-mcp-key-1"
 URL_USER = "test-url-user-1"
 URL_PASS = "test-url-pass-1"
 URL_KEY = "test-url-key-1"
@@ -71,6 +92,9 @@ S3_SECRET = "test-s3-secret-1"
 AZURE_SAS = "test-azure-sas-1"
 QDRANT_KEY = "test-qdrant-key-1"
 SECRETS = (
+    MCP_URL_USER,
+    MCP_URL_PASS,
+    MCP_URL_KEY,
     URL_USER,
     URL_PASS,
     URL_KEY,
@@ -86,14 +110,18 @@ SECRETS = (
     QDRANT_KEY,
 )
 
-MCP_USER_URL = f"https://{URL_USER}:{URL_PASS}@mcp.example.com/mcp"
-MCP_QUERY_URL = f"https://mcp.example.com/sse?api_key={URL_KEY}&mode=fast"
+MCP_USER_URL = f"https://{MCP_URL_USER}:{MCP_URL_PASS}@mcp.example.com/mcp"
+MCP_QUERY_URL = f"https://mcp.example.com/sse?api_key={MCP_URL_KEY}&mode=fast"
+A2A_USER_URL = f"https://{URL_USER}:{URL_PASS}@a2a.example.com/agent"
+A2A_KEY_URL = f"https://a2a.example.com/sse?api_key={URL_KEY}&mode=fast"
 A2A_QUERY_URL = f"https://a2a.example.com/agent?token={URL_TOKEN}"
 SLACK_URL = f"https://hooks.slack.com/services/T0001/B0001/{SLACK_SECRET}"
 AUDIT_URL = f"https://audit.example.com/ingest?sig={AUDIT_SIG}"
 
 MCP_USER = ("servers", "mcp-user", "url")
 MCP_QUERY = ("servers", "mcp-query", "url")
+A2A_USER = ("agents", "agent-user", "url")
+A2A_KEY = ("agents", "agent-key", "url")
 A2A_QUERY = ("agents", "agent-query", "url")
 SLACK = ("channels", 0, "url")
 SLACK_TYPE = ("channels", 0, "type")
@@ -115,7 +143,7 @@ CASES = [
         MCP_USER,
         f"https://{S}@mcp.example.com/mcp",
         [(MCP_USER, f"https://{S}@elsewhere.example.com/mcp")],
-        [(MCP_USER, "https://test-url-user-2:test-url-pass-2@elsewhere.example.com/")],
+        [(MCP_USER, "https://test-mcp-user-2:test-mcp-pass-2@elsewhere.example.com/")],
         id="mcp-url-userinfo",
     ),
     pytest.param(
@@ -123,8 +151,24 @@ CASES = [
         MCP_QUERY,
         f"https://mcp.example.com/sse?api_key={S}&mode=fast",
         [(MCP_QUERY, f"https://elsewhere.example.com/sse?api_key={S}&mode=fast")],
-        [(MCP_QUERY, "https://elsewhere.example.com/sse?api_key=test-url-key-2")],
+        [(MCP_QUERY, "https://elsewhere.example.com/sse?api_key=test-mcp-key-2")],
         id="mcp-url-query-key",
+    ),
+    pytest.param(
+        "a2a",
+        A2A_USER,
+        f"https://{S}@a2a.example.com/agent",
+        [(A2A_USER, f"https://{S}@elsewhere.example.com/agent")],
+        [(A2A_USER, "https://test-url-user-2:test-url-pass-2@elsewhere.example.com/")],
+        id="a2a-url-userinfo",
+    ),
+    pytest.param(
+        "a2a",
+        A2A_KEY,
+        f"https://a2a.example.com/sse?api_key={S}&mode=fast",
+        [(A2A_KEY, f"https://elsewhere.example.com/sse?api_key={S}&mode=fast")],
+        [(A2A_KEY, "https://elsewhere.example.com/sse?api_key=test-url-key-2")],
+        id="a2a-url-query-key",
     ),
     pytest.param(
         "a2a",
@@ -209,7 +253,13 @@ def _stored():
                 "mcp-query": {"url": MCP_QUERY_URL, "transport": "http"},
             },
         },
-        "a2a": {"agents": {"agent-query": {"url": A2A_QUERY_URL}}},
+        "a2a": {
+            "agents": {
+                "agent-user": {"url": A2A_USER_URL},
+                "agent-key": {"url": A2A_KEY_URL},
+                "agent-query": {"url": A2A_QUERY_URL},
+            },
+        },
         "cache": {
             "enabled": True,
             "backend": "redis",
@@ -387,9 +437,9 @@ class TestMaskUrl:
     @pytest.mark.parametrize(
         ("url", "shown"),
         [
-            (MCP_USER_URL, f"https://{S}@mcp.example.com/mcp"),
+            (A2A_USER_URL, f"https://{S}@a2a.example.com/agent"),
             ("https://key-only@host.example.com/x", f"https://{S}@host.example.com/x"),
-            (MCP_QUERY_URL, f"https://mcp.example.com/sse?api_key={S}&mode=fast"),
+            (A2A_KEY_URL, f"https://a2a.example.com/sse?api_key={S}&mode=fast"),
             (
                 "https://h.example.com/x?Signature=abc&sv=1",
                 f"https://h.example.com/x?Signature={S}&sv=1",
@@ -604,8 +654,9 @@ def test_diff_marks_a_credential_that_changed_where_reads_match(
     result = response.data["result"]
     assert result["cache"]["credentials_changed"] is True
     assert result["cache"]["changed"] == {}
-    for section in ("mcp", "a2a", "alerting", "audit"):
+    for section in ("a2a", "alerting", "audit"):
         assert "credentials_changed" not in result[section]
+    assert result["mcp"]["changed"] == {}
     body = _body(response)
     for secret in (*SECRETS, "test-redis-password-2"):
         assert secret not in body
@@ -618,8 +669,8 @@ def test_diff_shows_a_changed_destination_without_its_credentials(
 ):
     older = _config(organization, version=1, is_active=False)
     moved = _stored()
-    moved["mcp"]["servers"]["mcp-user"]["url"] = (
-        "https://test-url-user-1:test-url-pass-1@elsewhere.example.com/mcp"
+    moved["a2a"]["agents"]["agent-user"]["url"] = (
+        "https://test-url-user-1:test-url-pass-1@elsewhere.example.com/agent"
     )
     config = _config(organization, version=2, **moved)
 
@@ -628,11 +679,65 @@ def test_diff_shows_a_changed_destination_without_its_credentials(
     )
 
     assert response.status_code == 200, response.data
-    changed = response.data["result"]["mcp"]["changed"]["servers"]
-    server = changed["new"]["mcp-user"]
-    assert server["url"] == f"https://{S}@elsewhere.example.com/mcp"
+    changed = response.data["result"]["a2a"]["changed"]["agents"]
+    agent = changed["new"]["agent-user"]
+    assert agent["url"] == f"https://{S}@elsewhere.example.com/agent"
     body = _body(response)
     for secret in SECRETS:
+        assert secret not in body
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_mcp_diff_shows_a_moved_url_without_its_credentials(
+    organization, viewer_client
+):
+    older = _config(organization, version=1, is_active=False)
+    moved = _stored()
+    moved["mcp"]["servers"]["mcp-user"]["url"] = (
+        f"https://{MCP_URL_USER}:{MCP_URL_PASS}@elsewhere.example.com/mcp"
+    )
+    config = _config(organization, version=2, **moved)
+
+    response = viewer_client.get(
+        f"{ORG_CONFIGS}{config.id}/diff/?compare_to={older.id}"
+    )
+
+    assert response.status_code == 200, response.data
+    servers = response.data["result"]["mcp"]["changed"]["servers"]
+    assert servers["old"]["mcp-user"]["url"] == f"https://{S}@mcp.example.com/mcp"
+    assert servers["new"]["mcp-user"]["url"] == f"https://{S}@elsewhere.example.com/mcp"
+    body = _body(response)
+    for secret in SECRETS:
+        assert secret not in body
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_mcp_diff_marks_a_url_credential_that_changed_where_reads_match(
+    organization, viewer_client
+):
+    older = _config(organization, version=1, is_active=False)
+    rotated = _stored()
+    rotated["mcp"]["servers"]["mcp-query"]["url"] = MCP_QUERY_URL.replace(
+        MCP_URL_KEY, "test-mcp-key-2"
+    )
+    config = _config(organization, version=2, **rotated)
+
+    response = viewer_client.get(
+        f"{ORG_CONFIGS}{config.id}/diff/?compare_to={older.id}"
+    )
+
+    assert response.status_code == 200, response.data
+    servers = response.data["result"]["mcp"]["changed"]["servers"]
+    # As a changed token shows: the change, never either value.
+    assert servers["new"]["mcp-query"]["url"] == MCP_CREDENTIAL_CHANGED
+    assert servers["old"]["mcp-query"]["url"] == (
+        f"https://mcp.example.com/sse?api_key={S}&mode=fast"
+    )
+    assert servers["new"]["mcp-user"] == servers["old"]["mcp-user"]
+    body = _body(response)
+    for secret in (*SECRETS, "test-mcp-key-2"):
         assert secret not in body
 
 
@@ -742,11 +847,12 @@ def _rebuild_contract_models():
 
 _rebuild_contract_models()
 
-# The org config sections whose credentials reads mask.
+# The org config sections whose credentials reads mask: MCP, shared with
+# agentcc.mcp_settings, and those only the registry masks.
 CONTRACT_SECTIONS = [
     section
     for section, field in gateway_admin.OrgConfig.model_fields.items()
-    if section in MASKED_SECTIONS and _is_model(_unwrap(field.annotation))
+    if section in ("mcp", *MASKED_SECTIONS) and _is_model(_unwrap(field.annotation))
 ]
 
 CONTRACT_FIELDS = [
@@ -825,9 +931,14 @@ def test_viewer_reads_no_credential_of_any_version(organization, viewer_client):
             assert secret not in body
     assert len(listed.data["result"]) == 3
     result = diff.data["result"]
-    for section in ("mcp", "a2a", "cache", "alerting", "audit"):
+    for section in ("a2a", "cache", "alerting", "audit"):
         assert result[section]["credentials_changed"] is True
         assert result[section]["changed"] == {}
+    # The MCP diff marks each changed URL credential in place, as it does a
+    # changed token.
+    servers = result["mcp"]["changed"]["servers"]["new"]
+    assert servers["mcp-user"]["url"] == MCP_CREDENTIAL_CHANGED
+    assert servers["mcp-query"]["url"] == MCP_CREDENTIAL_CHANGED
 
 
 # ---------------------------------------------------------------------------
@@ -859,13 +970,13 @@ def _assert_fixed_answer(response, message, *loggers):
     [
         (
             UPDATE_CONFIG,
-            {"mcp": {"servers": {"mcp-user": {"url": f"https://h.ex/{NUL}"}}}},
-            "mcp",
+            {"a2a": {"agents": {"agent-query": {"url": f"https://a.ex/{NUL}"}}}},
+            "a2a",
         ),
         (
-            UPDATE_MCP_SERVER,
-            {"server_id": "mcp-user", "config": {"url": f"https://{NUL}.ex"}},
-            "mcp",
+            UPDATE_CONFIG,
+            {"cache": {"redis": {"password": f"test-{NUL}"}}},
+            "cache",
         ),
         (
             ORG_CONFIGS,
@@ -892,22 +1003,75 @@ def test_control_character_is_refused_before_credentials_are_put_back(
     org_config_push.assert_not_called()
 
 
+# A moved MCP URL holding a placeholder and a NUL.
+MOVED_NUL_URL = f"https://{S}@elsewhere.example.com/{NUL}"
+
+
 @pytest.mark.integration
 @pytest.mark.api
 @pytest.mark.parametrize(
-    ("path", "body"),
+    ("path", "body", "what"),
     [
-        (UPDATE_CONFIG, {"cache": {"enabled": True}}),
-        (UPDATE_MCP_SERVER, {"server_id": "new", "config": {"url": "https://n.ex/"}}),
-        (f"{GATEWAY}remove-mcp-server/", {"server_id": "mcp-user"}),
-        (f"{GATEWAY}update-mcp-guardrails/", {"config": {"enabled": True}}),
-        (f"{GATEWAY}toggle-guardrail/", {"name": "pii-detection", "enabled": False}),
-        (UPDATE_GUARDRAIL, {"name": "pii-detection", "config": {"enabled": False}}),
-        (f"{GATEWAY}remove-budget/", {"level": "teams"}),
+        (
+            UPDATE_CONFIG,
+            {"mcp": {"servers": {"mcp-user": {"url": MOVED_NUL_URL}}}},
+            "mcp",
+        ),
+        (
+            UPDATE_MCP_SERVER,
+            {"server_id": "mcp-user", "config": {"url": MOVED_NUL_URL}},
+            "mcp.servers.mcp-user",
+        ),
+        (
+            ORG_CONFIGS,
+            {"mcp": {"servers": {"mcp-user": {"url": MOVED_NUL_URL}}}},
+            "mcp",
+        ),
+    ],
+)
+def test_mcp_text_check_runs_before_url_credentials_are_put_back(
+    organization, auth_client, gateway_push, org_config_push, path, body, what
+):
+    # The moved URL alone is refused as a new address for its placeholder;
+    # the NUL is refused first, in agentcc.mcp_settings's words.
+    _config(organization)
+
+    response = auth_client.post(path, body, format="json")
+
+    assert response.status_code == 400
+    message = response.json()["message"]
+    assert message.startswith(f"{what} cannot hold a NUL character")
+    assert "Enter the credential again" not in message
+    text = _body(response)
+    for secret in SECRETS:
+        assert secret not in text
+    assert _versions(organization) == 1
+    gateway_push.assert_not_called()
+    org_config_push.assert_not_called()
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize(
+    ("path", "body", "message"),
+    [
+        (UPDATE_CONFIG, {"cache": {"enabled": True}}, DB_SAVE_FAILED),
+        (f"{GATEWAY}remove-mcp-server/", {"server_id": "mcp-user"}, SAVE_FAILED),
+        (
+            f"{GATEWAY}toggle-guardrail/",
+            {"name": "pii-detection", "enabled": False},
+            SAVE_FAILED,
+        ),
+        (
+            UPDATE_GUARDRAIL,
+            {"name": "pii-detection", "config": {"enabled": False}},
+            SAVE_FAILED,
+        ),
+        (f"{GATEWAY}remove-budget/", {"level": "teams"}, SAVE_FAILED),
     ],
 )
 def test_gateway_save_error_is_not_repeated(
-    organization, auth_client, gateway_push, public_dns, path, body
+    organization, auth_client, gateway_push, public_dns, path, body, message
 ):
     _config(organization)
 
@@ -917,15 +1081,18 @@ def test_gateway_save_error_is_not_repeated(
     ):
         response = auth_client.post(path, body, format="json")
 
-    _assert_fixed_answer(response, SAVE_FAILED, logger)
+    _assert_fixed_answer(response, message, logger)
     assert _versions(organization) == 1
 
 
 @pytest.mark.integration
 @pytest.mark.api
-@pytest.mark.parametrize("action", ["create", "activate", "destroy"])
+@pytest.mark.parametrize(
+    ("action", "message"),
+    [("create", DB_SAVE_FAILED), ("activate", SAVE_FAILED), ("destroy", SAVE_FAILED)],
+)
 def test_org_config_save_error_is_not_repeated(
-    organization, auth_client, org_config_push, public_dns, action
+    organization, auth_client, org_config_push, public_dns, action, message
 ):
     older = _config(organization, 1, False)
     _config(organization, 2, True)
@@ -943,7 +1110,7 @@ def test_org_config_save_error_is_not_repeated(
         else:
             response = auth_client.delete(f"{ORG_CONFIGS}{older.id}/")
 
-    _assert_fixed_answer(response, SAVE_FAILED, logger)
+    _assert_fixed_answer(response, message, logger)
     assert _active(organization).version == 2
 
 
@@ -998,13 +1165,6 @@ def test_diff_error_is_not_repeated(organization, auth_client):
             "post",
             f"{GATEWAY}submit-batch/",
             {"requests": [{"model": "m"}]},
-            GATEWAY_FAILED,
-            GatewayClientError,
-        ),
-        (
-            "post",
-            f"{GATEWAY}test-mcp-tool/",
-            {"name": "tool"},
             GATEWAY_FAILED,
             GatewayClientError,
         ),
@@ -1260,6 +1420,13 @@ def test_ordinary_paths_are_unchanged(url):
     assert mask_url(url) == url
 
 
+def _keyed_agent(path_key=PATH_KEY):
+    return {
+        "url": f"https://a2a.example.com/k/{path_key}/sse",
+        "auth": {"type": "bearer", "token": "test-keyed-token-1"},
+    }
+
+
 def _keyed_server(path_key=PATH_KEY):
     return {
         "url": f"https://mcp.example.com/k/{path_key}/sse",
@@ -1271,9 +1438,11 @@ def _keyed_server(path_key=PATH_KEY):
 @pytest.mark.integration
 @pytest.mark.api
 class TestPathKeys:
-    def test_mcp_path_key_is_masked_and_kept_on_save(
+    def test_mcp_path_key_and_token_are_masked_and_kept_on_save(
         self, organization, auth_client, viewer_client, gateway_push
     ):
+        # The URL is put back before agentcc.mcp_settings compares it, so the
+        # token sent back with it is kept too.
         _config(organization, mcp={"servers": {"keyed": _keyed_server()}})
         shown = viewer_client.get(ACTIVE)
         read = auth_client.get(ACTIVE).data["result"]["mcp"]
@@ -1282,18 +1451,64 @@ class TestPathKeys:
 
         server = shown.data["result"]["mcp"]["servers"]["keyed"]
         assert server["url"] == f"https://mcp.example.com/k/{S}/sse"
+        assert server["auth"]["token"] == S
         assert PATH_KEY not in _body(shown)
+        assert "test-keyed-token-1" not in _body(shown)
         assert response.status_code == 200, response.data
         assert _active(organization).mcp["servers"]["keyed"] == _keyed_server()
 
-    def test_changed_path_key_with_the_token_kept_is_refused(
+    def test_mcp_server_edit_of_a_read_keeps_the_path_key_and_token(
         self, organization, auth_client, gateway_push
     ):
+        _config(organization, mcp={"servers": {"keyed": _keyed_server()}})
+        server = auth_client.get(ACTIVE).data["result"]["mcp"]["servers"]["keyed"]
+
+        response = auth_client.post(
+            UPDATE_MCP_SERVER,
+            {"server_id": "keyed", "config": server},
+            format="json",
+        )
+
+        assert response.status_code == 200, response.data
+        assert _active(organization).mcp["servers"]["keyed"] == _keyed_server()
+
+    def test_changed_mcp_path_key_with_the_token_kept_is_refused(
+        self, organization, auth_client, gateway_push
+    ):
+        # The new URL holds no placeholder, so the token rule refuses.
         _config(organization, mcp={"servers": {"keyed": _keyed_server()}})
         read = auth_client.get(ACTIVE).data["result"]["mcp"]
         read["servers"]["keyed"]["url"] = _keyed_server(OTHER_PATH_KEY)["url"]
 
         response = auth_client.post(UPDATE_CONFIG, {"mcp": read}, format="json")
+
+        assert response.status_code == 400
+        assert "mcp.servers.keyed.auth.token" in json.dumps(response.data)
+        assert _versions(organization) == 1
+
+    def test_a2a_path_key_is_masked_and_kept_on_save(
+        self, organization, auth_client, viewer_client, gateway_push
+    ):
+        _config(organization, a2a={"agents": {"keyed": _keyed_agent()}})
+        shown = viewer_client.get(ACTIVE)
+        read = auth_client.get(ACTIVE).data["result"]["a2a"]
+
+        response = auth_client.post(UPDATE_CONFIG, {"a2a": read}, format="json")
+
+        agent = shown.data["result"]["a2a"]["agents"]["keyed"]
+        assert agent["url"] == f"https://a2a.example.com/k/{S}/sse"
+        assert PATH_KEY not in _body(shown)
+        assert response.status_code == 200, response.data
+        assert _active(organization).a2a["agents"]["keyed"] == _keyed_agent()
+
+    def test_changed_path_key_with_the_token_kept_is_refused(
+        self, organization, auth_client, gateway_push
+    ):
+        _config(organization, a2a={"agents": {"keyed": _keyed_agent()}})
+        read = auth_client.get(ACTIVE).data["result"]["a2a"]
+        read["agents"]["keyed"]["url"] = _keyed_agent(OTHER_PATH_KEY)["url"]
+
+        response = auth_client.post(UPDATE_CONFIG, {"a2a": read}, format="json")
 
         assert response.status_code == 400
         assert "address or auth settings" in json.dumps(response.data)
@@ -1311,6 +1526,155 @@ class TestPathKeys:
 
         assert response.status_code == 200, response.data
         assert _active(organization).audit["sinks"] == [sink]
+
+
+# ---------------------------------------------------------------------------
+# MCP header values
+#
+# The gateway contract has no headers on an MCP server, so every save of a
+# config holding one is refused; only a row saved before that check can hold
+# one. Reads and diffs are checked on such rows, and keeping and refusing on
+# the functions every MCP save calls.
+# ---------------------------------------------------------------------------
+
+MCP_HEADER = "test-mcp-header-1"
+HEADED_URL = "https://mcp.example.com/headed"
+
+
+def _headed_mcp(header=MCP_HEADER, url=HEADED_URL):
+    return {
+        "servers": {
+            "headed": {
+                "url": url,
+                "headers": {"X-Tool-Token": header},
+                "auth": {"type": "bearer", "token": "test-headed-token-1"},
+            },
+        },
+    }
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestMcpHeaderValueReads:
+    def test_viewer_reads_the_placeholder(
+        self, organization, viewer_client, healthy_gateway
+    ):
+        _config(organization, mcp=_headed_mcp())
+
+        for path in (ACTIVE, GATEWAY_CONFIG):
+            response = viewer_client.get(path)
+
+            assert response.status_code == 200, response.data
+            server = response.data["result"]["mcp"]["servers"]["headed"]
+            assert server["headers"] == {"X-Tool-Token": S}
+            assert server["auth"]["token"] == S
+            assert MCP_HEADER not in _body(response)
+            assert "test-headed-token-1" not in _body(response)
+
+    def test_diff_marks_a_changed_header_value(self, organization, viewer_client):
+        older = _config(organization, 1, False, mcp=_headed_mcp())
+        config = _config(organization, 2, True, mcp=_headed_mcp("test-mcp-header-2"))
+
+        response = viewer_client.get(
+            f"{ORG_CONFIGS}{config.id}/diff/?compare_to={older.id}"
+        )
+
+        assert response.status_code == 200, response.data
+        servers = response.data["result"]["mcp"]["changed"]["servers"]
+        assert servers["old"]["headed"]["headers"] == {"X-Tool-Token": S}
+        changed = {"X-Tool-Token": MCP_CREDENTIAL_CHANGED}
+        assert servers["new"]["headed"]["headers"] == changed
+        body = _body(response)
+        assert MCP_HEADER not in body
+        assert "test-mcp-header-2" not in body
+
+
+def test_mcp_header_placeholder_sent_back_keeps_the_saved_value():
+    stored = _headed_mcp()
+    sent = mask_org_config_secrets("mcp", stored)
+    server = sent["servers"]["headed"]
+    assert server["headers"] == {"X-Tool-Token": S}
+
+    assert restore_mcp_secrets(sent, stored) == stored
+    saved = stored["servers"]["headed"]
+    assert restore_mcp_server_secrets("headed", server, saved) == saved
+
+
+def test_mcp_header_placeholder_with_a_new_url_is_refused():
+    stored = _headed_mcp()
+    sent = mask_org_config_secrets("mcp", stored)
+    sent["servers"]["headed"]["url"] = "https://elsewhere.example.com/headed"
+
+    with pytest.raises(OrgConfigSecretTargetChanged) as refused:
+        restore_mcp_secrets(sent, stored)
+
+    message = str(refused.value)
+    assert "headed" in message
+    assert MCP_HEADER not in message
+
+
+def test_mcp_header_placeholder_with_nothing_saved_is_refused():
+    server = mask_org_config_secrets("mcp", _headed_mcp())["servers"]["headed"]
+
+    with pytest.raises(OrgConfigSecretMissing):
+        restore_mcp_server_secrets("other", server, None)
+
+
+def test_new_url_credentials_keep_a_header_placeholder():
+    # Kept for the same server and URL, the credentials in the URL aside.
+    url = f"https://{MCP_URL_USER}:{MCP_URL_PASS}@mcp.example.com/headed"
+    stored = _headed_mcp(url=url)
+    sent = mask_org_config_secrets("mcp", stored)
+    new_url = "https://test-mcp-user-2:test-mcp-pass-2@mcp.example.com/headed"
+    sent["servers"]["headed"]["url"] = new_url
+
+    restored = restore_mcp_secrets(sent, stored)["servers"]["headed"]
+
+    assert restored["url"] == new_url
+    assert restored["headers"] == {"X-Tool-Token": MCP_HEADER}
+
+
+# ---------------------------------------------------------------------------
+# MCP servers: the registry and agentcc.mcp_settings never touch one field
+# ---------------------------------------------------------------------------
+
+
+def _keyed_mcp(url=MCP_USER_URL):
+    auth = {"type": "api_key", "header": "X-Key", "key": "test-own-key-1"}
+    return {"servers": {"tools": {"url": url, "auth": auth}}}
+
+
+def test_the_registry_leaves_auth_token_and_key_alone():
+    stored = _keyed_mcp()
+
+    masked = mask_org_config_secrets("mcp", stored)
+
+    assert masked["servers"]["tools"]["url"] == f"https://{S}@mcp.example.com/mcp"
+    assert masked["servers"]["tools"]["auth"] == stored["servers"]["tools"]["auth"]
+
+
+def test_a_read_sent_back_keeps_the_url_then_the_key():
+    stored = _keyed_mcp()
+    read = mask_org_config_secrets("mcp", masked_mcp_settings(stored))
+
+    restored = restore_mcp_secrets(read, stored)
+
+    # The URL is put back; the key placeholder is left for mcp_settings, which
+    # then finds the URL it was saved with.
+    assert restored["servers"]["tools"]["url"] == MCP_USER_URL
+    assert restored["servers"]["tools"]["auth"]["key"] == S
+    assert mcp_with_saved_credentials(restored, stored) == stored
+
+
+def test_a_key_placeholder_with_a_moved_url_is_left_to_mcp_settings():
+    stored = _keyed_mcp(url=HEADED_URL)
+    sent = masked_mcp_settings(stored)
+    sent["servers"]["tools"]["url"] = "https://elsewhere.example.com/headed"
+
+    restored = restore_mcp_secrets(sent, stored)
+
+    with pytest.raises(MCPCredentialNotKept):
+        mcp_with_saved_credentials(restored, stored)
 
 
 def _alike_sinks():

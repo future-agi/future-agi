@@ -1,6 +1,7 @@
 import logging
 from contextlib import contextmanager
 from contextvars import ContextVar
+from functools import wraps
 
 from django.utils.deprecation import MiddlewareMixin
 
@@ -14,11 +15,29 @@ _UNSET = object()
 _current_workspace: ContextVar = ContextVar("current_workspace", default=None)
 _current_organization: ContextVar = ContextVar("current_organization", default=None)
 _current_user: ContextVar = ContextVar("current_user", default=None)
+# The request's ``no_workspace_access`` mark (tfc.utils.base_viewset), bound by
+# authentication for the HTTP request it marked: a caller below organization
+# Admin with no usable workspace. While no workspace is bound, the model
+# managers then answer no workspace-owned rows. Tasks, jobs and management
+# commands never set it.
+_no_workspace_access: ContextVar = ContextVar("no_workspace_access", default=False)
 
 
 def get_current_workspace():
     """Return the workspace for the current request, or None."""
     return _current_workspace.get()
+
+
+def no_workspace_access_bound():
+    """Whether the current context carries the ``no_workspace_access`` mark.
+
+    True only inside an HTTP request that authentication marked: the caller is
+    below organization Admin and has no usable workspace, so it reads no
+    workspace-owned rows. A workspace bound on top (``workspace_context``)
+    still reads that workspace. False in tasks, jobs, management commands and
+    every other request.
+    """
+    return _no_workspace_access.get() is True
 
 
 def get_current_organization():
@@ -31,7 +50,13 @@ def get_current_user():
     return _current_user.get()
 
 
-def set_workspace_context(*, workspace=_UNSET, organization=_UNSET, user=_UNSET):
+def set_workspace_context(
+    *,
+    workspace=_UNSET,
+    organization=_UNSET,
+    user=_UNSET,
+    no_workspace_access=_UNSET,
+):
     """Set the per-request context.
 
     Called by ``APIKeyAuthentication._set_workspace_context`` after the
@@ -40,6 +65,8 @@ def set_workspace_context(*, workspace=_UNSET, organization=_UNSET, user=_UNSET)
 
     Only fields that are explicitly passed are updated; omitted fields
     retain their current value.  Pass ``None`` explicitly to clear a field.
+    ``no_workspace_access`` (see ``no_workspace_access_bound``) is passed by
+    authentication for the HTTP request it binds, True only when it marked it.
     """
     if workspace is not _UNSET:
         _current_workspace.set(workspace)
@@ -47,6 +74,8 @@ def set_workspace_context(*, workspace=_UNSET, organization=_UNSET, user=_UNSET)
         _current_organization.set(organization)
     if user is not _UNSET:
         _current_user.set(user)
+    if no_workspace_access is not _UNSET:
+        _no_workspace_access.set(no_workspace_access is True)
 
 
 def clear_workspace_context():
@@ -54,6 +83,48 @@ def clear_workspace_context():
     _current_workspace.set(None)
     _current_organization.set(None)
     _current_user.set(None)
+    _no_workspace_access.set(False)
+
+
+@contextmanager
+def restored_workspace_context(
+    *,
+    workspace=_UNSET,
+    organization=_UNSET,
+    user=_UNSET,
+    no_workspace_access=_UNSET,
+):
+    """Temporarily bind the supplied fields, restoring their prior bindings on exit."""
+    tokens = []
+    try:
+        for var, value in (
+            (_current_workspace, workspace),
+            (_current_organization, organization),
+            (_current_user, user),
+            (_no_workspace_access, no_workspace_access),
+        ):
+            if value is not _UNSET:
+                tokens.append(var.set(value))
+        yield
+    finally:
+        for token in reversed(tokens):
+            token.var.reset(token)
+
+
+def restores_workspace_context(func):
+    """Restore the caller's context after a synchronous function sets its own."""
+
+    @wraps(func)
+    def wrapper(*args, **kwargs):
+        with restored_workspace_context(
+            workspace=_current_workspace.get(),
+            organization=_current_organization.get(),
+            user=_current_user.get(),
+            no_workspace_access=_no_workspace_access.get(),
+        ):
+            return func(*args, **kwargs)
+
+    return wrapper
 
 
 @contextmanager
@@ -81,11 +152,15 @@ def workspace_context(workspace, organization=None, user=None):
             workspace.id if hasattr(workspace, "id") else workspace,
         )
 
+    no_workspace_access = _no_workspace_access.get()
     set_workspace_context(workspace=workspace, organization=organization, user=user)
     try:
         yield
     finally:
         clear_workspace_context()
+        # A marked request still reads no workspace rows after the block.
+        # Outside such a request this is False, as the clear leaves it.
+        _no_workspace_access.set(no_workspace_access)
 
 
 class WorkspaceContextMiddleware(MiddlewareMixin):
