@@ -146,7 +146,7 @@ def _explicit_members(workspace, organization):
                 fallback_user_ids.append(str(user.id))
         elif user.id in legacy_candidates and user.id not in users_with_any_row:
             org_level = Level.ORG_STRING_TO_LEVEL.get(
-                user.organization_role, Level.VIEWER
+                user.organization_role or "", Level.VIEWER
             )
         else:
             continue
