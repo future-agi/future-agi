@@ -505,6 +505,14 @@ def test_a_lone_surrogate_in_a_tag_name_is_refused(tags):
         normalize_tag_items(tags)
 
 
+def test_an_emoji_sequence_joined_by_zero_width_joiners_is_a_tag_name():
+    family = "\U0001f468‍\U0001f469‍\U0001f467"
+    assert normalize_tag_items([family, {"name": f"team {family}"}]) == [
+        family,
+        {"name": f"team {family}"},
+    ]
+
+
 @pytest.mark.parametrize("kind", ["span", "trace"])
 def test_missing_tags_are_refused(
     auth_client, saved_ch, project, observation_span, trace, kind

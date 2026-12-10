@@ -74,6 +74,8 @@ TAG_PALETTE: tuple[str, ...] = (
 _HEX_COLOR = re.compile(r"#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})")
 # Unicode categories a tag name may not contain: control, format, surrogate.
 _REFUSED_CATEGORIES = frozenset({"Cc", "Cf", "Cs"})
+# The zero width joiner (a format character) is kept: emoji sequences use it.
+_ALLOWED_FORMAT_CHARS = frozenset({"‍"})
 
 # Column order of the INSERT; must match schema 041.
 SAVED_TAGS_COLUMNS: tuple[str, ...] = (
@@ -108,7 +110,11 @@ def _tag_name(value: Any) -> str:
         raise InvalidTagsError(f"a tag name can be at most {MAX_TAG_NAME} characters")
     # Control, format (zero-width, bidi) and lone surrogate characters are
     # refused: Postgres cannot store a NUL, and the others hide or reorder text.
-    if any(unicodedata.category(char) in _REFUSED_CATEGORIES for char in name):
+    if any(
+        char not in _ALLOWED_FORMAT_CHARS
+        and unicodedata.category(char) in _REFUSED_CATEGORIES
+        for char in name
+    ):
         raise InvalidTagsError(
             "a tag name must not contain control or invisible characters"
         )
