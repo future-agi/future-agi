@@ -9,6 +9,7 @@ import sys
 import unittest
 import urllib.parse
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import devflow_approval as da  # noqa: E402
@@ -374,7 +375,47 @@ class TierContractTests(unittest.TestCase):
 
 TAG_COMMIT = "d" * 40
 DEV_COMMIT = "e" * 40
-BLOB = "1" * 40
+DEV_TIP = "f" * 40
+MAIN_TIP = "9" * 40
+BASE_COMMIT = "7" * 40
+TAG_OBJECT = "6" * 40
+
+
+def blob(n, mode="100644"):
+    """A tree entry: [mode, sha]."""
+    return [mode, str(n) * 40]
+
+
+def backmerge_trees():
+    """The four tree maps of a passing back-merge. Main changed a.py, the
+    changelog, new.py (added) and gone.py (removed); dev changed only
+    dev/only.py. The head takes main's side of every path main changed but the
+    changelog, and keeps dev's own change."""
+    base = {
+        "README.md": blob(1),
+        "CHANGELOG.md": blob(2),
+        "futureagi/a.py": blob(3),
+        "futureagi/gone.py": blob(4),
+        "dev/only.py": blob(5),
+    }
+    parent1 = {**base, "dev/only.py": blob(6)}
+    parent2 = {**base, "futureagi/a.py": blob(7), "CHANGELOG.md": blob(8), "futureagi/new.py": blob(9)}
+    del parent2["futureagi/gone.py"]
+    head = {**parent1, "futureagi/a.py": blob(7), "futureagi/new.py": blob(9)}
+    del head["futureagi/gone.py"]
+    return {"base": base, "parent1": parent1, "parent2": parent2, "head": head}
+
+
+def with_trees(**edits):
+    """A passing back-merge whose trees are edited: name={path: entry or None}."""
+    trees = backmerge_trees()
+    for name, paths in edits.items():
+        for path, value in paths.items():
+            if value is None:
+                trees[name].pop(path, None)
+            else:
+                trees[name][path] = value
+    return backmerge_case(trees=trees)
 
 
 def backmerge_case(**facts):
@@ -389,25 +430,13 @@ def backmerge_case(**facts):
         "parents": [DEV_COMMIT, TAG_COMMIT],
         "tags": [{"tag": "v1.67.0", "commit": TAG_COMMIT}],
         "parent1_on_dev": True,
-        "train_json": {"v1.67.0": json.dumps({"release": "1.67.0"})},
-        "changed": [
-            {"path": "futureagi/a.py", "status": "modified", "previous_path": None, "head_blob": BLOB, "parent2_blob": BLOB}
-        ],
-        "truncated": False,
+        "tag_on_main": True,
+        "train_json": {"v1.67.0": json.dumps({"release": "v1.67.0"})},
+        "trees": backmerge_trees(),
+        "trees_truncated": False,
     }
     case.backmerge.update(facts)
     return case
-
-
-def moved(previous_blob, head_blob=BLOB, parent2_blob=BLOB):
-    return {
-        "path": "futureagi/new.py",
-        "status": "renamed",
-        "previous_path": "futureagi/old.py",
-        "head_blob": head_blob,
-        "parent2_blob": parent2_blob,
-        "parent2_previous_blob": previous_blob,
-    }
 
 
 class BackmergeTests(unittest.TestCase):
@@ -428,9 +457,18 @@ class BackmergeTests(unittest.TestCase):
     def test_the_back_merge_body_is_not_a_rule_body(self):
         self.assertNotIn(da.BACKMERGE_APPROVAL_BODY, da.RULE_BODIES)
 
-    def test_a_path_removed_on_both_sides_and_an_untouched_changelog_pass(self):
-        gone = {"path": "futureagi/gone.py", "status": "removed", "previous_path": None, "head_blob": None, "parent2_blob": None}
-        self.check(backmerge_case(changed=[gone]), "approve")
+    def test_a_back_merge_that_changes_nothing_on_main_approves(self):
+        trees = backmerge_trees()
+        trees["parent2"] = dict(trees["base"])
+        trees["head"] = dict(trees["parent1"])
+        self.check(backmerge_case(trees=trees), "approve")
+
+    def test_the_accept_fixture_has_the_shapes_it_claims(self):
+        trees = backmerge_trees()
+        main_side = da.tree_diff(trees["base"], trees["parent2"])
+        dev_side = da.tree_diff(trees["parent1"], trees["head"])
+        self.assertEqual(main_side, {"CHANGELOG.md", "futureagi/a.py", "futureagi/new.py", "futureagi/gone.py"})
+        self.assertEqual(dev_side, {"futureagi/a.py", "futureagi/new.py", "futureagi/gone.py"})
 
     def test_check_1_the_head_needs_exactly_two_parents(self):
         for parents in ([DEV_COMMIT], [DEV_COMMIT, TAG_COMMIT, OLD], []):
@@ -464,52 +502,125 @@ class BackmergeTests(unittest.TestCase):
             ("not json", "{", "does not parse as JSON"),
             ("a list", "[]", "is not a JSON object"),
             ("a string", '"1.67.0"', "is not a JSON object"),
-            ("no release", "{}", "release is None at v1.67.0, not '1.67.0'"),
-            ("another release", json.dumps({"release": "1.66.0"}), "release is '1.66.0' at v1.67.0, not '1.67.0'"),
-            ("the tag form", json.dumps({"release": "v1.67.0"}), "release is 'v1.67.0' at v1.67.0, not '1.67.0'"),
+            ("no release", "{}", "release is None at v1.67.0, not 'v1.67.0'"),
+            ("another release", json.dumps({"release": "v1.66.0"}), "release is 'v1.66.0' at v1.67.0, not 'v1.67.0'"),
+            ("the bare form", json.dumps({"release": "1.67.0"}), "release is '1.67.0' at v1.67.0, not 'v1.67.0'"),
         ]:
             with self.subTest(name=name):
                 self.check(backmerge_case(train_json={"v1.67.0": text}), "needs-human", reason)
         self.check(backmerge_case(train_json={}), "needs-human", "is missing at v1.67.0")
 
-    def test_check_6_changelog_must_keep_dev_side(self):
-        for item in (
-            {"path": "CHANGELOG.md", "status": "modified", "previous_path": None, "head_blob": BLOB, "parent2_blob": BLOB},
-            {"path": "CHANGELOG.md", "status": "removed", "previous_path": None, "head_blob": None, "parent2_blob": None},
-            {**moved(None), "path": "docs/log.md", "previous_path": "CHANGELOG.md"},
-        ):
-            with self.subTest(item=item):
-                case = backmerge_case(changed=[item])
-                result = case.decide()
-                self.assertEqual(result["action"], "needs-human")
-                self.assertTrue(any(r.startswith("CHANGELOG.md: changes between parent 1") for r in result["reasons"]), result)
+    def test_check_4b_the_tag_must_be_on_main(self):
+        self.check(backmerge_case(tag_on_main=False), "needs-human", f"tag: v1.67.0 ({TAG_COMMIT}) is not on main")
 
-    def test_check_7_a_changed_path_must_equal_parent_2(self):
-        for name, blobs in [
-            ("another blob", (BLOB, "2" * 40)),
-            ("removed in the head only", (None, BLOB)),
-            ("added in the head only", (BLOB, None)),
-        ]:
+    def test_check_3b_a_tag_that_is_not_a_commit_refuses(self):
+        case = backmerge_case(tags=[{"tag": "v1.67.0", "commit": None}], tag_on_main=False)
+        self.check(case, "needs-human", "tag: v1.67.0 does not point at a commit")
+
+    def test_rule_2_the_changelog_keeps_dev_side(self):
+        # The head takes main's changelog: main changed it, so rule 1 holds.
+        self.check(with_trees(head={"CHANGELOG.md": blob(8)}), "needs-human", "CHANGELOG.md: changes between parent 1 and the head")
+
+    def test_rule_1_names_every_extra_path_up_to_a_cap(self):
+        edits = {f"dev/f{i:02}.py": blob(1) for i in range(12)}
+        case = with_trees(parent1={}, head=edits)
+        result = case.decide()
+        self.assertEqual(result["action"], "needs-human", result)
+        self.assertEqual(len(result["reasons"]), 1, result)
+        self.assertIn("dev/f00.py", result["reasons"][0])
+        self.assertIn("dev/f09.py", result["reasons"][0])
+        self.assertNotIn("dev/f10.py", result["reasons"][0])
+        self.assertTrue(result["reasons"][0].endswith("and 2 more"), result)
+
+    def test_rule_3_a_main_path_added_or_removed_must_match_parent_2_too(self):
+        self.check(with_trees(head={"futureagi/new.py": None}), "needs-human", "main's changes: the head differs from parent 2 at futureagi/new.py")
+        self.check(
+            with_trees(head={"futureagi/gone.py": blob(4)}),
+            "needs-human",
+            "main's changes: the head differs from parent 2 at futureagi/gone.py",
+        )
+
+    def test_rule_3_a_mode_change_on_main_must_be_taken(self):
+        self.check(
+            with_trees(parent2={"futureagi/a.py": blob(7, "100755")}),
+            "needs-human",
+            "main's changes: the head differs from parent 2 at futureagi/a.py",
+        )
+
+    def test_rule_4_a_changelog_changed_on_both_sides_refuses(self):
+        # Dev changed it too and the head keeps dev's: T excludes it, rule 4 alone refuses.
+        case = with_trees(parent1={"CHANGELOG.md": blob(11)}, head={"CHANGELOG.md": blob(11)})
+        self.check(case, "needs-human", "both sides: changed on main and on dev, a person merges CHANGELOG.md")
+
+    def test_regression_a_dev_only_file_reset_to_the_tags_blob(self):
+        # dev/only.py is dev's (blob 6); the tag has the merge base's (blob 5).
+        self.check(
+            with_trees(head={"dev/only.py": blob(5)}),
+            "needs-human",
+            "paths: changed between parent 1 and the head but not on main: dev/only.py",
+        )
+
+    def test_regression_a_dev_only_file_deleted(self):
+        self.check(
+            with_trees(head={"dev/only.py": None}),
+            "needs-human",
+            "paths: changed between parent 1 and the head but not on main: dev/only.py",
+        )
+
+    def test_regression_a_dev_only_file_added_is_not_a_main_change(self):
+        self.check(
+            with_trees(head={"dev/extra.py": blob(1)}),
+            "needs-human",
+            "paths: changed between parent 1 and the head but not on main: dev/extra.py",
+        )
+
+    def test_regression_a_path_changed_on_both_sides_set_to_the_tags_blob(self):
+        # Dev changed a.py (blob 10) as well as main (blob 7); the head takes main's.
+        case = with_trees(parent1={"futureagi/a.py": blob(10)})
+        self.check(case, "needs-human", "both sides: changed on main and on dev, a person merges futureagi/a.py")
+
+    def test_regression_a_main_change_dropped(self):
+        # The head keeps parent 1's a.py (the merge base's) instead of main's.
+        self.check(
+            with_trees(head={"futureagi/a.py": blob(3)}),
+            "needs-human",
+            "main's changes: the head differs from parent 2 at futureagi/a.py",
+        )
+
+    def test_regression_a_mode_only_change_on_a_path_main_did_not_touch(self):
+        self.check(
+            with_trees(head={"dev/only.py": blob(6, "100755")}),
+            "needs-human",
+            "paths: changed between parent 1 and the head but not on main: dev/only.py",
+        )
+
+    def test_regression_a_tag_commit_not_on_main(self):
+        self.check(backmerge_case(tag_on_main=False), "needs-human", "is not on main")
+
+    def test_regression_a_truncated_tree(self):
+        self.check(backmerge_case(trees_truncated=True), "needs-human", "trees: a tree listing is truncated")
+
+    def test_regression_a_missing_tree(self):
+        for name in da.TREE_NAMES:
             with self.subTest(name=name):
-                item = {"path": "futureagi/a.py", "status": "modified", "previous_path": None}
-                item.update(head_blob=blobs[0], parent2_blob=blobs[1])
-                self.check(backmerge_case(changed=[item]), "needs-human", "changed paths: futureagi/a.py differs from parent 2")
+                trees = backmerge_trees()
+                trees[name] = None
+                self.check(backmerge_case(trees=trees), "needs-human", f"trees: could not read the tree of {name}")
 
-    def test_check_7_a_truncated_list_refuses(self):
-        self.check(backmerge_case(truncated=True), "needs-human", "changed paths: the list of changed files may be incomplete")
+    def test_a_missing_trees_key_refuses_and_names_every_missing_fact(self):
+        for key in ("parents", "tags", "parent1_on_dev", "tag_on_main", "train_json", "trees", "trees_truncated"):
+            with self.subTest(key=key):
+                case = backmerge_case()
+                del case.backmerge[key]
+                result = case.decide()
+                self.assertEqual(result["action"], "needs-human", result)
+                self.assertIn(f"facts: {key} was not read", result["reasons"])
 
-    def test_a_rename_passes_when_parent_2_has_only_the_new_path(self):
-        self.check(backmerge_case(changed=[moved(None)]), "approve")
-
-    def test_a_rename_refuses_when_parent_2_still_has_the_previous_path(self):
-        case = backmerge_case(changed=[moved(BLOB)])
-        self.check(case, "needs-human", "changed paths: parent 2 still has futureagi/old.py, renamed to futureagi/new.py")
-
-    def test_a_rename_refuses_when_the_new_path_differs_or_the_old_read_is_missing(self):
-        self.check(backmerge_case(changed=[moved(None, parent2_blob="2" * 40)]), "needs-human", "futureagi/new.py differs from parent 2")
-        item = moved(None)
-        del item["parent2_previous_blob"]
-        self.check(backmerge_case(changed=[item]), "needs-human", "parent 2's futureagi/old.py was not read")
+    def test_a_tree_value_that_is_not_true_never_passes(self):
+        for key in ("parent1_on_dev", "tag_on_main"):
+            for value in (None, False, "ahead", 1):
+                with self.subTest(key=key, value=value):
+                    self.assertEqual(backmerge_case(**{key: value}).decide()["action"], "needs-human")
 
     def test_missing_facts_need_a_human(self):
         case = backmerge_case()
@@ -621,6 +732,216 @@ class BackmergeTests(unittest.TestCase):
                 self.assertEqual(len(posted), 1)
                 self.assertIn(expected, posted[0])
                 self.assertTrue(posted[0].startswith("body="))
+
+
+API = f"repos/{REPO}"
+BACKMERGE_PR = {"head": {"sha": HEAD, "ref": "chore/backmerge-main-v1670"}}
+
+
+class FakeApi:
+    """Maps request paths to canned answers. A path it does not know is a 404,
+    and an Exception as an answer is raised."""
+
+    def __init__(self, routes, releases):
+        self.routes, self.releases, self.paths = routes, releases, []
+
+    def gh(self, *args, stdin=None):
+        path = args[-1] if args[1] == "-H" else args[1]
+        self.paths.append(path)
+        if path not in self.routes:
+            raise subprocess.CalledProcessError(1, ["gh", *args], stderr="gh: Not Found (HTTP 404)")
+        data = self.routes[path]
+        if isinstance(data, Exception):
+            raise data
+        if "--jq" in args:
+            for key in args[args.index("--jq") + 1].lstrip(".").split("."):
+                data = data[key]
+            return f"{data}\n"
+        return data if isinstance(data, str) else json.dumps(data)
+
+    def gh_list(self, path):
+        self.paths.append(path)
+        return self.releases
+
+
+def tree_payload(tree, truncated=False):
+    """What git/trees?recursive=1 answers for a tree map, plus a directory
+    entry the facts layer must leave out."""
+    kinds = {"160000": "commit", "040000": "tree"}
+    entries = [{"path": "futureagi", "mode": "040000", "type": "tree", "sha": "0" * 40}]
+    entries += [
+        {"path": path, "mode": mode, "type": kinds.get(mode, "blob"), "sha": sha} for path, (mode, sha) in sorted(tree.items())
+    ]
+    return {"sha": "0" * 40, "truncated": truncated, "tree": entries}
+
+
+def facts_routes(trees=None, **over):
+    trees = trees or backmerge_trees()
+    routes = {
+        f"{API}/git/ref/heads/dev": {"object": {"type": "commit", "sha": DEV_TIP}},
+        f"{API}/git/ref/heads/main": {"object": {"type": "commit", "sha": MAIN_TIP}},
+        f"{API}/commits/{HEAD}": {"parents": [{"sha": DEV_COMMIT}, {"sha": TAG_COMMIT}]},
+        f"{API}/git/ref/tags/v1.67.0": {"object": {"type": "commit", "sha": TAG_COMMIT}},
+        f"{API}/compare/{DEV_COMMIT}...{DEV_TIP}": {"status": "ahead"},
+        f"{API}/compare/{TAG_COMMIT}...{MAIN_TIP}": {"status": "identical"},
+        f"{API}/compare/{DEV_COMMIT}...{TAG_COMMIT}": {"status": "diverged", "merge_base_commit": {"sha": BASE_COMMIT}},
+        f"{API}/contents/release/train.json?ref={TAG_COMMIT}": json.dumps({"release": "v1.67.0"}),
+    }
+    for name, sha in {"base": BASE_COMMIT, "parent1": DEV_COMMIT, "parent2": TAG_COMMIT, "head": HEAD}.items():
+        routes[f"{API}/git/trees/{sha}?recursive=1"] = tree_payload(trees[name])
+    routes.update(over)
+    return routes
+
+
+def release(tag, author=da.RELEASE_BOT_LOGIN, draft=False):
+    return {"tag_name": tag, "draft": draft, "author": {"login": author}}
+
+
+def read_facts(routes=None, releases=None):
+    """(facts, the fake) of backmerge_facts() against canned API answers."""
+    api = FakeApi(routes if routes is not None else facts_routes(), [release("v1.67.0")] if releases is None else releases)
+    with mock.patch.object(da, "gh", api.gh), mock.patch.object(da, "gh_list", api.gh_list):
+        return da.backmerge_facts(REPO, BACKMERGE_PR), api
+
+
+class BackmergeFactsTests(unittest.TestCase):
+    def test_the_facts_of_a_passing_back_merge_pass_every_check(self):
+        trees = backmerge_trees()
+        # A submodule and a symlink count as entries; a directory does not.
+        trees["head"].update({"vendor/lib": ["160000", "8" * 40], "link": ["120000", "5" * 40]})
+        for name in ("base", "parent1", "parent2"):
+            trees[name].update({"vendor/lib": ["160000", "8" * 40], "link": ["120000", "5" * 40]})
+        facts, api = read_facts(facts_routes(trees))
+        self.assertEqual(
+            facts,
+            {
+                "parents": [DEV_COMMIT, TAG_COMMIT],
+                "tags": [{"tag": "v1.67.0", "commit": TAG_COMMIT}],
+                "parent1_on_dev": True,
+                "tag_on_main": True,
+                "train_json": {"v1.67.0": json.dumps({"release": "v1.67.0"})},
+                "trees": trees,
+                "trees_truncated": False,
+            },
+        )
+        self.assertEqual(da.backmerge_problems(BACKMERGE_PR, facts), [])
+
+    def test_only_the_release_bots_tags_are_resolved(self):
+        releases = [
+            release("v1.67.0"),
+            release("v16.7.0", author="someone"),
+            release("v1.68.0"),
+            release("v" + chr(0x661) + chr(0x662) + ".7.0"),
+        ]
+        facts, api = read_facts(releases=releases)
+        self.assertEqual(facts["tags"], [{"tag": "v1.67.0", "commit": TAG_COMMIT}])
+        self.assertFalse(any("v16.7.0" in p for p in api.paths), api.paths)
+
+    def test_a_draft_release_is_skipped(self):
+        facts, api = read_facts(releases=[release("v1.67.0"), release("v1.6.70", draft=True)])
+        self.assertEqual([t["tag"] for t in facts["tags"]], ["v1.67.0"])
+        self.assertFalse(any("v1.6.70" in p for p in api.paths), api.paths)
+
+    def test_two_release_bot_tags_for_the_branch_are_both_listed(self):
+        routes = facts_routes(**{f"{API}/git/ref/tags/v16.7.0": {"object": {"type": "commit", "sha": OLD}}})
+        facts, _ = read_facts(routes, [release("v1.67.0"), release("v16.7.0")])
+        self.assertEqual([t["tag"] for t in facts["tags"]], ["v1.67.0", "v16.7.0"])
+        self.assertFalse(facts["tag_on_main"])
+
+    def test_a_parent_that_is_not_on_dev_reads_false(self):
+        for status in ("diverged", "behind"):
+            with self.subTest(status=status):
+                facts, _ = read_facts(facts_routes(**{f"{API}/compare/{DEV_COMMIT}...{DEV_TIP}": {"status": status}}))
+                self.assertIs(facts["parent1_on_dev"], False)
+                self.assertIs(facts["tag_on_main"], True)
+
+    def test_a_tag_that_is_not_on_main_reads_false(self):
+        for status in ("diverged", "behind"):
+            with self.subTest(status=status):
+                facts, _ = read_facts(facts_routes(**{f"{API}/compare/{TAG_COMMIT}...{MAIN_TIP}": {"status": status}}))
+                self.assertIs(facts["tag_on_main"], False)
+                self.assertIs(facts["parent1_on_dev"], True)
+
+    def test_a_truncated_tree_is_flagged_and_unreadable(self):
+        trees = backmerge_trees()
+        facts, _ = read_facts(facts_routes(**{f"{API}/git/trees/{TAG_COMMIT}?recursive=1": tree_payload(trees["parent2"], True)}))
+        self.assertIs(facts["trees_truncated"], True)
+        self.assertIsNone(facts["trees"]["parent2"])
+        self.assertIsInstance(facts["trees"]["head"], dict)
+        self.assertTrue(any(p.startswith("trees: a tree listing is truncated") for p in da.backmerge_problems(BACKMERGE_PR, facts)))
+
+    def test_a_tree_answer_without_the_truncated_flag_is_not_trusted(self):
+        payload = tree_payload(backmerge_trees()["head"])
+        del payload["truncated"]
+        facts, _ = read_facts(facts_routes(**{f"{API}/git/trees/{HEAD}?recursive=1": payload}))
+        self.assertIs(facts["trees_truncated"], True)
+        self.assertIsNone(facts["trees"]["head"])
+
+    def test_an_unreadable_tree_reads_none_and_other_errors_raise(self):
+        routes = facts_routes()
+        del routes[f"{API}/git/trees/{HEAD}?recursive=1"]
+        facts, _ = read_facts(routes)
+        self.assertIsNone(facts["trees"]["head"])
+        self.assertIs(facts["trees_truncated"], False)
+        self.assertTrue(any("could not read the tree of head" in p for p in da.backmerge_problems(BACKMERGE_PR, facts)))
+        broken = facts_routes(**{f"{API}/git/trees/{HEAD}?recursive=1": subprocess.CalledProcessError(1, ["gh"], stderr="HTTP 500")})
+        with self.assertRaises(subprocess.CalledProcessError):
+            read_facts(broken)
+
+    def test_an_annotated_tag_is_peeled_to_its_commit(self):
+        routes = facts_routes(
+            **{
+                f"{API}/git/ref/tags/v1.67.0": {"object": {"type": "tag", "sha": TAG_OBJECT}},
+                f"{API}/git/tags/{TAG_OBJECT}": {"object": {"type": "commit", "sha": TAG_COMMIT}},
+            }
+        )
+        facts, api = read_facts(routes)
+        self.assertEqual(facts["tags"], [{"tag": "v1.67.0", "commit": TAG_COMMIT}])
+        self.assertIn(f"{API}/git/tags/{TAG_OBJECT}", api.paths)
+        self.assertIs(facts["tag_on_main"], True)
+
+    def test_a_tag_that_does_not_end_at_a_commit_reads_none(self):
+        for name, routes in [
+            ("a tree", {f"{API}/git/ref/tags/v1.67.0": {"object": {"type": "tree", "sha": TAG_OBJECT}}}),
+            (
+                "an annotated blob",
+                {
+                    f"{API}/git/ref/tags/v1.67.0": {"object": {"type": "tag", "sha": TAG_OBJECT}},
+                    f"{API}/git/tags/{TAG_OBJECT}": {"object": {"type": "blob", "sha": TAG_COMMIT}},
+                },
+            ),
+        ]:
+            with self.subTest(name=name):
+                facts, api = read_facts(facts_routes(**routes))
+                self.assertEqual(facts["tags"], [{"tag": "v1.67.0", "commit": None}])
+                self.assertIs(facts["tag_on_main"], False)
+                self.assertEqual(facts["train_json"], {})
+                self.assertFalse(any("train.json" in p or "None" in p for p in api.paths), api.paths)
+                self.assertIn("tag: v1.67.0 does not point at a commit", da.backmerge_problems(BACKMERGE_PR, facts))
+
+    def test_branches_are_resolved_to_shas_before_any_compare(self):
+        facts, api = read_facts()
+        self.assertFalse(any("...dev" in p or "...main" in p for p in api.paths), api.paths)
+        self.assertIn(f"{API}/compare/{DEV_COMMIT}...{DEV_TIP}", api.paths)
+        self.assertIn(f"{API}/compare/{TAG_COMMIT}...{MAIN_TIP}", api.paths)
+        self.assertIn(f"{API}/compare/{DEV_COMMIT}...{TAG_COMMIT}", api.paths)
+
+    def test_a_branch_that_does_not_point_at_a_commit_raises(self):
+        routes = facts_routes(**{f"{API}/git/ref/heads/main": {"object": {"type": "tag", "sha": TAG_OBJECT}}})
+        with self.assertRaises(ValueError):
+            read_facts(routes)
+
+    def test_a_head_without_two_parents_reads_no_parent_trees(self):
+        routes = facts_routes(**{f"{API}/commits/{HEAD}": {"parents": [{"sha": DEV_COMMIT}]}})
+        facts, api = read_facts(routes)
+        self.assertEqual(facts["parents"], [DEV_COMMIT])
+        self.assertEqual([n for n, t in facts["trees"].items() if t is None], ["base", "parent1", "parent2"])
+        self.assertFalse(any(f"{DEV_COMMIT}...{TAG_COMMIT}" in p for p in api.paths), api.paths)
+        self.assertTrue(any("parents: the head commit has 1 parents" in p for p in da.backmerge_problems(BACKMERGE_PR, facts)))
+
+    def test_the_only_file_read_is_train_json_at_the_tags_commit(self):
+        _, api = read_facts()
+        self.assertEqual([p for p in api.paths if "/contents/" in p], [f"{API}/contents/release/train.json?ref={TAG_COMMIT}"])
 
 
 def scan(*files, base=None, head=None):
@@ -905,6 +1226,23 @@ class MainTests(unittest.TestCase):
         case = Case()
         case.pr["labels"] = []
         self.assertEqual(run_main(case, extra=["--sweep"])[2], [])
+
+    def test_any_exception_on_one_pull_request_fails_the_run(self):
+        for error in (RuntimeError("boom"), KeyError("object"), ValueError("bad")):
+            with self.subTest(error=type(error).__name__):
+                with mock.patch.object(da, "process", side_effect=error):
+                    self.assertEqual(run_main(Case())[0], 2)
+
+    def test_a_failed_pull_request_does_not_stop_the_next_one(self):
+        seen = []
+
+        def process(repo, number, *rest):
+            seen.append(number)
+            raise RuntimeError("boom")
+
+        with mock.patch.object(da, "sweep_numbers", return_value=[1, 2]), mock.patch.object(da, "process", process):
+            self.assertEqual(run_main(Case(), extra=["--sweep"])[0], 2)
+        self.assertEqual(seen, [1, 2])
 
     def test_a_missing_approver_login_decides_nothing(self):
         saved = da.os.environ.pop("DEVFLOW_APPROVER_BOT", None)
