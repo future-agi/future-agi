@@ -1302,6 +1302,69 @@ class EvaluationRunner:
                 status=StatusType.RUNNING.value
             )
 
+    def _prepare_template(self, template):
+        """Return an unsaveable versioned template copy when the rollout switch is on."""
+        if template is None:
+            return None
+        from evaluations.engine import instance as eval_instance_module
+        from evaluations.engine.version_switch import build_from_version_enabled
+        from model_hub.services.eval_template_as_of import (
+            is_template_version_copy,
+            template_as_of_version,
+            validate_pinned_version_template,
+        )
+
+        use_working_copy = bool(getattr(self, "use_working_copy", False))
+        if not build_from_version_enabled() or use_working_copy:
+            return template
+        if is_template_version_copy(template):
+            return template
+
+        resolved_version = getattr(self, "_resolved_version", None)
+        template_pk = getattr(template, "pk", None)
+        validate_pinned_version_template(resolved_version, template_pk)
+        if resolved_version is None:
+            version_number = getattr(self, "version_number", None)
+            metric = getattr(self, "user_eval_metric", None)
+            if version_number is not None:
+                org_id = getattr(self, "organization_id", None)
+                if org_id:
+                    from accounts.models.organization import Organization
+
+                    org = Organization.objects.filter(id=org_id).first()
+                else:
+                    org = getattr(template, "organization", None)
+                resolved_version = eval_instance_module.resolve_version(
+                    template, version_number=version_number, organization=org
+                )
+                self.version_number = (
+                    resolved_version.version_number if resolved_version else None
+                )
+            elif (
+                metric is not None
+                and getattr(metric, "template_id", None) == template_pk
+            ):
+                resolved_version = EvalTemplateVersion.objects.resolve_for_metric(
+                    metric
+                )
+                validate_pinned_version_template(resolved_version, template_pk)
+                if resolved_version:
+                    self.version_number = resolved_version.version_number
+            else:
+                org_id = getattr(self, "organization_id", None)
+                if org_id:
+                    from accounts.models.organization import Organization
+
+                    org = Organization.objects.filter(id=org_id).first()
+                else:
+                    org = getattr(template, "organization", None)
+                resolved_version = eval_instance_module.resolve_version(
+                    template, version_number=None, organization=org
+                )
+            self._resolved_version = resolved_version
+
+        return template_as_of_version(template, resolved_version)
+
     def _runs_version(self, version):
         """Whether ``version`` is the version this run runs.
 

@@ -693,7 +693,8 @@ class EvalTemplateVersionManager(models.Manager):
         created_source=None,
         previous_default_version_id=None,
         restore=False,
-        set_default=True,
+        set_default=_UNSET,
+        make_default=_UNSET,
     ):
         """
         Create a new version for an eval template.
@@ -708,9 +709,22 @@ class EvalTemplateVersionManager(models.Manager):
         ``restore=True`` marks ``config_snapshot`` as a saved version's
         snapshot copied by a restore: it is stored as given.
 
-        ``set_default=False`` creates a non-default version (for example, a
-        binding-only pin) without replacing the template's active default.
+        ``make_default=False`` (or legacy alias ``set_default=False``) creates a
+        non-default version (for example, a dataset column's pinned version)
+        without replacing the template's active default.
         """
+        if make_default is not self._UNSET and set_default is not self._UNSET:
+            if bool(make_default) != bool(set_default):
+                raise TypeError(
+                    "create_version() received conflicting values for make_default and set_default"
+                )
+            effective_default = bool(make_default)
+        elif make_default is not self._UNSET:
+            effective_default = bool(make_default)
+        elif set_default is not self._UNSET:
+            effective_default = bool(set_default)
+        else:
+            effective_default = True
 
         # Resolve snapshot columns from template defaults when caller didn't
         # pass them. Done outside the atomic block — these are just attribute
@@ -753,7 +767,7 @@ class EvalTemplateVersionManager(models.Manager):
             )
             next_version = (last_version or 0) + 1
 
-            if set_default:
+            if effective_default:
                 self.filter(eval_template=eval_template, is_default=True).update(
                     is_default=False
                 )
@@ -769,7 +783,7 @@ class EvalTemplateVersionManager(models.Manager):
                 config_snapshot=config_snapshot or {},
                 criteria=criteria or "",
                 model=model or "",
-                is_default=bool(set_default),
+                is_default=effective_default,
                 created_by=user,
                 organization=organization,
                 workspace=workspace,

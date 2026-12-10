@@ -301,6 +301,12 @@ function Write-Secrets {
     Set-EnvValue 'AGENTCC_ADMIN_TOKEN' (New-HexSecret 32)
     Ok "Generated AGENTCC_ADMIN_TOKEN"
   }
+  # Connected Accounts vault key (32 random bytes hex) so OAuth tokens and
+  # custom OAuth app configs persist across gateway restarts.
+  if (Test-SecretUnset 'GATEWAY_POOL_MASTER_KEY') {
+    Set-EnvValue 'GATEWAY_POOL_MASTER_KEY' (New-HexSecret 32)
+    Ok "Generated GATEWAY_POOL_MASTER_KEY"
+  }
   # The app and the Hub checker read it on every start: safe on any install.
   if (Test-SecretUnset 'OMEGA_HUB_CHECKER_TOKEN') {
     Set-EnvValue 'OMEGA_HUB_CHECKER_TOKEN' (New-HexSecret 32)

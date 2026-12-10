@@ -1,3 +1,8 @@
+from agentcc.models.account_pool import (
+    AgentccAccountPoolOAuthConfig,
+    AgentccAccountPoolPolicy,
+    AgentccAccountPoolRecord,
+)
 from agentcc.models.api_key import AgentccAPIKey
 from agentcc.models.auto_reload_arming import AgentccAutoReloadArming
 from agentcc.models.auto_reload_consent import AgentccAutoReloadConsent
@@ -160,4 +165,8 @@ __all__ = [
     "AgentccSettledEntriesFeed",
     "AgentccSettledEntriesRecovery",
     "AgentccSettledEntrySequence",
+    # Connected Accounts durable persistence
+    "AgentccAccountPoolOAuthConfig",
+    "AgentccAccountPoolRecord",
+    "AgentccAccountPoolPolicy",
 ]

@@ -339,6 +339,35 @@ keep_integration_encryption_key() {
 }
 keep_integration_encryption_key
 
+# Connected Accounts (OAuth tokens, API-key pool entries, and OAuth app configs)
+# are encrypted by the Go gateway under GATEWAY_POOL_MASTER_KEY and persisted at
+# GATEWAY_POOL_STORE_PATH. Without a stable key and path on /data, the gateway
+# uses an ephemeral key and loses every connected account on restart.
+keep_gateway_pool_vault() {
+  local data_dir="${FI_DATA_DIR:-/data}"
+  local kept="${data_dir}/.gateway-pool-master-key"
+  if [ -z "${GATEWAY_POOL_STORE_PATH:-}" ]; then
+    GATEWAY_POOL_STORE_PATH="${data_dir}/account-pools.json"
+  fi
+  export GATEWAY_POOL_STORE_PATH
+  if [ -n "${GATEWAY_POOL_MASTER_KEY:-}" ]; then
+    if [ -s "$kept" ] && [ "$(cat "$kept")" != "$GATEWAY_POOL_MASTER_KEY" ]; then
+      echo "[start] GATEWAY_POOL_MASTER_KEY in .env differs from the key kept in ${kept}: using the one in .env. Connected accounts saved under the kept key cannot be read until .env holds it" >&2
+    fi
+    export GATEWAY_POOL_MASTER_KEY
+    return 0
+  fi
+  if [ ! -s "$kept" ]; then
+    (umask 077 && od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > "$kept.tmp") \
+      && mv -f "$kept.tmp" "$kept" \
+      || fail "cannot keep GATEWAY_POOL_MASTER_KEY in ${kept%/*}; set one in .env"
+    echo "[start] GATEWAY_POOL_MASTER_KEY is not set in .env: made this install's own and kept it in ${kept} (keep that volume with the database, or set the key in .env)"
+  fi
+  GATEWAY_POOL_MASTER_KEY=$(cat "$kept")
+  export GATEWAY_POOL_MASTER_KEY
+}
+keep_gateway_pool_vault
+
 # Every probe in this container (the bootstrap's wait for the API and the
 # healthcheck) asks for 127.0.0.1:8000. An ALLOWED_HOSTS that names only the
 # public host names would answer them 400, and the app would never be ready.

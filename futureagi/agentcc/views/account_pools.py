@@ -14,7 +14,9 @@ the callback can verify CSRF state and live Django org membership securely.
 """
 
 import hmac
+import ipaddress
 import re
+from urllib.parse import urlparse
 
 import structlog
 from django.conf import settings
@@ -26,7 +28,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from agentcc.permissions import may_change_gateway
-from agentcc.services import gateway_client
+from agentcc.services import account_pool_persistence, gateway_client
 
 logger = structlog.get_logger(__name__)
 
@@ -241,6 +243,46 @@ class _AccountPoolsBaseView(APIView):
         )
 
 
+_BLOCKED_BASE_URL_HOSTS = frozenset(
+    {
+        "localhost",
+        "localhost.localdomain",
+        "metadata.google.internal",
+        "metadata",
+        "instance-data",
+    }
+)
+
+
+def _validate_account_pool_base_url(raw_url: str) -> str | None:
+    """Validate that a Connected Account base_url uses public HTTPS only.
+
+    Returns an error message string if invalid/unsafe, or None when valid.
+    """
+    parsed = urlparse(raw_url)
+    if parsed.scheme.lower() != "https":
+        return "base_url must use the https scheme."
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not host:
+        return "base_url must include a valid hostname."
+    if host in _BLOCKED_BASE_URL_HOSTS or host.endswith(".local") or host.endswith(".internal"):
+        return "base_url host is not allowed."
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        ip = None
+    if ip is not None and (
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+    ):
+        return "base_url must not point to a private, loopback, or metadata IP address."
+    return None
+
+
 class AccountPoolsCollectionView(_AccountPoolsBaseView):
     """GET/POST /agentcc/account-pools"""
 
@@ -250,12 +292,64 @@ class AccountPoolsCollectionView(_AccountPoolsBaseView):
             for k in _LIST_QUERY_PARAMS
             if request.query_params.get(k)
         }
-        return self._proxy(request, "GET", "/-/account-pools", params=params or None)
+        caller, err_resp = _verified_caller_context(request)
+        if err_resp is not None:
+            return err_resp
+        org_id, user_id, role = caller
+        resp = _forward_to_gateway(
+            "GET",
+            "/-/account-pools",
+            org_id=org_id,
+            user_id=user_id,
+            role=role,
+            params=params or None,
+        )
+        if (
+            resp.status_code == status.HTTP_200_OK
+            and not params
+            and account_pool_persistence.maybe_rehydrate_on_read(
+                org_id, gateway_body=resp.data
+            )
+        ):
+            resp = _forward_to_gateway(
+                "GET",
+                "/-/account-pools",
+                org_id=org_id,
+                user_id=user_id,
+                role=role,
+                params=None,
+            )
+        return resp
 
     def post(self, request):
-        return self._proxy(
-            request, "POST", "/-/account-pools", json_body=_json_body(request)
+        caller, err_resp = _verified_caller_context(request)
+        if err_resp is not None:
+            return err_resp
+        org_id, user_id, role = caller
+        body = _json_body(request)
+        if "base_url" in body and body.get("base_url") is not None:
+            raw_base = str(body.get("base_url") or "").strip()
+            if raw_base:
+                base_err = _validate_account_pool_base_url(raw_base)
+                if base_err:
+                    return _pool_error(
+                        status.HTTP_400_BAD_REQUEST,
+                        "invalid_request",
+                        base_err,
+                    )
+        resp = _forward_to_gateway(
+            "POST",
+            "/-/account-pools",
+            org_id=org_id,
+            user_id=user_id,
+            role=role,
+            json_body=body,
         )
+        if 200 <= resp.status_code < 300:
+            account_pool_persistence.record_account_created(
+                org_id, user_id, body, resp.data
+            )
+        return resp
 
 
 class AccountPoolsDetailView(_AccountPoolsBaseView):
@@ -273,17 +367,96 @@ class AccountPoolsDetailView(_AccountPoolsBaseView):
     def patch(self, request, account_id):
         if err := self._validate_id(account_id):
             return err
-        return self._proxy(
-            request,
+        caller, err_resp = _verified_caller_context(request)
+        if err_resp is not None:
+            return err_resp
+        org_id, user_id, role = caller
+        body = _json_body(request)
+
+        # Defense-in-depth (RT-01): changing base_url can redirect stored
+        # credentials to an attacker-controlled host. Enforce HTTPS + public
+        # host, owner-only mutation, and mandatory api_key re-supply in Django
+        # before forwarding to the gateway.
+        if "base_url" in body and body.get("base_url") is not None:
+            new_base = str(body.get("base_url") or "").strip()
+            if new_base:
+                base_err = _validate_account_pool_base_url(new_base)
+                if base_err:
+                    return _pool_error(
+                        status.HTTP_400_BAD_REQUEST,
+                        "invalid_request",
+                        base_err,
+                    )
+            stored = account_pool_persistence.lookup_account_owner_and_base_url(
+                org_id, account_id
+            )
+            stored_owner, stored_base = stored if stored is not None else ("", None)
+            is_changing = stored_base is None or new_base != stored_base.strip()
+            if is_changing:
+                if stored_owner and stored_owner != user_id:
+                    logger.warning(
+                        "account_pool_base_url_repoint_denied",
+                        org_id=org_id,
+                        account_id=account_id,
+                        actor_user_id=user_id,
+                    )
+                    return _pool_error(
+                        status.HTTP_403_FORBIDDEN,
+                        "forbidden",
+                        "Only the account owner may change base_url.",
+                    )
+                if not str(body.get("api_key") or "").strip():
+                    logger.warning(
+                        "account_pool_base_url_without_key_denied",
+                        org_id=org_id,
+                        account_id=account_id,
+                        actor_user_id=user_id,
+                    )
+                    return _pool_error(
+                        status.HTTP_400_BAD_REQUEST,
+                        "invalid_request",
+                        "Changing base_url requires re-supplying api_key in the same request.",
+                    )
+                logger.info(
+                    "account_pool_base_url_changed",
+                    org_id=org_id,
+                    account_id=account_id,
+                    actor_user_id=user_id,
+                    old_host=(urlparse(stored_base).hostname if stored_base else ""),
+                    new_host=(urlparse(new_base).hostname if new_base else ""),
+                )
+
+        resp = _forward_to_gateway(
             "PATCH",
             f"/-/account-pools/{account_id}",
-            json_body=_json_body(request),
+            org_id=org_id,
+            user_id=user_id,
+            role=role,
+            json_body=body,
         )
+        if 200 <= resp.status_code < 300:
+            account_pool_persistence.record_account_updated(
+                org_id, account_id, body, resp.data
+            )
+        return resp
 
     def delete(self, request, account_id):
         if err := self._validate_id(account_id):
             return err
-        return self._proxy(request, "DELETE", f"/-/account-pools/{account_id}")
+        caller, err_resp = _verified_caller_context(request)
+        if err_resp is not None:
+            return err_resp
+        org_id, user_id, role = caller
+        resp = _forward_to_gateway(
+            "DELETE",
+            f"/-/account-pools/{account_id}",
+            org_id=org_id,
+            user_id=user_id,
+            role=role,
+        )
+        if 200 <= resp.status_code < 300:
+            account_pool_persistence.record_account_deleted(org_id, account_id)
+        return resp
 
 
 class AccountPoolsModelsView(_AccountPoolsBaseView):
@@ -316,12 +489,22 @@ class AccountPoolsPolicyView(_AccountPoolsBaseView):
         return self._proxy(request, "GET", "/-/account-pools/policy")
 
     def post(self, request):
-        return self._proxy(
-            request,
+        caller, err_resp = _verified_caller_context(request)
+        if err_resp is not None:
+            return err_resp
+        org_id, user_id, role = caller
+        body = _json_body(request)
+        resp = _forward_to_gateway(
             "POST",
             "/-/account-pools/policy",
-            json_body=_json_body(request),
+            org_id=org_id,
+            user_id=user_id,
+            role=role,
+            json_body=body,
         )
+        if 200 <= resp.status_code < 300:
+            account_pool_persistence.record_policy_updated(org_id, body, resp.data)
+        return resp
 
 
 class AccountPoolsTestView(_AccountPoolsBaseView):
@@ -341,15 +524,49 @@ class AccountPoolsOAuthClientConfigView(_AccountPoolsBaseView):
     """GET/POST /agentcc/account-pools/oauth/client-config"""
 
     def get(self, request):
-        return self._proxy(request, "GET", "/-/account-pools/oauth/client-config")
+        caller, err_resp = _verified_caller_context(request)
+        if err_resp is not None:
+            return err_resp
+        org_id, user_id, role = caller
+        resp = _forward_to_gateway(
+            "GET",
+            "/-/account-pools/oauth/client-config",
+            org_id=org_id,
+            user_id=user_id,
+            role=role,
+        )
+        if (
+            resp.status_code == status.HTTP_200_OK
+            and account_pool_persistence.maybe_rehydrate_on_read(
+                org_id, gateway_body=resp.data
+            )
+        ):
+            resp = _forward_to_gateway(
+                "GET",
+                "/-/account-pools/oauth/client-config",
+                org_id=org_id,
+                user_id=user_id,
+                role=role,
+            )
+        return resp
 
     def post(self, request):
-        return self._proxy(
-            request,
+        caller, err_resp = _verified_caller_context(request)
+        if err_resp is not None:
+            return err_resp
+        org_id, user_id, role = caller
+        body = _json_body(request)
+        resp = _forward_to_gateway(
             "POST",
             "/-/account-pools/oauth/client-config",
-            json_body=_json_body(request),
+            org_id=org_id,
+            user_id=user_id,
+            role=role,
+            json_body=body,
         )
+        if 200 <= resp.status_code < 300:
+            account_pool_persistence.record_oauth_client_config(org_id, body)
+        return resp
 
 
 class AccountPoolsOAuthRefreshView(_AccountPoolsBaseView):

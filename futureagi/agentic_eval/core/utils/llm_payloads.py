@@ -102,15 +102,16 @@ def standardize_to_data_uri(input_value: Any, default_mime: str) -> str:
         s = input_value.strip()
 
         # 2. Return as-is if it's already a URL or encoded data
-        if s.startswith(("http://", "https://", "data:", "gs://", "s3://")):
+        s_lower = s.lower()
+        if s_lower.startswith(("http://", "https://", "data:", "gs://", "s3://")):
             return s
 
         # 3. Never coerce filesystem paths into data URIs.
-        if s.startswith(("/", "./", "../", "file:")):
+        if s.startswith(("/", "./", "../")) or s_lower.startswith("file:"):
             return s
 
         # 4. If it's a plain string that is valid base64, add the data URI prefix.
-        if len(s) > 100 and "," not in s and not s.startswith("http"):
+        if len(s) > 100 and "," not in s and not s_lower.startswith("http"):
             try:
                 base64.b64decode(s, validate=True)
             except Exception:
@@ -224,12 +225,13 @@ def _coerce_pdf_bytes(pdf_input: str | bytes | bytearray) -> bytes:
         return bytes(pdf_input)
 
     s = str(pdf_input).strip()
-    if s.startswith("data:") and ";base64," in s:
+    s_lower = s.lower()
+    if s_lower.startswith("data:") and ";base64," in s_lower:
         try:
             return base64.b64decode(s.split(",", 1)[1], validate=True)
         except Exception as exc:
             raise ValueError("Invalid base64 data URI for PDF input.") from exc
-    if s.startswith(("/", "./", "../", "file:")):
+    if s.startswith(("/", "./", "../")) or s_lower.startswith("file:"):
         raise ValueError("Local file paths are not allowed for PDF input.")
     try:
         return base64.b64decode(s, validate=True)
@@ -471,9 +473,10 @@ def build_media_content_block(
 
         for img_num, img in enumerate(image_inputs, start=1):
             img_str = str(img).strip() if img else ""
-            if img_str.startswith("data:"):
+            img_lower = img_str.lower()
+            if img_lower.startswith("data:"):
                 url = img_str
-            elif img_str.startswith(("http://", "https://")):
+            elif img_lower.startswith(("http://", "https://")):
                 # Download and base64-encode — S3/private URLs aren't accessible from providers.
                 # Uses prefetched single-response bytes when available, else download_image_from_url.
                 try:
@@ -519,9 +522,10 @@ def build_media_content_block(
         # Audio must be a data URI — providers reject raw audio URLs.
         # Download and base64-encode if it's a remote URL.
         val_str = str(value).strip()
-        if val_str.startswith("data:"):
+        val_lower = val_str.lower()
+        if val_lower.startswith("data:"):
             data_uri = val_str
-        elif val_str.startswith(("http://", "https://")):
+        elif val_lower.startswith(("http://", "https://")):
             try:
                 if val_str in prefetched:
                     audio_bytes, content_type = prefetched[val_str]
@@ -557,7 +561,7 @@ def build_media_content_block(
         if not value or (isinstance(value, str) and not value.strip()):
             return blocks
         val_str = str(value).strip() if isinstance(value, str) else ""
-        if val_str.startswith(("http://", "https://")):
+        if val_str.lower().startswith(("http://", "https://")):
             try:
                 if val_str in prefetched:
                     pdf_bytes, _ = prefetched[val_str]
@@ -681,7 +685,8 @@ def detect_and_build_media_blocks(
         # Lists go to Stage 2
         if isinstance(val, list):
             if val and all(
-                isinstance(item, str) and item.strip().startswith(("http://", "https://"))
+                isinstance(item, str)
+                and item.strip().lower().startswith(("http://", "https://"))
                 for item in val
             ):
                 remaining_urls[key] = [item.strip() for item in val]
@@ -698,7 +703,7 @@ def detect_and_build_media_blocks(
             key_media_types[key] = "image"
             continue
 
-        if stripped.startswith(("http://", "https://")):
+        if stripped.lower().startswith(("http://", "https://")):
             remaining_urls[key] = stripped
         else:
             remaining_non_urls[key] = val
@@ -796,7 +801,7 @@ def detect_and_build_media_blocks(
             if not isinstance(url, str) or not url.strip():
                 continue
             stripped = url.strip()
-            if stripped.startswith(("http://", "https://")):
+            if stripped.lower().startswith(("http://", "https://")):
                 try:
                     img_bytes = download_image_from_url(stripped)
                 except Exception as e:
