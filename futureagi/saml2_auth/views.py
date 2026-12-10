@@ -266,7 +266,17 @@ def match_sso_account(email):
     """
     if not email or not email.isascii():
         raise OAuthDenied("account_ambiguous", OAUTH_ACCOUNT_AMBIGUOUS_MESSAGE)
-    rows = User.objects.filter(email__iexact=email).order_by("pk")
+    # The database may fold non-ASCII letters onto ASCII ones, so keep only
+    # stored addresses that are ASCII and equal after an ASCII case change.
+    wanted = email.lower()
+    pks = [
+        pk
+        for pk, stored in User.objects.filter(email__iexact=email).values_list(
+            "pk", "email"
+        )
+        if stored.isascii() and stored.lower() == wanted
+    ]
+    rows = User.objects.filter(pk__in=pks).order_by("pk")
     live = list(rows.filter(Q(is_active=True) | User.ever_activated_q())[:2])
     if len(live) > 1:
         raise OAuthDenied("account_ambiguous", OAUTH_ACCOUNT_AMBIGUOUS_MESSAGE)

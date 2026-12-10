@@ -107,6 +107,24 @@ def test_empty_or_non_ascii_email_is_refused(email):
     assert not User.objects.filter(name="Synthetic").exists()
 
 
+LONG_S_EMAIL = "\N{LATIN SMALL LETTER LONG S}am@corp.example"
+
+
+def test_stored_non_ascii_row_is_never_matched_to_ascii_email():
+    _user(LONG_S_EMAIL)
+
+    assert views.match_sso_account("sam@corp.example") is None
+
+
+def test_ascii_row_wins_over_stored_non_ascii_lookalike():
+    _user(LONG_S_EMAIL)
+    ascii_user = _user("sam@corp.example")
+
+    found = views.match_sso_account("sam@corp.example")
+
+    assert found.pk == ascii_user.pk
+
+
 def _microsoft_lookup(monkeypatch, email):
     monkeypatch.setattr(views, "_microsoft_domain_proven", lambda *args: True)
     return views._microsoft_email({"email": email}, object(), object())
