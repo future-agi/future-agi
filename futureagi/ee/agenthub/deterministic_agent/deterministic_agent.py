@@ -12,6 +12,7 @@ from ee.agenthub.deterministic_agent.prompts import (
     PLANNING_PROMPT,
     VALIDATION_PROMPT,
 )
+from ee.licensing.activation_client import ManagedServiceError
 from ee.turing.client import TuringClient
 from agentic_eval.core.llm.completion_result import EmptyCompletionError, is_blank
 from agentic_eval.core.llm.llm import LLM
@@ -39,8 +40,6 @@ class ExpectedRefusal(ValueError):
 
 def _expected_refusal_reason(error: BaseException) -> Optional[str]:
     """The refusal reason when ``error`` is an expected refusal, else None."""
-    from ee.licensing.activation_client import ManagedServiceError
-
     if isinstance(error, ExpectedRefusal):
         return str(error)
     if isinstance(error, EvaluationDenied):
@@ -456,9 +455,7 @@ class DeterministicAgent:
                 str(explanation)
             )
             return parsed_response
-        except Exception as e:
-            if _expected_refusal_reason(e) is not None:
-                raise
+        except Exception:
             return None
 
     def _get_kb_blocks(
@@ -1018,6 +1015,9 @@ Return ONLY the fixed JSON, nothing else.""",
                     response, choices, multi_choice
                 )
             except Exception as repair_error:
+                if _expected_refusal_reason(repair_error) is not None:
+                    # Already logged as a refusal by the repair call.
+                    raise
                 self._raise_user_facing_error(
                     "deterministic_agent_response_repair_failed",
                     error=str(repair_error),

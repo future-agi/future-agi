@@ -388,6 +388,31 @@ def test_refusal_in_parse_retry_is_returned_not_repaired(agent_transport):
     log.exception.assert_not_called()
 
 
+def test_refusal_in_json_repair_is_returned_not_logged_as_error(agent_transport):
+    agent, _ = agent_transport
+    refusal = ValueError("API call not allowed: insufficient_credits")
+
+    def call_stage(*, stage, **kwargs):
+        if stage == "planning":
+            return "Check for an affirmative answer."
+        if stage == "analysis":
+            return "Category: yes"
+        if stage == "validation":
+            return "no json object here"
+        assert stage == "json_repair"
+        raise refusal
+
+    with (
+        patch.object(agent, "_call_llm", side_effect=call_stage),
+        patch(AGENT_LOGGER) as log,
+    ):
+        with pytest.raises(ValueError) as exc:
+            agent.evaluate(PAYLOAD)
+
+    assert exc.value is refusal
+    log.error.assert_not_called()
+
+
 def test_validation_empty_on_every_retry_fails(agent_transport):
     agent, transport = agent_transport
     call_llm = agent._call_llm
