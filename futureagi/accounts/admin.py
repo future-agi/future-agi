@@ -2,6 +2,7 @@ from django.contrib import admin, messages
 from django.contrib.auth.admin import UserAdmin
 from django.core.cache import caches
 from django.core.exceptions import PermissionDenied
+from django.db import transaction
 from django.db.models import Q
 from django.http import HttpResponseNotAllowed, HttpResponseRedirect, JsonResponse
 from django.template.response import TemplateResponse
@@ -251,6 +252,33 @@ class OrgApiKeyAdmin(admin.ModelAdmin):
             .get_queryset(request)
             .select_related("organization", "user", "workspace")
         )
+
+    def save_model(self, request, obj, form, change):
+        if not change:
+            super().save_model(request, obj, form, change)
+            return
+        # The form loaded the row earlier, so a plain save would write its
+        # stale ``deleted`` flag over a delete made in the meantime. Re-read the
+        # row under a lock and write only the fields the form changed.
+        with transaction.atomic():
+            current = (
+                OrgApiKey.all_objects.select_for_update().filter(pk=obj.pk).first()
+            )
+            if current is None or current.deleted:
+                self.message_user(
+                    request,
+                    "This API key was deleted while the form was open; "
+                    "the changes were not saved.",
+                    messages.ERROR,
+                )
+                return
+            changed = [
+                name
+                for name in form.changed_data
+                if name in {field.name for field in OrgApiKey._meta.concrete_fields}
+            ]
+            if changed:
+                obj.save(update_fields=[*changed, "updated_at"])
 
 
 @admin.register(AuthToken)
