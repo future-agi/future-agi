@@ -895,7 +895,6 @@ def finish_job(
                     )
                 elif job.kind == "assist":
                     from model_hub.models.skills_hub_v11 import HubSkillAssistProposal
-
                     from model_hub.services.skills_hub.v11.revise import capped_expiry
 
                     proposal = HubSkillAssistProposal.objects.get(job=job)

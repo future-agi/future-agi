@@ -937,15 +937,16 @@ def _revision_verification(
     )
     if run is None:
         return None
-    attempts = list(
-        HubSkillTestAttempt.objects.filter(run=run).values(
+    attempts: list[dict] = [
+        dict(row)
+        for row in HubSkillTestAttempt.objects.filter(run=run).values(
             "variant",
             "status",
             "routing_verdict",
             "delivery_verdict",
             "answer_verdict",
         )
-    )
+    ]
     return verification_summary(run=run, attempts=attempts)
 
 

@@ -286,7 +286,8 @@ def _version_bundle(skill: HubSkill, number: int) -> dict:
 def _proposal_case_warnings(
     proposal: HubSkillAssistProposal, cases: list[dict]
 ) -> list[dict]:
-    originals = proposal.input["resolved"].get("overlap_cases") or []
+    stored: dict = proposal.input or {}
+    originals = stored["resolved"].get("overlap_cases") or []
     frozen = {case["id"]: case for case in originals if _CASE_FIELDS <= case.keys()}
     if not frozen or set(frozen) != set(proposal.selected_case_ids):
         raise SkillsHubError(
@@ -478,7 +479,7 @@ def _plan(
                 validate_schema(check["config"]["schema"])
     candidate_ref = config["candidate"]
     base, proposal_id = None, None
-    case_warnings = []
+    case_warnings: list[dict] = []
     if candidate_ref["kind"] == "assist_proposal":
         candidate, base, proposal_id, case_warnings = _proposal_arms(
             principal=principal,

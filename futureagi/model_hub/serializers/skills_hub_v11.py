@@ -378,7 +378,8 @@ class RunBudget(HubV11Serializer):
 
 
 class RunConfig(HubV11Serializer):
-    candidate = RunCandidateRef()
+    # Subclasses may narrow this to the plain draft/version reference.
+    candidate: CandidateRef = RunCandidateRef()
     cases = CaseSelection()
     baselines = s.ListField(
         child=s.ChoiceField(choices=["production", "without_target", "base"]),
