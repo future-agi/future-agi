@@ -1635,6 +1635,40 @@ class TestRunResultsV3Views:
             "before worker limits, so its checks were not graded. Rebuild the environment to enforce them."
         )
 
+    def test_check_broken_receipt_reports_grading_domain_and_backend_copy(
+        self, auth_client, test_execution, analytics_call_executions
+    ):
+        call = analytics_call_executions[0]
+        call.status = CallExecution.CallStatus.COMPLETED
+        call.call_metadata = {
+            "harness_outcome_status": "errored",
+            "hosted_harness_receipt": {
+                "status": "errored",
+                "sub_goals": [],
+                "failure": {
+                    "domain": "simulator",
+                    "code": "check_broken",
+                    "message": "missing column 'refund_id'",
+                },
+            },
+        }
+        call.eval_outputs = {}
+        call.save(update_fields=["status", "call_metadata", "eval_outputs"])
+
+        row = next(
+            item
+            for item in auth_client.get(
+                f"/simulate/v3/test-executions/{test_execution.id}/calls/"
+            ).json()["results"]
+            if item["id"] == str(call.id)
+        )
+        assert row["failure_domain"] == "grading"
+        assert row["failure_code"] == "check_broken"
+        assert row["outcome_reason"] == (
+            "This scenario can't be graded: missing column 'refund_id'. Fix the scenario's sub-goals."
+        )
+        assert "simulator" not in row["outcome_reason"].lower()
+
     def test_a_call_where_nothing_it_tests_happened_reads_no_score(
         self, auth_client, test_execution, analytics_call_executions
     ):
@@ -5113,3 +5147,88 @@ def test_cold_analytics_get_runs_a_fixed_number_of_queries(
             f"/simulate/v3/test-executions/{test_execution.id}/analytics/"
         )
     assert response.status_code == status.HTTP_200_OK
+
+
+@pytest.mark.django_db
+def test_missing_transcript_skipped_required_eval_agrees_across_calls_and_analytics(
+    auth_client, test_execution, scenario, settings
+):
+    from simulate.services.run_results_v3 import call_outcome
+
+    settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = True
+    template = EvalTemplate.objects.create(
+        name="Conversation hallucination",
+        config={"required_keys": ["conversation"], "output": "Pass/Fail"},
+        organization=test_execution.run_test.organization,
+        output_type_normalized="pass_fail",
+    )
+    required = SimulateEvalConfig.objects.create(
+        name="Conversation hallucination",
+        eval_template=template,
+        run_test=test_execution.run_test,
+        mapping={"conversation": "transcript"},
+        config={"required": True},
+    )
+    reason = "Call transcript is unavailable, so processing was skipped."
+    call = CallExecution.objects.create(
+        test_execution=test_execution,
+        scenario=scenario,
+        status="completed",
+        duration_seconds=51,
+        call_metadata={
+            "harness_outcome_status": "passed",
+            "processing_skipped": True,
+            "processing_skip_reason": reason,
+            "eval_started": True,
+            "eval_completed": True,
+            "csat_status": "skipped",
+            "csat_error": "Nothing to score: the call has no transcript or recording.",
+        },
+        eval_outputs={
+            str(required.id): {
+                "output": None,
+                "reason": reason,
+                "output_type": None,
+                "name": required.name,
+                "status": "skipped",
+                "skipped": True,
+            }
+        },
+    )
+    test_execution.status = TestExecution.ExecutionStatus.COMPLETED
+    test_execution.save(update_fields=["status"])
+
+    assert call_outcome(call, {str(required.id): required}) == "inconclusive"
+    assert (
+        run_calls_queryset(test_execution).get(pk=call.pk).result_outcome
+        == "inconclusive"
+    )
+
+    base = f"/simulate/v3/test-executions/{test_execution.id}"
+    calls_body = auth_client.get(f"{base}/calls/").json()
+    assert calls_body["results"][0]["outcome"] == "inconclusive"
+    assert calls_body["results"][0]["evaluations"][0]["status"] == "skipped"
+    assert calls_body["summary"]["outcomes"]["passed"] == 0
+    assert calls_body["summary"]["outcomes"]["inconclusive"] == 1
+    assert calls_body["summary"]["pass_rate"] is None
+    assert (
+        auth_client.get(
+            f"{base}/calls/", {"filters": json.dumps({"status": ["passed"]})}
+        ).json()["count"]
+        == 0
+    )
+    assert (
+        auth_client.get(
+            f"{base}/calls/", {"filters": json.dumps({"status": ["inconclusive"]})}
+        ).json()["count"]
+        == 1
+    )
+
+    analytics = auth_client.get(f"{base}/analytics/").json()
+    assert analytics["summary"]["outcomes"]["passed"] == 0
+    assert analytics["summary"]["outcomes"]["inconclusive"] == 1
+    assert analytics["summary"]["measured"] == 0
+    assert analytics["summary"]["pass_rate"] is None
+    assert analytics["reliability"]["inconclusive"] == 1
+    assert analytics["reliability"]["consistent_pass"] == 0
+    assert analytics["reliability"]["not_scored"] == 1

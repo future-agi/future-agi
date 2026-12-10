@@ -16,7 +16,7 @@ export const githubSource = ({
       repository: repository.full_name,
       ...(branch ? { ref: branch } : {}),
       visibility: repository.private ? "private" : "public",
-      ...(repository.private && connection?.external_project_name
+      ...(connection?.external_project_name
         ? { installation_id: String(connection.external_project_name) }
         : {}),
       ...(repository.id ? { repository_id: repository.id } : {}),

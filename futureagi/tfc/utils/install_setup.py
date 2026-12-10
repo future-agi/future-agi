@@ -11,15 +11,22 @@ STANDALONE = "standalone"
 DISTRIBUTED = "distributed"
 HELM = "helm"
 
+_TRUE = ("1", "true", "yes", "on")
+
+
+def _env_true(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in _TRUE
+
 
 def current_setup() -> str:
     """``helm`` inside a Kubernetes pod (the kubelet sets
-    KUBERNETES_SERVICE_HOST in every container); ``standalone`` when this API
-    process runs the Temporal worker in-process, which only the Standalone
-    ``app`` container does (FI_EMBEDDED_TEMPORAL_WORKER); otherwise
-    ``distributed``."""
+    KUBERNETES_SERVICE_HOST in every container); ``standalone`` inside the
+    Standalone ``app`` container (FI_STANDALONE_INSTALL or in-process
+    FI_EMBEDDED_TEMPORAL_WORKER); otherwise ``distributed``."""
     if os.environ.get("KUBERNETES_SERVICE_HOST", "").strip():
         return HELM
+    if _env_true("FI_STANDALONE_INSTALL"):
+        return STANDALONE
     from tfc.temporal import embedded
 
     return STANDALONE if embedded.enabled() else DISTRIBUTED

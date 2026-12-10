@@ -232,6 +232,26 @@ describe("mapAgentDetail", () => {
     expect(a.activeVersionId).toBeNull();
     expect(a.versionCount).toBe(0);
   });
+
+  it("maps tracingSetup hints and defaults safely when omitted", () => {
+    expect(mapAgentDetail(CODE_AGENT_DETAIL).tracingSetup).toBeNull();
+    expect(
+      mapAgentDetail({
+        ...CODE_AGENT_DETAIL,
+        tracing_setup: {
+          entry: "src/agent.py",
+          instrumentor_packages: ["traceAI-langchain", "traceAI-anthropic"],
+          github_write_access: false,
+          github_app_configured: true,
+        },
+      }).tracingSetup,
+    ).toEqual({
+      entry: "src/agent.py",
+      instrumentorPackages: ["traceAI-langchain", "traceAI-anthropic"],
+      githubWriteAccess: false,
+      githubAppConfigured: true,
+    });
+  });
 });
 
 describe("mapVersionDetail", () => {
@@ -259,9 +279,11 @@ describe("mapVersionDetail", () => {
       preflight_status: "failed",
       check_step: null,
       check_failure: {
-        code: "agent_reading_unavailable",
-        message: "Reading the agent couldn't finish. Try again.",
-        retryable: true,
+        code: "agent_reading_call_limit",
+        message: "Stopped after too many steps.",
+        retryable: false,
+        calls: 61,
+        limit: 60,
       },
       environments_count: 2,
     };
@@ -273,9 +295,11 @@ describe("mapVersionDetail", () => {
       isDraft: true,
       environmentsCount: 2,
       checkFailure: {
-        code: "agent_reading_unavailable",
-        message: "Reading the agent couldn't finish. Try again.",
-        retryable: true,
+        code: "agent_reading_call_limit",
+        message: "Stopped after too many steps.",
+        retryable: false,
+        calls: 61,
+        limit: 60,
       },
     });
     expect(v).toMatchObject({ ...toVersion(failed), agentKind: "source" });

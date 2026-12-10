@@ -15,6 +15,7 @@ from rest_framework.test import APIClient
 
 from simulate.models import (
     CallExecution,
+    HostedHarnessArtifact,
     HostedHarnessExecution,
     HostedHarnessJob,
     HostedHarnessReceipt,
@@ -2013,6 +2014,268 @@ def test_artifact_upload_is_content_addressed_and_manifest_is_acked(organization
     assert capability.attempt.manifest_acked is True
     job.refresh_from_db()
     assert job.state == HostedHarnessJob.State.CLEANING_UP
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("level", "kept"),
+    [
+        ("metadata-only", False),
+        ("traces", False),
+        ("traces-and-recordings", True),
+        ("full", True),
+    ],
+)
+def test_a_screenshot_is_kept_at_the_levels_that_keep_recordings(
+    organization, level, kept
+):
+    # A screenshot can show what is on the screen, as a recording can carry what was said, so it is kept where recordings are.
+    job, _ = create_hosted_job(
+        organization,
+        _payload(
+            artifacts={
+                "level": level,
+                "retention_days": 30,
+                "allow_bundle_download": False,
+                "max_artifact_bytes": 1024,
+            }
+        ),
+        idempotency_key=f"screenshot-{level}",
+    )
+    capability = register_attempt(job.id, endpoint_base_url="https://platform.example")
+    content = b"\x89PNG\r\n\x1a\n" + b"\x00" * 24
+    digest = hashlib.sha256(content).hexdigest()
+    with patch(
+        "simulate.services.hosted_harness_ingestion.get_storage_client",
+        return_value=MagicMock(),
+    ):
+        response = APIClient().generic(
+            "PUT",
+            f"{BASE}/{capability.attempt.id}/artifacts/{digest}/",
+            content,
+            content_type="image/png",
+            HTTP_X_ARTIFACT_KIND="screenshot",
+            HTTP_X_ARTIFACT_SIZE=str(len(content)),
+            HTTP_X_SCENARIO_KEY="refund-1",
+            **_headers(capability),
+        )
+    if kept:
+        assert response.status_code == 201, response.content
+        artifact = HostedHarnessArtifact.no_workspace_objects.get(
+            job=job, sha256=digest
+        )
+        assert artifact.kind == "screenshot"
+        assert artifact.content_type == "image/png"
+        assert artifact.object_key.startswith("harness-trial-media/")
+    else:
+        assert response.status_code == 422, response.content
+        assert response.json()["error"] == "artifact_level_forbidden"
+        assert not HostedHarnessArtifact.no_workspace_objects.filter(job=job).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("kind", "content_type", "payload_bytes"),
+    [
+        ("screenshot", "image/png", b"\x89PNG\r\n\x1a\n" + b"\x00" * 24),
+        ("video", "video/mp4", b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 24),
+    ],
+)
+def test_private_visual_media_uses_private_prefix_and_presigned_read_url(
+    organization, kind, content_type, payload_bytes
+):
+    from simulate.services.hosted_harness_ingestion import artifact_read_url
+
+    job, _ = create_hosted_job(
+        organization,
+        _payload(
+            artifacts={
+                "level": "traces-and-recordings",
+                "retention_days": 30,
+                "allow_bundle_download": False,
+                "max_artifact_bytes": 4096,
+            }
+        ),
+        idempotency_key=f"private-media-{kind}",
+    )
+    capability = register_attempt(job.id, endpoint_base_url="https://platform.example")
+    digest = hashlib.sha256(payload_bytes).hexdigest()
+    storage = MagicMock()
+    with patch(
+        "simulate.services.hosted_harness_ingestion.get_storage_client",
+        return_value=storage,
+    ):
+        response = APIClient().generic(
+            "PUT",
+            f"{BASE}/{capability.attempt.id}/artifacts/{digest}/",
+            payload_bytes,
+            content_type=content_type,
+            HTTP_X_ARTIFACT_KIND=kind,
+            HTTP_X_ARTIFACT_SIZE=str(len(payload_bytes)),
+            HTTP_X_SCENARIO_KEY="refund-1",
+            **_headers(capability),
+        )
+    assert response.status_code == 201, response.content
+    artifact = HostedHarnessArtifact.no_workspace_objects.get(job=job, sha256=digest)
+    assert (
+        artifact.object_key
+        == f"harness-trial-media/{organization.id}/{job.id}/{digest}"
+    )
+    with patch(
+        "simulate.services.hosted_harness_ingestion.presigned_private_url",
+        return_value="https://signed.example/media?X-Amz-Signature=ok",
+    ) as presign:
+        assert (
+            artifact_read_url(artifact.object_key)
+            == "https://signed.example/media?X-Amz-Signature=ok"
+        )
+        presign.assert_called_once()
+    with patch(
+        "simulate.services.hosted_harness_ingestion.get_object_url",
+        return_value="https://public.example/alk-harness/x",
+    ) as public_url:
+        assert (
+            artifact_read_url("alk-harness/org/job/abc")
+            == "https://public.example/alk-harness/x"
+        )
+        public_url.assert_called_once()
+
+
+@pytest.mark.django_db
+def test_receipt_omits_permanent_url_for_private_visual_media_artifacts(
+    organization, workspace
+):
+    job, _ = create_hosted_job(
+        organization,
+        _payload(
+            artifacts={
+                "level": "traces-and-recordings",
+                "retention_days": 30,
+                "allow_bundle_download": False,
+                "max_artifact_bytes": 16384,
+            }
+        ),
+        idempotency_key="receipt-private-media-1",
+        workspace=workspace,
+    )
+    capability = register_attempt(job.id, endpoint_base_url="https://platform.example")
+    headers = _headers(capability)
+    client = APIClient()
+
+    provision = client.post(
+        f"{BASE}/{capability.attempt.id}/scenarios/",
+        {
+            "operation": "provision",
+            "name": "Private media check",
+            "modality": "text",
+            "personas": [
+                {
+                    "scenario_key": "portal-login",
+                    "name": "Operator",
+                    "situation": "Logs into admin portal",
+                    "outcome": "Completes task",
+                }
+            ],
+        },
+        format="json",
+        **headers,
+    )
+    assert provision.status_code == 200, provision.content
+    provisioned = provision.json()["result"]
+    begin = client.post(
+        f"{BASE}/{capability.attempt.id}/scenarios/",
+        {
+            "operation": "begin",
+            "run_test_id": provisioned["run_test_id"],
+            "scenario_keys": ["portal-login"],
+        },
+        format="json",
+        **headers,
+    )
+    assert begin.status_code == 200, begin.content
+
+    png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+    mp4_bytes = b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 32
+    trace_bytes = b'{"steps": []}'
+    digests = {}
+    storage = MagicMock()
+    with patch(
+        "simulate.services.hosted_harness_ingestion.get_storage_client",
+        return_value=storage,
+    ):
+        for kind, ctype, raw in [
+            ("screenshot", "image/png", png_bytes),
+            ("video", "video/mp4", mp4_bytes),
+            ("tool_trace", "application/json", trace_bytes),
+        ]:
+            digest = hashlib.sha256(raw).hexdigest()
+            digests[kind] = digest
+            put_res = client.generic(
+                "PUT",
+                f"{BASE}/{capability.attempt.id}/artifacts/{digest}/",
+                raw,
+                content_type=ctype,
+                HTTP_X_ARTIFACT_KIND=kind,
+                HTTP_X_ARTIFACT_SIZE=str(len(raw)),
+                HTTP_X_SCENARIO_KEY="portal-login",
+                **headers,
+            )
+            assert put_res.status_code == 201, put_res.content
+
+    scenario = provisioned["scenarios"][0]
+    receipt = {
+        "schema_version": "futureagi.harness-result.v1",
+        "job_id": str(job.id),
+        "attempt_id": str(capability.attempt.id),
+        "attempt_number": 1,
+        "scenario_key": "portal-login",
+        "scenario_id": scenario["scenario_id"],
+        "scenario_attempt": 1,
+        "world_index": 0,
+        "status": "passed",
+        "sub_goals": [],
+        "evaluations": [],
+        "call": {
+            "started_at": "2026-12-05T00:00:00Z",
+            "ended_at": "2026-12-05T00:00:12Z",
+            "duration_ms": 12000,
+            "turns": 2,
+            "recording_artifacts": [
+                f"sha256:{digests['screenshot']}",
+                f"sha256:{digests['video']}",
+            ],
+        },
+        "failure": None,
+    }
+    receipt["digest"] = canonical_digest(receipt)
+    trace_resp = MagicMock()
+    trace_resp.read.return_value = trace_bytes
+    storage.get_object.return_value = trace_resp
+    with (
+        patch(
+            "simulate.services.hosted_harness_ingestion.get_storage_client",
+            return_value=storage,
+        ),
+        patch("simulate.tasks.alk_sim.record_call_workers.apply_async"),
+        patch("simulate.services.alk_simulate_ingestion._dispatch_csat_once"),
+    ):
+        res = client.post(
+            f"{BASE}/{capability.attempt.id}/results/",
+            receipt,
+            format="json",
+            **headers,
+        )
+    assert res.status_code == 200, res.content
+
+    reg = job.scenario_registrations.select_related("call_execution").get()
+    stored_artifacts = reg.call_execution.call_metadata["hosted_harness_artifacts"]
+    for kind in ("screenshot", "video"):
+        assert stored_artifacts[kind]["private"] is True
+        assert stored_artifacts[kind]["object_key"].startswith("harness-trial-media/")
+        assert "url" not in stored_artifacts[kind]
+    assert stored_artifacts["tool_trace"]["object_key"].startswith("alk-harness/")
+    assert "url" in stored_artifacts["tool_trace"]
+    assert "private" not in stored_artifacts["tool_trace"]
 
 
 @pytest.mark.django_db
