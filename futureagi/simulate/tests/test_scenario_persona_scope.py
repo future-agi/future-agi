@@ -35,9 +35,7 @@ def _agent(organization, workspace):
 
 
 def _serializer(organization, workspace, user, personas):
-    request = SimpleNamespace(
-        organization=organization, workspace=workspace, user=user
-    )
+    request = SimpleNamespace(organization=organization, workspace=workspace, user=user)
     return ScenarioCreateRequestSerializer(
         data={
             "name": "Scenario",
