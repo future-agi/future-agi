@@ -9,12 +9,13 @@ from contextlib import ExitStack, contextmanager, nullcontext
 from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from urllib.parse import quote
 from uuid import uuid4, uuid5
 
 import httpx
 import pytest
+from asgiref.sync import sync_to_async
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
@@ -86,6 +87,7 @@ from simulate.tests.test_agent_fix_services import (
     _applied,
     _candidate,
     _check,
+    _complete_check,
     _executions,
     _fix_run,
     _github_lists,
@@ -771,6 +773,7 @@ class TestEngineCalls:
         assert body["committed_usd"] == 0.0
 
 
+@pytest.mark.django_db(transaction=True)
 class TestEngineModelCalls:
     """The engine's model calls go through its fix: the platform's key, the fix's budget."""
 
@@ -787,8 +790,11 @@ class TestEngineModelCalls:
             json={"choices": [{"message": {"content": "diagnosis"}}]},
             headers={"x-agentcc-cost": "0.0123", "x-agentcc-request-id": "req-1"},
         )
-        with patch(
-            "simulate.services.agent_fix_models.httpx.post", return_value=reply
+        with patch.object(
+            httpx.AsyncClient,
+            "post",
+            new_callable=AsyncMock,
+            return_value=reply,
         ) as post:
             yield post
 
@@ -821,8 +827,10 @@ class TestEngineModelCalls:
         fix_run = _armed(_fix_run(source_run))
         observed = []
 
-        def reply(url, *, content, **kwargs):
-            observed.append((committed_usd(fix_run), json.loads(content)))
+        async def reply(url, *, content, **kwargs):
+            observed.append(
+                (await sync_to_async(committed_usd)(fix_run), json.loads(content))
+            )
             return httpx.Response(200, json={})
 
         gateway.side_effect = reply
@@ -849,30 +857,37 @@ class TestEngineModelCalls:
         forwarded = json.loads(call.kwargs["content"])
         assert forwarded["messages"][0]["content"] == "thanks \ud83d"
 
-    def test_overlapping_funded_calls_release_only_their_own_hold(
-        self, api_client, source_run, gateway
+    async def test_overlapping_funded_calls_release_only_their_own_hold(
+        self, async_client, source_run, gateway
     ):
         from simulate.selectors.agent_fix import committed_usd
 
-        fix_run = _armed(_fix_run(source_run))
+        fix_run = await sync_to_async(_armed)(await sync_to_async(_fix_run)(source_run))
         observed = []
 
-        def reply(url, **kwargs):
-            observed.append(committed_usd(fix_run))
+        async def _post(max_tokens):
+            return await async_client.post(
+                f"{ENGINE}/{fix_run.id}/v1/chat/completions",
+                data=json.dumps(
+                    {"model": ENGINE_MODEL, "messages": [], "max_tokens": max_tokens}
+                ),
+                content_type="application/json",
+                headers={"Authorization": f"Bearer {TOKEN}", "Accept": "*/*"},
+            )
+
+        async def reply(url, **kwargs):
+            observed.append(await sync_to_async(committed_usd)(fix_run))
             if len(observed) == 1:
-                assert (
-                    self._complete(api_client, fix_run, max_tokens=32).status_code
-                    == 200
-                )
-                observed.append(committed_usd(fix_run))
+                assert (await _post(32)).status_code == 200
+                observed.append(await sync_to_async(committed_usd)(fix_run))
             return httpx.Response(200, json={})
 
         gateway.side_effect = reply
-        assert self._complete(api_client, fix_run, max_tokens=64).status_code == 200
+        assert (await _post(64)).status_code == 200
         first, both, after_second = observed
         assert 0 < first < both <= Decimal(str(fix_run.request["budget_usd"]))
         assert first == after_second
-        assert committed_usd(fix_run) == 0
+        assert await sync_to_async(committed_usd)(fix_run) == 0
 
     def test_settlement_caps_a_changed_gateway_price_at_the_authorized_amount(
         self, api_client, source_run, gateway, billed
@@ -882,8 +897,8 @@ class TestEngineModelCalls:
         fix_run = _armed(_fix_run(source_run))
         holds = []
 
-        def reply(*args, **kwargs):
-            holds.append(committed_usd(fix_run))
+        async def reply(*args, **kwargs):
+            holds.append(await sync_to_async(committed_usd)(fix_run))
             return httpx.Response(200, json={}, headers={"x-agentcc-cost": "100"})
 
         gateway.side_effect = reply
@@ -904,7 +919,7 @@ class TestEngineModelCalls:
 
         fix_run = _armed(_fix_run(source_run))
 
-        def reply(*args, **kwargs):
+        def _mutate_hold():
             fix_run.refresh_from_db()
             notes = fix_run.engine_notes
             [receipt] = notes["model_holds"]
@@ -917,6 +932,9 @@ class TestEngineModelCalls:
             fix_run.save(update_fields=["engine_notes"])
             if not lost:
                 assert committed_usd(fix_run) == 0
+
+        async def reply(*args, **kwargs):
+            await sync_to_async(_mutate_hold)()
             return httpx.Response(200, json={}, headers={"x-agentcc-cost": "0.01"})
 
         gateway.side_effect = reply
@@ -944,7 +962,7 @@ class TestEngineModelCalls:
         )
         fix_run.save(update_fields=["engine_notes"])
 
-        def reply(*args, **kwargs):
+        def _assert_and_defer():
             fix_run.refresh_from_db()
             [new] = fix_run.engine_notes["model_holds"]
             assert old != new
@@ -953,6 +971,9 @@ class TestEngineModelCalls:
             fix_run.refresh_from_db()
             assert new in fix_run.engine_notes["model_holds"]
             assert 0 < committed_usd(fix_run) == held
+
+        async def reply(*args, **kwargs):
+            await sync_to_async(_assert_and_defer)()
             return httpx.Response(200, json={})
 
         gateway.side_effect = reply
@@ -1542,7 +1563,7 @@ class TestUserApi:
     def test_launch_options_say_what_would_refuse_the_launch(
         self, auth_client, environment, source_run
     ):
-        _fix_run(source_run)
+        active = _fix_run(source_run)
 
         options = auth_client.get(
             f"{BASE}/launch-options/",
@@ -1555,6 +1576,8 @@ class TestUserApi:
             409,
             "fix_run_active",
         )
+        assert launched.json()["fix_run_id"] == str(active.id)
+        assert launched.json()["environment_id"] == str(environment.id)
 
     @pytest.mark.parametrize(
         ("agent", "code"),
@@ -2727,9 +2750,7 @@ class TestUserApi:
         failed = _fix_run(source_run)
         baseline = _check(failed, label="baseline")
         _check(failed, label="c1-target")  # Cut short, so a retry runs it again.
-        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
-            state="completed"
-        )
+        _complete_check(baseline)
         AgentFixRun.no_workspace_objects.filter(id=failed.id).update(
             state=AgentFixRun.State.FAILED
         )
@@ -2741,15 +2762,75 @@ class TestUserApi:
             (str(baseline.run_test_id), "baseline")
         ]
 
+    def test_a_retry_hides_errored_check_runs_it_will_not_reuse(
+        self, auth_client, source_run
+    ):
+        failed = _fix_run(source_run)
+        baseline = _check(failed, label="baseline")
+        for execution in _executions(baseline):
+            call = execution.call_execution
+            call.call_metadata = {
+                **(call.call_metadata or {}),
+                "hosted_harness_receipt": {
+                    "scenario_key": execution.source_scenario.scenario_key,
+                    "status": "errored",
+                    "failure": {"domain": "harness", "code": "sealed_without_door"},
+                    "sub_goals": [],
+                },
+            }
+            call.save(update_fields=["call_metadata"])
+        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
+            state="completed"
+        )
+        AgentFixRun.no_workspace_objects.filter(id=failed.id).update(
+            state=AgentFixRun.State.FAILED
+        )
+        retried = _fix_run(source_run, retried_from=failed)
+
+        body = auth_client.get(f"{BASE}/{retried.id}/").json()
+
+        assert body["check_runs"] == []
+
+    def test_list_batches_reused_base_check_runs_without_n_plus_1(
+        self, auth_client, source_run
+    ):
+        def add_retried_pair():
+            failed = _fix_run(source_run)
+            baseline = _check(failed, label="baseline")
+            _complete_check(baseline)
+            AgentFixRun.no_workspace_objects.filter(id=failed.id).update(
+                state=AgentFixRun.State.FAILED
+            )
+            return (
+                _fix_run(
+                    source_run, retried_from=failed, state=AgentFixRun.State.FAILED
+                ),
+                baseline,
+            )
+
+        first_retry, first_base = add_retried_pair()
+        with CaptureQueriesContext(connection) as q_one:
+            r1 = auth_client.get(f"{BASE}/?environment_id={source_run.environment_id}")
+        assert r1.status_code == 200
+        by_id = {row["id"]: row for row in r1.json()["results"]}
+        assert [run["run_id"] for run in by_id[str(first_retry.id)]["check_runs"]] == [
+            str(first_base.run_test_id)
+        ]
+
+        for _ in range(3):
+            add_retried_pair()
+        with CaptureQueriesContext(connection) as q_four:
+            r4 = auth_client.get(f"{BASE}/?environment_id={source_run.environment_id}")
+        assert r4.status_code == 200
+        assert len(q_four) <= len(q_one)
+
     @pytest.mark.parametrize("deleted", ["run", "execution"])
     def test_check_runs_of_a_deleted_run_open_no_results(
         self, auth_client, source_run, deleted
     ):
         failed = _fix_run(source_run)
         reused = _check(failed, label="baseline")
-        HostedHarnessJob.no_workspace_objects.filter(id=reused.id).update(
-            state="completed"
-        )
+        _complete_check(reused)
         AgentFixRun.no_workspace_objects.filter(id=failed.id).update(
             state=AgentFixRun.State.FAILED
         )
@@ -4707,3 +4788,140 @@ def test_a_branch_head_is_read_with_the_branch_name_quoted(branch):
     (method, path, token), _ = api.call_args
     assert path == f"/repos/acme/agent/git/ref/heads/{quote(branch, safe='/')}"
     assert "#" not in path and "?" not in path
+
+
+class TestAgentFixQueuePositionAPI:
+    def test_non_queued_returns_null_and_queued_reports_fair_share_rank_and_estimate(
+        self, auth_client, user, workspace, environment, source_run, settings
+    ):
+        from django.core.cache import cache
+
+        from simulate.selectors.agent_fix import QueuePosition, queue_positions_for_runs
+        from simulate.tests.test_agent_fix_sandbox import _new_fix, _running
+
+        cache.clear()
+        settings.AGENT_FIX_MAX_RUNNING = 3
+        settings.AGENT_FIX_MAX_RUNNING_PER_ORG = 2
+
+        now = timezone.now()
+        for idx in range(5):
+            done_run = _new_fix(user, workspace)
+            AgentFixRun.no_workspace_objects.filter(id=done_run.id).update(
+                state=AgentFixRun.State.READY,
+                started_at=now - timedelta(seconds=200 + idx * 10),
+                finished_at=now - timedelta(seconds=idx * 10),
+            )
+
+        _running(_new_fix(user, workspace))
+        _running(_new_fix(user, workspace))
+        org_b = Organization.objects.create(name="Queue Position Org B")
+        b_running = _new_fix(user, workspace)
+        AgentFixRun.no_workspace_objects.filter(id=b_running.id).update(
+            organization=org_b
+        )
+        _running(b_running)
+
+        q_a1 = _fix_run(source_run, state=AgentFixRun.State.QUEUED)
+        q_a2 = _new_fix(user, workspace)
+        AgentFixRun.no_workspace_objects.filter(id=q_a1.id).update(
+            started_at=None, created_at=now - timedelta(minutes=5)
+        )
+        AgentFixRun.no_workspace_objects.filter(id=q_a2.id).update(
+            started_at=None, created_at=now - timedelta(minutes=4)
+        )
+        q_b1 = _new_fix(user, workspace)
+        AgentFixRun.no_workspace_objects.filter(id=q_b1.id).update(
+            organization=org_b,
+            started_at=None,
+            created_at=now - timedelta(minutes=1),
+        )
+
+        listed = auth_client.get(f"{BASE}/", {"workspace_id": str(workspace.id)})
+        assert listed.status_code == 200, listed.content
+        by_id = {row["id"]: row for row in listed.json()["results"]}
+
+        assert by_id[str(done_run.id)]["queue"] is None
+        assert by_id[str(q_a1.id)]["queue"] == {
+            "position": 1,
+            "ahead": 0,
+            "reason": "org_limit",
+            "estimated_wait_seconds": 100,
+        }
+        assert by_id[str(q_a2.id)]["queue"] == {
+            "position": 2,
+            "ahead": 1,
+            "reason": "org_limit",
+            "estimated_wait_seconds": 100,
+        }
+
+        detail = auth_client.get(f"{BASE}/{q_a1.id}/")
+        assert detail.status_code == 200, detail.content
+        assert detail.json()["queue"] == by_id[str(q_a1.id)]["queue"]
+
+        def count_queries():
+            with CaptureQueriesContext(connection) as captured:
+                res = auth_client.get(f"{BASE}/", {"workspace_id": str(workspace.id)})
+            assert res.status_code == 200
+            return len(captured.captured_queries)
+
+        base_queries = count_queries()
+        for _ in range(3):
+            extra = _new_fix(user, workspace)
+            AgentFixRun.no_workspace_objects.filter(id=extra.id).update(started_at=None)
+        assert count_queries() == base_queries
+
+        assert queue_positions_for_runs([q_b1])[q_b1.id] == QueuePosition(
+            position=1,
+            ahead=0,
+            reason="platform_capacity",
+            estimated_wait_seconds=100,
+        )
+
+        # Without >=5 completed duration samples, return honest None for wait estimate.
+        cache.clear()
+        AgentFixRun.no_workspace_objects.filter(state=AgentFixRun.State.READY).delete()
+        assert queue_positions_for_runs([q_b1])[q_b1.id] == QueuePosition(
+            position=1,
+            ahead=0,
+            reason="platform_capacity",
+            estimated_wait_seconds=None,
+        )
+
+
+def test_relaunched_candidates_serialize_sequential_display_numbers(
+    auth_client, environment, source_run
+):
+    from simulate.serializers.agent_fix import AgentFixCandidateSerializer
+
+    fix_run = _fix_run(source_run, state=AgentFixRun.State.READY)
+    for attempt in (1, 102, 104):
+        AgentFixCandidate.no_workspace_objects.create(
+            fix_run=fix_run,
+            attempt=attempt,
+            agent_version_id=fix_run.base_agent_version_id,
+            patch_object_key=f"patches/c{attempt}.patch",
+            outcome=(
+                AgentFixCandidate.Outcome.WINNER
+                if attempt == 104
+                else AgentFixCandidate.Outcome.REJECTED
+            ),
+        )
+
+    listed = auth_client.get(f"{BASE}/", {"environment_id": str(environment.id)}).json()
+    detail = auth_client.get(f"{BASE}/{fix_run.id}/").json()
+
+    [listed_run] = listed["results"]
+    assert [(c["attempt"], c["display_number"]) for c in listed_run["candidates"]] == [
+        (1, 1),
+        (102, 2),
+        (104, 3),
+    ]
+    assert [(c["attempt"], c["display_number"]) for c in detail["candidates"]] == [
+        (1, 1),
+        (102, 2),
+        (104, 3),
+    ]
+
+    second = AgentFixCandidate.no_workspace_objects.get(fix_run=fix_run, attempt=102)
+    standalone = AgentFixCandidateSerializer(second).data
+    assert (standalone["attempt"], standalone["display_number"]) == (102, 2)

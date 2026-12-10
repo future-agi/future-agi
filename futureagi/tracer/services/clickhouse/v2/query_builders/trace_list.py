@@ -1891,6 +1891,7 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
         "_bounded_membership_filters",
         "_bounded_global_span_witnesses",
         "_bounded_include_filter_witnesses",
+        "_use_display_trace_name",
         # Derived from filters at construction and NOT recomputed on a rebind,
         # so it is a genuine independent input rather than a shadow of
         # ``filters``: a builder whose filters were rebound still answers with
