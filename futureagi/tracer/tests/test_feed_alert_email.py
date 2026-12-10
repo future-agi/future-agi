@@ -479,20 +479,28 @@ class TestErrorFeedEmailAlerts:
                 user=user,
             )
 
-        # Queuing an event while disabled/destinationless creates no state or delivery.
-        events.record_issue_event(
-            cluster=issue, before=None, source_key=f"unsub-empty:{issue.id}"
-        )
-        event = ErrorFeedIssueEvent.no_workspace_objects.get(
-            source_key=f"unsub-empty:{issue.id}"
+        # An enabled destinationless rule creates no state or delivery.
+        ErrorFeedAlertRule.no_workspace_objects.filter(pk=rule.pk).update(enabled=True)
+        event = ErrorFeedIssueEvent.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            project=observe_project,
+            cluster=issue,
+            event_kind="new_issue",
+            source_key=f"unsub-empty:{issue.id}",
+            before={},
+            after=events.issue_snapshot(issue),
         )
         events._queue_event(event)
+        event.refresh_from_db()
+        assert event.processed_at is not None
         assert not ErrorFeedAlertDelivery.no_workspace_objects.filter(
             rule=rule
         ).exists()
         assert not ErrorFeedAlertIssueState.no_workspace_objects.filter(
             rule=rule
         ).exists()
+        ErrorFeedAlertRule.no_workspace_objects.filter(pk=rule.pk).update(enabled=False)
 
         # Re-adding a recipient and re-enabling restores the rule cleanly.
         restored = rules.update_rule(
