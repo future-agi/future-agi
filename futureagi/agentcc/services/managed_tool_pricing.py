@@ -36,7 +36,10 @@ from agentcc.models.managed_tool_price_rate import (
 
 # Canonical default rates for all 26 Instant-Managed connectors.
 # Each entry specifies upstream vendor unit cost (USD), billing unit, default
-# platform markup (2000 bps = 20%), free_on_failure=True, and vendor pricing URL.
+# platform markup (0 bps = upstream pass-through), free_on_failure=True,
+# vendor pricing URL, and recorded vendor verification date.
+DEFAULT_VENDOR_PRICE_VERIFIED_AT = datetime(2026, 12, 10, 0, 0, 0, tzinfo=UTC)
+
 DEFAULT_MANAGED_TOOL_RATES: dict[str, dict[str, Any]] = {
     "parallel-search": {
         "unit": "search",
@@ -370,12 +373,17 @@ class ResolvedToolPrice:
 
 
 def _from_row(row: ManagedToolPriceRate, source: str) -> ResolvedToolPrice:
+    # Non-custom rows always settle at 0% upstream pass-through; deliberate
+    # admin overrides (`is_custom_override=True`) retain their configured bps.
+    effective_markup_bps = (
+        int(row.markup_bps) if getattr(row, "is_custom_override", False) else 0
+    )
     return ResolvedToolPrice(
         app_id=row.app_id,
         tool_name=row.tool_name,
         unit=row.unit,
         upstream_usd_per_unit=row.upstream_usd_per_unit,
-        markup_bps=int(row.markup_bps),
+        markup_bps=effective_markup_bps,
         free_on_failure=bool(row.free_on_failure),
         max_usd_per_call=row.max_usd_per_call,
         vendor_pricing_url=row.vendor_pricing_url,
@@ -386,6 +394,10 @@ def _from_row(row: ManagedToolPriceRate, source: str) -> ResolvedToolPrice:
 
 
 def _from_default(app_id: str, spec: Mapping[str, Any]) -> ResolvedToolPrice:
+    verified_at = (
+        _parse_optional_dt(spec.get("last_verified_at"))
+        or DEFAULT_VENDOR_PRICE_VERIFIED_AT
+    )
     return ResolvedToolPrice(
         app_id=app_id,
         tool_name="",
@@ -399,7 +411,7 @@ def _from_default(app_id: str, spec: Mapping[str, Any]) -> ResolvedToolPrice:
             else None
         ),
         vendor_pricing_url=str(spec.get("vendor_pricing_url", "")),
-        last_verified_at=None,
+        last_verified_at=verified_at,
         price_effective_until=None,
         source="code_default",
     )
@@ -657,7 +669,9 @@ def sync_managed_tool_rates(
             max_usd = Decimal(str(max_usd_raw)) if max_usd_raw not in (None, "") else None
             vendor_url = str(raw.get("vendor_pricing_url") or "")
             effective_until = _parse_optional_dt(raw.get("price_effective_until"))
-            verified_at = _parse_optional_dt(raw.get("last_verified_at")) or now
+            # Never fabricate a vendor verification date from sync wall-clock time
+            # when the feed omits `last_verified_at`.
+            verified_at = _parse_optional_dt(raw.get("last_verified_at"))
             notes = str(raw.get("notes") or "")
             is_active = bool(raw.get("is_active", True))
 
@@ -721,7 +735,12 @@ def sync_managed_tool_rates(
 def seed_default_managed_tool_rates(*, force: bool = False, now: datetime | None = None) -> dict[str, Any]:
     """Seed all 26 Instant-Managed connector default rates into the DB."""
     entries = [
-        {"app_id": app_id, "tool_name": "", **spec}
+        {
+            "app_id": app_id,
+            "tool_name": "",
+            "last_verified_at": spec.get("last_verified_at", DEFAULT_VENDOR_PRICE_VERIFIED_AT),
+            **spec,
+        }
         for app_id, spec in DEFAULT_MANAGED_TOOL_RATES.items()
     ]
     return sync_managed_tool_rates(entries, force=force, now=now)

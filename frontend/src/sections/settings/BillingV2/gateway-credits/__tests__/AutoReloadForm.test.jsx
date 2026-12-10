@@ -23,21 +23,40 @@ const SUMMARY = {
 
 // The heading names only the controls the form shows.
 describe("AutoReloadForm heading", () => {
-  it("F4 renders no wallet settings for a disabled organization even when canBuy is true", () => {
+  it("renders no wallet settings for a self-hosted disabled organization without cloud billing", () => {
     const { container } = render(
       <AutoReloadForm
         summary={{
           ...SUMMARY,
           enabled: false,
-          billing_available: true,
+          billing_available: false,
           auto_reload: { enabled: false, disabled_reason: "the card failed" },
         }}
-        canBuy
+        canBuy={false}
       />,
     );
     expect(container).toBeEmptyDOMElement();
     expect(screen.queryByText(/Turn it on again/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  });
+
+  it("OME-1606 renders low balance and auto-reload settings for a Cloud org even when managed models are off", () => {
+    render(
+      <AutoReloadForm
+        summary={{
+          ...SUMMARY,
+          enabled: false,
+          wallet_enabled: true,
+          billing_available: true,
+          auto_reload: { enabled: false, threshold_usd: null, amount_usd: null },
+        }}
+        canBuy
+      />,
+    );
+    expect(
+      screen.getByRole("region", { name: "Low balance and auto-reload" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
   });
   it("without canBuy the heading does not mention auto-reload", () => {
     render(<AutoReloadForm summary={SUMMARY} canBuy={false} />);

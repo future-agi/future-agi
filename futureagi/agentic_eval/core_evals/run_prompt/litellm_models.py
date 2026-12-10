@@ -169,6 +169,8 @@ RETIRED_MODEL_IDS: frozenset[str] = frozenset(
         "gemini-1.5-flash-002",
         # Confirmed absent/retired OpenRouter upstream IDs
         "openrouter/openai/o4-mini",
+        "openrouter/anthropic/claude-3-haiku",
+        "openrouter/anthropic/claude-3-haiku-20240307",
         "openrouter/anthropic/claude-opus-4",
         "openrouter/anthropic/claude-sonnet-4",
         "openrouter/anthropic/claude-3.7-sonnet",
@@ -207,6 +209,7 @@ class LiteLLMModelManager:
         self.organization_id = organization_id
         self.models = AVAILABLE_MODELS
         self.exclude_providers = exclude_providers
+        self._custom_model_names: set[str] = set()
         # The provider of the credentials get_api_key last returned.
         self.credential_provider: str | None = None
         if organization_id:
@@ -217,10 +220,10 @@ class LiteLLMModelManager:
     def _add_gateway_discovered_models(self, organization_id):
         try:
             from model_hub.services.gateway_provider_keys import (
-                get_gateway_discovered_models,
+                get_discovered_models_snapshot,
             )
 
-            discovered = get_gateway_discovered_models(
+            discovered, authoritative_providers = get_discovered_models_snapshot(
                 organization_id,
                 exclude_providers=self.exclude_providers,
             )
@@ -228,14 +231,34 @@ class LiteLLMModelManager:
             return
         if not discovered:
             return
-        existing = {m.get("model_name", "").lower() for m in self.models}
+        base_models = list(self.models)
+        if authoritative_providers:
+            discovered_by_provider: dict[str, set[str]] = {}
+            for entry in discovered:
+                prov = str(entry.get("providers") or "").strip().lower()
+                discovered_by_provider.setdefault(prov, set()).add(
+                    entry["model_name"].lower()
+                )
+            base_models = [
+                m
+                for m in base_models
+                if (
+                    str(m.get("providers") or "").strip().lower()
+                    not in authoritative_providers
+                    or m.get("model_name", "").lower() in self._custom_model_names
+                    or m.get("model_name", "").lower()
+                    in discovered_by_provider.get(
+                        str(m.get("providers") or "").strip().lower(), set()
+                    )
+                )
+            ]
+        existing = {m.get("model_name", "").lower() for m in base_models}
         additions = [
             entry
             for entry in discovered
             if entry["model_name"].lower() not in existing
         ]
-        if additions:
-            self.models = [*self.models, *additions]
+        self.models = [*base_models, *additions]
 
     def _add_custom_models(self, organization_id):
         custom_models = CustomAIModel.objects.filter(
@@ -262,6 +285,7 @@ class LiteLLMModelManager:
 
             # Update or add the model
             models_dict[model_name] = updated_model
+            self._custom_model_names.add(str(model_name).lower())
 
         # Convert back to list if needed
         self.models = list(models_dict.values())

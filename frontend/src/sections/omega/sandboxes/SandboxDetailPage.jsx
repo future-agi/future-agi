@@ -29,6 +29,7 @@ import {
   sandboxPath,
   sandboxesPath,
 } from "./lib/links";
+import { isSandboxesOff, SANDBOXES_UNAVAILABLE } from "./lib/offerCopy";
 import useNow from "./lib/useNow";
 
 const LIVE_TABS = [
@@ -167,6 +168,19 @@ function DetailBody({ id, tab }) {
     );
   }
   if (!sandbox) {
+    // On deployment-off, EE's unavailableSandboxCaps returns settings.canEdit=false
+    // unconditionally (even for Owners). Leave canEdit undefined so the viewer's
+    // FA Owner/Admin role decides deployment-admin vs workspace-admin guidance.
+    const deploymentOffCaps =
+      caps?.createRefusal?.code === SANDBOXES_UNAVAILABLE &&
+      (!caps.createRefusal.field || caps.createRefusal.field === "deployment");
+    const detailCanEdit =
+      (isSandboxesOff(query.error) || deploymentOffCaps) &&
+      caps?.settings?.canEdit === false
+        ? undefined
+        : caps
+          ? Boolean(caps.settings?.canEdit)
+          : undefined;
     return (
       <SandboxPageFrame
         title="Sandbox"
@@ -179,7 +193,7 @@ function DetailBody({ id, tab }) {
               ? { state: OMEGA_STATE.NOT_FOUND }
               : query.error
           }
-          canEdit={caps ? Boolean(caps.settings?.canEdit) : undefined}
+          canEdit={detailCanEdit}
           onRetry={() => query.refetch()}
         />
       </SandboxPageFrame>

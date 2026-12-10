@@ -66,11 +66,16 @@ export const START = {
     "The link carries your project's key, kept in .omega/studio.key. Links keep working across omega dev restarts at the same address and port while that key stays unchanged. To stop older links opening the next server, stop omega dev and run omega dev --new-key. Other instances still running keep their keys. Future AGI hands the key to Studio inside this page; the tab keeps it in memory, not in saved connections, and does not send it to Future AGI servers.",
 };
 
-// Step 1. The command is built from the one value the release sets
-// (release-config.js); a build that names no package shows no install step.
+// Step 1. When VITE_OMEGA_CLI_PACKAGE names a published npm package, show its
+// install command; when empty, show the "Get the Omega CLI" fallback linking to
+// the public installation docs (GitHub Releases / Homebrew / source build).
 export const INSTALL = {
   step: "Install the Omega CLI, which provides omega dev:",
   requirement: "Needs Node.js 22.13 or later.",
+  fallbackHeading: "Get the Omega CLI",
+  fallbackBody:
+    "Install the Omega CLI using the GitHub Releases installer, Homebrew tap, or source build to run omega dev locally.",
+  fallbackDocsLink: "Open Omega CLI installation docs",
 };
 
 // Why a framed Studio never said hello, in Studio's words; the command, when

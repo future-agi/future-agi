@@ -209,7 +209,15 @@ export function initialForm(caps, selectedImage = null) {
     };
   }
 
-  return base;
+  // Preserve custom registry images (e.g., img_*) launched from ImageRegistryView
+  // instead of silently falling back to the default template/image.
+  return {
+    ...base,
+    source: "image",
+    template: "",
+    image: candidates[0],
+    registryImage: candidates[0],
+  };
 }
 
 /** The custom-limit fields filled with a size's shape. */
@@ -319,7 +327,10 @@ export function validateForm(form, caps) {
     else if (!template.available)
       errors.template = templateReason(template) || TEMPLATE_CANT_RUN;
   }
-  if (form.source === "image" && !caps.images.includes(form.image)) {
+  const isOfferedImage =
+    caps.images.includes(form.image) ||
+    (Boolean(form.registryImage) && form.image === form.registryImage);
+  if (form.source === "image" && !isOfferedImage) {
     errors.image = "Choose an image this deployment offers";
   }
   if (form.source === "environment" && !form.environmentId) {

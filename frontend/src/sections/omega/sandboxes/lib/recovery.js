@@ -90,10 +90,19 @@ const reasons = new Map([
   [
     "product_withheld",
     [
-      "Sandboxes are withheld on this deployment (product_withheld).",
-      "enable Sandboxes on this deployment",
-      "Can't create sandboxes: Sandboxes are withheld on this deployment.",
-      "Check again after Sandboxes are enabled on this deployment.",
+      "Sandboxes are withheld on this deployment (product_withheld). Declare hosted_sandboxes in OMEGA_RELEASED_PARTS to enable Sandboxes.",
+      "declare hosted_sandboxes in OMEGA_RELEASED_PARTS and enable Sandboxes on this deployment",
+      "Can't create sandboxes: Sandboxes are withheld on this deployment (declare hosted_sandboxes).",
+      "Check again after hosted_sandboxes is declared on this deployment.",
+    ],
+  ],
+  [
+    "remote_only",
+    [
+      "This deployment runs sandboxes on a dedicated sandbox machine only and has no local container engine configured.",
+      "connect a sandbox machine to this deployment",
+      "Can't create sandboxes: this deployment requires a dedicated sandbox machine.",
+      "Check again after a sandbox machine is connected to this deployment.",
     ],
   ],
   [
@@ -178,6 +187,7 @@ function wireDiagnosis(wire) {
     return {
       ...neutral,
       cause: "REASON",
+      reasonFamily: wire.reasonFamily,
       title: "Sandboxes are unavailable on this deployment",
       sentence,
       change,
@@ -352,7 +362,10 @@ function handoff(model, diagnosis, answer, evidence, viewer) {
   } else if (canEdit) {
     actorSentence = `Ask ${DEPLOYMENT_ADMIN} (${DEPLOYMENT_ADMIN_ROLE}) to ${change}.`;
     instruction = `Please ${change}.`;
-    if (diagnosis.cause === "HOST")
+    if (
+      diagnosis.cause === "HOST" ||
+      diagnosis.reasonFamily === "remote_only"
+    )
       secondary.push(
         action("open-setup-guide", "Open setup guide", "setup-guide"),
       );
@@ -583,7 +596,7 @@ function actionHelp(evidence, viewer, model) {
   const { cause, request, secondary, primary, check } = model;
   const admin = viewer.canEdit === true;
   const guide =
-    cause === "HOST" &&
+    (cause === "HOST" || cause === "REASON") &&
     admin &&
     secondary.some(({ id }) => id === "open-setup-guide");
   const updates =

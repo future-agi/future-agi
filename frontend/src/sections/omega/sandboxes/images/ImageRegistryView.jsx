@@ -30,8 +30,18 @@ function sdkSnippetFor(image) {
  * Custom Images & Templates Registry backed by the real workspace sandboxes API.
  * Never fabricates images, digests, build progress, or warm pool slots locally.
  */
-export default function ImageRegistryView({ onLaunchWithImage }) {
+export default function ImageRegistryView({ caps = null, onLaunchWithImage }) {
   const api = useSandboxesApi();
+  const builderEnabled = useMemo(() => {
+    if (caps && typeof caps === "object") {
+      return Boolean(
+        caps.imageBuilder === true ||
+          caps.imageBuilderEnabled === true ||
+          caps.features?.imageBuilder === true,
+      );
+    }
+    return typeof api?.buildImage === "function";
+  }, [caps, api]);
   const [images, setImages] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -176,15 +186,25 @@ export default function ImageRegistryView({ onLaunchWithImage }) {
           >
             Refresh
           </Button>
-          <Button
-            size="small"
-            variant="contained"
-            color="primary"
-            onClick={() => setBuildingOpen((open) => !open)}
-            data-testid="toggle-image-builder"
-          >
-            {buildingOpen ? "Close builder" : "Build custom image"}
-          </Button>
+          {builderEnabled ? (
+            <Button
+              size="small"
+              variant="contained"
+              color="primary"
+              onClick={() => setBuildingOpen((open) => !open)}
+              data-testid="toggle-image-builder"
+            >
+              {buildingOpen ? "Close builder" : "Build custom image"}
+            </Button>
+          ) : (
+            <Typography
+              typography="s3"
+              color="text.secondary"
+              data-testid="image-builder-unavailable"
+            >
+              Custom image builds are disabled on this host.
+            </Typography>
+          )}
         </Box>
       </Box>
 
@@ -438,17 +458,24 @@ export default function ImageRegistryView({ onLaunchWithImage }) {
               </Typography>
             )}
 
-            {(Number(selected.warmPoolReady) > 0 ||
-              Number(selected.warmPoolTarget) > 0) && (
-              <Typography
-                typography="s3"
-                color="text.secondary"
-                data-testid="image-warm-pool-status"
-              >
-                Warm pool reported by host: {Number(selected.warmPoolReady) || 0}{" "}
-                ready / {Number(selected.warmPoolTarget) || 0} target
-              </Typography>
-            )}
+            {selected.warmPoolAvailable !== false &&
+              selected.warmPoolSource !== "virtual" &&
+              (selected.warmPoolAvailable === true ||
+                selected.warmPoolSource === "live" ||
+                selected.warmPoolSource === "containers" ||
+                caps?.warmPool === true ||
+                caps?.features?.warmPool === true) &&
+              (Number(selected.warmPoolReady) > 0 ||
+                Number(selected.warmPoolTarget) > 0) && (
+                <Typography
+                  typography="s3"
+                  color="text.secondary"
+                  data-testid="image-warm-pool-status"
+                >
+                  Warm pool reported by host: {Number(selected.warmPoolReady) || 0}{" "}
+                  ready / {Number(selected.warmPoolTarget) || 0} target
+                </Typography>
+              )}
 
             <Box sx={{ display: "flex", gap: 1 }}>
               <Button
@@ -496,5 +523,6 @@ export default function ImageRegistryView({ onLaunchWithImage }) {
 }
 
 ImageRegistryView.propTypes = {
+  caps: PropTypes.object,
   onLaunchWithImage: PropTypes.func,
 };

@@ -149,6 +149,10 @@ const FAMILIES = new Map(
       "remote_not_ready",
     ],
     [
+      "Sandboxes are not available on this deployment: it runs sandboxes on its sandbox machine only, and builds no local container engine.",
+      "remote_only",
+    ],
+    [
       "Sandboxes need the accounts plane; this deployment has none wired.",
       "accounts_plane",
     ],
@@ -263,9 +267,11 @@ function classify(
   if (!key && !value.trim()) return slot("blank");
   const family =
     FAMILIES.get(key) ??
-    (RUNTIME_CONFIG_PREFIXES.some((prefix) => key.startsWith(prefix))
-      ? "runtime_config"
-      : null);
+    (key.includes("runs sandboxes on its sandbox machine only")
+      ? "remote_only"
+      : RUNTIME_CONFIG_PREFIXES.some((prefix) => key.startsWith(prefix))
+        ? "runtime_config"
+        : null);
   if (family) return slot("canonical", family);
   if (STOCK_OFF.has(key)) return slot("stock");
   // The shared 409/503 off-code presentation uses COPY1 without name allowances.
@@ -911,7 +917,11 @@ function attachAuthProxyMeta(body) {
       omegaJson(sandboxRoutes.serviceLogs(id, serviceId)),
     mintPreviewToken: (id, serviceId) =>
       post(sandboxRoutes.servicePreviewToken(id, serviceId)),
-    resize: (id, input) => post(sandboxRoutes.resize(id), stripNullGpu(input)),
+    resize: (id, input, { allowGpuDetach = false } = {}) =>
+      post(
+        sandboxRoutes.resize(id),
+        allowGpuDetach ? input : stripNullGpu(input),
+      ),
     listImages: ({ signal } = {}) =>
       omegaJson(sandboxRoutes.images(), signal ? { signal } : {}).then(
         (b) => b?.images ?? [],

@@ -246,6 +246,60 @@ const ErrorCellRenderer = ({
     );
   }
 
+  const preservedValue =
+    valueInfos?.preserved_value ?? valueInfos?.preservedValue ?? null;
+  const readableReason =
+    valueInfos?.reason ||
+    (typeof valueReason === "string" && valueReason.trim() ? valueReason : "");
+
+  if (preservedValue !== null && preservedValue !== "") {
+    const tooltipContent = readableReason
+      ? `Re-run failed: ${readableReason}`
+      : formattedValueReason();
+    return (
+      <CustomTooltip
+        show={true}
+        title={tooltipContent}
+        enterDelay={300}
+        enterNextDelay={300}
+        leaveDelay={100}
+        arrow
+        type="info"
+        slotProps={tooltipSlotProp}
+      >
+        <Box
+          sx={{
+            flex: 1,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 0.75,
+            px: 1,
+            minWidth: 0,
+            width: "100%",
+          }}
+        >
+          <Typography
+            typography="s1"
+            color="text.primary"
+            noWrap
+            sx={{ minWidth: 0 }}
+          >
+            {String(preservedValue)}
+          </Typography>
+          <Typography
+            typography="s2"
+            color="error.main"
+            noWrap
+            sx={{ flexShrink: 1, minWidth: 0 }}
+          >
+            {readableReason || "Re-run failed"}
+          </Typography>
+        </Box>
+      </CustomTooltip>
+    );
+  }
+
   return (
     <CustomTooltip
       show={Boolean(valueReason?.length)}

@@ -9,7 +9,9 @@ import StudioIcon from "./StudioIcon";
 import StudioInstallStep from "./StudioInstallStep";
 import {
   cliInstallCommand,
+  cliInstallDocsUrl,
   cliNpxDevCommand,
+  cliPackageState,
   studioDocsUrl,
 } from "./release-config";
 import { START, omegaDevCommand } from "./studio-copy";
@@ -44,15 +46,19 @@ function Step({ number, children }) {
 
 Step.propTypes = { number: PropTypes.number, children: PropTypes.node };
 
-// How to start Studio so it opens here: install the Omega CLI (only once the
-// release names its package: no step otherwise), run the exact command for
-// this site's origin in an Omega project, then connect with the link it
-// prints. The Studio guide is linked only once the release sets its address.
+// How to start Studio so it opens here: get the Omega CLI (either the release's
+// configured npm package command, or the "Get the Omega CLI" installation docs
+// fallback when empty; invalid overrides hide the step), run the exact command
+// for this site's origin in an Omega project, then connect with the link it
+// prints. The Studio guide defaults to the public docs route when unset.
 export default function StartOmegaDev({ origin }) {
-  const install = cliInstallCommand();
-  const npxCommand = cliNpxDevCommand();
+  const pkgState = cliPackageState();
+  const install = pkgState === "valid" ? cliInstallCommand() : null;
+  const npxCommand = pkgState === "valid" ? cliNpxDevCommand() : null;
+  const fallbackDocsUrl = pkgState === "empty" ? cliInstallDocsUrl() : null;
+  const showInstallStep = Boolean(install || fallbackDocsUrl);
   const docs = studioDocsUrl();
-  const first = install ? 2 : 1;
+  const first = showInstallStep ? 2 : 1;
   return (
     <Box data-testid="studio-start" component="section">
       <Typography
@@ -65,9 +71,13 @@ export default function StartOmegaDev({ origin }) {
         {START.title}
       </Typography>
       <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
-        {install && (
+        {showInstallStep && (
           <Step number={1}>
-            <StudioInstallStep command={install} npxCommand={npxCommand} />
+            <StudioInstallStep
+              command={install}
+              npxCommand={npxCommand}
+              fallbackDocsUrl={fallbackDocsUrl}
+            />
           </Step>
         )}
         <Step number={first}>

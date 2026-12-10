@@ -13,6 +13,7 @@ import { enqueueSnackbar } from "notistack";
 
 import Section from "src/components/section";
 
+import { hasVisibleWallet } from "../useCentralBilling";
 import { useSaveCreditSettings } from "./api";
 import {
   AUTO_RELOAD_CONSENT_TERMS,
@@ -87,7 +88,7 @@ export default function AutoReloadForm({ summary, canBuy }) {
     setAckKey(null);
   }, [summary, canBuy]);
 
-  if (summary.enabled !== true) return null;
+  if (!hasVisibleWallet(summary)) return null;
 
   const minTopup = Number(summary.min_topup_usd);
   const unavailable = autoReloadUnavailable(summary);

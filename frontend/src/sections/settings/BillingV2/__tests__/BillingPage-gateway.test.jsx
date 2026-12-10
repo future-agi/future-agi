@@ -112,7 +112,7 @@ describe("Settings > Billing with AI Gateway credits", () => {
     state.calls = [];
   });
 
-  it("F4 keeps cloud Billing, invoices and payment methods visible for a disabled organization with credit history", async () => {
+  it("OME-1606 keeps Cloud Billing, credits wallet, and Credit activity visible when managed models are off", async () => {
     state.isCloud = true;
     state.enabled = false;
     const where = renderPage();
@@ -123,8 +123,11 @@ describe("Settings > Billing with AI Gateway credits", () => {
     ).toBeInTheDocument();
     expect(where.pathname).toBe("/dashboard/settings/billing");
     expect(
-      screen.queryByRole("region", { name: "AI Gateway credits" }),
-    ).toBeNull();
+      screen.getByRole("region", { name: "AI Gateway credits" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("tab", { name: "Credit activity" }),
+    ).toBeInTheDocument();
   });
 
   it("off cloud shows only the gateway credits and asks no platform billing API", async () => {

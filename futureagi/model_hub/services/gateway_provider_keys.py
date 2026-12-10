@@ -506,23 +506,68 @@ def _normalize_discovered_model_name(
     return cleaned
 
 
-def get_gateway_discovered_models(
+AUTHORITATIVE_DISCOVERY_MIN_MODELS = 10
+
+
+def _active_model_hub_native_keys(
+    organization_id: Any, workspace_id: Any = None
+) -> list[Any]:
+    """Return active Model Hub native ApiKey rows for an org (used when a
+    workspace connects native keys in Model Hub without an AI Gateway credential)."""
+    if not organization_id:
+        return []
+    try:
+        from model_hub.models.api_key import ApiKey
+
+        qs = ApiKey.objects.filter(organization_id=organization_id)
+        if workspace_id:
+            qs = qs.filter(workspace_id__in=[workspace_id, None])
+        return list(qs.only("id", "provider", "config_json"))
+    except Exception:
+        return []
+
+
+def _extract_models_list_from_api_key(row: Any) -> tuple[list[Any], bool]:
+    raw_cfg = getattr(row, "config_json", None)
+    cfg = None
+    if isinstance(raw_cfg, dict):
+        cfg = raw_cfg
+    elif isinstance(raw_cfg, str) and raw_cfg.strip():
+        try:
+            parsed = json.loads(raw_cfg)
+            if isinstance(parsed, dict):
+                cfg = parsed
+        except Exception:
+            cfg = None
+    if not cfg:
+        return [], False
+    models_list = cfg.get("models_list") or cfg.get("discovered_models")
+    if not isinstance(models_list, list):
+        return [], False
+    return models_list, bool(cfg.get("models_catalog_authoritative", False))
+
+
+def get_discovered_models_snapshot(
     organization_id: Any,
     workspace_id: Any = None,
     *,
     exclude_providers: Any = None,
     providers: tuple[str, ...] | set[str] | list[str] | None = None,
-) -> list[dict[str, Any]]:
-    """Return usable catalog dicts for models discovered on an org's connected
-    AI Gateway credentials across OpenRouter and direct providers (OpenAI,
-    Anthropic, Google/Gemini, Vertex AI, xAI, DeepSeek, Mistral, etc.).
+) -> tuple[list[dict[str, Any]], set[str]]:
+    """Return ``(discovered_entries, authoritative_providers)`` from both AI
+    Gateway credentials and Model Hub native keys.
 
-    Filters out unusable routes (batch-only, embeddings, moderation, Vertex AI
-    models requiring an uninstalled SDK, and confirmed retired model IDs).
+    A provider is marked authoritative (superseding stale bundled entries for
+    that provider) when a credential explicitly sets
+    ``models_catalog_authoritative=True`` or carries a full synced catalog
+    (>= ``AUTHORITATIVE_DISCOVERY_MIN_MODELS`` valid discovered IDs).
     """
     rows = _active_gateway_credentials(organization_id, workspace_id=workspace_id)
-    if not rows:
-        return []
+    native_rows = _active_model_hub_native_keys(
+        organization_id, workspace_id=workspace_id
+    )
+    if not rows and not native_rows:
+        return [], set()
 
     excluded = _normalize_exclude_providers(exclude_providers)
     allowed_providers = (
@@ -541,22 +586,19 @@ def get_gateway_discovered_models(
 
     entries: list[dict[str, Any]] = []
     seen: set[str] = set()
-    for cred in rows:
-        gw_name = _canonical_gateway_name(cred.provider_name)
-        mh_provider = _GATEWAY_PRIMARY_DISCOVERY_PROVIDER.get(gw_name)
-        if not mh_provider:
-            continue
-        if mh_provider in excluded:
-            continue
+    authoritative_providers: set[str] = set()
+    provider_counts: dict[str, int] = {}
+
+    def _collect(mh_provider: str, models_list: list[Any], explicit_auth: bool) -> None:
+        if not mh_provider or mh_provider in excluded:
+            return
         if allowed_providers is not None and mh_provider not in allowed_providers:
-            continue
+            return
         spec = _DISCOVERY_PROVIDER_SPECS.get(mh_provider)
         if spec is None:
-            continue
+            return
         api_key_name, prefix = spec
-        models_list = getattr(cred, "models_list", None)
-        if not isinstance(models_list, list):
-            continue
+        added_for_cred = 0
         for item in models_list:
             raw_id = item.get("id") if isinstance(item, dict) else item
             if not isinstance(raw_id, str):
@@ -577,6 +619,7 @@ def get_gateway_discovered_models(
             ):
                 continue
             seen.add(key)
+            added_for_cred += 1
             entry: dict[str, Any] = {
                 "model_name": model_name,
                 "providers": mh_provider,
@@ -590,6 +633,50 @@ def get_gateway_discovered_models(
             if known_pricing:
                 entry["pricing"] = known_pricing
             entries.append(entry)
+        provider_counts[mh_provider] = provider_counts.get(mh_provider, 0) + added_for_cred
+        if (explicit_auth and added_for_cred > 0) or (
+            provider_counts[mh_provider] >= AUTHORITATIVE_DISCOVERY_MIN_MODELS
+        ):
+            authoritative_providers.add(mh_provider)
+
+    for cred in rows:
+        gw_name = _canonical_gateway_name(cred.provider_name)
+        mh_provider = _GATEWAY_PRIMARY_DISCOVERY_PROVIDER.get(gw_name)
+        models_list = getattr(cred, "models_list", None)
+        if mh_provider and isinstance(models_list, list):
+            explicit_auth = bool(getattr(cred, "models_catalog_authoritative", False))
+            _collect(mh_provider, models_list, explicit_auth)
+
+    for native in native_rows:
+        raw_provider = str(getattr(native, "provider", "") or "").strip().lower()
+        mh_provider = _GATEWAY_PRIMARY_DISCOVERY_PROVIDER.get(raw_provider, raw_provider)
+        models_list, explicit_auth = _extract_models_list_from_api_key(native)
+        if mh_provider and models_list:
+            _collect(mh_provider, models_list, explicit_auth)
+
+    return entries, authoritative_providers
+
+
+def get_gateway_discovered_models(
+    organization_id: Any,
+    workspace_id: Any = None,
+    *,
+    exclude_providers: Any = None,
+    providers: tuple[str, ...] | set[str] | list[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Return usable catalog dicts for models discovered on an org's connected
+    AI Gateway credentials or Model Hub native keys across OpenRouter and direct
+    providers (OpenAI, Anthropic, Google/Gemini, Vertex AI, xAI, DeepSeek, Mistral, etc.).
+
+    Filters out unusable routes (batch-only, embeddings, moderation, Vertex AI
+    models requiring an uninstalled SDK, and confirmed retired model IDs).
+    """
+    entries, _ = get_discovered_models_snapshot(
+        organization_id,
+        workspace_id=workspace_id,
+        exclude_providers=exclude_providers,
+        providers=providers,
+    )
     return entries
 
 

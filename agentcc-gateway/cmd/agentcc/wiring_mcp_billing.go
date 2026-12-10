@@ -130,6 +130,7 @@ func (h *mcpOrgCreditsHolder) Hold(cc *mcp.CallContext, micros int64) (mcp.Budge
 			keyID:          cc.Principal.KeyID,
 			serverID:       cc.Upstream.ServerID,
 			toolName:       cc.Tool.UpstreamName,
+			managed:        cc.Upstream.Managed,
 			holdMicros:     micros,
 			upstreamMicros: cc.Billing.UpstreamMicros,
 			markupMicros:   cc.Billing.MarkupMicros,
@@ -207,10 +208,18 @@ type mcpOrgCreditHold struct {
 	keyID          string
 	serverID       string
 	toolName       string
+	managed        bool
 	holdMicros     int64
 	upstreamMicros int64
 	markupMicros   int64
 	markupBps      int
+}
+
+func mcpExecutionMeterDimension(managed bool) string {
+	if managed {
+		return "mcp_managed_calls"
+	}
+	return "mcp_byo_calls"
 }
 
 func (h *mcpOrgCreditHold) Settle(billedMicros int64) {
@@ -239,7 +248,7 @@ func (h *mcpOrgCreditHold) Settle(billedMicros int64) {
 			Model:          h.toolName,
 			CostSource:     "price_table",
 			Product:        "tool",
-			Dimension:      h.toolName,
+			Dimension:      mcpExecutionMeterDimension(h.managed),
 			Quantity:       "1",
 			Unit:           "call",
 			TsMs:           time.Now().UnixMilli(),
@@ -257,16 +266,16 @@ func (h *mcpOrgCreditHold) Void() {
 			RequestID:      h.requestID,
 			IdempotencyKey: h.holdID,
 			OrgID:          h.orgID,
-			APIKeyID:   h.keyID,
-			HoldMicros: h.holdMicros,
-			Provider:   h.serverID,
-			Model:      h.toolName,
-			CostSource: "price_table",
-			Product:    "tool",
-			Dimension:  h.toolName,
-			Quantity:   "1",
-			Unit:       "call",
-			TsMs:       time.Now().UnixMilli(),
+			APIKeyID:       h.keyID,
+			HoldMicros:     h.holdMicros,
+			Provider:       h.serverID,
+			Model:          h.toolName,
+			CostSource:     "price_table",
+			Product:        "tool",
+			Dimension:      mcpExecutionMeterDimension(h.managed),
+			Quantity:       "1",
+			Unit:           "call",
+			TsMs:           time.Now().UnixMilli(),
 		}
 		_, _ = h.ledger.Void(ctx, h.orgID, h.holdID, rec)
 	})

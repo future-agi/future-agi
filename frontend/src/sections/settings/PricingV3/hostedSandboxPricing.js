@@ -226,14 +226,14 @@ export const SECURITY_PACK_ADDON = Object.freeze({
   ]),
 });
 
-// Sandbox Burst Pack add-on (+50 concurrent sandboxes per pack), optional on Team & Business.
-// Keeps WARM_POOL_ADDON export and `concurrency_burst_pack` / `warm_pools` API key aliases
-// working while accurately reflecting what the backend provisions (+50 concurrent sandboxes).
+// Dedicated Warm Pool add-on (50 warm-pool microVMs per pack), optional on Team & Business.
+// Keeps BURST_PACK_ADDON and WARM_POOL_ADDON exports and API key aliases working while
+// accurately reflecting what the pack reserves (50 warm-pool microVMs, not concurrency slots).
 export const BURST_PACK_ADDON = Object.freeze({
   key: "concurrency_burst_pack",
   warmPoolKey: "warm_pools",
-  name: "Sandbox Burst Pack (+50 concurrent sandboxes)",
-  shortName: "Sandbox Burst Pack",
+  name: "Dedicated Warm Pool (50 warm-pool microVMs)",
+  shortName: "Dedicated Warm Pool",
   eligiblePlans: Object.freeze(["team", "business"]),
   monthlyFeeUsd: 200,
   sandboxesPerPack: 50,
@@ -395,7 +395,7 @@ export function resolveCatalogAddons(pricingV2) {
     }),
     burstPack: Object.freeze({
       ...BURST_PACK_ADDON,
-      name: `Sandbox Burst Pack (+${sandboxesPerPack} concurrent sandboxes)`,
+      name: `Dedicated Warm Pool (${sandboxesPerPack} warm-pool microVMs)`,
       monthlyFeeUsd: burstMonthlyUsd,
       sandboxesPerPack,
       maxPacks,
@@ -605,7 +605,7 @@ export const DEPLOYMENT_STATE_DIMENSIONS = Object.freeze([
   Object.freeze({
     key: "omega_console",
     label: "Omega Console & Cloud Deployments",
-    rateDisplay: "Console: model +20% managed (10% BYOK) + active compute · Deploy: $0/run",
+    rateDisplay: "Console: model at provider list ($0 BYOK) + active compute · Deploy: $0/run",
     allowanceDisplay:
       "$0/seat · $0 idle · 100K/1M/10M free edge reqs/mo then $0.40/1M · Warm 0.5c/1G ~$28/mo vs Mastra $100/mo · LangSmith $380/mo",
   }),
@@ -1065,8 +1065,8 @@ export const RATE_CARD_TABS = Object.freeze([
 
 export const CONCURRENCY_LADDER = Object.freeze([
   Object.freeze({ key: "developer", name: "Developer", concurrent: "20", session: "1h", note: "1 GPU · 14d retention · $0 slot fee" }),
-  Object.freeze({ key: "team", name: "Team", concurrent: "100 (burst 250)", session: "8h", note: "8 GPUs · $0 burst fee · optional +$200/mo Sandbox Burst Pack" }),
-  Object.freeze({ key: "business", name: "Business", concurrent: "1,000 (burst 2,500)", session: "24h", note: "32 GPUs · $0 burst fee · optional +$200/mo Sandbox Burst Pack" }),
+  Object.freeze({ key: "team", name: "Team", concurrent: "100 (burst 250)", session: "8h", note: "8 GPUs · $0 burst fee · optional +$200/mo Dedicated Warm Pool" }),
+  Object.freeze({ key: "business", name: "Business", concurrent: "1,000 (burst 2,500)", session: "24h", note: "32 GPUs · $0 burst fee · optional +$200/mo Dedicated Warm Pool" }),
   Object.freeze({ key: "enterprise", name: "Enterprise", concurrent: "10,000+", session: "Unlimited", note: "Custom GPUs · Dedicated pool / BYOC" }),
 ]);
 
@@ -1118,7 +1118,7 @@ export const OBSERVE_RATE_ROWS = Object.freeze([
   Object.freeze({ label: "Error Feed", rate: "$20 / 1K traces", note: "Traces analyzed" }),
   Object.freeze({ label: "Voice simulation", rate: "$0.25 / $0.20 per min", note: "Dev & Team / Business · all AI included" }),
   Object.freeze({ label: "Real-call import scoring", rate: "$0.02 / min", note: "Per-second billing, 10s minimum" }),
-  Object.freeze({ label: "Omega Console", rate: "List +20%", note: "10% of list on BYOK · $0 approval wait · no seat fee" }),
+  Object.freeze({ label: "Omega Console", rate: "Provider list", note: "$0 markup on managed & BYOK · $0 approval wait · no seat fee" }),
   Object.freeze({
     label: "Cloud Deployments",
     rate: "$0 / run",

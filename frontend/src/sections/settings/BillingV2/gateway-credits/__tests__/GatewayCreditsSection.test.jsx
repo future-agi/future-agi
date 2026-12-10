@@ -11,6 +11,7 @@ import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 
 import { useGatewayCreditSummary } from "../api";
+import CreditActivity from "../CreditActivity";
 import { LEDGER_COLUMNS } from "../CreditLedger";
 import GatewayCreditsSection from "../GatewayCreditsSection";
 import { formatAmount } from "../format";
@@ -87,6 +88,7 @@ const statementOverride = vi.hoisted(() => ({ value: null }));
 const api = vi.hoisted(() => ({
   summary: null,
   entries: null,
+  deploymentMode: "oss",
   get: vi.fn(),
   post: vi.fn(),
   put: vi.fn(),
@@ -95,7 +97,11 @@ const api = vi.hoisted(() => ({
 vi.mock("src/utils/axios", async (importOriginal) => {
   const actual = await importOriginal();
   const gw = actual.endpoints.gateway;
+  const deployInfo = actual.endpoints.settings.v2.deploymentInfo;
   api.get.mockImplementation(async (url, config = {}) => {
+    if (url === deployInfo) {
+      return { data: { result: { mode: api.deploymentMode } } };
+    }
     if (url === gw.managedCredits) {
       if (api.summary instanceof Error) throw api.summary;
       return { data: { result: api.summary } };
@@ -187,6 +193,7 @@ function renderSection(url = "/dashboard/settings/billing", mode = "light") {
 describe("AI Gateway credits in central Billing", () => {
   beforeEach(() => {
     api.summary = { ...SUMMARY };
+    api.deploymentMode = "oss";
     api.entries = vi.fn(() => ({ entries: ENTRIES, next_cursor: null }));
     api.post.mockReset();
     api.put.mockReset();
@@ -196,22 +203,98 @@ describe("AI Gateway credits in central Billing", () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  it("F4 renders no new wallet for an org disabled with history and billing available", async () => {
+  it("OME-1606 renders Cloud wallet, Add credits, auto-reload, and ledger when managed models are off", async () => {
+    api.deploymentMode = "cloud";
     api.summary = {
       ...SUMMARY,
       enabled: false,
+      wallet_enabled: true,
       billing_available: true,
+      granted_usd: 20,
+      settled_spend_usd: 0,
+      available_usd: 20,
+      gateway: null,
+      gateway_warning: "managed_models_disabled",
       last_reconciled_at: "2026-10-28T00:00:00Z",
     };
+    api.entries = vi.fn(() => ({
+      entries: [
+        {
+          ...ENTRIES[1],
+          id: "g-card",
+          kind: "grant",
+          amount_usd: 10,
+        },
+        {
+          ...ENTRIES[1],
+          id: "g-signup",
+          kind: "grant",
+          amount_usd: 10,
+        },
+      ],
+      next_cursor: null,
+    }));
     renderSection();
-    await waitForSummary();
+    const section = await screen.findByRole("region", {
+      name: "AI Gateway credits",
+    });
     expect(
-      screen.queryByRole("region", { name: "AI Gateway credits" }),
-    ).toBeNull();
-    expect(screen.queryByRole("button", { name: "Add credits" })).toBeNull();
-    expect(screen.queryByRole("checkbox", { name: "Auto-reload" })).toBeNull();
-    expect(screen.queryByRole("region", { name: "Credit ledger" })).toBeNull();
-    expect(api.post).not.toHaveBeenCalled();
+      (await within(section).findByText("Available")).nextSibling,
+    ).toHaveTextContent("$20.00");
+    expect(within(section).getByText("Credited").nextSibling).toHaveTextContent(
+      "$20.00",
+    );
+    expect(
+      within(section).getByRole("region", {
+        name: "Low balance and auto-reload",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      await within(section).findByRole("region", { name: "Credit ledger" }),
+    ).toBeInTheDocument();
+    const addBtn = within(section).getByRole("button", { name: "Add credits" });
+    expect(addBtn).toBeEnabled();
+    await userEvent.click(addBtn);
+    expect(
+      screen.getByRole("dialog", { name: "Add credits" }),
+    ).toBeInTheDocument();
+  });
+
+  it("OME-1606 shows CreditActivity totals and grants on Cloud when managed models are off ($10+$10)", async () => {
+    api.deploymentMode = "cloud";
+    api.summary = {
+      ...SUMMARY,
+      enabled: false,
+      wallet_enabled: true,
+      billing_available: true,
+      granted_usd: 20,
+      settled_spend_usd: 0,
+      available_usd: 20,
+      gateway: null,
+      gateway_warning: null,
+    };
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <ThemeProvider
+          theme={createTheme({ palette: palette("light"), typography })}
+        >
+          <MemoryRouter initialEntries={["/dashboard/settings/billing"]}>
+            <CreditActivity />
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+    const activity = await screen.findByTestId("credit-activity");
+    expect(
+      (await within(activity).findByText("Credited")).nextSibling,
+    ).toHaveTextContent("$20.00");
+    expect(within(activity).getByText("Spent").nextSibling).toHaveTextContent(
+      "$0.00",
+    );
   });
 
   it("shows the ledger balance with granted and spent, and no markup", async () => {

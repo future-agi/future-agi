@@ -5,7 +5,12 @@ import Typography from "@mui/material/Typography";
 import { alpha } from "@mui/material/styles";
 
 function positiveNumber(value) {
-  if (value === null || value === undefined || value === "" || typeof value === "boolean") {
+  if (
+    value === null ||
+    value === undefined ||
+    value === "" ||
+    typeof value === "boolean"
+  ) {
     return null;
   }
   const n = Number(value);
@@ -16,11 +21,12 @@ function formatNumber(value, maxDecimals = 1) {
   return Number(value.toFixed(maxDecimals)).toString();
 }
 
-function formatMemory(totalMb) {
+function formatMemory(totalMb, partial = false) {
+  const suffix = partial ? "+" : "";
   if (totalMb >= 1024) {
-    return `${formatNumber(totalMb / 1024, 1)} GiB`;
+    return `${formatNumber(totalMb / 1024, 1)}${suffix} GiB`;
   }
-  return `${Math.round(totalMb)} MiB`;
+  return `${Math.round(totalMb)}${suffix} MiB`;
 }
 
 function formatDurationMs(ms) {
@@ -28,14 +34,39 @@ function formatDurationMs(ms) {
   return `${formatNumber(ms / 1000, 2)} s`;
 }
 
-function hasExplicitGpu(sandbox) {
-  const gpu = sandbox?.gpu ?? sandbox?.limits?.gpu ?? null;
-  if (typeof gpu === "number") return Number.isFinite(gpu) && gpu > 0;
+/**
+ * Count GPUs from explicit resource limits first (`limits.gpu`), falling back
+ * to top-level `gpu` only when `limits.gpu` is undefined. Never infers GPUs
+ * from image names or profile strings.
+ */
+function explicitGpuCount(sandbox) {
+  const gpu =
+    sandbox?.limits?.gpu !== undefined
+      ? sandbox.limits.gpu
+      : (sandbox?.gpu ?? null);
+  if (gpu === null || gpu === undefined || typeof gpu === "boolean") return 0;
+  if (typeof gpu === "number") {
+    return Number.isFinite(gpu) && gpu > 0 ? gpu : 0;
+  }
+  if (typeof gpu === "object") {
+    const count = positiveNumber(gpu.count ?? gpu.quantity);
+    if (count !== null) return count;
+    const tier = String(gpu.tier ?? gpu.model ?? "").trim().toLowerCase();
+    return tier.length > 0 && tier !== "none" && tier !== "0" ? 1 : 0;
+  }
   if (typeof gpu === "string") {
     const normalized = gpu.trim().toLowerCase();
-    return normalized.length > 0 && normalized !== "none" && normalized !== "0";
+    if (!normalized || normalized === "none" || normalized === "0") return 0;
+    const numeric = positiveNumber(normalized);
+    if (numeric !== null) return numeric;
+    const multiMatch = normalized.match(/^(\d+)\s*[x×]\s*\S+/);
+    if (multiMatch) {
+      const n = positiveNumber(multiMatch[1]);
+      if (n !== null) return n;
+    }
+    return 1;
   }
-  return false;
+  return 0;
 }
 
 function isRunningSandbox(sandbox) {
@@ -45,6 +76,15 @@ function isRunningSandbox(sandbox) {
     return sandbox.state === "active";
   }
   return String(sandbox.status || "").toLowerCase() === "running";
+}
+
+function isStoppedSandbox(sandbox) {
+  if (!sandbox || sandbox.state === "destroyed") return false;
+  if (sandbox.pausedAt) return true;
+  const state = String(sandbox.state || sandbox.status || "")
+    .trim()
+    .toLowerCase();
+  return state === "paused" || state === "hibernated" || state === "stopped";
 }
 
 function readColdStartMs(sandbox) {
@@ -58,29 +98,75 @@ function readColdStartMs(sandbox) {
   );
 }
 
+function parseTimestampMs(value) {
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+    return value;
+  }
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
+function formatObservedWindow(timestampsMs, explicitWindow) {
+  if (typeof explicitWindow === "string" && explicitWindow.trim()) {
+    return explicitWindow.trim();
+  }
+  if (!timestampsMs.length) return null;
+  const minTs = Math.min(...timestampsMs);
+  const ageMs = Math.max(0, Date.now() - minTs);
+  if (ageMs <= 60 * 60 * 1000) return "Last 1h";
+  if (ageMs <= 24 * 60 * 60 * 1000) return "Last 24h";
+  if (ageMs <= 7 * 24 * 60 * 60 * 1000) return "Last 7d";
+  const days = Math.ceil(ageMs / (24 * 60 * 60 * 1000));
+  return `Last ${days}d`;
+}
+
 /**
- * Compact KPI strip for Sandboxes derived strictly from live sandbox records:
- * Running, Stopped, Compute Active, and Avg Cold Start (or "—" when not reported).
+ * Compact KPI strip for Sandboxes derived strictly from live sandbox records
+ * and provider metadata. Hidden when there are no live sandboxes, omits cold-start
+ * telemetry unless measured with an observed time window, excludes failed rows
+ * from Stopped, and never presents partial limits as a complete fleet total.
  */
-export default function SandboxInstrumentStrip({ sandboxes = [] }) {
+export default function SandboxInstrumentStrip({
+  sandboxes = [],
+  provider = null,
+  coldStartWindow = null,
+}) {
   const liveSandboxes = (Array.isArray(sandboxes) ? sandboxes : []).filter(
     (s) => s && s.state !== "destroyed",
   );
+  if (liveSandboxes.length === 0) return null;
+
   const runningList = liveSandboxes.filter(isRunningSandbox);
   const runningCount = runningList.length;
-  const stoppedCount = Math.max(0, liveSandboxes.length - runningCount);
+  const stoppedCount = liveSandboxes.filter(isStoppedSandbox).length;
+
+  const isolationStatement =
+    (typeof provider?.isolationStatement === "string" &&
+      provider.isolationStatement.trim()) ||
+    liveSandboxes
+      .map((s) =>
+        typeof s?.provider?.isolationStatement === "string"
+          ? s.provider.isolationStatement.trim()
+          : "",
+      )
+      .find(Boolean) ||
+    "";
 
   let totalCpu = 0;
-  let hasCpu = false;
+  let reportedCpuCount = 0;
   let totalRamMb = 0;
-  let hasRam = false;
+  let reportedRamCount = 0;
+  let reportedLimitSandboxes = 0;
   let gpuCount = 0;
 
   for (const s of runningList) {
     const cpu = positiveNumber(s.limits?.cpus) ?? positiveNumber(s.cpu);
     if (cpu !== null) {
       totalCpu += cpu;
-      hasCpu = true;
+      reportedCpuCount += 1;
     }
     const memMb =
       positiveNumber(s.limits?.memoryMb) ??
@@ -90,17 +176,30 @@ export default function SandboxInstrumentStrip({ sandboxes = [] }) {
       })();
     if (memMb !== null) {
       totalRamMb += memMb;
-      hasRam = true;
+      reportedRamCount += 1;
     }
-    if (hasExplicitGpu(s)) {
-      gpuCount += 1;
+    if (cpu !== null || memMb !== null) {
+      reportedLimitSandboxes += 1;
     }
+    gpuCount += explicitGpuCount(s);
   }
 
+  const partialCpu = reportedCpuCount > 0 && reportedCpuCount < runningCount;
+  const partialRam = reportedRamCount > 0 && reportedRamCount < runningCount;
+  const partialLimits = partialCpu || partialRam;
+
   const computeParts = [];
-  if (hasCpu) computeParts.push(`${formatNumber(totalCpu, 2)} vCPU`);
-  if (hasRam) computeParts.push(formatMemory(totalRamMb));
-  if (gpuCount > 0) computeParts.push(`${gpuCount}× GPU`);
+  if (reportedCpuCount > 0) {
+    computeParts.push(
+      `${formatNumber(totalCpu, 2)}${partialCpu ? "+" : ""} vCPU`,
+    );
+  }
+  if (reportedRamCount > 0) {
+    computeParts.push(formatMemory(totalRamMb, partialRam));
+  }
+  if (gpuCount > 0) {
+    computeParts.push(`${formatNumber(gpuCount, 0)}× GPU`);
+  }
 
   const computeText =
     runningCount === 0
@@ -111,32 +210,38 @@ export default function SandboxInstrumentStrip({ sandboxes = [] }) {
 
   const computeSub =
     runningCount === 0
-      ? "No active containers"
-      : computeParts.length > 0
-        ? "Allocated container limits"
-        : "Limits not reported";
+      ? isolationStatement || "No active sandboxes"
+      : computeParts.length === 0
+        ? "Limits not reported"
+        : partialLimits
+          ? `Partial (${reportedLimitSandboxes}/${runningCount} reported)`
+          : isolationStatement || "Reported sandbox limits";
 
-  const coldStartSamples = liveSandboxes
-    .map(readColdStartMs)
-    .filter((ms) => ms !== null);
-  const avgColdStartText =
-    coldStartSamples.length > 0
-      ? formatDurationMs(
-          coldStartSamples.reduce((sum, ms) => sum + ms, 0) /
-            coldStartSamples.length,
-        )
-      : "—";
-  const avgColdStartSub =
-    coldStartSamples.length > 0
-      ? `Measured across ${coldStartSamples.length} sandbox${coldStartSamples.length === 1 ? "" : "es"}`
-      : "Not reported";
+  const coldStartEntries = liveSandboxes
+    .map((s) => {
+      const ms = readColdStartMs(s);
+      if (ms === null) return null;
+      const ts =
+        parseTimestampMs(s.createdAt) ??
+        parseTimestampMs(s.updatedAt) ??
+        parseTimestampMs(s.meter?.lastExecAt);
+      return { ms, ts };
+    })
+    .filter(Boolean);
+
+  const observedWindow = formatObservedWindow(
+    coldStartEntries.map((e) => e.ts).filter((t) => t !== null),
+    coldStartWindow || provider?.coldStartWindow || null,
+  );
 
   const cards = [
     {
       id: "running",
       label: "Running",
       value: String(runningCount),
-      sub: runningCount === 1 ? "Active container" : "Active containers",
+      sub:
+        isolationStatement ||
+        (runningCount === 1 ? "Active sandbox" : "Active sandboxes"),
       dotColor: "success.main",
       pulse: runningCount > 0,
     },
@@ -156,15 +261,21 @@ export default function SandboxInstrumentStrip({ sandboxes = [] }) {
       dotColor: "primary.main",
       pulse: false,
     },
-    {
+  ];
+
+  if (coldStartEntries.length > 0 && observedWindow) {
+    const avgMs =
+      coldStartEntries.reduce((sum, entry) => sum + entry.ms, 0) /
+      coldStartEntries.length;
+    cards.push({
       id: "cold-start",
       label: "Avg Cold Start",
-      value: avgColdStartText,
-      sub: avgColdStartSub,
+      value: formatDurationMs(avgMs),
+      sub: `${observedWindow} · ${coldStartEntries.length} sandbox${coldStartEntries.length === 1 ? "" : "es"}`,
       dotColor: "info.main",
       pulse: false,
-    },
-  ];
+    });
+  }
 
   return (
     <Box
@@ -174,7 +285,7 @@ export default function SandboxInstrumentStrip({ sandboxes = [] }) {
         display: "grid",
         gridTemplateColumns: {
           xs: "repeat(2, minmax(0, 1fr))",
-          md: "repeat(4, minmax(0, 1fr))",
+          md: `repeat(${cards.length}, minmax(0, 1fr))`,
         },
         gap: 1.5,
       }}
@@ -229,7 +340,12 @@ export default function SandboxInstrumentStrip({ sandboxes = [] }) {
           >
             {card.value}
           </Typography>
-          <Typography typography="s3" color="text.secondary" noWrap>
+          <Typography
+            typography="s3"
+            color="text.secondary"
+            noWrap
+            title={card.sub}
+          >
             {card.sub}
           </Typography>
         </Box>
@@ -240,4 +356,10 @@ export default function SandboxInstrumentStrip({ sandboxes = [] }) {
 
 SandboxInstrumentStrip.propTypes = {
   sandboxes: PropTypes.array,
+  provider: PropTypes.shape({
+    kind: PropTypes.string,
+    isolationStatement: PropTypes.string,
+    coldStartWindow: PropTypes.string,
+  }),
+  coldStartWindow: PropTypes.string,
 };

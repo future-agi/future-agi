@@ -964,7 +964,7 @@ export default function PricingPage() {
       ),
     onSuccess: (_, { addon, action }) => {
       const name =
-        addon === "security_pack" ? "Security Pack" : "Sandbox Burst Pack";
+        addon === "security_pack" ? "Security Pack" : "Dedicated Warm Pool";
       enqueueSnackbar(action === "add" ? `${name} added` : `${name} removed`, {
         variant: "success",
       });
@@ -973,7 +973,7 @@ export default function PricingPage() {
     },
     onError: (err, { addon }) => {
       const name =
-        addon === "security_pack" ? "Security Pack" : "Sandbox Burst Pack";
+        addon === "security_pack" ? "Security Pack" : "Dedicated Warm Pool";
       const reason = err?.response?.data?.result ?? err?.result;
       enqueueSnackbar(
         typeof reason === "string" ? reason : `Failed to update ${name}`,

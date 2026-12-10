@@ -43,7 +43,6 @@ import StatePanel from "./StatePanel";
  */
 const GENERIC_OFF_MESSAGES = new Set([
   "Sandboxes are not enabled on this deployment.",
-  "Sandboxes are not available on this deployment: it runs sandboxes on its sandbox machine only, and builds no local container engine.",
   refusalEntry(SANDBOXES_UNAVAILABLE)?.message,
   defaultMessage(OMEGA_STATE.UNAVAILABLE),
 ]);
@@ -104,11 +103,15 @@ function offReason(message) {
  */
 export function unavailableCopy(
   message,
-  { canEdit = false, fromError = false } = {},
+  { canEdit = false, fromError = false, cause = null } = {},
 ) {
+  // Check canonical structured causes/reasons (e.g. product_withheld,
+  // remote_only) before falling back to generic/prose filtering.
+  const canonical =
+    shareableOffReason(cause) || shareableOffReason(message) || null;
   // A legacy 503 can carry arbitrary upstream prose. Only a recognized
   // reason can displace the generic status and Updates action.
-  const reason = fromError ? shareableOffReason(message) : offReason(message);
+  const reason = canonical || (fromError ? null : offReason(message));
   if (reason || fromError)
     return {
       icon: "box",
@@ -230,6 +233,7 @@ export function errorCopy(
     return unavailableCopy(message, {
       canEdit,
       fromError: error.status === 503,
+      cause: error?.facts?.reasonFamily || error?.reason || error?.cause || null,
     });
   // The sandbox machine's own words here are for whoever runs the deployment.
   if (isSandboxMachineRefused(error)) {

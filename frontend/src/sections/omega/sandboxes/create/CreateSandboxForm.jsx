@@ -138,10 +138,13 @@ function SourcePicker({ caps, form, errors, onChange, environments }) {
     choices.push("image");
   }
   const baseImages = caps.templates?.length ? extraImages(caps) : caps.images;
+  const isKnownImage =
+    caps.images.includes(form.image) ||
+    (Boolean(form.registryImage) && form.image === form.registryImage);
   const images =
     form.source === "image" &&
     form.image &&
-    caps.images.includes(form.image) &&
+    isKnownImage &&
     !baseImages.includes(form.image)
       ? [form.image, ...baseImages]
       : baseImages;

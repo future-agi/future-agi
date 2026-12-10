@@ -139,6 +139,12 @@ func TestInitMCPBillingWiresToolPricesCreditsSpendGuardAndKeyLimits(t *testing.T
 	if got := orgLedger.BalanceMicros("org-mcp-bill"); got != 44_000 {
 		t.Fatalf("balance after settle = %d, want 44000", got)
 	}
+	if dim := mcpExecutionMeterDimension(true); dim != "mcp_managed_calls" {
+		t.Fatalf("managed dimension = %q, want mcp_managed_calls", dim)
+	}
+	if dim := mcpExecutionMeterDimension(false); dim != "mcp_byo_calls" {
+		t.Fatalf("byo dimension = %q, want mcp_byo_calls", dim)
+	}
 
 	// Verify insufficient balance is rejected fail-closed with 402.
 	ccTooBig := &mcp.CallContext{

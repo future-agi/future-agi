@@ -20,11 +20,30 @@ export function hasEnabledCredits(summary) {
 // Add credits action, and Credit activity tab even before opting into managed models.
 export function hasPlatformWallet(summary, isCloud) {
   if (hasEnabledCredits(summary)) return true;
-  if (!isCloud || !summary || typeof summary !== "object") return false;
+  if (!summary || typeof summary !== "object") return false;
+  if (summary.wallet_enabled === true && isCloud) return true;
+  if (!isCloud) return false;
   const granted = Number(summary.granted_usd || 0);
   const available = Number(summary.available_usd || 0);
   return (
     summary.billing_available === true ||
+    (Number.isFinite(granted) && granted > 0) ||
+    (Number.isFinite(available) && available > 0)
+  );
+}
+
+// Shared visibility predicate for GatewayCreditsSection and CreditActivity:
+// visible whenever managed models are opted in, the backend marks the org's
+// wallet active (`wallet_enabled`), Cloud billing is installed (`billing_available`),
+// or a Cloud org holds signup/card credits or balance.
+export function hasVisibleWallet(summary, isCloud = false) {
+  if (!summary || typeof summary !== "object") return false;
+  if (summary.enabled === true || summary.wallet_enabled === true) return true;
+  if (summary.billing_available === true) return true;
+  if (!isCloud) return false;
+  const granted = Number(summary.granted_usd || 0);
+  const available = Number(summary.available_usd || 0);
+  return (
     (Number.isFinite(granted) && granted > 0) ||
     (Number.isFinite(available) && available > 0)
   );

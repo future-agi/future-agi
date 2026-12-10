@@ -64,6 +64,10 @@ const messageAllowlist = (messages) =>
 // Display-friendly text is not necessarily safe to share verbatim.
 const UPGRADE_OFF_REASON =
   "Sandboxes are turned off on this deployment during an upgrade.";
+const WITHHELD_OFF_REASON =
+  "Sandboxes are withheld on this deployment (product_withheld). Declare hosted_sandboxes in OMEGA_RELEASED_PARTS to enable Sandboxes.";
+const REMOTE_ONLY_OFF_REASON =
+  "This deployment runs sandboxes on a dedicated sandbox machine only and has no local container engine configured.";
 const SHAREABLE_OFF_REASONS = messageAllowlist([
   "Sandboxes are paused during an upgrade.",
   "Sandboxes are paused for maintenance.",
@@ -72,11 +76,21 @@ const SHAREABLE_OFF_REASONS = messageAllowlist([
   "Your plan includes no sandboxes.",
   "Sandboxes need the artifact store and the accounts plane; this deployment has neither wired.",
   "Sandboxes are withheld on this deployment (product_withheld).",
+  WITHHELD_OFF_REASON,
+  REMOTE_ONLY_OFF_REASON,
   "Sandboxes are turned off in this deployment's configuration (OMEGA_WORKSPACE_SANDBOXES is off).",
   "No container sandbox runtime is bound on this deployment (OMEGA_CONTAINER_SANDBOX=1).",
   "This deployment's sandbox host is not ready yet.",
   "Sandboxes need account services, and none are wired on this deployment.",
 ]);
+SHAREABLE_OFF_REASONS.set(messageKey("product_withheld"), WITHHELD_OFF_REASON);
+SHAREABLE_OFF_REASONS.set(messageKey("remote_only"), REMOTE_ONLY_OFF_REASON);
+SHAREABLE_OFF_REASONS.set(
+  messageKey(
+    "Sandboxes are not available on this deployment: it runs sandboxes on its sandbox machine only, and builds no local container engine.",
+  ),
+  REMOTE_ONLY_OFF_REASON,
+);
 const STOCK_503_MESSAGES = messageAllowlist([
   "Service unavailable.",
   "503 Service unavailable.",

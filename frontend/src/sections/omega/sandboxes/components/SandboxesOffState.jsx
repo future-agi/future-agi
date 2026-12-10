@@ -265,6 +265,10 @@ function OffState({
     />
   );
 
+  const docsLabel =
+    canEdit && details && /sandbox machine/i.test(details)
+      ? "Open setup guide"
+      : "Learn more";
   const docs = (
     <Button
       key="docs"
@@ -277,7 +281,7 @@ function OffState({
         color: "text.secondary",
       }}
     >
-      Learn more
+      {docsLabel}
     </Button>
   );
   const recordCheck = (response) => {

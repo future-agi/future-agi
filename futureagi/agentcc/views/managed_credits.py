@@ -456,12 +456,21 @@ def credit_summary(ledger: ModuleType, org: Organization) -> dict:
         # behind the ledger is drift, which the reconciler reports, not credit.
         pending = usd(max(state["spent_micros"] - balance.settled_spend_micros, 0))
     settings = _settings(account, _min_topup_usd(config))
+    managed_enabled = _managed_models(config).get("enabled") is True
+    billing_avail = _billing_available()
+    wallet_enabled = bool(
+        managed_enabled
+        or billing_avail
+        or balance.credit_total_micros > 0
+        or balance.balance_micros > 0
+    )
     return {
         # The gateway answered its credits route (even if its account is syncing):
         # some provider is managed: true. 404 managed_models_disabled, the
         # shipped default, and an unreachable gateway both read as False.
         "managed_models_available": state is not None or warning == "syncing",
-        "enabled": _managed_models(config).get("enabled") is True,
+        "enabled": managed_enabled,
+        "wallet_enabled": wallet_enabled,
         "granted_usd": usd(balance.credit_total_micros),
         "settled_spend_usd": usd(balance.settled_spend_micros),
         "available_usd": usd(balance.balance_micros),
@@ -474,7 +483,7 @@ def credit_summary(ledger: ModuleType, org: Organization) -> dict:
         "low_balance_threshold_usd": settings["low_balance_threshold_usd"],
         "auto_reload": settings["auto_reload"],
         "last_reconciled_at": account.last_reconciled_at if account else None,
-        "billing_available": _billing_available(),
+        "billing_available": billing_avail,
         "currency": CURRENCY,
     }
 

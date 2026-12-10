@@ -519,6 +519,38 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
       });
     });
   });
+
+  it("OME-1590: hides the Change button and shows 'Not enforced' for unenforced data types", async () => {
+    mockGet.mockImplementation((url) => {
+      if (url.includes("/usage/v2/retention/")) {
+        return Promise.resolve({
+          data: {
+            result: {
+              ...BUSINESS_RETENTION_REPLY.data.result,
+              data_types: BUSINESS_RETENTION_REPLY.data.result.data_types.map(
+                (row) =>
+                  row.data_type === "eval_results"
+                    ? { ...row, enforced: false }
+                    : { ...row, enforced: true },
+              ),
+            },
+          },
+        });
+      }
+      return Promise.resolve({ data: { result: {} } });
+    });
+
+    renderWithQuery(<DataRetentionSection plan="business" />);
+    const evalRow = await screen.findByTestId("retention-row-eval_results");
+    expect(evalRow).toHaveTextContent("Not enforced");
+    expect(
+      within(evalRow).queryByTestId("retention-change-eval_results"),
+    ).toBeNull();
+    // Enforced row still offers Change
+    expect(
+      screen.getByTestId("retention-change-gateway_logs"),
+    ).toBeInTheDocument();
+  });
 });
 
 describe("BillingPage Eligible-Usage-vs-Minimum drawdown bar", () => {

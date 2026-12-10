@@ -3,18 +3,21 @@
 // wins over the build-time value, as in ../shell/flags.js and
 // src/config-global.js.
 //
-// VITE_OMEGA_CLI_PACKAGE: the npm package that installs the Omega CLI and its
-//   `omega dev`. Defaults to `@future-agi/omega` when unset so first-run users
-//   always see a real install command (`npm install -g @future-agi/omega` /
-//   `npx @future-agi/omega dev`). Invalid overrides are rejected.
+// VITE_OMEGA_CLI_PACKAGE: the published npm package that installs the Omega CLI
+//   and its `omega dev`. When unset/empty, Studio shows a "Get the Omega CLI"
+//   block linking to the public CLI installation docs (GitHub Releases /
+//   Homebrew / source build) instead of an unpublished npm command. Invalid
+//   overrides are rejected and hide the install step without leaking shell text.
 // VITE_OMEGA_STUDIO_DOCS_URL: the public Studio guide. Defaults to
-//   `https://docs.futureagi.com/omega/studio` when unset. Invalid/non-https
-//   overrides are rejected.
+//   `https://docs.futureagi.com/docs/omega/components/studio` when unset.
+//   Invalid/non-https overrides are rejected.
 
 export const CLI_PACKAGE_KEY = "VITE_OMEGA_CLI_PACKAGE";
 export const STUDIO_DOCS_URL_KEY = "VITE_OMEGA_STUDIO_DOCS_URL";
-export const DEFAULT_CLI_PACKAGE = "@future-agi/omega";
-export const DEFAULT_STUDIO_DOCS_URL = "https://docs.futureagi.com/omega/studio";
+export const DEFAULT_CLI_INSTALL_DOCS_URL =
+  "https://docs.futureagi.com/docs/omega/get-started/installation";
+export const DEFAULT_STUDIO_DOCS_URL =
+  "https://docs.futureagi.com/docs/omega/components/studio";
 
 // An npm package name, scoped or not, with an optional exact version or
 // dist-tag. Nothing else (spaces, shell characters, a URL, a path, a git
@@ -44,11 +47,6 @@ function releaseValue(name) {
   return readReleaseValue(name, runtimeConfig, buildEnv);
 }
 
-function resolveCliPackageInput() {
-  const raw = releaseValue(CLI_PACKAGE_KEY);
-  return raw === "" ? DEFAULT_CLI_PACKAGE : raw;
-}
-
 function resolveStudioDocsInput() {
   const raw = releaseValue(STUDIO_DOCS_URL_KEY);
   return raw === "" ? DEFAULT_STUDIO_DOCS_URL : raw;
@@ -65,18 +63,39 @@ export function cliPackageSpec(value) {
   return value;
 }
 
-/** `npm install -g <package>`, defaulting to `@future-agi/omega` when unset. */
+/**
+ * Classifies `VITE_OMEGA_CLI_PACKAGE` as:
+ * - `"empty"` when unset/blank (show the "Get the Omega CLI" docs fallback)
+ * - `"valid"` when set to a safe npm package spec (show `npm install -g <pkg>`)
+ * - `"invalid"` when set to a malformed/unsafe string (hide the step completely)
+ */
+export function cliPackageState(...args) {
+  const value = args.length > 0 ? args[0] : releaseValue(CLI_PACKAGE_KEY);
+  if (value === undefined || value === null || (typeof value === "string" && value.trim() === "")) {
+    return "empty";
+  }
+  return cliPackageSpec(typeof value === "string" ? value.trim() : value)
+    ? "valid"
+    : "invalid";
+}
+
+/** `npm install -g <package>` only when `VITE_OMEGA_CLI_PACKAGE` names a valid package, else null. */
 export function cliInstallCommand(...args) {
-  const value = args.length > 0 ? args[0] : resolveCliPackageInput();
+  const value = args.length > 0 ? args[0] : releaseValue(CLI_PACKAGE_KEY);
   const spec = cliPackageSpec(value);
   return spec ? `npm install -g ${spec}` : null;
 }
 
-/** `npx <package> dev`, defaulting to `npx @future-agi/omega dev` when unset. */
+/** `npx <package> dev` only when `VITE_OMEGA_CLI_PACKAGE` names a valid package, else null. */
 export function cliNpxDevCommand(...args) {
-  const value = args.length > 0 ? args[0] : resolveCliPackageInput();
+  const value = args.length > 0 ? args[0] : releaseValue(CLI_PACKAGE_KEY);
   const spec = cliPackageSpec(value);
   return spec ? `npx ${spec} dev` : null;
+}
+
+/** Public installation docs URL used when no npm CLI package is configured. */
+export function cliInstallDocsUrl() {
+  return DEFAULT_CLI_INSTALL_DOCS_URL;
 }
 
 /** The Studio guide URL (https only), defaulting to the public Studio guide when unset. */

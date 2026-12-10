@@ -280,10 +280,12 @@ export function checkManifestAnswer(body, etag) {
   };
 }
 
-const closedState = (reason) =>
+const closedState = (reason, { transient = false, retryAfterSec = 5 } = {}) =>
   Object.freeze({
     status: "closed",
     reason,
+    transient,
+    retryAfterSec: transient ? retryAfterSec : null,
     manifest: EMPTY_ROUTE_MANIFEST,
     sha256: null,
     etag: null,
@@ -514,13 +516,19 @@ export function createManifestSource({
                 );
                 return;
               }
-              record(closedState(`${reason} (stale grace window exceeded)`));
+              record(
+                closedState(`${reason} (stale grace window exceeded)`, {
+                  transient: true,
+                }),
+              );
               return;
             }
+            record(closedState(reason, { transient: true }));
+            return;
           } else {
             consecutiveTransientFailures = 0;
           }
-          record(closedState(reason));
+          record(closedState(reason, { transient: false }));
         },
       )
       .finally(() => {

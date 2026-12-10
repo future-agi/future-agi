@@ -15,8 +15,32 @@ from django.db.models import Q
 from model_hub.models.choices import CellStatus, SourceChoices
 from model_hub.models.develop_dataset import Cell, Column
 from model_hub.models.experiments import ExperimentsTable
+from model_hub.services.rescore_preview import (
+    earlier_scores_of_cell,
+    merge_previous_scores_into_value_infos,
+)
 
 logger = structlog.get_logger(__name__)
+
+_NON_SCORE_VALUES = frozenset({"", "ERROR", "ERR"})
+
+
+def prior_score_value(cell) -> str | None:
+    """Return a cell's existing non-error score value, or its latest archived score."""
+    if cell is None:
+        return None
+    raw = getattr(cell, "value", None)
+    if raw is not None:
+        text = str(raw).strip()
+        if text and text.upper() not in _NON_SCORE_VALUES:
+            return raw
+    for entry in reversed(earlier_scores_of_cell(cell)):
+        prev_val = entry.get("value")
+        if prev_val is not None:
+            prev_text = str(prev_val).strip()
+            if prev_text and prev_text.upper() not in _NON_SCORE_VALUES:
+                return prev_val
+    return None
 
 
 def mark_rerun_cells_failed(metric_id, row_ids, *, column_id=None) -> int:
@@ -57,9 +81,21 @@ def mark_rerun_cells_failed(metric_id, row_ids, *, column_id=None) -> int:
     )
 
 
-def mark_eval_cells_stopped(user_eval_metric, *, reason: str, dataset_ids=None) -> int:
+def mark_eval_cells_stopped(
+    user_eval_metric,
+    *,
+    reason: str,
+    dataset_ids=None,
+    preserve_existing_values: bool = True,
+) -> int:
     """Flip RUNNING cells of an eval (and its paired EVALUATION_REASON cells)
     to ERROR with a human-readable `reason`.
+
+    When ``preserve_existing_values`` is True (the default), eval score cells
+    that already carry a prior score keep their previous ``Cell.value`` intact
+    instead of overwriting it with an error string, while still transitioning
+    to ERROR and recording the readable failure reason in ``value_infos`` (and
+    in any paired EVALUATION_REASON column).
 
     With ``dataset_ids``, only cells in those datasets: an experiment's stop
     must not touch another run's cells of the same eval.
@@ -82,8 +118,8 @@ def mark_eval_cells_stopped(user_eval_metric, *, reason: str, dataset_ids=None) 
         if dataset_ids is None and not user_eval_metric.dataset_id:
             return 0
         eval_id = str(user_eval_metric.id)
-        value_infos = json.dumps({"reason": reason})
         display = reason[:500]
+        value_infos = json.dumps({"reason": display})
 
         if dataset_ids is not None:
             # The caller names its own datasets (an experiment's stop names its
@@ -139,21 +175,52 @@ def mark_eval_cells_stopped(user_eval_metric, *, reason: str, dataset_ids=None) 
                 ).values_list("id", flat=True)
             )
 
-            column_ids = eval_column_ids + reason_column_ids
-            if not column_ids:
-                continue
+            if eval_column_ids:
+                eval_qs = Cell.objects.filter(
+                    column_id__in=eval_column_ids,
+                    dataset_id=dataset_id,
+                    row__dataset_id=dataset_id,
+                    deleted=False,
+                    status=CellStatus.RUNNING.value,
+                )
+                if preserve_existing_values:
+                    eval_cells = list(eval_qs)
+                    for cell in eval_cells:
+                        preserved = prior_score_value(cell)
+                        info_payload = {"reason": display}
+                        if preserved is not None:
+                            cell.value = preserved
+                            info_payload["preserved_value"] = preserved
+                        else:
+                            cell.value = display
+                        cell.status = CellStatus.ERROR.value
+                        cell.value_infos = merge_previous_scores_into_value_infos(
+                            cell.value_infos, json.dumps(info_payload)
+                        )
+                    if eval_cells:
+                        Cell.objects.bulk_update(
+                            eval_cells, ["status", "value", "value_infos"]
+                        )
+                        updated += len(eval_cells)
+                else:
+                    updated += eval_qs.update(
+                        status=CellStatus.ERROR.value,
+                        value=display,
+                        value_infos=value_infos,
+                    )
 
-            updated += Cell.objects.filter(
-                column_id__in=column_ids,
-                dataset_id=dataset_id,
-                row__dataset_id=dataset_id,
-                deleted=False,
-                status=CellStatus.RUNNING.value,
-            ).update(
-                status=CellStatus.ERROR.value,
-                value=display,
-                value_infos=value_infos,
-            )
+            if reason_column_ids:
+                updated += Cell.objects.filter(
+                    column_id__in=reason_column_ids,
+                    dataset_id=dataset_id,
+                    row__dataset_id=dataset_id,
+                    deleted=False,
+                    status=CellStatus.RUNNING.value,
+                ).update(
+                    status=CellStatus.ERROR.value,
+                    value=display,
+                    value_infos=value_infos,
+                )
         logger.info(
             "marked_eval_cells_stopped",
             eval_id=eval_id,

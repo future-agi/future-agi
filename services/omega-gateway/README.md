@@ -154,21 +154,30 @@ adds is admitted as soon as EE serves it, and no route list lives in this public
   hand-formatted file (its spacing and trailing newline) is hashed as is. A re-serialisation of
   the parsed JSON is never hashed. The ETag, when sent, must name the same sha256 (exact or weak).
   The manifest then goes through the same strict compiler as before (`manifest.mjs`).
-- **Refresh.** The first attempt runs before the listeners open; then one every
+- **Refresh & stale grace.** The first attempt runs before the listeners open; then one every
   `OMEGA_GATEWAY_ROUTE_MANIFEST_REFRESH_MS` (default 30 s, 1 s to 10 min), with `If-None-Match`
   carrying the exact ETag EE gave, so a `304` keeps the loaded manifest. Only `GET` is ever sent
   (EE answers `405` to any other method, `HEAD` included). Each attempt times out after
-  `OMEGA_GATEWAY_ROUTE_MANIFEST_TIMEOUT_MS` (default 5 s).
-- **Fail closed.** Until a manifest is loaded, and from the first attempt that fails, the gateway
-  enforces the empty manifest and serves no Console route (`403 route_not_in_manifest`): the
-  secrets setting unset or its file refused, no route policy, EE unreachable, `404` (EE has no
-  host-event secrets: logged as `EE manifest endpoint not configured`), `401` (EE's code
-  `signature_missing`, `signature_invalid` or `signature_expired` is logged), any other status,
-  a sha256 or ETag mismatch, or a manifest the compiler refuses. The next good attempt reopens
-  the routes with a full load.
+  `OMEGA_GATEWAY_ROUTE_MANIFEST_TIMEOUT_MS` (default 12 s). During transient transport or
+  availability faults (network error, timeout, `502`/`503`/`504`) while a verified manifest is
+  already loaded, the gateway retains the last verified manifest in a bounded `stale` grace window
+  (`OMEGA_GATEWAY_ROUTE_MANIFEST_MAX_STALE_MS`, default 300 s) with exponential backoff retry and
+  cooldown-gated refresh on route miss (`OMEGA_GATEWAY_ROUTE_MANIFEST_MISS_COOLDOWN_MS`, default
+  2 s), recovering automatically when EE returns.
+- **Transient unavailability vs. authoritative fail-closed.** When closed due to a cold-start
+  transient failure or after the stale grace window expires, Console routes receive a distinct
+  retryable `503 manifest_temporarily_unavailable` response with a `Retry-After` header (never an
+  ordinary `403 route_not_in_manifest`). Every authoritative refusal or integrity/config fault
+  closes immediately without serving stale routes and returns `403 route_not_in_manifest`: the
+  secrets setting unset or its file refused, no route policy, `404` (EE has no host-event secrets:
+  logged as `EE manifest endpoint not configured`), `401` (EE's code `signature_missing`,
+  `signature_invalid` or `signature_expired` is logged), any other non-transient status, a sha256
+  or ETag mismatch, or a manifest the compiler refuses. The next good attempt reopens the routes
+  with a full load.
 - **Logs.** Each attempt writes one `omega-gateway.route-manifest` line: `status` (`loaded`,
-  `unchanged` or `closed`), `reason` when closed, the manifest's `sha256` and route count when
-  loaded. No line holds the secret, a signature or the secrets file's contents.
+  `unchanged`, `stale` or `closed`), `reason` when stale or closed, the manifest's `sha256` and
+  route count when loaded or stale. No line holds the secret, a signature or the secrets file's
+  contents.
 
 **Route policy.** What the gateway decides per route beyond EE's manifest is read from the JSON
 file `OMEGA_GATEWAY_ROUTE_POLICY_FILE` names (`src/route-policy.mjs`): `{"schemaVersion":

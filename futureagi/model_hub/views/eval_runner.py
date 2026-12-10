@@ -28,7 +28,10 @@ from agentic_eval.core_evals.fi_evals.grounded.similarity import *  # noqa: F403
 from agentic_eval.core_evals.fi_utils.custom_code_pause import (
     refuse_paused_custom_code_template,
 )
-from agentic_eval.core_evals.run_prompt.litellm_models import LiteLLMModelManager
+from agentic_eval.core_evals.run_prompt.litellm_models import (
+    InvalidCustomModelKeyError,
+    LiteLLMModelManager,
+)
 from analytics.utils import (
     MixpanelEvents,
     MixpanelSources,
@@ -37,6 +40,10 @@ from analytics.utils import (
 )
 from common.utils.data_injection import normalize as _di_normalize
 from evaluations.constants import FUTUREAGI_EVAL_TYPES  # noqa: E402
+from evaluations.engine.refusals import (
+    INPUT_TOO_LARGE_NOT_SENT,
+    input_too_large_refusal,
+)
 from evaluations.engine.version_switch import build_from_version_enabled
 from evaluations.usage_step import log_unreadable_step, step_event_id
 from model_hub.models.choices import (
@@ -78,6 +85,8 @@ from model_hub.services.http_evaluation_fence import (
     http_evaluation_write,
 )
 from model_hub.services.row_failures import EVALUATION_FAILED_MESSAGE
+from model_hub.utils.custom_model_credentials import PROVIDER_UNKNOWN
+from model_hub.utils.eval_cell_status import prior_score_value
 from model_hub.utils.eval_metadata import (
     EvaluationMetadataUnavailable,
     read_evaluation_column_types,
@@ -100,7 +109,11 @@ from model_hub.utils.workspace_scope import (
     knowledge_base_id_for,
     knowledge_base_queryset_for,
 )
-from sdk.utils.helpers import _emit_jev_usage, _get_api_call_type
+from sdk.utils.helpers import (
+    _emit_jev_usage,
+    _get_api_call_type,
+    _without_unconfigured_jev_label,
+)
 from tfc.constants.api_calls import APICallStatusChoices
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.telemetry import wrap_for_thread
@@ -117,6 +130,19 @@ from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.model_names import base_model_name
 
 logger = structlog.get_logger(__name__)
+
+
+def _log_provider_override(template_provider, credential_provider):
+    """Note when the saved credentials' provider replaces the template's."""
+    if template_provider and template_provider != credential_provider:
+        logger.warning(
+            "eval_provider_overridden_by_credentials",
+            template_provider=template_provider,
+            credential_provider=credential_provider,
+        )
+
+
+EVAL_NO_RESULT_REASON = "The evaluator returned no result."
 
 # One row invocation, isolated from other pool workers and nested deliveries.
 _http_result_cells = ContextVar("http_result_cells", default=None)
@@ -298,6 +324,7 @@ def bulk_update_or_create_cells(
     new_values,
     user_eval_metric_id=None,
     skip_completed=False,
+    preserve_existing_value=False,
 ):
     """
     Bulk update or create cells matching the filter criteria
@@ -366,10 +393,27 @@ def bulk_update_or_create_cells(
                 merge_previous_scores_into_value_infos,
             )
 
+            preserved = prior_score_value(cell) if preserve_existing_value else None
             for field, value in new_values.items():
+                if field == "value" and preserved is not None:
+                    cell.value = preserved
+                    continue
                 if field == "value_infos":
+                    incoming_infos = value
+                    if preserved is not None:
+                        from model_hub.services.rescore_preview import (
+                            parse_value_infos,
+                        )
+
+                        incoming_is_str = isinstance(incoming_infos, str)
+                        info_dict = parse_value_infos(incoming_infos)
+                        if info_dict.get("reason") or info_dict.get("error_code"):
+                            info_dict["preserved_value"] = preserved
+                            incoming_infos = (
+                                json.dumps(info_dict) if incoming_is_str else info_dict
+                            )
                     value = merge_previous_scores_into_value_infos(
-                        cell.value_infos, value
+                        cell.value_infos, incoming_infos
                     )
                 setattr(cell, field, value)
             cells_to_update.append(cell)
@@ -2093,6 +2137,9 @@ class EvaluationRunner:
                     column__dataset_id=row.dataset_id,
                 ).first()
 
+                effective_template = self.eval_template or (
+                    self.user_eval_metric.template if self.user_eval_metric else None
+                )
                 trigger_error_localization_for_column(
                     eval_template=effective_template,
                     config=config_error,
@@ -2437,15 +2484,31 @@ class EvaluationRunner:
                 ).first()
                 if cell:
                     try:
+                        effective_value = cell_data["value"]
+                        effective_infos = cell_data["value_infos"]
+                        if status == CellStatus.ERROR.value and str(
+                            effective_value or ""
+                        ).strip().upper() in {"", "ERROR", "ERR"}:
+                            preserved = prior_score_value(cell)
+                            if preserved is not None:
+                                effective_value = preserved
+                                enriched = (
+                                    dict(response)
+                                    if isinstance(response, dict)
+                                    else {"reason": str(response)}
+                                )
+                                enriched["preserved_value"] = preserved
+                                effective_infos = json.dumps(enriched)
                         merged_infos = merge_previous_scores_into_value_infos(
-                            cell.value_infos, cell_data["value_infos"]
+                            cell.value_infos, effective_infos
                         )
                         for key, val in cell_data.items():
-                            setattr(
-                                cell,
-                                key,
-                                merged_infos if key == "value_infos" else val,
-                            )
+                            if key == "value_infos":
+                                setattr(cell, key, merged_infos)
+                            elif key == "value":
+                                setattr(cell, key, effective_value)
+                            else:
+                                setattr(cell, key, val)
                         cell.status = status
                         cell.save()
                         return
@@ -2455,13 +2518,31 @@ class EvaluationRunner:
             try:
                 existing_cell = Cell.objects.filter(
                     dataset=dataset, column=column, row=row
-                ).only("value_infos").first()
+                ).only("value", "value_infos").first()
+                effective_value = cell_data["value"]
+                effective_infos = cell_data["value_infos"]
+                if (
+                    existing_cell is not None
+                    and status == CellStatus.ERROR.value
+                    and str(effective_value or "").strip().upper()
+                    in {"", "ERROR", "ERR"}
+                ):
+                    preserved = prior_score_value(existing_cell)
+                    if preserved is not None:
+                        effective_value = preserved
+                        enriched = (
+                            dict(response)
+                            if isinstance(response, dict)
+                            else {"reason": str(response)}
+                        )
+                        enriched["preserved_value"] = preserved
+                        effective_infos = json.dumps(enriched)
                 merged_value_infos = (
                     merge_previous_scores_into_value_infos(
-                        existing_cell.value_infos, cell_data["value_infos"]
+                        existing_cell.value_infos, effective_infos
                     )
                     if existing_cell is not None
-                    else cell_data["value_infos"]
+                    else effective_infos
                 )
                 # Create or update cell
                 Cell.objects.update_or_create(
@@ -2470,7 +2551,7 @@ class EvaluationRunner:
                     row=row,
                     defaults={
                         "value_infos": merged_value_infos,
-                        "value": cell_data["value"],
+                        "value": effective_value,
                         "status": cell_data["status"],
                     },
                 )
@@ -4036,7 +4117,11 @@ class EvaluationRunner:
             }
 
             bulk_update_or_create_cells(
-                rows.values_list("id", flat=True), column.id, dataset.id, cell_data
+                rows.values_list("id", flat=True),
+                column.id,
+                dataset.id,
+                cell_data,
+                preserve_existing_value=True,
             )
         mappings = self.user_eval_metric.config.get("mapping")
 
@@ -4115,12 +4200,38 @@ class EvaluationRunner:
                                 dataset, column, row, self.column
                             ):
                                 continue
-                            Cell.objects.filter(
-                                column=column, row=row, dataset=dataset, deleted=False
-                            ).update(
-                                status=CellStatus.ERROR.value,
-                                value=json.dumps(error_value),
+                            from model_hub.services.rescore_preview import (
+                                merge_previous_scores_into_value_infos,
                             )
+
+                            existing_err_cells = list(
+                                Cell.objects.filter(
+                                    column=column,
+                                    row=row,
+                                    dataset=dataset,
+                                    deleted=False,
+                                )
+                            )
+                            for existing_err_cell in existing_err_cells:
+                                preserved = prior_score_value(existing_err_cell)
+                                err_info = {"reason": error_msg}
+                                if preserved is not None:
+                                    existing_err_cell.value = preserved
+                                    err_info["preserved_value"] = preserved
+                                else:
+                                    existing_err_cell.value = json.dumps(error_value)
+                                existing_err_cell.status = CellStatus.ERROR.value
+                                existing_err_cell.value_infos = (
+                                    merge_previous_scores_into_value_infos(
+                                        existing_err_cell.value_infos,
+                                        json.dumps(err_info),
+                                    )
+                                )
+                            if existing_err_cells:
+                                Cell.objects.bulk_update(
+                                    existing_err_cells,
+                                    ["status", "value", "value_infos"],
+                                )
                         # Also update reason cell to ERROR. Always-on for
                         # experiments; respect legacy flag for datasets.
                         if (
@@ -4445,8 +4556,6 @@ class EvaluationRunner:
                 if not row_ids:
                     return
 
-            from sdk.utils.helpers import _get_api_call_type
-
             try:
                 from ee.usage.services.metering import check_usage
             except ImportError:
@@ -4461,8 +4570,10 @@ class EvaluationRunner:
                     else ""
                 )
             )
-            api_call_type = _get_api_call_type(
-                self._charged_model() or ModelChoices.TURING_LARGE.value
+            column_model = (
+                self._charged_model()
+                or getattr(self.user_eval_metric, "model", None)
+                or ModelChoices.TURING_LARGE.value
             )
             # Can only remove the Jev label from what the column gives.
             api_call_type = _without_unconfigured_jev_label(

@@ -52,7 +52,7 @@ const PLAN_INCLUDED_DAYS = Object.freeze({
 
 const PLAN_ALLOWED_WINDOWS = Object.freeze({
   developer: [14],
-  team: [30, 60, 90],
+  team: [30, 90],
   business: [90, 180, 365],
   enterprise: [90, 180, 365, 730],
 });
@@ -302,8 +302,12 @@ export default function DataRetentionSection({ plan }) {
               {rows.map((row, index) => {
                 const isLast = index === rows.length - 1;
                 const cellSx = isLast ? { borderBottom: 0 } : undefined;
+                const isEnforced =
+                  row.enforced !== false && row.enforceable !== false;
+                const isReadOnly = row.read_only === true || !isEnforced;
                 const canChangeRow =
                   canEdit &&
+                  !isReadOnly &&
                   (!isDeveloper || row.data_type === "gateway_logs");
                 return (
                   <TableRow
@@ -332,6 +336,10 @@ export default function DataRetentionSection({ plan }) {
                         >
                           Change
                         </Button>
+                      ) : !isEnforced ? (
+                        <Typography variant="caption" color="text.secondary">
+                          Not enforced
+                        </Typography>
                       ) : isDeveloper && canEdit ? (
                         <Typography variant="caption" color="text.secondary">
                           Fixed

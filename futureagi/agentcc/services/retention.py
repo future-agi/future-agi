@@ -64,8 +64,76 @@ def retention_policy(privacy):
     return RetentionPolicy(log_days, attempt_days or log_days)
 
 
+def _stricter_days(first: int | None, second: int | None) -> int | None:
+    candidates = [d for d in (first, second) if d is not None]
+    return min(candidates) if candidates else None
+
+
+def _saved_gateway_retention_days(org_id) -> int | None:
+    """Return the org's saved OrganizationRetentionPolicy window for gateway_logs, if any."""
+    try:
+        from ee.usage.services.retention_policy import get_effective_retention_days
+    except ImportError:
+        return None
+    try:
+        return _days(get_effective_retention_days(str(org_id), "gateway_logs"))
+    except Exception:
+        logger.warning(
+            "agentcc_saved_retention_policy_lookup_failed",
+            org_id=str(org_id),
+        )
+        return None
+
+
+def effective_retention_policy(org, privacy) -> RetentionPolicy:
+    """Combine privacy.retention TTLs with the org's saved OrganizationRetentionPolicy
+    window for ``gateway_logs``, enforcing the stricter cutoff when both are set."""
+    privacy_policy = retention_policy(privacy)
+    saved_days = _saved_gateway_retention_days(org.id)
+    if saved_days is None:
+        return privacy_policy
+    return RetentionPolicy(
+        request_log_days=_stricter_days(privacy_policy.request_log_days, saved_days),
+        attempt_days=_stricter_days(privacy_policy.attempt_days, saved_days),
+    )
+
+
+def _orgs_for_retention_purge() -> list[tuple[object, dict | None]]:
+    """Collect active AgentccOrgConfig orgs plus any org with a saved gateway_logs
+    OrganizationRetentionPolicy even when no AgentccOrgConfig exists."""
+    by_org_id: dict[str, tuple[object, dict | None]] = {}
+    configs = AgentccOrgConfig.no_workspace_objects.filter(
+        is_active=True
+    ).select_related("organization")
+    for config in configs:
+        by_org_id[str(config.organization_id)] = (config.organization, config.privacy)
+    try:
+        from ee.usage.models.retention_policy import (
+            OrganizationRetentionPolicy,
+            RetentionDataTypeChoices,
+        )
+
+        saved_policies = OrganizationRetentionPolicy.objects.filter(
+            data_type=RetentionDataTypeChoices.GATEWAY_LOGS,
+            deleted=False,
+        ).select_related("organization")
+        for row in saved_policies:
+            key = str(row.organization_id)
+            if key not in by_org_id and row.organization is not None:
+                by_org_id[key] = (row.organization, None)
+    except ImportError:
+        pass
+    except Exception:
+        logger.warning("agentcc_saved_retention_policy_list_failed")
+    return list(by_org_id.values())
+
+
 def purge_expired_request_logs(*, now=None, batch_size=PURGE_BATCH_SIZE):
-    """Delete every org's request records older than its retention TTLs.
+    """Delete every org's request records older than its effective retention TTLs.
+
+    Compares ``AgentccOrgConfig.privacy.retention`` with the org's saved
+    ``OrganizationRetentionPolicy`` (``gateway_logs``) window and enforces the
+    stricter cutoff — including when no separate privacy TTL is configured.
 
     Returns the rows deleted per org that has a TTL, as
     ``{org_id: {"request_logs": n, "outcomes": n, "attempts": n}}``, and writes
@@ -77,14 +145,10 @@ def purge_expired_request_logs(*, now=None, batch_size=PURGE_BATCH_SIZE):
     now = now or timezone.now()
     results = {}
     failed = []
-    configs = AgentccOrgConfig.no_workspace_objects.filter(
-        is_active=True
-    ).select_related("organization")
-    for config in configs:
-        policy = retention_policy(config.privacy)
+    for org, privacy in _orgs_for_retention_purge():
+        policy = effective_retention_policy(org, privacy)
         if not policy.is_set:
             continue
-        org = config.organization
         try:
             counts = _purge_org(org, policy, now, batch_size)
         except Exception:

@@ -259,6 +259,7 @@ def _mark_cells_usage_limit_error(
 
         updated = 0
         created = 0
+        eval_col_id_set = set(eval_column_ids)
         for column_id in eval_column_ids + reason_column_ids:
             u, c = bulk_update_or_create_cells(
                 row_ids,
@@ -267,6 +268,7 @@ def _mark_cells_usage_limit_error(
                 new_values,
                 user_eval_metric_id=str(user_eval_metric.id),
                 skip_completed=preserve_completed,
+                preserve_existing_value=column_id in eval_col_id_set,
             )
             updated += u
             created += c

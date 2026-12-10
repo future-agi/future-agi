@@ -77,7 +77,7 @@ PLAN_RETENTION_CONFIGS: dict[str, PlanRetentionConfig] = {
         plan_key="team",
         plan_label="Team",
         included_days=30,
-        allowed_windows=(30, 60, 90),
+        allowed_windows=(30, 90),
         extension_rate_usd_per_gb_month=Decimal("0.20"),
         plan_minimum_usd=Decimal("29.00"),
         counts_toward_minimum=True,
@@ -106,16 +106,15 @@ PLAN_RETENTION_CONFIGS: dict[str, PlanRetentionConfig] = {
 }
 
 # Map internal DB PlanChoices / ContractPlanKeyChoices -> Pricing V2 retention tier.
-# Free/$0 plans (free, developer, legacy payg, boost, startup) stay on the
-# developer retention floor (14d) unless a paid plan or an ACTIVE contract with
-# an explicit observe_retention_days override grants longer retention.
+# Matches Cloud billing.yaml legacy_plan_aliases exactly so self-hosted and Cloud
+# retention previews never diverge on legacy aliases (payg/startup -> team, boost/scale -> business).
 PLAN_TO_RETENTION_TIER: dict[str, str] = {
     "free": "developer",
     "developer": "developer",
-    "payg": "developer",
-    "boost": "developer",
-    "startup": "developer",
+    "payg": "team",
+    "startup": "team",
     "team": "team",
+    "boost": "business",
     "scale": "business",
     "business": "business",
     "enterprise": "enterprise",

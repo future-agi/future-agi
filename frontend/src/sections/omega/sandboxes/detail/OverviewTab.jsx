@@ -318,7 +318,7 @@ export default function OverviewTab({ sandbox, caps }) {
             ]}
           />
         </Section>
-        <LiveResizePanel sandbox={sandbox} />
+        <LiveResizePanel sandbox={sandbox} caps={caps} />
         <Section title="Lifecycle">
           <Facts rows={lifecycle} />
         </Section>

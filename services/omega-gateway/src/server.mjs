@@ -497,11 +497,32 @@ async function handle(
           decision = decidePreflight(preflightPath, manifest);
         }
       }
-      if (!decision.allowed)
+      if (!decision.allowed) {
+        const mState = manifestSource?.state?.();
+        if (
+          decision.reason === "route_not_in_manifest" &&
+          Array.isArray(manifest.routes) &&
+          manifest.routes.length === 0 &&
+          mState?.status === "closed" &&
+          mState.transient === true
+        ) {
+          return respond(
+            503,
+            {
+              error: "manifest_temporarily_unavailable",
+              reason:
+                mState.reason ||
+                "Route manifest temporarily unavailable; retry shortly.",
+              retryable: true,
+            },
+            { "retry-after": String(mState.retryAfterSec || 5) },
+          );
+        }
         return respond(403, {
           error: "route_not_allowed",
           reason: decision.reason,
         });
+      }
     }
     context.status = 204;
     response.writeHead(204, {
@@ -600,11 +621,32 @@ async function handle(
       decision = decideRoute(request.method, routePath, manifest);
     }
   }
-  if (!decision.allowed)
+  if (!decision.allowed) {
+    const mState = manifestSource?.state?.();
+    if (
+      decision.reason === "route_not_in_manifest" &&
+      Array.isArray(manifest.routes) &&
+      manifest.routes.length === 0 &&
+      mState?.status === "closed" &&
+      mState.transient === true
+    ) {
+      return respond(
+        503,
+        {
+          error: "manifest_temporarily_unavailable",
+          reason:
+            mState.reason ||
+            "Route manifest temporarily unavailable; retry shortly.",
+          retryable: true,
+        },
+        { "retry-after": String(mState.retryAfterSec || 5) },
+      );
+    }
     return respond(403, {
       error: "route_not_allowed",
       reason: decision.reason,
     });
+  }
   context.route = decision.route.path;
   // The manifest's class, or the gateway class that refines it (for sandbox creates).
   const rateClass = rateClassOf(decision.route, rateClasses);

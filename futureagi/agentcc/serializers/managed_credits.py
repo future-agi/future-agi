@@ -394,6 +394,14 @@ class ManagedCreditSummarySerializer(serializers.Serializer):
     enabled = serializers.BooleanField(
         help_text="Whether this organization has opted in to Future AGI credits."
     )
+    wallet_enabled = serializers.BooleanField(
+        required=False,
+        read_only=True,
+        help_text=(
+            "Whether this organization has an active credit wallet surface "
+            "(opted into managed models, Cloud billing available, or recorded credit grants/balance)."
+        ),
+    )
     granted_usd = UsdField(help_text="The total credit recorded in the ledger.")
     settled_spend_usd = UsdField(help_text="Gateway spend settled in the ledger.")
     available_usd = UsdField(

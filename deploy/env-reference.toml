@@ -510,9 +510,15 @@ the profile, the backend marker leaves publishing off. The Hub stays hidden in t
 
     [[part.section.row]]
     keys = ["VITE_OMEGA_CLI_PACKAGE"]
-    default = "empty until the Omega CLI is published: no install step shows"
+    default = "empty until the Omega CLI npm package is published: shows Get the Omega CLI install-docs block"
     setups = ["S", "D", "H"]
-    text = "The npm package the Omega Studio tab's install step names: it shows `npm install -g <package>`, built from this value only (an exact version or dist-tag may follow, e.g. `@future-agi/omega@1.2.3`). Empty: the tab shows no install step (set it when the package is published, e.g. `@future-agi/omega`). Written into the UI's `config.js` at container start. Helm: `frontend.extraEnv`."
+    text = "The published npm package the Omega Studio tab's install step names (`npm install -g <package>` / `npx <package> dev`, with optional exact version or dist-tag such as `@future-agi/omega@1.2.3`). When empty, the container entrypoint logs a warning and the Studio tab shows a \"Get the Omega CLI\" block linking to the public installation docs (GitHub Releases, Homebrew, source build). Invalid values hide the install step safely. Written into the UI's `config.js` at container start. Helm: `frontend.extraEnv`."
+
+    [[part.section.row]]
+    keys = ["VITE_OMEGA_STUDIO_DOCS_URL"]
+    default = "empty: defaults to `https://docs.futureagi.com/docs/omega/components/studio`"
+    setups = ["S", "D", "H"]
+    text = "HTTPS URL for the \"Read the Studio guide\" link in the Omega Studio tab. When empty, the container entrypoint logs a warning and the UI links to `https://docs.futureagi.com/docs/omega/components/studio`. Non-HTTPS or invalid overrides hide the link. Written into the UI's `config.js` at container start. Helm: `frontend.extraEnv`."
 
     [[part.section.row]]
     keys = ["OMEGA_HUB_MAINTAINER_ORG_ID"]

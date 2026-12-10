@@ -182,14 +182,30 @@ async function get(gateway, routePath) {
   } catch {
     body = text;
   }
-  return { status: response.status, body };
+  return {
+    status: response.status,
+    body,
+    retryAfter: response.headers.get("retry-after"),
+  };
 }
 
-/** The refusal every fail-closed case gives a fixture route. */
+/** The refusal every authoritative fail-closed case gives a fixture route. */
 async function assertRefused(gateway, routePath = ALPHA) {
   const answer = await get(gateway, routePath);
   assert.equal(answer.status, 403, JSON.stringify(answer.body));
   assert.equal(answer.body.reason, "route_not_in_manifest");
+}
+
+/** The distinct retryable response for transient manifest closure (cold start or stale expiry). */
+async function assertRetryableUnavailable(gateway, routePath = ALPHA) {
+  const answer = await get(gateway, routePath);
+  assert.equal(answer.status, 503, JSON.stringify(answer.body));
+  assert.equal(answer.body.error, "manifest_temporarily_unavailable");
+  assert.equal(answer.body.retryable, true);
+  assert.ok(
+    answer.retryAfter && Number(answer.retryAfter) >= 1,
+    `expected Retry-After header, got ${answer.retryAfter}`,
+  );
 }
 
 /** No log line ever carries the secret or a signature value the gateway sent. */
@@ -265,7 +281,7 @@ test("absent: EE without host-event secrets answers 404 and the gateway serves n
   assert.deepEqual(ee.forwarded, []);
 });
 
-test("unreachable: no EE at the forward target fails closed with a logged reason", async (t) => {
+test("unreachable: cold-start transient failure closes with distinct retryable 503 and Retry-After", async (t) => {
   const secrets = [{ keyId: KEY_ID, secret: freshSecret() }];
   const gateway = await startGatewayFor(
     t,
@@ -274,7 +290,7 @@ test("unreachable: no EE at the forward target fails closed with a logged reason
   );
   const closed = await manifestLine(gateway, "closed");
   assert.match(closed.reason, /unreachable/);
-  await assertRefused(gateway);
+  await assertRetryableUnavailable(gateway);
 });
 
 test("unsigned: without OMEGA_HOST_EVENTS_SECRETS_FILE the gateway asks EE for nothing and serves no Console route", async (t) => {
@@ -437,11 +453,11 @@ test("stale grace window expires fail-closed after maxStaleMs, then auto-recover
   await manifestLine(gateway, "loaded");
   assert.equal((await get(gateway, ALPHA)).status, 200);
 
-  // EE goes down past maxStaleMs -> gateway fails closed.
+  // EE goes down past maxStaleMs -> gateway closes with retryable 503 + Retry-After (not 403).
   ee.mode = "unavailable";
   const closed = await manifestLine(gateway, "closed");
   assert.match(closed.reason, /stale grace window exceeded/);
-  await assertRefused(gateway, ALPHA);
+  await assertRetryableUnavailable(gateway, ALPHA);
 
   // EE comes back up -> very first Console request triggers fallback refresh and succeeds 200 without restarting gateway!
   ee.mode = "serve";

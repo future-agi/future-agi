@@ -725,6 +725,7 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
   else if (activeSurface === "images") {
     content = (
       <ImageRegistryView
+        caps={caps}
         onLaunchWithImage={(chosenImage) => {
           if (canCreate) {
             setLaunchImage(chosenImage ?? null);
@@ -736,24 +737,25 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
     );
   } else if (sandboxes.length === 0) {
     content = (
-      <>
-        <SandboxInstrumentStrip sandboxes={sandboxes} />
-        <StatePanel
-          testId="sandboxes-empty"
-          title={hasBannerReason ? "No sandboxes" : "No sandboxes yet"}
-          description={
-            hasBannerReason || entryReasonId === ENTRY_REASON_ID
-              ? undefined
-              : "A sandbox is a container of its own for running commands, with files, snapshots and an idle timeout. Create one here, or start one from your code with the requests under Code."
-          }
-          action={newButton}
-        />
-      </>
+      <StatePanel
+        testId="sandboxes-empty"
+        title={hasBannerReason ? "No sandboxes" : "No sandboxes yet"}
+        description={
+          hasBannerReason || entryReasonId === ENTRY_REASON_ID
+            ? undefined
+            : "A sandbox is a container of its own for running commands, with files, snapshots and an idle timeout. Create one here, or start one from your code with the requests under Code."
+        }
+        action={newButton}
+      />
     );
   } else {
     content = (
       <>
-        <SandboxInstrumentStrip sandboxes={sandboxes} />
+        <SandboxInstrumentStrip
+          sandboxes={sandboxes}
+          provider={data?.provider}
+          caps={caps}
+        />
         <FilteredList
           sandboxes={sandboxes}
           running={active}

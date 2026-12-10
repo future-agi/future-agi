@@ -255,7 +255,7 @@ class TestRetentionPolicyUpgradesAndFloors:
         summary = get_org_retention_summary(org, stored_gb_map={})
         assert summary["plan"] == "team"
         assert summary["included_days"] == 30
-        assert summary["options"] == [30, 60, 90]
+        assert summary["options"] == [30, 90]
         assert summary["retention_days"] == {
             "traces": 30,
             "gateway_logs": 30,

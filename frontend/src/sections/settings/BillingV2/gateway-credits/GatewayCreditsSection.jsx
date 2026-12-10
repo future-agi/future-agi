@@ -11,7 +11,9 @@ import Typography from "@mui/material/Typography";
 
 import Section from "src/components/section";
 import { ClosableDialog } from "src/components/custom-dialog";
+import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 
+import { hasVisibleWallet } from "../useCentralBilling";
 import { useGatewayCreditSummary } from "./api";
 import AutoReloadForm from "./AutoReloadForm";
 import {
@@ -123,15 +125,23 @@ export default function GatewayCreditsSection({ variant = "full" }) {
   const titleId = useId();
   const [topUpOpen, setTopUpOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const { isCloud } = useDeploymentMode();
   const { data: summary, isError } = useGatewayCreditSummary();
   const { confirming } = useCheckoutReturn();
 
-  if (isError || summary?.enabled !== true) return null;
+  if (isError || !hasVisibleWallet(summary, isCloud)) return null;
 
   const canBuy = summary.billing_available === true;
-  // The gateway serves no Future AGI models, so credit bought now could not
-  // be spent. Not an unreachable gateway, which also reads as unavailable.
-  const purchasePaused = summary.gateway_warning === "managed_models_disabled";
+  const managedModelsOptedIn = summary.enabled === true;
+  // On self-hosted deployments with managed models opted in but no gateway
+  // managed providers configured, pause credit purchase. On Cloud billing
+  // wallets (where credits also fund signup/card grants and platform usage
+  // even before opting into managed models), keep Add credits reachable.
+  const purchasePaused =
+    summary.gateway_warning === "managed_models_disabled" &&
+    managedModelsOptedIn &&
+    summary.wallet_enabled !== true &&
+    !isCloud;
   const pending = Number(summary.pending_settlement_usd || 0);
   // A build that sells no credit states no minimum top-up (nothing
   // gimmicky), and its credit was only granted.

@@ -166,7 +166,7 @@ function validCreation(model, evidence, answer) {
   );
 }
 
-function allowedAction(action, model, viewer) {
+function allowedAction(action, model, viewer, answer) {
   if (
     !fields(action, ["id", "label", "target"]) ||
     !text(action.label) ||
@@ -183,7 +183,12 @@ function allowedAction(action, model, viewer) {
         model.cause === "SERVICE"
       );
     case "open-setup-guide":
-      return viewer.canEdit === true && model.cause === "HOST";
+      return (
+        viewer.canEdit === true &&
+        (model.cause === "HOST" ||
+          (model.cause === "REASON" &&
+            answer?.wire?.reasonFamily === "remote_only"))
+      );
     case "copy-details":
       return viewer.canEdit === true && model.cause === "SERVICE";
     default:
@@ -227,11 +232,11 @@ function validCheck(model, evidence, answer, viewer) {
   return (
     failure &&
     check.secondary?.id === "sign-in" &&
-    allowedAction(check.secondary, model, viewer)
+    allowedAction(check.secondary, model, viewer, answer)
   );
 }
 
-function validHandoff(model, viewer) {
+function validHandoff(model, viewer, answer) {
   const {
     cause,
     title,
@@ -261,7 +266,7 @@ function validHandoff(model, viewer) {
   if (
     !actions.every(
       (action) =>
-        action?.id !== "sign-in" && allowedAction(action, model, viewer),
+        action?.id !== "sign-in" && allowedAction(action, model, viewer, answer),
     ) ||
     new Set(actions.map(({ id }) => id)).size !== actions.length
   )
@@ -365,7 +370,7 @@ export function guardRecovery(evidence, viewer, resolve = resolveRecovery) {
       components.has(evidence.component) &&
       causes.has(model.cause) &&
       supportsCause(model, answer, viewer) &&
-      validHandoff(model, viewer) &&
+      validHandoff(model, viewer, answer) &&
       validWorkspaceRequest(model.request, viewer) &&
       validCreation(model, evidence, answer) &&
       validCheck(model, evidence, answer, viewer) &&

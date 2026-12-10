@@ -333,7 +333,8 @@ describe("HostedSandboxesPricingSection tabbed rate card", () => {
     expect(
       within(observePanel).getByText("$0.25 / $0.20 per min"),
     ).toBeInTheDocument();
-    expect(within(observePanel).getByText("List +20%")).toBeInTheDocument();
+    expect(within(observePanel).getByText("Provider list")).toBeInTheDocument();
+    expect(observePanel.textContent).not.toMatch(/\+20%|10% of list|10% BYOK/i);
     expect(within(observePanel).getByText("$0 / run")).toBeInTheDocument();
     expect(
       within(observePanel).getByText(

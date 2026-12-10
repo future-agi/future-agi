@@ -547,7 +547,7 @@ describe("Sandboxes list page when only the gateway check fails", () => {
     ).toBeVisible();
     expect(
       within(state).getByText(
-        "Sandboxes are withheld on this deployment (product_withheld).",
+        "Sandboxes are withheld on this deployment (product_withheld). Declare hosted_sandboxes in OMEGA_RELEASED_PARTS to enable Sandboxes.",
       ),
     ).toBeVisible();
     expect(screen.queryByTestId("sandboxes-unavailable")).toBeNull();
@@ -559,7 +559,7 @@ describe("Sandboxes list page when only the gateway check fails", () => {
       within(state).getByRole("button", { name: "Check again" }),
     ).toBeEnabled();
     expectBlockedOffEntry(
-      "Can't create sandboxes: Sandboxes are withheld on this deployment.",
+      "Can't create sandboxes: Sandboxes are withheld on this deployment (declare hosted_sandboxes).",
     );
     expect(fetchImpl).toHaveBeenCalledWith(
       `${BASE}/workspace/sandboxes`,

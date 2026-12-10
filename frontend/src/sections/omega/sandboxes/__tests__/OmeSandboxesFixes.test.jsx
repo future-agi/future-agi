@@ -128,7 +128,21 @@ afterEach(() => {
 });
 
 describe("OME-1384: Honest Sandboxes KPI strip (no fabricated totals, cold start, or microVM claims)", () => {
-  it("never claims '< 1s' or 'microVM', shows em-dash when limits/startup are absent, and ignores GPU substrings in image names", () => {
+  it("hides the KPI strip completely on an empty sandbox list", async () => {
+    const api = fakeApi({
+      list: vi.fn(async () => ({
+        sandboxes: [],
+        caps: CAPS_V2,
+        provider: PROVIDER,
+      })),
+    });
+
+    renderSandboxes(<SandboxesListPage />, { api });
+    await screen.findByTestId("sandboxes-empty");
+    expect(screen.queryByTestId("sandbox-instrument-strip")).toBeNull();
+  });
+
+  it("never claims '< 1s' or 'microVM', excludes failed sandboxes from Stopped, uses provider.isolationStatement, omits missing cold-start, and ignores GPU substrings in image names", () => {
     const sandboxes = [
       {
         id: "sbx_active_no_limits",
@@ -140,19 +154,26 @@ describe("OME-1384: Honest Sandboxes KPI strip (no fabricated totals, cold start
         id: "sbx_paused",
         state: "active",
         pausedAt: "2026-12-10T10:00:00Z",
-        limits: { cpus: 8, memoryMb: 16384 },
-        gpu: "A10G",
+        limits: { cpus: 8, memoryMb: 16384, gpu: "A10G" },
+      },
+      {
+        id: "sbx_failed",
+        state: "failed",
+        limits: { cpus: 4, memoryMb: 8192 },
       },
       {
         id: "sbx_destroyed",
         state: "destroyed",
-        limits: { cpus: 16, memoryMb: 32768 },
-        gpu: "H100",
+        limits: { cpus: 16, memoryMb: 32768, gpu: "H100" },
       },
     ];
 
     render(
-      <SandboxInstrumentStrip sandboxes={sandboxes} caps={CAPS_V2} />,
+      <SandboxInstrumentStrip
+        sandboxes={sandboxes}
+        provider={PROVIDER}
+        caps={CAPS_V2}
+      />,
     );
 
     const strip = screen.getByTestId("sandbox-instrument-strip");
@@ -160,10 +181,10 @@ describe("OME-1384: Honest Sandboxes KPI strip (no fabricated totals, cold start
     expect(strip.textContent).not.toMatch(/microVM/i);
     expect(strip.textContent).not.toMatch(/Sub-second snapshot boot/i);
 
-    // Running excludes paused & destroyed (only 1 active); stopped counts paused/hibernated (1); destroyed excluded.
+    // Running excludes paused, failed & destroyed (1 active); Stopped excludes failed & destroyed (1 paused).
     expect(screen.getByTestId("sandbox-kpi-running")).toHaveTextContent("1");
     expect(screen.getByTestId("sandbox-kpi-running")).toHaveTextContent(
-      "Active container",
+      PROVIDER.isolationStatement,
     );
     expect(screen.getByTestId("sandbox-kpi-stopped")).toHaveTextContent("1");
 
@@ -176,45 +197,49 @@ describe("OME-1384: Honest Sandboxes KPI strip (no fabricated totals, cold start
       /GPU/i,
     );
 
-    // No startup latency telemetry -> em-dash + Not reported.
-    expect(screen.getByTestId("sandbox-kpi-cold-start")).toHaveTextContent("—");
-    expect(screen.getByTestId("sandbox-kpi-cold-start")).toHaveTextContent(
-      "Not reported",
-    );
+    // Cold-start card is omitted when startup telemetry is not reported.
+    expect(screen.queryByTestId("sandbox-kpi-cold-start")).toBeNull();
   });
 
-  it("computes exact CPU, RAM, GPU, and average startup latency when explicitly reported", () => {
+  it("marks mixed known/unknown running limits as partial, prefers limits.gpu, and displays measured cold start with its observed time window", () => {
+    const recentIso = new Date(Date.now() - 10 * 60 * 1000).toISOString();
     const sandboxes = [
       {
         id: "sbx_1",
         state: "active",
-        limits: { cpus: 2, memoryMb: 4096 },
+        createdAt: recentIso,
+        limits: { cpus: 2, memoryMb: 4096, gpu: 2 },
         gpu: "A10G",
         startupMs: 800,
       },
       {
         id: "sbx_2",
         state: "active",
-        limits: { cpus: 4, memoryMb: 8192 },
+        createdAt: recentIso,
+        // Missing CPU/RAM limits on purpose to verify partial coverage is never presented as complete total
         startupMs: 1600,
       },
     ];
 
     render(
-      <SandboxInstrumentStrip sandboxes={sandboxes} caps={CAPS_V2} />,
+      <SandboxInstrumentStrip
+        sandboxes={sandboxes}
+        provider={PROVIDER}
+        caps={CAPS_V2}
+      />,
     );
 
     expect(screen.getByTestId("sandbox-kpi-compute")).toHaveTextContent(
-      "6 vCPU · 12 GiB · 1× GPU",
+      "2+ vCPU · 4+ GiB · 2× GPU",
     );
     expect(screen.getByTestId("sandbox-kpi-compute")).toHaveTextContent(
-      "Allocated container limits",
+      "Partial (1/2 reported)",
     );
     expect(screen.getByTestId("sandbox-kpi-cold-start")).toHaveTextContent(
       "1.2 s",
     );
     expect(screen.getByTestId("sandbox-kpi-cold-start")).toHaveTextContent(
-      "Measured across 2 sandboxes",
+      "Last 1h · 2 sandboxes",
     );
   });
 });
@@ -282,6 +307,88 @@ describe("OME-1385: Omit null/undefined/unchanged gpu on resize and update", () 
       gpu: "A10G",
     });
   });
+
+  it("hides GPU tiers on non-GPU hosts, offers all 9 tiers (including H200/B200) on GPU hosts, removes unverified claims, supports GPU detach, and maps 422 quota_exceeded", async () => {
+    const cpuSandbox = {
+      id: "sbx_non_gpu",
+      name: "cpu-box",
+      state: "active",
+      limits: { cpus: 2, memoryMb: 4096 },
+    };
+
+    // 1. Non-GPU host caps -> GPU select not offered, no unverified claims, omega CLI preview
+    const nonGpuView = render(
+      <SandboxesApiProvider api={{ resize: vi.fn().mockResolvedValue({}) }}>
+        <LiveResizePanel sandbox={cpuSandbox} caps={CAPS_V2} />
+      </SandboxesApiProvider>,
+    );
+    const panel = screen.getByTestId("sandbox-live-resize");
+    expect(screen.queryByTestId("resize-gpu-select")).toBeNull();
+    expect(screen.getByTestId("resize-gpu-unavailable")).toBeInTheDocument();
+    expect(panel.textContent).not.toMatch(/100% intact|exact transition second|zero double-billing/i);
+    expect(panel.textContent).toContain("omega sandbox resize sbx_non_gpu");
+
+    // Response with no server limits -> receipt does NOT fabricate requested limits or client billed rate
+    fireEvent.click(screen.getByTestId("resize-apply-button"));
+    const ackReceipt = await screen.findByTestId("resize-receipt");
+    expect(ackReceipt).toHaveTextContent(/acknowledged/i);
+    expect(ackReceipt).not.toHaveTextContent(/zero double-billing/i);
+    nonGpuView.unmount();
+
+    // 2. GPU-capable host caps -> H200 and B200 offered, GPU detach sends gpu: null with allowGpuDetach: true, 422 quota_exceeded mapped
+    const bodies = [];
+    const fetchImpl = vi
+      .fn()
+      .mockImplementationOnce(async (_url, init) => {
+        bodies.push(JSON.parse(init.body));
+        return jsonResponse(200, {
+          sandbox: { limits: { cpus: 2, memoryMb: 4096 }, gpu: null },
+        });
+      })
+      .mockImplementationOnce(async () =>
+        jsonResponse(422, {
+          error: { code: "quota_exceeded", message: "Max 8 GPUs on Team plan." },
+        }),
+      );
+    const wiredApi = createWiredApi(fetchImpl);
+    const gpuSandbox = {
+      id: "sbx_gpu_detach",
+      name: "gpu-box",
+      state: "active",
+      gpu: "A10G",
+      limits: { cpus: 2, memoryMb: 4096 },
+    };
+
+    render(
+      <SandboxesApiProvider api={wiredApi}>
+        <LiveResizePanel
+          sandbox={gpuSandbox}
+          caps={{ ...CAPS_V2, gpuSupported: true }}
+        />
+      </SandboxesApiProvider>,
+    );
+
+    // Detach GPU -> sends explicit gpu: null via allowGpuDetach
+    fireEvent.change(screen.getByTestId("resize-gpu-select"), {
+      target: { value: "none" },
+    });
+    fireEvent.click(screen.getByTestId("resize-apply-button"));
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toEqual({ cpu: 2, memoryMb: 4096, gpu: null });
+
+    // Select H200 or B200 (both present) and hit 422 quota_exceeded
+    fireEvent.change(screen.getByTestId("resize-gpu-select"), {
+      target: { value: "B200" },
+    });
+    expect(screen.getByTestId("resize-gpu-select")).toHaveValue("B200");
+    fireEvent.change(screen.getByTestId("resize-gpu-select"), {
+      target: { value: "H200" },
+    });
+    expect(screen.getByTestId("resize-gpu-select")).toHaveValue("H200");
+    fireEvent.click(screen.getByTestId("resize-apply-button"));
+    const quotaAlert = await screen.findByTestId("resize-error");
+    expect(quotaAlert).toHaveTextContent(/Plan quota exceeded/i);
+  });
 });
 
 describe("OME-1386: Align sandboxesApi and SandboxDetailPage strictly with real EE routes", () => {
@@ -339,6 +446,66 @@ describe("OME-1386: Align sandboxesApi and SandboxDetailPage strictly with real 
 
     fireEvent.click(screen.getByTestId("tab-activity"));
     await waitFor(() => expect(api.activity).toHaveBeenCalledWith(sbx.id));
+  });
+
+  it("drives real Hibernate -> Resume state transitions and renders matching activity entries", async () => {
+    let currentState = "active";
+    const events = [
+      {
+        verb: "create",
+        at: "2026-12-10T12:00:00Z",
+        outcome: "ok",
+        actor: "owner",
+      },
+    ];
+    const api = fakeApi({
+      get: vi.fn(async () =>
+        sandboxView({ id: "sbx_live_lifecycle", state: currentState }),
+      ),
+      hibernate: vi.fn(async () => {
+        currentState = "hibernated";
+        events.unshift({
+          verb: "hibernate",
+          at: "2026-12-10T12:05:00Z",
+          outcome: "ok",
+          actor: "owner",
+        });
+        return sandboxView({ id: "sbx_live_lifecycle", state: "hibernated" });
+      }),
+      resume: vi.fn(async () => {
+        currentState = "active";
+        events.unshift({
+          verb: "resume",
+          at: "2026-12-10T12:06:00Z",
+          outcome: "ok",
+          actor: "owner",
+        });
+        return sandboxView({ id: "sbx_live_lifecycle", state: "active" });
+      }),
+      activity: vi.fn(async () => [...events]),
+    });
+
+    renderSandboxes(<SandboxDetailPage />, {
+      api,
+      route: "/dashboard/sandboxes/sbx_live_lifecycle",
+    });
+
+    expect(await screen.findByTestId("sandbox-hibernate")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("sandbox-hibernate"));
+    await waitFor(() => expect(api.hibernate).toHaveBeenCalledWith("sbx_live_lifecycle"));
+    expect(await screen.findByTestId("sandbox-resume")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("sandbox-resume"));
+    await waitFor(() => expect(api.resume).toHaveBeenCalledWith("sbx_live_lifecycle"));
+    expect(await screen.findByTestId("sandbox-hibernate")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("tab-activity"));
+    await waitFor(() => expect(api.activity).toHaveBeenCalledWith("sbx_live_lifecycle"));
+    const rows = await screen.findAllByTestId("activity-row");
+    const verbs = rows.map((row) => row.getAttribute("data-verb"));
+    expect(verbs).toContain("hibernate");
+    expect(verbs).toContain("resume");
+    expect(verbs).toContain("create");
   });
 });
 
@@ -541,6 +708,53 @@ describe("OME-1387: ImageRegistryView passes chosen image into CreateSandboxDraw
     expect(create.mock.calls[0][0]).toMatchObject({ image: "alpine:3.20" });
     expect(create.mock.calls[0][0].template).toBeUndefined();
   });
+
+  it("gates Build custom image on host caps, omits virtual warm-pool counts, and preserves custom img_* ids on Launch", async () => {
+    const create = vi.fn(async (body) =>
+      sandboxView({ id: "sbx_custom_img", image: body.image }),
+    );
+    const api = fakeApi({
+      list: vi.fn(async () => ({
+        sandboxes: [],
+        caps: CAPS_V2,
+        provider: PROVIDER,
+      })),
+      listImages: vi.fn(async () => [
+        {
+          id: "img_custom_qa_1",
+          name: "qa-custom",
+          tag: "v1",
+          status: "ready",
+          warmPoolReady: 4,
+          warmPoolTarget: 4,
+          warmPoolSource: "virtual",
+          warmPoolAvailable: false,
+          dockerfile: "FROM alpine:3.20",
+        },
+      ]),
+      create,
+    });
+
+    renderSandboxes(<SandboxesListPage />, { api });
+    await screen.findByTestId("sandboxes-empty");
+    fireEvent.click(screen.getByTestId("surface-tab-images"));
+    expect(await screen.findByTestId("launch-with-image")).toBeInTheDocument();
+
+    // Builder hidden when caps does not advertise imageBuilder; virtual warm pool hidden
+    expect(screen.queryByTestId("toggle-image-builder")).toBeNull();
+    expect(screen.getByTestId("image-builder-unavailable")).toBeInTheDocument();
+    expect(screen.queryByTestId("image-warm-pool-status")).toBeNull();
+
+    // Launch custom img_* not in caps.templates or caps.images -> preserved instead of falling back to base
+    fireEvent.click(screen.getByTestId("launch-with-image"));
+    const drawer = await screen.findByTestId("create-sandbox-drawer");
+    expect(within(drawer).getByTestId("create-image")).toHaveValue("img_custom_qa_1");
+
+    fireEvent.click(within(drawer).getByTestId("create-submit"));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create.mock.calls[0][0]).toMatchObject({ image: "img_custom_qa_1" });
+    expect(create.mock.calls[0][0].template).toBeUndefined();
+  });
 });
 
 describe("OME-1390: Surface real EE refusal causes and give Owners deployment-admin guidance (not workspace-admin)", () => {
@@ -638,6 +852,7 @@ describe("OME-1390: Surface real EE refusal causes and give Owners deployment-ad
     const ownerPanel = await screen.findByTestId("sandboxes-recovery");
     expect(ownerPanel).toHaveAttribute("data-cause", "REASON");
     expect(ownerPanel).toHaveTextContent("product_withheld");
+    expect(ownerPanel).toHaveTextContent("hosted_sandboxes");
     expect(
       within(ownerPanel).getByRole("button", {
         name: "Copy request for your deployment admin",
@@ -648,6 +863,135 @@ describe("OME-1390: Surface real EE refusal causes and give Owners deployment-ad
         name: "Copy request for your workspace admin",
       }),
     ).toBeNull();
+  });
+
+  it("handles EE's exact remote-only createRefusal (with canEdit:false) for BOTH Owner and Member on List AND Detail pages", async () => {
+    const REMOTE_ONLY =
+      "Sandboxes are not available on this deployment: it runs sandboxes on its sandbox machine only, and builds no local container engine.";
+    const remoteOnlyListResponse = () =>
+      jsonResponse(200, {
+        schemaVersion: SCHEMA,
+        sandboxes: [],
+        caps: {
+          ...CAPS_V2,
+          sizes: [],
+          templates: [],
+          settings: { canEdit: false },
+          createRefusal: {
+            field: "deployment",
+            code: "sandboxes_unavailable",
+            reason: REMOTE_ONLY,
+          },
+        },
+      });
+    const remoteOnlyDetailError = () =>
+      jsonResponse(409, {
+        schemaVersion: SCHEMA,
+        error: {
+          code: "sandboxes_unavailable",
+          message: REMOTE_ONLY,
+        },
+      });
+
+    // 1. Owner on List: real cause, Open setup guide, deployment-admin copy (not workspace-admin), Show what will be copied + clipboard text include real cause
+    viewerState.orgRole = "Owner";
+    viewerState.workspaceRole = "Owner";
+    const ownerList = renderSandboxes(<SandboxesListPage />, {
+      api: createWiredApi(async () => remoteOnlyListResponse()),
+    });
+    const ownerListPanel = await screen.findByTestId("sandboxes-recovery");
+    expect(ownerListPanel).toHaveAttribute("data-cause", "REASON");
+    expect(ownerListPanel).toHaveTextContent(/dedicated sandbox machine only/i);
+    expect(
+      within(ownerListPanel).getByTestId("recovery-action-open-setup-guide"),
+    ).toBeVisible();
+    const ownerCopyBtn = within(ownerListPanel).getByRole("button", {
+      name: "Copy request for your deployment admin",
+    });
+    expect(
+      within(ownerListPanel).queryByRole("button", {
+        name: "Copy request for your workspace admin",
+      }),
+    ).toBeNull();
+    fireEvent.click(
+      within(ownerListPanel).getByText("Show what will be copied"),
+    );
+    expect(ownerListPanel).toHaveTextContent(/connect a sandbox machine/i);
+    fireEvent.click(ownerCopyBtn);
+    await waitFor(() =>
+      expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
+        expect.stringMatching(/dedicated sandbox machine only/i),
+      ),
+    );
+    ownerList.unmount();
+
+    // 2. Member on List: real cause, NO Open setup guide, workspace-admin copy
+    viewerState.orgRole = "Member";
+    viewerState.workspaceRole = "Member";
+    const memberList = renderSandboxes(<SandboxesListPage />, {
+      api: createWiredApi(async () => remoteOnlyListResponse()),
+    });
+    const memberListPanel = await screen.findByTestId("sandboxes-recovery");
+    expect(memberListPanel).toHaveAttribute("data-cause", "REASON");
+    expect(memberListPanel).toHaveTextContent(/dedicated sandbox machine only/i);
+    expect(
+      within(memberListPanel).queryByTestId("recovery-action-open-setup-guide"),
+    ).toBeNull();
+    expect(
+      within(memberListPanel).getByRole("button", {
+        name: "Copy request for your workspace admin",
+      }),
+    ).toBeVisible();
+    memberList.unmount();
+
+    // 3. Owner on Detail (even when list caps has canEdit: false): real cause, deployment-admin handoff + setup guide (NOT workspace-admin)
+    viewerState.orgRole = "Owner";
+    viewerState.workspaceRole = "Owner";
+    const ownerDetailApi = createWiredApi(async (url) =>
+      String(url).endsWith("/workspace/sandboxes")
+        ? remoteOnlyListResponse()
+        : remoteOnlyDetailError(),
+    );
+    const ownerDetail = renderSandboxes(<SandboxDetailPage />, {
+      api: ownerDetailApi,
+      route: "/dashboard/sandboxes/sbx_0123456789abcdef01234567",
+    });
+    const ownerDetailState = await screen.findByTestId("sandbox-error-state");
+    expect(ownerDetailState).toHaveTextContent(/dedicated sandbox machine only/i);
+    expect(
+      within(ownerDetailState).getByRole("button", {
+        name: "Copy details for your deployment admin",
+      }),
+    ).toBeVisible();
+    expect(
+      within(ownerDetailState).queryByRole("button", {
+        name: "Copy request for your workspace admin",
+      }),
+    ).toBeNull();
+    expect(
+      within(ownerDetailState).getByRole("link", { name: "Open setup guide" }),
+    ).toBeVisible();
+    ownerDetail.unmount();
+
+    // 4. Member on Detail: real cause, workspace-admin request flow
+    viewerState.orgRole = "Member";
+    viewerState.workspaceRole = "Member";
+    const memberDetailApi = createWiredApi(async (url) =>
+      String(url).endsWith("/workspace/sandboxes")
+        ? remoteOnlyListResponse()
+        : remoteOnlyDetailError(),
+    );
+    renderSandboxes(<SandboxDetailPage />, {
+      api: memberDetailApi,
+      route: "/dashboard/sandboxes/sbx_0123456789abcdef01234567",
+    });
+    const memberDetailState = await screen.findByTestId("sandbox-error-state");
+    expect(memberDetailState).toHaveTextContent(/dedicated sandbox machine only/i);
+    expect(
+      within(memberDetailState).getByRole("button", {
+        name: "Copy request for your workspace admin",
+      }),
+    ).toBeVisible();
   });
 
   it("SandboxSettingsPage shows Owner admin guidance even when EE unavailableSandboxCaps sends canEdit: false", async () => {

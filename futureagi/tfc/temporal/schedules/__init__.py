@@ -14,6 +14,9 @@ Pattern:
 from tfc.temporal.schedules.agentcc_alerts import AGENTCC_ALERT_SCHEDULES
 from tfc.temporal.schedules.agentcc_batches import AGENTCC_BATCH_SCHEDULES
 from tfc.temporal.schedules.agentcc_managed import AGENTCC_MANAGED_SCHEDULES
+from tfc.temporal.schedules.agentcc_managed_tool_pricing import (
+    AGENTCC_MANAGED_TOOL_PRICING_SCHEDULES,
+)
 from tfc.temporal.schedules.agentcc_mcp_credentials import (
     AGENTCC_MCP_CREDENTIAL_SCHEDULES,
 )
@@ -62,6 +65,7 @@ ALL_SCHEDULES = [
     # FA -> Omega EE revocation events (READINESS 1.2a).
     *OMEGA_HOST_EVENT_SCHEDULES,
     *AGENTCC_MANAGED_SCHEDULES,
+    *AGENTCC_MANAGED_TOOL_PRICING_SCHEDULES,
     *AGENTCC_RETENTION_SCHEDULES,
     *AGENTCC_MCP_REVISION_SCHEDULES,
     *AGENTCC_MCP_CREDENTIAL_SCHEDULES,
@@ -117,6 +121,7 @@ __all__ = [
     "DEPLOYMENT_TELEMETRY_SCHEDULES",
     "HUB_SCHEDULES",
     "AGENTCC_MANAGED_SCHEDULES",
+    "AGENTCC_MANAGED_TOOL_PRICING_SCHEDULES",
     "AGENTCC_RETENTION_SCHEDULES",
     "AGENTCC_MCP_REVISION_SCHEDULES",
     "AGENTCC_MCP_CREDENTIAL_SCHEDULES",

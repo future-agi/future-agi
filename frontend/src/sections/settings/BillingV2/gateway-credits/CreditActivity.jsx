@@ -5,6 +5,9 @@ import Divider from "@mui/material/Divider";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 
+import { useDeploymentMode } from "src/hooks/useDeploymentMode";
+
+import { hasVisibleWallet } from "../useCentralBilling";
 import { useGatewayCreditSummary } from "./api";
 import CreditLedger from "./CreditLedger";
 import CreditStatement from "./CreditStatement";
@@ -38,12 +41,14 @@ Total.propTypes = {
 // the ledger and the monthly statement. It reads the credit summary from the
 // cache the Credits column already filled, and owns no checkout return.
 export default function CreditActivity() {
+  const { isCloud } = useDeploymentMode();
   const { data: summary } = useGatewayCreditSummary();
   const pending = Number(summary?.pending_settlement_usd || 0);
+  const showTotals = hasVisibleWallet(summary, isCloud);
 
   return (
     <Stack spacing={2.5} data-testid="credit-activity">
-      {summary?.enabled === true && (
+      {showTotals && (
         <Stack direction="row" spacing={4} flexWrap="wrap" useFlexGap>
           <Total
             label="Credited"

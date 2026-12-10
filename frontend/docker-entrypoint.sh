@@ -105,6 +105,19 @@ else
   echo "[entrypoint] warning: cannot write ${CONFIG_PATH}; serving the image's placeholder config (mount it writable on a read-only root filesystem)" >&2
 fi
 
+# Warn operators when Studio release config values are unset/empty so release
+# logs explicitly call out the fallback install-docs / Studio guide defaults.
+missing_studio_vars=""
+if [ -z "${VITE_OMEGA_CLI_PACKAGE:-}" ]; then
+  missing_studio_vars="${missing_studio_vars} VITE_OMEGA_CLI_PACKAGE"
+fi
+if [ -z "${VITE_OMEGA_STUDIO_DOCS_URL:-}" ]; then
+  missing_studio_vars="${missing_studio_vars} VITE_OMEGA_STUDIO_DOCS_URL"
+fi
+if [ -n "$missing_studio_vars" ]; then
+  echo "[entrypoint] warning: Studio release config variable(s) empty:${missing_studio_vars}; Studio tab will use fallback CLI install docs and default Studio guide URL" >&2
+fi
+
 # futureagi/standalone runs its own nginx and needs only config.js: with this
 # set, the listener settings below, this image's own, are neither checked nor
 # written, and no command runs. Not for the frontend image on its own.

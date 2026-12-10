@@ -104,7 +104,7 @@ export const UNIFIED_COMPARISON_GROUPS = Object.freeze([
         values: Object.freeze(["1", "8", "32", "Custom"]),
       }),
       Object.freeze({
-        label: "Sandbox Burst Pack (+50 concurrent sandboxes)",
+        label: "Dedicated Warm Pool (50 warm-pool microVMs)",
         values: Object.freeze(["—", "+$200/mo", "+$200/mo", "Custom"]),
       }),
       Object.freeze({

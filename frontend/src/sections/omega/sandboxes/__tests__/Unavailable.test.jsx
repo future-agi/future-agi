@@ -501,7 +501,6 @@ async function findRecoveryPanel(cause) {
 
 describe("Sandboxes off: who turns them on, and one next step", () => {
   it.each([
-    ["the sandbox-machine-only reason", REMOTE_ONLY_REASON, NEUTRAL_FINDING],
     [
       "a reason that restates the title",
       "  sandboxes are NOT available on this deployment. Ask the team that runs it.  ",
@@ -526,6 +525,17 @@ describe("Sandboxes off: who turns them on, and one next step", () => {
     expect(state.textContent.split(OFF_TITLE)).toHaveLength(2);
   });
 
+  it("OME-1390: surfaces EE's remote-only sandbox machine reason instead of hiding it as neutral", async () => {
+    const { api } = listAnswering(200, offList(REMOTE_ONLY_REASON));
+    renderSandboxes(<SandboxesListPage />, { api });
+    const state = await findRecoveryPanel("REASON");
+    expect(
+      within(state).getByRole("heading", { name: OFF_RIGHT_NOW }),
+    ).toBeVisible();
+    expect(state).toHaveTextContent(/dedicated sandbox machine only/i);
+    expect(state).not.toHaveTextContent(NEUTRAL_FINDING);
+  });
+
   it("shows the canonical artifact store and accounts cause", async () => {
     const { api } = listAnswering(200, offList(ARTIFACT_REASON));
     renderSandboxes(<SandboxesListPage />, { api });
@@ -540,7 +550,7 @@ describe("Sandboxes off: who turns them on, and one next step", () => {
   });
 
   it("no longer uses the old line anywhere it shows", () => {
-    for (const message of [null, EE_DEFAULT_REASON, REMOTE_ONLY_REASON]) {
+    for (const message of [null, EE_DEFAULT_REASON]) {
       const copy = errorCopy({
         state: "error",
         status: 409,
@@ -550,6 +560,14 @@ describe("Sandboxes off: who turns them on, and one next step", () => {
       expect(copy.description).toBe(OFF_NEEDS_MEMBER);
       expect(copy.description).not.toBe(OLD_OFF_NEEDS);
     }
+    const remoteCopy = errorCopy({
+      state: "error",
+      status: 409,
+      code: "sandboxes_unavailable",
+      message: REMOTE_ONLY_REASON,
+    });
+    expect(remoteCopy.description).toMatch(/dedicated sandbox machine only/i);
+    expect(remoteCopy.description).not.toBe(OLD_OFF_NEEDS);
   });
 
   it("offers the setup guide alongside the primary request when an admin has a confirmed missing host", async () => {
@@ -579,7 +597,7 @@ describe("Sandboxes off: who turns them on, and one next step", () => {
 
   it("gives a copyable request when an older EE's 503 says nothing about the reader", async () => {
     const { api } = listAnswering(503, {
-      error: { code: "sandboxes_unavailable", message: REMOTE_ONLY_REASON },
+      error: { code: "sandboxes_unavailable", message: EE_DEFAULT_REASON },
     });
     renderSandboxes(<SandboxesListPage />, { api });
     const state = await findRecoveryPanel("SERVICE");
@@ -598,7 +616,7 @@ describe("Sandboxes off: who turns them on, and one next step", () => {
     async (_name, canEdit) => {
       const api = fakeApi({
         settings: vi.fn(async () =>
-          offSettings(REMOTE_ONLY_REASON, { canEdit }),
+          offSettings(EE_DEFAULT_REASON, { canEdit }),
         ),
       });
       renderSandboxes(<SandboxSettingsPage />, { api });
@@ -616,7 +634,7 @@ describe("Sandboxes off: who turns them on, and one next step", () => {
       if (url.startsWith(files))
         return json(409, {
           schemaVersion: SCHEMA,
-          error: { code: "sandboxes_unavailable", message: REMOTE_ONLY_REASON },
+          error: { code: "sandboxes_unavailable", message: EE_DEFAULT_REASON },
         });
       throw new TypeError(`Unexpected request to ${url}`);
     });
@@ -635,7 +653,7 @@ describe("Sandboxes off: a sandbox's own pages give the same next step", () => {
       state: "error",
       status: 409,
       code: "sandboxes_unavailable",
-      message: REMOTE_ONLY_REASON,
+      message: EE_DEFAULT_REASON,
     });
 
   it.each([
@@ -646,7 +664,7 @@ describe("Sandboxes off: a sandbox's own pages give the same next step", () => {
     async (_name, canEdit) => {
       const sandbox = sandboxView();
       const api = fakeApi({
-        list: vi.fn(async () => offList(REMOTE_ONLY_REASON, { canEdit })),
+        list: vi.fn(async () => offList(EE_DEFAULT_REASON, { canEdit })),
         get: vi.fn(async () => {
           throw OFF_ERROR();
         }),
@@ -670,7 +688,7 @@ describe("Sandboxes off: a sandbox's own pages give the same next step", () => {
   ])("the Files tab gives %s the right next step", async (_name, canEdit) => {
     const sandbox = sandboxView();
     const api = fakeApi({
-      list: vi.fn(async () => offList(REMOTE_ONLY_REASON, { canEdit })),
+      list: vi.fn(async () => offList(EE_DEFAULT_REASON, { canEdit })),
       listFiles: vi.fn(async () => {
         throw OFF_ERROR();
       }),
@@ -1134,11 +1152,9 @@ describe("List deployment recovery over real JSON responses", () => {
   );
 
   it.each(
-    [
-      ["unknown reason", "Sandboxes are paused for this region."],
-      ["machine-only prose", REMOTE_ONLY_REASON],
-    ].flatMap(([kind, reason]) =>
-      [200, 409, 503].map((status) => [kind, status, reason]),
+    [["unknown reason", "Sandboxes are paused for this region."]].flatMap(
+      ([kind, reason]) =>
+        [200, 409, 503].map((status) => [kind, status, reason]),
     ),
   )(
     "L001 keeps %s off the page and clipboard on HTTP %i without inferring a missing host",
@@ -1166,6 +1182,29 @@ describe("List deployment recovery over real JSON responses", () => {
           finding,
           "Please pass this to the deployment admin and ask them to check Sandboxes and restore access.",
           service ? ["Status: 503"] : [],
+        ),
+      );
+    },
+  );
+
+  it.each([200, 409, 503])(
+    "OME-1390 surfaces the canonical remote-only sandbox machine cause on HTTP %i for Member",
+    async (status) => {
+      selectMember();
+      if (status === 200) readRefusal(status, REMOTE_ONLY_REASON);
+      else readRefusal(status, undefined, { message: REMOTE_ONLY_REASON });
+      const panel = await offPanel();
+      const canonical =
+        "This deployment runs sandboxes on a dedicated sandbox machine only and has no local container engine configured.";
+      expect(panel.getByText(canonical)).toBeVisible();
+      expect(panel.getByText(OFF_RIGHT_NOW)).toBeVisible();
+      expectNoSetup(panel);
+      await copyAndExpectPreview(
+        panel,
+        "your workspace admin",
+        requestBytes(
+          canonical,
+          "Please pass this to the deployment admin and ask them to connect a sandbox machine to this deployment.",
         ),
       );
     },

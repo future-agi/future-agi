@@ -249,11 +249,14 @@ class TestManagedMcpBillingP1_1:
 
 class TestRetentionIntegrityP1_2:
     def test_zero_dollar_plans_map_to_developer_tier(self):
-        for plan in ("free", "developer", "payg", "boost", "startup"):
+        for plan in ("free", "developer"):
             assert PLAN_TO_RETENTION_TIER[plan] == "developer"
-        assert PLAN_TO_RETENTION_TIER["team"] == "team"
-        assert PLAN_TO_RETENTION_TIER["business"] == "business"
-        assert PLAN_TO_RETENTION_TIER["enterprise"] == "enterprise"
+        for plan in ("payg", "startup", "team"):
+            assert PLAN_TO_RETENTION_TIER[plan] == "team"
+        for plan in ("boost", "scale", "business"):
+            assert PLAN_TO_RETENTION_TIER[plan] == "business"
+        for plan in ("enterprise", "custom"):
+            assert PLAN_TO_RETENTION_TIER[plan] == "enterprise"
 
     def test_resolve_org_plan_config_excludes_pending_payment_and_reads_real_observe_days(self):
         org = _fake_org("RetContractOrg")
@@ -359,10 +362,14 @@ class TestRetentionIntegrityP1_2:
             patch.object(retention_svc.transaction, "atomic", return_value=nullcontext()),
             patch.object(Entitlements, "invalidate_cache"),
         ):
-            # Upgrade traces to 90d & gateway_logs to observe_100 on Team
+            # 60d is not offered on Team (only 30d and 90d, matching billing.yaml)
+            with pytest.raises(RetentionPolicyError):
+                apply_retention_change(org, {"gateway_logs": 60}, stored_gb_map={})
+
+            # Upgrade traces & gateway_logs to 90d & observe_100 on Team
             apply_retention_change(
                 org,
-                {"traces": 90, "gateway_logs": 60, "gateway_log_storage_mode": "observe_100"},
+                {"traces": 90, "gateway_logs": 90, "gateway_log_storage_mode": "observe_100"},
                 stored_gb_map={},
             )
             assert get_effective_retention_days(str(org.pk), "traces") == 90
