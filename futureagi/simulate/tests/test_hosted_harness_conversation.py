@@ -2828,8 +2828,14 @@ def _detail_matching_the_list(conversation, job):
     tally = receipt_outcome_counts([job.pk]).get(
         job.pk, {"by_status": {}, "no_score_by_status": {}}
     )
+    # receipt_counts has no cancelled key; the tally's by_status does.
     listed = {
-        outcome: count for outcome, count in receipt_counts(tally).items() if count
+        outcome: count
+        for outcome, count in {
+            **receipt_counts(tally),
+            "cancelled": tally["by_status"].get("cancelled", 0),
+        }.items()
+        if count
     }
     assert dict(Counter(call["outcome"] for call in calls)) == listed
     return calls
@@ -2911,7 +2917,7 @@ def test_chat_run_detail_shows_only_the_replacement_after_a_partial_rerun(
     run, hosted, conversation = _chat_run(organization, workspace)
     job, _ = hosted
     _seal(run, hosted, "keep", "agent", allocated=True)
-    _, replace = _seal(run, hosted, "replace", "agent", allocated=True)
+    replace_call, replace = _seal(run, hosted, "replace", "agent", allocated=True)
     job.payload["metadata"] = {
         "rerun_execution_keys": ["replace"],
         "attempt_cycle_start": 2,
@@ -2938,6 +2944,7 @@ def test_chat_run_detail_shows_only_the_replacement_after_a_partial_rerun(
     replace.save(update_fields=["attempt", "attempt_number", "status", "body"])
     job.current_attempt_number = 2
     job.save(update_fields=["current_attempt_number"])
+    _graded_as(replace_call, "errored")
 
     calls = _detail_matching_the_list(conversation, job)
     assert _shown(calls) == [(1, "errored", "failed"), (2, "passed", "errored")]
