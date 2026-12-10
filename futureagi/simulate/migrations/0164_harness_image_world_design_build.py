@@ -6,7 +6,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("simulate", "0162_alter_harnessagentversionruntime_source_kind"),
+        ("simulate", "0163_hostedharnessscenario_surface"),
     ]
 
     operations = [
