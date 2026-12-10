@@ -4,7 +4,16 @@ from django.core.exceptions import FieldDoesNotExist
 from django.db import models
 from django.db.models import Model, QuerySet
 
+from tfc.middleware.workspace_context import no_workspace_access_bound
+
 M = TypeVar("M", bound=Model)
+
+#: Request attribute that authentication sets on every request it binds a scope
+#: to. True means the request resolved no organization, or the caller is below
+#: organization Admin and has no seat in a workspace of the organization:
+#: ``request.workspace`` stays None and the request reads no workspace-owned
+#: rows. False for every other request.
+NO_WORKSPACE_ACCESS = "no_workspace_access"
 
 
 def _has_organization_id(model):
@@ -90,15 +99,17 @@ def _reads_every_workspace(request: Any) -> bool:
     user = getattr(request, "user", None)
     if user is None or not getattr(user, "is_authenticated", False):
         return False
+    # Checked before the organization lookup: a user object without the rule
+    # reads no workspace, with no query.
+    has_global_workspace_access = getattr(user, "has_global_workspace_access", None)
+    if has_global_workspace_access is None:
+        return False
     organization = getattr(request, "organization", None)
     if not organization:
         from accounts.utils import get_user_organization
 
         organization = get_user_organization(user)
     if not organization:
-        return False
-    has_global_workspace_access = getattr(user, "has_global_workspace_access", None)
-    if has_global_workspace_access is None:
         return False
     return bool(has_global_workspace_access(organization))
 
@@ -137,6 +148,65 @@ def limit_without_workspace(queryset: QuerySet[M], request: Any) -> QuerySet[M]:
     return without_workspace(queryset, request)
 
 
+def has_no_workspace_access(request: Any) -> bool:
+    """Whether authentication marked ``request`` (see ``NO_WORKSPACE_ACCESS``)."""
+    return getattr(request, NO_WORKSPACE_ACCESS, False) is True
+
+
+def withholds_workspace_rows(request: Any = None) -> bool:
+    """Whether a read that resolved no workspace answers no workspace rows.
+
+    True when authentication marked ``request``, or while it has bound a marked
+    request's context (``no_workspace_access_bound``), so a read that has no
+    request object at hand answers the same. Only marked HTTP requests set
+    either; tasks, jobs and management commands, Admins and Owners without a
+    workspace, and every other request get False.
+    """
+    return has_no_workspace_access(request) or no_workspace_access_bound()
+
+
+def no_rows_q() -> models.Q:
+    """A filter that matches no row."""
+    return models.Q(pk__isnull=True)
+
+
+def reads_no_workspace_rows(request: Any) -> bool:
+    """Whether ``request`` reads no workspace-owned rows at all.
+
+    True when authentication marked the request, or when it resolved no
+    workspace and the user is not an organization Admin or Owner. An Admin or
+    Owner without a workspace reads every workspace of the organization, and a
+    request with a workspace reads that workspace, as before. ``None`` (no
+    request, as in tasks) is False.
+    """
+    if request is None:
+        return False
+    if has_no_workspace_access(request):
+        return True
+    if getattr(request, "workspace", None) is not None:
+        return False
+    return not _reads_every_workspace(request)
+
+
+def no_workspace_q(request: Any) -> models.Q:
+    """Workspace filter for a request-bound read that resolved no workspace.
+
+    ``Q()`` (every workspace of the organization) for an organization Admin or
+    Owner; a filter that matches no row when :func:`reads_no_workspace_rows`
+    holds for a signed-in caller, for a marked request, or inside a marked
+    request's context (:func:`withholds_workspace_rows`). A request object with
+    no signed-in user, as internal jobs build one, keeps ``Q()``.
+    """
+    if withholds_workspace_rows(request):
+        return no_rows_q()
+    user = getattr(request, "user", None)
+    if getattr(user, "is_authenticated", False) is not True:
+        return models.Q()
+    if reads_no_workspace_rows(request):
+        return no_rows_q()
+    return models.Q()
+
+
 def for_request_organization(queryset: QuerySet[M], request: Any) -> QuerySet[M]:
     """Use the request organization, then active membership; neither means no rows."""
     organization = getattr(request, "organization", None)
@@ -157,6 +227,9 @@ class BaseModelViewSetMixin:
     Mixin for ViewSets that automatically applies workspace and organization
     filtering using the per-request ``request.workspace`` / ``request.organization``
     attributes set by authentication.
+
+    A request that resolved no workspace reads nothing unless the user is an
+    organization Admin or Owner (see :func:`reads_no_workspace_rows`).
 
     Usage:
     class MyViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
@@ -186,6 +259,12 @@ class BaseModelViewSetMixin:
                 f"ViewSet {self.__class__.__name__} must have either a 'queryset' attribute "
                 f"or a 'serializer_class' with a 'model' in Meta, or override 'get_queryset'"
             )
+
+        # No workspace for a caller below organization Admin, or a request
+        # authentication marked: no rows, rather than every workspace of the
+        # organization. Admins and Owners without one read the organization.
+        if reads_no_workspace_rows(getattr(self, "request", None)):
+            return queryset.none()
 
         # Apply workspace filtering from the per-request attribute
         request = getattr(self, "request", None)

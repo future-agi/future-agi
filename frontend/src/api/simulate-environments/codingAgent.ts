@@ -8,6 +8,7 @@ import {
 import type {
   AgentFixAttemptVerdictApi,
   AgentFixCodingAgentBriefApi,
+  AgentFixFailureApi,
   AgentFixRunApi,
   CapabilitiesResponseApi,
 } from "src/generated/api-contracts/api.schemas";
@@ -49,6 +50,37 @@ export function useCodingAgentAttemptsEnabled(): boolean {
 export const isOutsideAttempt = (
   fix: Partial<Pick<AgentFixRunApi, "request">> | null | undefined,
 ): boolean => fix?.request?.outside_candidate?.number != null;
+
+// Transient locks while another Epoch is running or starting in the environment:
+// the user can still copy the brief and fix locally, and submit once it ends.
+const ACTIVE_EPOCH_BLOCKER_CODES = new Set([
+  "fix_run_active",
+  "issue_epoch_measuring",
+]);
+
+type BriefBlocker =
+  | Pick<AgentFixFailureApi, "code" | "message">
+  | null
+  | undefined;
+
+type BriefCopyCandidate = Pick<
+  AgentFixCodingAgentBriefApi,
+  "blocked" | "instructions" | "targets" | "attempts"
+>;
+
+export const isActiveEpochBlocker = (blocked: BriefBlocker): boolean =>
+  Boolean(blocked?.code && ACTIVE_EPOCH_BLOCKER_CODES.has(blocked.code));
+
+export const isBriefCopyable = (
+  brief: BriefCopyCandidate | null | undefined,
+): boolean => {
+  if (!brief?.instructions?.trim()) return false;
+  if (!brief.targets?.length) return false;
+  if (!brief.attempts || brief.attempts.used >= brief.attempts.max) {
+    return false;
+  }
+  return !brief.blocked || isActiveEpochBlocker(brief.blocked);
+};
 
 export async function getCodingAgentBrief(
   sourceRunId: string,

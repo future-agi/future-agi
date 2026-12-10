@@ -45,7 +45,7 @@ from model_hub.utils.dataset_optimization import (
 from tfc.temporal.dataset_optimization.client import (
     cancel_dataset_optimization,
 )
-from tfc.utils.base_viewset import BaseModelViewSetMixin
+from tfc.utils.base_viewset import BaseModelViewSetMixin, no_workspace_q
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.errors import format_validation_error
 from tfc.utils.general_methods import GeneralMethods
@@ -65,7 +65,8 @@ class DatasetOptimizationPagination(ExtendedPageNumberPagination):
 def _request_workspace_filter(request, field_name="column__dataset__workspace"):
     workspace = getattr(request, "workspace", None)
     if workspace is None:
-        return Q()
+        # Every workspace for an organization Admin or Owner, else none.
+        return no_workspace_q(request)
     if getattr(workspace, "is_default", False):
         organization = getattr(workspace, "organization", None)
         query = Q(**{field_name: workspace})

@@ -10,6 +10,7 @@ from channels.generic.websocket import AsyncJsonWebsocketConsumer
 from django.conf import settings
 
 from sockets.membership import MembershipSocketGuard, user_socket_group
+from sockets.no_workspace import mark_socket, refuse_marked_socket
 from sockets.org_scope import epoch_updates_group, resolve_socket_organization
 from sockets.saml_guard import SamlSocketGuard
 from sockets.workspace_access import (
@@ -75,6 +76,8 @@ class SimulationUpdateConsumer(AsyncJsonWebsocketConsumer):
         if org_id is None:
             await self._reject(4002)
             return
+        if await refuse_marked_socket(self):
+            return
         self.organization_id = str(org_id)
 
         # Parse query string using parse_qs for proper URL-decoding
@@ -125,7 +128,10 @@ class SimulationUpdateConsumer(AsyncJsonWebsocketConsumer):
             self._subscriber_task = asyncio.create_task(self._subscribe_redis())
 
     async def _get_organization_id(self):
-        return await resolve_socket_organization(self.scope, self.scope.get("user"))
+        user = self.scope.get("user")
+        org_id = await resolve_socket_organization(self.scope, user)
+        await mark_socket(self.scope, user, org_id)
+        return org_id
 
     async def _has_global_workspace_access(self) -> bool:
         return bool(await has_global_workspace_access(self.user, self.organization_id))
