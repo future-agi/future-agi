@@ -17,11 +17,14 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/cost"
+	"github.com/futureagi/agentcc-gateway/internal/plugins/logging"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/tokenizer"
 )
@@ -505,7 +508,7 @@ func TestUpstreamErrorEventIsRecorded(t *testing.T) {
 	}
 }
 
-func relayResponsesStream(t *testing.T, stream string, headers map[string]string) (*httptest.ResponseRecorder, *capturePlugin) {
+func relayResponsesStream(t *testing.T, stream string, headers map[string]string, plugins ...pipeline.Plugin) (*httptest.ResponseRecorder, *capturePlugin) {
 	t.Helper()
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != responsesRoute.path {
@@ -517,7 +520,7 @@ func relayResponsesStream(t *testing.T, stream string, headers map[string]string
 	}))
 	t.Cleanup(upstream.Close)
 	capture := &capturePlugin{}
-	srv := streamingServer(t, upstream.URL, capture)
+	srv := streamingServer(t, upstream.URL, append(plugins, capture)...)
 	shutdownOnCleanup(t, srv)
 	w := httptest.NewRecorder()
 	srv.httpServer.Handler.ServeHTTP(w, streamRequest(t, "", responsesRoute, headers))
@@ -526,10 +529,14 @@ func relayResponsesStream(t *testing.T, stream string, headers map[string]string
 
 const responsesDiagnosticMarker = "provider diagnostic text"
 const responsesRateLimitDiagnostic = `{"code":"rate_limit_exceeded","message":"` + responsesDiagnosticMarker + `"}`
+const responsesMessageDiagnostic = `{"message":"` + responsesDiagnosticMarker + `"}`
+const responsesTaggedDiagnostic = `{"object":"error","output":[],"message":"` + responsesDiagnosticMarker + `"}`
 const responsesFailedEnvelope = `{"type":"response.failed","sequence_number":2,` +
-	`"response":{"id":"resp_1","status":"failed",` +
+	`"response":{"id":"resp_1","status":"failed","model":"` + responsesDiagnosticMarker + `",` +
 	`"error":{"type":"permission_error","message":"` + responsesDiagnosticMarker + `"},` +
-	`"usage":{"input_tokens":11,"output_tokens":7,"total_tokens":18,"provider_detail":"` + responsesDiagnosticMarker + `"}}}`
+	`"usage":{"input_tokens":11,"output_tokens":7,"total_tokens":18,"provider_detail":"` + responsesDiagnosticMarker + `",` +
+	`"input_tokens_details":{"cached_tokens":3,"note":"` + responsesDiagnosticMarker + `"},` +
+	`"cost":{"currency":"USD","total_cost":0.01,"note":"` + responsesDiagnosticMarker + `"}}}}`
 
 func TestResponsesStreamFailureMapping(t *testing.T) {
 	const marker = responsesDiagnosticMarker
@@ -587,17 +594,107 @@ func TestResponsesStreamFailureMapping(t *testing.T) {
 				if usage := event.Response.Usage; usage.InputTokens != 11 || usage.OutputTokens != 7 || usage.TotalTokens != 18 {
 					t.Errorf("client usage = %+v, want 11 input, 7 output and 18 total tokens", usage)
 				}
-				if usage := capture.usage.Load(); usage == nil || usage.TotalTokens != 18 {
-					t.Errorf("recorded usage = %+v, want 18 tokens", usage)
-				}
 			} else if event.Code != tc.wantCode || event.Message != tc.wantMessage {
 				t.Errorf("top-level error = %s %q", event.Code, event.Message)
+			}
+			if usage := capture.usage.Load(); usage == nil || usage.TotalTokens != 18 || capture.estimated.Load() {
+				t.Errorf("recorded usage = %+v, want the provider's 18 tokens", usage)
 			}
 			if detail.Code != tc.wantCode || detail.Message != tc.wantMessage {
 				t.Errorf("error = %+v, want %s %q", detail, tc.wantCode, tc.wantMessage)
 			}
 			if capture.runs.Load() != 1 || capture.status.Load() != tc.wantStatus {
 				t.Errorf("post-plugins ran %d times with status %d, want once with %d", capture.runs.Load(), capture.status.Load(), tc.wantStatus)
+			}
+		})
+	}
+}
+
+func TestResponsesFailureRequestLogCarriesAccounting(t *testing.T) {
+	const alias, target = "responses-alias", "gpt-4o"
+	const failed = "data: " + responsesFailedEnvelope + "\n\n"
+	db := modeldb.New(map[string]*modeldb.ModelInfo{
+		target: {Pricing: modeldb.PricingInfo{InputPerToken: 0.001, OutputPerToken: 0.002}},
+	}, nil)
+	for _, tc := range []struct {
+		name, upstream, wantBody string
+		stream                   bool
+		status                   int
+	}{
+		{"failed JSON response", responsesFailedEnvelope, "provider_403", false, http.StatusForbidden},
+		{"failed event", failed, "event: response.failed", true, http.StatusOK},
+		{"trailing usage", "event: permission_error\ndata: " + responsesMessageDiagnostic + "\n\n" + failed, "event: error", true, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != responsesRoute.path {
+					io.WriteString(w, `{"data":[]}`)
+					return
+				}
+				var req models.ResponsesRequest
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Model != target {
+					t.Errorf("upstream model = %q, want %q; decode error = %v", req.Model, target, err)
+				}
+				if tc.stream {
+					w.Header().Set("Content-Type", "text/event-stream")
+				} else {
+					w.Header().Set("Content-Type", "application/json")
+				}
+				io.WriteString(w, tc.upstream)
+			}))
+			t.Cleanup(upstream.Close)
+			var received safeBuffer
+			hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(&received, r.Body)
+			}))
+			t.Cleanup(hook.Close)
+			logs := logging.New(config.RequestLoggingConfig{Enabled: true, IncludeBodies: true}, nil)
+			logs.SetFlusher(logging.NewLogFlusher(hook.URL, "", time.Hour, 10))
+			const key = "sk-test-responses-accounting"
+			keys := auth.NewKeyStore(config.AuthConfig{Keys: []config.AuthKeyConfig{{Key: key, KeyType: "managed"}}})
+			capture := &capturePlugin{}
+			price := cost.New(true, func() *modeldb.ModelDB { return db }, nil, nil)
+			srv := streamingServer(t, upstream.URL, authplugin.New(keys, true), price, logs, capture)
+			shutdownOnCleanup(t, srv)
+			if err := srv.handlers.registry.ReloadRouter(config.RoutingConfig{Targets: map[string][]config.RoutingTargetConfig{
+				alias: {{Provider: "openai", ModelOverride: target}},
+			}}); err != nil {
+				t.Fatal(err)
+			}
+			route := responsesRoute
+			route.body = fmt.Sprintf(`{"model":%q,"input":"hi","stream":%t}`, alias, tc.stream)
+			w := httptest.NewRecorder()
+			srv.httpServer.Handler.ServeHTTP(w, streamRequest(t, "", route, map[string]string{"Authorization": "Bearer " + key}))
+			logs.Close()
+			if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.wantBody) || strings.Contains(w.Body.String(), responsesDiagnosticMarker) {
+				t.Fatalf("expected a mapped failure, got %d %s", w.Code, w.Body.String())
+			}
+			u := capture.usage.Load()
+			if u == nil || u.CachedTokens() != 3 {
+				t.Fatalf("accounting usage = %+v, want 3 cached tokens", u)
+			}
+			var reported struct {
+				Currency string  `json:"currency"`
+				Total    float64 `json:"total_cost"`
+			}
+			encoded, err := json.Marshal(u)
+			if err != nil || strings.Contains(string(encoded), responsesDiagnosticMarker) || json.Unmarshal(u.Extra["cost"], &reported) != nil || reported.Currency != "USD" || reported.Total != 0.01 {
+				t.Fatalf("expected accounting fields and a USD price, got %s", encoded)
+			}
+
+			raw := received.String()
+			var batch struct {
+				Logs []logging.TraceRecord `json:"logs"`
+			}
+			if err := json.Unmarshal([]byte(raw), &batch); err != nil || len(batch.Logs) != 1 || strings.Contains(raw, responsesDiagnosticMarker) {
+				t.Fatalf("expected one request log without provider diagnostics, got %q", raw)
+			}
+			row := batch.Logs[0]
+			if row.Metadata["key_type"] != "managed" || row.StatusCode != http.StatusForbidden || row.PromptTokens != 11 || row.CompletionTokens != 7 || row.TotalTokens != 18 || row.ResponseBody != nil {
+				t.Fatalf("expected a managed-key failure with counts 11/7/18 and no response body, got %s", raw)
+			}
+			if row.Model != alias || row.ResolvedModel != target || row.Metadata["cost"] != "0.025000" {
+				t.Errorf("expected %q routed to %q to cost 0.025 USD, got %s", alias, target, raw)
 			}
 		})
 	}
@@ -798,6 +895,36 @@ func TestResponsesNamedFailureWithoutDetails(t *testing.T) {
 	}
 }
 
+func TestResponsesStreamMessageDiagnostic(t *testing.T) {
+	stream := upstreamStreamFor(responsesRoute)
+	for _, tc := range []struct{ name, prefix string }{
+		{"data only", ""},
+		{"default event", "event: message\n"},
+		{"completed event", "event: response.completed\n"},
+		{"incomplete event", "event: response.incomplete\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			frame := tc.prefix + "data: " + responsesMessageDiagnostic + "\n\n"
+			w, capture := relayResponsesStream(t, stream.head+frame+stream.tail, nil)
+			tail, ok := strings.CutPrefix(w.Body.String(), stream.head)
+			frames := sseFrames(tail)
+			if w.Code != http.StatusOK || !ok || len(frames) != 1 || frames[0].event != "error" || strings.Contains(tail, responsesDiagnosticMarker) {
+				t.Fatalf("want deltas followed by one gateway error, got %d %q", w.Code, w.Body.String())
+			}
+			want := models.UpstreamRejection(http.StatusBadGateway)
+			if code, message := streamError(t, tail); code != want.Code || message != want.Message {
+				t.Errorf("error = %s %q, want %s %q", code, message, want.Code, want.Message)
+			}
+			if capture.runs.Load() != 1 || capture.status.Load() != http.StatusBadGateway {
+				t.Errorf("post-plugins ran %d times with status %d, want once with 502", capture.runs.Load(), capture.status.Load())
+			}
+			if usage := capture.usage.Load(); usage == nil || usage.TotalTokens != 18 || capture.estimated.Load() {
+				t.Errorf("recorded usage = %+v, want the provider's 18 tokens", usage)
+			}
+		})
+	}
+}
+
 func TestResponsesStreamFraming(t *testing.T) {
 	const marker = responsesDiagnosticMarker
 	const partial = `data: {"type":"error","code":429,"message":"` + marker + `"`
@@ -816,6 +943,10 @@ func TestResponsesStreamFraming(t *testing.T) {
 		{"named error with bare data", "event: error\ndata\n\n" + stream.tail, "", 502},
 		{"data-only rate limit", `data: {"type":"rate_limit_error","message":"` + marker + `"}` + "\n\n" + stream.tail, "", 429},
 		{"named rate limit", "event: rate_limit_error\ndata: " + `{"message":"` + marker + `"}` + "\n\n" + stream.tail, "", 429},
+		{"named rate limit with generic type", "event: rate_limit_error\ndata: " + `{"type":"error","message":"` + marker + `"}` + "\n\n" + stream.tail, "", 429},
+		{"named rate limit with permission type", "event: rate_limit_error\ndata: " + `{"type":"permission_error","message":"` + marker + `"}` + "\n\n" + stream.tail, "", 502},
+		{"default event with error object", "event: message\ndata: " + responsesTaggedDiagnostic + "\n\n", "", 502},
+		{"delta event with error object", "event: response.output_text.delta\ndata: " + responsesTaggedDiagnostic + "\n\n", "", 502},
 		{"data-only server error", `data: {"type":"server_error","message":"` + marker + `"}` + "\n\n" + stream.tail, "", 502},
 		{"repeated event type", `data: {"type":"error","TYPE":"response.completed","message":"` + marker + `"}` + "\n\n" + stream.tail, "", 502},
 		{"repeated response status", `data: {"type":"response.completed","response":{"status":"failed","status":"completed","message":"` + marker + `"}}` + "\n\n" + stream.tail, "", 502},

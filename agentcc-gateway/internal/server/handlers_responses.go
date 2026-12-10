@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/plugins/cost"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
@@ -119,6 +120,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 					models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON in request body: "+err.Error()))
 					return
 				}
+				rc.ResolvedModel = upstreamModel
 			}
 		}
 	}
@@ -144,6 +146,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 				models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON in request body: "+err.Error()))
 				return
 			}
+			rc.ResolvedModel = upstreamModel
 		}
 	}
 
@@ -189,7 +192,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 			return apiErr
 		}
 		// Compatible providers may omit the object tag but still send an output array.
-		if result.Object.value != "response" && !bytes.HasPrefix(result.Output.value, []byte("[")) {
+		if result.Object.value != "response" && (result.Object.seen || !bytes.HasPrefix(result.Output.value, []byte("["))) {
 			return models.UpstreamRejection(http.StatusOK)
 		}
 		result.applyUsage(callRC)
@@ -364,17 +367,17 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 			if apiErr, failed := payload.classifyFailure(ev.Name, rc); apiErr != nil {
 				rc.AddError(apiErr)
 				ev = responsesFailureEvent(apiErr, payload.SequenceNumber, failed)
-				var upstream io.Reader
-				if failed != nil {
-					upstream = stream
+				if failed == nil {
+					endRelay(ctx, w, flusher, rc, ev, nil, func(detach bool) {
+						readResponsesTerminalUsage(ctx, events, rc)
+						finalize(detach || ctx.Err() != nil)
+					})
+				} else {
+					endRelay(ctx, w, flusher, rc, ev, stream, finalize)
 				}
-				endRelay(ctx, w, flusher, rc, ev, upstream, finalize)
 				return
 			}
-			eventType := ev.Name
-			if eventType == "" {
-				eventType = payload.Type.value
-			}
+			eventType := payload.eventType(ev.Name)
 			switch {
 			case eventType == "":
 				fail(models.UpstreamRejection(http.StatusOK))
@@ -405,6 +408,32 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		case ctx.Err() != nil:
 			fail(ctx.Err())
 			return
+		}
+	}
+}
+
+// After a generic error the provider can still report authoritative usage. Read
+// from the same buffered, request-bound stream without relaying another event.
+func readResponsesTerminalUsage(ctx context.Context, events *streaming.EventReader, rc *models.RequestContext) {
+	for ctx.Err() == nil {
+		ev, err := events.Next()
+		if err != nil {
+			return
+		}
+		var p responsesPayload
+		if json.Unmarshal(ev.Data(), &p) != nil {
+			continue
+		}
+		switch p.eventType(ev.Name) {
+		case "response.completed", "response.incomplete", "response.failed":
+			result := &p.responsesResult
+			if p.Response.seen {
+				result = &p.Response.value
+			}
+			if usage := result.failureUsage(); usage != nil {
+				rc.Response.Usage = usage
+				return
+			}
 		}
 	}
 }
@@ -551,6 +580,7 @@ func (f *responsesField[T]) UnmarshalJSON(data []byte) error {
 }
 
 type responsesFailureFields struct {
+	Object  responsesField[string]           `json:"object"`
 	Type    responsesField[string]           `json:"type"`
 	Code    responsesField[json.RawMessage]  `json:"code"`
 	Message responsesField[*json.RawMessage] `json:"message"`
@@ -560,10 +590,16 @@ type responsesFailureFields struct {
 
 type responsesPayload struct {
 	responsesResult
-	Object         responsesField[string]          `json:"object"`
 	Output         responsesField[json.RawMessage] `json:"output"`
 	Response       responsesField[responsesResult] `json:"response"`
 	SequenceNumber *int64                          `json:"sequence_number"`
+}
+
+func (p *responsesPayload) eventType(name string) string {
+	if name == "" || name == "message" {
+		return p.Type.value
+	}
+	return name
 }
 
 func responsesFailureType(label string) bool {
@@ -576,23 +612,30 @@ func responsesFailureType(label string) bool {
 func (p *responsesPayload) classifyFailure(eventName string, rc *models.RequestContext) (*models.APIError, *responsesResult) {
 	result := &p.responsesResult
 	var failed *responsesResult
-	var status int
 	if eventName == "response.failed" || p.Type.value == "response.failed" {
 		if p.Response.seen {
 			result = &p.Response.value
 		}
 		failed = result
-		status = result.diagnosticStatus("response.failed")
-	} else if status = p.Response.value.diagnosticStatus(""); status != 0 {
+		if !responsesFailureType(eventName) {
+			eventName = "response.failed"
+		}
+	} else if p.Response.seen && p.Response.value.diagnosticStatus("") != 0 {
 		result = &p.Response.value
 		failed = result
-	} else {
-		status = result.diagnosticStatus(eventName)
+	}
+	status := result.diagnosticStatus(eventName)
+	if status == 0 && rc.IsStream && p.Message.value != nil && !p.Response.seen {
+		// A message without a response is not a completion, even under a terminal event name.
+		switch p.Type.value {
+		case "", "response.completed", "response.incomplete":
+			status = http.StatusBadGateway
+		}
 	}
 	if status == 0 {
 		return nil, nil
 	}
-	result.applyUsage(rc)
+	rc.Response = &models.ChatCompletionResponse{Model: rc.ResolvedModel, Usage: result.failureUsage()}
 	err := models.UpstreamRejection(status)
 	err.UpstreamStatus = http.StatusOK
 	return err, failed
@@ -601,7 +644,7 @@ func (p *responsesPayload) classifyFailure(eventName string, rc *models.RequestC
 // diagnosticStatus returns zero for ordinary data. A code and message alone
 // identify a diagnostic, but only a known provider label identifies its class.
 func (f responsesFailureFields) diagnosticStatus(eventName string) int {
-	explicit := f.Error.value != nil || f.Status.value == "failed" || responsesFailureType(f.Type.value)
+	explicit := f.Object.value == "error" || f.Error.value != nil || f.Status.value == "failed" || responsesFailureType(f.Type.value)
 	flat := f.Code.value != nil && f.Message.value != nil
 	if !explicit && !flat && !responsesFailureType(eventName) {
 		return 0
@@ -613,11 +656,7 @@ func (f responsesFailureFields) diagnosticStatus(eventName string) int {
 	if f.Error.value != nil {
 		_ = json.Unmarshal(*f.Error.value, &detail)
 	}
-	classes := []int{responsesErrorStatuses[detail.Type], responsesErrorStatuses[f.Type.value]}
-	if !explicit && !flat {
-		// The name supplies the diagnostic type when the body has none.
-		classes = append(classes, responsesErrorStatuses[eventName])
-	}
+	classes := []int{responsesErrorStatuses[eventName], responsesErrorStatuses[detail.Type], responsesErrorStatuses[f.Type.value]}
 	for _, raw := range []json.RawMessage{detail.Code, f.Code.value} {
 		var code string
 		if json.Unmarshal(raw, &code) == nil {
@@ -673,16 +712,24 @@ func (parsed responsesResult) applyUsage(rc *models.RequestContext) {
 	if parsed.Model != "" {
 		rc.ResolvedModel = parsed.Model
 	}
-	rc.Response = &models.ChatCompletionResponse{Model: rc.ResolvedModel}
+	rc.Response = &models.ChatCompletionResponse{Model: rc.ResolvedModel, Usage: parsed.usage()}
+}
+
+func (parsed responsesResult) usage() *models.Usage {
 	raw := bytes.TrimSpace(parsed.Usage)
 	if len(raw) == 0 || raw[0] != '{' {
-		return
+		return nil
 	}
 	var usage models.Usage
 	if err := json.Unmarshal(raw, &usage); err != nil {
-		return
+		return nil
 	}
-	rc.Response.Usage = &usage
+	return &usage
+}
+
+// Only billing counters and recognized pricing inputs cross the failure boundary.
+func (parsed responsesResult) failureUsage() *models.Usage {
+	return cost.AccountingUsage(parsed.usage())
 }
 
 // responsesStreamErrorEvent is an error as a Responses stream event: the
@@ -695,8 +742,7 @@ func responsesStreamErrorEvent(apiErr *models.APIError) []byte {
 
 var responsesCorrelationID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 
-// The client receives Responses token counters. Provider-specific usage fields
-// remain available to accounting through applyUsage.
+// The client receives Responses token counters, not pricing inputs.
 func (r responsesResult) failedResponse(detail models.ErrorDetail) map[string]any {
 	response := map[string]any{"object": "response", "status": "failed", "error": detail}
 	if responsesCorrelationID.MatchString(r.ID) && models.RedactForCaller(r.ID) == r.ID {

@@ -111,6 +111,48 @@ func TestInspectedUpstreamRejection(t *testing.T) {
 	}
 }
 
+func TestInspectedResponsesPreserveProviderRejection(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"HTTP rejection", http.StatusTooManyRequests, responsesRateLimitDiagnostic},
+		{"failed HTTP 200 body", http.StatusOK, `{"object":"response","status":"failed","error":` + responsesRateLimitDiagnostic + `}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPost || r.URL.Path != "/v1/responses" {
+					fmt.Fprint(w, `{"data":[]}`)
+					return
+				}
+				calls.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				fmt.Fprint(w, tc.body)
+			}))
+			defer up.Close()
+			policy := runtimePolicy("runtime-post", "enforce", "block", true, nil)
+			srv, _ := runtimePolicyServer(t, up.URL, routeR2Org(policy), nil)
+			defer srv.asyncWorker.Stop()
+			rt := guardedRoute{"responses", "/v1/responses", `{"model":"gpt-5.5","stream":%v,"input":%q}`}
+			control := runtimePolicySend(srv, rt, true, "a")
+			if control.Code != http.StatusForbidden || errorOf(t, control).Code != "stream_guardrail_unsupported" || calls.Load() != 0 {
+				t.Fatalf("output inspection should refuse streaming before dispatch: %d %s", control.Code, control.Body.String())
+			}
+
+			w := runtimePolicySend(srv, rt, false, "a")
+			detail := errorOf(t, w)
+			want := models.UpstreamRejection(http.StatusTooManyRequests)
+			if calls.Load() != 1 || w.Code != want.Status || detail.Code != want.Code || detail.Type != want.Type || detail.Message != want.Message ||
+				strings.Contains(w.Body.String(), responsesDiagnosticMarker) || w.Header().Get("x-agentcc-upstream-status") != fmt.Sprint(tc.status) {
+				t.Fatalf("upstream calls=%d status=%d upstream status=%q body=%s", calls.Load(), w.Code, w.Header().Get("x-agentcc-upstream-status"), w.Body.String())
+			}
+		})
+	}
+}
+
 func TestInspectedCompletionMasksForgedUpstreamAdmissionCodes(t *testing.T) {
 	for _, code := range []string{"circuit_open", "all_providers_unavailable"} {
 		t.Run(code, func(t *testing.T) {
