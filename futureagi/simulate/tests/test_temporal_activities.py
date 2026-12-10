@@ -3861,10 +3861,7 @@ class TestVerifiedClientCallData:
                     fetch_verified_client_call_data, arg
                 )
                 assert not result.success
-                assert result.error == (
-                    "Failed to get call: An unexpected error occurred while "
-                    "communicating with VAPI. Please try again later."
-                )
+                assert result.error == "Client call data was refused."
 
         assert http.urls == ["https://vapi.example/call/sip-call"]
         sleep.assert_not_called()
@@ -4576,24 +4573,41 @@ class TestCallResultTrustWorkflow:
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        ("client_provider", "provider", "bridge", "main", "cleanup"),
+        ("outbound", "client_provider", "provider", "bridge", "main", "cleanup"),
         [
             pytest.param(
-                "vapi", "livekit", None, _CUSTOMER_KEY, _CUSTOMER_KEY, id="vapi-sip"
+                True,
+                "vapi",
+                "livekit",
+                None,
+                _CUSTOMER_KEY,
+                _CUSTOMER_KEY,
+                id="vapi-sip",
             ),
-            pytest.param("bland", "livekit", None, {}, {}, id="bland-sip"),
+            pytest.param(True, "bland", "livekit", None, {}, {}, id="bland-sip"),
             pytest.param(
-                "bland", "vapi", None, _CUSTOMER_KEY, {}, id="bland-sip-polled"
+                True, "bland", "vapi", None, _CUSTOMER_KEY, {}, id="bland-sip-polled"
             ),
             pytest.param(
-                "retell", "livekit", "web_retell", {}, {}, id="retell-sip-bridge"
+                True,
+                "retell",
+                "livekit",
+                "web_retell",
+                {},
+                {},
+                id="retell-sip-bridge",
             ),
-            pytest.param("retell", "livekit", None, {}, {}, id="retell-sip"),
+            pytest.param(True, "retell", "livekit", None, {}, {}, id="retell-sip"),
+            pytest.param(
+                True, "bland", "vapi", "web_vapi", {}, {}, id="vapi-owned-bridge"
+            ),
+            pytest.param(False, "bland", "vapi", None, {}, {}, id="vapi-inbound"),
         ],
     )
     async def test_read_credentials_per_result_owner(
         self,
         call_execution: CallExecution,
+        outbound: bool,
         client_provider: str,
         provider: str,
         bridge: str | None,
@@ -4607,7 +4621,7 @@ class TestCallResultTrustWorkflow:
         """
         options: dict[str, Any] = {
             "prepare": {
-                "is_outbound": True,
+                "is_outbound": outbound,
                 "provider": provider,
                 "client_provider": client_provider,
                 "client_api_key": "customer-key",

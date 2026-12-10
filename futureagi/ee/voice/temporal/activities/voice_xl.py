@@ -497,9 +497,13 @@ async def fetch_verified_client_call_data(
             ) as exc:
                 if is_permanent_call_read_error(exc):
                     activity.logger.warning(
-                        "Client call read refused for call_id=%s", input.call_id
+                        "Client call read refused for call_id=%s: %s",
+                        input.call_id,
+                        type(exc).__name__,
                     )
-                    return FetchClientCallOutput(success=False, error=str(exc))
+                    return FetchClientCallOutput(
+                        success=False, error="Client call data was refused."
+                    )
                 raise VapiCallDataFetchError(unavailable) from None
 
             customer_metrics_result = await sync_to_async(
@@ -635,7 +639,9 @@ async def _ingest_customer_logs(
             )
     except (DatabaseError, OSError, ValueError, KeyError, TypeError) as log_err:
         activity.logger.warning(
-            "Failed to ingest client logs for call_id=%s: %s", call.id, log_err
+            "Failed to ingest client logs for call_id=%s: %s",
+            call.id,
+            type(log_err).__name__,
         )
 
 
