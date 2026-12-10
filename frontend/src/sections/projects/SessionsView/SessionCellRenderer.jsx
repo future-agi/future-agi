@@ -8,6 +8,8 @@ import CustomJsonViewer, {
 } from "src/components/custom-json-viewer/CustomJsonViewer";
 import { isJson } from "src/components/traceDetailDrawer/DrawerRightRenderer/getSpanData";
 import CustomTooltip from "src/components/tooltip";
+import { isSideUnavailable } from "src/components/traceDetailDrawer/contentUnavailable";
+import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
 import { formatCost } from "../LLMTracing/formatters";
 import ObservedUsageValue from "../LLMTracing/Renderers/ObservedUsageValue";
 
@@ -35,6 +37,10 @@ const formatDate = (date) => {
 const SessionCellRenderer = (params) => {
   const { column, value, data } = params;
   const colId = column?.colId;
+  // The first / last message text is only the stored preview when the row
+  // lists this column's own side in `content_unavailable`.
+  const messageUnavailable =
+    SHOW_TOOLTIPS.includes(colId) && isSideUnavailable(data, colId);
 
   const renderValue = (fromCell) => {
     if (
@@ -187,6 +193,11 @@ const SessionCellRenderer = (params) => {
       show={SHOW_TOOLTIPS.includes(colId)}
       title={
         <Box sx={{ maxHeight: 200, minWidth: "200px", overflowY: "auto" }}>
+          {messageUnavailable && (
+            <Box sx={{ mb: 1 }}>
+              <ContentUnavailableChip sides={[colId]} subject="session" />
+            </Box>
+          )}
           {renderValue()}
         </Box>
       }
@@ -197,9 +208,34 @@ const SessionCellRenderer = (params) => {
           height: "100%",
           display: "flex",
           justifyContent: "flex-end",
+          ...(messageUnavailable && { alignItems: "center", gap: 0.5 }),
         }}
         className="session-cell-text"
       >
+        {messageUnavailable && (
+          // The text div gets its inset from clean-data-table.css
+          // (`.session-cell-text > div`); this span matches that inset so the
+          // chip sits right before the text, and stays above it for hover.
+          <Box
+            component="span"
+            sx={{
+              display: "inline-flex",
+              flexShrink: 0,
+              pl: "14px",
+              mr: "-14px",
+              position: "relative",
+              zIndex: 1,
+              ".cell-wrap &": {
+                alignSelf: "flex-start",
+                pt: "8px",
+                pl: "12px",
+                mr: "-12px",
+              },
+            }}
+          >
+            <ContentUnavailableChip sides={[colId]} subject="session" compact />
+          </Box>
+        )}
         {renderValue(true)}
       </Box>
     </CustomTooltip>

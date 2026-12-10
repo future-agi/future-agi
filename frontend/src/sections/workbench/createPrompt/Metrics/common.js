@@ -9,6 +9,10 @@ import { NameCell } from "src/sections/projects/LLMTracing/Renderers";
 import IPOPCell from "src/sections/projects/LLMTracing/Renderers/IPOPCell";
 import IPOPTooltipComponent from "src/sections/projects/LLMTracing/Renderers/IPOPTooltipComponent";
 import { serializeFilterListForApi } from "src/api/contracts/filter-contract";
+import {
+  CONTENT_UNAVAILABLE_VALUE,
+  isSideUnavailable,
+} from "src/components/traceDetailDrawer/contentUnavailable";
 
 const LABEL_BG_COLORS = {
   [LABELS.PRODUCTION]: "status.success.bg",
@@ -310,12 +314,22 @@ export const getMetricsListColumnDefs = (col) => {
     },
     cellRendererSelector: (params) => {
       const value = params.value;
+      const column = params?.colDef?.context?.sourceColumn;
+      const colId = column?.id;
+
+      // A side listed in content_unavailable holds only a preview. Route it to
+      // IPOPCell even when that preview is empty, so the cell shows the
+      // marker instead of the preview or "-".
+      if (
+        (colId === "input" || colId === "output") &&
+        isSideUnavailable(params.data, colId)
+      ) {
+        return { component: IPOPCell, params: { subject: "trace" } };
+      }
       if (isCellValueEmpty(value)) {
         // No renderer for empty values
         return null;
       }
-      const column = params?.colDef?.col;
-      const colId = column?.id;
 
       if (RENDERER_CONFIG.nameColumns.includes(colId)) {
         return {
@@ -325,6 +339,7 @@ export const getMetricsListColumnDefs = (col) => {
       if (colId === "input" || colId === "output") {
         return {
           component: IPOPCell,
+          params: { subject: "trace" },
         };
       }
       // Use CustomTraceRenderer for non-empty values
@@ -334,7 +349,14 @@ export const getMetricsListColumnDefs = (col) => {
     ...(col?.id === "input" || col?.id === "output"
       ? {
           tooltipComponent: IPOPTooltipComponent,
+          tooltipComponentParams: { subject: "trace" },
           tooltipValueGetter: (params) => {
+            // Never hand a content_unavailable side's preview to the tooltip.
+            // The non-empty value also keeps the tooltip opening when that
+            // preview is empty.
+            if (isSideUnavailable(params.data, col.id)) {
+              return CONTENT_UNAVAILABLE_VALUE;
+            }
             const value = params.value;
             // Parse value according to its type - if string (JSON from valueGetter), parse to object
             // Otherwise return as is
