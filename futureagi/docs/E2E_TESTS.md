@@ -19,7 +19,7 @@ End-to-end tests that verify the full span lifecycle: OTLP ingestion through fi-
 ## Prerequisites
 
 - Docker with compose v2
-- Go 1.24+ (for fi-collector tests)
+- Go 1.26.10+ (for fi-collector tests; `fi-collector/go.mod`)
 - Python venv at `.venv/` with all Django deps
 - Test compose services: `docker compose -f docker-compose.test.yml -p futureagi-test up -d`
 

@@ -296,6 +296,7 @@ from tfc.ee_loader import (  # noqa: E402
     ee_feature_enabled,
     has_ee,
     is_cloud_env,
+    topics_explore_setting,
 )
 
 if ee_feature_enabled("ee.falcon_ai"):
@@ -817,6 +818,12 @@ API_SCHEMA_PUBLIC = api_schema_public()
 CLOUD_DEPLOYMENT_SECRET = os.environ.get("CLOUD_DEPLOYMENT_SECRET", "")
 AVAILABLE_REGIONS = os.environ.get("AVAILABLE_REGIONS", "")
 
+# The Topics explore reads on a self-hosted install: their APIs answer 404
+# unless this is on. A hosted deployment (CLOUD_DEPLOYMENT names a region)
+# ignores this and reads the topicsExplore PostHog flag for the organization
+# instead.
+TOPICS_EXPLORE = topics_explore_setting()
+
 # Addresses (CIDRs, comma-separated) of the reverse proxies in front of the
 # API. When set, the client address is read from X-Forwarded-For only through
 # them (tfc.utils.client_ip); when empty, the first forwarded entry is used.
@@ -1282,6 +1289,27 @@ DAYTONA_API_KEY = os.getenv("DAYTONA_API_KEY", "")
 DAYTONA_API_URL = os.getenv("DAYTONA_API_URL") or None
 DAYTONA_TARGET = os.getenv("DAYTONA_TARGET") or None
 DAYTONA_ORGANIZATION_ID = os.getenv("DAYTONA_ORGANIZATION_ID") or None
+# Bound compressed uploads and their inflated contents independently.
+HARNESS_BUNDLE_UPLOAD_MAX_BYTES = int(
+    os.getenv("HARNESS_BUNDLE_UPLOAD_MAX_BYTES", str(200 * 1024 * 1024))
+)
+HARNESS_BUNDLE_UPLOAD_MAX_INFLATED_BYTES = min(
+    HARNESS_BUNDLE_UPLOAD_MAX_BYTES,
+    int(
+        os.getenv(
+            "HARNESS_BUNDLE_UPLOAD_MAX_INFLATED_BYTES",
+            str(HARNESS_BUNDLE_UPLOAD_MAX_BYTES),
+        )
+    ),
+)
+# Bundle generator versions supported by the sandbox, not its ALK package version.
+# Comma-separated to allow overlapping compatibility during sandbox rollouts.
+HARNESS_BUNDLE_GENERATOR_VERSIONS = tuple(
+    version.strip()
+    for version in os.getenv("HARNESS_BUNDLE_GENERATOR_VERSIONS", "2").split(",")
+    if version.strip()
+)
+
 ALK_DAYTONA_SNAPSHOT = os.getenv("ALK_DAYTONA_SNAPSHOT", "")
 ALK_DAYTONA_SNAPSHOT_DIGEST = os.getenv("ALK_DAYTONA_SNAPSHOT_DIGEST", "")
 # Local certification escape hatch: Daytona builds an ephemeral sandbox directly from the
@@ -1436,6 +1464,92 @@ def _rl_max_live_sandboxes() -> int:
 
 
 RL_MAX_LIVE_SANDBOXES = _rl_max_live_sandboxes()
+
+
+def _rl_positive_int(name: str, default: int) -> int:
+    """A positive whole number from the environment, ``default`` when unset. Zero, a negative
+    number or a typo refuses to start, as ``RL_MAX_LIVE_SANDBOXES`` does."""
+
+    from django.core.exceptions import ImproperlyConfigured
+
+    value = os.getenv(name, "").strip()
+    if not value:
+        return default
+    try:
+        number = int(value)
+    except ValueError:
+        number = 0
+    if number < 1:
+        raise ImproperlyConfigured(
+            f"{name} must be a positive whole number, not {value!r}"
+        )
+    return number
+
+
+def _rl_flag(name: str, default: bool) -> bool:
+    """A true/false switch from the environment, ``default`` when unset; anything else refuses
+    to start, as ``RL_ADMISSIONS_OPEN`` does."""
+
+    from django.core.exceptions import ImproperlyConfigured
+
+    value = os.getenv(name, "").strip().lower()
+    if not value:
+        return default
+    if value in {"1", "true", "yes", "on"}:
+        return True
+    if value in {"0", "false", "no", "off"}:
+        return False
+    raise ImproperlyConfigured(f"{name} must be true or false")
+
+
+# Blind test evaluation of a trainer's checkpoint. Caps bound how often one
+# organization scores a test split; the rest bound one evaluation's time and sandboxes.
+RL_TEST_EVALUATIONS_PER_DAY = _rl_positive_int("RL_TEST_EVALUATIONS_PER_DAY", 10)
+RL_TEST_EVALUATIONS_PER_TARGET = _rl_positive_int("RL_TEST_EVALUATIONS_PER_TARGET", 50)
+RL_TEST_EVALUATION_PARALLELISM = _rl_positive_int("RL_TEST_EVALUATION_PARALLELISM", 4)
+# Test trials an organization runs at once across all its evaluations. They use the same
+# RL_MAX_LIVE_SANDBOXES places as training, so evaluations take at most this many and training
+# keeps the rest (20 - 8 = 12 by default); further trials wait their turn.
+RL_TEST_EVALUATION_ORG_SANDBOXES = _rl_positive_int(
+    "RL_TEST_EVALUATION_ORG_SANDBOXES", 8
+)
+RL_TEST_EVALUATION_MAX_SECONDS = _rl_positive_int(
+    "RL_TEST_EVALUATION_MAX_SECONDS", 3 * 60 * 60
+)
+RL_TEST_EVALUATION_EPISODE_SECONDS = _rl_positive_int(
+    "RL_TEST_EVALUATION_EPISODE_SECONDS", 15 * 60
+)
+RL_TEST_EVALUATION_MAX_TURNS = _rl_positive_int("RL_TEST_EVALUATION_MAX_TURNS", 50)
+RL_TEST_EVALUATION_CHECKPOINT_TIMEOUT_SECONDS = _rl_positive_int(
+    "RL_TEST_EVALUATION_CHECKPOINT_TIMEOUT_SECONDS", 120
+)
+RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT = _rl_positive_int(
+    "RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT", 90
+)
+if RL_TEST_EVALUATION_ORG_SANDBOXES > RL_MAX_LIVE_SANDBOXES:
+    from django.core.exceptions import ImproperlyConfigured
+
+    raise ImproperlyConfigured(
+        "RL_TEST_EVALUATION_ORG_SANDBOXES must not exceed RL_MAX_LIVE_SANDBOXES"
+    )
+if RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT > 100:
+    from django.core.exceptions import ImproperlyConfigured
+
+    raise ImproperlyConfigured(
+        "RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT must not exceed 100"
+    )
+# Off until the isolation probes pass: P1 for hosted_agent, P2 for policy_only on an
+# organization's own environment. policy_only on a ready release is never gated.
+RL_TEST_EVALUATION_HOSTED_AGENT = _rl_flag("RL_TEST_EVALUATION_HOSTED_AGENT", False)
+RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = _rl_flag(
+    "RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY", False
+)
+# When False, /health still refuses missing or "unavailable" isolation while allowing
+# "fixed_user" on templates that report it; True requires "per_user" isolation.
+RL_SESSION_REQUIRE_ISOLATION = _rl_flag("RL_SESSION_REQUIRE_ISOLATION", False)
+RL_READY_WITHHELD = [
+    w.strip() for w in os.getenv("RL_READY_WITHHELD", "").split(",") if w.strip()
+]
 # Validate before Save on every draft save where validation is available, not only once a change was decided: the
 # Save bar validates the drafts, then saves the validated versions. Set to false to let an undecided draft save as is.
 HARNESS_REQUIRE_VALIDATE_BEFORE_SAVE = os.getenv(
@@ -1552,7 +1666,7 @@ def _reading_call_limit() -> int:
 ALK_HOSTED_READING_MAX_MODEL_CALLS = _reading_call_limit()
 # Most scenarios × trials one simulation Run may submit.
 HARNESS_MAX_EXECUTIONS_PER_RUN = int(
-    os.getenv("HARNESS_MAX_EXECUTIONS_PER_RUN", "1000")
+    os.getenv("HARNESS_MAX_EXECUTIONS_PER_RUN", "4000")
 )
 # Each profile is an operator-certified size/connector/snapshot combination.
 HARNESS_RESOURCE_PROFILES = json.loads(os.getenv("HARNESS_RESOURCE_PROFILES", "[]"))
@@ -1766,6 +1880,8 @@ FRONTEND_BASE_URL = (os.getenv("FRONTEND_URL", "").strip() or APP_BASE_URL).rstr
 default_next_url = f"{APP_BASE_URL}/dashboard/develop"
 get_started_url = f"{APP_BASE_URL}/dashboard/get-started"
 default_error_next_url = f"{APP_BASE_URL}/auth/jwt/login?denied=true"
+# A refused Google Cloud Marketplace sign-up goes back to its sign-up page.
+marketplace_signup_next_url = f"{APP_BASE_URL}/auth/jwt/register"
 get_entity_id = f"{_ssl}{APP_URL}"
 SLACK_CLIENT_ID = os.getenv("SLACK_CLIENT_ID", "")
 SLACK_CLIENT_SECRET = os.getenv("SLACK_CLIENT_SECRET", "")
@@ -1924,6 +2040,9 @@ if not INTEGRATION_ENCRYPTION_KEY and env_type == "local":
         _secrets.token_bytes(32)
     ).decode()
 ENABLE_INTEGRATIONS = os.getenv("ENABLE_INTEGRATIONS", "false").lower() == "true"
+PROVIDER_KEY_AUTH_EMAIL_ENABLED = (
+    os.getenv("PROVIDER_KEY_AUTH_EMAIL_ENABLED", "false").lower() == "true"
+)
 
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 
