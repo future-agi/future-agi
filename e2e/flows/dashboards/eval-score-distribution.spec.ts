@@ -313,7 +313,8 @@ test('DASH-E2E-019: a Distribution widget buckets one trace eval by score and co
       // the collector writes separately (flows/observe/trace-ingestion.spec.ts:56-64).
       const traceUUIDs = bindings(seeds.map(s => s.traceId), 'UUID');
       await expect.poll(async () => (await probe.ch<{ id: string }>(
-        `SELECT toString(id) AS id FROM traces FINAL WHERE id IN (${traceUUIDs.sql})`, traceUUIDs.params))
+        // Not "toString(id) AS id": ClickHouse would read that alias in WHERE and match nothing.
+        `SELECT id FROM traces FINAL WHERE id IN (${traceUUIDs.sql}) ORDER BY toString(id)`, traceUUIDs.params))
         .map(r => r.id).sort(), { ...POLL.SPAN_VISIBLE, message: 'five curated traces in traces FINAL' })
         .toEqual(seeds.map(s => s.traceId).sort());
       const projects = await probe.pg<ProjectRow>(
