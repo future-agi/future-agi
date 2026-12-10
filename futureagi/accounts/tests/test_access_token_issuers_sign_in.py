@@ -99,13 +99,9 @@ def _issued_access(issuer: str, api_client, user) -> str:
 
         return start_sos_session(user, source="test")["access"]
     if issuer == "aws_marketplace":
-        from accounts.aws_marketplace_utils import (
-            _create_access_token,
-            _create_refresh_token,
-        )
+        from accounts.aws_marketplace_utils import _issue_launch_tokens
 
-        _create_refresh_token(user)
-        return _create_access_token(user)
+        return _issue_launch_tokens(user)["access"]
     if issuer == "refresh_exchange":
         return _refresh_exchange(
             api_client, _password_sign_in(api_client, user)["refresh"]

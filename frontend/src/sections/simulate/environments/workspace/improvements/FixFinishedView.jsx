@@ -440,6 +440,8 @@ export default function FixFinishedView({
           log={resolvedLog}
           loading={!resolvedLog && fixLogQuery.isLoading}
           error={fixLogQuery.error ?? null}
+          onRetry={fixLogQuery.refetch}
+          retrying={Boolean(fixLogQuery.isFetching)}
           emptyText="No sandbox log for this Epoch yet."
           onDownload={resolvedLog ? fixLogQuery?.download : undefined}
           onLoadMore={fixLogQuery?.hasMore ? fixLogQuery.loadMore : undefined}

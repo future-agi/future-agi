@@ -13,9 +13,14 @@ import (
 // give the guardrails the text of the request and the response instead, in
 // rc.GuardrailRequest and rc.GuardrailResponse.
 
-// guardrailRequest is the text of a native request body, read by the inbound
-// translator for its dialect ("anthropic", "google"). A body the translator
-// cannot read gives nil, and the upstream answers the malformed body as before.
+// anthropicUninspectableMessage is both the capability reason and the whole
+// client-visible text when a native Messages body cannot be read for
+// inspection. It never carries any of the body.
+const anthropicUninspectableMessage = "Messages request could not be read for inspection"
+
+// guardrailRequest is the inspection view for native Anthropic requests. A
+// body the translator cannot read gives nil, leaving validation to upstream
+// unless a blocking policy needs the view (see AnthropicMessages).
 func guardrailRequest(dialect string, body []byte) *models.ChatCompletionRequest {
 	t, ok := translation.InboundFor(dialect)
 	if !ok {

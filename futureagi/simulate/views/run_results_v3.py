@@ -25,6 +25,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from simulate.constants.run_outcome import OUTCOME_STATUSES, SCENARIO_RESULTS
+from simulate.constants.run_unfinished import RUN_STATUS_REASON_CHOICES
 from simulate.models import CallExecution, TestExecution
 from simulate.models.harness_versioning import TaskSplit
 from simulate.selectors.call_detail import (
@@ -40,9 +41,10 @@ from simulate.selectors.call_detail import (
 )
 from simulate.selectors.call_workers import call_workers, scenario_trial_routes
 from simulate.selectors.debug_failures import connected_call_count
+from simulate.selectors.failing_case_evidence import enrich_reliability_rows
 from simulate.selectors.held_back import coding_agent_key
 from simulate.selectors.run_cost import run_cost_summary
-from simulate.selectors.run_resume import ResumeState, resume_state
+from simulate.selectors.run_resume import ResumeState, resume_state, status_reasons
 from simulate.selectors.runs import run_agent_version, user_executions
 from simulate.serializers.call_detail_v3 import (
     CallCallActorSerializer,
@@ -128,6 +130,14 @@ from simulate.services.scoring_status import (
 )
 from simulate.services.test_executor import build_eval_configs_map
 from simulate.types import SubjectKind
+from simulate.utils.recording_visibility import (
+    RECORDINGS_KEPT_CONTEXT_KEY,
+    call_recording_source,
+    call_recordings_kept,
+    withhold_call_recordings,
+    withhold_every_url,
+    without_urls,
+)
 from simulate.views.scoping import run_test_workspace_filter
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
@@ -362,6 +372,7 @@ class RunFixRunSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     # The engine's name for the run ("baseline", "c2-target").
     label = serializers.CharField(allow_blank=True)
+    source_execution_id = serializers.UUIDField(allow_null=True, required=False)
 
 
 class RunResumeEntrySerializer(serializers.Serializer):
@@ -402,7 +413,7 @@ class RunExecutionSerializer(serializers.Serializer):
     status = serializers.CharField()
     started_at = serializers.DateTimeField(allow_null=True)
     completed_at = serializers.DateTimeField(allow_null=True)
-    ordinal = serializers.IntegerField()
+    ordinal = serializers.IntegerField(allow_null=True)
     agent_version = serializers.CharField(allow_null=True)
     environment_version = RunVersionLabelSerializer(allow_null=True, required=False)
     suite_version = RunVersionLabelSerializer(allow_null=True, required=False)
@@ -446,6 +457,13 @@ class RunExecutionSerializer(serializers.Serializer):
         required=False,
         help_text="The run's Stop and how far it got confirmed; null for a run never"
         " stopped.",
+    )
+    status_reason = serializers.ChoiceField(
+        choices=RUN_STATUS_REASON_CHOICES,
+        allow_null=True,
+        required=False,
+        help_text="Why a failed or cancelled run ended (stopped, timed_out, usage_limit, platform_error, "
+        "could_not_start); null for live, completed, or unclassified runs.",
     )
     selected_scenario_keys = serializers.ListField(
         child=serializers.CharField(), required=False, default=list
@@ -828,6 +846,22 @@ class ReliabilityIntervalSerializer(serializers.Serializer):
     evaluated = serializers.IntegerField()
 
 
+class ReliabilityFailureCheckSerializer(serializers.Serializer):
+    name = serializers.CharField()
+    kind = serializers.ChoiceField(choices=("sub_goal", "evaluation"))
+    reason = serializers.CharField(allow_blank=True)
+
+
+class ReliabilityFailureContextSerializer(serializers.Serializer):
+    failed_checks = ReliabilityFailureCheckSerializer(many=True)
+    primary_failure_name = serializers.CharField(allow_blank=True)
+    primary_failure_reason = serializers.CharField(allow_blank=True)
+    quote = serializers.CharField(allow_blank=True)
+    quote_role = serializers.CharField(allow_blank=True)
+    quote_turn = serializers.IntegerField(allow_null=True)
+    sample_call_id = serializers.UUIDField(allow_null=True)
+
+
 class ReliabilityRowSerializer(OutcomeCountsSerializer):
     scenario = serializers.CharField()
     scenario_key = serializers.CharField()
@@ -838,6 +872,19 @@ class ReliabilityRowSerializer(OutcomeCountsSerializer):
         choices=SCENARIO_RESULTS, help_text="The scenario's result over all its trials."
     )
     trials = TrialSerializer(many=True, help_text="Every trial, in trial order.")
+    failure_context = ReliabilityFailureContextSerializer(required=False)
+    already_added = serializers.BooleanField(required=False)
+    already_drafted = serializers.BooleanField(required=False)
+
+
+class RunReliabilityV3QuerySerializer(serializers.Serializer):
+    failing_only = serializers.BooleanField(required=False, default=False)
+    include = serializers.ChoiceField(
+        choices=("", "failure_context"),
+        required=False,
+        allow_blank=True,
+        default="",
+    )
 
 
 class ReliabilitySerializer(serializers.Serializer):
@@ -1044,6 +1091,7 @@ def _execution_for_request(request, execution_id) -> TestExecution:
             "agent_version",
             "run_test__agent_version",
             "hosted_harness_job",
+            "hosted_harness_job__fix_run__source_run",
         ),
         run_test_workspace_filter(request, "run_test"),
         id=execution_id,
@@ -1080,19 +1128,35 @@ def _execution_payload(
             run_version_labels([execution.id], readiness=True).get(str(execution.id))
             or {}
         )
-    if ordinal is None:
+    # A check run is not counted among the user's runs, so it has no run number and names its fix instead.
+    job = getattr(execution, "hosted_harness_job", None)
+    check_job = job if job is not None and job.fix_run_id else None
+    if check_job is not None:
+        ordinal = None
+    elif ordinal is None:
         ordinal = (
             user_executions()
             .filter(run_test=execution.run_test, created_at__lte=execution.created_at)
             .count()
         )
-    # A check run is not counted among the user's runs, so it names its fix instead.
-    job = getattr(execution, "hosted_harness_job", None)
-    fix_run = (
-        {"id": str(job.fix_run_id), "label": job.fix_label}
-        if job is not None and job.fix_run_id
-        else None
-    )
+    fix_run: dict[str, Any] | None = None
+    if check_job is not None:
+        source_run = (
+            check_job.fix_run.source_run
+            if check_job.fix_run is not None
+            and check_job.fix_run.source_run_id is not None
+            else None
+        )
+        source_execution_id = (
+            str(source_run.test_execution_id)
+            if source_run is not None and source_run.test_execution_id is not None
+            else None
+        )
+        fix_run = {
+            "id": str(check_job.fix_run_id),
+            "label": check_job.fix_label,
+            "source_execution_id": source_execution_id,
+        }
     return {
         "id": str(execution.id),
         "run_test_id": str(execution.run_test_id),
@@ -1136,6 +1200,7 @@ def _execution_payload(
         "fix_run": fix_run,
         "must_pass_failed": must_pass_failures(execution),
         "stop": stop_summary(job) if job is not None else None,
+        "status_reason": status_reasons([execution])[execution.id],
         # Said when the run replayed a build without its environment's actors.
         "build_notice": (
             ((job.payload or {}).get("metadata") or {}).get("assembly") or {}
@@ -1286,7 +1351,7 @@ class RunCallsV3View(APIView):
             version = execution.completed_at or execution.updated_at
             # A deleted call moves the run's total and nothing else in this key.
             facets_cache_key = (
-                f"simulate:v3:facets:outcomes-v5:{execution.id}:{version.timestamp()}"
+                f"simulate:v3:facets:outcomes-v6:{execution.id}:{version.timestamp()}"
                 f":{calls_page['execution_summary']['total']}"
             )
         facets = run_call_facets(
@@ -1371,14 +1436,26 @@ class RunCallsV3View(APIView):
         return Response(response)
 
 
+def _visual_evidence_for_call(call: CallExecution) -> dict[str, Any] | None:
+    from simulate.services.browser_surface import build_visual_evidence
+
+    return build_visual_evidence(call)
+
+
 def build_call_execution_detail(
-    call: CallExecution, request=None, workspace=None
+    call: CallExecution, request=None, workspace=None, *, every_url: bool = False
 ) -> dict[str, Any]:
     """Build the v3 call-detail payload; shared-link resolve reuses it.
 
     ``workspace`` scopes the error-localizer lookups when there is no request
-    workspace (a shared link passes its own).
+    workspace (a shared link passes its own). Where the call's run keeps no
+    recordings, the payload is served without them (``_withhold_call_detail``).
+    With ``every_url`` it is served without them and with no URL at all,
+    whatever the run keeps, for a caller that cannot check the call (a shared
+    link whose organization is unknown).
     """
+    # Shared with the serializer, so the run's level is asked once.
+    recordings_memo: dict = {}
     row, _ = build_call_rows(call.test_execution, [call])
     data = dict(
         CallExecutionDetailSerializer(
@@ -1388,6 +1465,7 @@ def build_call_execution_detail(
                 "workspace": workspace,
                 "eval_configs": build_eval_configs_map(call),
                 "detail_mode": True,
+                RECORDINGS_KEPT_CONTEXT_KEY: recordings_memo,
             },
         ).data
     )
@@ -1407,8 +1485,9 @@ def build_call_execution_detail(
                 "sub_goal" if metric.get("name") in sub_goal_names else "evaluation"
             )
     calls = tagged_function_calls(function_calls(call))
+    # ``added``: the fields the detail builds beyond the serializer's own.
     data.update(
-        {
+        added := {
             "goal": normalized["goal"],
             "scenario_details": normalized["scenario_details"],
             "ideal_outcome": normalized["ideal_outcome"],
@@ -1437,9 +1516,64 @@ def build_call_execution_detail(
             "scoring_status": normalized["scoring_status"],
             "csat_status": normalized["csat_status"],
             "csat_reason": normalized["csat_reason"],
+            "visual_evidence": _visual_evidence_for_call(call),
         }
     )
+    if every_url or not _call_detail_recordings_kept(call, recordings_memo):
+        _withhold_call_detail(call, data, added, every_url=every_url)
     return data
+
+
+def _call_detail_recordings_kept(call: CallExecution, memo: dict) -> bool:
+    """Whether the call's v3 detail serves its recordings: its run keeps them
+    (``call_recordings_kept``, answered from ``memo`` once the serializer has
+    asked). A lookup that fails reads as not kept."""
+    try:
+        return call_recordings_kept(call, memo)
+    except Exception as error:  # noqa: BLE001 - any failure reads as not kept
+        logger.warning(
+            "call_detail_recordings_unresolved",
+            call_execution_id=str(call.id),
+            error_type=type(error).__name__,
+        )
+        return False
+
+
+def _withhold_call_detail(
+    call: CallExecution,
+    data: dict[str, Any],
+    added: dict[str, Any],
+    *,
+    every_url: bool = False,
+) -> None:
+    """Serve ``data``, a call's v3 detail, without its recordings.
+
+    Every field passes through ``withhold_call_recordings``, which also leaves
+    out, under any key, the recording URLs the call and its rerun snapshots
+    hold themselves. The fields the detail builds beyond the serializer's own
+    (``added``: read from the call's metadata, provider data, eval results and
+    earlier attempts) and the merged eval metrics are served with no URL at
+    all (``without_urls``), as is every field with ``every_url``. Changes
+    ``data`` in place.
+    """
+    source = {
+        **call_recording_source(call),
+        # Read from the prefetch both callers make.
+        "snapshots": [
+            {
+                "recording_url": snapshot.recording_url,
+                "stereo_recording_url": snapshot.stereo_recording_url,
+                "provider_call_data": snapshot.provider_call_data,
+            }
+            for snapshot in call.snapshots.all()
+        ],
+    }
+    withhold_call_recordings(data, source)
+    for key in (*added, "eval_metrics"):
+        if key in data:
+            data[key] = without_urls(data[key])
+    if every_url:
+        withhold_every_url(data)
 
 
 class CallExecutionV3DetailView(APIView):
@@ -1455,6 +1589,8 @@ class CallExecutionV3DetailView(APIView):
             call_execution_id,
             CallExecution.objects.select_related(
                 "scenario",
+                "hosted_harness_execution__source_scenario",
+                "hosted_registration",
                 "test_execution__run_test",
                 "test_execution__agent_definition",
                 "test_execution__simulator_agent",
@@ -1567,17 +1703,27 @@ class RunAnalyticsV3View(APIView):
 
 
 class RunReliabilityV3View(APIView):
-    """The reliability block alone, for the run header."""
+    """The reliability block alone, for the run header and failing-case picker."""
 
     permission_classes = [IsAuthenticated]
 
-    @swagger_auto_schema(
+    @validated_request(
+        query_serializer=RunReliabilityV3QuerySerializer,
         responses={200: ReliabilitySerializer},
         operation_id="simulate_v3_test_execution_reliability",
     )
     def get(self, request, test_execution_id, *args, **kwargs):
         execution = _execution_for_request(request, test_execution_id)
-        return Response(build_run_reliability(execution))
+        reliability = build_run_reliability(execution)
+        query = request.validated_query_data
+        if query.get("failing_only") or query.get("include") == "failure_context":
+            reliability = enrich_reliability_rows(
+                execution,
+                reliability,
+                failing_only=bool(query.get("failing_only")),
+                include_failure_context=query.get("include") == "failure_context",
+            )
+        return Response(reliability)
 
 
 class _CsvEcho:

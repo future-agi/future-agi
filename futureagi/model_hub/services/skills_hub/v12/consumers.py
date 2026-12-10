@@ -12,7 +12,9 @@ from uuid import UUID
 from django.db import IntegrityError, transaction
 from django.db.models import (
     BooleanField,
+    Case,
     CharField,
+    Count,
     Exists,
     F,
     Func,
@@ -21,6 +23,7 @@ from django.db.models import (
     QuerySet,
     Subquery,
     Value,
+    When,
 )
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Cast, Concat, Greatest
@@ -955,6 +958,108 @@ class _ExactJSONMember(Func):
         )
 
 
+def _unusable_sessions(open_sessions, binding, now):
+    # An observed delivery is not proof that the retained thread still has its
+    # original authority. Keep the historical fact, but suppress a target match.
+    origins = HubSkillContextOperation.objects.filter(
+        organization_id=binding.organization_id,
+        workspace_id=binding.workspace_id,
+        operation="open_session",
+        result_resource_id=OuterRef("pk"),
+        principal_key=Concat(
+            Value("credential:"), Cast(OuterRef("credential_id"), CharField())
+        ),
+        response__history_mode="fresh",
+    ).order_by("created_at")
+    # Match the earliest original grant, just as _check_session does. Compare
+    # UUIDs as text: malformed metadata must yield unknown, not a cast error.
+    original_grants = HubSkillContextResolution.objects.annotate(
+        resolution_key=Cast("pk", CharField()),
+        grant_present=_ExactJSONMember(F("grant"), F("credential__grants")),
+    ).filter(
+        resolution_key=OuterRef("original_resolution"),
+        credential_id=OuterRef("credential_id"),
+        version_id=OuterRef("version_id"),
+        organization_id=binding.organization_id,
+        workspace_id=binding.workspace_id,
+        grant_present=True,
+    )
+    return (
+        open_sessions.annotate(
+            original_resolution=Subquery(
+                origins.annotate(
+                    resolution_key=KeyTextTransform("resolution_id", "response")
+                ).values("resolution_key")[:1]
+            )
+        )
+        .annotate(has_original_grant=Exists(original_grants))
+        .filter(
+            Q(expires_at__lte=now)
+            | Q(credential__isnull=True)
+            | Q(credential__expires_at__lte=now)
+            | Q(credential__revoked_at__isnull=False)
+            | ~Q(credential__purpose="consume")
+            | ~Q(digest=F("version__digest"))
+            | Q(has_original_grant=False)
+        )
+    )
+
+
+def _observation_rows(binding: HubSkillContextBinding, now: datetime, since: datetime):
+    retained = binding.hub_skill_receipts.filter(
+        created_at__lte=now, expires_at__gt=now
+    )
+    closes = retained.filter(stage="closed")
+    # A resume advances last_seen_at even when no new receipt is sent. A late,
+    # lower-sequence receipt, on the other hand, does not reopen the session.
+    closed_session = closes.filter(
+        session_id=OuterRef("pk"), created_at__gte=OuterRef("last_seen_at")
+    ).exclude(
+        Exists(
+            retained.filter(
+                session_id=OuterRef("session_id"), sequence__gt=OuterRef("sequence")
+            ).exclude(stage="closed")
+        )
+    )
+    open_sessions = binding.hub_skill_sessions.exclude(Exists(closed_session))
+    open_counts = (
+        open_sessions.order_by().values("binding_id").annotate(size=Count("pk"))
+    )
+    # Read authority, coverage and receipt evidence in the same SQL statement.
+    # Only scalar cohort facts cross the DB boundary, never a list of closed IDs.
+    later_closes = closes.filter(sequence__gt=OuterRef("sequence"))
+    return list(
+        retained.filter(created_at__gte=since)
+        .annotate(
+            open_count=Subquery(open_counts.values("size")),
+            unusable=Exists(_unusable_sessions(open_sessions, binding, now)),
+            superseded=Case(
+                When(
+                    session_id__isnull=True,
+                    then=Exists(
+                        later_closes.filter(
+                            session_id__isnull=True, instance_id=OuterRef("instance_id")
+                        )
+                    ),
+                ),
+                # A session-bound row yields to a later close of its own session
+                # and to a later sessionless close of the same instance.
+                default=Exists(
+                    later_closes.filter(
+                        Q(session_id=OuterRef("session_id"))
+                        | Q(
+                            session_id__isnull=True,
+                            instance_id=OuterRef("instance_id"),
+                        )
+                    )
+                ),
+            ),
+        )
+        .order_by("instance_id", "session_id", "stage", "-sequence")
+        .distinct("instance_id", "session_id", "stage")[:1001]
+    )
+
+
 def _observation(
     binding: HubSkillContextBinding, now: datetime, since: datetime
 ) -> dict:
@@ -975,21 +1080,12 @@ def _observation(
         }:
             raise
         states.add("quarantined" if exc.code == "context_quarantined" else "unknown")
-    rows = list(
-        binding.hub_skill_receipts.filter(created_at__gte=since, expires_at__gt=now)
-        .order_by("instance_id", "stage", "-sequence")
-        .distinct("instance_id", "stage")[:1001]
-    )
+    rows = _observation_rows(binding, now, since)
     complete = len(rows) <= 1000
     if not complete:
         rows = rows[:1000]
         states.add("unknown")
-    closed = {row.instance_id: row.sequence for row in rows if row.stage == "closed"}
-    active = [
-        row
-        for row in rows
-        if row.stage != "closed" and row.sequence > closed.get(row.instance_id, -1)
-    ]
+    active = [row for row in rows if row.stage != "closed" and not row.superseded]
     # A successful EOF or a nonempty prefix is not full standing-instruction delivery.
     from django.db.models.functions import Length
 
@@ -1030,79 +1126,28 @@ def _observation(
             if observations
             else None
         )
+
     # J6: a successful reporter is not evidence for every declared instance or
     # retained thread. Keep historical loaded facts, but never turn partial
     # cohort coverage (or a later failure) into a recovered target.
-    delivered_instances = {row.instance_id for row in delivered}
-    active_instances = {row.instance_id for row in active}
+    def reporter(row):
+        return row.instance_id, row.session_id
+
+    delivered_reporters = {reporter(row) for row in delivered}
+    active_reporters = {reporter(row) for row in active}
     delivered_sessions = {row.session_id for row in delivered if row.session_id}
-    closed_sessions = {
-        row.session_id for row in rows if row.stage == "closed" and row.session_id
-    } - {row.session_id for row in active if row.session_id}
-    # Expiry is loss of resumability, not evidence that the application closed.
-    unobserved_sessions = binding.hub_skill_sessions.exclude(
-        pk__in=delivered_sessions | closed_sessions
-    ).exists()
-    # A historical delivery is not a usable retained thread after authority or
-    # its original mapping is lost. Keep the loaded fact, but suppress a current
-    # target match for these known blockers. This is not an authorization lease:
-    # the application must still check access immediately before each boundary.
-    origins = HubSkillContextOperation.objects.filter(
-        organization_id=binding.organization_id,
-        workspace_id=binding.workspace_id,
-        operation="open_session",
-        result_resource_id=OuterRef("pk"),
-        principal_key=Concat(
-            Value("credential:"), Cast(OuterRef("credential_id"), CharField())
-        ),
-        response__history_mode="fresh",
-    ).order_by("created_at")
-    # Match the earliest original grant, just as _check_session does. A surviving
-    # operation row alone is insufficient after its resolution/grant is lost.
-    # Compare UUIDs as text: malformed retained metadata must yield unknown, not
-    # a PostgreSQL cast error. Lease expiry alone does not invalidate a session.
-    original_grants = HubSkillContextResolution.objects.annotate(
-        resolution_key=Cast("pk", CharField()),
-        grant_present=_ExactJSONMember(F("grant"), F("credential__grants")),
-    ).filter(
-        resolution_key=OuterRef("original_resolution"),
-        credential_id=OuterRef("credential_id"),
-        version_id=OuterRef("version_id"),
-        organization_id=binding.organization_id,
-        workspace_id=binding.workspace_id,
-        grant_present=True,
-    )
-    unusable_sessions = (
-        binding.hub_skill_sessions.exclude(pk__in=closed_sessions)
-        .annotate(
-            original_resolution=Subquery(
-                origins.annotate(
-                    resolution_key=KeyTextTransform("resolution_id", "response")
-                ).values("resolution_key")[:1]
-            )
-        )
-        .annotate(has_original_grant=Exists(original_grants))
-        .filter(
-            Q(expires_at__lte=now)
-            | Q(credential__isnull=True)
-            | Q(credential__expires_at__lte=now)
-            | Q(credential__revoked_at__isnull=False)
-            | ~Q(credential__purpose="consume")
-            | ~Q(digest=F("version__digest"))
-            | Q(has_original_grant=False)
-        )
-        .exists()
-    )
+    # Every surviving delivery is from an open session (or is sessionless).
+    # Without any rows there is no evidence for recovery in the first place.
+    open_count = (rows[0].open_count or 0) if rows else 0
     failed_sequences = {
-        row.instance_id: row.sequence for row in active if row.stage == "failed"
+        reporter(row): row.sequence for row in active if row.stage == "failed"
     }
     if (
-        active_instances - delivered_instances
-        or unobserved_sessions
-        or unusable_sessions
+        active_reporters - delivered_reporters
+        or len(delivered_sessions) != open_count
+        or (rows and rows[0].unusable)
         or any(
-            failed_sequences.get(row.instance_id, -1) > row.sequence
-            for row in delivered
+            failed_sequences.get(reporter(row), -1) > row.sequence for row in delivered
         )
     ):
         states.add("unknown")
