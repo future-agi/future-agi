@@ -83671,6 +83671,11 @@ export type simulateApiAlkSimulateCallExecutionsRecordingUploadResponse404 = {
   status: 404;
 };
 
+export type simulateApiAlkSimulateCallExecutionsRecordingUploadResponse413 = {
+  data: ApiTextErrorResponseApi;
+  status: 413;
+};
+
 export type simulateApiAlkSimulateCallExecutionsRecordingUploadResponse500 = {
   data: ApiTextErrorResponseApi;
   status: 500;
@@ -83679,7 +83684,7 @@ export type simulateApiAlkSimulateCallExecutionsRecordingUploadResponse500 = {
 export type simulateApiAlkSimulateCallExecutionsRecordingUploadResponseDefault =
   {
     data: ManagementAPIErrorResponseApi;
-    status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
+    status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 413 | 500>;
   };
 
 export type simulateApiAlkSimulateCallExecutionsRecordingUploadResponseSuccess =
@@ -83689,6 +83694,7 @@ export type simulateApiAlkSimulateCallExecutionsRecordingUploadResponseSuccess =
 export type simulateApiAlkSimulateCallExecutionsRecordingUploadResponseError = (
   | simulateApiAlkSimulateCallExecutionsRecordingUploadResponse400
   | simulateApiAlkSimulateCallExecutionsRecordingUploadResponse404
+  | simulateApiAlkSimulateCallExecutionsRecordingUploadResponse413
   | simulateApiAlkSimulateCallExecutionsRecordingUploadResponse500
   | simulateApiAlkSimulateCallExecutionsRecordingUploadResponseDefault
 ) & {
@@ -83706,9 +83712,8 @@ export const getSimulateApiAlkSimulateCallExecutionsRecordingUploadUrl = (
 };
 
 /**
- * Accept a multipart audio upload and hand it to the shared voice
-storage helper (``upload_audio_to_s3``). Matches the pattern the
-LiveKit and Vapi voice services already use for their recordings.
+ * A request body above the file limit plus the multipart allowance returns 413.
+ * @summary Store one multipart recording from its temporary file.
  */
 export const simulateApiAlkSimulateCallExecutionsRecordingUpload = async (
   callExecutionId: string,
