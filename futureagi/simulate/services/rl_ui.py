@@ -743,71 +743,6 @@ def _aggregate_rules(
     return stats
 
 
-def _previous_run_rule_rates(
-    target: _UiTarget,
-    run_filter: _RunFilter,
-    train_keys: set[str],
-) -> dict[str, float]:
-    """Return previous run's ``{rule: pass_rate}`` for same ``trains``, if one exists."""
-    if run_filter.kind == "hosted" and run_filter.hosted_run is not None:
-        prev_run = (
-            rl_runs._path_b_runs()
-            .filter(
-                locked_version=target.lock,
-                created_at__lt=run_filter.hosted_run.created_at,
-            )
-            .order_by("-created_at")
-            .first()
-        )
-        if prev_run is None:
-            return {}
-        prev_stats = _aggregate_rules(
-            [], _executions_for_runs([prev_run]), train_keys, lock=target.lock
-        )
-        return {
-            rule: bucket["passed"] / bucket["checked"]
-            for rule, bucket in prev_stats.items()
-            if bucket["checked"] > 0
-        }
-    if run_filter.kind == "labelled" and run_filter.training_run is not None:
-        tr = run_filter.training_run
-        prev_tr = (
-            RlTrainingRun.no_workspace_objects.filter(
-                organization=tr.organization,
-                target_key=tr.target_key,
-                trains=tr.trains,
-                created_at__lt=tr.created_at,
-            )
-            .order_by("-created_at")
-            .first()
-        )
-        if prev_tr is None:
-            return {}
-        prev_sessions = list(_base_sessions_qs(target).filter(training_run=prev_tr))
-        prev_runs = (
-            list(
-                rl_runs._path_b_runs().filter(
-                    locked_version=target.lock,
-                    payload__metadata__training_run_id=str(prev_tr.id),
-                )
-            )
-            if target.lock is not None
-            else []
-        )
-        prev_stats = _aggregate_rules(
-            prev_sessions,
-            _executions_for_runs(prev_runs),
-            train_keys,
-            lock=target.lock,
-        )
-        return {
-            rule: bucket["passed"] / bucket["checked"]
-            for rule, bucket in prev_stats.items()
-            if bucket["checked"] > 0
-        }
-    return {}
-
-
 def pass_rules(
     request,
     *,
@@ -829,7 +764,6 @@ def pass_rules(
     train_keys = _train_scenario_keys(target)
 
     stats = _aggregate_rules(sessions, executions, train_keys, lock=target.lock)
-    prev_rates = _previous_run_rule_rates(target, run_filter, train_keys)
     goal_meta = _sub_goal_metadata(target)
 
     results: list[dict[str, Any]] = []
@@ -837,12 +771,6 @@ def pass_rules(
         checked = bucket["checked"]
         passed = bucket["passed"]
         pass_rate = round(passed / checked, 6) if checked > 0 else None
-        prev_rate = prev_rates.get(rule)
-        delta = (
-            round(pass_rate - prev_rate, 6)
-            if pass_rate is not None and prev_rate is not None
-            else None
-        )
         info = goal_meta.get(rule, {})
         results.append(
             {
@@ -853,7 +781,6 @@ def pass_rules(
                 "checked": checked,
                 "passed": passed,
                 "pass_rate": pass_rate,
-                "change_vs_previous": delta,
                 "common_sentence": _pick_most_common_sentence(bucket["sentences"]),
             }
         )
