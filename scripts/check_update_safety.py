@@ -652,6 +652,13 @@ def state_fks(state):
             yield from model_fks(model._meta)
 
 
+CONSTRAINT_TIMING = re.compile(
+    r"(?:\s+(?:NOT\s+DEFERRABLE|DEFERRABLE|INITIALLY\s+(?:DEFERRED|IMMEDIATE)))+"
+    r"(?=(?:\s+NOT\s+VALID)?\s*;?\s*$)",
+    re.IGNORECASE,
+)
+
+
 def sql_table_alters(statement):
     """Yield parsed table alterations in action order."""
     from sqlglot import exp, parse_one, tokenize
@@ -691,16 +698,19 @@ def sql_table_alters(statement):
             depth -= 1
         elif token.token_type == TokenType.COMMA and depth == 0:
             commas.append(token.start)
-    if commas:
-        for end in (*commas, len(text)):
-            action = text[start:end]
-            start = end + 1
+    for end in (*commas, len(text)):
+        action = text[start:end]
+        start = end + 1
+        # The parser leaves a trailing constraint timing clause unconsumed and
+        # then returns a generic command, so retry the action without it.
+        for candidate in dict.fromkeys((action, CONSTRAINT_TIMING.sub("", action))):
             try:
-                alter = parse_one(f"ALTER {prefix} {action}", read="postgres")
+                alter = parse_one(f"ALTER {prefix} {candidate}", read="postgres")
             except SqlglotError:
                 continue
             if isinstance(alter, exp.Alter):
                 yield alter
+                break
 
 
 class MigrationFKs:
@@ -710,6 +720,7 @@ class MigrationFKs:
         self._baseline = state.clone()
         self.pending = set()
         self.opaque_operations = 0
+        self.constraint_drops = 0
         self.original_names = {}
 
     @functools.cached_property
@@ -755,6 +766,8 @@ class MigrationFKs:
                     if fk.source[0] == table and fk.name == action.this.name
                 }
                 self.installed.difference_update(dropped)
+                if dropped:
+                    self.constraint_drops += 1
             if not queued:
                 continue
             for key in action.find_all(exp.ForeignKey):
@@ -1063,15 +1076,19 @@ def operation_risks(
             and not operation.sql
         )
         may_change_schema = not (state_only or noop_python or noop_sql or empty_sql)
+        drops_before = fks.constraint_drops
         if may_change_schema and type(operation) is migrations.RunSQL:
             may_change_schema = fks.remember_sql(operation.sql, state)
         if may_change_schema:
             if type(operation) is not migrations.RunSQL:
                 fks.flush_pending()
-            queued = {fk.source for fk in fks.pending}
-            fks.installed.update(
-                fk for fk in state_fks(state) if fk.source not in queued
-            )
+            # After a recognised constraint drop, the state's other FK fields
+            # are not taken as newly installed.
+            if fks.constraint_drops == drops_before:
+                queued = {fk.source for fk in fks.pending}
+                fks.installed.update(
+                    fk for fk in state_fks(state) if fk.source not in queued
+                )
             fks.opaque_operations += 1
         if isinstance(operation, migrations.RunSQL):
             nested_state = state.clone()
@@ -1276,6 +1293,9 @@ def migration_entry(loader, key, migration):
             op.state_forwards(app, state)
         fks.flush_pending()
         fks.opaque_operations = 0
+        # A rename made by a dependency is already the table's name when the
+        # next migration begins; only renames inside one migration are tracked.
+        fks.original_names.clear()
     return state, fks
 
 

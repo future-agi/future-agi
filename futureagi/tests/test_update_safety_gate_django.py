@@ -1563,6 +1563,36 @@ class Migration(migrations.Migration):
         with self.assertRaisesRegex(gate.GateError, "constraint.*postgres:hot_events"):
             gate.lint_migrations(loader, [relative], self.root, REGISTRY)
 
+    def test_loader_resolves_a_dependency_rename_to_the_registered_name(self):
+        self.load_candidate(
+            "0003_borrow_name",
+            """from django.db import migrations, models
+class Migration(migrations.Migration):
+    dependencies = [("fixed_label", "0002_backfill")]
+    operations = [
+        migrations.CreateModel(
+            "EventLink",
+            [
+                ("id", models.AutoField(primary_key=True)),
+                ("cold", models.ForeignKey("fixed_label.ColdEvent", models.CASCADE)),
+            ],
+        ),
+        migrations.AlterModelTable("event", "archive_events"),
+        migrations.AlterModelTable("coldevent", "hot_events"),
+    ]
+""",
+        )
+        loader, relative = self.load_candidate(
+            "0004_remove_cold",
+            """from django.db import migrations
+class Migration(migrations.Migration):
+    dependencies = [("fixed_label", "0003_borrow_name")]
+    operations = [migrations.RemoveField("eventlink", "cold")]
+""",
+        )
+        with self.assertRaisesRegex(gate.GateError, "constraint.*postgres:hot_events"):
+            gate.lint_migrations(loader, [relative], self.root, REGISTRY)
+
     def test_skipped_creation_preserves_review_for_the_existing_parent(self):
         steps = self.migration_steps(
             migrations.SeparateDatabaseAndState(
@@ -1701,16 +1731,24 @@ class Migration(migrations.Migration):
         fk = " FOREIGN KEY (event_id) REFERENCES hot_events (id)"
         add = "ADD CONSTRAINT event_link_fk" + fk
         install = alter + add
+        mixed = alter + "ALTER COLUMN event_id DROP NOT NULL, " + add
         drop = alter + "DROP CONSTRAINT event_link_fk"
         other_drop = "ALTER TABLE cold_events DROP CONSTRAINT IF EXISTS event_link_fk"
         parent = [("postgres:hot_events", "constraint", "DeleteModel")]
         review = [(None, "data_migration", "RunSQL")]
         for statements, expected in (
             ((install,), parent),
-            ((alter + "ALTER COLUMN event_id DROP NOT NULL, " + add,), parent),
+            ((mixed,), parent),
             ((install, drop), []),
             ((install, alter + "ADD CONSTRAINT other_fk" + fk, drop), parent),
             ((install, other_drop), parent),
+            ((install + " NOT DEFERRABLE",), parent),
+            ((install + " DEFERRABLE",), parent),
+            ((install + " DEFERRABLE INITIALLY DEFERRED",), parent),
+            ((install + " INITIALLY IMMEDIATE",), parent),
+            ((install + " NOT DEFERRABLE NOT VALID",), parent),
+            ((mixed + " NOT DEFERRABLE",), parent),
+            ((install + " NOT DEFERRABLE", drop), []),
         ):
             with self.subTest(statements=statements):
                 steps = self.migration_steps(
@@ -1724,6 +1762,27 @@ class Migration(migrations.Migration):
                 )
                 self.assertEqual(steps[1:-1], [review] * len(statements))
                 self.assertEqual(steps[-1], expected)
+
+    def test_dropping_the_named_constraint_leaves_no_parent_after_a_state_rename(self):
+        alter = "ALTER TABLE fixed_label_eventlink "
+        install = (
+            alter + "ADD CONSTRAINT event_link_fk "
+            "FOREIGN KEY (event_id) REFERENCES hot_events (id)"
+        )
+        drop = alter + "DROP CONSTRAINT event_link_fk"
+        steps = self.migration_steps(
+            self.new_event_link(event=self.event_fk()),
+            migrations.RunSQL(install),
+            migrations.SeparateDatabaseAndState(
+                state_operations=[migrations.RenameField("eventlink", "event", "saved")]
+            ),
+            migrations.RunSQL(drop),
+            migrations.DeleteModel("EventLink"),
+        )
+        review = [(None, "data_migration", "RunSQL")]
+        self.assertEqual(steps[1], review)
+        self.assertEqual(steps[3], review)
+        self.assertEqual(steps[-1], [])
 
     def test_sql_declared_fk_remains_installed_after_state_only_removal(self):
         sql = "ALTER TABLE cold_events ADD COLUMN event_id int REFERENCES hot_events"
