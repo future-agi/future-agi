@@ -454,7 +454,8 @@ PROVIDER_PROBES: dict[str, ProviderProbe] = {
     ),
 }
 
-# Model providers: code that reads several of their keys runs on whichever one it is given.
+# Model providers: when code reads several of their keys via nullable env lookups
+# (such as JS/TS ``process.env``), supplying any one satisfies the choice.
 LLM_API_KEYS: frozenset[str] = frozenset(
     alias
     for name in ("openai", "anthropic", "gemini", "agentcc")

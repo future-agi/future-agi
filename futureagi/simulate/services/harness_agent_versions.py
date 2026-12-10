@@ -2109,6 +2109,7 @@ def _report(
     probe: Iterable[Mapping[str, Any]],
     error: str | None,
     scan: Mapping[str, Any] | None = None,
+    credential_choices: Iterable[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
     """Names, statuses and closed-set reason codes only: check details and probe messages are not stored."""
     probe_items = list(probe)
@@ -2128,9 +2129,24 @@ def _report(
             code = "unreachable"
         return {"reason_code": str(code)} if code in _SAFE_REASON_CODES else {}
 
+    choices = [
+        {
+            "id": str(choice.get("id") or ""),
+            "purpose": str(choice.get("purpose") or ""),
+            "satisfied": bool(choice.get("satisfied")),
+            "options": [
+                [str(alias) for alias in option]
+                for option in choice.get("options") or []
+            ],
+        }
+        for choice in credential_choices
+        if isinstance(choice, Mapping)
+    ]
+
     return {
         # What the source scan found, by name, so a credentials-only child reuses it.
         **({"source_scan": dict(scan)} if scan is not None else {}),
+        **({"credential_choices": choices} if choices else {}),
         "checks": [
             {
                 "id": check["id"],
@@ -2188,6 +2204,7 @@ def _run_preflight(
             int(scan.get("scanned_files") or 0),
             list(scan.get("api_keys") or []),
             list(scan.get("optional_api_keys") or []),
+            list(scan.get("nullable_api_keys") or []),
         )
         if scan is not None
         else None
@@ -2197,7 +2214,14 @@ def _run_preflight(
             organization, secret_payload, analysis, workspace_id=workspace_id
         )
     )
-    detected, required_files, scanned, api_keys, optional_api_keys = analysis
+    (
+        detected,
+        required_files,
+        scanned,
+        api_keys,
+        optional_api_keys,
+        nullable_api_keys,
+    ) = analysis
     passed = not any(check["status"] == "failed" for check in secret_checks)
     error = source_error.code if source_error is not None else None
     found = (
@@ -2207,12 +2231,22 @@ def _run_preflight(
             "scanned_files": int(scanned or 0),
             "api_keys": sorted(str(name) for name in api_keys),
             "optional_api_keys": sorted(str(name) for name in optional_api_keys),
+            **(
+                {"nullable_api_keys": sorted(str(name) for name in nullable_api_keys)}
+                if nullable_api_keys
+                else {}
+            ),
         }
         if source_error is None
         else None
     )
     return passed, _report(
-        secret_checks, secret_readiness["missing"], secret_probe, error, found
+        secret_checks,
+        secret_readiness["missing"],
+        secret_probe,
+        error,
+        found,
+        credential_choices=secret_readiness["report"].get("credential_choices") or (),
     )
 
 
@@ -4021,11 +4055,18 @@ def check_creation_credentials(
         scan_parts,
     )
 
-    detected, required_files, scanned, api_keys, optional_api_keys = scan_parts(
+    (
+        detected,
+        required_files,
+        scanned,
+        api_keys,
+        optional_api_keys,
+        nullable_api_keys,
+    ) = scan_parts(
         source_analysis
         if isinstance(source_analysis, tuple | list)
-        and len(source_analysis) in (3, 4, 5)
-        else ([], [], 0, [], [])
+        and len(source_analysis) in (3, 4, 5, 6)
+        else ([], [], 0, [], [], [])
     )
     scan = {
         "detected_connectors": sorted(str(name) for name in detected or []),
@@ -4033,6 +4074,11 @@ def check_creation_credentials(
         "scanned_files": int(scanned or 0),
         "api_keys": sorted(str(name) for name in api_keys or []),
         "optional_api_keys": sorted(str(name) for name in optional_api_keys or []),
+        **(
+            {"nullable_api_keys": sorted(str(name) for name in nullable_api_keys)}
+            if nullable_api_keys
+            else {}
+        ),
     }
     try:
         passed, report = _run_preflight(
@@ -4064,6 +4110,8 @@ def check_creation_credentials(
         scan["scanned_files"],
         scan["required_files"],
         scan["api_keys"],
+        scan["optional_api_keys"],
+        scan.get("nullable_api_keys") or (),
     )
     agent = payload["agent"]
     # A name public config meets (a LiveKit URL) is never asked of the credentials.

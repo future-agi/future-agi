@@ -13,6 +13,7 @@ import json
 import logging
 import re
 import uuid
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, NotRequired, TypedDict, cast
 
 from django.conf import settings
@@ -53,7 +54,7 @@ from simulate.services.hosted_harness_conversation import serialize_conversation
 from tfc.utils.api_errors import build_error_envelope
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Mapping
+    from collections.abc import Callable, Iterable
 
     from accounts.models import Workspace
     from simulate.models import HarnessAgentVersionRuntime, HarnessSuiteVersion
@@ -1249,6 +1250,7 @@ def _connector_credential_readiness(
     required_credential_files=(),
     source_api_keys=(),
     optional_source_api_keys=(),
+    nullable_source_api_keys=(),
 ):
     """Readiness report the create form renders: which target aliases are still missing.
 
@@ -1294,7 +1296,13 @@ def _connector_credential_readiness(
     api_keys = (
         [] if remote else sorted((set(source_api_keys) & verifiable) - required_files)
     )
-    llm_options = [name for name in api_keys if name in LLM_API_KEYS]
+    nullable_keys = set(nullable_source_api_keys)
+    # Only keys read via nullable lookups (e.g. JS/TS ``process.env``) can form an OR
+    # model-provider choice; hard reads like Python ``os.environ["X"]`` stay strictly
+    # required because the agent raises KeyError without them.
+    llm_options = [
+        name for name in api_keys if name in LLM_API_KEYS and name in nullable_keys
+    ]
     if len(llm_options) <= 1:
         llm_options = []
     llm_met = any(name in provided for name in llm_options)
@@ -1421,7 +1429,7 @@ def _preflight_source_connectors(organization, payload, workspace_id=None):
     # is checked through its authenticated target lookup below, not by invoking
     # the repository source scanner with a synthetic source.
     if payload["source"]["kind"] in {"remote", "provider"}:
-        return [], [], 0, [], []
+        return [], [], 0, [], [], []
     probe = HostedHarnessJob(
         organization=organization, workspace_id=workspace_id, payload=payload
     )
@@ -1430,23 +1438,38 @@ def _preflight_source_connectors(organization, payload, workspace_id=None):
     detected, required_files, scanned = detect_source_credentials(
         archive, subfolder=subfolder
     )
-    api_keys, optional_api_keys = detect_source_api_key_reads(
+    api_keys, optional_api_keys, nullable_api_keys = detect_source_api_key_reads(
         archive, subfolder=subfolder
     )
     if payload["agent"]["connector"] != "auto":
         detected = []
-    return detected, required_files, scanned, api_keys, optional_api_keys
+    return (
+        detected,
+        required_files,
+        scanned,
+        api_keys,
+        optional_api_keys,
+        nullable_api_keys,
+    )
 
 
 def scan_parts(
     analysis,
-) -> tuple[list[str], list[str], int, list[str], list[str]]:
+) -> tuple[list[str], list[str], int, list[str], list[str], list[str]]:
     """A source scan as (connectors, required files, files scanned, required API keys,
-    optional API keys); an older, shorter scan has none of the later parts."""
-    detected, required_files, scanned, api_keys, optional_api_keys = (
-        [*analysis[:1], [], analysis[1], [], []]
+    optional API keys, nullable required API keys); an older, shorter scan has none
+    of the later parts."""
+    (
+        detected,
+        required_files,
+        scanned,
+        api_keys,
+        optional_api_keys,
+        nullable_api_keys,
+    ) = (
+        [*analysis[:1], [], analysis[1], [], [], []]
         if len(analysis) == 2
-        else [*analysis, [], [], []][:5]
+        else [*analysis, [], [], [], []][:6]
     )
     return (
         list(detected),
@@ -1454,6 +1477,7 @@ def scan_parts(
         scanned,
         list(api_keys),
         list(optional_api_keys),
+        list(nullable_api_keys),
     )
 
 
@@ -1660,6 +1684,47 @@ def _dialer_check(connector):
     )
 
 
+def format_missing_credentials(
+    missing: Iterable[str],
+    credential_choices: Iterable[Mapping[str, Any]] = (),
+) -> list[str]:
+    """Human-readable missing credential clauses: strict names as-is, and each
+    unsatisfied OR choice collapsed to ``one of A or B``."""
+    missing_list = [str(name) for name in missing if name]
+    missing_set = set(missing_list)
+    unsatisfied = [
+        choice
+        for choice in credential_choices
+        if isinstance(choice, Mapping)
+        and not choice.get("satisfied")
+        and choice.get("options")
+        and any(
+            str(alias) in missing_set
+            for option in choice.get("options") or []
+            for alias in option
+        )
+    ]
+    if not unsatisfied:
+        return missing_list
+    choice_aliases = {
+        str(alias)
+        for choice in unsatisfied
+        for option in choice.get("options") or []
+        for alias in option
+    }
+    strict = [name for name in missing_list if name not in choice_aliases]
+    choice_clauses = [
+        "one of "
+        + " or ".join(
+            " + ".join(str(alias) for alias in option)
+            for option in choice["options"]
+            if option
+        )
+        for choice in unsatisfied
+    ]
+    return [*strict, *choice_clauses]
+
+
 def _preflight_checks(
     source_kind,
     source_error,
@@ -1668,6 +1733,7 @@ def _preflight_checks(
     required_files,
     probe,
     connector="",
+    credential_choices=(),
 ):
     checks = []
     if source_kind in {"remote", "provider"}:
@@ -1711,14 +1777,22 @@ def _preflight_checks(
             )
         )
     elif creds_missing:
+        formatted = format_missing_credentials(creds_missing, credential_choices)
+        has_choice = formatted != creds_missing
+        if has_choice and len(formatted) == 1:
+            detail = f"Provide {formatted[0]}"
+        elif has_choice:
+            detail = "Missing required credentials: " + ", ".join(formatted)
+        else:
+            detail = f"{len(creds_missing)} required credential(s) not provided"
         checks.append(
             _check(
                 "credentials_present",
                 "Target credentials",
                 "failed",
-                f"{len(creds_missing)} required credential(s) not provided",
+                detail,
                 missing=creds_missing,
-                fix="Add " + ", ".join(creds_missing) + " under target credentials",
+                fix="Add " + ", ".join(formatted) + " under target credentials",
             )
         )
     else:
@@ -1854,12 +1928,23 @@ def run_preflight_checks(
             )
         except HostedHarnessError as exc:
             source_error = exc
-            analysis = ([], [], 0, [], [])
-    detected, required_files, scanned, api_keys, optional_api_keys = scan_parts(
-        analysis
-    )
+            analysis = ([], [], 0, [], [], [])
+    (
+        detected,
+        required_files,
+        scanned,
+        api_keys,
+        optional_api_keys,
+        nullable_api_keys,
+    ) = scan_parts(analysis)
     secret_readiness = _connector_credential_readiness(
-        secret_payload, detected, scanned, required_files, api_keys, optional_api_keys
+        secret_payload,
+        detected,
+        scanned,
+        required_files,
+        api_keys,
+        optional_api_keys,
+        nullable_api_keys,
     )
     secret_probe = _preflight_credential_probe(secret_payload)
     secret_readiness["report"]["probe"] = secret_probe
@@ -1871,13 +1956,21 @@ def run_preflight_checks(
         required_files,
         secret_probe,
         str(secret_payload["agent"].get("connector") or ""),
+        credential_choices=secret_readiness["report"].get("credential_choices") or (),
     )
     return (
         secret_checks,
         secret_readiness,
         secret_probe,
         source_error,
-        (detected, required_files, scanned, api_keys, optional_api_keys),
+        (
+            detected,
+            required_files,
+            scanned,
+            api_keys,
+            optional_api_keys,
+            nullable_api_keys,
+        ),
     )
 
 
@@ -1919,6 +2012,7 @@ def _sandbox_preflight_body(payload, report):
         required_files,
         [],
         str((payload.get("agent") or {}).get("connector") or ""),
+        credential_choices=credentials.get("credential_choices") or (),
     )
     packaging = report.get("packaging") or {}
     checks.append(_packaging_check(packaging))

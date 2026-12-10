@@ -492,7 +492,12 @@ def preflight_failure_message(
         )
     missing = sorted(str(name) for name in data.get("missing") or [] if name)
     if missing:
-        return "Missing credentials: " + ", ".join(missing)
+        from simulate.services.harness_provider import format_missing_credentials
+
+        formatted = format_missing_credentials(
+            missing, data.get("credential_choices") or ()
+        )
+        return "Missing credentials: " + ", ".join(formatted)
     failed = failed_check
     if failed is None:
         failed = next(
@@ -557,7 +562,12 @@ def preflight_failure_message(
         )
     if check_id == "credentials_present":
         if check_missing:
-            return "Missing required target credentials: " + ", ".join(check_missing)
+            from simulate.services.harness_provider import format_missing_credentials
+
+            formatted = format_missing_credentials(
+                check_missing, data.get("credential_choices") or ()
+            )
+            return "Missing required target credentials: " + ", ".join(formatted)
         return "Required target credentials are missing."
     if check_id == "credential_files":
         if check_missing:
@@ -600,10 +610,15 @@ def check_failure(runtime: HarnessAgentVersionRuntime | None) -> dict[str, Any] 
     missing = sorted(str(name) for name in report.get("missing") or [])
     invalid = sorted(str(name) for name in report.get("rejected") or [])
     if missing:
+        from simulate.services.harness_provider import format_missing_credentials
+
         files = [name for name in missing if name in credential_file_names(report)]
+        formatted = format_missing_credentials(
+            missing, report.get("credential_choices") or ()
+        )
         return {
             "code": "credentials_missing",
-            "message": "Missing credentials: " + ", ".join(missing),
+            "message": "Missing credentials: " + ", ".join(formatted),
             "retryable": False,
             "missing": missing,
             **({"invalid": invalid} if invalid else {}),

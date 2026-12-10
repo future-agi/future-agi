@@ -2121,12 +2121,18 @@ def detect_source_credentials(
 
 
 _API_KEY = r"([A-Z][A-Z0-9_]*_API_KEY)"
-# A read that fails without the key: ``os.environ["X"]``. These keys are required.
-_API_KEY_READS = (
+# A read that raises when unset (``os.environ["X"]``): always strictly required.
+_HARD_API_KEY_READS = (
     re.compile(r"""\benviron\s*\[\s*["']""" + _API_KEY + r"""["']"""),
+)
+# A JS/TS ``process.env`` read is nullable (returns ``undefined`` when unset). It is
+# required when alone or for a dedicated service, while multiple model-provider keys
+# read only this way form an OR choice in preflight.
+_NULLABLE_API_KEY_READS = (
     re.compile(r"""\bprocess\.env\.""" + _API_KEY + r"\b"),
     re.compile(r"""\bprocess\.env\[\s*["'`]""" + _API_KEY + r"""["'`]\s*\]"""),
 )
+_API_KEY_READS = (*_HARD_API_KEY_READS, *_NULLABLE_API_KEY_READS)
 # A nullable Python read (``environ.get``, ``getenv``) is often a dead fallback, so its key
 # is listed as optional: asked for, never required.
 _OPTIONAL_API_KEY_READS = (
@@ -2231,20 +2237,26 @@ def detect_source_api_keys(
 
 def detect_source_api_key_reads(
     archive: bytes, *, subfolder: str | None = None
-) -> tuple[list[str], list[str]]:
-    """The API keys the code reads: required ones, then optional ones read only nullably."""
-    required: set[str] = set()
+) -> tuple[list[str], list[str], list[str]]:
+    """The API keys the code reads: required ones, optional ones read only via
+    Python nullable lookups, and required ones read only via nullable JS/TS
+    ``process.env`` lookups (eligible for a multi-model OR choice)."""
+    hard: set[str] = set()
+    nullable: set[str] = set()
     optional: set[str] = set()
     try:
         for name, text in _source_texts(archive, subfolder):
             code = _code_only(name, text)
-            for read in _API_KEY_READS:
-                required.update(read.findall(code))
+            for read in _HARD_API_KEY_READS:
+                hard.update(read.findall(code))
+            for read in _NULLABLE_API_KEY_READS:
+                nullable.update(read.findall(code))
             for read in _OPTIONAL_API_KEY_READS:
                 optional.update(read.findall(code))
     except (tarfile.TarError, OSError, EOFError):
-        return [], []
-    return sorted(required), sorted(optional - required)
+        return [], [], []
+    required = hard | nullable
+    return sorted(required), sorted(optional - required), sorted(nullable - hard)
 
 
 def detect_source_connectors(archive: bytes) -> tuple[list[str], int]:
