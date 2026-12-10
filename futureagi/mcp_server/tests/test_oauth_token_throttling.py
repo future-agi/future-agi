@@ -1,5 +1,7 @@
 """Tests for MCP OAuth token endpoint throttling."""
 
+import hashlib
+import json
 import os
 import time
 import uuid
@@ -1358,6 +1360,46 @@ def test_non_ascii_client_secret_hash_returns_oauth_error_without_crashing(
 
     assert response.status_code == 401
     assert response.data["error"] == "invalid_client"
+
+
+@override_settings(
+    MCP_OAUTH_TOKEN_IP_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_CLIENT_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_INVALID_ATTEMPT_LIMIT=5,
+)
+def test_unencodable_secret_for_legacy_hash_is_a_counted_invalid_client(
+    api_client, oauth_client_app
+):
+    # A JSON "\ud800" escape decodes to a lone surrogate, which the legacy
+    # unsalted compare cannot encode. The client gets the same 401 as any
+    # wrong secret, and the failure is recorded like one.
+    MCPOAuthClient.objects.filter(pk=oauth_client_app.pk).update(
+        client_secret_hash=hashlib.sha256(CLIENT_SECRET.encode()).hexdigest()
+    )
+    body = json.dumps(
+        {
+            "grant_type": "refresh_token",
+            "refresh_token": "malformed-token",
+            "client_id": oauth_client_app.client_id,
+            "client_secret": "\ud800",
+        }
+    )
+    assert "\\ud800" in body
+
+    with patch(
+        "mcp_server.views.oauth.record_invalid_token_attempt",
+        wraps=record_invalid_token_attempt,
+    ) as record:
+        response = api_client.post(
+            TOKEN_URL,
+            data=body,
+            content_type="application/json",
+            REMOTE_ADDR="203.0.113.53",
+        )
+
+    assert response.status_code == 401
+    assert response.data["error"] == "invalid_client"
+    assert record.call_count == 1
 
 
 @override_settings(

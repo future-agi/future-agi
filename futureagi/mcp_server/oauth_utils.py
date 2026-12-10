@@ -169,16 +169,20 @@ def verify_client_secret(secret, stored_hash):
     are still accepted so existing clients keep working; newly stored hashes
     always use the salted format.
 
-    Returns False, never raises, for a non-string secret or a stored hash
-    that names a known hasher but has a malformed body.
+    Returns False, never raises, for a non-string secret, a secret that
+    cannot be encoded as UTF-8, or a stored hash that names a known hasher
+    but has a malformed body.
     """
     if not isinstance(secret, str):
         return False
-    if isinstance(stored_hash, str) and _LEGACY_SHA256_HEX_RE.fullmatch(stored_hash):
-        return hmac.compare_digest(
-            hashlib.sha256(secret.encode()).hexdigest(), stored_hash
-        )
     try:
+        if isinstance(stored_hash, str) and _LEGACY_SHA256_HEX_RE.fullmatch(
+            stored_hash
+        ):
+            return hmac.compare_digest(
+                hashlib.sha256(secret.encode()).hexdigest(), stored_hash
+            )
         return check_password(secret, stored_hash)
-    except (ValueError, TypeError, IndexError):
+    except (ValueError, TypeError, IndexError, OverflowError):
+        # UnicodeEncodeError (a lone surrogate) is a ValueError.
         return False

@@ -241,6 +241,25 @@ class TestClientSecretHashing:
         assert result is False
         check.assert_called_once_with("same", stored)
 
+    def test_verify_rejects_unencodable_secret_for_legacy_hash(self):
+        # A lone surrogate is a str that cannot be encoded as UTF-8, so the
+        # legacy compare's secret.encode() raises UnicodeEncodeError.
+        legacy = hashlib.sha256(b"legacy-secret").hexdigest()
+        with pytest.raises(UnicodeEncodeError):
+            "\ud800".encode()
+        assert verify_client_secret("\ud800", legacy) is False
+
+    def test_verify_returns_false_when_check_password_raises_overflow_error(self):
+        # A corrupt stored work factor beyond the C int range makes a hasher
+        # raise OverflowError; a stub pins that arm of the guard.
+        stored = hash_client_secret("same")
+        with patch(
+            "mcp_server.oauth_utils.check_password", side_effect=OverflowError
+        ) as check:
+            result = verify_client_secret("same", stored)
+        assert result is False
+        check.assert_called_once_with("same", stored)
+
 
 @pytest.mark.django_db
 class TestMCPOAuthCodeModel:
