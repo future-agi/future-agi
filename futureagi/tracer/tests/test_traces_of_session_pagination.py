@@ -617,6 +617,73 @@ class TestTracesOfSessionPagination:
         assert response[1][0] == 503
         assert response[2]["code"] == "service_unavailable"
 
+    @pytest.mark.parametrize("operation", ["starts_with", "contains"])
+    def test_filter_on_skill_file_evidence_key_is_refused_before_any_read(
+        self, operation
+    ):
+        """A prefix or substring filter would enumerate the evidence values."""
+        from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
+            UnsupportedFilterShapeError,
+        )
+        from tracer.services.clickhouse.v2.query_builders.observe_usage import (
+            ObserveTraceListQueryBuilderV2,
+        )
+
+        view = self._make_view()
+        request = self._make_request(page_size=5)
+        analytics = self._routing_analytics(trace_rows=[])
+        bounded_read = mock.MagicMock(return_value=self._bounded_page([], total=0))
+
+        with (
+            mock.patch("tracer.views.trace.CustomEvalConfig") as mock_cfg,
+            mock.patch(
+                "tracer.views.trace.get_annotation_labels_for_project",
+                return_value=[],
+            ),
+            mock.patch(
+                "tracer.views.trace._build_annotation_map_from_scores",
+                return_value={},
+            ),
+            mock.patch(
+                "tracer.selectors.trace_filter_reads.read_bounded_filter_page",
+                bounded_read,
+            ),
+            # Keep the refusal on the filter key, not on the cursor contract.
+            mock.patch.object(
+                ObserveTraceListQueryBuilderV2,
+                "requires_cursor_for_long_filtered_read",
+                return_value=False,
+            ),
+        ):
+            mock_cfg.objects.filter.return_value.select_related.return_value = []
+            with pytest.raises(UnsupportedFilterShapeError):
+                view._list_traces_of_session_clickhouse(
+                    request,
+                    project_id=str(uuid.uuid4()),
+                    validated_data={
+                        "filters": [
+                            {
+                                "column_id": "fi.skill.files_read.name",
+                                "filter_config": {
+                                    "col_type": "SPAN_ATTRIBUTE",
+                                    "filter_type": "text",
+                                    "filter_op": operation,
+                                    "filter_value": "/Users/a",
+                                },
+                            }
+                        ],
+                        "page_number": 0,
+                        "page_size": 5,
+                        "allow_sampled": True,
+                    },
+                    analytics=analytics,
+                    org_project_ids=None,
+                    org=request.organization,
+                )
+
+        analytics.execute_ch_query.assert_not_called()
+        bounded_read.assert_not_called()
+
     def test_span_trace_map_skipped_without_annotation_labels(self):
         """No annotation labels -> the annotation map is a guaranteed no-op,
         so the span->trace map query must not run at all."""

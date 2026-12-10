@@ -594,6 +594,88 @@ def test_dashboard_query_uses_direct_write_backend_independent_of_routing(
     legacy_analytics.assert_not_called()
 
 
+SKILL_EVIDENCE_KEY = "fi.skill.files_read.name"
+
+
+def _skill_evidence_dashboard_query(project_id, shape):
+    """A dashboard query that groups or filters on a skill file-read key."""
+
+    query = _trace_query(project_id)
+    if shape == "breakdown":
+        query["breakdowns"] = [
+            {
+                "name": SKILL_EVIDENCE_KEY,
+                "type": "custom_attribute",
+                "attribute_type": "string",
+                "source": "traces",
+            }
+        ]
+    else:
+        query["filters"] = [
+            {
+                "column_id": SKILL_EVIDENCE_KEY,
+                "source": "traces",
+                "filter_config": {
+                    "col_type": "SPAN_ATTRIBUTE",
+                    "filter_type": "text",
+                    "filter_op": shape,
+                    "filter_value": "/Users/a",
+                },
+            }
+        ]
+    return query
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("shape", ("breakdown", "starts_with", "contains"))
+def test_dashboard_query_refuses_skill_file_evidence_keys_before_any_read(
+    shape,
+    settings,
+    auth_client,
+    observe_project,
+):
+    # A breakdown would return each stored path as a series label; a prefix or
+    # substring filter would recover it one character at a time.
+    settings.CLICKHOUSE_V2 = {}
+    v2_client = MagicMock()
+    v2_client.server_enforced_readonly = False
+    v2_client.server_profile_locked = False
+
+    with (
+        patch(
+            "tracer.services.clickhouse.v2.query_service.get_v2_query_client",
+            return_value=v2_client,
+        ),
+        patch(
+            "tracer.views.dashboard.DashboardQueryBuilderV2",
+            wraps=DashboardQueryBuilderV2,
+        ) as v2_builder,
+        patch(
+            "tracer.views.dashboard.read_or_schedule_exact_snapshot",
+            side_effect=_cold_dashboard_cache_miss,
+        ),
+        patch("tracer.views.dashboard.probe_candidate_estimates") as probe,
+        patch("tracer.views.dashboard._fetch_exact_dashboard_rows") as fetch_rows,
+    ):
+        response = auth_client.post(
+            "/tracer/dashboard/query/",
+            _skill_evidence_dashboard_query(observe_project.id, shape),
+            format="json",
+        )
+
+    assert response.status_code == 400
+    # The request passed validation and reached the builder, which refused the
+    # key while preparing the statement: nothing was estimated or read.
+    assert any(
+        call.args[0].get("require_versioned_snapshot") is True
+        for call in v2_builder.call_args_list
+    )
+    probe.assert_not_called()
+    fetch_rows.assert_not_called()
+    v2_client.execute_read_with_progress.assert_not_called()
+    v2_client.execute_read.assert_not_called()
+
+
 @pytest.mark.django_db
 @pytest.mark.parametrize("routing_config", DIRECT_WRITE_ROUTING_CONFIGS)
 @pytest.mark.parametrize("action", ("execute", "preview"))

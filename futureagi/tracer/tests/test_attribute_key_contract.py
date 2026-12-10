@@ -24,7 +24,7 @@ from rest_framework import serializers
 from tracer.utils import attribute_suggestion_contract as contract
 from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE
 
-ROOT =Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[2]
 READS = "tracer/services/clickhouse/attribute_reads.py"
 LATEST = "tracer/services/clickhouse/query_builders/latest_filter_predicates.py"
 VALID = [
@@ -89,6 +89,8 @@ def selected_source(relative, names, namespace=None):
         if isinstance(node, ast.ImportFrom) and node.module in {
             "tracer.utils.attribute_suggestion_contract",
             "tracer.serializers.attribute_key",
+            # A pure helper module: the reserved-key refusal the validators share.
+            "tracer.utils.skill_files_read",
         }:
             selected.append(node)
         elif isinstance(node, (ast.ClassDef, ast.FunctionDef)) and node.name in names:
@@ -153,6 +155,26 @@ def test_invalid_exact_key_preserves_wrapper_error(validator, key):
     with pytest.raises(error) as caught:
         validate(key)
     assert type(caught.value) is error
+
+
+@pytest.mark.parametrize(
+    "key", ["fi.skill.files_read", "fi.skill.files_read.name", "fi.skill", "fi"]
+)
+def test_latest_filter_validator_refuses_skill_file_evidence_keys(key):
+    latest = selected_source(
+        LATEST,
+        {
+            "_MAX_ATTRIBUTE_KEY_UTF8_BYTES",
+            "UnsupportedFilterShapeError",
+            "_validate_attribute_key",
+        },
+    )
+    with pytest.raises(latest["UnsupportedFilterShapeError"]) as refused:
+        latest["_validate_attribute_key"](key)
+    assert str(refused.value) == RESERVED_KEY_MESSAGE
+    # A neighbouring name is an ordinary key.
+    neighbour = "fi.skill.files_reader"
+    assert latest["_validate_attribute_key"](neighbour) == neighbour
 
 
 @pytest.fixture

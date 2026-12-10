@@ -34,7 +34,11 @@ from tracer.services.trace_source_navigation import is_span_id
 from tracer.services.user_attribute_contract import unsupported_user_attribute_keys
 from tracer.services.user_filter_capabilities import validate_users_filter_capabilities
 from tracer.utils.request_authority import project_queryset_for_request
-from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE, reserved_keys
+from tracer.utils.skill_files_read import (
+    RESERVED_KEY_MESSAGE,
+    reserved_keys,
+    reserved_value_key,
+)
 
 
 def _refuse_reserved_attribute_keys(keys: Iterable[str]) -> None:
@@ -1143,9 +1147,10 @@ class UsersQuerySerializer(StrictInputSerializer):
                     )
                 }
             )
-        # A filter on a key reads it back into the rows like a requested one.
-        if reserved_keys(
-            item.get("column_id") or item.get("columnId")
+        # A filter on a key reads it back into the rows like a requested one,
+        # and a filter on a container key matches the evidence stored inside it.
+        if any(
+            reserved_value_key(item.get("column_id") or item.get("columnId"))
             for item in attrs.get("filters", [])
         ):
             raise serializers.ValidationError({"filters": RESERVED_KEY_MESSAGE})

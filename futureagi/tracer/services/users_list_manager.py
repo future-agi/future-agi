@@ -52,6 +52,7 @@ from tracer.services.users_walk_witness import WalkedTypedFilter, typed_walk_fil
 from tracer.utils.skill_files_read import (
     RESERVED_KEY_MESSAGE,
     reserved_keys,
+    reserved_value_key,
     stored_file_attributes,
 )
 
@@ -571,6 +572,7 @@ class UsersListManager:
             if UserListQueryBuilderV2._is_relation_filter(item)
         )
         attribute_filter_items: dict[str, list[dict[str, Any]]] = {}
+        filtered_attribute_keys: list[str] = []
         # A native span column has no key in the attribute maps, so reading it
         # as a custom attribute evaluates it as NULL for every user. Keep those
         # leaves in their own namespace, answered from the span row.
@@ -588,6 +590,7 @@ class UsersListManager:
                 continue
             attribute_key = str(column_id)
             requested_attribute_keys.append(attribute_key)
+            filtered_attribute_keys.append(attribute_key)
             attribute_filter_items.setdefault(attribute_key, []).append(item)
         # Each native leaf keyed by its index in ``self.filters``: two leaves on
         # one column are two decisions.
@@ -601,8 +604,12 @@ class UsersListManager:
                 "Observe Users does not support payload attribute keys: "
                 + ", ".join(unsupported_attribute_keys)
             )
-        # Requested and filtered keys alike are read back into the rows.
-        if reserved_keys(self.attribute_keys):
+        # Requested and filtered keys alike are read back into the rows. A
+        # filter on a container key also matches the evidence stored inside it,
+        # so those exact keys are refused for filters (projection stays cleaned).
+        if reserved_keys(self.attribute_keys) or any(
+            reserved_value_key(key) for key in filtered_attribute_keys
+        ):
             raise ValueError(RESERVED_KEY_MESSAGE)
         self._attribute_value_types_by_user: dict[
             str, dict[str, dict[str, frozenset[str]]]

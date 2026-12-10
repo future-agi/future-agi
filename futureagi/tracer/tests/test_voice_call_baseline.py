@@ -791,6 +791,60 @@ def test_voice_list_row_does_not_carry_skill_file_evidence(baseline, monkeypatch
         assert entry[key] == value, key
 
 
+def test_voice_list_maps_a_refused_filter_key_to_400(monkeypatch):
+    # The shared filter compiler refuses a skill file-read evidence key with
+    # UnsupportedFilterShapeError; the voice list must answer that as a bad
+    # request, as the trace and span lists do, not as a server error. The
+    # compile itself is covered where the compiler is tested.
+    import inspect
+
+    from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
+        UnsupportedFilterShapeError,
+    )
+    from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE
+    from tracer.views import trace as trace_views
+
+    analytics = mock.MagicMock()
+
+    def _refuse(self, *args, **kwargs):
+        raise UnsupportedFilterShapeError(RESERVED_KEY_MESSAGE)
+
+    monkeypatch.setattr(trace_views, "V2AnalyticsQueryService", lambda: analytics)
+    monkeypatch.setattr(
+        trace_views, "_project_queryset_for_request", lambda _request: mock.MagicMock()
+    )
+    monkeypatch.setattr(trace_views.TraceView, "_list_voice_calls_clickhouse", _refuse)
+    organization = SimpleNamespace(id=ORGANIZATION_ID, pk=ORGANIZATION_ID)
+    request = SimpleNamespace(
+        organization=organization,
+        user=SimpleNamespace(pk="baseline-user", organization=organization),
+        query_params={},
+        validated_query_data={
+            "project_id": str(PROJECT_ID),
+            "page": 1,
+            "page_size": 30,
+            "filters": [
+                {
+                    "column_id": "fi.skill.files_read.name",
+                    "filter_config": {
+                        "col_type": "SPAN_ATTRIBUTE",
+                        "filter_type": "text",
+                        "filter_op": "starts_with",
+                        "filter_value": "/Users/a",
+                    },
+                }
+            ],
+        },
+    )
+    view = trace_views.TraceView()
+    view.request = request
+
+    response = inspect.unwrap(trace_views.TraceView.list_voice_calls)(view, request)
+
+    assert response.status_code == 400
+    analytics.execute_ch_query.assert_not_called()
+
+
 def test_the_facts_the_readers_rely_on(baseline):
     span = baseline.top_span
     attributes = span["attributes"]

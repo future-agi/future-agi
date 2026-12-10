@@ -183,6 +183,22 @@ class TestFilterSerializerContracts:
         assert not filtered.is_valid()
         assert filtered.errors == {"filters": [RESERVED_KEY_MESSAGE]}
 
+    @pytest.mark.parametrize("attribute_key", ["fi", "fi.skill"])
+    def test_users_query_serializer_refuses_container_key_filters(self, attribute_key):
+        # A filter on a container key matches the evidence stored inside it.
+        # Projecting the same key is not refused: its value is cleaned on read.
+        projection = UsersQuerySerializer(
+            data={"attribute_keys": json.dumps([attribute_key])}
+        )
+        payload = _span_attr_filter()
+        payload["column_id"] = attribute_key
+        filtered = UsersQuerySerializer(data={"filters": json.dumps([payload])})
+
+        projection.is_valid()
+        assert RESERVED_KEY_MESSAGE not in json.dumps(projection.errors)
+        assert not filtered.is_valid()
+        assert filtered.errors == {"filters": [RESERVED_KEY_MESSAGE]}
+
     def test_users_manager_refuses_skill_file_evidence_keys(self):
         from tracer.services.users_list_manager import UsersListManager
 
@@ -198,6 +214,21 @@ class TestFilterSerializerContracts:
                     allowed_project_ids=[],
                     **kwargs,
                 )
+
+    @pytest.mark.parametrize("attribute_key", ["fi", "fi.skill"])
+    def test_users_manager_refuses_container_key_filters(self, attribute_key):
+        # Projecting a container key stays allowed (its value is cleaned on
+        # read); see test_user_attribute_native_key_collision.
+        from tracer.services.users_list_manager import UsersListManager
+
+        payload = _span_attr_filter()
+        payload["column_id"] = attribute_key
+        with pytest.raises(ValueError, match=RESERVED_KEY_MESSAGE):
+            UsersListManager(
+                organization_id="1372e742-a10b-4d98-9ca4-31ef4d67115f",
+                allowed_project_ids=[],
+                filters=[payload],
+            )
 
     def test_users_cursor_rejects_ambiguous_numbered_pagination(self):
         with_cursor_and_page = UsersQuerySerializer(
