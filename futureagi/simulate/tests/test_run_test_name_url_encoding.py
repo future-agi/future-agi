@@ -36,14 +36,15 @@ class TestRunTestNameUrlEncoding:
     def test_name_with_percent_sequence_resolves(
         self, auth_client, organization, workspace
     ):
-        run_test = _seed_chat_stack(organization, workspace, run_test_name="100%41")[
+        run_test = _seed_chat_stack(organization, workspace, run_test_name="a/100%41")[
             "run_test"
         ]
 
-        # A literal "%41" in the name is sent as "%2541".
-        response = auth_client.get(URL.format(name="100%2541"))
+        # A literal "%41" is sent as "%2541"; the slash keeps the path
+        # converter in play (the default str converter would 404).
+        response = auth_client.get(URL.format(name="a%2F100%2541"))
 
         assert response.status_code == status.HTTP_200_OK
         result = response.json()["result"]
         assert result["run_test_id"] == str(run_test.id)
-        assert result["run_test_name"] == "100%41"
+        assert result["run_test_name"] == "a/100%41"
