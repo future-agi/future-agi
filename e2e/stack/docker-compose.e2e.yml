@@ -1,5 +1,20 @@
 # Overlay on docker-compose.distributed.yml (the distributed topology) for the futureagi-e2e stack.
 services:
+  postgres:
+    # Preserves docker-compose.distributed.yml's CDC/connection settings and
+    # disables crash-safety fsyncs: E2E Postgres is throwaway per run, and
+    # Postgres 16 otherwise fsyncs every DDL/index across 880+ migrations.
+    command: >
+      postgres
+      -c wal_level=logical
+      -c max_wal_senders=25
+      -c max_replication_slots=25
+      -c max_connections=300
+      -c fsync=off
+      -c synchronous_commit=off
+      -c full_page_writes=off
+      -c checkpoint_timeout=1h
+      -c max_wal_size=2GB
   clickhouse:
     # Seatbelt on 16GB CI runners: CH is the first OOM-kill victim otherwise.
     mem_limit: 3g
