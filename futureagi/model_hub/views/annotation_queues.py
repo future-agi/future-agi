@@ -3899,13 +3899,6 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 )
             except Dataset.DoesNotExist:
                 return self._gm.not_found("Dataset not found.")
-        else:
-            dataset = Dataset.objects.create(
-                name=dataset_name,
-                organization=request.organization,
-                workspace=queue.workspace,
-                user=request.user,
-            )
 
         # Tracer sources resolve CH-native via CollectorSourceCache below — no PG
         # select_related on trace / observation_span / trace_session (a join to the
@@ -3969,6 +3962,14 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
 
         if not column_mapping:
             return self._gm.bad_request("Select at least one export column.")
+
+        if not dataset_id:
+            dataset = Dataset.objects.create(
+                name=dataset_name,
+                organization=request.organization,
+                workspace=queue.workspace,
+                user=request.user,
+            )
 
         existing_columns = {
             col.name.lower(): col
