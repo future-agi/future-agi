@@ -46624,6 +46624,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
               type: "integer",
               minimum: 1,
               maximum: 500,
+              default: 100,
             },
           },
           offset: {
@@ -108283,6 +108284,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "state",
         "cancel_reason",
         "error",
+        "total",
+        "has_more",
+        "next_offset",
       ],
       type: "object",
       properties: {
@@ -108338,6 +108342,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         error: {
           $ref: "#/definitions/RlRunError",
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+        },
+        has_more: {
+          title: "Has more",
+          type: "boolean",
+        },
+        next_offset: {
+          title: "Next offset",
+          type: "integer",
+          "x-nullable": true,
         },
       },
     },

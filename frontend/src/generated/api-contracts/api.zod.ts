@@ -103273,6 +103273,7 @@ export const SimulateApiRlV1RunsEpisodesListParams = zod.object({
   run_id: zod.string(),
 });
 
+export const simulateApiRlV1RunsEpisodesListQueryLimitDefault = 100;
 export const simulateApiRlV1RunsEpisodesListQueryLimitMax = 500;
 
 export const simulateApiRlV1RunsEpisodesListQueryOffsetDefault = 0;
@@ -103287,7 +103288,7 @@ export const SimulateApiRlV1RunsEpisodesListQueryParams = zod.object({
     .number()
     .min(1)
     .max(simulateApiRlV1RunsEpisodesListQueryLimitMax)
-    .optional(),
+    .default(simulateApiRlV1RunsEpisodesListQueryLimitDefault),
   offset: zod
     .number()
     .min(simulateApiRlV1RunsEpisodesListQueryOffsetMin)
@@ -103356,6 +103357,9 @@ export const SimulateApiRlV1RunsEpisodesListResponse = zod.object({
     code: zod.string().min(1),
     message: zod.string().min(1),
   }),
+  total: zod.number(),
+  has_more: zod.boolean(),
+  next_offset: zod.number(),
 });
 
 /**

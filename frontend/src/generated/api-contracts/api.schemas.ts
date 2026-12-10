@@ -43223,6 +43223,9 @@ export interface RlRunEpisodesApi {
   /** @minLength 1 */
   cancel_reason: string;
   error: RlRunErrorApi;
+  total: number;
+  has_more: boolean;
+  next_offset: number;
 }
 
 export interface SimulationRunPolicyApi {
