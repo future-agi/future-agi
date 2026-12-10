@@ -7,7 +7,7 @@ import { POLL } from '../../lib/state-probe';
 import type { StateProbe } from '../../lib/state-probe';
 import { flowAnnotation } from '../../lib/flow-meta';
 
-// The E2E frontend is built with VITE_INSIGHTS_HUB=on (README "The Insights hub build
+// The E2E frontend runs with VITE_INSIGHTS_HUB=on (README "The Insights hub UI
 // flag"), and the licensed-customer org may use Instant eval, so the hub's Ask tab
 // opens the composer itself rather than its upgrade page (INSIGHTSHUB-E2E-001).
 

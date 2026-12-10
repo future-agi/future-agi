@@ -5,10 +5,11 @@ import { seedCompletedInsightsReport } from '../../lib/insights-report-seed';
 import { flowAnnotation } from '../../lib/flow-meta';
 
 // The licensed customer's org may use Insights (lib/licensed-customer.ts), and the E2E
-// frontend is built with VITE_INSIGHTS_HUB=on (e2e-ci.yml, docker-bake.hcl). A run
-// started in the stack ends failed at its first model call (OBS-E2E-063), so the
-// completed report is seeded through the ORM (lib/insights-report-seed.ts). Every
-// page and API read after that is the real one; nothing is stubbed.
+// frontend runs with VITE_INSIGHTS_HUB=on (e2e-ci.yml job env, written into config.js
+// at container start). A run started in the stack ends failed at its first model
+// call (OBS-E2E-063), so the completed report is seeded through the ORM
+// (lib/insights-report-seed.ts). Every page and API read after that is the real
+// one; nothing is stubbed.
 
 // frontend/src/routes/paths.js insightsHub; InsightsView.jsx: ?report=<id>&run=<id>.
 const HUB = '/dashboard/insights';

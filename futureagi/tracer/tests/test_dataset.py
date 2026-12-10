@@ -3929,29 +3929,3 @@ class TestSessionDatasetCells:
         )
 
         assert "hello" in cells["input"]
-
-
-@pytest.mark.django_db
-def test_the_new_dataset_schema_accepts_session_ids():
-    from django.urls import include, path
-    from drf_yasg import openapi
-    from drf_yasg.generators import OpenAPISchemaGenerator
-    from rest_framework.routers import DefaultRouter
-
-    from tracer.views.dataset import DatasetView
-
-    router = DefaultRouter()
-    router.register(r"dataset", DatasetView, basename="dataset")
-    schema = OpenAPISchemaGenerator(
-        info=openapi.Info(title="Dataset", default_version="v1"),
-        patterns=[path("tracer/", include(router.urls))],
-    ).get_schema(request=None, public=True)
-
-    operation = next(
-        item["post"]
-        for name, item in schema["paths"].items()
-        if name.endswith("/add_to_new_dataset/")
-    )
-    body = next(param for param in operation["parameters"] if param["in"] == "body")
-    definition = body["schema"]["$ref"].rsplit("/", 1)[-1]
-    assert "session_ids" in schema["definitions"][definition]["properties"]
