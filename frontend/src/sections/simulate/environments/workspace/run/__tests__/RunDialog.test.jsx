@@ -1421,10 +1421,15 @@ describe("RunDialog", () => {
   it("sends the seed as typed, with no check of its own", async () => {
     const user = userEvent.setup();
     const { onSubmit } = renderDialog();
-    expect(screen.getByRole("textbox", { name: "Seed" })).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "Random seed" })).toBeVisible();
+    expect(
+      screen.getByText(
+        "Use the same number to get the same variations in every run. Leave empty for new variations each time.",
+      ),
+    ).toBeVisible();
     expect(
       screen.getByLabelText(
-        "The same seed draws the same personas and variations again",
+        "Runs with seed 42 get the same simulated latency, user behaviour and other variations, so results can be compared fairly.",
       ),
     ).toBeInTheDocument();
     await user.type(screen.getByTestId("run-seed"), "abc");

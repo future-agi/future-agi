@@ -204,8 +204,11 @@ export const RUN_PLAN_COPY = {
   participants: (agent, n) =>
     `${agent || "The agent"} + ${n} ${n === 1 ? "worker" : "workers"}`,
   viewWorkers: "View workers",
-  seedLabel: "Seed",
-  seedDetail: "The same seed draws the same personas and variations again",
+  seedLabel: "Random seed",
+  seedHelper:
+    "Use the same number to get the same variations in every run. Leave empty for new variations each time.",
+  seedDetail:
+    "Runs with seed 42 get the same simulated latency, user behaviour and other variations, so results can be compared fairly.",
   seedNew: "New",
   cantRunYet: "Can't be run yet",
   waiting: "Checking…",

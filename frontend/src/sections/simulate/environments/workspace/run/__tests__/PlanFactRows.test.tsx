@@ -67,4 +67,27 @@ describe("PlanFactRows", () => {
     await user.click(screen.getByRole("button", { name: "View workers" }));
     expect(onViewWorkers).toHaveBeenCalled();
   });
+
+  it("renders the Random seed field with plain-language helper text and tooltip, allowing empty", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(<PlanFactRows seed={{ seed: "", onChange }} />);
+
+    const input = screen.getByRole("textbox", { name: "Random seed" });
+    expect(input).toBeVisible();
+    expect(input).toHaveValue("");
+    expect(
+      screen.getByText(
+        "Use the same number to get the same variations in every run. Leave empty for new variations each time.",
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByLabelText(
+        "Runs with seed 42 get the same simulated latency, user behaviour and other variations, so results can be compared fairly.",
+      ),
+    ).toBeInTheDocument();
+
+    await user.type(input, "42");
+    expect(onChange).toHaveBeenCalled();
+  });
 });
