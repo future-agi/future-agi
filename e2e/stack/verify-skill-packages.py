@@ -18,6 +18,7 @@ ROLES = {
     "semconv_ts": ("skills-ts-runtime/packages", r"traceai-fi-semantic-conventions-\d[\w.+-]*\.tgz"),
 }
 PRODUCT_SCOPES = ("sql", "epoch", "skills")
+OPTIONAL_SCOPES = ("rl",)
 
 
 def digest(path):
@@ -32,32 +33,40 @@ def hex_digest(value, size):
 def verify_scoped_source(source, product=None, owned=None):
     """Validate x-contract-sources, including consistency between the product scopes.
 
-    `owned` names the scopes synced from `product` in this pairing (default: all three). Those
-    must name `product` and agree with each other; the others are the paired SDK commit's own
-    records, which must be well formed and agree with each other."""
+    `owned` names the scopes synced from `product` in this pairing (default: all three core
+    scopes). Those must name `product` and agree with each other; the other core scopes are the
+    paired SDK commit's own records, which must be well formed and agree with each other.
+    Optional SDK-only scopes (such as `rl`) are validated for full structure and disjoint tool
+    inventories while allowing an independent backend commit."""
     owned = PRODUCT_SCOPES if owned is None else tuple(owned)
     if not owned or set(owned) - set(PRODUCT_SCOPES) or len(set(owned)) != len(owned):
         raise ValueError("Invalid scoped contract provenance: owned scopes")
-    if not isinstance(source, dict) or set(source) != {*PRODUCT_SCOPES, "other"}:
-        raise ValueError("Invalid scoped contract provenance: expected sql, epoch, skills and other")
+    required = {*PRODUCT_SCOPES, "other"}
+    allowed = {*PRODUCT_SCOPES, *OPTIONAL_SCOPES, "other"}
+    if not isinstance(source, dict) or not (required <= set(source) <= allowed):
+        raise ValueError(
+            "Invalid scoped contract provenance: expected sql, epoch, skills and other (plus optional rl)"
+        )
     other = source["other"]
     if (not isinstance(other, dict) or set(other) != {"sdk_commit", "slice_sha256", "openapi_sha256"}
             or not hex_digest(other["sdk_commit"], 40) or not hex_digest(other["slice_sha256"], 64)
             or not hex_digest(other["openapi_sha256"], 64)):
         raise ValueError("Invalid scoped contract provenance: SDK baseline")
     hashes = ("openapi_sha256", "mcp_sha256", "tools_yaml_sha256")
-    inputs = {}  # one product input tuple per side: the owned scopes, and the pinned ones
+    inputs = {}  # one product input tuple per side: the owned scopes, and the pinned core scopes
     seen_tools = set()
-    for scope in PRODUCT_SCOPES:
+    active_scopes = [*PRODUCT_SCOPES, *(s for s in OPTIONAL_SCOPES if s in source)]
+    for scope in active_scopes:
         row = source[scope]
         mine = scope in owned
         if (not isinstance(row, dict) or set(row) != {"backend_commit", *hashes, "tools"}
                 or not hex_digest(row["backend_commit"], 40) or not all(hex_digest(row[key], 64) for key in hashes)
                 or (mine and product is not None and row["backend_commit"] != product)):
             raise ValueError(f"Invalid scoped contract provenance: {scope} product inputs")
-        current = tuple(row[key] for key in ("backend_commit", *hashes))
-        if inputs.setdefault(mine, current) != current:
-            raise ValueError(f"Invalid scoped contract provenance: inconsistent {scope} product inputs")
+        if scope in PRODUCT_SCOPES:
+            current = tuple(row[key] for key in ("backend_commit", *hashes))
+            if inputs.setdefault(mine, current) != current:
+                raise ValueError(f"Invalid scoped contract provenance: inconsistent {scope} product inputs")
         tools = row["tools"]
         if (not isinstance(tools, list) or not tools or not all(isinstance(t, str) and t.strip() for t in tools)
                 or tools != sorted(set(tools)) or seen_tools.intersection(tools)):
@@ -75,7 +84,7 @@ def verify_provenance(document, product):
     mode = contract.get("sync_mode")
     if not isinstance(hashes, dict) or not isinstance(source, dict):
         raise ValueError("Invalid regenerated contract provenance")
-    if source.keys() & {*PRODUCT_SCOPES, "other"}:
+    if source.keys() & {*PRODUCT_SCOPES, *OPTIONAL_SCOPES, "other"}:
         owned = contract.get("owned_scopes")
         # Receipts without owned_scopes synced every scope from the product. Product pairing now
         # re-syncs Skills only, and nothing else may name itself product-owned.

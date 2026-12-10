@@ -18,6 +18,7 @@ vi.mock("src/api/harness/harness", async (importOriginal) => ({
 
 const { default: axios } = await import("src/utils/axios");
 const {
+  EVIDENCE_REQUEST_TIMEOUT_MS,
   evidenceImportKey,
   evidenceImportsKey,
   expectedDraftsOf,
@@ -26,7 +27,8 @@ const {
   useDiscardEvidenceImport,
   useDraftAllPending,
 } = await import("../evidenceImports");
-const { useEvidenceReview } = await import("../evidenceReview");
+const { evidenceReviewKey, useEvidenceReview, useMergeCases, useRejectCases } =
+  await import("../evidenceReview");
 const { draftsKey } = await import("../versions");
 const { validateContractedRequestConfig, validateContractedResponse } =
   await import("src/api/contracts/openapi-contract");
@@ -127,8 +129,51 @@ describe("useCreateEvidenceImport", () => {
     );
 
     await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(2));
-    expect(axios.get).toHaveBeenLastCalledWith(`${BASE}${EARLIER}/review/`);
+    expect(axios.get).toHaveBeenLastCalledWith(`${BASE}${EARLIER}/review/`, {
+      signal: expect.any(AbortSignal),
+      timeout: EVIDENCE_REQUEST_TIMEOUT_MS,
+    });
   });
+});
+
+describe("review writes that move another import's cases", () => {
+  const OTHER = "33333333-3333-3333-3333-333333333333";
+
+  it.each([
+    ["reject", () => useRejectCases, { case_ids: ["c1"], reason: "Not real" }],
+    ["merge", () => useMergeCases, { case_ids: ["c1", "c2"], keep: "c2" }],
+  ])(
+    "a %s reads another import's open review again",
+    async (route, writeHook, body) => {
+      // A Reject can make the other import's copy the case to draft, and a
+      // Merge can point its repeat at another case.
+      axios.get.mockResolvedValue({ data: { id: OTHER, cases: [] } });
+      const other = renderHook(() => useEvidenceReview(ENV, OTHER), {
+        wrapper,
+      });
+      await waitFor(() => expect(other.result.current.data).toBeTruthy());
+      expect(axios.get).toHaveBeenCalledTimes(1);
+
+      const written = bundle();
+      axios.post.mockResolvedValue({ data: written });
+      const useWrite = writeHook();
+      const { result } = renderHook(() => useWrite(ENV, IMPORT), { wrapper });
+      await act(() => result.current.mutateAsync(body));
+
+      expect(axios.post).toHaveBeenCalledWith(
+        `${BASE}${IMPORT}/${route}/`,
+        body,
+      );
+      await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(2));
+      expect(axios.get).toHaveBeenLastCalledWith(`${BASE}${OTHER}/review/`, {
+        signal: expect.any(AbortSignal),
+        timeout: EVIDENCE_REQUEST_TIMEOUT_MS,
+      });
+      expect(client.getQueryData(evidenceReviewKey(ENV, IMPORT))).toEqual(
+        written,
+      );
+    },
+  );
 });
 
 describe("useAddEvidenceCases", () => {

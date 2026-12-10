@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  startTransition,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { useNavigate } from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
 import { paths } from "src/routes/paths";
@@ -91,7 +97,10 @@ export default function usePanelBuild() {
   const runSeq = useRef(0);
   const [parallelismInput, setParallelismInput] = useState("1");
   const parallelism = clampParallelism(parallelismInput);
-  const parallelismEnabled = preflight.data?.parallelism_enabled !== false;
+  // Preflight answers per form (the agent type sizes the sandbox), so the field
+  // stays editable until this form's preflight says no. null until it answers.
+  const answered = preflight.data?.parallelism_enabled;
+  const parallelismEnabled = typeof answered === "boolean" ? answered : null;
 
   const dropStaleTyped = useCallback((draft, formValues) => {
     const identity = sourceIdentity(draft);
@@ -214,7 +223,9 @@ export default function usePanelBuild() {
       (p) => p.ok && p.target_name,
     )?.target_name;
     const draft = {
-      ...(parallelismEnabled ? prepared : { ...prepared, parallelism: 1 }),
+      ...(parallelismEnabled !== false
+        ? prepared
+        : { ...prepared, parallelism: 1 }),
       ...(agentName ? { agentName } : {}),
     };
     // Keep the passing draft in the persisted slot so the panel form rehydrates
@@ -251,7 +262,12 @@ export default function usePanelBuild() {
             return;
           }
           clearBuildDrafts();
-          navigate(paths.dashboard.simulate.environments.detail(envId));
+          // A transition keeps this page, drawer included, until the
+          // environment page has loaded: a plain navigate suspends the page
+          // behind a loader but leaves the portalled drawer on top of it.
+          startTransition(() =>
+            navigate(paths.dashboard.simulate.environments.detail(envId)),
+          );
         },
         // A create failure (e.g. the sandbox is unavailable) must surface, not
         // silently strand the user on the form.
@@ -352,7 +368,9 @@ export default function usePanelBuild() {
     result: preflight.data,
     readyToSubmit:
       !createRefusal.length &&
-      !(parallelismEnabled && isParallelismOverLimit(parallelismInput)) &&
+      !(
+        parallelismEnabled !== false && isParallelismOverLimit(parallelismInput)
+      ) &&
       preflight.data?.ready_to_submit === true &&
       !!preflight.data?.credentials,
     committing,
