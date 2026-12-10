@@ -704,6 +704,16 @@ class TestPerformanceQueryParameters:
 
         assert clickhouse_calls == []
 
+    def test_oversized_number_operand_is_refused(
+        self, builder_name, clickhouse_calls
+    ):
+        run, _extra = _BUILDERS[builder_name]
+
+        with pytest.raises(PerformanceFilterError):
+            run(_builder_dataset(), [_property_number_filter(value=10**400)])
+
+        assert clickhouse_calls == []
+
     def test_non_scalar_values_are_refused(self, builder_name, clickhouse_calls):
         run, _extra = _BUILDERS[builder_name]
         filters = [_property_string_filter(values=[{"tier": "vip"}])]

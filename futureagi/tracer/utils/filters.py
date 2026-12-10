@@ -1418,7 +1418,7 @@ class FilterEngine:
                     return [float(filter_value[0]), float(filter_value[1])]
                 return None
             return [float(filter_value)]
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return None
 
     @staticmethod

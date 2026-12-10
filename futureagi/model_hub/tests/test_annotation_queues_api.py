@@ -1704,3 +1704,53 @@ class TestAnnotatorIdsWithoutWorkspace:
         attrs = _validate_annotators_without_workspace(user, organization, [member.id])
 
         assert attrs["annotator_ids"] == [member.id]
+
+
+def _org_user(organization, level, role):
+    person = User.objects.create_user(
+        email=f"scope-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="testpassword123",
+        name="Scope User",
+        organization=organization,
+        organization_role=role,
+    )
+    OrganizationMembership.no_workspace_objects.create(
+        user=person,
+        organization=organization,
+        role=role,
+        level=level,
+        is_active=True,
+    )
+    return person
+
+
+@pytest.mark.django_db
+class TestAnnotatorIdsGlobalWorkspaceAccess:
+    def _validate(self, user, organization, workspace, annotator_ids):
+        request = SimpleNamespace(
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            data={},
+        )
+        serializer = AnnotationQueueSerializer(context={"request": request})
+        return serializer.validate({"annotator_ids": annotator_ids})
+
+    def test_accepts_org_admin_without_workspace_row(
+        self, user, organization, workspace
+    ):
+        admin = _org_user(organization, Level.ADMIN, OrganizationRoles.ADMIN)
+
+        attrs = self._validate(user, organization, workspace, [admin.id])
+
+        assert attrs["annotator_ids"] == [admin.id]
+
+    def test_refuses_plain_org_member_without_workspace_row(
+        self, user, organization, workspace
+    ):
+        member = _org_user(organization, Level.MEMBER, OrganizationRoles.MEMBER)
+
+        with pytest.raises(ValidationError) as excinfo:
+            self._validate(user, organization, workspace, [member.id])
+
+        assert "annotator_ids" in excinfo.value.detail

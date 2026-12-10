@@ -33,7 +33,7 @@ def _scalar_list(values):
 def _numeric_operand(value):
     try:
         return float(value)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise PerformanceFilterError("Filter value must be a number.") from exc
 
 
