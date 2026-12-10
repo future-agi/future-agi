@@ -18755,16 +18755,10 @@
             ]
           },
           "limit": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "minimum": 1,
-                "maximum": 500
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": "integer",
+            "default": 100,
+            "minimum": 1,
+            "maximum": 100
           },
           "offset": {
             "type": "integer",

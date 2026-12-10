@@ -4728,18 +4728,35 @@ class HostedHarnessGateway:
                 name: value
                 for name, value in secrets_map.items()
                 if _is_target_model_secret(name)
+                or _MODEL_BASE_URL_ALIAS.fullmatch(str(name).upper())
             }
             allowed_domains -= _provider_egress_domains(model_secrets) - needed
             if policy_host:
                 allowed_domains.add(policy_host)
-            simulator_only_hosts = {host for host in simulator_hosts if host} - (
-                {policy_host} if policy_host else set()
-            )
             secrets_map = {
                 name: value
                 for name, value in secrets_map.items()
                 if name == POLICY_SECRET_ALIAS or not _is_target_model_secret(name)
             }
+            kept_agent_hosts = _provider_egress_domains(
+                {
+                    name: value
+                    for name, value in secrets_map.items()
+                    if not _MODEL_BASE_URL_ALIAS.fullmatch(str(name).upper())
+                }
+            )
+            customer_egress_input = (payload.get("security") or {}).get(
+                "allowed_egress_domains"
+            ) or []
+            if isinstance(customer_egress_input, str):
+                customer_egress_input = [customer_egress_input]
+            customer_hosts = _normalize_egress_domains(customer_egress_input)
+            simulator_only_hosts = (
+                {host for host in simulator_hosts if host}
+                - kept_agent_hosts
+                - customer_hosts
+                - ({policy_host} if policy_host else set())
+            )
         # Validate customer inputs independently so their existing API-level cap and
         # private-host protection remain fail-closed; the resolved cap is checked
         # after wildcard minimization and provider/connector additions.

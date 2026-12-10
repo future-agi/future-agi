@@ -900,6 +900,15 @@ def test_an_ended_runs_calls_cannot_be_rerun(trainer, chat_agent, started, setti
 
     settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.com"
     run = HostedHarnessJob.no_workspace_objects.get(id=_start(trainer).json()["run_id"])
+    run.payload = {
+        **run.payload,
+        "source": {
+            "kind": "remote",
+            "endpoint": "https://agent.example.com",
+            "visibility": "public",
+        },
+    }
+    run.save(update_fields=["payload", "updated_at"])
     HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
         state=HostedHarnessJob.State.COMPLETED
     )
@@ -1039,6 +1048,15 @@ def test_the_launch_sends_the_key_only_in_secrets_json_and_opens_the_trainer_hos
     from simulate.tests.test_hosted_harness_gateway import _Daytona
 
     run = HostedHarnessJob.no_workspace_objects.get(id=_start(trainer).json()["run_id"])
+    run.payload = {
+        **run.payload,
+        "source": {
+            "kind": "remote",
+            "endpoint": "https://agent.example.com",
+            "visibility": "public",
+        },
+    }
+    run.save(update_fields=["payload", "updated_at"])
     # The launch fetches nothing for an endpoint source; a GitHub checkout would need the App.
     run.payload = {
         **run.payload,
@@ -1215,6 +1233,15 @@ def test_a_path_b_agent_cannot_reach_its_own_model_provider(
     from simulate.tests.test_hosted_harness_gateway import _Daytona
 
     run = HostedHarnessJob.no_workspace_objects.get(id=_start(trainer).json()["run_id"])
+    run.payload = {
+        **run.payload,
+        "source": {
+            "kind": "remote",
+            "endpoint": "https://agent.example.com",
+            "visibility": "public",
+        },
+    }
+    run.save(update_fields=["payload", "updated_at"])
     run.payload = {
         **run.payload,
         "source": {
@@ -1525,6 +1552,15 @@ def test_path_b_strips_target_model_secrets_and_simulator_hosts_from_agent_egres
             "endpoint": "https://agent.example.com",
             "visibility": "public",
         },
+    }
+    run.save(update_fields=["payload", "updated_at"])
+    run.payload = {
+        **run.payload,
+        "source": {
+            "kind": "remote",
+            "endpoint": "https://agent.example.com",
+            "visibility": "public",
+        },
         "agent": {
             **(run.payload.get("agent") or {}),
             "secret_refs": {
@@ -1659,9 +1695,9 @@ def test_path_b_strips_target_model_secrets_and_simulator_hosts_from_agent_egres
     assert "crm.example.test" in agent_allowed
     assert "tools.example.test" in agent_allowed
     assert "embed.example.test" in agent_allowed
-    assert "gateway.example.test" not in agent_allowed
-    assert "aiplatform.googleapis.com" not in agent_allowed
-    assert "oauth2.googleapis.com" not in agent_allowed
+    assert "gateway.example.test" in agent_allowed
+    assert "aiplatform.googleapis.com" in agent_allowed
+    assert "oauth2.googleapis.com" in agent_allowed
     assert "generativelanguage.googleapis.com" not in agent_allowed
     assert "api.openai.com" not in agent_allowed
 
@@ -1960,7 +1996,9 @@ def test_trainer_failure_domain_cancels_immediately_and_never_replays(
     ).json()["run_id"]
     run = HostedHarnessJob.no_workspace_objects.get(id=run_id)
     attempt = register_attempt(run.id, endpoint_base_url="https://p.example").attempt
-    execution = run.scenario_executions.order_by("trial_index", "id").first()
+    execution, execution2 = list(
+        run.scenario_executions.order_by("trial_index", "id")[:2]
+    )
 
     body = _build_alk_receipt_body(
         run=run,
@@ -1980,6 +2018,26 @@ def test_trainer_failure_domain_cancels_immediately_and_never_replays(
 
     remaining = executions_without_result(run, attempt.attempt_number)
     assert execution.execution_key not in set(remaining or [])
+
+    run.refresh_from_db()
+    assert run.cancel_reason is None
+    assert cancelled_workflows == []
+
+    body2 = _build_alk_receipt_body(
+        run=run,
+        attempt=attempt,
+        execution=execution2,
+        status="errored",
+        policy_calls=0,
+        policy_attempted_calls=0,
+        failure={
+            "domain": "trainer",
+            "stage": "run",
+            "code": "trainer_policy_unreachable",
+            "message": "trainer policy endpoint unreachable",
+        },
+    )
+    ingest_result_receipt(attempt, body2, replay_usage=False)
 
     run.refresh_from_db()
     assert run.cancel_reason == "trainer_policy_unreachable"
@@ -2059,6 +2117,15 @@ def test_gateway_launch_forwards_rl_attempt_for_lost_attempt_replay(
     from simulate.tests.test_hosted_harness_gateway import _Daytona
 
     run = HostedHarnessJob.no_workspace_objects.get(id=_start(trainer).json()["run_id"])
+    run.payload = {
+        **run.payload,
+        "source": {
+            "kind": "remote",
+            "endpoint": "https://agent.example.com",
+            "visibility": "public",
+        },
+    }
+    run.save(update_fields=["payload", "updated_at"])
     run.payload = {
         **run.payload,
         "source": {
@@ -2749,7 +2816,11 @@ def test_path_b_preserves_non_model_target_provider_secrets_while_stripping_mode
     run = HostedHarnessJob.no_workspace_objects.get(id=resp.json()["run_id"])
     # Production harness_credentials.store_secret_refs assigns purpose="target_provider" to ALL refs.
     target_provider_refs = {
-        alias: {"manager": "platform-vault", "key": f"k-{alias.lower()}", "purpose": "target_provider"}
+        alias: {
+            "manager": "platform-vault",
+            "key": f"k-{alias.lower()}",
+            "purpose": "target_provider",
+        }
         for alias in (
             "AWS_ACCESS_KEY_ID",
             "AWS_SECRET_ACCESS_KEY",
@@ -2793,15 +2864,37 @@ def test_path_b_preserves_non_model_target_provider_secrets_while_stripping_mode
     gateway.launch(run, endpoint_base_url="https://platform.example.com")
 
     secrets = json.loads(client.sandbox.fs.uploads["/run/futureagi/secrets.json"])
-    for kept in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "HF_TOKEN", "CRM_API_KEY"):
+    for kept in (
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "HF_TOKEN",
+        "CRM_API_KEY",
+    ):
         assert kept in secrets
-    for stripped in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"):
+    for stripped in (
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+    ):
         assert stripped not in secrets
 
-    dispatched_refs = json.loads(client.sandbox.fs.uploads["/work/job.json"])["agent"]["secret_refs"]
-    for kept in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "HF_TOKEN", "CRM_API_KEY"):
+    dispatched_refs = json.loads(client.sandbox.fs.uploads["/work/job.json"])["agent"][
+        "secret_refs"
+    ]
+    for kept in (
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "HF_TOKEN",
+        "CRM_API_KEY",
+    ):
         assert kept in dispatched_refs
-    for stripped in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"):
+    for stripped in (
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+    ):
         assert stripped not in dispatched_refs
 
 
@@ -2852,8 +2945,24 @@ def test_fail_fast_does_not_cancel_run_when_other_episodes_routed_to_trainer(
     run.refresh_from_db()
     assert run.cancel_requested_at is None
 
-    # When routed_count == 0 and one episode is trainer_policy_unreachable, it cancels.
+    # When routed_count == 0 and only one episode of a multi-episode run is
+    # trainer_policy_unreachable, it does not cancel yet; a second failure cancels.
     HostedHarnessReceipt.no_workspace_objects.filter(execution=executions[0]).delete()
+    assert rl_runs.fail_fast_if_policy_not_routed(run) is None
+    HostedHarnessReceipt.no_workspace_objects.create(
+        job=run,
+        execution=executions[0],
+        scenario=executions[0].source_scenario,
+        attempt=attempt,
+        attempt_number=1,
+        digest="sha256:" + "3" * 64,
+        status="failed",
+        body={
+            "status": "failed",
+            "call": {"policy_calls": 0, "policy_attempted_calls": 1},
+            "failure": {"domain": "trainer", "code": RL_TRAINER_UNREACHABLE_REASON},
+        },
+    )
     cancelled = rl_runs.fail_fast_if_policy_not_routed(run)
     assert cancelled is not None
     assert cancelled.cancel_reason == RL_TRAINER_UNREACHABLE_REASON
@@ -3012,3 +3121,304 @@ def test_episodes_pagination_tiebreaks_by_id_across_page_boundary(finished):
     slice0 = [ep["episode_id"] for ep in rl_runs.episodes(run, limit=2, offset=0)]
     slice1 = [ep["episode_id"] for ep in rl_runs.episodes(run, limit=2, offset=2)]
     assert slice0 + slice1 == expected_episode_ids
+
+
+def test_path_b_closes_model_base_url_egress_hosts(
+    trainer, chat_agent, started, monkeypatch, settings
+):
+    """F2: Path B closes egress for model base URLs matched by _MODEL_BASE_URL_ALIAS
+    (GROQ/MISTRAL/OPENROUTER/DEEPSEEK/TOGETHER/MODEL_*) while keeping tool URLs open."""
+    from simulate.services.hosted_harness_gateway import PlatformSecretResolver
+    from simulate.tests.test_hosted_harness_gateway import _Daytona
+
+    run = HostedHarnessJob.no_workspace_objects.get(id=_start(trainer).json()["run_id"])
+    run.payload = {
+        **run.payload,
+        "source": {
+            "kind": "remote",
+            "endpoint": "https://agent.example.com",
+            "visibility": "public",
+        },
+    }
+    run.save(update_fields=["payload", "updated_at"])
+    monkeypatch.setattr(
+        PlatformSecretResolver,
+        "resolve",
+        lambda self, job: {
+            "GROQ_BASE_URL": "https://api.groq.com/openai/v1",
+            "MISTRAL_BASE_URL": "https://api.mistral.ai/v1",
+            "OPENROUTER_BASE_URL": "https://openrouter.ai/api/v1",
+            "DEEPSEEK_BASE_URL": "https://api.deepseek.com/v1",
+            "TOGETHER_BASE_URL": "https://api.together.xyz/v1",
+            "MODEL_BASE_URL": "https://custom-model.example.test/v1",
+            "CRM_BASE_URL": "https://crm.example.test",
+        },
+    )
+    client = _Daytona()
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = "sha256:" + "b" * 64
+    settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._platform_simulator_material",
+        lambda: {
+            "AGENTCC_BASE_URL": "https://gateway.example.test",
+            "AGENTCC_API_KEY": "sim",
+        },
+    )
+
+    gateway.launch(run, endpoint_base_url="https://platform.example.com")
+
+    sandbox_allowed = set(client.params.allowed_domains)
+    job = json.loads(client.sandbox.fs.uploads["/work/job.json"])
+    agent_allowed = set(job["metadata"]["egress_allowed_hosts"])
+    for closed_host in (
+        "api.groq.com",
+        "api.mistral.ai",
+        "openrouter.ai",
+        "api.deepseek.com",
+        "api.together.xyz",
+        "custom-model.example.test",
+    ):
+        assert closed_host not in sandbox_allowed
+        assert closed_host not in agent_allowed
+    assert "crm.example.test" in agent_allowed
+
+
+def test_path_b_simulator_only_hosts_keeps_agent_and_customer_egress(
+    trainer, chat_agent, started, monkeypatch, settings
+):
+    """F3: simulator_only_hosts drops simulator-only provider hosts, but never hosts
+    implied by the agent's kept credentials or listed by the customer."""
+    from simulate.services.hosted_harness_gateway import PlatformSecretResolver
+    from simulate.tests.test_hosted_harness_gateway import _Daytona
+
+    settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._platform_simulator_material",
+        lambda: {
+            "AGENTCC_BASE_URL": "https://gateway.example.test",
+            "AGENTCC_API_KEY": "sim-agentcc",
+            "SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS_JSON": '{"type":"service_account"}',
+        },
+    )
+
+    # Without agent GCP credentials or customer listing, simulator hosts are dropped from agent egress.
+    run1 = HostedHarnessJob.no_workspace_objects.get(
+        id=_start(trainer).json()["run_id"]
+    )
+    run1.payload = {
+        **run1.payload,
+        "source": {
+            "kind": "remote",
+            "endpoint": "https://agent.example.com",
+            "visibility": "public",
+        },
+    }
+    run1.save(update_fields=["payload", "updated_at"])
+    monkeypatch.setattr(
+        PlatformSecretResolver,
+        "resolve",
+        lambda self, job: {"CRM_BASE_URL": "https://crm.example.test"},
+    )
+    client1 = _Daytona()
+    gateway1 = object.__new__(HostedHarnessGateway)
+    gateway1.client = client1
+    gateway1.snapshot = "alk-hosted-v1"
+    gateway1.snapshot_digest = "sha256:" + "b" * 64
+    gateway1.launch(run1, endpoint_base_url="https://platform.example.com")
+    agent_allowed_1 = set(
+        json.loads(client1.sandbox.fs.uploads["/work/job.json"])["metadata"][
+            "egress_allowed_hosts"
+        ]
+    )
+    assert "oauth2.googleapis.com" not in agent_allowed_1
+    assert "gateway.example.test" not in agent_allowed_1
+
+    # With kept GOOGLE_APPLICATION_CREDENTIALS and customer-listed gateway host, both stay open.
+    run2 = HostedHarnessJob.no_workspace_objects.get(
+        id=_start(trainer).json()["run_id"]
+    )
+    run2.payload = {
+        **run2.payload,
+        "source": {
+            "kind": "remote",
+            "endpoint": "https://agent.example.com",
+            "visibility": "public",
+        },
+        "security": {
+            **(run2.payload.get("security") or {}),
+            "allowed_egress_domains": ["gateway.example.test"],
+        },
+    }
+    run2.save(update_fields=["payload", "updated_at"])
+    monkeypatch.setattr(
+        PlatformSecretResolver,
+        "resolve",
+        lambda self, job: {"GOOGLE_APPLICATION_CREDENTIALS": "/run/creds/gcp.json"},
+    )
+    client2 = _Daytona()
+    gateway2 = object.__new__(HostedHarnessGateway)
+    gateway2.client = client2
+    gateway2.snapshot = "alk-hosted-v1"
+    gateway2.snapshot_digest = "sha256:" + "b" * 64
+    gateway2.launch(run2, endpoint_base_url="https://platform.example.com")
+    agent_allowed_2 = set(
+        json.loads(client2.sandbox.fs.uploads["/work/job.json"])["metadata"][
+            "egress_allowed_hosts"
+        ]
+    )
+    assert "oauth2.googleapis.com" in agent_allowed_2
+    assert "gateway.example.test" in agent_allowed_2
+
+
+def test_fail_fast_ignores_non_agent_failures_and_single_trainer_failure(
+    trainer, chat_agent, started, monkeypatch
+):
+    """F4: fail_fast ignores simulator/environment/grading/agent-errored receipts
+    and requires >1 trainer-domain failure on multi-episode runs."""
+    from simulate.services.hosted_harness import register_attempt
+
+    monkeypatch.setattr(
+        "simulate.temporal.client.cancel_hosted_harness_gateway_workflow",
+        lambda job_id: None,
+    )
+    run_id = _start(
+        trainer, {"trials": 4, "task_specs": _train_tasks(chat_agent)[:1]}
+    ).json()["run_id"]
+    run = HostedHarnessJob.no_workspace_objects.get(id=run_id)
+    attempt = register_attempt(
+        run.id, endpoint_base_url="https://platform.example.com"
+    ).attempt
+    executions = list(run.scenario_executions.order_by("trial_index")[:4])
+
+    for idx, (status_val, call_val, failure_val) in enumerate(
+        [
+            ("errored", None, {"domain": "simulator", "code": "sim_crash"}),
+            ("errored", None, {"domain": "environment", "code": "env_boot_failed"}),
+            ("failed", {"policy_calls": 0}, {"domain": "grading", "code": "judge_err"}),
+            (
+                "errored",
+                {"policy_calls": 0},
+                {"domain": "agent", "code": "agent_crashed"},
+            ),
+        ]
+    ):
+        HostedHarnessReceipt.no_workspace_objects.create(
+            job=run,
+            execution=executions[idx],
+            scenario=executions[idx].source_scenario,
+            attempt=attempt,
+            attempt_number=1,
+            digest=f"sha256:{idx}" + "a" * 63,
+            status=status_val,
+            body={"status": status_val, "call": call_val, "failure": failure_val},
+        )
+    assert rl_runs.fail_fast_if_policy_not_routed(run) is None
+    run.refresh_from_db()
+    assert run.cancel_reason is None
+
+
+def test_cancel_run_preserves_existing_cancel_reason_when_already_cancelling(
+    trainer, chat_agent, started, monkeypatch
+):
+    """F5: cancel_run returns early when cancel_requested_at is already set so an
+    existing cancel_reason (e.g. policy_not_routed) is not overwritten."""
+    from django.utils import timezone
+
+    monkeypatch.setattr(
+        "simulate.temporal.client.cancel_hosted_harness_gateway_workflow",
+        lambda job_id: None,
+    )
+    run = HostedHarnessJob.no_workspace_objects.get(id=_start(trainer).json()["run_id"])
+    run.payload = {
+        **run.payload,
+        "source": {
+            "kind": "remote",
+            "endpoint": "https://agent.example.com",
+            "visibility": "public",
+        },
+    }
+    run.save(update_fields=["payload", "updated_at"])
+    run.cancel_requested_at = timezone.now()
+    run.cancel_reason = "policy_not_routed"
+    run.state = HostedHarnessJob.State.CLEANING_UP
+    run.current_stage = HostedHarnessJob.State.CLEANING_UP
+    run.save(
+        update_fields=[
+            "cancel_requested_at",
+            "cancel_reason",
+            "state",
+            "current_stage",
+            "updated_at",
+        ]
+    )
+
+    resp = trainer.post(f"{BASE}/runs/{run.id}/cancel")
+    assert resp.status_code == 200
+    run.refresh_from_db()
+    assert run.cancel_reason == "policy_not_routed"
+    assert resp.json()["cancel_reason"] == "policy_not_routed"
+
+
+def test_runs_of_filters_env_name_and_slices_in_sql(
+    trainer, chat_agent, started, monkeypatch
+):
+    """F6: runs_of filters env_name and slices limit in SQL before serializing."""
+    run1 = HostedHarnessJob.no_workspace_objects.get(
+        id=_start(trainer).json()["run_id"]
+    )
+    run2 = HostedHarnessJob.no_workspace_objects.get(
+        id=_start(trainer).json()["run_id"]
+    )
+    run3 = HostedHarnessJob.no_workspace_objects.get(
+        id=_start(trainer).json()["run_id"]
+    )
+    env = run1.locked_version.environment
+    target_name = rl_runs.environment_name(env)
+
+    # Create a second environment with a different name so env_name filter is exercised.
+    other_env = HostedHarnessJob.no_workspace_objects.get(id=env.id)
+    other_env.pk = None
+    other_env.id = uuid.uuid4()
+    other_env.run_id = uuid.uuid4()
+    other_env.idempotency_key = f"{env.idempotency_key}-other"
+    other_env.name = "other-env-name"
+    other_env.test_execution = None
+    other_env.verify_of = None
+    other_env.save()
+    other_env_ver = run3.locked_version.environment_version
+    other_env_ver.pk = None
+    other_env_ver.id = uuid.uuid4()
+    other_env_ver.job = other_env
+    other_env_ver.hash = f"sha256:{uuid.uuid4().hex}{uuid.uuid4().hex}"
+    other_env_ver.save()
+    other_lock = run3.locked_version
+    other_lock.pk = None
+    other_lock.id = uuid.uuid4()
+    other_lock.environment = other_env
+    other_lock.environment_version = other_env_ver
+    other_lock.save()
+    run3.locked_version = other_lock
+    run3.save(update_fields=["locked_version", "updated_at"])
+
+    seen_ids: list[str] = []
+    orig_run_view = rl_runs.run_view
+
+    def _counting_run_view(r):
+        seen_ids.append(str(r.id))
+        return orig_run_view(r)
+
+    monkeypatch.setattr(rl_runs, "run_view", _counting_run_view)
+    resp = trainer.get(f"{BASE}/runs?env_name={target_name}")
+    assert resp.status_code == 200
+    assert {r["run_id"] for r in resp.json()["runs"]} >= {str(run1.id), str(run2.id)}
+    assert str(run3.id) not in seen_ids
+
+    seen_ids.clear()
+    # Direct runs_of call with limit=1 must serialize only 1 row.
+    monkeypatch.setattr(rl_runs.rl_sessions, "rl_scope", lambda _req, qs, _field: qs)
+    limited = rl_runs.runs_of(object(), env_name=target_name, limit=1)
+    assert len(limited) == 1
+    assert len(seen_ids) == 1

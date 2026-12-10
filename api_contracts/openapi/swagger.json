@@ -87017,9 +87017,9 @@
                         "in": "query",
                         "required": false,
                         "type": "integer",
+                        "default": 100,
                         "maximum": 500,
-                        "minimum": 1,
-                        "x-nullable": true
+                        "minimum": 1
                     },
                     {
                         "name": "offset",
@@ -231529,7 +231529,10 @@
                 "policy",
                 "state",
                 "cancel_reason",
-                "error"
+                "error",
+                "total",
+                "has_more",
+                "next_offset"
             ],
             "type": "object",
             "properties": {
@@ -231585,6 +231588,19 @@
                 },
                 "error": {
                     "$ref": "#/definitions/RlRunError"
+                },
+                "total": {
+                    "title": "Total",
+                    "type": "integer"
+                },
+                "has_more": {
+                    "title": "Has more",
+                    "type": "boolean"
+                },
+                "next_offset": {
+                    "title": "Next offset",
+                    "type": "integer",
+                    "x-nullable": true
                 }
             }
         },

@@ -775,19 +775,24 @@ def runs_of(
             _path_b_runs(),
             "locked_version__environment_id",
         )
+        .filter(locked_version__isnull=False)
         .select_related("locked_version__environment")
         .order_by("-created_at")
     )
-    rows: list[dict[str, Any]] = []
-    for run in runs:
-        if run.locked_version is None:
-            continue
-        if env_name and environment_name(run.locked_version.environment) != env_name:
-            continue
-        rows.append(run_view(run))
-        if len(rows) >= limit:
-            break
-    return rows
+    if env_name:
+        env_ids = [
+            env.id
+            for env in HostedHarnessJob.no_workspace_objects.filter(
+                id__in=runs.values_list(
+                    "locked_version__environment_id", flat=True
+                ).distinct()
+            ).only("id", "name", "payload")
+            if environment_name(env) == env_name
+        ]
+        if not env_ids:
+            return []
+        runs = runs.filter(locked_version__environment_id__in=env_ids)
+    return [run_view(run) for run in runs[: max(1, limit)]]
 
 
 def cancel_run(run: HostedHarnessJob) -> HostedHarnessJob:
@@ -798,6 +803,8 @@ def cancel_run(run: HostedHarnessJob) -> HostedHarnessJob:
     )
     from simulate.temporal.client import cancel_hosted_harness_gateway_workflow
 
+    if run.cancel_requested_at is not None:
+        return run
     run = request_cancellation(run, RL_TRAINER_CANCELLED_REASON)
     if run.state not in TERMINAL_JOB_STATES:
         try:
@@ -831,41 +838,50 @@ def fail_fast_if_policy_not_routed(run: HostedHarnessJob) -> HostedHarnessJob | 
         job=run,
         body__failure__domain__in=sorted(PLATFORM_FAILURE_DOMAINS),
     ).values("id")
+    agent_ran = (
+        Q(body__call__isnull=False)
+        & ~Q(body__call=None)
+        & ~Q(status="errored")
+        & (Q(body__failure__isnull=True) | Q(body__failure=None))
+    )
+    bypass_filter = Q(body__failure__code="policy_bypassed")
+    trainer_unreachable_filter = Q(body__failure__domain__in=("trainer", "policy")) | Q(
+        body__failure__code=RL_TRAINER_UNREACHABLE_REASON
+    )
     stats = (
         HostedHarnessReceipt.no_workspace_objects.filter(job=run)
         .exclude(status="skipped")
         .exclude(id__in=platform_failed_ids)
         .aggregate(
-            finished_count=Count("id"),
+            agent_ran_count=Count("id", filter=agent_ran),
             routed_count=Count("id", filter=Q(body__call__policy_calls__gt=0)),
             attempted_count=Count(
                 "id", filter=Q(body__call__policy_attempted_calls__gt=0)
             ),
-            bypass_count=Count("id", filter=Q(body__failure__code="policy_bypassed")),
-            trainer_unreachable_count=Count(
-                "id",
-                filter=Q(body__failure__domain__in=("trainer", "policy"))
-                | Q(body__failure__code=RL_TRAINER_UNREACHABLE_REASON),
-            ),
+            bypass_count=Count("id", filter=bypass_filter),
+            trainer_unreachable_count=Count("id", filter=trainer_unreachable_filter),
         )
     )
-    finished_count = stats["finished_count"] or 0
-    if not finished_count or (stats["routed_count"] or 0) > 0:
+    if (stats["routed_count"] or 0) > 0:
         return None
     has_trainer_unreachable = (stats["trainer_unreachable_count"] or 0) > 0
-    if has_trainer_unreachable:
-        reason = RL_TRAINER_UNREACHABLE_REASON
-    else:
-        total_episodes = len(metadata.get("execution_manifest") or [])
-        has_explicit_bypass = (stats["bypass_count"] or 0) > 0
-        threshold = 1 if (has_explicit_bypass or total_episodes <= 1) else 2
-        if finished_count < threshold:
-            return None
-        reason = (
-            RL_TRAINER_UNREACHABLE_REASON
-            if (stats["attempted_count"] or 0) > 0
-            else RL_POLICY_NOT_ROUTED_REASON
-        )
+    has_explicit_bypass = (stats["bypass_count"] or 0) > 0
+    relevant_count = (
+        (stats["agent_ran_count"] or 0)
+        + (stats["trainer_unreachable_count"] or 0)
+        + (stats["bypass_count"] or 0)
+    )
+    if not relevant_count:
+        return None
+    total_episodes = len(metadata.get("execution_manifest") or [])
+    threshold = 1 if (has_explicit_bypass or total_episodes <= 1) else 2
+    if relevant_count < threshold:
+        return None
+    reason = (
+        RL_TRAINER_UNREACHABLE_REASON
+        if (has_trainer_unreachable or (stats["attempted_count"] or 0) > 0)
+        else RL_POLICY_NOT_ROUTED_REASON
+    )
     cancelled = request_cancellation(run, reason)
     if cancelled.state not in TERMINAL_JOB_STATES:
         try:
