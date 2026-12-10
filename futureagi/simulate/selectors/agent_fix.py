@@ -1865,6 +1865,47 @@ def fix_lineage(fix_run: AgentFixRun) -> list[Any]:
     return ids
 
 
+def fix_lineages(fix_runs: Iterable[AgentFixRun]) -> dict[Any, list[Any]]:
+    """Batched fix_lineage for many runs: one query per hop across the whole page."""
+    runs = list(fix_runs)
+    if not runs:
+        return {}
+    parent_by_id: dict[Any, Any] = {
+        run.id: run.retried_from_id or run.attempt_of_id for run in runs
+    }
+    frontier = {parent for parent in parent_by_id.values() if parent is not None}
+    while frontier:
+        to_fetch = frontier - parent_by_id.keys()
+        if not to_fetch:
+            break
+        next_frontier: set[Any] = set()
+        for (
+            run_id,
+            retried_from_id,
+            attempt_of_id,
+        ) in AgentFixRun.no_workspace_objects.filter(id__in=to_fetch).values_list(
+            "id", "retried_from_id", "attempt_of_id"
+        ):
+            parent = retried_from_id or attempt_of_id
+            parent_by_id[run_id] = parent
+            if parent is not None and parent not in parent_by_id:
+                next_frontier.add(parent)
+        for missing in to_fetch - parent_by_id.keys():
+            parent_by_id[missing] = None
+        frontier = next_frontier
+
+    result: dict[Any, list[Any]] = {}
+    for run in runs:
+        ids, seen = [run.id], {run.id}
+        earlier = parent_by_id.get(run.id)
+        while earlier is not None and earlier not in seen:
+            seen.add(earlier)
+            ids.append(earlier)
+            earlier = parent_by_id.get(earlier)
+        result[run.id] = ids
+    return result
+
+
 # Mirrors the engine's infrastructure floor (`failed > total * 0.25`): a completed check
 # run with more than a quarter of its trials errored, unjudged, or missing a receipt is
 # not usable evidence and must run again on retry instead of being read again.

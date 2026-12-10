@@ -2780,7 +2780,9 @@ class TestUserApi:
                 state=AgentFixRun.State.FAILED
             )
             return (
-                _fix_run(source_run, retried_from=failed, state=AgentFixRun.State.FAILED),
+                _fix_run(
+                    source_run, retried_from=failed, state=AgentFixRun.State.FAILED
+                ),
                 baseline,
             )
 
