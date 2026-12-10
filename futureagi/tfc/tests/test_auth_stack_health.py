@@ -47,9 +47,10 @@ REFUSED_ADDRESS = "203.0.113.41"
 PROXIES = "198.51.100.0/24"
 
 
-# A comment at the end of a statement, such as the trace context that SQL
-# commenting adds when instrumentation is on.
-_TRAILING_COMMENT = re.compile(r"\s*/\*.*?\*/\s*$", re.DOTALL)
+# One comment that ends a statement, such as the trace context that SQL
+# commenting adds when instrumentation is on. It cannot span a "*/", so an
+# earlier comment and the text after it are kept.
+_TRAILING_COMMENT = re.compile(r"\s*/\*(?:(?!\*/).)*\*/\s*$", re.DOTALL)
 
 
 def _statements(captured):
