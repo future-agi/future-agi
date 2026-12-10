@@ -181,10 +181,25 @@ def get_version() -> str:
     return next((value for value in candidates if value), "unknown")
 
 
+# Variables CI systems set. Marking these stacks lets the receiver and
+# dashboards separate automated registrations from real installs.
+_CI_ENV_VARS = ("CI", "GITHUB_ACTIONS", "BUILDKITE", "GITLAB_CI", "JENKINS_URL")
+
+
+def _running_in_ci() -> bool:
+    for name in _CI_ENV_VARS:
+        value = (os.getenv(name) or "").strip().lower()
+        if value and value not in ("0", "false"):
+            return True
+    return False
+
+
 def detect_deployment_type() -> str:
     explicit = os.getenv("FUTURE_AGI_DEPLOYMENT_TYPE")
     if explicit:
         return explicit
+    if _running_in_ci():
+        return "ci"
     if os.getenv("KUBERNETES_SERVICE_HOST"):
         return "kubernetes"
     if os.path.exists("/.dockerenv"):

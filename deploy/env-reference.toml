@@ -1229,7 +1229,7 @@ sends, and how to see what your install sent:
     keys = ["FUTURE_AGI_DEPLOYMENT_TYPE"]
     default = { "S D" = "`docker`", H = "detected: `kubernetes`" }
     setups = ["S", "D", "H"]
-    text = "Reported as `deployment_type` in telemetry. Unset, it is detected: `kubernetes`, `docker` or `bare_metal`."
+    text = "Reported as `deployment_type` in telemetry. Unset, it is detected: `ci` (a CI variable such as `CI` is set), `kubernetes`, `docker` or `bare_metal`."
     tag = "telemetry"
 
   [[part.section]]
