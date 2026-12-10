@@ -722,7 +722,7 @@ def connect_checked_source(
             created=False,
             claimed=claimed[0] if claimed else None,
         )
-    if select_after:
+    if select_after and project_selection is not None:
         with transaction.atomic():
             apply_production_project_selection(
                 agent_definition=definition,
