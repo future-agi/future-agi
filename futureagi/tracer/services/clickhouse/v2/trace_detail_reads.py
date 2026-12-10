@@ -677,9 +677,10 @@ def read_saved_tags(
     project_id: str,
     entity_type: str,
     entity_ids: Iterable[str],
-) -> dict[str, list[str]]:
+) -> dict[str, list[str | dict[str, str]]]:
     """``{entity_id: tags}`` saved through Observe for the project's span or
-    trace ids. An id with no saved row is absent, so the caller keeps its
+    trace ids, each tag a name string or a ``{"name", "color"}`` object as
+    stored. An id with no saved row is absent, so the caller keeps its
     ingested tags. A failed read also returns nothing, like the other optional
     detail enrichments."""
 

@@ -10,7 +10,7 @@ against real tables.
 from __future__ import annotations
 
 import json
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -270,9 +270,87 @@ def test_filter_ignores_saved_tags_of_another_project(saved_ch):
     assert _filter_matches(saved_ch, project_id, "contains", ["old"]) == {trace_id}
 
 
+def test_filter_matches_the_name_of_either_shape(saved_ch):
+    project_id = str(uuid4())
+    string_saved = _seed_trace(saved_ch, project_id, ingested=["x"])
+    object_saved = _seed_trace(saved_ch, project_id, ingested=["x"])
+    mixed_saved = _seed_trace(saved_ch, project_id, ingested=["x"])
+    object_ingested = _seed_trace(
+        saved_ch, project_id, ingested=[{"name": "ing", "color": "#0000ff"}]
+    )
+    _save(project_id, string_saved, ["alpha"])
+    _save(project_id, object_saved, [{"name": "alpha", "color": "#ff0000"}])
+    _save(project_id, mixed_saved, ["beta", {"name": "alpha", "color": "#00ff00"}])
+
+    assert _filter_matches(saved_ch, project_id, "contains", ["alpha"]) == {
+        string_saved,
+        object_saved,
+        mixed_saved,
+    }
+    assert _filter_matches(saved_ch, project_id, "contains", ["beta"]) == {mixed_saved}
+    assert _filter_matches(saved_ch, project_id, "contains", ["ing"]) == {
+        object_ingested
+    }
+    assert _filter_matches(saved_ch, project_id, "not_contains", ["alpha"]) == {
+        object_ingested
+    }
+
+
+def test_filter_value_equal_to_a_colour_does_not_match(saved_ch):
+    project_id = str(uuid4())
+    trace_id = _seed_trace(saved_ch, project_id)
+    _save(project_id, trace_id, [{"name": "alpha", "color": "#ff0000"}])
+
+    assert _filter_matches(saved_ch, project_id, "contains", ["#ff0000"]) == set()
+    assert _filter_matches(saved_ch, project_id, "contains", ["alpha"]) == {trace_id}
+
+
+def test_filter_empty_project_scope_reads_no_saved_tags(saved_ch):
+    project_id = str(uuid4())
+    trace_id = _seed_trace(saved_ch, project_id, ingested=["old"])
+    _save(project_id, trace_id, ["new"])
+    builder = ClickHouseFilterBuilderV2(project_ids=[])
+
+    sql = builder._native_trace_tags_latest_sql()
+    condition = builder._build_native_trace_tags_condition("array", "contains", ["new"])
+    rows = saved_ch.native.execute(
+        "SELECT DISTINCT trace_id FROM spans"
+        f" WHERE project_id = %(project_id)s AND {condition}",
+        {**builder._params, "project_id": project_id},
+    )
+
+    assert "0 = 1" in sql
+    assert rows == []
+
+
 # --------------------------------------------------------------------------- #
 # Trace detail
 # --------------------------------------------------------------------------- #
+def _patch_withheld_run(stack):
+    """Make the recording gate withhold the trace, as a run that keeps no
+    recordings does, with no database."""
+    gate = SimpleNamespace(withholds_any=True, call_urls=frozenset)
+    for target, replacement in (
+        ("simulate.utils.recording_visibility.execution_recordings_kept", False),
+        ("tracer.services.simulation_recordings.request_organization", None),
+    ):
+        stack.enter_context(
+            patch(target, lambda *args, _value=replacement, **kwargs: _value)
+        )
+    stack.enter_context(
+        patch(
+            "tracer.services.simulation_recordings.PageRecordingGate",
+            lambda *args, **kwargs: gate,
+        )
+    )
+    stack.enter_context(
+        patch(
+            "tracer.services.simulation_recordings.recording_lookups",
+            lambda: nullcontext(),
+        )
+    )
+
+
 class _DetailAnalytics(_FakeAnalytics):
     """Serves the span reads from the fake and the saved-tags reads from the
     private database."""
@@ -288,13 +366,23 @@ class _DetailAnalytics(_FakeAnalytics):
         return super().execute_ch_query(query, params, timeout_ms, **kwargs)
 
 
-def _detail(ch, project_id, trace_id, *, pg_tags=None):
-    """The v2 trace detail of a trace whose one span carries ingested tags."""
+def _detail(
+    ch,
+    project_id,
+    trace_id,
+    *,
+    pg_tags=None,
+    ingested='["ingested"]',
+    withheld=False,
+):
+    """The v2 trace detail of a trace whose one span carries ``ingested`` tags
+    (JSON text). ``withheld`` serves it as a trace of a run that keeps no
+    recordings."""
     analytics = _DetailAnalytics(
         ch.http,
         project_rows=[{"project_id": project_id}],
         span_rows=[
-            _root_span_row(id="S1", trace_id=trace_id, tags='["ingested"]'),
+            _root_span_row(id="S1", trace_id=trace_id, tags=ingested),
         ],
     )
     view = MagicMock()
@@ -306,6 +394,8 @@ def _detail(ch, project_id, trace_id, *, pg_tags=None):
             project_accessible=True,
             pg_trace=SimpleNamespace() if pg_tags is not None else None,
         )
+        if withheld:
+            _patch_withheld_run(stack)
         projects = MagicMock()
         scoped = projects.filter.return_value.values_list.return_value
         scoped.__getitem__.return_value = [project_id]
@@ -341,6 +431,51 @@ def test_detail_postgres_backed_trace(saved_ch, saved, expected):
     detail = _detail(saved_ch, project_id, trace_id, pg_tags=["pg"])
 
     assert detail["trace"]["tags"] == expected
+
+
+REC_URL = "https://recordings.example.com/call-1/audio.wav"
+
+
+def test_detail_withheld_collector_trace_serves_no_url_in_trace_tags(saved_ch):
+    ingested = json.dumps([REC_URL, {"name": REC_URL, "color": "#ff0000"}, "ok"])
+    unsaved_project, unsaved_trace = str(uuid4()), str(uuid4())
+    saved_project, saved_trace = str(uuid4()), str(uuid4())
+    _save(
+        saved_project,
+        saved_trace,
+        [REC_URL, {"name": f"see {REC_URL}", "color": "#00ff00"}, "kept"],
+    )
+
+    from_ingested = _detail(
+        saved_ch, unsaved_project, unsaved_trace, ingested=ingested, withheld=True
+    )
+    from_saved = _detail(
+        saved_ch, saved_project, saved_trace, ingested=ingested, withheld=True
+    )
+
+    for detail in (from_ingested, from_saved):
+        assert "://" not in json.dumps(detail["trace"]["tags"])
+    # Whether the cleaner empties or drops an item whose name was a URL, the
+    # names without one are kept.
+    assert "ok" in from_ingested["trace"]["tags"]
+    assert "kept" in from_saved["trace"]["tags"]
+
+
+def test_detail_unwithheld_collector_trace_keeps_its_tags(saved_ch):
+    project_id, trace_id = str(uuid4()), str(uuid4())
+    ingested = json.dumps([REC_URL, {"name": "named", "color": "#ff0000"}])
+
+    detail = _detail(saved_ch, project_id, trace_id, ingested=ingested)
+
+    assert detail["trace"]["tags"] == [REC_URL, {"name": "named", "color": "#ff0000"}]
+
+
+def test_detail_collector_trace_shows_saved_object_tags(saved_ch):
+    project_id, trace_id = str(uuid4()), str(uuid4())
+    saved = [{"name": "red", "color": "#ff0000"}, "plain"]
+    _save(project_id, trace_id, saved)
+
+    assert _detail(saved_ch, project_id, trace_id)["trace"]["tags"] == saved
 
 
 def test_detail_span_tags_and_project_scope(saved_ch):
