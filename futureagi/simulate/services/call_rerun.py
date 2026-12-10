@@ -1,5 +1,5 @@
 import json
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 import structlog
@@ -8,6 +8,7 @@ from django.utils import timezone
 
 from simulate.constants.hosted_harness import TRIAL_STATE_KEY
 from simulate.models import CallExecution
+from simulate.models.call_log_entry import CallLogEntry
 from simulate.models.test_execution import CallExecutionSnapshot
 from simulate.selectors.call_transcripts import with_speakers
 from simulate.services.harness_worker_states import (
@@ -308,6 +309,15 @@ def cleared_on_eval_rerun(eval_outputs: Mapping[str, Any] | None) -> dict[str, A
     }
 
 
+def hide_earlier_call_logs(call_ids: Iterable[Any]) -> int:
+    """Hide the stored log entries of calls being reset for a rerun, of every source: marked deleted at one time, not
+    removed. Entries already hidden keep their mark. Call inside the reset's transaction."""
+    now = timezone.now()
+    return CallLogEntry.no_workspace_objects.filter(
+        call_execution_id__in=list(call_ids)
+    ).update(deleted=True, deleted_at=now, updated_at=now)
+
+
 def clear_call_for_rerun(
     call_execution: CallExecution,
     *,
@@ -330,6 +340,7 @@ def clear_call_for_rerun(
         snapshot = call_snapshot(call_execution)
         snapshot.save()
         call_execution.transcripts.all().delete()
+        hide_earlier_call_logs([call_execution.id])
         call_execution.reset_to_default(save=False)
         call_execution.call_metadata = closed_attempt_metadata(
             locked.call_metadata,
