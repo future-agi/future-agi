@@ -17,6 +17,7 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeoutError
+from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any
 
@@ -141,21 +142,37 @@ def suggested_pairing(
     return pairing
 
 
+@dataclass(frozen=True)
+class _SolutionRoute:
+    tools: frozenset[str]
+    fields: dict[str, frozenset[str]] = field(default_factory=dict)
+
+    @classmethod
+    def from_steps(cls, steps):
+        fields: dict[str, set[str]] = {}
+        for step in steps or []:
+            fields.setdefault(str(step["tool"]), set()).update(
+                step.get("arguments") or {}
+            )
+        return cls(
+            frozenset(fields), {name: frozenset(args) for name, args in fields.items()}
+        )
+
+
 @lru_cache(maxsize=32)
 def _solution_tools(
     object_key: str, suite_json: str
-) -> tuple[tuple[str, str, tuple[frozenset, ...]], ...]:
-    """(key, name, the tools each of its routes calls) per scenario: the reference solution
-    first, then every alternative route the scenario allows. The binding proof scores a
-    scenario on any of them, so the fit counts it the same way. A sealed suite never changes
-    under its object key."""
+) -> tuple[tuple[str, str, tuple[_SolutionRoute, ...]], ...]:
+    """Tools AND arguments used by each allowed route. A rule can require an argument
+    (e.g. approval_id) even when the general tool schema makes it optional. Keep field
+    names only: reference values must never be returned in a fit response."""
     files = archive_files(_download(object_key))
     return tuple(
         (
             document["scenario_key"],
             str(document.get("name") or document["scenario_key"]),
             tuple(
-                frozenset(str(step.get("tool")) for step in route or [])
+                _SolutionRoute.from_steps(route)
                 for route in (
                     document.get("solution") or [],
                     *(document.get("alternatives") or []),
@@ -163,6 +180,22 @@ def _solution_tools(
             ),
         )
         for document in scenario_documents(json.loads(suite_json), files.__getitem__)
+    )
+
+
+def _field_key(name: str) -> str:
+    # Preserve ordinary identifier renames (order_id -> order, approvalId -> approval_id)
+    # without guessing that unrelated fields such as text can carry an approval.
+    words = _words(name)
+    return "_".join(words[:-1] if words and words[-1] == "id" else words)
+
+
+def _missing_fields(required: set[str], available: list[str]) -> list[str]:
+    return sorted(
+        name
+        for name in required
+        if name not in available
+        and sum(_field_key(name) == _field_key(other) for other in available) != 1
     )
 
 
@@ -492,16 +525,42 @@ def release_fit(
     scenarios = _solution_tools(
         suite.object_key, json.dumps(suite.manifest, sort_keys=True)
     )
+    tools_by_name = {tool["name"]: tool for tool in agent_tools}
+    available = {
+        name: _parameters(tools_by_name[agent_tool]) if agent_tool else []
+        for name, agent_tool in paired.items()
+    }
+    required = {
+        tool["name"]: set((tool.get("parameters") or {}).get("required") or [])
+        for tool in world_tools
+    }
+    # Coverage is per route, not the union of every case's fields. An ordinary reply
+    # remains measurable even when the approval-dependent reply cannot be measured.
+    measurable = {
+        key
+        for key, _name, routes in scenarios
+        if any(
+            route.tools <= reached
+            and all(
+                not _missing_fields(
+                    required[name] | set(route.fields.get(name, ())), available[name]
+                )
+                for name in route.tools
+            )
+            for route in routes
+        )
+    }
+    displayed_required = {name: set(fields) for name, fields in required.items()}
+    for _key, _title, routes in scenarios:
+        for route in routes:
+            for name, fields in route.fields.items():
+                if name in displayed_required:
+                    displayed_required[name].update(fields)
     from simulate.models import HarnessReleaseLock
 
     published = HarnessReleaseLock._base_manager.filter(suite=suite).first()
     split_coverage = None
     if published is not None:
-        measurable = {
-            key
-            for key, _name, routes in scenarios
-            if any(route <= reached for route in routes)
-        }
         assignments = published.document["splits"]
         split_coverage = {
             split: {
@@ -520,11 +579,19 @@ def release_fit(
             "name": agent_version.agent_definition.agent_name,
             "version": agent_version.version_name or f"v{agent_version.version_number}",
         },
-        "agent_tools": [{"name": t["name"]} for t in agent_tools],
+        "agent_tools": [
+            {"name": t["name"], "fields": sorted(_parameters(t))} for t in agent_tools
+        ],
         "rows": [
             {
                 "world": tool["name"],
                 "agent": paired[tool["name"]],
+                "world_fields": sorted(_parameters(tool)),
+                "agent_fields": sorted(available[tool["name"]]),
+                "required_fields": sorted(displayed_required[tool["name"]]),
+                "missing_fields": _missing_fields(
+                    displayed_required[tool["name"]], available[tool["name"]]
+                ),
                 "kind": (
                     "missing"
                     if not paired[tool["name"]]
@@ -543,7 +610,7 @@ def release_fit(
         "unmeasured": [
             {"key": key, "title": name}
             for key, name, routes in scenarios
-            if not any(route <= reached for route in routes)
+            if key not in measurable
         ],
     }
 

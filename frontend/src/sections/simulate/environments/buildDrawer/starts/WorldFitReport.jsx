@@ -187,6 +187,18 @@ export default function WorldFitReport({
         world tool with yours.
       </Typography>
 
+      {!counting &&
+        fit.rows
+          .filter((row) => row.agent && row.missing_fields?.length)
+          .map((row) => (
+            <Typography
+              key={row.world}
+              sx={{ ...T12, color: "status.warning.fg" }}
+            >
+              {`${row.agent} is missing fields needed by some cases for ${row.world}: ${row.missing_fields.join(", ")}. Those cases are not counted as measurable unless another route is available.`}
+            </Typography>
+          ))}
+
       <Box
         sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1 }}
       >
