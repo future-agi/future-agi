@@ -163,6 +163,27 @@ _SINGLE_SPAN_CONTENT_FIELDS = (
 )
 
 
+class UnreadableSpanEventsError(ValueError):
+    """Span events of a redacting project that the scrubber cannot read."""
+
+
+def _require_readable_span_events(events: Any) -> None:
+    """Raise unless events are absent or a list of objects.
+
+    An event's attributes, when present, must be an object as well.
+    """
+    if events is None:
+        return
+    if not isinstance(events, list):
+        raise UnreadableSpanEventsError("span_events is not readable")
+    for event in events:
+        if not isinstance(event, dict):
+            raise UnreadableSpanEventsError("span_events is not readable")
+        attributes = event.get("attributes")
+        if attributes is not None and not isinstance(attributes, dict):
+            raise UnreadableSpanEventsError("span_events is not readable")
+
+
 def scrub_pii_in_span_fields(project: Any, fields: dict) -> dict:
     """The redacted values of the content fields of one validated span.
 
@@ -176,6 +197,7 @@ def scrub_pii_in_span_fields(project: Any, fields: dict) -> dict:
         "pii_redaction_enabled", False
     ):
         return {}
+    _require_readable_span_events(fields.get("span_events"))
     # The batch scrubber raises when the redaction engines are unavailable.
     view = {"project_name": "redacting", "events": fields.get("span_events")}
     scrub_pii_in_span_batch([view], {"redacting": True})

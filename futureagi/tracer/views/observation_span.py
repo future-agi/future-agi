@@ -218,6 +218,7 @@ from tracer.utils.bounded_csv import (
     bounded_page_csv_response,
 )
 from tracer.utils.create_otel_span import (
+    UnreadableSpanEventsError,
     create_single_otel_span,
     scrub_pii_in_otel_spans,
     scrub_pii_in_span_fields,
@@ -1982,11 +1983,16 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     {"id": observation_span.id}, status=201
                 )
             return self._gm.bad_request(serializer.errors)
+        except UnreadableSpanEventsError:
+            # Nothing was stored; the answer never echoes the sent value.
+            message = get_error_message("FAILED_CREATION_OBSERVATION_SPAN")
+            return self._gm.bad_request(f"Error creating observation span: {message}")
         except PIIScrubError as e:
             # Nothing was stored. No traceback: its frames hold the raw request.
             logger.warning("pii_scrub_span_rejected", error=str(e))
-            return self._gm.bad_request(
-                f"Error creating observation span: {get_error_message('FAILED_CREATION_OBSERVATION_SPAN')}"
+            message = get_error_message("FAILED_CREATION_OBSERVATION_SPAN")
+            return self._gm.internal_server_error_response(
+                f"Error creating observation span: {message}"
             )
         except Exception as e:
             logger.exception(f"Error in creating observation span: {str(e)}")
