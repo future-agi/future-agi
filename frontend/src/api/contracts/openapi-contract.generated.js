@@ -121291,9 +121291,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         tags: {
           type: "array",
           items: {
-            type: "string",
-            minLength: 1,
+            type: "object",
+            "x-string-or-object": true,
+            description: "A tag name, or a {name, color} object.",
           },
+          maxItems: 50,
         },
       },
     },
