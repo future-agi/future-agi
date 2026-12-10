@@ -72,10 +72,10 @@ The OSS loader cannot see migrations of EE-only apps (`unsupported_ee` in
 `migration-apps.json`, today `ee.falcon_ai`). `--django` defers those paths and
 lints them in a separate child process with the EE inventory, still under
 `tfc.settings.settings`, not `tfc.settings.test`. The child gets no license,
-cloud, activation or internal-gateway setting from your environment. Its
+cloud, activation or gateway (`AGENTCC_*`) setting from your environment. Its
 `EE_LICENSE_KEY` is the fixed placeholder `update-safety-gate-not-a-license`,
 which only switches EE apps on. Its license, telemetry, cloud-gateway and
-internal-gateway URLs point at a closed loopback port, so those services cannot
+gateway URLs point at a closed loopback port, so those services cannot
 be reached; sockets are not otherwise blocked. Other variables in your
 environment, such as database or provider credentials, are still inherited, and
 a failing child's last stderr lines appear in the gate error. The EE pass must
