@@ -1,5 +1,6 @@
 import copy
 import json
+import re
 import time
 import uuid
 from decimal import Decimal
@@ -69,9 +70,18 @@ _SETUP_ERRORS = (
 )
 
 # The agent evaluator refuses a mapping that lacks a required input with a
-# ValueError that starts with this text. It names only the mapping's keys,
-# never their values, and says what to change, so a failed run records it.
-MISSING_INPUT_PREFIX = "Missing required input(s) for eval: "
+# ValueError in exactly this shape. It names only the template's and the
+# mapping's keys, never their values, and says what to change, so a failed run
+# records it. Only a whole message of this shape counts, and every key in it
+# must be a plain identifier.
+_INPUT_KEY = r"[A-Za-z_][A-Za-z0-9_]*"
+_INPUT_KEY_LIST = rf"\[(?:'{_INPUT_KEY}'(?:, '{_INPUT_KEY}')*)?\]"
+MISSING_INPUT_MESSAGE = re.compile(
+    rf"Missing required input\(s\) for eval: {_INPUT_KEY}(?:, {_INPUT_KEY})*\. "
+    rf"Required keys: {_INPUT_KEY_LIST}\. Optional keys: {_INPUT_KEY_LIST}\. "
+    rf"Mapped inputs: {_INPUT_KEY_LIST}\. Map each missing key to a field "
+    r"in this evaluator's variable mapping\."
+)
 
 try:
     from ee.usage.utils.usage_entries import log_and_deduct_cost_for_api_request
@@ -93,7 +103,7 @@ def failed_evaluation_reason(error: BaseException) -> str:
         return jev_message
     if isinstance(error, _SETUP_ERRORS):
         return str(error)
-    if isinstance(error, ValueError) and str(error).startswith(MISSING_INPUT_PREFIX):
+    if isinstance(error, ValueError) and MISSING_INPUT_MESSAGE.fullmatch(str(error)):
         return str(error)
     return EVALUATION_FAILED_REASON
 

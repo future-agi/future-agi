@@ -252,10 +252,21 @@ MISSING_INPUT = (
 )
 
 
-def test_the_reason_for_a_missing_input_is_its_own_text():
-    reason = evals_module.failed_evaluation_reason(ValueError(MISSING_INPUT))
+MISSING_INPUTS = (
+    "Missing required input(s) for eval: input, output. "
+    "Required keys: ['input', 'output']. Optional keys: ['context']. "
+    "Mapped inputs: []. Map each missing key to a field "
+    "in this evaluator's variable mapping."
+)
 
-    assert reason == MISSING_INPUT
+
+@pytest.mark.parametrize(
+    "message", [MISSING_INPUT, MISSING_INPUTS], ids=["one-key", "two-keys"]
+)
+def test_the_reason_for_a_missing_input_is_its_own_text(message):
+    reason = evals_module.failed_evaluation_reason(ValueError(message))
+
+    assert reason == message
 
 
 def test_another_value_error_gets_the_fixed_reason():
@@ -269,10 +280,27 @@ def test_another_value_error_gets_the_fixed_reason():
     [
         ValueError(f"{MARKER}: Missing required input(s) for eval: conversation."),
         RuntimeError(MISSING_INPUT),
+        ValueError("Missing required input(s) for eval: "),
+        ValueError(
+            "Missing required input(s) for eval: output. Required keys: ['output']."
+        ),
+        ValueError(f"Missing required input(s) for eval: conversation. {MARKER}"),
+        ValueError(f"{MISSING_INPUT} {MARKER}"),
+        ValueError(f"{MISSING_INPUT}\n"),
+        ValueError(MISSING_INPUT.replace("'transcript'", f"'{MARKER}'")),
     ],
-    ids=["prefix-mid-string", "not-a-value-error"],
+    ids=[
+        "prefix-mid-string",
+        "not-a-value-error",
+        "prefix-only",
+        "prefix-and-first-sentence",
+        "provider-text-after-the-prefix",
+        "provider-text-after-the-message",
+        "trailing-newline",
+        "provider-text-as-a-key",
+    ],
 )
-def test_the_missing_input_text_counts_only_at_the_start_of_a_value_error(error):
+def test_only_a_whole_missing_input_message_of_a_value_error_counts(error):
     reason = evals_module.failed_evaluation_reason(error)
 
     assert reason == evals_module.EVALUATION_FAILED_REASON

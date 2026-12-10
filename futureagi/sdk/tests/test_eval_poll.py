@@ -236,7 +236,11 @@ def test_a_wrapped_missing_input_keeps_its_own_text(
 ):
     from sdk.utils.evaluations import StandaloneEvaluationError
 
-    message = "Missing required input(s) for eval: output. Required keys: ['output']."
+    message = (
+        "Missing required input(s) for eval: output. Required keys: ['output']. "
+        "Optional keys: []. Mapped inputs: ['input']. Map each missing key to a "
+        "field in this evaluator's variable mapping."
+    )
     evaluation = _evaluation(user, organization, workspace, eval_template)
     _run_async(evaluation, StandaloneEvaluationError(ValueError(message)))
 
