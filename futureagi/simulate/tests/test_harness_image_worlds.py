@@ -65,7 +65,10 @@ def _sample_alk_inspection(
     )
     engine = {
         "postgres_rest": "postgres",
+        "postgres_mcp": "postgres",
         "mysql_rest": "mysql",
+        "mysql_mcp": "mysql",
+        "sqlite_rest": "sqlite",
         "sqlite_mcp": "sqlite",
     }.get(runtime, "sqlite")
     action_kind = "openapi" if runtime.endswith("_rest") else "mcp"
@@ -492,9 +495,25 @@ class TestImageRefRuntimeAndSlugValidation:
         row.refresh_from_db()
         assert row.resolved_image_digest == ecr_ref
 
-    @pytest.mark.parametrize("runtime", ["postgres_rest", "mysql_rest", "sqlite_mcp"])
-    def test_all_three_runtimes_are_supported(self, runtime):
+    @pytest.mark.parametrize(
+        "runtime",
+        [
+            "postgres_rest",
+            "postgres_mcp",
+            "mysql_rest",
+            "mysql_mcp",
+            "sqlite_rest",
+            "sqlite_mcp",
+        ],
+    )
+    def test_all_six_runtimes_are_supported(self, runtime):
         assert validate_runtime(runtime) == runtime
+
+    def test_auto_runtime_accepted_only_when_allowed(self):
+        assert validate_runtime("auto", allow_auto=True) == "auto"
+        with pytest.raises(HostedHarnessError) as exc:
+            validate_runtime("auto")
+        assert exc.value.code == "runtime_unsupported"
 
     @pytest.mark.parametrize(
         "runtime", ["oracle_rest", "mongo", "", "sqlite", "postgres"]
@@ -508,7 +527,10 @@ class TestImageRefRuntimeAndSlugValidation:
         assert payload["failed_stage"] == "detect_runtime"
         assert payload["supported_runtimes"] == [
             "postgres_rest",
+            "postgres_mcp",
             "mysql_rest",
+            "mysql_mcp",
+            "sqlite_rest",
             "sqlite_mcp",
         ]
         assert any(
@@ -581,16 +603,16 @@ class TestHarnessImageWorldAPI:
         )
 
     def test_validation_errors_return_400(self, auth_client):
-        unpinned = auth_client.post(
+        private_tag = auth_client.post(
             f"{BASE}/inspect/",
-            {"image_ref": "ghcr.io/acme/app:latest", "runtime": "sqlite_mcp"},
+            {"image_ref": "127.0.0.1:5000/acme/app:latest", "runtime": "sqlite_mcp"},
             format="json",
         )
-        assert unpinned.status_code == 400, unpinned.content
-        unpinned_body = unpinned.json()
-        assert unpinned_body["error"] == "image_ref_unpinned"
-        assert unpinned_body["failed_stage"] == "resolve_digest"
-        assert isinstance(unpinned_body["stages"], list) and unpinned_body["stages"]
+        assert private_tag.status_code == 400, private_tag.content
+        private_body = private_tag.json()
+        assert private_body["error"] == "image_ref_invalid"
+        assert private_body["failed_stage"] == "resolve_digest"
+        assert isinstance(private_body["stages"], list) and private_body["stages"]
 
         bad_digest = auth_client.post(
             f"{BASE}/inspect/",
@@ -1207,8 +1229,18 @@ class TestHarnessImageWorldAPI:
             assert resp.status_code == 403, f"{url}: {resp.content}"
             assert resp.json()["code"] == "viewer_read_only"
 
-    @pytest.mark.parametrize("runtime", ["postgres_rest", "mysql_rest", "sqlite_mcp"])
-    def test_all_three_runtimes_inspect_successfully(
+    @pytest.mark.parametrize(
+        "runtime",
+        [
+            "postgres_rest",
+            "postgres_mcp",
+            "mysql_rest",
+            "mysql_mcp",
+            "sqlite_rest",
+            "sqlite_mcp",
+        ],
+    )
+    def test_all_six_runtimes_inspect_successfully(
         self, auth_client, monkeypatch, runtime
     ):
         monkeypatch.setattr(
@@ -1227,6 +1259,103 @@ class TestHarnessImageWorldAPI:
         assert resp.json()["runtime"] == runtime
         assert resp.json()["status"] == "inspected"
 
+    def test_auto_runtime_persists_resolved_concrete_runtime(
+        self, auth_client, monkeypatch
+    ):
+        seen_runtimes: list[str] = []
+
+        def _fake_inspect(image_ref, rt):
+            seen_runtimes.append(rt)
+            return _sample_alk_inspection(image_ref=image_ref, runtime="sqlite_rest")
+
+        monkeypatch.setattr(harness_image_worlds, "_alk_inspect", _fake_inspect)
+        resp = auth_client.post(
+            f"{BASE}/inspect/",
+            {"image_ref": PINNED_IMAGE, "runtime": "auto"},
+            format="json",
+        )
+        assert resp.status_code == 201, resp.content
+        assert seen_runtimes == ["auto"]
+        assert resp.json()["runtime"] == "sqlite_rest"
+
+    def test_tag_accepted_at_inspect_and_persisted_as_pinned_digest(
+        self, auth_client, monkeypatch
+    ):
+        seen_refs: list[str] = []
+
+        def _fake_inspect(image_ref, rt):
+            seen_refs.append(image_ref)
+            return _sample_alk_inspection(image_ref=PINNED_IMAGE, runtime="sqlite_rest")
+
+        monkeypatch.setattr(harness_image_worlds, "_alk_inspect", _fake_inspect)
+        resp = auth_client.post(
+            f"{BASE}/inspect/",
+            {"image_ref": "ghcr.io/acme/returns-desk:v1.2", "runtime": "auto"},
+            format="json",
+        )
+        assert resp.status_code == 201, resp.content
+        assert seen_refs == ["ghcr.io/acme/returns-desk:v1.2"]
+        assert resp.json()["image_ref"] == PINNED_IMAGE
+
+        # Default validator (used by downstream steps) still rejects unpinned tags.
+        with pytest.raises(HostedHarnessError) as exc:
+            validate_pinned_image_ref("ghcr.io/acme/returns-desk:v1.2")
+        assert exc.value.code == "image_ref_unpinned"
+
+    def test_supplied_artifacts_forwarded_and_artifact_sources_persisted(
+        self, auth_client, monkeypatch
+    ):
+        captured: dict[str, Any] = {}
+
+        def _fake_inspect(
+            image_ref,
+            rt,
+            *,
+            openapi_spec=None,
+            mcp_tools=None,
+            schema_sql=None,
+        ):
+            captured["openapi_spec"] = openapi_spec
+            captured["mcp_tools"] = mcp_tools
+            captured["schema_sql"] = schema_sql
+            sample = _sample_alk_inspection(
+                image_ref=PINNED_IMAGE, runtime="postgres_rest"
+            )
+            sample["artifact_sources"] = {"tables": "supplied", "tools": "supplied"}
+            return sample
+
+        monkeypatch.setattr(harness_image_worlds, "_alk_inspect", _fake_inspect)
+        resp = auth_client.post(
+            f"{BASE}/inspect/",
+            {
+                "image_ref": PINNED_IMAGE,
+                "runtime": "auto",
+                "openapi_spec": "openapi: '3.0.3'\npaths: {}\n",
+                "schema_sql": "CREATE TABLE t (id SERIAL PRIMARY KEY);",
+            },
+            format="json",
+        )
+        assert resp.status_code == 201, resp.content
+        body = resp.json()
+        assert body["artifact_sources"] == {"tables": "supplied", "tools": "supplied"}
+        assert "openapi:" in captured["openapi_spec"]
+        assert "CREATE TABLE t" in captured["schema_sql"]
+        assert captured["mcp_tools"] is None
+
+        # Also verify mcp_tools accepts a JSON array string cleanly.
+        resp_mcp = auth_client.post(
+            f"{BASE}/inspect/",
+            {
+                "image_ref": PINNED_IMAGE,
+                "runtime": "auto",
+                "mcp_tools": '[{"name":"list_orders","inputSchema":{"type":"object"}}]',
+            },
+            format="json",
+        )
+        assert resp_mcp.status_code == 201, resp_mcp.content
+        assert captured["mcp_tools"] == '[{"name":"list_orders","inputSchema":{"type":"object"}}]'
+        assert captured["openapi_spec"] is None
+
     @pytest.mark.parametrize(
         ("code", "expected_status", "expected_stage", "extra_checks"),
         [
@@ -1244,7 +1373,10 @@ class TestHarnessImageWorldAPI:
                 {
                     "supported_runtimes": [
                         "postgres_rest",
+                        "postgres_mcp",
                         "mysql_rest",
+                        "mysql_mcp",
+                        "sqlite_rest",
                         "sqlite_mcp",
                     ]
                 },

@@ -28,10 +28,17 @@ import { QuietTag, StartCard } from "./startBits";
 import { listOf } from "./containerImageUtils";
 
 const SHORT_RUNTIME_NAMES = Object.freeze({
+  auto: "Detect automatically",
   postgres_rest: "Postgres + REST",
   "postgres-rest": "Postgres + REST",
+  postgres_mcp: "Postgres + MCP",
+  "postgres-mcp": "Postgres + MCP",
   mysql_rest: "MySQL + REST",
   "mysql-rest": "MySQL + REST",
+  mysql_mcp: "MySQL + MCP",
+  "mysql-mcp": "MySQL + MCP",
+  sqlite_rest: "SQLite + REST",
+  "sqlite-rest": "SQLite + REST",
   sqlite_mcp: "SQLite + MCP",
   "sqlite-mcp": "SQLite + MCP",
 });
@@ -257,10 +264,12 @@ InspectionStepper.propTypes = {
 function formatSupportedRuntimes(runtimes) {
   const names =
     Array.isArray(runtimes) && runtimes.length > 0
-      ? runtimes.map(
-          (rt) => SHORT_RUNTIME_NAMES[rt] || containerImageRuntimeLabel(rt),
-        )
-      : CONTAINER_IMAGE_RUNTIMES.map(
+      ? runtimes
+          .filter((rt) => rt !== "auto")
+          .map(
+            (rt) => SHORT_RUNTIME_NAMES[rt] || containerImageRuntimeLabel(rt),
+          )
+      : CONTAINER_IMAGE_RUNTIMES.filter((rt) => rt.id !== "auto").map(
           (rt) => SHORT_RUNTIME_NAMES[rt.id] || rt.label,
         );
   return listOf(names);

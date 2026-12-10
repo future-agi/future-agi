@@ -103,14 +103,23 @@ class HarnessImageWorldViewSet(viewsets.ViewSet):
         if organization is None:
             return _no_organization()
         data = request.validated_data
+        inspect_kwargs = {
+            "image_ref": data["image_ref"],
+            "runtime": data["runtime"],
+            "name": data.get("name"),
+            "registry_auth": data.get("registry_auth"),
+        }
+        if data.get("openapi_spec") is not None:
+            inspect_kwargs["openapi_spec"] = data["openapi_spec"]
+        if data.get("mcp_tools") is not None:
+            inspect_kwargs["mcp_tools"] = data["mcp_tools"]
+        if data.get("schema_sql") is not None:
+            inspect_kwargs["schema_sql"] = data["schema_sql"]
         inspection = harness_image_worlds.inspect_image_world(
             organization,
             request_workspace(request),
             request.user,
-            image_ref=data["image_ref"],
-            runtime=data["runtime"],
-            name=data.get("name"),
-            registry_auth=data.get("registry_auth"),
+            **inspect_kwargs,
         )
         return Response(
             HarnessImageWorldResponseSerializer(inspection).data,
