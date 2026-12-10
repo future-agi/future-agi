@@ -33,9 +33,9 @@ const ERROR_FEED_STACK_ONLY = listEntitledErrorFeedSpecs();
 // The cohort fixture takes its own masked screenshot; don't also record an unmasked one.
 const skillsCapture = Boolean(process.env.SKILLS_FAILURE_SCREENSHOT_DIR);
 
-// CI worker concurrency: Standalone runs 2 Granian workers + a separate
-// Temporal worker on a 4-vCPU/16-GiB runner (~3-4 GiB stack RSS); Distributed
-// defaults to 2 until RSS-profiled. Override with E2E_PW_WORKERS.
+// CI worker concurrency: both Standalone and Distributed run 2 Granian workers
+// with dedicated Temporal workers on 4-vCPU/16-GiB runners and default to 3
+// Playwright workers. Override with E2E_PW_WORKERS.
 function ciWorkers(): number {
   const raw = process.env.E2E_PW_WORKERS?.trim();
   if (raw) {
@@ -45,7 +45,7 @@ function ciWorkers(): number {
     }
     return parsed;
   }
-  return process.env.E2E_STACK === 'standalone' ? 3 : 2;
+  return 3;
 }
 
 export default defineConfig({
@@ -67,7 +67,7 @@ export default defineConfig({
   // on retry (scripts/shard-report.mjs). Live-provider flows never retry, and
   // the paid or receipt-checked suites pass --retries=0 themselves.
   retries: process.env.CI && !process.env.E2E_LIVE_LLM ? 1 : 0,
-  // Local runs 3 workers; CI scales via ciWorkers() (Standalone 3, Distributed 2, or E2E_PW_WORKERS).
+  // Local runs 3 workers; CI defaults to 3 via ciWorkers() (override with E2E_PW_WORKERS).
   workers: process.env.CI ? ciWorkers() : 3,
   // Covers ordinary flows; a flow waiting on a longer POLL budget (e.g. CDC_VISIBLE, 180s) raises its own limit via test.setTimeout.
   timeout: 120_000,
