@@ -10,12 +10,13 @@ from django.db.models import OuterRef, Subquery
 from django.http import HttpResponse
 from django.utils.http import parse_etags
 from drf_yasg import openapi
+from rest_framework.parsers import JSONParser
 from rest_framework.permissions import BasePermission, IsAuthenticated
 from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.authentication import APIKeyAuthentication
+from accounts.authentication import APIKeyAuthentication, workspace_read_only
 from model_hub.models.skills_hub import HubSkillVersion
 from model_hub.selectors import skills_hub as selectors
 from model_hub.selectors.skills_hub_v12 import get_resource
@@ -54,9 +55,11 @@ class SkillsPermission(BasePermission):
             isinstance(view, SkillListView) and request.method == "POST"
         ):
             require_private_principal(principal=principal)
-        require_scope_access(
-            principal=principal, write=request.method not in {"GET", "HEAD", "OPTIONS"}
-        )
+        read = request.method in {"GET", "HEAD", "OPTIONS"}
+        # A read_only_post view POSTs only to keep its query out of URLs: a read.
+        if request.method == "POST" and getattr(view, "read_only_post", False) is True:
+            read = True
+        require_scope_access(principal=principal, write=not read)
         return True
 
 
@@ -250,8 +253,82 @@ def zip_response(request, bundles, *, skipped=None):
     return response
 
 
+LIBRARY_FIELD_ERROR = "Enter a valid value or omit this field."
+LIBRARY_OTHER_ERROR = "Send only the documented library query fields."
+
+
 def invalid_library_query(errors):
-    return GeneralMethods().custom_error_response(400, errors, code="invalid_selector")
+    """Refuse a library query by field name and fixed text only.
+
+    DRF's own messages can quote the submitted value ('"x" is not a valid
+    choice.'), and that value may be private search text. An undeclared key is
+    not repeated either: it could be that text.
+    """
+    declared = s.SkillLibrarySearchRequest().fields
+    named = {}
+    for field in errors:
+        if field in declared:
+            named[field] = [LIBRARY_FIELD_ERROR]
+        else:
+            named["non_field_errors"] = [LIBRARY_OTHER_ERROR]
+    return GeneralMethods().custom_error_response(400, named, code="invalid_selector")
+
+
+def invalid_library_list_query(errors):
+    """GET list: typed search text it does not take gets one fixed answer."""
+    accepted = s.SkillLibraryQuery().fields
+    if any(
+        field in errors and field not in accepted for field in s.LIBRARY_TEXT_FIELDS
+    ):
+        return GeneralMethods().custom_error_response(
+            400,
+            "Send search text in the body of POST /model-hub/skills/search/.",
+            code="library_search_moved",
+        )
+    return invalid_library_query(errors)
+
+
+def library_page(view, request, query):
+    """The library page for a validated query, shared by the GET list and the
+    POST search: one selector call, evidence, paging, stats and masking."""
+    filters = {k: v for k, v in query.items() if k not in {"page", "page_size"}}
+    evidence = selectors.LibraryEvidence(request.skill_principal)
+    # Read the head's identity and metadata in the same statement that
+    # rechecks content eligibility. A later publish cannot retarget the row.
+    head = HubSkillVersion.objects.filter(
+        skill_id=OuterRef("pk"), number=OuterRef("latest_version_number")
+    )
+    skills = selectors.list_skills(
+        request.organization, request.workspace, evidence=evidence, **filters
+    ).annotate(
+        library_version_id=Subquery(head.values("id")[:1]),
+        library_file_count=Subquery(head.values("file_count")[:1]),
+    )
+    result = page(skills, query)
+    ids = [skill.pk for skill in result["results"]]
+    result["stats"] = selectors.workspace_stats(
+        request.organization,
+        request.workspace,
+        None if request.skill_principal.kind == "system_key" else request.user,
+    )
+    from simulate.services.agent_skills import skills_used_by_counts
+
+    if filters.get("content_search"):
+        result["content_search_incomplete"] = evidence.content_skipped > 0
+        result["content_search_withheld"] = evidence.content_skipped
+        for row in result["results"]:
+            row.content_matches = [evidence.hits[row.pk, row.library_version_id]]
+    return view.output(
+        request,
+        s.SkillPage,
+        result,
+        fetch_counts=usage.fetches_7d_map(ids),
+        used_by_counts=skills_used_by_counts(
+            ids,
+            organization_id=request.organization.pk,
+            workspace_id=request.workspace.pk,
+        ),
+    )
 
 
 class SkillListView(SkillsView):
@@ -259,48 +336,10 @@ class SkillListView(SkillsView):
         s.SkillPage,
         query=s.SkillLibraryQuery,
         responses={503: s.SkillsError},
-        validation_error_response=invalid_library_query,
+        validation_error_response=invalid_library_list_query,
     )
     def get(self, request):
-        query = request.validated_query_data
-        filters = {k: v for k, v in query.items() if k not in {"page", "page_size"}}
-        evidence = selectors.LibraryEvidence(request.skill_principal)
-        # Read the head's identity and metadata in the same statement that
-        # rechecks content eligibility. A later publish cannot retarget the row.
-        head = HubSkillVersion.objects.filter(
-            skill_id=OuterRef("pk"), number=OuterRef("latest_version_number")
-        )
-        skills = selectors.list_skills(
-            request.organization, request.workspace, evidence=evidence, **filters
-        ).annotate(
-            library_version_id=Subquery(head.values("id")[:1]),
-            library_file_count=Subquery(head.values("file_count")[:1]),
-        )
-        result = page(skills, query)
-        ids = [skill.pk for skill in result["results"]]
-        result["stats"] = selectors.workspace_stats(
-            request.organization,
-            request.workspace,
-            None if request.skill_principal.kind == "system_key" else request.user,
-        )
-        from simulate.services.agent_skills import skills_used_by_counts
-
-        if filters.get("content_search"):
-            result["content_search_incomplete"] = evidence.content_skipped > 0
-            result["content_search_withheld"] = evidence.content_skipped
-            for row in result["results"]:
-                row.content_matches = [evidence.hits[row.pk, row.library_version_id]]
-        return self.output(
-            request,
-            s.SkillPage,
-            result,
-            fetch_counts=usage.fetches_7d_map(ids),
-            used_by_counts=skills_used_by_counts(
-                ids,
-                organization_id=request.organization.pk,
-                workspace_id=request.workspace.pk,
-            ),
-        )
+        return library_page(self, request, request.validated_query_data)
 
     @contract(s.SkillDetail, body=s.CreateSkillRequest, status=201)
     def post(self, request):
@@ -311,6 +350,36 @@ class SkillListView(SkillsView):
             **request.validated_data,
         )
         return self.output(request, s.SkillDetail, skill, status=201)
+
+
+@workspace_read_only
+class SkillSearchView(SkillsView):
+    """The library list with its typed text in a JSON body, never in a URL.
+
+    It reads only: the same principals, scope, filters, limits and masking as
+    GET /model-hub/skills/. @workspace_read_only lets the central workspace
+    write check pass it; read_only_post does the same in SkillsPermission.
+    """
+
+    read_only_post = True
+    parser_classes = [JSONParser]
+
+    @contract(
+        s.SkillPage,
+        body=s.SkillLibrarySearchRequest,
+        responses={503: s.SkillsError},
+        validation_error_response=invalid_library_query,
+        operation_description="Search the skills library. Takes the filters and paging of GET /model-hub/skills/ plus typed text (search, content_search) in the JSON body, so that text never enters a URL. Returns the same page.",
+    )
+    def post(self, request):
+        if request.query_params:
+            # Every search field belongs in the body; a URL is logged on the way in.
+            return GeneralMethods().custom_error_response(
+                400,
+                "Send the search fields in the JSON body only.",
+                code="invalid_selector",
+            )
+        return library_page(self, request, request.validated_data)
 
 
 class SkillTemplatesView(SkillsView):

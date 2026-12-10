@@ -86,28 +86,39 @@ describe('queries', () => {
     });
     expect(page.result.current.isError).toBe(false);
   });
-  it('maps list pagination and sends page_size and an AbortSignal', async () => {
-    axios.get.mockResolvedValue(envelope({ results: [], page: 2, page_size: 50, total_pages: 3, count: 101 }));
+  it('posts the library list to the search route with the text in the body, never in params', async () => {
+    axios.post.mockResolvedValue(envelope({ results: [], page: 2, page_size: 50, total_pages: 3, count: 101 }));
     const { result } = renderHook(() => api.useSkillsList({ page: 2, pageSize: 50, search: 'policy' }), { wrapper });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.data.pageSize).toBe(50);
-    expect(axios.get).toHaveBeenCalledWith('/model-hub/skills/', { params: { page: 2, page_size: 50, search: 'policy' }, signal: expect.any(AbortSignal), headers });
+    expect(axios.post).toHaveBeenCalledExactlyOnceWith('/model-hub/skills/search/', { page: 2, page_size: 50, search: 'policy' }, { signal: expect.any(AbortSignal), headers });
+    expect(axios.post.mock.lastCall[2]).not.toHaveProperty('params');
+    expect(axios.get).not.toHaveBeenCalled();
+  });
+  it('posts without any text too, so a search never falls back to a GET', async () => {
+    axios.post.mockResolvedValue(envelope({ results: [], page: 1, page_size: 25, total_pages: 0, count: 0 }));
+    const { result } = renderHook(() => api.useSkillsList(), { wrapper });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(axios.post).toHaveBeenCalledExactlyOnceWith('/model-hub/skills/search/', {}, { signal: expect.any(AbortSignal), headers });
+    expect(axios.get).not.toHaveBeenCalled();
   });
   it('sends frontmatter filters in snake case only with a key', async () => {
-    axios.get.mockResolvedValue(envelope({ results: [], page: 1, page_size: 25, total_pages: 0, count: 0 }));
+    axios.post.mockResolvedValue(envelope({ results: [], page: 1, page_size: 25, total_pages: 0, count: 0 }));
+    const config = { signal: expect.any(AbortSignal), headers };
     const filtered = renderHook(() => api.useSkillsList({ page: 1, frontmatterKey: 'metadata.owner', frontmatterOp: 'contains', frontmatterValue: 'ali' }), { wrapper });
     await waitFor(() => expect(filtered.result.current.isSuccess).toBe(true));
-    expect(axios.get).toHaveBeenLastCalledWith('/model-hub/skills/', { params: { page: 1, frontmatter_key: 'metadata.owner', frontmatter_op: 'contains', frontmatter_value: 'ali' }, signal: expect.any(AbortSignal), headers });
+    expect(axios.post).toHaveBeenLastCalledWith('/model-hub/skills/search/', { page: 1, frontmatter_key: 'metadata.owner', frontmatter_op: 'contains', frontmatter_value: 'ali' }, config);
     const presence = renderHook(() => api.useSkillsList({ page: 1, frontmatterKey: 'review', frontmatterOp: 'is_set' }), { wrapper });
     await waitFor(() => expect(presence.result.current.isSuccess).toBe(true));
-    expect(axios.get).toHaveBeenLastCalledWith('/model-hub/skills/', { params: { page: 1, frontmatter_key: 'review', frontmatter_op: 'is_set' }, signal: expect.any(AbortSignal), headers });
+    expect(axios.post).toHaveBeenLastCalledWith('/model-hub/skills/search/', { page: 1, frontmatter_key: 'review', frontmatter_op: 'is_set' }, config);
     const keyless = renderHook(() => api.useSkillsList({ page: 1, frontmatterKey: '', frontmatterOp: 'equals', frontmatterValue: 'ali' }), { wrapper });
     await waitFor(() => expect(keyless.result.current.isSuccess).toBe(true));
-    expect(axios.get).toHaveBeenLastCalledWith('/model-hub/skills/', { params: { page: 1 }, signal: expect.any(AbortSignal), headers });
+    expect(axios.post).toHaveBeenLastCalledWith('/model-hub/skills/search/', { page: 1 }, config);
+    expect(axios.get).not.toHaveBeenCalled();
   });
   it('sends only the evidence filters that are set and keeps the first file match of each row', async () => {
     const agentId = '3f2b8c1e-5d4a-4e6f-9a7b-0c1d2e3f4a5b';
-    axios.get.mockResolvedValue(envelope({
+    axios.post.mockResolvedValue(envelope({
       results: [
         { id: 'matched', content_matches: [{ path: 'SKILL.md', version: 4, snippet: 'the handoff steps', offset: 9 }, { path: 'notes.md', version: 4, snippet: 'later' }] },
         { id: 'unmatched', content_matches: [] },
@@ -117,26 +128,24 @@ describe('queries', () => {
     }));
     const searched = renderHook(() => api.useSkillsList({ page: 1, contentSearch: 'handoff', latestTestFailed: true, regressedAfterLastLabelMove: true, noRuntimeLoadDays: 7, usedByAgentId: agentId }), { wrapper });
     await waitFor(() => expect(searched.result.current.isSuccess).toBe(true));
-    expect(axios.get).toHaveBeenLastCalledWith('/model-hub/skills/', {
-      params: { page: 1, content_search: 'handoff', latest_test_failed: true, regressed_after_last_label_move: true, no_runtime_load_days: 7, used_by_agent_id: agentId },
-      signal: expect.any(AbortSignal),
-      headers,
-    });
+    // Every filter and the file phrase travel in the body of the search route.
+    expect(axios.post).toHaveBeenLastCalledWith('/model-hub/skills/search/', { page: 1, content_search: 'handoff', latest_test_failed: true, regressed_after_last_label_move: true, no_runtime_load_days: 7, used_by_agent_id: agentId }, { signal: expect.any(AbortSignal), headers });
     const [matched, unmatched, plain] = searched.result.current.data.results;
     expect(matched.contentMatches).toStrictEqual([{ path: 'SKILL.md', version: 4, snippet: 'the handoff steps' }]);
     expect(unmatched).not.toHaveProperty('contentMatches');
     expect(plain).not.toHaveProperty('contentMatches');
     expect(searched.result.current.data.contentSearchWithheld).toBe(3);
     // Unset filters are left out, and a list without a file-text search has no withheld count.
-    axios.get.mockResolvedValue(envelope({ results: [], page: 1, page_size: 25, total_pages: 0, count: 0 }));
+    axios.post.mockResolvedValue(envelope({ results: [], page: 1, page_size: 25, total_pages: 0, count: 0 }));
     const unset = renderHook(() => api.useSkillsList({ page: 1, contentSearch: '', latestTestFailed: false, regressedAfterLastLabelMove: false, noRuntimeLoadDays: null, usedByAgentId: '' }), { wrapper });
     await waitFor(() => expect(unset.result.current.isSuccess).toBe(true));
-    expect(axios.get).toHaveBeenLastCalledWith('/model-hub/skills/', { params: { page: 1 }, signal: expect.any(AbortSignal), headers });
+    expect(axios.post).toHaveBeenLastCalledWith('/model-hub/skills/search/', { page: 1 }, { signal: expect.any(AbortSignal), headers });
     expect(unset.result.current.data).not.toHaveProperty('contentSearchWithheld');
+    expect(axios.get).not.toHaveBeenCalled();
   });
   it('keeps the shown rows while another list page loads, but never across a scope change', async () => {
     let finishPage;
-    axios.get
+    axios.post
       .mockResolvedValueOnce(envelope({ results: [{ id: 'first-page' }], page: 1, page_size: 25, total_pages: 2, count: 30 }))
       .mockReturnValueOnce(new Promise((resolve) => { finishPage = resolve; }))
       .mockReturnValueOnce(new Promise(() => {}));
@@ -150,7 +159,8 @@ describe('queries', () => {
     Object.assign(context, { workspaceId: 'ws-other' });
     list.rerender({ page: 2 });
     expect(list.result.current.data).toBeUndefined();
-    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(3));
+    expect(axios.get).not.toHaveBeenCalled();
   });
   it('loads no agent suggestions until the picker asks for them', () => {
     renderHook(() => api.useLibraryAgents('sup', false), { wrapper });

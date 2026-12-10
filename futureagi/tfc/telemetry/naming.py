@@ -27,11 +27,13 @@ if TYPE_CHECKING:
 
 
 def _scrub_library_url(span: "Span", request: "HttpRequest") -> None:
-    from .middleware import is_skill_library_path
+    from .middleware import is_skill_library_path, is_skill_library_search_path
 
-    # Match the collection before parsing the query or validating the Host.
-    # CORS and readiness can finish the request before context enrichment.
-    if is_skill_library_path(request.path_info) and request.META.get("QUERY_STRING"):
+    # Match the collection and its search before parsing the query or validating
+    # the Host. CORS and readiness can finish the request before context enrichment.
+    path = request.path_info
+    library = is_skill_library_path(path) or is_skill_library_search_path(path)
+    if library and request.META.get("QUERY_STRING"):
         for attribute in ("http.target", "http.url", "url.full"):
             span.set_attribute(attribute, request.path)
         span.set_attribute("url.query", "[REDACTED]")

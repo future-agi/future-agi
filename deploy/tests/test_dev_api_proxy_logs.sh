@@ -17,8 +17,9 @@ printf '%s\n' 'server { listen 127.0.0.1:18080; access_log off; return 200 "ok";
 rm /var/log/nginx/access.log
 touch /var/log/nginx/access.log
 nginx
-for path in /model-hub/skills /model-hub/skills/; do
+for path in /model-hub/skills /model-hub/skills/ /model-hub/skills/search /model-hub/skills/search/; do
     test "$(wget -qO- "http://127.0.0.1:8000${path}?content_search=synthetic-log-marker")" = ok
+    test "$(wget -qO- "http://127.0.0.1:8000${path}?search=synthetic-log-marker")" = ok
 done
 test "$(wget -qO- 'http://127.0.0.1:8000/health/?page=1')" = ok
 grep -Fq 'GET /health/?page=1' /var/log/nginx/access.log

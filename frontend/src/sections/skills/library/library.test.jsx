@@ -184,11 +184,15 @@ describe("Skills library", () => {
     expect(screen.getByText(/719 fetches in 7 days/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Write from scratch" })).not.toBeInTheDocument();
     expect(searchBox()).toHaveValue("missing");
+    // The link's search text left the URL as soon as it filled the box.
+    expect(url().has("search")).toBe(false);
+    expect(url().get("page")).toBe("3");
     fireEvent.click(screen.getByRole("button", { name: /Clear filters/i }));
     for (const key of ["search", "page", "tag", "label"]) expect(url().get(key)).toBeNull();
     expect(url().get("keep")).toBe("yes");
     expect(url().get("sort")).toBe("name");
     expect(searchBox()).toHaveValue("");
+    expect(api.list.mock.lastCall[0]).toMatchObject({ search: "", page: 1 });
     expect(chip("tag")).toBeNull();
   });
 
@@ -228,25 +232,35 @@ describe("Skills library", () => {
     expect(screen.queryByRole("link", { name: "support-policy" })).not.toBeInTheDocument();
   });
 
-  it("parses URL filters and writes the search after a pause, from page 1", async () => {
+  it("parses URL filters and sends the search after a pause, from page 1, without writing it to the URL", async () => {
     renderLibrary("?tag=support&label=staging&sort=name&order=asc&page=4&page_size=50&keep=yes");
     expect(api.list).toHaveBeenLastCalledWith({ search: "", tag: "support", label: "staging", sort: "name", order: "asc", page: 4, pageSize: 50 });
     fireEvent.change(searchBox(), { target: { value: "refund " } });
-    // Typing alone sends nothing.
+    // Typing alone sends nothing, and writes nothing to the URL.
     expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ search: "", page: 4 }));
+    expect(window.location.search).not.toContain("refund");
     await waitFor(() =>
       expect(api.list).toHaveBeenLastCalledWith({ search: "refund", tag: "support", label: "staging", sort: "name", order: "asc", page: 1, pageSize: 50 }),
     { timeout: 2000 });
-    expect(url().get("search")).toBe("refund");
+    // The search went out in the request only: the URL keeps the filters and loses the page.
+    expect(url().has("search")).toBe(false);
+    expect(window.location.search).not.toContain("refund");
+    expect(url().has("page")).toBe(false);
+    expect(url().get("tag")).toBe("support");
     expect(url().get("keep")).toBe("yes");
     // The typed text is kept as typed.
     expect(searchBox()).toHaveValue("refund ");
   });
 
-  it("fills the box from a link", () => {
-    renderLibrary("?search=support-policy");
+  it("fills the box once from an old link and removes the text from the URL", () => {
+    renderLibrary("?search=support-policy&tag=support&page=2");
     expect(searchBox()).toHaveValue("support-policy");
-    expect(api.list.mock.lastCall[0]).toMatchObject({ search: "support-policy" });
+    expect(api.list.mock.lastCall[0]).toMatchObject({ search: "support-policy", tag: "support", page: 2 });
+    expect(url().has("search")).toBe(false);
+    expect(window.location.search).not.toContain("support-policy");
+    // The rest of the link stays as it was.
+    expect(url().get("tag")).toBe("support");
+    expect(url().get("page")).toBe("2");
   });
 
   it("filters by any tag from the Filter panel's Tag row, from page 1, and shows it as a chip", async () => {
@@ -285,18 +299,6 @@ describe("Skills library", () => {
     expect(url().get("keep")).toBe("yes");
     // Sent again from page 1, with the label, the search and the agent unchanged.
     expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ tag: "", label: "staging", search: "policy", usedByAgentId: AGENT_ID, page: 1 }));
-  });
-
-  it("clears every filter, the agent and the file phrase from the chips row, and keeps the search box", () => {
-    renderLibrary(`?search=policy&tag=support&frontmatter_key=license&frontmatter_value=mit&used_by_agent_id=${AGENT_ID}&sort=name`);
-    fireEvent.click(document.querySelector('[data-filter-chips-action="clear"]'));
-    for (const key of ["tag", "frontmatter_key", "frontmatter_value", "used_by_agent_id"]) expect(url().get(key)).toBeNull();
-    expect(url().get("search")).toBe("policy");
-    expect(url().get("sort")).toBe("name");
-    expect(searchBox()).toHaveValue("policy");
-    expect(api.list.mock.lastCall[0]).not.toHaveProperty("usedByAgentId");
-    expect(api.list.mock.lastCall[0]).not.toHaveProperty("frontmatterKey");
-    expect(document.querySelector("[data-filter-chip-column]")).toBeNull();
   });
 
   it("opens the Filter panel from a chip and from +", async () => {
@@ -480,7 +482,10 @@ describe("Skills library", () => {
       expect(screen.getByText("Type 3 or more characters to search inside files too.")).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: /Search inside files/ })).toBeNull();
       fireEvent.change(searchBox(), { target: { value: " handoff " } });
-      fireEvent.click(screen.getByRole("button", { name: 'Search inside files for "handoff"' }));
+      const offer = screen.getByRole("button", { name: 'Search inside files for "handoff"' });
+      // The offer repeats the typed text, so PostHog neither captures nor replays it.
+      expect(offer).toHaveClass("ph-no-capture");
+      fireEvent.click(offer);
       // The phrase takes the place of the name search it was typed as, from page 1.
       expect(api.list.mock.lastCall[0]).toMatchObject({ contentSearch: "handoff", search: "", page: 1 });
       expect(searchBox()).toHaveValue("");
@@ -511,33 +516,95 @@ describe("Skills library", () => {
       expect(window.location.search).not.toMatch(/refund|content_search/);
     });
 
-    it("keeps the search box out of PostHog autocapture and replay while file search is on", () => {
+    it("keeps the search box out of PostHog autocapture and replay with file search on or off", () => {
       const view = renderLibrary();
-      expect(searchBox().closest(".ph-no-capture")).toBeNull();
+      expect(searchBox().closest(".ph-no-capture")).not.toBeNull();
       view.unmount();
       vi.stubEnv("VITE_SKILL_CONTENT_SEARCH", "on");
       renderLibrary();
       expect(searchBox().closest(".ph-no-capture")).not.toBeNull();
     });
 
-    it("sends the typed text as a name search after the pause, then moves it out of the URL when submitted", async () => {
+    it("keeps the no-results title, which repeats the name search, out of PostHog with file search off", () => {
+      api.list.mockReturnValue(emptyPage());
+      renderLibrary("?search=missing");
+      const title = screen.getByText('No skills match "missing"');
+      expect(title.closest(".ph-no-capture")).not.toBeNull();
+      expect(screen.queryByRole("button", { name: /Search inside files/ })).not.toBeInTheDocument();
+    });
+
+    it("sends the typed text as a name search after the pause, never in the URL, then searches inside files when submitted", async () => {
       vi.stubEnv("VITE_SKILL_CONTENT_SEARCH", "on");
       api.list.mockReturnValue(emptyPage());
       renderLibrary("?sort=name&page_size=50");
       fireEvent.change(searchBox(), { target: { value: "handoff" } });
-      // Until it is submitted, the text is a name search like any other: in the URL and sent as `search`.
+      // Nothing is written to the URL while the text waits for the pause.
+      expect(window.location.search).toBe("?sort=name&page_size=50");
+      // Until it is submitted, the text is a name search like any other: sent as `search`, never in the URL.
       // The no-results title repeats the text, so it is kept out of PostHog too.
       const title = await screen.findByText('No skills match "handoff"', {}, { timeout: 2000 });
       expect(title.closest(".ph-no-capture")).not.toBeNull();
-      expect(url().get("search")).toBe("handoff");
       expect(api.list.mock.lastCall[0]).toMatchObject({ search: "handoff" });
       expect(api.list.mock.lastCall[0]).not.toHaveProperty("contentSearch");
+      expect(url().has("search")).toBe(false);
+      expect(window.location.search).toBe("?sort=name&page_size=50");
       fireEvent.click(screen.getByRole("button", { name: 'Search inside files for "handoff"' }));
       expect(api.list.mock.lastCall[0]).toMatchObject({ contentSearch: "handoff", search: "", page: 1 });
       expect(url().has("search")).toBe(false);
       expect(window.location.search).toBe("?sort=name&page_size=50");
       expect(searchBox()).toHaveValue("");
       expect(fileChip()).toHaveTextContent(/File text\s*contains\s*handoff/);
+      // The Used by picker reads agents with a GET, and only ever with its own text.
+      expect(api.agents).toHaveBeenCalled();
+      for (const [agentSearch] of api.agents.mock.calls) expect(agentSearch).toBe("");
+    });
+
+    it("clears every filter, the agent and the file phrase from the chips row, and keeps the search box", async () => {
+      vi.stubEnv("VITE_SKILL_CONTENT_SEARCH", "on");
+      renderLibrary(`?tag=support&frontmatter_key=license&frontmatter_value=mit&used_by_agent_id=${AGENT_ID}&sort=name`);
+      // A phrase submitted from the box, then a name search typed after it.
+      fireEvent.change(searchBox(), { target: { value: "handoff" } });
+      fireEvent.keyDown(searchBox(), { key: "Enter" });
+      fireEvent.change(searchBox(), { target: { value: "policy" } });
+      await waitFor(() =>
+        expect(api.list.mock.lastCall[0]).toMatchObject({ search: "policy", contentSearch: "handoff", usedByAgentId: AGENT_ID }),
+      { timeout: 2000 });
+      expect(fileChip()).toHaveTextContent(/File text\s*contains\s*handoff/);
+      fireEvent.click(document.querySelector('[data-filter-chips-action="clear"]'));
+      for (const key of ["tag", "frontmatter_key", "frontmatter_value", "used_by_agent_id"]) expect(url().get(key)).toBeNull();
+      expect(url().has("search")).toBe(false);
+      expect(url().get("sort")).toBe("name");
+      const request = api.list.mock.lastCall[0];
+      expect(request).toMatchObject({ search: "policy" });
+      expect(request).not.toHaveProperty("usedByAgentId");
+      expect(request).not.toHaveProperty("frontmatterKey");
+      expect(request).not.toHaveProperty("contentSearch");
+      expect(searchBox()).toHaveValue("policy");
+      expect(fileChip()).toBeNull();
+      expect(document.querySelector("[data-filter-chip-column]")).toBeNull();
+    });
+
+    it("drops the file phrase with the search and filters from the empty state's Clear filters", async () => {
+      vi.stubEnv("VITE_SKILL_CONTENT_SEARCH", "on");
+      api.list.mockReturnValue(emptyPage());
+      renderLibrary("?tag=support&sort=name&keep=yes");
+      // A phrase submitted from the box, then a name search typed after it.
+      fireEvent.change(searchBox(), { target: { value: "handoff" } });
+      fireEvent.keyDown(searchBox(), { key: "Enter" });
+      fireEvent.change(searchBox(), { target: { value: "policy" } });
+      await waitFor(() =>
+        expect(api.list.mock.lastCall[0]).toMatchObject({ search: "policy", contentSearch: "handoff", tag: "support" }),
+      { timeout: 2000 });
+      expect(fileChip()).toHaveTextContent(/File text\s*contains\s*handoff/);
+      fireEvent.click(screen.getByRole("button", { name: /Clear filters/i }));
+      const request = api.list.mock.lastCall[0];
+      expect(request).toMatchObject({ search: "", tag: "" });
+      expect(request).not.toHaveProperty("contentSearch");
+      expect(fileChip()).toBeNull();
+      expect(searchBox()).toHaveValue("");
+      expect(url().get("tag")).toBeNull();
+      expect(url().get("sort")).toBe("name");
+      expect(url().get("keep")).toBe("yes");
     });
 
     it("focuses the search box from the file chip", () => {
@@ -570,6 +637,8 @@ describe("Skills library", () => {
       expect(screen.queryByText(/search inside files too/)).toBeNull();
       fireEvent.keyDown(searchBox(), { key: "Enter" });
       expect(api.list.mock.lastCall[0]).not.toHaveProperty("contentSearch");
+      // Nor does Enter write the name search to the URL.
+      expect(window.location.search).not.toContain("handoff");
     });
   });
 

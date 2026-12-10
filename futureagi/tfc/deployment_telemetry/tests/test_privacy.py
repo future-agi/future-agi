@@ -137,6 +137,31 @@ def test_sentry_treats_every_routed_form_as_sensitive(path):
 
 
 @pytest.mark.parametrize(
+    "path,sensitive",
+    [
+        ("/model-hub/skills/search/", True),
+        ("/model-hub/skills/search", True),
+        ("/model-hub/skills/search.json", True),
+        # Only the search: every other Skills route keeps its ordinary body rule.
+        ("/model-hub/skills/", False),
+        (f"/model-hub/skills/{uuid4()}/", False),
+        (f"/model-hub/skills/{uuid4()}/versions/", False),
+        ("/model-hub/skills/searches/", False),
+    ],
+)
+def test_sentry_drops_a_skills_library_search_body_only(path, sensitive):
+    url = f"https://api.futureagi.com{path}"
+    assert _is_telemetry_url(url) is sensitive
+    assert is_sensitive_body_path(path) is sensitive
+    scrubbed = _scrub_event(
+        {"request": {"url": url, "data": {"content_search": "private phrase"}}}
+    )
+    # Elsewhere the body is replaced by a fixed placeholder, never sent either.
+    assert ("data" in scrubbed["request"]) is not sensitive
+    assert "private phrase" not in str(scrubbed)
+
+
+@pytest.mark.parametrize(
     "path",
     [
         f"{ENVIRONMENT}/evidence-imports-archive/",

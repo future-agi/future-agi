@@ -94,9 +94,9 @@ function useSkillsQuery(queryKey, url, mapper, params, enabled = true) {
   });
 }
 
-// The library's evidence filters, as hook option -> list param. Each travels
-// only when set, since the server rejects an empty value; a check (an on/off
-// filter) travels as true.
+// The library's evidence filters, as hook option -> request body field. Each
+// travels only when set, since the server rejects an empty value; a check (an
+// on/off filter) travels as true.
 const EVIDENCE_CHECKS = new Map([
   ["latestTestFailed", "latest_test_failed"],
   ["regressedAfterLastLabelMove", "regressed_after_last_label_move"],
@@ -123,8 +123,9 @@ const evidenceParams = (options) => {
   return sent;
 };
 
-// Frontmatter params travel only with a key; the server rejects an op or value alone.
-const listParams = ({
+// The library request body. Frontmatter fields travel only with a key; the
+// server rejects an op or value alone.
+const listBody = ({
   frontmatterKey,
   frontmatterOp,
   frontmatterValue,
@@ -141,14 +142,22 @@ const listParams = ({
     : {}),
 });
 
-// The library list. While a new search, filter or page loads, the rows on
-// screen stay (the table dims them) instead of giving way to a skeleton.
+// The library list. Every read is a POST to /model-hub/skills/search/ with all
+// of its fields in the JSON body, so text typed into a search box never enters
+// a URL. There is one path: no GET, with or without text. While a new search,
+// filter or page loads, the rows on screen stay (the table dims them) instead
+// of giving way to a skeleton.
 export function useSkillsList(params = {}) {
+  const body = listBody(params);
   return useSkillV11Query({
     parts: ["legacy", ...skillsKeys.list(params).slice(1)],
-    url: endpoints.list,
-    mapper: mapSkillLibraryPage,
-    params: listParams(params),
+    load: async ({ signal, headers }) => {
+      const response = await axios.post(endpoints.search(), body, {
+        signal,
+        headers,
+      });
+      return mapSkillLibraryPage(result(response));
+    },
     keepPrevious: true,
   });
 }

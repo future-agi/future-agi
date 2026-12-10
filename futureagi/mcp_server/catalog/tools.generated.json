@@ -22173,7 +22173,8 @@
             "maximum": 100
           },
           "search": {
-            "type": "string"
+            "type": "string",
+            "description": "Deprecated: use POST /model-hub/skills/search/ instead, with search in its JSON body. Never searches file text."
           },
           "tag": {
             "type": "string"
@@ -22197,12 +22198,6 @@
               "desc"
             ],
             "default": "desc"
-          },
-          "content_search": {
-            "type": "string",
-            "minLength": 3,
-            "maxLength": 128,
-            "description": "Literal text in eligible latest-version files. Narrow large searches with other filters."
           },
           "latest_test_failed": {
             "type": "boolean"
@@ -22267,7 +22262,6 @@
             "label",
             "sort",
             "order",
-            "content_search",
             "latest_test_failed",
             "no_runtime_load_days",
             "regressed_after_last_label_move",

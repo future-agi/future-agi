@@ -89,6 +89,15 @@ def _sentry_for(monkeypatch, component, level, tags=None):
             global_scope.set_client(previous_client)
 
 
+def test_web_init_never_collects_request_bodies_or_identities(django_sentry):
+    """A request body (a Skills library search, for one) is never read into an
+    event, whatever the route, and no user identity is attached."""
+    client, _events = django_sentry
+
+    assert client.options["max_request_body_size"] == "never"
+    assert client.options["send_default_pii"] is False
+
+
 def test_init_sentry_caps_event_strings_at_8192(initialized_sentry):
     client, events = initialized_sentry
 

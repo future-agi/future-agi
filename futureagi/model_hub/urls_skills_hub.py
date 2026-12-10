@@ -13,6 +13,7 @@ urlpatterns = [
     path("", include("model_hub.urls_skills_hub_r3")),
     path("", include("model_hub.urls_skills_hub_v11")),
     path("", views.SkillListView.as_view(), name="skills-list"),
+    path("search/", views.SkillSearchView.as_view(), name="skills-search"),
     path("templates/", views.SkillTemplatesView.as_view(), name="skills-templates"),
     path("limits/", views.SkillLimitsView.as_view(), name="skills-limits"),
     path("checks/", views.SkillChecksView.as_view(), name="skills-checks"),
