@@ -721,7 +721,7 @@ class InspectedNonClickHousePinsTests(unittest.TestCase):
         'futureagi/tfc/utils/error_codes.py':
             ('89bbfd727eb75d7c7f901a77e1657426b476d867246efbb8f7cda377b2dd0c6a', 'CREATE USER', 360),
         'futureagi/tracer/services/instant_eval_answers.py':
-            ('2bc88346e3d762a1f6fb9fdf3d8de38f81e820bb049300c5f4b242faa9caf80c', 'DELETE FROM', 173),
+            ('043da8d09743ad2a44be4c1538c2ada5423cd9d1f307f0fd8e6ea983050906a7', 'DELETE FROM', 184),
     }
 
     def setUp(self):
