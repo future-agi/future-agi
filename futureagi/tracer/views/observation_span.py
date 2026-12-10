@@ -209,6 +209,7 @@ from tracer.services.filter_principal_context import (
 )
 from tracer.services.simulation_recordings import (
     RecordingLookupUnavailable,
+    TraceEvidenceUnavailable,
     trace_row_metadata,
 )
 from tracer.utils.annotations import build_annotation_subqueries
@@ -224,6 +225,7 @@ from tracer.utils.eval import (
     evaluate_observation_span,
     evaluate_observation_span_observe,
 )
+from tracer.utils.eval_tags import span_type_eval_tags
 from tracer.utils.filters import FilterEngine
 from tracer.utils.helper import (
     eval_output_type_for_config,
@@ -280,9 +282,9 @@ SPAN_LIST_READ_SETTINGS = {
     "timeout_overflow_mode": "throw",
 }
 # The statements this view issues itself - count, evals, annotations, end
-# users, page content, the spans of the page's traces the recording gate reads
-# and the unbounded fallback list - keep the single worker they always had;
-# only the bounded selector's wide seeds gain workers.
+# users, page content and the unbounded fallback list - keep the single worker
+# they always had; only the bounded selector's wide seeds gain workers. The
+# recording gate's evidence read sends its own settings, never these.
 SPAN_LIST_SINGLE_WORKER_READ_SETTINGS = {**SPAN_LIST_READ_SETTINGS, "max_threads": 1}
 
 
@@ -1468,15 +1470,16 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             # A span is served without recordings where it, any other span
             # of its trace, or the metadata of its trace's Postgres trace
             # row is linked to a simulation call whose run keeps no
-            # recordings, as the trace detail serves it. A trace over the
-            # trace detail's bound cannot be read whole: where the span or a
-            # span read names a call or a simulation mark, or the
-            # organization has any simulation call, the span is not served;
-            # elsewhere it is.
+            # recordings, as the trace detail serves it. Its trace is decided
+            # by every physical row of it (the evidence read), where the span
+            # names a call or a simulation mark or the organization has any
+            # simulation call; a trace the read serves in strict mode is
+            # served with no URL at all, and a read that fails or finds no row
+            # of the trace leaves the span unavailable.
             organization = _get_request_organization(request)
             memo: dict = {}
             try:
-                trace_spans = trace_spans_for_run(
+                trace_evidence = trace_spans_for_run(
                     row["trace_id"],
                     row["project_id"],
                     organization,
@@ -1489,7 +1492,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 observation_span,
                 organization,
                 memo,
-                trace_spans=trace_spans,
+                trace_spans=trace_evidence,
                 trace_metadata=trace_row_metadata(row["trace_id"], row["project_id"]),
             )
             return self._gm.success_response(
@@ -1746,16 +1749,17 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 _project_workspace_scope_q(request),
                 project__organization=_get_request_organization(request),
             )
-            eval_tags = observation_span_obj.project_version.eval_tags
+            # Build the mapping and the id set from the same tags, so every
+            # config loaded below has a span type to compare against.
+            span_type_tags = span_type_eval_tags(eval_tags)
 
             eval_config_mapping = {
                 str(eval_tag["custom_eval_config_id"]): eval_tag["value"]
-                for eval_tag in eval_tags
-                if eval_tag["type"] == "OBSERVATION_SPAN_TYPE"
+                for eval_tag in span_type_tags
             }
 
             custom_eval_config_ids = {
-                eval_tag["custom_eval_config_id"] for eval_tag in eval_tags
+                eval_tag["custom_eval_config_id"] for eval_tag in span_type_tags
             }
             custom_eval_configs = CustomEvalConfig.objects.filter(
                 _project_workspace_scope_q(request),
@@ -2552,7 +2556,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         except Exception as exc:
             # A recording verdict not reached makes the page unavailable, as a
             # read that did not finish does.
-            no_verdict = isinstance(exc, RecordingLookupUnavailable)
+            no_verdict = isinstance(
+                exc, (RecordingLookupUnavailable, TraceEvidenceUnavailable)
+            )
             if no_verdict or is_clickhouse_api_read_unavailable_error(exc):
                 logger.warning(
                     "observe_span_list_query_unavailable",
@@ -3013,7 +3019,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             resolve_end_user_fields,
         )
 
-        def _stats(value, rows, query_executed: bool):
+        def _stats(
+            value: Any, rows: Any, query_executed: bool
+        ) -> tuple[Any, int, int, int]:
             if not query_executed:
                 return value, 0, 0, 0
             return (
@@ -3199,8 +3207,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             return _stats(value, list(value.items()), True)
 
         # Each row's trace, for the recording gate below: a span is served as
-        # its whole trace is, so every span of each trace on the page is read
-        # once for the page, its link-bearing columns only.
+        # its whole trace is, decided by every physical row of the trace with
+        # one evidence read for the page (``read_trace_evidence``).
         page_traces = [
             (
                 (str(row["project_id"]), str(row["trace_id"]))
@@ -3211,11 +3219,12 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         ]
         trace_keys = list(dict.fromkeys(filter(None, page_traces)))
         # Only a call of the request's organization is ever withheld, so the
-        # page's traces are read only where it has any simulation call, or is
+        # page's traces are read where it has any simulation call, or is
         # unknown (asked here on the request thread, once per request, the CSV
-        # export's pages included), or else where a row of the page names a
-        # call or a simulation mark (read from the page's content, below); a
-        # provider call id alone names no call of an organization with none.
+        # export's pages included), and the read then starts beside the
+        # content read; elsewhere only where a row of the page names a call or
+        # a simulation mark (read from the page's content, below). A provider
+        # call id alone names no call of an organization with none.
         from simulate.utils.recording_visibility import organization_has_calls
         from tracer.services.simulation_recordings import (
             recording_lookups,
@@ -3224,25 +3233,27 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         )
 
         organization_may_link = False
+        recording_memo = request_recording_memo(request)
         if trace_keys:
             with recording_lookups():
                 organization_may_link = organization_has_calls(
-                    request_organization(request), request_recording_memo(request)
+                    request_organization(request), recording_memo
                 )
 
-        def _fetch_trace_links(content_future):
-            from tracer.services.simulation_recordings import (
-                spans_name_a_link,
-                trace_link_spans,
-            )
+        def _fetch_trace_evidence(
+            content_future: concurrent.futures.Future[Any],
+        ) -> tuple[Any, int, int, int]:
+            # Looked up when the read runs, so a stand-in for the executor is
+            # seen here. Statements only: no Postgres lookup runs in the pool.
+            from tracer.services import simulation_recordings
 
             if not trace_keys:
-                return _stats({}, [], False)
+                return _stats(None, [], False)
             if not organization_may_link:
                 content = content_future.result(
                     timeout=read_deadline.remaining_ms() / 1000
                 )[0]
-                if not spans_name_a_link(
+                if not simulation_recordings.spans_name_a_link(
                     (
                         (merged_row_span_attributes(row), row.get("metadata"))
                         for row in content or ()
@@ -3251,38 +3262,37 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 ):
                     # Not read: each row is gated by its own links.
                     return _stats(None, [], False)
-            # Rows read and their size, taken from the text columns as read
-            # rather than from encoding every span read once more.
-            read_rows = [0, 0]
+            # Statements sent and rows they returned: one row per trace.
+            sent: list[list[dict[str, Any]]] = []
 
-            def _execute(query, params, statement_settings):
-                rows = (
-                    analytics.execute_ch_query(
-                        query,
-                        params,
-                        timeout_ms=read_deadline.remaining_ms(
-                            SPAN_LIST_ENRICHMENT_TIMEOUT_MS
-                        ),
-                        settings={
-                            **SPAN_LIST_SINGLE_WORKER_READ_SETTINGS,
-                            **statement_settings,
-                        },
-                    ).data
-                    or []
+            def _execute(
+                query: str,
+                params: dict[str, Any],
+                statement_settings: dict[str, Any],
+                timeout_ms: int,
+            ) -> list[dict[str, Any]]:
+                rows = simulation_recordings.evidence_execute(
+                    query, params, statement_settings, timeout_ms
                 )
-                read_rows[0] += len(rows)
-                read_rows[1] += sum(
-                    len(text)
-                    for row in rows
-                    for text in (row.get("attributes_extra"), row.get("metadata"))
-                    if isinstance(text, str)
-                )
+                sent.append(rows)
                 return rows
 
-            value = trace_link_spans(trace_keys, _execute)
-            # One statement per project of the page.
-            statements = len({project for project, _ in trace_keys})
-            return value, statements, read_rows[0], read_rows[1]
+            # Its own statements, settings and per-request memo, under what is
+            # left of the list's wall; a failure or a trace the read finds no
+            # row of raises ``TraceEvidenceUnavailable``.
+            value = simulation_recordings.read_trace_evidence(
+                trace_keys,
+                execute=_execute,
+                deadline=read_deadline,
+                memo=recording_memo,
+            )
+            rows = [row for statement in sent for row in statement]
+            payload = len(
+                json.dumps(
+                    rows, default=str, ensure_ascii=False, separators=(",", ":")
+                ).encode("utf-8")
+            )
+            return value, len(sent), len(rows), payload
 
         pool = concurrent.futures.ThreadPoolExecutor(max_workers=6)
         content_future = pool.submit(_fetch_content)
@@ -3292,7 +3302,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             pool.submit(_fetch_evals): "evals",
             pool.submit(_fetch_annotations): "annotations",
             pool.submit(_fetch_end_users): "end_users",
-            pool.submit(_fetch_trace_links, content_future): "trace_links",
+            pool.submit(_fetch_trace_evidence, content_future): "trace_evidence",
         }
         completed: dict[str, tuple[Any, int, int, int]] = {}
         try:
@@ -3305,6 +3315,20 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         except (concurrent.futures.TimeoutError, ReadDeadlineExceeded) as exc:
             logger.warning(
                 "span_list_enrichment_deadline_exceeded",
+                error_type=type(exc).__name__,
+                project_id=str(project_id) if project_id else None,
+                page_number=page_number,
+            )
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "Span data is temporarily unavailable. Please retry.",
+                code="service_unavailable",
+            )
+        except TraceEvidenceUnavailable as exc:
+            # No recording verdict was reached for the page's traces: the page
+            # is unavailable, never served without one.
+            logger.warning(
+                "span_list_trace_evidence_unavailable",
                 error_type=type(exc).__name__,
                 project_id=str(project_id) if project_id else None,
                 page_number=page_number,
@@ -3345,7 +3369,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         eval_map = completed["evals"][0]
         annotation_map = completed["annotations"][0]
         end_user_map = completed["end_users"][0]
-        trace_link_map = completed["trace_links"][0]
+        trace_evidence = completed["trace_evidence"][0]
         if span_identities and len(content_rows) < len(span_identities):
             logger.warning(
                 "span_list_content_replay_incomplete",
@@ -3418,24 +3442,26 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
 
         # Spans linked to a simulation call whose run keeps no recordings are
         # served without them, each with its whole trace, as the trace detail
-        # serves it; asked once for the page. Their attributes are withheld
-        # before the custom columns cut them to a preview.
+        # serves it; asked once for the page, on the request thread. A
+        # withheld trace's rows are served in strict mode, no URL at all.
+        # Their attributes are withheld before the custom columns cut them to
+        # a preview.
         from tracer.services.simulation_recordings import TracePageRecordingGate
 
         # Each row's link is read by the resolver every surface shares, its
         # metadata included where the row carries it. A trace is decided by
-        # every span of it, read once for the page with the reads above
-        # (``_fetch_trace_links``), the page's rows and its root included;
-        # where they were not read (``None``), by each row's own links.
-        # Lookups are shared by the pages of one request (the CSV export).
+        # every physical row of it, with the evidence read above
+        # (``_fetch_trace_evidence``), the page's rows and its root included;
+        # where it did not run (``None``), by each row's own links. Lookups
+        # are shared by the pages of one request (the CSV export).
         page_attributes = [merged_row_span_attributes(row) for row in result.data]
         recording_gate = TracePageRecordingGate(
             request_organization(request),
             page_attributes,
             page_traces,
             span_metadata=[row.get("metadata") for row in result.data],
-            trace_spans=trace_link_map,
-            memo=request_recording_memo(request),
+            evidence=trace_evidence,
+            memo=recording_memo,
         )
 
         # Format response matching PG format

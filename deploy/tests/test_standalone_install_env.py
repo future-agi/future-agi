@@ -11,6 +11,7 @@ Nothing here starts Docker or needs a running stack."""
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -50,11 +51,17 @@ FRESH_ENV = (
     "LITERAL_LINE=  spaced \\ value | & / $HOME #  \n"
 )
 
-# Obviously fake values with the characters a sed replacement would mangle.
+# Obviously fake values with the characters a sed replacement would mangle,
+# each with what set_env_var writes after `TOKEN=` so that env_value and
+# Compose read the value back: in single quotes when that keeps it literal,
+# else in double quotes with \ " $ escaped.
 SPECIAL_VALUES = (
-    "fake|pipe&amp/slash\\back\\\\double",
-    "fake-$HOME-${PATH}-#hash 'single' \"double\" ü",
-    "fake\\1\\&|s|x|g",
+    ("fake|pipe&amp/slash\\back\\\\double", "'fake|pipe&amp/slash\\back\\\\double'"),
+    (
+        "fake-$HOME-${PATH}-#hash 'single' \"double\" ü",
+        "\"fake-\\$HOME-\\${PATH}-#hash 'single' \\\"double\\\" ü\"",
+    ),
+    ("fake\\1\\&|s|x|g", "'fake\\1\\&|s|x|g'"),
 )
 
 
@@ -111,6 +118,15 @@ class InstallEnvWriterTests(unittest.TestCase):
             name, value=value,
         )
 
+    def env_value(self, name: str) -> bytes:
+        """NAME's value as env_value reads it back from .env, byte for byte."""
+        result = self.run_bash(
+            'set -euo pipefail\ncd "$1"\nsource "$2/bin/lib/env.sh"\nenv_value "$3"\n',
+            name,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
+        return result.stdout
+
     def calls(self) -> list[list[str]]:
         return [json.loads(line) for line in self.record.read_text().splitlines()]
 
@@ -134,8 +150,8 @@ class InstallEnvWriterTests(unittest.TestCase):
             "write_secrets 1 0 env-test\n"
         )
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
-        # The shims were used: the libraries' own grep calls are on record.
-        self.assertTrue(any(Path(call[0]).name == "grep" for call in self.calls()))
+        # The shims were used: set_env_var's mktemp calls are on record.
+        self.assertTrue(any(Path(call[0]).name == "mktemp" for call in self.calls()))
 
         text = self.env_file.read_text()
         values = parse_env(text)
@@ -157,31 +173,38 @@ class InstallEnvWriterTests(unittest.TestCase):
             self.assertTrue(kept in lines, kept)
         self.assert_private_and_clean()
 
-    def test_special_characters_replace_every_line_exactly(self):
-        for index, value in enumerate(SPECIAL_VALUES):
+    def test_special_characters_replace_every_line_with_one_that_reads_back(self):
+        for index, (value, written) in enumerate(SPECIAL_VALUES):
             with self.subTest(case=index):
+                # One TOKEN line takes the first one's place; the later one,
+                # which Compose would otherwise read, goes.
                 self.write_env("A=1\nTOKEN=CHANGEME-one\nB=two\nTOKEN=CHANGEME-two\nC=3")
                 self.record.write_text("")
                 result = self.set_env_var("TOKEN", value)
                 self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
                 self.assertTrue(
-                    self.env_file.read_text()
-                    == f"A=1\nTOKEN={value}\nB=two\nTOKEN={value}\nC=3\n"
+                    self.env_file.read_text() == f"A=1\nTOKEN={written}\nB=two\nC=3\n"
                 )
                 self.assert_not_in_any_argv(value, "the value")
+                self.assert_not_in_any_argv(written, "the written value")
                 self.assert_private_and_clean()
+                self.assertTrue(self.env_value("TOKEN") == value.encode())
 
-    def test_special_characters_are_appended_exactly(self):
-        for index, value in enumerate(SPECIAL_VALUES):
+    def test_special_characters_are_appended_as_a_line_that_reads_back(self):
+        for index, (value, written) in enumerate(SPECIAL_VALUES):
             with self.subTest(case=index):
                 # The last line has no newline; the new line must not join it.
                 self.write_env("A=1\nTOKENS=other")
                 self.record.write_text("")
                 result = self.set_env_var("TOKEN", value)
                 self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
-                self.assertTrue(self.env_file.read_text() == f"A=1\nTOKENS=other\nTOKEN={value}\n")
+                self.assertTrue(
+                    self.env_file.read_text() == f"A=1\nTOKENS=other\nTOKEN={written}\n"
+                )
                 self.assert_not_in_any_argv(value, "the value")
+                self.assert_not_in_any_argv(written, "the written value")
                 self.assert_private_and_clean()
+                self.assertTrue(self.env_value("TOKEN") == value.encode())
 
     def test_missing_env_file_is_created_private(self):
         result = self.set_env_var("TOKEN", "fake-value")
@@ -210,17 +233,51 @@ class InstallEnvWriterTests(unittest.TestCase):
         self.assertEqual(self.env_file.read_text(), "A=1\n")
         self.assertEqual(sorted(p.name for p in self.work.iterdir()), [".env"])
 
-    def test_multiline_values_and_bad_names_are_refused_without_changes(self):
+    def test_bad_names_are_refused_without_changes(self):
         before = "A=1\nTOKEN=kept\n"
-        cases = (("TOKEN", "fake-first\nfake-second"), ("TOKEN", "fake-value\n"),
-                 ("BAD-NAME", "fake-value"), ("", "fake-value"), ("A=B", "fake-value"))
-        for index, (name, value) in enumerate(cases):
+        for index, name in enumerate(("BAD-NAME", "", "A=B", "1TOKEN")):
             with self.subTest(case=index):
                 self.write_env(before)
-                result = self.set_env_var(name, value)
+                result = self.set_env_var(name, "fake-value")
                 self.assertNotEqual(result.returncode, 0)
+                self.assertIn(b"set_env_var: invalid variable name", result.stderr)
                 self.assertEqual(self.env_file.read_text(), before)
                 self.assert_private_and_clean()
+
+    def test_an_unreadable_env_file_is_left_unchanged(self):
+        # set_env_var cannot read the existing lines, so it must fail rather
+        # than replace the file with the new entry alone.
+        if os.geteuid() == 0:
+            self.skipTest("root can read a mode 000 file")
+        before = b"A=1\nTOKEN=kept\nB=2\n"
+        self.env_file.write_bytes(before)
+        self.env_file.chmod(0o000)
+        self.addCleanup(self.env_file.chmod, 0o600)
+        result = self.set_env_var("TOKEN", "fake-value")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.env_file.stat().st_mode & 0o777, 0o000)
+        self.assertEqual(sorted(p.name for p in self.work.iterdir()), [".env"])
+        self.env_file.chmod(0o600)
+        self.assertEqual(self.env_file.read_bytes(), before)
+
+    def test_multiline_values_are_written_escaped_on_one_line(self):
+        # A value with CR or LF is not refused: it is written in double quotes
+        # as \r and \n, as Compose reads them, so the entry stays on one line.
+        cases = (
+            ("fake-first\nfake-second", b'"fake-first\\nfake-second"'),
+            ("fake-value\n", b'"fake-value\\n"'),
+            ("fake-cr\r\nfake-lf", b'"fake-cr\\r\\nfake-lf"'),
+        )
+        for index, (value, written) in enumerate(cases):
+            with self.subTest(case=index):
+                self.write_env("A=1\nTOKEN=kept\nB=2\n")
+                self.record.write_text("")
+                result = self.set_env_var("TOKEN", value)
+                self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
+                self.assertEqual(self.env_file.read_bytes(), b"A=1\nTOKEN=" + written + b"\nB=2\n")
+                self.assert_not_in_any_argv(value, "the value")
+                self.assert_private_and_clean()
+                self.assertEqual(self.env_value("TOKEN"), value.encode())
 
 
 if __name__ == "__main__":

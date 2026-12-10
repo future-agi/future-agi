@@ -3279,6 +3279,59 @@ def test_e2b_standard_resources_reach_guest_admission(organization, settings):
 
 
 @pytest.mark.django_db
+def test_launch_sizes_the_sandbox_from_the_rebudgeted_run_limit(organization, settings):
+    payload = _payload()
+    payload["source"] = {
+        "kind": "remote",
+        "endpoint": "https://agent.example.com",
+        "visibility": "public",
+    }
+    payload["runtime"]["parallelism"] = 4
+    payload["scenario_count"] = 40
+    payload["runtime"].update(
+        cpu_units=8,
+        memory_mb=8192,
+        disk_gb=10,
+        max_duration_seconds=3600,
+    )
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key="rebudget-launch-ttl"
+    )
+    job.payload = {
+        **job.payload,
+        "metadata": {**(job.payload.get("metadata") or {}), "simulation_only": True},
+    }
+    job.save(update_fields=["payload", "updated_at"])
+    client = _Daytona()
+    client.runtime_digest = "sha256:good"
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = "sha256:good"
+    settings.HOSTED_SANDBOX_PROVIDER = "daytona"
+    settings.HARNESS_PARALLELISM_ENABLED = False
+    settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["sha256:good"]
+    settings.ALK_DAYTONA_DOCKERFILE = ""
+    settings.HARNESS_RESOURCE_PROFILES = []
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = ["ingest.example.com"]
+    settings.ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS = 3600
+    settings.ALK_HOSTED_SANDBOX_TTL_SECONDS = 7200
+    simulator_values = {
+        "ALK_HARNESS": "vertex-gemini",
+        "ALK_HARNESS_MODEL": "gemini-2.5-flash",
+    }
+    with patch(
+        "simulate.services.hosted_harness_gateway._platform_simulator_material",
+        return_value=simulator_values,
+    ):
+        gateway.launch(job, endpoint_base_url="https://platform.example.com")
+
+    assert client.params.ttl_seconds == 3600 + 40 * 360 + 120
+    job.refresh_from_db()
+    assert job.payload["runtime"]["max_duration_seconds"] == 14400
+
+
+@pytest.mark.django_db
 def test_e2b_launch_clamps_legacy_oversized_stored_job(organization, settings):
     from simulate.services.hosted_sandbox.e2b import E2BSandboxRuntimeProvider
 
@@ -4270,6 +4323,15 @@ def _refusal(**overrides):
     ("refusal_file", "expected_code", "expected_retry"),
     [
         (_refusal(), "agent_type_unsupported", False),
+        (
+            _refusal(
+                domain="artifact",
+                stage="validating_runtime",
+                code="bundle_changed_by_certification",
+            ),
+            "bundle_changed_by_certification",
+            False,
+        ),
         (
             _refusal(code="subfolder_not_found", stage="acquiring_source"),
             "subfolder_not_found",
@@ -9864,3 +9926,395 @@ def test_chat_beside_a_run_on_e2b_starts_with_handler_isolation(
     assert chat["ALK_SPEND_JOURNAL"] == "/work/builder-cost.json"
     assert chat["ALK_HANDLER_ISOLATION"] == "namespace"
     _every_command_isolates_handlers(client.sandbox)
+
+
+@pytest.fixture
+def provided_bundle_launch(organization, settings, monkeypatch):
+    from simulate.services.harness_versioning.archives import pack_archive
+    from simulate.tests.bundle_v2_helpers import bundle_files
+
+    payload = _payload()
+    payload["source"] = {"kind": "remote", "endpoint": "https://agent.example.com"}
+    payload["metadata"] = {
+        "provided_bundle": True,
+        "bundle_source_digest": "a" * 64,
+        "bundle_digest": "sha256:" + "b" * 64,
+    }
+    job, _ = create_hosted_job(organization, payload, idempotency_key="provided-bundle")
+    client = _Daytona()
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = "sha256:" + "b" * 64
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = ["ingest.example.com"]
+    settings.ALK_HOSTED_EGRESS_UNRESTRICTED = True
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._platform_simulator_material",
+        lambda: {},
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._authoring_archive_for",
+        lambda job: pack_archive(
+            {
+                **{
+                    f"environment-bundle/{key}": value
+                    for key, value in bundle_files().items()
+                },
+                "runtime-validation.json": b'{"status":"CERTIFIED"}',
+            }
+        ),
+    )
+    gateway.launch(job, endpoint_base_url="https://platform.example.com")
+    return client.sandbox.process.session_request, client.sandbox.fs.uploads
+
+
+@pytest.mark.django_db
+def test_provided_bundle_never_copies_runtime_validation(provided_bundle_launch):
+    request, _ = provided_bundle_launch
+    assert "cp /work/authoring/runtime-validation.json" not in request.command
+    assert "rm -f /work/runtime-validation.json" in request.command
+
+
+@pytest.mark.django_db
+def test_provided_bundle_runs_certify_and_source_check_before_entrypoint(
+    provided_bundle_launch,
+):
+    request, uploads = provided_bundle_launch
+    commands = [step.command for step in request.steps]
+    certify = next(i for i, text in enumerate(commands) if "--certify-only" in text)
+    source = next(
+        i for i, text in enumerate(commands) if "bundle_source_mismatch" in text
+    )
+    copy = next(
+        i
+        for i, text in enumerate(commands)
+        if "cp -a /work/authoring/environment-bundle /work/bundle" in text
+    )
+    entrypoint = next(
+        i
+        for i, text in enumerate(commands)
+        if "python -m fi.alk.harness.hosted_entrypoint " in text
+    )
+    unchanged = next(
+        i
+        for i, text in enumerate(commands)
+        if "bundle_changed_by_certification" in text
+    )
+    assert certify < unchanged < source < copy < entrypoint
+    assert "/work/bundle/manifest.json" in commands[unchanged]
+    assert "sha256:" + "b" * 64 in commands[unchanged]
+    assert "/work/authoring/failure.json" in commands[unchanged]
+    assert "a" * 64 in commands[source]
+    assert "--prove-scenarios" not in request.command
+    assert "/work/certify-job.json" in uploads
+    # Uploaded certificates are removed before certification, not the newly created certificate afterward.
+    cleanup = next(
+        i
+        for i, text in enumerate(commands)
+        if "rm -f /work/runtime-validation.json" in text
+    )
+    assert cleanup < certify
+
+
+@pytest.mark.django_db
+def test_provided_bundle_skips_authoring(provided_bundle_launch):
+    request, _ = provided_bundle_launch
+    assert "bundle_author_v2" not in request.command
+    assert "--await-harness" not in request.command
+    assert all(
+        "hosted_authoring_entrypoint" not in step.command
+        or "--certify-only" in step.command
+        for step in request.steps
+    )
+
+
+def test_uploaded_bundle_guest_source_uses_existing_archive_contract():
+    payload = {
+        "source": {
+            "kind": "bundle",
+            "bundle_artifact_id": "bundle-id",
+            "archive_artifact_id": "source-id",
+        },
+        "metadata": {"provided_bundle": True},
+    }
+    dispatched = guest_job_document(payload)
+    assert dispatched["source"] == {
+        "kind": "archive",
+        "archive_artifact_id": "source-id",
+    }
+    assert payload["source"]["kind"] == "bundle"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "manifest",
+    [{"digest": "sha256:" + "b" * 64}, {"digest": "different"}, {}, None, []],
+)
+def test_provided_bundle_digest_guard_executes(
+    provided_bundle_launch, manifest, tmp_path
+):
+    import shlex
+
+    from simulate.services.hosted_harness_gateway import refusal_failure
+
+    request, _ = provided_bundle_launch
+    command = next(
+        step.command
+        for step in request.steps
+        if "bundle_changed_by_certification" in step.command
+    )
+    code = shlex.split(command)[2]
+    bundle = tmp_path / "manifest.json"
+    failure = tmp_path / "failure.json"
+    if manifest is not None:
+        bundle.write_text(json.dumps(manifest))
+    code = code.replace("/work/bundle/manifest.json", str(bundle)).replace(
+        "/work/authoring/failure.json", str(failure)
+    )
+    if manifest == {"digest": "sha256:" + "b" * 64}:
+        exec(code, {})
+        assert not failure.exists()
+    else:
+        with pytest.raises(SystemExit) as error:
+            exec(code, {})
+        assert error.value.code == 78
+        record = refusal_failure({"refusal_file": json.loads(failure.read_text())})
+        assert record["code"] == "bundle_changed_by_certification"
+        assert record["retryable"] is False
+
+
+@pytest.mark.django_db
+def test_finished_provided_bundle_records_certified_version(
+    user, workspace, settings, monkeypatch
+):
+    from simulate.models import HarnessEnvironmentVersion
+    from simulate.services.harness_versioning import archives
+    from simulate.services.harness_versioning.read import list_versions
+    from simulate.tests.test_harness_amend_archive import _run_environment
+    from simulate.tests.test_harness_versioning_record import _authoring
+
+    settings.HARNESS_VERSIONING_ENABLED = True
+    settings.HARNESS_BUNDLE_CERTIFY_ENABLED = False
+    objects = {}
+    monkeypatch.setattr(
+        archives, "put_archive", lambda key, body: objects.__setitem__(key, body)
+    )
+    monkeypatch.setattr(archives, "get_archive", lambda key: objects[key])
+    monkeypatch.setattr(
+        "simulate.services.harness_usage.record_sandbox_runtime", lambda *a, **kw: None
+    )
+    job = _run_environment(user, workspace, "provided-bundle-finished")
+    job.payload["metadata"].update(
+        provided_bundle=True, bundle_digest="sha256:" + "b" * 64
+    )
+    job.bundle_digest = job.payload["metadata"]["bundle_digest"]
+    job.state = HostedHarnessJob.State.RUNNING
+    job.save(update_fields=["payload", "bundle_digest", "state"])
+    assert archives.own_authoring_key(job)
+    uploaded_key = archives.own_authoring_key(job)
+    assert job.environment_version_id is None
+    from simulate.tests.bundle_v2_helpers import bundle_archive
+
+    objects[uploaded_key] = bundle_archive()
+
+    built_at = "2026-12-01T10:00:00Z"
+    manifest = {
+        "files": [],
+        "digest": job.bundle_digest,
+        "metadata": {"built_at": built_at},
+    }
+    body = _authoring(**{"environment-bundle/manifest.json": json.dumps(manifest)})
+    tree = archives.read_archive(body)
+    files = {f"/work/authoring/{path}": value for path, value in tree.items()}
+    files.update(
+        {
+            "/work/bundle/manifest.json": json.dumps(manifest).encode(),
+            "/work/runtime-validation.json": tree["runtime-validation.json"],
+            "/tmp/authoring-rerun.tar.gz": body,
+        }
+    )
+    client = _Daytona()
+    client.sandbox.fs.download_file = lambda path, timeout=None: files[path]
+    client.sandbox.process.command_exit_code = 0
+    client.sandbox.process.command_status = "finished"
+    # The command id is part of the real inspection path.
+    from simulate.services.hosted_harness_gateway import _ENTRYPOINT_COMMAND_ID_FILE
+
+    files[_ENTRYPOINT_COMMAND_ID_FILE] = b"command-1"
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    attempt = HostedHarnessAttempt.no_workspace_objects.get(job=job)
+    attempt.provider_ref = "sandbox-1"
+    attempt.terminal_event_received = True
+    attempt.manifest_acked = True
+    attempt.terminal_stage = "completed"
+    attempt.state = HostedHarnessAttempt.State.RUNNING
+    attempt.save()
+    monkeypatch.setattr(gateway, "_capture_diagnostics", lambda *a, **kw: None)
+
+    result = gateway.reconcile_completed(attempt)
+
+    assert result.state == HostedHarnessJob.State.COMPLETED
+    job.refresh_from_db()
+    assert job.environment_version_id is not None
+    assert job.suite_version_id is not None
+    provenance = job.environment_version.documents["bundle_provenance"]
+    assert provenance == {
+        "source_kind": "bundle",
+        "bundle_digest": job.bundle_digest,
+        "built_at": built_at,
+    }
+    version = list_versions(job)["environment"][0]
+    assert version["source_kind"] == "bundle"
+    assert version["bundle_digest"] == job.bundle_digest
+    assert version["built_at"] == built_at
+    frozen_key = job.payload["metadata"]["authoring_object_key"]
+    assert frozen_key != uploaded_key
+    frozen = archives.read_archive(archives.get_archive(frozen_key))
+    assert frozen["runtime-validation.json"] == tree["runtime-validation.json"]
+    assert (
+        frozen["environment-bundle/manifest.json"]
+        == tree["environment-bundle/manifest.json"]
+    )
+    assert job.payload["metadata"]["provided_bundle_recorded"] is True
+    # Subsequent progress polls must not create another version of the upload.
+    gateway._sync_authoring_progress(attempt, client.sandbox)
+    assert HarnessEnvironmentVersion.no_workspace_objects.filter(job=job).count() == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("cache_hit", [True, False])
+def test_credential_file_contents_are_redacted_from_agent_logs(
+    organization, monkeypatch, cache_hit
+):
+    from simulate.services.harness_credentials import encode_credential_file
+    from simulate.services.hosted_harness_diagnostics import (
+        cache_attempt_redaction_values,
+        forget_attempt_redaction_values,
+        redaction_values,
+    )
+
+    token = "fixture-decoded-credential-token"
+    values = {
+        "TOKEN_FILE": encode_credential_file("TOKEN_FILE", (token + "\n").encode())
+    }
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key=f"file-redaction-{cache_hit}"
+    )
+    attempt = register_attempt(
+        job.id, endpoint_base_url="https://platform.example.test"
+    ).attempt
+    forget_attempt_redaction_values(attempt.id)
+    if cache_hit:
+        cache_attempt_redaction_values(attempt.id, redaction_values(values))
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway.PlatformSecretResolver.resolve",
+        lambda *a: values,
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway.resolve_platform_simulator_secrets",
+        lambda: {},
+    )
+    from simulate.services import hosted_harness_diagnostics as diagnostics
+
+    snapshots = []
+    monkeypatch.setattr(
+        diagnostics,
+        "get_storage_client",
+        lambda: SimpleNamespace(
+            put_object=lambda **kwargs: snapshots.append(kwargs["data"].read())
+        ),
+    )
+    sandbox = _Sandbox()
+    sandbox.process.entrypoint_output = f"agent printed: {token}"
+    sandbox.process.process_output = f"worker printed: {token}"
+    capture = HostedHarnessGateway._capture_diagnostics(attempt, sandbox, final=True)
+    assert capture is not None
+    assert token not in capture.entrypoint_log
+    assert token not in capture.process_logs
+    assert "[REDACTED]" in capture.entrypoint_log
+    assert snapshots
+    assert token not in gzip.decompress(snapshots[0]).decode()
+
+
+@pytest.mark.django_db
+def test_launch_requires_isolation_on_harness_steps_when_enabled(
+    organization, settings, monkeypatch
+):
+    payload = _payload()
+    payload["source"] = {
+        "kind": "remote",
+        "endpoint": "https://agent.example.com",
+        "visibility": "public",
+    }
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key="launch-isolation-on"
+    )
+    client = _Daytona()
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = "sha256:" + "b" * 64
+    settings.RL_SESSION_REQUIRE_ISOLATION = True
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._platform_simulator_material",
+        lambda: {
+            "ALK_HARNESS": "vertex-gemini",
+            "ALK_HARNESS_MODEL": "gemini-3.7-flash",
+        },
+    )
+    selected_capacity = SandboxCapacity("selected", 6, 12_288, 20, 1)
+    with patch(
+        "simulate.services.harness_capacity.configured_capacity",
+        return_value=selected_capacity,
+    ):
+        attempt = gateway.launch(job, endpoint_base_url="https://platform.example.com")
+
+    assert attempt.state == HostedHarnessAttempt.State.RUNNING
+    assert client.sandbox.process.session_request.require_isolation is True
+
+
+@pytest.mark.django_db
+def test_launch_fails_fast_when_isolation_unavailable(
+    organization, settings, monkeypatch
+):
+    from simulate.services.hosted_sandbox import SandboxIsolationUnavailable
+
+    payload = _payload()
+    payload["source"] = {
+        "kind": "remote",
+        "endpoint": "https://agent.example.com",
+        "visibility": "public",
+    }
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key="launch-isolation-unavailable"
+    )
+    client = _Daytona()
+
+    def refuse_isolation(_session_id, _request):
+        raise SandboxIsolationUnavailable("isolation marker missing")
+
+    client.sandbox.process.execute_session_command = refuse_isolation
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = "sha256:" + "b" * 64
+    settings.RL_SESSION_REQUIRE_ISOLATION = True
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._platform_simulator_material",
+        lambda: {
+            "ALK_HARNESS": "vertex-gemini",
+            "ALK_HARNESS_MODEL": "gemini-3.7-flash",
+        },
+    )
+    selected_capacity = SandboxCapacity("selected", 6, 12_288, 20, 1)
+    with patch(
+        "simulate.services.harness_capacity.configured_capacity",
+        return_value=selected_capacity,
+    ):
+        attempt = gateway.launch(job, endpoint_base_url="https://platform.example.com")
+
+    assert attempt.state == HostedHarnessAttempt.State.FAILED
+    assert attempt.terminal_failure["code"] == "sandbox_isolation_unavailable"
+    job.refresh_from_db()
+    assert job.state == HostedHarnessJob.State.FAILED

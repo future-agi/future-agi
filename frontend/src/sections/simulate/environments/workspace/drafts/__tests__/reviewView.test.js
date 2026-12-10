@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  changeTab,
   diffLines,
   groupChanges,
   keptChanges,
@@ -138,6 +139,21 @@ describe("groupChanges", () => {
       "state",
       "scenarios",
     ]);
+  });
+  it("opens actors and their files on the Actors tab when the env has one", () => {
+    const actorsFile = change({
+      id: "file:a",
+      kind: "file",
+      key: "actors.json",
+    });
+    expect(changeTab(change({ kind: "actor" }), "contract", true)).toBe(
+      "actors",
+    );
+    expect(changeTab(actorsFile, "contract", true)).toBe("actors");
+    expect(changeTab(actorsFile, "contract", false)).toBe("contract");
+    expect(
+      changeTab(change({ kind: "file", key: "tools.json" }), "contract", true),
+    ).toBe("contract");
   });
 });
 
