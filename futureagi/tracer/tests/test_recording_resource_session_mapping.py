@@ -5,10 +5,15 @@ In an organization whose runs hold no call, a session whose trace is marked
 only in the resource attributes of its spans, with the run it names, is read
 without any recording URL where that run keeps no recordings, and as it is
 where the run keeps them. The marks are read by the gate and never served.
+On the ClickHouse read source, a span whose events do not decode keeps its
+resource attributes, so a mark held only there still decides it.
 """
 
 from __future__ import annotations
 
+import json
+import uuid
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 
@@ -30,7 +35,7 @@ from tracer.tests.test_recording_trace_detail_parity import (
     _text,
     _url_count,
 )
-from tracer.tests.test_simulation_call_recordings import CHILD_ATTRIBUTES
+from tracer.tests.test_simulation_call_recordings import CHILD_ATTRIBUTES, ch_span
 
 pytestmark = [pytest.mark.integration, pytest.mark.django_db]
 
@@ -132,3 +137,52 @@ def test_span_attributes_for_run_reads_the_resource_marks_it_is_given(
         attributes, organization, span_resource=marks(unkept)
     )
     _assert_strict("span_attributes", _text(served))
+
+
+@pytest.mark.parametrize(
+    ("level", "withheld"), [(NO_RECORDINGS, True), (RECORDINGS, False)]
+)
+def test_a_clickhouse_span_with_unreadable_events_keeps_its_resource_marks(
+    organization: Any,
+    workspace: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    level: str,
+    withheld: bool,
+) -> None:
+    """On the ClickHouse read source a span is built from its row
+    (``_construct_from_chspan``): events that do not decode leave its
+    resource attributes read, so a mark held only there still decides it."""
+    from tracer.services.clickhouse.v2.eval_loader import eval_read_source
+    from tracer.utils import eval as eval_utils
+
+    run, _ = _run(organization, workspace, level, calls=0)
+    trace = SimpleNamespace(id=str(uuid.uuid4()), project_id=str(uuid.uuid4()))
+    row = replace(
+        ch_span(trace.id, trace.project_id, _content(), "{}"),
+        span_events="[{not json",
+        resource_attrs=json.dumps(_marked({}, {RUN_TEST_ID_KEY: run.id})),
+    )
+
+    class Reader:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def list_by_trace(self, trace_id, *, include_heavy, project_id=None):
+            assert (trace_id, project_id) == (trace.id, trace.project_id)
+            return [row]
+
+    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", Reader)
+
+    with eval_read_source("clickhouse"), span_recordings_withheld(organization):
+        (span,) = eval_utils._ordered_trace_spans(trace)
+        served = _text(eval_utils._gated_span_attributes(span))
+
+    # The events alone are blanked.
+    assert span.span_events == []
+    if withheld:
+        _assert_strict("session.clickhouse", served)
+    else:
+        assert _url_count(served) == _url_count(_text(_content()))
