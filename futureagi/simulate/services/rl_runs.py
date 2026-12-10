@@ -803,9 +803,8 @@ def cancel_run(run: HostedHarnessJob) -> HostedHarnessJob:
     )
     from simulate.temporal.client import cancel_hosted_harness_gateway_workflow
 
-    if run.cancel_requested_at is not None:
-        return run
-    run = request_cancellation(run, RL_TRAINER_CANCELLED_REASON)
+    if run.cancel_requested_at is None:
+        run = request_cancellation(run, RL_TRAINER_CANCELLED_REASON)
     if run.state not in TERMINAL_JOB_STATES:
         try:
             cancel_hosted_harness_gateway_workflow(str(run.id))

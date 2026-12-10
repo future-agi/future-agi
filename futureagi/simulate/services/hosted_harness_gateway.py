@@ -3135,6 +3135,23 @@ def _model_hosts(
     return tuple(sorted(host for host in hosts if host))
 
 
+def _is_model_api_host(host: str) -> bool:
+    """True when ``host`` is a Vertex, Gemini, or default gateway model-API host that
+    must stay closed to the agent on a Path B run even if kept credentials or the
+    customer egress list mention it."""
+    normalized = str(host or "").strip().lower()
+    return (
+        normalized == "aiplatform.googleapis.com"
+        or normalized.endswith("-aiplatform.googleapis.com")
+        or (
+            normalized.startswith("aiplatform.")
+            and normalized.endswith(".rep.googleapis.com")
+        )
+        or normalized == "generativelanguage.googleapis.com"
+        or normalized == AGENTCC_DEFAULT_HOST
+    )
+
+
 def _simulation_mark(
     job: Any,
     plan: _ExportPlan | None = None,
@@ -4751,10 +4768,35 @@ class HostedHarnessGateway:
             if isinstance(customer_egress_input, str):
                 customer_egress_input = [customer_egress_input]
             customer_hosts = _normalize_egress_domains(customer_egress_input)
+            sim_model_secrets = {
+                name: value
+                for name, value in simulator_env.items()
+                if _is_target_model_secret(str(name).upper().removeprefix("SIMULATOR_"))
+                or _MODEL_BASE_URL_ALIAS.fullmatch(
+                    str(name).upper().removeprefix("SIMULATOR_")
+                )
+            }
+            protected_model_hosts = (
+                _provider_egress_domains(model_secrets)
+                | _provider_egress_domains(sim_model_secrets)
+                | set(_model_hosts(all_secrets_map, simulator_env))
+                | {
+                    host
+                    for host in (
+                        _hostname_from_url(simulator_env.get("ALK_CLAUDE_GATEWAY_URL")),
+                    )
+                    if host
+                }
+            )
+            protected_model_hosts.update(
+                host
+                for host in simulator_hosts | kept_agent_hosts | customer_hosts
+                if _is_model_api_host(host)
+            )
             simulator_only_hosts = (
                 {host for host in simulator_hosts if host}
-                - kept_agent_hosts
-                - customer_hosts
+                - (kept_agent_hosts - protected_model_hosts)
+                - (customer_hosts - protected_model_hosts)
                 - ({policy_host} if policy_host else set())
             )
         # Validate customer inputs independently so their existing API-level cap and

@@ -1695,8 +1695,8 @@ def test_path_b_strips_target_model_secrets_and_simulator_hosts_from_agent_egres
     assert "crm.example.test" in agent_allowed
     assert "tools.example.test" in agent_allowed
     assert "embed.example.test" in agent_allowed
-    assert "gateway.example.test" in agent_allowed
-    assert "aiplatform.googleapis.com" in agent_allowed
+    assert "gateway.example.test" not in agent_allowed
+    assert "aiplatform.googleapis.com" not in agent_allowed
     assert "oauth2.googleapis.com" in agent_allowed
     assert "generativelanguage.googleapis.com" not in agent_allowed
     assert "api.openai.com" not in agent_allowed
@@ -3236,7 +3236,10 @@ def test_path_b_simulator_only_hosts_keeps_agent_and_customer_egress(
     assert "oauth2.googleapis.com" not in agent_allowed_1
     assert "gateway.example.test" not in agent_allowed_1
 
-    # With kept GOOGLE_APPLICATION_CREDENTIALS and customer-listed gateway host, both stay open.
+    # With kept GOOGLE_APPLICATION_CREDENTIALS_JSON and customer-listed simulator model host
+    # (gateway.example.test) plus a custom tool host (crm.example.test):
+    # - oauth2.googleapis.com and crm.example.test stay open to the agent,
+    # - Vertex aiplatform hosts and the simulator model gateway stay closed.
     run2 = HostedHarnessJob.no_workspace_objects.get(
         id=_start(trainer).json()["run_id"]
     )
@@ -3249,14 +3252,17 @@ def test_path_b_simulator_only_hosts_keeps_agent_and_customer_egress(
         },
         "security": {
             **(run2.payload.get("security") or {}),
-            "allowed_egress_domains": ["gateway.example.test"],
+            "allowed_egress_domains": ["gateway.example.test", "crm.example.test"],
         },
     }
     run2.save(update_fields=["payload", "updated_at"])
     monkeypatch.setattr(
         PlatformSecretResolver,
         "resolve",
-        lambda self, job: {"GOOGLE_APPLICATION_CREDENTIALS": "/run/creds/gcp.json"},
+        lambda self, job: {
+            "GOOGLE_APPLICATION_CREDENTIALS_JSON": '{"type":"service_account"}',
+            "CRM_BASE_URL": "https://crm.example.test",
+        },
     )
     client2 = _Daytona()
     gateway2 = object.__new__(HostedHarnessGateway)
@@ -3270,7 +3276,46 @@ def test_path_b_simulator_only_hosts_keeps_agent_and_customer_egress(
         ]
     )
     assert "oauth2.googleapis.com" in agent_allowed_2
-    assert "gateway.example.test" in agent_allowed_2
+    assert "crm.example.test" in agent_allowed_2
+    assert "aiplatform.googleapis.com" not in agent_allowed_2
+    assert "us-east5-aiplatform.googleapis.com" not in agent_allowed_2
+    assert "gateway.example.test" not in agent_allowed_2
+
+    # Customer explicitly listing a simulator model host (aiplatform.googleapis.com) must not reopen it.
+    run3 = HostedHarnessJob.no_workspace_objects.get(
+        id=_start(trainer).json()["run_id"]
+    )
+    run3.payload = {
+        **run3.payload,
+        "source": {
+            "kind": "remote",
+            "endpoint": "https://agent.example.com",
+            "visibility": "public",
+        },
+        "security": {
+            **(run3.payload.get("security") or {}),
+            "allowed_egress_domains": ["aiplatform.googleapis.com"],
+        },
+    }
+    run3.save(update_fields=["payload", "updated_at"])
+    monkeypatch.setattr(
+        PlatformSecretResolver,
+        "resolve",
+        lambda self, job: {"CRM_BASE_URL": "https://crm.example.test"},
+    )
+    client3 = _Daytona()
+    gateway3 = object.__new__(HostedHarnessGateway)
+    gateway3.client = client3
+    gateway3.snapshot = "alk-hosted-v1"
+    gateway3.snapshot_digest = "sha256:" + "b" * 64
+    gateway3.launch(run3, endpoint_base_url="https://platform.example.com")
+    agent_allowed_3 = set(
+        json.loads(client3.sandbox.fs.uploads["/work/job.json"])["metadata"][
+            "egress_allowed_hosts"
+        ]
+    )
+    assert "aiplatform.googleapis.com" not in agent_allowed_3
+    assert "gateway.example.test" not in agent_allowed_3
 
 
 def test_fail_fast_ignores_non_agent_failures_and_single_trainer_failure(
@@ -3280,9 +3325,10 @@ def test_fail_fast_ignores_non_agent_failures_and_single_trainer_failure(
     and requires >1 trainer-domain failure on multi-episode runs."""
     from simulate.services.hosted_harness import register_attempt
 
+    cancelled_ids: list[str] = []
     monkeypatch.setattr(
         "simulate.temporal.client.cancel_hosted_harness_gateway_workflow",
-        lambda job_id: None,
+        lambda job_id: cancelled_ids.append(job_id),
     )
     run_id = _start(
         trainer, {"trials": 4, "task_specs": _train_tasks(chat_agent)[:1]}
@@ -3327,9 +3373,10 @@ def test_cancel_run_preserves_existing_cancel_reason_when_already_cancelling(
     existing cancel_reason (e.g. policy_not_routed) is not overwritten."""
     from django.utils import timezone
 
+    cancelled_ids: list[str] = []
     monkeypatch.setattr(
         "simulate.temporal.client.cancel_hosted_harness_gateway_workflow",
-        lambda job_id: None,
+        lambda job_id: cancelled_ids.append(job_id),
     )
     run = HostedHarnessJob.no_workspace_objects.get(id=_start(trainer).json()["run_id"])
     run.payload = {
@@ -3360,6 +3407,7 @@ def test_cancel_run_preserves_existing_cancel_reason_when_already_cancelling(
     run.refresh_from_db()
     assert run.cancel_reason == "policy_not_routed"
     assert resp.json()["cancel_reason"] == "policy_not_routed"
+    assert cancelled_ids == [str(run.id)]
 
 
 def test_runs_of_filters_env_name_and_slices_in_sql(
