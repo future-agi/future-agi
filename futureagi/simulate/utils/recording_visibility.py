@@ -651,26 +651,35 @@ def resolve_provider_call_ids(
 
 
 def organization_has_calls(organization, memo: dict | None = None) -> bool:
-    """Whether ``organization`` has any simulation call, deleted ones included.
+    """Whether ``organization`` has any simulation run or hosted harness job,
+    deleted ones included.
 
-    One ``EXISTS`` query under ``_bounded_lookup``, answered into ``memo``,
-    so a request sharing the memo asks it once. ``True`` where
-    ``organization`` is unknown: no call can be ruled out then. The query
-    filters by the organization's id, so an organization given as any object
-    with an ``id`` (or as the id itself) is asked as the model is.
+    Any call belongs to a run, so the evidence read runs wherever a simulation
+    mark or run reference could name one of the organization's runs, as well
+    as wherever it has a call. A hosted harness job may have no run test, so
+    an organization with a job and no run is counted too. Up to two ``EXISTS``
+    queries under ``_bounded_lookup``, run tests first and hosted harness jobs
+    only where it has none, answered into ``memo``, so a request sharing the
+    memo asks them once. ``True`` where ``organization`` is unknown: no run
+    can be ruled out then. The queries filter by the organization's id, so an
+    organization given as any object with an ``id`` (or as the id itself) is
+    asked as the model is.
     """
-    from simulate.models import CallExecution
+    from simulate.models import HostedHarnessJob, RunTest
 
     if organization is None:
         return True
     memo = {} if memo is None else memo
     organization_id = getattr(organization, "id", organization)
-    key = ("organization_calls", str(organization_id))
+    key = ("organization_runs", str(organization_id))
     if key not in memo:
         with _bounded_lookup():
-            memo[key] = CallExecution._base_manager.filter(
-                test_execution__run_test__organization_id=organization_id
-            ).exists()
+            memo[key] = (
+                RunTest._base_manager.filter(organization_id=organization_id).exists()
+                or HostedHarnessJob._base_manager.filter(
+                    organization_id=organization_id
+                ).exists()
+            )
     return cast(bool, memo[key])
 
 
@@ -778,6 +787,8 @@ def _holds_url(value: Any) -> bool:
             if _is_url_text(item):
                 return True
         elif isinstance(item, dict):
+            # A key holding a URL counts too.
+            stack.extend(key for key in item if isinstance(key, str))
             stack.extend(item.values())
         elif isinstance(item, (list, tuple)):
             stack.extend(item)
@@ -1193,39 +1204,62 @@ def _text_without_urls(text: str, depth: int) -> str:
     """``text`` with every URL in it cut out: a JSON object or list held as
     text is read and written back without them; any other text has each URL
     in it cut out (``_blank_url_text``)."""
-    parsed = _parsed_json_text(text)
-    if parsed is None:
+    raw = _unwrapped_json_text(text.strip())
+    if raw is None:
         return _blank_url_text(text) if _is_url_text(text) else text
-    if parsed is _UNPARSABLE or depth >= _MAX_TEXT_DEPTH:
-        return _blank_url_text(text)
+    if depth >= _MAX_TEXT_DEPTH:
+        # Too many texts deep to read: served empty, whatever it holds.
+        return ""
+    # A key may only read as a URL after its JSON escapes are decoded.
     try:
-        return json.dumps(_without_urls(parsed, depth + 1))
+        parsed = json.loads(raw)
+    except (ValueError, RecursionError):
+        # Text that looks like JSON but cannot be read (a number too long to
+        # read, or nesting too deep) may spell a URL with JSON escapes that
+        # only reading would decode: served empty where it holds any escape.
+        return "" if "\\" in raw else _blank_url_text(text)
+    scrubbed, changed = _container_without_urls(parsed, depth + 1)
+    # A duplicate key can discard a URL that was present in the source text,
+    # spelt plainly or with JSON escapes, so such text is written back.
+    if not changed and "\\" not in raw and not _is_url_text(raw):
+        return text
+    try:
+        return json.dumps(scrubbed)
     except (RecursionError, TypeError, ValueError):
-        return _blank_url_text(text)
+        # The original text can still hold a URL in an escaped key.
+        return ""
 
 
-def _without_urls(value: Any, depth: int = 0) -> Any:
-    """``without_urls`` of ``value``, walked with an explicit stack, so no
-    nesting depth raises ``RecursionError``. Key and list order are kept."""
-    if isinstance(value, str):
-        return _text_without_urls(value, depth)
-    if not isinstance(value, (dict, list, tuple)):
-        return value
+def _container_without_urls(value: Any, depth: int) -> tuple[Any, bool]:
+    """Copy the container in order and report whether a URL was removed."""
     root = _empty_like(value)
+    changed = False
     stack = [(value, root)]
     while stack:
         source, target = stack.pop()
         items = source.items() if isinstance(source, dict) else enumerate(source)
         for key, child in items:
+            if isinstance(key, str) and _is_url_text(key):
+                changed = True
+                continue
             if isinstance(child, (dict, list, tuple)):
                 copy = _empty_like(child)
                 stack.append((child, copy))
             elif isinstance(child, str):
                 copy = _text_without_urls(child, depth)
+                changed = changed or copy != child
             else:
                 copy = child
             _put(target, key, copy)
-    return root
+    return root, changed
+
+
+def _without_urls(value: Any) -> Any:
+    if isinstance(value, str):
+        return _text_without_urls(value, 0)
+    if isinstance(value, (dict, list, tuple)):
+        return _container_without_urls(value, 0)[0]
+    return value
 
 
 def without_urls(value: Any) -> Any:
@@ -1238,14 +1272,18 @@ def without_urls(value: Any) -> Any:
     nothing, or ``EVERY_URL_KEYS``). Rather than serve them, every URL is
     left out, recording or not: a string that is a URL reads empty, a URL
     inside other text is cut out of it, and a JSON object or list held as
-    text is written back without its URLs. Anything not a string is kept.
+    text is written back without its URLs. An entry whose key holds a URL
+    is left out.
     """
     return _without_urls(value)
 
 
 def withhold_every_url(data: dict) -> dict:
-    """``data``, a served payload, with every value passed through
-    ``without_urls``. Changes ``data`` in place and returns it."""
+    """Return ``data`` itself with entries whose keys hold URLs left out and
+    every remaining value passed through ``without_urls``."""
     for key, value in list(data.items()):
-        data[key] = without_urls(value)
+        if isinstance(key, str) and _is_url_text(key):
+            del data[key]
+        else:
+            data[key] = without_urls(value)
     return data

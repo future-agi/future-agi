@@ -26,6 +26,7 @@ logger = logging.getLogger(__name__)
 # Words the read models and call rows judge by, in the order the SQL lists them.
 UNMEASURED_EVAL_STATUSES = ("pending", "skipped", "error", "failed")
 ERRORED_EVAL_STATUSES = ("error", "failed")
+SKIPPED_EVAL_STATUSES = ("skipped",)
 NATIVE_PASSED = ("pass", "passed", "true", "success", "successful")
 NATIVE_FAILED = ("fail", "failed", "false", "failure", "unsuccessful")
 HARNESS_ERROR = ("error", "errored", "cancelled", "canceled")

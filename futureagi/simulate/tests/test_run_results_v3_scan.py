@@ -1441,3 +1441,149 @@ def test_a_worker_s_own_failed_check_never_fails_the_call_on_either_read(run):
         row["result_outcome"] for row in _orm_rows(execution, columns, None)
     ) == ["passed", "passed"]
     _assert_parity(execution, columns)
+
+
+@pytest.mark.django_db
+def test_required_skipped_evals_preserve_parity_across_scan_sql_and_rollups(
+    run, organization, settings
+):
+    from simulate.services.run_results_v3 import call_outcome
+    from simulate.services.run_results_v3_scan import scan_run_verdicts
+
+    settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = True
+    execution, scenario = run
+    req_one = _config(
+        execution,
+        organization,
+        "req-one",
+        output_type_normalized="pass_fail",
+        binding={"required": True},
+    )
+    req_two = _config(
+        execution,
+        organization,
+        "req-two",
+        output_type_normalized="pass_fail",
+        binding={"required": True},
+    )
+    opt_eval = _config(
+        execution,
+        organization,
+        "opt-eval",
+        output_type_normalized="pass_fail",
+        binding={"required": False},
+    )
+    configs = {
+        str(cfg.id): cfg
+        for cfg in SimulateEvalConfig.objects.filter(
+            id__in=[req_one, req_two, opt_eval]
+        ).select_related("eval_template")
+    }
+    cases = [
+        # Missing transcript skipped required eval -> inconclusive
+        (
+            "passed",
+            {
+                req_one: {"status": "skipped", "skipped": True, "output": None},
+                req_two: {"status": "completed", "output": "Passed"},
+                opt_eval: {"status": "completed", "output": "Passed"},
+            },
+            "inconclusive",
+        ),
+        # Optional eval skipped alongside passing required evals -> passed
+        (
+            "passed",
+            {
+                req_one: {"status": "completed", "output": "Passed"},
+                req_two: {"status": "completed", "output": "Passed"},
+                opt_eval: {"status": "skipped", "skipped": True, "output": None},
+            },
+            "passed",
+        ),
+        # Pending required eval still running -> passed
+        (
+            "passed",
+            {
+                req_one: {"status": "pending", "output": None},
+                req_two: {"status": "completed", "output": "Passed"},
+            },
+            "passed",
+        ),
+        # Failed harness with skipped required eval -> failed
+        (
+            "failed",
+            {
+                req_one: {"status": "skipped", "skipped": True, "output": None},
+            },
+            "failed",
+        ),
+        # Failed second required eval with first skipped -> failed
+        (
+            "passed",
+            {
+                req_one: {"status": "skipped", "skipped": True, "output": None},
+                req_two: {"status": "completed", "output": "Failed"},
+            },
+            "failed",
+        ),
+        # No harness outcome status with skipped required + passed optional -> inconclusive
+        (
+            None,
+            {
+                req_one: {"status": "skipped", "skipped": True, "output": None},
+                opt_eval: {"status": "completed", "output": "Passed"},
+            },
+            "inconclusive",
+        ),
+        # No harness outcome status with skipped required + failed optional -> failed
+        (
+            None,
+            {
+                req_one: {"status": "skipped", "skipped": True, "output": None},
+                opt_eval: {"status": "completed", "output": "Failed"},
+            },
+            "failed",
+        ),
+        # no_score receipt with skipped required eval -> no_score
+        (
+            "no_score",
+            {
+                req_one: {"status": "skipped", "skipped": True, "output": None},
+            },
+            "no_score",
+        ),
+    ]
+    started = timezone.now()
+    created = []
+    for index, (harness_status, eval_outputs, expected_outcome) in enumerate(cases):
+        call = CallExecution.objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            status="completed",
+            started_at=started - timedelta(seconds=index),
+            call_metadata=(
+                {"harness_outcome_status": harness_status}
+                if harness_status is not None
+                else {}
+            ),
+            eval_outputs=eval_outputs,
+        )
+        assert call_outcome(call, configs) == expected_outcome
+        created.append((str(call.id), expected_outcome))
+
+    columns = [{"id": req_one}, {"id": req_two}, {"id": opt_eval}]
+    _assert_parity(execution, columns)
+
+    by_id = {
+        row["id"]: row["result_outcome"]
+        for row in scan_call_values(execution, columns, "-started_at")
+    }
+    for call_id, expected_outcome in created:
+        assert by_id[call_id] == expected_outcome
+
+    rollup = scan_run_verdicts([execution])[execution.id]
+    assert rollup["graded_passed"] == 2
+    assert rollup["graded_measured"] == 5
+    assert rollup["trial_pass"]["trials_passed"] == 2
+    assert rollup["trial_pass"]["trials_evaluated"] == 5
+    assert rollup["trial_pass"]["trials_inconclusive"] == 2

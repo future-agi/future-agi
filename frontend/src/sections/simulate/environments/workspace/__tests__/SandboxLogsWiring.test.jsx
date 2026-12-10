@@ -585,6 +585,11 @@ describe("Epoch / Improvements wiring", () => {
       />,
     );
     expect(screen.getByTestId("log-excerpt")).toHaveTextContent(
+      "Error in this trial",
+    );
+    expect(screen.queryByTestId("log-excerpt-detail")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Show error" }));
+    expect(screen.getByTestId("log-excerpt-detail")).toHaveTextContent(
       "RuntimeError: tool timeout",
     );
     await user.click(screen.getByRole("button", { name: "View full log" }));
