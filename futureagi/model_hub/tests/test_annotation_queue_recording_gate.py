@@ -34,7 +34,7 @@ from model_hub.models.annotation_queues import (
     QueueItemNote,
 )
 from model_hub.models.choices import QueueItemSourceType, QueueItemStatus
-from model_hub.models.develop_dataset import Cell, Row
+from model_hub.models.develop_dataset import Cell, Column, Row
 from model_hub.models.score import Score
 from model_hub.tests.test_annotation_advanced_api import (
     QUEUE_URL,
@@ -64,7 +64,11 @@ from tracer.models.trace import Trace
 from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
 from tracer.services.clickhouse.v2.query_builders import trace_detail
 from tracer.services.clickhouse.v2.span_reader import CHSpan
-from tracer.services.simulation_recordings import TraceEvidence
+from tracer.services.simulation_recordings import (
+    PageRecordingGate,
+    RecordingLookupUnavailable,
+    TraceEvidence,
+)
 from tracer.services.simulation_visibility import (
     RESOURCE_MARK_KEY,
     SIMULATION_RUN_ID_KEY,
@@ -1219,3 +1223,236 @@ def test_the_item_list_reads_the_evidence_under_its_own_wall(
 
     assert walls
     assert set(walls) == {helpers.SOURCE_RECORDING_LIST_WALL_MS}
+
+
+# A recording URL held as a dict key of an eval value, one held as a key of JSON
+# text, and one held as the key of a span attribute.
+EVAL_KEY_URL = "https://recordings.example.test/key-call.wav"
+TEXT_KEY_URL = "https://recordings.example.test/text-key.wav"
+ATTR_KEY_URL = "https://recordings.example.test/attr-key.wav"
+
+
+def _item_with_eval_fields(seed, organization, workspace, level, kind, **fields):
+    """A span or trace item (``kind``) linked to a call of a run at ``level``,
+    whose span holds an eval made with the ``EvalLogger`` ``fields``."""
+    call = linked_call(organization, workspace, level)
+    queue, item, span, _ = seed(kind, _with_docs(linked_attributes(call.id)))
+    Trace.no_workspace_objects.create(
+        id=uuid.UUID(str(span.trace_id)), project=item.project
+    )
+    EvalLogger.objects.create(
+        observation_span_id=span.id,
+        trace_id=span.trace_id,
+        eval_type_id="toxicity",
+        output_float=0.1,
+        **fields,
+    )
+    return queue, item
+
+
+def _served_eval_text(auth_client, queue, item, surface):
+    """The evals of ``item`` as text, as the queue export (``export``) or the
+    dataset export of the item (``dataset``) serves them."""
+    if surface == "export":
+        response = auth_client.get(f"{QUEUE_URL}{queue.id}/export/")
+        assert response.status_code == status.HTTP_200_OK, response.data
+        (row,) = _unwrap(response.data)
+        return _text(row["evals"])
+    dataset_id = _dataset_export(
+        auth_client, queue, item, f"Evals of {item.id}", [("eval_metrics", "evals")]
+    )
+    return _cell_text(dataset_id, "evals")
+
+
+def _assert_eval_key_text(text, kept, url):
+    assert "toxicity" in text
+    if kept:
+        assert url in text
+    else:
+        assert "://" not in text
+
+
+# Pins recording_visibility._container_without_urls (a key that holds a URL is
+# left out) as served_text reaches it (annotation_queue_helpers, the
+# without_urls call of SourceRecordingGate.served_text). It fails if the eval
+# values skip without_urls or if the key walk is removed.
+@pytest.mark.parametrize(("level", "kept"), [("traces", False), ("full", True)])
+@pytest.mark.parametrize("surface", ("export", "dataset"))
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_url_held_as_a_key_of_an_eval_value_is_cut_for_a_withheld_item_only(
+    seed, auth_client, organization, workspace, kind, surface, level, kept
+):
+    queue, item = _item_with_eval_fields(
+        seed,
+        organization,
+        workspace,
+        level,
+        kind,
+        results_explanation={EVAL_KEY_URL: "listened"},
+    )
+
+    text = _served_eval_text(auth_client, queue, item, surface)
+
+    _assert_eval_key_text(text, kept, EVAL_KEY_URL)
+    if kept:
+        assert "listened" in text
+
+
+# Pins recording_visibility._text_without_urls and _container_without_urls (JSON
+# held as text is read, and an entry whose key holds a URL is left out). It
+# fails if the eval values skip without_urls or if the key walk is removed.
+@pytest.mark.parametrize(("level", "kept"), [("traces", False), ("full", True)])
+@pytest.mark.parametrize("surface", ("export", "dataset"))
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_url_held_as_a_key_of_json_text_in_an_eval_is_cut_for_a_withheld_item_only(
+    seed, auth_client, organization, workspace, kind, surface, level, kept
+):
+    queue, item = _item_with_eval_fields(
+        seed,
+        organization,
+        workspace,
+        level,
+        kind,
+        eval_explanation=json.dumps({TEXT_KEY_URL: "x"}),
+    )
+
+    text = _served_eval_text(auth_client, queue, item, surface)
+
+    _assert_eval_key_text(text, kept, TEXT_KEY_URL)
+
+
+def _export_fields(auth_client, queue):
+    response = auth_client.get(f"{QUEUE_URL}{queue.id}/export-fields/")
+    assert response.status_code == status.HTTP_200_OK, response.data
+    return _unwrap(response.data)["fields"]
+
+
+# Pins the key walk of without_urls as the attribute fields are built from the
+# served sample contents (_build_annotation_queue_export_fields reads
+# resolve_source_content, which serves a withheld span through
+# SourceRecordingGate.serve and span_for_run). It fails if the key walk is
+# removed: the withheld span would serve the key, and the field id, the column
+# and the dataset column name would hold it.
+@pytest.mark.parametrize(("level", "kept"), [("traces", False), ("full", True)])
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_url_held_as_a_span_attribute_key_is_no_export_field_of_a_withheld_item(
+    seed, auth_client, organization, workspace, kind, level, kept
+):
+    call = linked_call(organization, workspace, level)
+    attributes = {**_with_docs(linked_attributes(call.id)), ATTR_KEY_URL: "1"}
+    queue, item, _, _ = seed(kind, attributes)
+
+    fields = _export_fields(auth_client, queue)
+
+    ids = {field["id"] for field in fields}
+    # The attributes the span still serves are offered either way.
+    assert "attr:span_attributes.call.status" in ids
+    # The key is offered for a kept item, so the withheld case is not vacuous.
+    assert (f"attr:span_attributes.{ATTR_KEY_URL}" in ids) is kept
+    if not kept:
+        assert "://" not in _text(fields)
+        _assert_withheld(_served("export", auth_client, queue, item))
+    offered = [
+        (field["id"], field["column"])
+        for field in fields
+        if field["id"].startswith("attr:")
+    ]
+    dataset_id = _dataset_export(
+        auth_client, queue, item, f"Attributes of {kind} at {level}", offered
+    )
+    columns = Column.objects.filter(dataset_id=dataset_id, deleted=False)
+    names = [column.name for column in columns]
+    assert any(ATTR_KEY_URL in name for name in names) is kept
+    if not kept:
+        assert all("://" not in name for name in names)
+
+
+# Pins annotation_queues.export_to_dataset, where eval_metrics of the item's
+# runtime is the gate's evals (recording_gate.evals) and
+# _resolve_export_field_value reads an "eval:" field from it
+# (_eval_export_value). It fails if that runtime value is read from
+# eval_metrics_by_item as it was stored.
+@pytest.mark.parametrize(("level", "kept"), [("traces", False), ("full", True)])
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_dataset_export_writes_an_eval_field_cell_as_the_items_content(
+    seed, auth_client, organization, workspace, kind, level, kept
+):
+    queue, item = _item_with_eval_text(seed, organization, workspace, level, kind)
+    offered = {field["id"]: field for field in _export_fields(auth_client, queue)}
+    field = offered["eval:toxicity:explanation"]
+
+    dataset_id = _dataset_export(
+        auth_client,
+        queue,
+        item,
+        f"Eval cells of {kind} at {level}",
+        [(field["id"], field["column"])],
+    )
+
+    text = _cell_text(dataset_id, field["column"])
+    assert "Listened to" in text
+    if kept:
+        assert RECORDING_URL in text
+    else:
+        assert "://" not in text
+
+
+# Pins annotation_queues.export (the csv branch writes review.notes and the
+# annotations' notes and values, which the gate served as the item's content).
+# It fails if those are written from the stored scores and review notes. The
+# csv holds the annotators' text only (no source, no evals), so the kept control
+# is their quoted URLs.
+@pytest.mark.parametrize(("level", "kept"), [("traces", False), ("full", True)])
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_csv_export_writes_the_annotators_text_as_the_items_content(
+    seed, auth_client, organization, workspace, kind, level, kept
+):
+    queue, _, _ = _annotated_item(seed, organization, workspace, level, kind)
+
+    response = auth_client.get(
+        f"{QUEUE_URL}{queue.id}/export/", {"export_format": "csv"}
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    _assert_annotation_text(
+        response.content.decode(), ("value", "score notes", "review notes"), kept
+    )
+
+
+# Pins annotation_queue_helpers.SourceRecordingGate._withheld_urls, which
+# answers where the gate it builds cannot look up its calls (the except
+# RecordingLookupUnavailable branch), and served_text, which still cuts every
+# URL the text holds. It fails if that except is removed (the lookup error then
+# leaves the export).
+@pytest.mark.parametrize("surface", ("export", "dataset"))
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_withheld_item_whose_call_urls_cannot_be_looked_up_is_served_with_no_url(
+    seed, auth_client, organization, workspace, monkeypatch, kind, surface
+):
+    queue, item = _item_with_eval_text(seed, organization, workspace, "traces", kind)
+    inside: list = []
+    raised: list = []
+    withheld_urls = helpers.SourceRecordingGate._withheld_urls
+    call_urls = PageRecordingGate.call_urls
+
+    def scoped(self, *args, **kwargs):
+        # Only the gate that cuts the text served beside the item.
+        inside.append(True)
+        try:
+            return withheld_urls(self, *args, **kwargs)
+        finally:
+            inside.pop()
+
+    def down(self, *args, **kwargs):
+        if inside:
+            raised.append(True)
+            raise RecordingLookupUnavailable("recording lookup unavailable")
+        return call_urls(self, *args, **kwargs)
+
+    monkeypatch.setattr(helpers.SourceRecordingGate, "_withheld_urls", scoped)
+    monkeypatch.setattr(PageRecordingGate, "call_urls", down)
+
+    text = _served_eval_text(auth_client, queue, item, surface)
+
+    assert raised
+    _assert_eval_text(text, False)
