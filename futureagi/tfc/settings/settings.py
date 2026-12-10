@@ -2292,6 +2292,16 @@ FI_TRAJECTORY_STORE_READ_ENABLED = {
     "no": False,
     "off": False,
 }.get(os.getenv("FI_TRAJECTORY_STORE_READ_ENABLED", "").strip().lower())
+# This release ships the store dormant: unset (or any unknown value) reads
+# as false, as before the store existed, and only an explicit "auto" opts in
+# to the probe described above for unset.
+if FI_TRAJECTORY_STORE_READ_ENABLED is None:
+    FI_TRAJECTORY_STORE_READ_ENABLED = (
+        None
+        if os.getenv("FI_TRAJECTORY_STORE_READ_ENABLED", "").strip().lower()
+        == "auto"
+        else False
+    )
 # Kill switch: pointers are still projected, nothing is fetched from
 # trajectory_items, and every extracted side is reported content-unavailable.
 FI_TRAJECTORY_HYDRATION_KILL = os.getenv(
