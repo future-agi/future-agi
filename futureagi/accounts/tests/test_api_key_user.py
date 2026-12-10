@@ -68,16 +68,24 @@ def _unbind(key):
     key.save(update_fields=["workspace"])
 
 
-def _header_auth(key, *, method="GET"):
+def _header_auth(key, *, method="GET", header=None, query=None):
     request = _request(method)
     request.headers = {"X-Api-Key": key.api_key, "X-Secret-Key": key.secret_key}
+    if header:
+        request.headers["X-Workspace-Id"] = header
+    if query:
+        request.GET = {"workspace_id": query}
     return APIKeyAuthentication().authenticate(request)
 
 
-def _basic_auth(key, *, method="GET"):
+def _basic_auth(key, *, method="GET", header=None, query=None):
     pair = f"{key.api_key}:{key.secret_key}".encode()
     request = _request(method)
     request.META = {"HTTP_AUTHORIZATION": f"Basic {base64.b64encode(pair).decode()}"}
+    if header:
+        request.headers = {"X-Workspace-Id": header}
+    if query:
+        request.GET = {"workspace_id": query}
     return LangfuseBasicAuthentication().authenticate(request)
 
 
@@ -182,9 +190,11 @@ def test_key_requires_membership_on_primary(
 @each_path
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("change", [{"is_active": False}, {"deleted": True}])
+@pytest.mark.parametrize("named_by", [None, "header", "query"])
 def test_key_requires_usable_bound_workspace_on_primary(
     authenticate,
     change,
+    named_by,
     lagging_replica,  # noqa: F811
     mocker,
     settings,
@@ -203,11 +213,70 @@ def test_key_requires_usable_bound_workspace_on_primary(
     replica_key = OrgApiKey.objects.select_related("workspace").get(pk=key.pk)
     assert replica_key.workspace.is_active and not replica_key.workspace.deleted
 
+    # The assigned workspace is accessible, and is named in the request when
+    # the case asks for it; the bound key still has no other candidate.
+    named = {named_by: str(assigned.pk)} if named_by else {}
     fallback = mocker.spy(APIKeyAuthentication, "_get_user_default_workspace")
     with pytest.raises(PermissionDenied, match="Access denied to this workspace"):
-        authenticate(key)
+        authenticate(key, **named)
     fallback.assert_not_called()
     assert get_current_workspace() is None
+
+
+@each_path
+@pytest.mark.parametrize("named_by", [None, "header", "query"])
+def test_system_key_with_an_unusable_stored_workspace_uses_a_usable_one(
+    authenticate, named_by
+):
+    organization = make_organization()
+    admin = add_user(organization, level=Level.ADMIN)
+    key = make_key(organization, admin, key_type="system")
+    Workspace.no_workspace_objects.filter(pk=key.workspace_id).update(
+        is_active=False, is_default=False
+    )
+    usable = Workspace.no_workspace_objects.create(
+        name="Usable workspace",
+        organization=organization,
+        created_by=admin,
+        is_active=True,
+        is_default=True,
+    )
+    create_workspace_membership(
+        workspace=usable, user=admin, role=Level.to_ws_role(Level.WORKSPACE_ADMIN)
+    )
+    named = {named_by: str(usable.pk)} if named_by else {}
+
+    authenticated, _ = authenticate(key, **named)
+
+    assert authenticated == admin
+    assert get_current_workspace() == usable
+
+
+@each_path
+def test_system_key_cannot_reach_a_workspace_its_user_has_no_grant_in(authenticate):
+    organization = make_organization()
+    member = add_user(organization, level=Level.MEMBER)
+    key = make_key(organization, member, key_type="system")
+    create_workspace_membership(
+        workspace=key.workspace,
+        user=member,
+        role=Level.to_ws_role(Level.WORKSPACE_MEMBER),
+    )
+    foreign = Workspace.no_workspace_objects.create(
+        name="Workspace without a grant",
+        organization=organization,
+        created_by=member,
+        is_active=True,
+        is_default=False,
+    )
+
+    with pytest.raises(PermissionDenied, match="Access denied to this workspace"):
+        authenticate(key, header=str(foreign.pk))
+
+    assert get_current_workspace() is None
+    assert not WorkspaceMembership.all_objects.filter(
+        user=member, workspace=foreign
+    ).exists()
 
 
 @each_path
@@ -468,11 +537,6 @@ def test_system_key_authenticates_as_its_user(authenticate, case):
         with pytest.raises(AuthenticationFailed, match=REFUSED):
             authenticate(key)
         return
-    create_workspace_membership(
-        workspace=key.workspace,
-        user=expected,
-        role=Level.to_ws_role(Level.WORKSPACE_MEMBER),
-    )
     first, _ = authenticate(key)
     clear_workspace_context()
     second, _ = authenticate(key)

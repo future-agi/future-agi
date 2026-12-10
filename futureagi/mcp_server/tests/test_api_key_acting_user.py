@@ -135,7 +135,74 @@ def test_system_key_acts_as_its_user(case):
         assert _authenticate(key) is None
         return
 
-    _grant(expected, key.workspace)
+    # A Member selects only a workspace they hold a grant in; an Admin needs none.
+    if expected.get_membership_level(key.organization) < Level.ADMIN:
+        _grant(expected, key.workspace)
     context = _authenticate(key)
     assert context is not None
     assert context.user == expected
+
+
+@pytest.mark.parametrize("named", [True, False], ids=["named", "default"])
+def test_system_key_with_an_unusable_stored_workspace_uses_a_usable_one(named):
+    org = make_organization()
+    admin = add_user(org, level=Level.ADMIN)
+    key = make_key(org, admin, key_type="system")
+    Workspace.no_workspace_objects.filter(pk=key.workspace_id).update(
+        is_active=False, is_default=False
+    )
+    usable = Workspace.no_workspace_objects.create(
+        name="Usable workspace",
+        organization=org,
+        created_by=admin,
+        is_active=True,
+        is_default=True,
+    )
+
+    context = _authenticate(key, str(usable.pk) if named else None)
+
+    assert context is not None
+    assert context.workspace == usable
+
+
+def test_system_key_cannot_reach_a_workspace_its_user_has_no_grant_in():
+    org = make_organization()
+    member = add_user(org, level=Level.MEMBER)
+    key = make_key(org, member, key_type="system")
+    _grant(member, key.workspace)
+    foreign = Workspace.no_workspace_objects.create(
+        name="Workspace without a grant",
+        organization=org,
+        created_by=member,
+        is_active=True,
+        is_default=False,
+    )
+
+    with pytest.raises(mcp_app.WorkspaceDenied):
+        _authenticate(key, str(foreign.pk))
+
+    assert mcp_app._current_context() is None
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("key_type", ["user", "mcp"])
+def test_key_disabled_on_primary_is_refused_during_replica_lag(
+    key_type,
+    lagging_replica,  # noqa: F811
+    settings,
+):
+    key, _ = user_key_tenant(key_type=key_type, active=True)
+    settings.READ_REPLICA_OPT_IN = ["OrgApiKey"]
+    lagging_replica.freeze()
+    assert _authenticate(key) is not None
+    mcp_app._clear_context()
+
+    OrgApiKey.no_workspace_objects.using("default").filter(pk=key.pk).update(
+        enabled=False
+    )
+    assert not OrgApiKey.no_workspace_objects.using("default").get(pk=key.pk).enabled
+    assert OrgApiKey.no_workspace_objects.using(lagging_replica.alias).get(
+        pk=key.pk
+    ).enabled
+    assert _authenticate(key) is None
+    assert mcp_app._current_context() is None

@@ -100,6 +100,7 @@ def _authenticate_and_set_context(
     from accounts.models.user import OrgApiKey
     from accounts.models.workspace import Workspace
     from accounts.services.api_key_user import api_key_user
+    from tfc.permissions.rbac import is_workspace_bound_org_key
 
     try:
         # Use .all() to skip BaseModelManager workspace filtering. Not
@@ -172,7 +173,13 @@ def _authenticate_and_set_context(
         )
         return None
 
-    target_id = org_api_key.workspace_id or workspace_id
+    # Only a workspace-bound key is fixed to its stored workspace. The system
+    # key names its workspace like a person, and the acting user's access is
+    # checked for the one selected below.
+    bound_id = (
+        org_api_key.workspace_id if is_workspace_bound_org_key(org_api_key) else None
+    )
+    target_id = bound_id or workspace_id
     workspaces = Workspace.objects.filter(organization=organization, is_active=True)
     if membership.level_or_legacy < Level.ADMIN:
         workspaces = workspaces.filter(

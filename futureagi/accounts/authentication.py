@@ -747,9 +747,13 @@ class APIKeyAuthentication(BaseAuthentication):
                 )
             return workspace
 
-        # A key with a workspace binding has exactly one candidate.
+        from tfc.permissions.rbac import is_workspace_bound_org_key
+
+        # A workspace-bound key has exactly one candidate. The organization's
+        # system key is not bound: it names its workspace like a person does,
+        # and the acting user's access is checked for the one selected.
         key = getattr(request, "org_api_key", None)
-        if key is not None and key.workspace_id is not None:
+        if is_workspace_bound_org_key(key):
             workspace = Workspace.no_workspace_objects.filter(
                 pk=key.workspace_id, organization=organization, is_active=True
             ).first()
