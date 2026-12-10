@@ -915,7 +915,7 @@ class MemberListAPIView(APIView):
                 workspace_id=limit_workspace_id, is_active=True
             ).values("user_id")
             memberships = memberships.filter(
-                Q(user_id__in=in_workspace) | org_admin_q()
+                Q(user_id__in=in_workspace) | (org_admin_q() & Q(is_active=True))
             )
 
         if exclude_emails:
