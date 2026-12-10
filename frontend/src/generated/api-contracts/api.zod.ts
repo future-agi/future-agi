@@ -140442,6 +140442,61 @@ export const TracerInsightsRunsAskCreateResponse = zod.object({
 });
 
 /**
+ * Eval results for the sessions a report run kept, inside the
+window it read: per eval, the pass rate (pass/fail evals) or the mean
+score (score evals) in percent, over all of them, per session and
+per UTC day. A kept session's evals count when written up to
+run_session_evals.EVAL_LATE_DAYS days after the window's end, so a
+day can fall after the window.
+ */
+export const TracerInsightsRunsEvalsCreateParams = zod.object({
+  run_id: zod.string(),
+});
+
+export const tracerInsightsRunsEvalsCreateBodyConfigIdsMax = 5;
+
+export const TracerInsightsRunsEvalsCreateBody = zod.object({
+  config_ids: zod
+    .array(zod.string().uuid())
+    .min(1)
+    .max(tracerInsightsRunsEvalsCreateBodyConfigIdsMax),
+});
+
+export const tracerInsightsRunsEvalsCreateResponseStatusDefault = true;
+
+export const TracerInsightsRunsEvalsCreateResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(tracerInsightsRunsEvalsCreateResponseStatusDefault),
+  result: zod.object({
+    evals: zod.array(
+      zod.object({
+        config_id: zod.string().uuid(),
+        name: zod.string(),
+        output: zod.enum(["PASS_FAIL", "SCORE"]),
+        value: zod.number(),
+        units: zod.number(),
+        sessions: zod.array(
+          zod.object({
+            unit_id: zod.string().min(1),
+            value: zod.number(),
+            units: zod.number(),
+          }),
+        ),
+        days: zod.array(
+          zod.object({
+            day: zod.string().date(),
+            value: zod.number(),
+            units: zod.number(),
+          }),
+        ),
+      }),
+    ),
+    total: zod.number(),
+  }),
+});
+
+/**
  * An image an analysed unit's evidence cites, as the agent viewed it
 (at most 1,568 px on its longest side and 5 MiB), for the example
 panel. Only a unit of this organization's run that the report kept,
@@ -140463,6 +140518,36 @@ export const TracerInsightsRunsMediaListQueryParams = zod.object({
 });
 
 export const TracerInsightsRunsMediaListResponse = zod.instanceof(File);
+
+/**
+ * The sessions a report run kept that also match Observe filters,
+in the run's order. The run's own window decides time. No filters
+give every session the run kept.
+ */
+export const TracerInsightsRunsSliceCreateParams = zod.object({
+  run_id: zod.string(),
+});
+
+export const tracerInsightsRunsSliceCreateBodyFiltersDefault = [];
+
+export const TracerInsightsRunsSliceCreateBody = zod.object({
+  filters: zod
+    .array(zod.object({}).passthrough())
+    .default(tracerInsightsRunsSliceCreateBodyFiltersDefault),
+});
+
+export const tracerInsightsRunsSliceCreateResponseStatusDefault = true;
+
+export const TracerInsightsRunsSliceCreateResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(tracerInsightsRunsSliceCreateResponseStatusDefault),
+  result: zod.object({
+    unit_ids: zod.array(zod.string().min(1)),
+    matched: zod.number(),
+    total: zod.number(),
+  }),
+});
 
 /**
  * Stop a run in flight: it reads nothing more and isn't written. The

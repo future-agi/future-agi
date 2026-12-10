@@ -53922,6 +53922,46 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/tracer/insights/runs/{run_id}/evals/": {
+      post: {
+        operationId: "tracer_insights_runs_evals_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/InsightRunEvalsRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/InsightRunEvalsResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/tracer/insights/runs/{run_id}/media/": {
       get: {
         operationId: "tracer_insights_runs_media_list",
@@ -53959,6 +53999,49 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/ApiErrorResponse",
           },
           404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/insights/runs/{run_id}/slice/": {
+      post: {
+        operationId: "tracer_insights_runs_slice_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/InsightRunSliceRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/InsightRunSliceResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          422: {
             $ref: "#/definitions/ApiErrorResponse",
           },
           429: {
@@ -54444,6 +54527,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           400: {
             $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/InstantEvalRecentDenial",
           },
           403: {
             $ref: "#/definitions/ApiErrorResponse",
@@ -97930,6 +98016,35 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    InsightRunEvalsRequest: {
+      required: ["config_ids"],
+      type: "object",
+      properties: {
+        config_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 5,
+          minItems: 1,
+        },
+      },
+    },
+    InsightRunEvalsResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/InsightRunEvalsResult",
+        },
+      },
+    },
     InsightRunResponse: {
       required: ["result"],
       type: "object",
@@ -97941,6 +98056,32 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/InsightRunDetail",
+        },
+      },
+    },
+    InsightRunSliceRequest: {
+      type: "object",
+      properties: {
+        filters: {
+          type: "array",
+          items: {
+            type: "object",
+          },
+          default: [],
+        },
+      },
+    },
+    InsightRunSliceResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/InsightRunSliceResult",
         },
       },
     },
@@ -98418,6 +98559,89 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/InstantEvalLimitDetail",
+        },
+      },
+    },
+    InstantEvalRecentDenial: {
+      required: ["error", "upgrade_required"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: false,
+        },
+        type: {
+          title: "Type",
+          type: "string",
+          enum: [
+            "validation_error",
+            "authentication_error",
+            "payment_required",
+            "entitlement_error",
+            "permission_error",
+            "not_found",
+            "conflict",
+            "client_error",
+            "rate_limit",
+            "server_error",
+            "service_unavailable",
+            "timeout",
+            "api_error",
+          ],
+          "x-nullable": true,
+        },
+        code: {
+          title: "Code",
+          type: "string",
+          "x-nullable": true,
+        },
+        detail: {
+          title: "Detail",
+          type: "string",
+          "x-nullable": true,
+        },
+        result: {
+          title: "Result",
+          type: "string",
+          "x-nullable": true,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          "x-nullable": true,
+        },
+        error: {
+          $ref: "#/definitions/ApiErrorObject",
+        },
+        attr: {
+          title: "Attr",
+          type: "string",
+          "x-nullable": true,
+        },
+        details: {
+          title: "Details",
+          type: "object",
+          additionalProperties: {
+            type: "array",
+            items: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+        },
+        upgrade_required: {
+          title: "Upgrade required",
+          type: "boolean",
+        },
+        upgrade_cta: {
+          title: "Upgrade cta",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
         },
       },
     },
@@ -152280,6 +152504,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    InsightRunEvalsResult: {
+      required: ["evals", "total"],
+      type: "object",
+      properties: {
+        evals: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/InsightRunEval",
+          },
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+        },
+      },
+    },
     InsightRunDetail: {
       required: [
         "id",
@@ -152430,6 +152670,27 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "uuid",
           "x-nullable": true,
+        },
+      },
+    },
+    InsightRunSliceResult: {
+      required: ["unit_ids", "matched", "total"],
+      type: "object",
+      properties: {
+        unit_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        matched: {
+          title: "Matched",
+          type: "integer",
+        },
+        total: {
+          title: "Total",
+          type: "integer",
         },
       },
     },
@@ -152631,6 +152892,30 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "array",
           items: {
             $ref: "#/definitions/InstantEvalBusyRun",
+          },
+        },
+      },
+    },
+    ApiErrorObject: {
+      type: "object",
+      properties: {
+        code: {
+          title: "Code",
+          type: "string",
+          "x-nullable": true,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          "x-nullable": true,
+        },
+        detail: {
+          title: "Detail",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            "x-json-value": true,
+            description: "Any valid JSON value.",
           },
         },
       },
@@ -174334,30 +174619,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
-    ApiErrorObject: {
-      type: "object",
-      properties: {
-        code: {
-          title: "Code",
-          type: "string",
-          "x-nullable": true,
-        },
-        message: {
-          title: "Message",
-          type: "string",
-          "x-nullable": true,
-        },
-        detail: {
-          title: "Detail",
-          type: "object",
-          additionalProperties: {
-            type: "object",
-            "x-json-value": true,
-            description: "Any valid JSON value.",
-          },
-        },
-      },
-    },
     UserAlertMonitorListResult: {
       required: ["column_config", "table", "metadata"],
       type: "object",
@@ -186946,6 +187207,55 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
       "x-nullable": true,
+    },
+    InsightRunEval: {
+      required: [
+        "config_id",
+        "name",
+        "output",
+        "value",
+        "units",
+        "sessions",
+        "days",
+      ],
+      type: "object",
+      properties: {
+        config_id: {
+          title: "Config id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        output: {
+          title: "Output",
+          type: "string",
+          enum: ["PASS_FAIL", "SCORE"],
+        },
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        units: {
+          title: "Units",
+          type: "integer",
+        },
+        sessions: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/InsightRunEvalSession",
+          },
+        },
+        days: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/InsightRunEvalDay",
+          },
+        },
+      },
     },
     InsightUnitItem: {
       required: [
@@ -203876,6 +204186,46 @@ export const OPENAPI_CONTRACT = Object.freeze({
         evidence_id: {
           title: "Evidence id",
           type: "string",
+        },
+      },
+    },
+    InsightRunEvalDay: {
+      required: ["day", "value", "units"],
+      type: "object",
+      properties: {
+        day: {
+          title: "Day",
+          type: "string",
+          format: "date",
+        },
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        units: {
+          title: "Units",
+          type: "integer",
+        },
+      },
+    },
+    InsightRunEvalSession: {
+      required: ["unit_id", "value", "units"],
+      type: "object",
+      properties: {
+        unit_id: {
+          title: "Unit id",
+          type: "string",
+          minLength: 1,
+        },
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        units: {
+          title: "Units",
+          type: "integer",
         },
       },
     },
