@@ -47,7 +47,9 @@ async def _run_db_unshared(fn, /, *args, **kwargs):
     return await sync_to_async(_call, thread_sensitive=False)()
 
 
-def _consume_background_launch_exception(task: asyncio.Task[HostedHarnessLaunchOutput]) -> None:
+def _consume_background_launch_exception(
+    task: asyncio.Task[HostedHarnessLaunchOutput],
+) -> None:
     if task.cancelled():
         return
     exc = task.exception()
@@ -197,9 +199,7 @@ async def launch_hosted_harness_job(
             or attempt.job.cancel_requested_at is not None
             or cancel_event.is_set()
         )
-        return HostedHarnessLaunchOutput(
-            attempt_id=str(attempt.id), canceled=canceled
-        )
+        return HostedHarnessLaunchOutput(attempt_id=str(attempt.id), canceled=canceled)
 
     cancel_event = threading.Event()
     stop_watcher = threading.Event()

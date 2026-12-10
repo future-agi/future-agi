@@ -532,7 +532,8 @@ async def test_legacy_dev_histories_replay_without_nondeterminism(
     ) as env:
         async with Worker(
             env.client,
-            task_queue=QUEUE_RUNNER,            workflows=[_LegacyDevGatewayWorkflow],
+            task_queue=QUEUE_RUNNER,
+            workflows=[_LegacyDevGatewayWorkflow],
             activities=[
                 acts_launch_cancel.launch,
                 acts_launch_cancel.poll,
@@ -695,7 +696,8 @@ async def test_workflow_waits_for_sibling_cert_without_burning_retries(
     ) as env:
         async with Worker(
             env.client,
-            task_queue=QUEUE_RUNNER,            workflows=[HostedHarnessGatewayWorkflow],
+            task_queue=QUEUE_RUNNER,
+            workflows=[HostedHarnessGatewayWorkflow],
             activities=[acts.launch, acts.poll, acts.record],
             workflow_runner=UnsandboxedWorkflowRunner(),
             max_cached_workflows=0,
@@ -767,6 +769,7 @@ async def test_workflow_cancel_signal_wakes_sibling_cert_wait_immediately(
                 task_queue=QUEUE_RUNNER,
             )
             await asyncio.wait_for(first_wait_entered.wait(), timeout=15)
+
             # Wait until the workflow has finished launch and started the 60s cert-wait timer,
             # so cancel wakes the sibling cert wait rather than racing launch completion.
             async def _wait_for_cert_timer() -> None:
