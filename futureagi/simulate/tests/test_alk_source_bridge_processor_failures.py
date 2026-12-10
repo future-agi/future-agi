@@ -59,9 +59,7 @@ def run_processor(settings, monkeypatch, caplog):
             create_timeout_seconds=5,
             create=lambda spec, timeout: sandbox,
         )
-        monkeypatch.setattr(
-            alk_source_bridge, "get_sandbox_provider", lambda: provider
-        )
+        monkeypatch.setattr(alk_source_bridge, "get_sandbox_provider", lambda: provider)
         return sandbox
 
     return run
@@ -100,9 +98,7 @@ def test_a_processor_that_died_is_logged_with_its_exit_code(run_processor, caplo
         (b"Traceback (most recent call last)", "unreadable response"),
     ],
 )
-def test_an_empty_or_unreadable_response_is_logged(
-    run_processor, caplog, body, reason
-):
+def test_an_empty_or_unreadable_response_is_logged(run_processor, caplog, body, reason):
     run_processor(0, body, stderr="processor stderr line")
 
     with pytest.raises(HostedHarnessError) as caught:
