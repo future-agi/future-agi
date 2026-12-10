@@ -667,3 +667,61 @@ func TestMasked(t *testing.T) {
 		})
 	}
 }
+
+// Regression tests for OME-1532: UUIDs, git SHAs, hex tokens, hyphenated IDs,
+// and ordinary ISO/calendar dates must not be falsely flagged as phone or dob.
+func TestOME1532_PhoneAndDOBFalsePositives(t *testing.T) {
+	g := New(nil) // all default detectors enabled
+	benign := []struct {
+		name string
+		text string
+	}{
+		{"uuid_with_digit_tail", "Track request 550e8400-e29b-41d4-a716-446655440000 in logs"},
+		{"uuid_all_digit_segment", "id=12345678-2345-41d4-8901-234567890123"},
+		{"git_sha_40_hex_digit_run", "Deployed commit a1b2c3d45551234567890abcdef1234567890abc to prod"},
+		{"git_sha_leading_digits", "Commit 5551234567deadbeef0123456789abcdef012345 merged"},
+		{"git_sha_all_digits", "Commit 2345678901234567890123456789012345678901 verified"},
+		{"hex_token_16", "trace_id=dead555123456789"},
+		{"unix_timestamp", "ts=1733840000"},
+		{"hyphenated_id", "resource abc-555-123-4567-xyz created"},
+		{"dotted_version", "version 1.555.123.4567.2 released"},
+		{"underscored_token", "order_555-123-4567_processed"},
+		{"ordinary_iso_date", "The meeting is at 10:30 on 2026-12-10"},
+		{"ordinary_slash_date", "Invoice generated on 05/14/2026 for Q2"},
+	}
+	for _, tc := range benign {
+		t.Run("benign/"+tc.name, func(t *testing.T) {
+			r := g.Check(context.Background(), makeInput(tc.text))
+			if !r.Pass {
+				t.Errorf("expected pass for %q, got blocked: %s (%+v)", tc.text, r.Message, r.Details)
+			}
+		})
+	}
+
+	// Real phones, cued DOBs, and SSNs must still be detected.
+	flagged := []struct {
+		name       string
+		text       string
+		entityType string
+	}{
+		{"phone_parens", "Call me at (555) 123-4567.", "phone"},
+		{"phone_plus1_dash", "Phone: +1-555-123-4567", "phone"},
+		{"phone_dots", "Reach me at 555.123.4567!", "phone"},
+		{"phone_dashes", "Support line 555-123-4567", "phone"},
+		{"phone_spaces", "Dial 555 123 4567 now", "phone"},
+		{"phone_e164", "SMS +15551234567 for updates", "phone"},
+		{"dob_iso", "DOB: 1990-05-14", "dob"},
+		{"dob_phrase", "Date of birth: 05/14/1990", "dob"},
+		{"dob_born", "Customer was born on 1985-11-23.", "dob"},
+		{"ssn", "SSN 123-45-6789", "ssn"},
+	}
+	for _, tc := range flagged {
+		t.Run("flagged/"+tc.name, func(t *testing.T) {
+			r := g.Check(context.Background(), makeInput(tc.text))
+			if r.Pass {
+				t.Fatalf("expected %s detection for %q, got pass", tc.entityType, tc.text)
+			}
+			assertEntityFound(t, r, tc.entityType)
+		})
+	}
+}

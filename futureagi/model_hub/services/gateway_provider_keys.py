@@ -62,6 +62,69 @@ for _mh_prov, _gw_provs in _MODEL_HUB_TO_GATEWAY_PROVIDERS.items():
         )
 
 _OPENROUTER_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._:@+-]+$")
+_DIRECT_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$")
+
+# Canonical model_hub provider -> (api_key_name, prefix_in_catalog_or_None)
+# OpenAI and Anthropic catalog IDs are unprefixed (e.g. "gpt-6.2-astra",
+# "claude-opus-5-5"); other LiteLLM providers carry "<provider>/".
+_DISCOVERY_PROVIDER_SPECS: dict[str, tuple[str, str | None]] = {
+    "openai": ("OPENAI_API_KEY", None),
+    "anthropic": ("ANTHROPIC_API_KEY", None),
+    "gemini": ("GEMINI_API_KEY", "gemini/"),
+    "vertex_ai": ("VERTEX_AI_CREDENTIALS", "vertex_ai/"),
+    "xai": ("XAI_API_KEY", "xai/"),
+    "deepseek": ("DEEPSEEK_API_KEY", "deepseek/"),
+    "mistral": ("MISTRAL_API_KEY", "mistral/"),
+    "groq": ("GROQ_API_KEY", "groq/"),
+    "cohere": ("COHERE_API_KEY", "cohere/"),
+    "perplexity": ("PERPLEXITYAI_API_KEY", "perplexity/"),
+    "together_ai": ("TOGETHERAI_API_KEY", "together_ai/"),
+    "fireworks_ai": ("FIREWORKS_AI_API_KEY", "fireworks_ai/"),
+    "cerebras": ("CEREBRAS_API_KEY", "cerebras/"),
+    "deepinfra": ("DEEPINFRA_API_KEY", "deepinfra/"),
+    "bedrock": ("AWS_ACCESS_KEY_ID", "bedrock/"),
+    "azure": ("AZURE_API_KEY", "azure/"),
+    "openrouter": ("OPENROUTER_API_KEY", "openrouter/"),
+}
+
+# Preferred model_hub provider when a gateway credential maps to multiple
+# model_hub aliases (e.g. gateway "google" -> Gemini API unless Vertex SA JSON).
+_GATEWAY_PRIMARY_DISCOVERY_PROVIDER: dict[str, str] = {
+    "openai": "openai",
+    "anthropic": "anthropic",
+    "openrouter": "openrouter",
+    "gemini": "gemini",
+    "google": "gemini",
+    "vertex": "vertex_ai",
+    "vertex_ai": "vertex_ai",
+    "xai": "xai",
+    "deepseek": "deepseek",
+    "mistral": "mistral",
+    "groq": "groq",
+    "cohere": "cohere",
+    "perplexity": "perplexity",
+    "together": "together_ai",
+    "together_ai": "together_ai",
+    "fireworks": "fireworks_ai",
+    "fireworks_ai": "fireworks_ai",
+    "cerebras": "cerebras",
+    "deepinfra": "deepinfra",
+    "bedrock": "bedrock",
+    "aws_bedrock": "bedrock",
+    "aws_bedrock_anthropic": "bedrock",
+    "azure": "azure",
+}
+
+_NON_USABLE_ROUTE_TOKENS = (
+    "embedding",
+    "text-embedding",
+    "moderation",
+    "rerank",
+    "babbage",
+    "davinci",
+    "realtime",
+    "audio-preview",
+)
 
 
 def _canonical_gateway_name(provider_name: str | None) -> str:
@@ -342,20 +405,155 @@ def get_gateway_provider_summaries(
     return summaries
 
 
-def get_gateway_openrouter_models(
+def _normalize_exclude_providers(exclude_providers: Any) -> set[str]:
+    if not exclude_providers:
+        return set()
+    if isinstance(exclude_providers, str):
+        val = exclude_providers.strip().lower()
+        return {val} if val else set()
+    return {
+        str(p).strip().lower()
+        for p in exclude_providers
+        if isinstance(p, str) and p.strip()
+    }
+
+
+def _classify_discovered_mode(raw_id: str) -> str | None:
+    """Return usable LiteLLM catalog mode or None for non-interactive/unusable routes."""
+    lower = raw_id.lower()
+    if lower.endswith(":batch") or ":batch:" in lower:
+        return None
+    if any(tok in lower for tok in _NON_USABLE_ROUTE_TOKENS):
+        return None
+    tail = lower.rsplit("/", 1)[-1]
+    if tail.startswith("whisper") or "transcribe" in tail:
+        return "stt"
+    if tail.startswith("tts-") or tail.endswith("-tts") or "-tts-" in tail:
+        return "tts"
+    if (
+        tail.startswith(("dall-e", "gpt-image", "imagen-"))
+        or tail.endswith("-flash-image")
+        or "-image-generation" in tail
+    ):
+        return "image_generation"
+    return "chat"
+
+
+def _normalize_discovered_model_name(
+    mh_provider: str,
+    prefix: str | None,
+    raw_id: str,
+) -> str | None:
+    cleaned = raw_id.strip()
+    if not cleaned:
+        return None
+    if mh_provider == "openrouter":
+        if cleaned.startswith("openrouter/"):
+            inner = cleaned[len("openrouter/") :]
+            model_name = cleaned
+        else:
+            inner = cleaned
+            model_name = f"openrouter/{inner}"
+        if not _OPENROUTER_MODEL_ID_RE.match(inner):
+            return None
+        return model_name
+
+    if not _DIRECT_MODEL_ID_RE.match(cleaned):
+        return None
+
+    if mh_provider == "openai":
+        if cleaned.startswith("openai/"):
+            cleaned = cleaned[len("openai/") :]
+        return cleaned or None
+
+    if mh_provider == "anthropic":
+        if cleaned.startswith("anthropic/"):
+            cleaned = cleaned[len("anthropic/") :]
+        return cleaned or None
+
+    if mh_provider == "gemini":
+        for strip_prefix in ("gemini/", "google/", "models/"):
+            if cleaned.startswith(strip_prefix):
+                cleaned = cleaned[len(strip_prefix) :]
+        return f"gemini/{cleaned}" if cleaned else None
+
+    if mh_provider == "vertex_ai":
+        if cleaned.startswith("vertex_ai/"):
+            return cleaned
+        if cleaned.startswith("google/"):
+            cleaned = cleaned[len("google/") :]
+        return f"vertex_ai/{cleaned}" if cleaned else None
+
+    if mh_provider == "xai":
+        for strip_prefix in ("xai/", "x-ai/"):
+            if cleaned.startswith(strip_prefix):
+                cleaned = cleaned[len(strip_prefix) :]
+        return f"xai/{cleaned}" if cleaned else None
+
+    if mh_provider == "mistral":
+        for strip_prefix in ("mistral/", "mistralai/"):
+            if cleaned.startswith(strip_prefix):
+                cleaned = cleaned[len(strip_prefix) :]
+        return f"mistral/{cleaned}" if cleaned else None
+
+    if mh_provider == "bedrock":
+        if cleaned.startswith(("bedrock/", "us.", "eu.", "global.")):
+            return cleaned
+        return f"bedrock/{cleaned}"
+
+    if prefix and not cleaned.startswith(prefix):
+        return f"{prefix}{cleaned}"
+    return cleaned
+
+
+def get_gateway_discovered_models(
     organization_id: Any,
     workspace_id: Any = None,
+    *,
+    exclude_providers: Any = None,
+    providers: tuple[str, ...] | set[str] | list[str] | None = None,
 ) -> list[dict[str, Any]]:
-    """Return catalog dicts for models discovered on an org's OpenRouter gateway key."""
+    """Return usable catalog dicts for models discovered on an org's connected
+    AI Gateway credentials across OpenRouter and direct providers (OpenAI,
+    Anthropic, Google/Gemini, Vertex AI, xAI, DeepSeek, Mistral, etc.).
+
+    Filters out unusable routes (batch-only, embeddings, moderation, Vertex AI
+    models requiring an uninstalled SDK, and confirmed retired model IDs).
+    """
     rows = _active_gateway_credentials(organization_id, workspace_id=workspace_id)
     if not rows:
         return []
 
+    excluded = _normalize_exclude_providers(exclude_providers)
+    allowed_providers = (
+        {str(p).strip().lower() for p in providers if p} if providers else None
+    )
+
+    from agentic_eval.core_evals.run_prompt.available_models import (
+        vertex_ai_sdk_available,
+        vertex_model_requires_sdk,
+    )
+    from agentic_eval.core_evals.run_prompt.litellm_models import RETIRED_MODEL_IDS
+    from agentic_eval.core_evals.run_prompt.model_pricing import get_model_pricing
+
+    has_vertex_sdk = vertex_ai_sdk_available()
+    retired_lower = {m.lower() for m in RETIRED_MODEL_IDS}
+
     entries: list[dict[str, Any]] = []
     seen: set[str] = set()
     for cred in rows:
-        if _canonical_gateway_name(cred.provider_name) != "openrouter":
+        gw_name = _canonical_gateway_name(cred.provider_name)
+        mh_provider = _GATEWAY_PRIMARY_DISCOVERY_PROVIDER.get(gw_name)
+        if not mh_provider:
             continue
+        if mh_provider in excluded:
+            continue
+        if allowed_providers is not None and mh_provider not in allowed_providers:
+            continue
+        spec = _DISCOVERY_PROVIDER_SPECS.get(mh_provider)
+        if spec is None:
+            continue
+        api_key_name, prefix = spec
         models_list = getattr(cred, "models_list", None)
         if not isinstance(models_list, list):
             continue
@@ -363,30 +561,45 @@ def get_gateway_openrouter_models(
             raw_id = item.get("id") if isinstance(item, dict) else item
             if not isinstance(raw_id, str):
                 continue
-            cleaned = raw_id.strip()
-            if not cleaned:
+            mode = _classify_discovered_mode(raw_id.strip())
+            if mode is None:
                 continue
-            if cleaned.startswith("openrouter/"):
-                model_name = cleaned
-                inner = cleaned[len("openrouter/") :]
-            else:
-                inner = cleaned
-                model_name = f"openrouter/{inner}"
-            if not _OPENROUTER_MODEL_ID_RE.match(inner):
+            model_name = _normalize_discovered_model_name(mh_provider, prefix, raw_id)
+            if not model_name:
                 continue
             key = model_name.lower()
-            if key in seen:
+            if key in retired_lower or key in seen:
+                continue
+            if (
+                mh_provider == "vertex_ai"
+                and not has_vertex_sdk
+                and vertex_model_requires_sdk(model_name, "vertex_ai", mode)
+            ):
                 continue
             seen.add(key)
-            entries.append(
-                {
-                    "model_name": model_name,
-                    "providers": "openrouter",
-                    "api_key_name": "OPENROUTER_API_KEY",
-                    "mode": "chat",
-                    "best_for": ["general chat", "reasoning", "coding"],
-                    "use_case": ["chatbots", "prompt engineering", "evaluations"],
-                    "notes": "Live model discovered via connected OpenRouter provider.",
-                }
-            )
+            entry: dict[str, Any] = {
+                "model_name": model_name,
+                "providers": mh_provider,
+                "api_key_name": api_key_name,
+                "mode": mode,
+                "best_for": ["general chat", "reasoning", "coding"],
+                "use_case": ["chatbots", "prompt engineering", "evaluations"],
+                "notes": f"Live model discovered via connected {mh_provider} provider.",
+            }
+            known_pricing = get_model_pricing(model_name)
+            if known_pricing:
+                entry["pricing"] = known_pricing
+            entries.append(entry)
     return entries
+
+
+def get_gateway_openrouter_models(
+    organization_id: Any,
+    workspace_id: Any = None,
+) -> list[dict[str, Any]]:
+    """Return catalog dicts for models discovered on an org's OpenRouter gateway key."""
+    return get_gateway_discovered_models(
+        organization_id,
+        workspace_id=workspace_id,
+        providers=("openrouter",),
+    )

@@ -37,6 +37,7 @@ from analytics.utils import (
 )
 from common.utils.data_injection import normalize as _di_normalize
 from evaluations.constants import FUTUREAGI_EVAL_TYPES  # noqa: E402
+from evaluations.engine.version_switch import build_from_version_enabled
 from evaluations.usage_step import log_unreadable_step, step_event_id
 from model_hub.models.choices import (
     CellStatus,
@@ -1085,7 +1086,7 @@ class EvaluationRunner:
             self._initialize_eval_metric(update_status=update_metric_status)
 
     def _feedback_examples(self, mapping, required_field=None):
-        if not self.examples_from_feedback:
+        if not getattr(self, "examples_from_feedback", False):
             return []
         return self.get_few_shot_examples(mapping, required_field)
 
@@ -3710,7 +3711,11 @@ class EvaluationRunner:
         evaluations.engine.instance."""
         from model_hub.services.model_route import is_managed_eligible
 
-        model_manager = LiteLLMModelManager(model, exclude_providers="custom")
+        model_manager = LiteLLMModelManager(
+            model,
+            organization_id=organization_id,
+            exclude_providers="custom",
+        )
         lookup = model_manager.stored_credential_lookup(organization_id, workspace_id)
         if not lookup.found and is_managed_eligible(
             organization_id=organization_id,

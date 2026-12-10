@@ -83,6 +83,8 @@ class AgentLoop:
         self._budget_warned = False
         # Partial state — accessible after cancellation for saving
         self.partial_content = ""
+        # Text of the last turn alone; ``partial_content`` joins all turns.
+        self.final_turn_content = ""
         self.partial_tool_calls = []
         self.assistant_message_id = None
 
@@ -183,6 +185,7 @@ class AgentLoop:
         skill=None,
         system_prompt_override=None,
         tools_override=None,
+        raise_on_stream_error: bool = False,
         one_time_callback=None,
     ):
         from tracer.services.background_transport import analysis_transport_scope
@@ -200,6 +203,7 @@ class AgentLoop:
                 skill,
                 system_prompt_override,
                 tools_override,
+                raise_on_stream_error=raise_on_stream_error,
                 one_time_callback=one_time_callback,
             )
 
@@ -215,6 +219,7 @@ class AgentLoop:
         skill=None,
         system_prompt_override=None,
         tools_override=None,
+        raise_on_stream_error: bool = False,
         one_time_callback=None,
     ):
         """Execute the agent loop with mode detection, parallel tool execution, and retry.
@@ -396,6 +401,7 @@ class AgentLoop:
         tool_call_counter = 0
         consecutive_errors = 0
 
+        finish_reason = None
         for iteration in range(self.MAX_ITERATIONS):
             if background_guard is not None:
                 self.tool_context = await background_guard.checkpoint()
@@ -441,6 +447,7 @@ class AgentLoop:
             # Stream LLM response with retry
             tool_calls_accumulator = {}
             current_content = ""
+            self.final_turn_content = ""
             finish_reason = None
 
             # Debug: log message structure for eval debugging
@@ -530,6 +537,8 @@ class AgentLoop:
             except ManagedServiceError:
                 raise
             except Exception as e:
+                if raise_on_stream_error:
+                    raise
                 error_detail = str(e)
                 # Extract response body from httpx errors for debugging
                 if hasattr(e, "response") and e.response is not None:
@@ -557,6 +566,7 @@ class AgentLoop:
                 self.tool_context = await background_guard.checkpoint()
             full_content += current_content
             self.partial_content = full_content
+            self.final_turn_content = current_content
             self.partial_tool_calls = all_tool_calls_log
 
             # If LLM returned nothing (no text and no tool calls), break to prevent empty iterations
@@ -949,6 +959,7 @@ class AgentLoop:
             "input_tokens": self.total_input_tokens,
             "output_tokens": self.total_output_tokens,
             "title": title,
+            "finish_reason": finish_reason,
         }
 
     async def _maybe_generate_title(

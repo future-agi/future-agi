@@ -16,6 +16,7 @@ module are the only ways a version becomes committed. A guard test fails CI on a
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -24,12 +25,21 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from model_hub.models.prompt_label import LabelTypeChoices, PromptLabel, PromptLabelHead
+from model_hub.models.prompt_label import (
+    LabelTypeChoices,
+    PromptLabel,
+    PromptLabelEvent,
+    PromptLabelEventAction,
+    PromptLabelEventActorKind,
+    PromptLabelHead,
+)
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from model_hub.services import prompt_events
 from model_hub.services.prompt_actor import (
+    NO_PERSON,
     acting_as,
     current_actor,
+    current_actor_kind,
     events_suppressed,
     publishing,
 )
@@ -131,6 +141,116 @@ def _lock_heads(template: PromptTemplate, *, label_ids=(), all_of_template=False
     return heads
 
 
+def label_event_actor_kind(request):
+    """How a label change was signed in. A system API key signs in as the
+    organization's earliest user, who did not make the change."""
+    api_key = getattr(request, "org_api_key", None)
+    if getattr(api_key, "type", None) == "system":
+        return PromptLabelEventActorKind.SYSTEM_KEY
+    return PromptLabelEventActorKind.USER
+
+
+def label_assignments(template_id, label_ids=(), version_id=None):
+    """(version id, label id) pairs for ``label_ids`` or on ``version_id``, read
+    from the through table so global system labels are included."""
+    scope = Q(promptlabel_id__in=list(label_ids))
+    if version_id is not None:
+        scope |= Q(promptversion_id=version_id)
+    return set(
+        PromptVersion.labels.through.objects.filter(
+            scope, promptversion__original_template_id=template_id
+        ).values_list("promptversion_id", "promptlabel_id")
+    )
+
+
+def record_label_changes(
+    before, after, actor, actor_kind=PromptLabelEventActorKind.USER
+):
+    """One event per change between two ``label_assignments`` snapshots: a move
+    when a label leaves one version for another, else an add or a remove.
+
+    Callers take the template row lock first, so the two snapshots differ only
+    by the caller's own writes. Only a ``USER`` change names ``actor``."""
+    removed, added = defaultdict(list), defaultdict(list)
+    for version_id, label_id in sorted(before - after, key=str):
+        removed[label_id].append(version_id)
+    for version_id, label_id in sorted(after - before, key=str):
+        added[label_id].append(version_id)
+
+    act, rows = PromptLabelEventAction, []
+    for label_id in sorted(removed.keys() | added.keys(), key=str):
+        sources = removed[label_id]
+        for version_id in added[label_id]:
+            moved_from = sources.pop(0) if sources else None
+            action = act.MOVE if moved_from else act.ADD
+            rows.append((version_id, label_id, action, moved_from))
+        rows += [(version_id, label_id, act.REMOVE, None) for version_id in sources]
+
+    if not rows:
+        return []
+
+    named = actor_kind == PromptLabelEventActorKind.USER
+    resolved_actor = (
+        actor if named and getattr(actor, "is_authenticated", False) else None
+    )
+    at = timezone.now()
+    return PromptLabelEvent.objects.bulk_create(
+        PromptLabelEvent(
+            version_id=version_id,
+            label_id=label_id,
+            action=action,
+            at=at,
+            actor=resolved_actor,
+            actor_kind=actor_kind,
+            moved_from_id=moved_from,
+        )
+        for version_id, label_id, action, moved_from in rows
+    )
+
+
+def _record_applied_label_events(
+    changes: list[LabelChange], *, actor, actor_kind: str, at
+) -> list[PromptLabelEvent]:
+    """Persist one append-only PromptLabelEvent per effective LabelChange inside
+    the active locked transaction, independently of webhook publication."""
+    rows: list[PromptLabelEvent] = []
+    named = actor_kind == PromptLabelEventActorKind.USER
+    resolved_actor = (
+        actor if named and getattr(actor, "is_authenticated", False) else None
+    )
+    for change in changes:
+        if change.to_version is not None:
+            version_id = change.to_version.id
+            moved_from_id = (
+                change.from_version.id if change.from_version is not None else None
+            )
+            action = (
+                PromptLabelEventAction.MOVE
+                if moved_from_id is not None
+                else PromptLabelEventAction.ADD
+            )
+        elif change.from_version is not None:
+            version_id = change.from_version.id
+            moved_from_id = None
+            action = PromptLabelEventAction.REMOVE
+        else:
+            continue
+        rows.append(
+            PromptLabelEvent(
+                version_id=version_id,
+                label_id=change.label.id,
+                action=action,
+                at=at,
+                actor=resolved_actor,
+                actor_kind=actor_kind,
+                moved_from_id=moved_from_id,
+            )
+        )
+    if not rows:
+        return []
+    return PromptLabelEvent.objects.bulk_create(rows)
+
+
 def _apply(
     template: PromptTemplate,
     heads: dict,
@@ -179,10 +299,17 @@ def _apply(
                 cause=cause,
             )
         )
-    if changes and publishing(publish):
-        prompt_events.publish_label_changes(
-            template, changes, actor=current_actor(), changed_at=timezone.now()
+    if changes:
+        changed_at = timezone.now()
+        actor = current_actor()
+        actor_kind = current_actor_kind()
+        _record_applied_label_events(
+            changes, actor=actor, actor_kind=actor_kind, at=changed_at
         )
+        if publishing(publish):
+            prompt_events.publish_label_changes(
+                template, changes, actor=actor, changed_at=changed_at
+            )
     return changes
 
 
@@ -306,7 +433,7 @@ def release_prompts(template_ids, *, publish: bool = True) -> list[PromptTemplat
 
 
 def assign_labels_to_version(
-    template_version_id, label_ids, user, workspace, *, actor=None
+    template_version_id, label_ids, user, workspace, *, actor=None, actor_kind=None
 ):
     """Authorize the live canonical parent before any writer side effect.
 
@@ -417,7 +544,17 @@ def assign_labels_to_version(
         template_version.updated_at = timezone.now()
         template_version.save(update_fields=["updated_at"])
         try:
-            with acting_as(actor or user):
+            effective_actor = (
+                NO_PERSON
+                if actor_kind == PromptLabelEventActorKind.SYSTEM_KEY
+                else (actor if actor is not None else user)
+            )
+            effective_kind = actor_kind or (
+                PromptLabelEventActorKind.SYSTEM_KEY
+                if effective_actor is NO_PERSON
+                else PromptLabelEventActorKind.USER
+            )
+            with acting_as(effective_actor, actor_kind=effective_kind):
                 assign_labels(template_version, labels)
         except DeletedTarget:
             deny()

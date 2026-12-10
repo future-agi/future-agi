@@ -117,7 +117,8 @@ def test_agent_evaluator_does_not_blindly_retry_3x():
 
     src = inspect.getsource(AgentEvaluator)
     assert "max_attempts = 3" not in src
-    assert "asyncio.wait_for(run_async(), timeout=300)" in src
+    assert "AGENT_RUN_TIMEOUT_SECONDS" in src
+    assert "asyncio.wait_for" in src
 
 
 def test_retention_policy_resolves_v2_business_plan_and_020_rate():

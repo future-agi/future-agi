@@ -19,6 +19,9 @@ _suppressed: ContextVar[str | None] = ContextVar(
     "prompt_events_suppressed", default=None
 )
 _actor: ContextVar[object] = ContextVar("prompt_events_actor", default=None)
+_actor_kind: ContextVar[str | None] = ContextVar(
+    "prompt_events_actor_kind", default=None
+)
 NO_PERSON = object()  # ``acting_as(NO_PERSON)``: the change names no person
 
 
@@ -34,12 +37,17 @@ def events_suppressed(reason: str) -> Iterator[None]:
 
 
 @contextmanager
-def acting_as(user) -> Iterator[None]:
+def acting_as(user, *, actor_kind: str | None = None) -> Iterator[None]:
     """The person events name when it is not the request's user (``NO_PERSON``: nobody)."""
+    resolved_kind = actor_kind
+    if resolved_kind is None and user is NO_PERSON:
+        resolved_kind = "system_key"
     token = _actor.set(user)
+    kind_token = _actor_kind.set(resolved_kind)
     try:
         yield
     finally:
+        _actor_kind.reset(kind_token)
         _actor.reset(token)
 
 
@@ -57,6 +65,15 @@ def current_actor():
     if actor is NO_PERSON:
         return None
     return actor or get_current_user()
+
+
+def current_actor_kind() -> str:
+    kind = _actor_kind.get()
+    if kind is not None:
+        return kind
+    if _actor.get() is NO_PERSON:
+        return "system_key"
+    return "user"
 
 
 def publishing(publish: bool) -> bool:

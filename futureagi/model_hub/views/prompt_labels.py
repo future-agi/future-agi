@@ -17,17 +17,22 @@ from rest_framework.exceptions import (
 )
 from rest_framework.permissions import IsAuthenticated
 
-from model_hub.models.prompt_label import LabelTypeChoices, PromptLabel
+from model_hub.models.prompt_label import (
+    LabelTypeChoices,
+    PromptLabel,
+    PromptLabelEventActorKind,
+)
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from model_hub.serializers.contracts import MODEL_HUB_TEXT_ERROR_RESPONSES
 from model_hub.serializers.prompt_label import PromptLabelSerializer
 from model_hub.serializers.prompt_template import (
     PromptTemplateSerializer,
 )
-from model_hub.services.prompt_actor import acting_as, request_actor
+from model_hub.services.prompt_actor import NO_PERSON, acting_as, request_actor
 from model_hub.services.prompt_label import (
     DeletedTarget,
     assign_labels_to_version,
+    label_event_actor_kind,
     move_label,
     remove_label,
 )
@@ -159,7 +164,18 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         except (PromptLabel.DoesNotExist, PromptVersion.DoesNotExist):
             return self.gm.not_found("Invalid label or version")
 
-        with acting_as(request_actor(request)):
+        # Lock the parent template row before detaching (level 1 -> 2 -> 3).
+        PromptTemplate.no_workspace_objects.select_for_update(of=("self",)).filter(
+            pk=version.original_template_id
+        ).only("id").first()
+
+        actor_kind = label_event_actor_kind(request)
+        actor = (
+            NO_PERSON
+            if actor_kind == PromptLabelEventActorKind.SYSTEM_KEY
+            else request_actor(request)
+        )
+        with acting_as(actor, actor_kind=actor_kind):
             remove_label(version, label)
         return self.gm.success_response({"detail": "Label removed successfully"})
 
@@ -321,8 +337,14 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             return self.gm.bad_request("You don't have permission to use this label")
 
         # One writer: the label leaves the version that held it and lands on the target, under the label's lock.
+        actor_kind = label_event_actor_kind(request)
+        actor = (
+            NO_PERSON
+            if actor_kind == PromptLabelEventActorKind.SYSTEM_KEY
+            else request_actor(request)
+        )
         try:
-            with acting_as(request_actor(request)):
+            with acting_as(actor, actor_kind=actor_kind):
                 changes = move_label(target_version, label_obj)
         except DeletedTarget:  # the version or its prompt was deleted meanwhile
             return self.gm.bad_request(
@@ -465,12 +487,19 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             label_ids = list(set(label_ids))
 
+            actor_kind = label_event_actor_kind(request)
+            actor = (
+                NO_PERSON
+                if actor_kind == PromptLabelEventActorKind.SYSTEM_KEY
+                else request_actor(request)
+            )
             assign_labels_to_version(
                 template_version_id,
                 label_ids,
                 request.user,
                 request.workspace,
-                actor=request_actor(request),
+                actor=actor,
+                actor_kind=actor_kind,
             )
 
             return self.gm.success_response("Labels assigned successfully")

@@ -246,6 +246,9 @@ func (g *PIIGuardrail) detect(text string) []Detection {
 	for _, d := range g.detectors {
 		matches := d.pattern.FindAllStringIndex(text, -1)
 		for _, m := range matches {
+			if d.entityType == "phone" && !isValidPhoneMatch(text, m[0], m[1]) {
+				continue
+			}
 			detections = append(detections, Detection{
 				EntityType: d.entityType,
 				Value:      text[m[0]:m[1]],
@@ -255,6 +258,50 @@ func (g *PIIGuardrail) detect(text string) []Detection {
 		}
 	}
 	return detections
+}
+
+var (
+	uuidSpanPattern = regexp.MustCompile(`(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`)
+	hexTokenPattern = regexp.MustCompile(`(?i)\b[0-9a-f]{12,}\b`)
+)
+
+func isASCIIAlphaNum(b byte) bool {
+	return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+// isValidPhoneMatch rejects candidate phone matches embedded inside larger
+// identifiers (UUIDs, git SHAs, hex tokens, version strings, hyphenated/dotted
+// IDs) while preserving standalone and punctuated phone numbers.
+func isValidPhoneMatch(text string, start, end int) bool {
+	if start > 0 {
+		prev := text[start-1]
+		if isASCIIAlphaNum(prev) || prev == '_' {
+			return false
+		}
+		if (prev == '-' || prev == '.') && start >= 2 && isASCIIAlphaNum(text[start-2]) {
+			return false
+		}
+	}
+	if end < len(text) {
+		next := text[end]
+		if isASCIIAlphaNum(next) || next == '_' {
+			return false
+		}
+		if (next == '-' || next == '.') && end+1 < len(text) && isASCIIAlphaNum(text[end+1]) {
+			return false
+		}
+	}
+	for _, span := range uuidSpanPattern.FindAllStringIndex(text, -1) {
+		if start < span[1] && end > span[0] {
+			return false
+		}
+	}
+	for _, span := range hexTokenPattern.FindAllStringIndex(text, -1) {
+		if start < span[1] && end > span[0] {
+			return false
+		}
+	}
+	return true
 }
 
 func (g *PIIGuardrail) buildResult(detections []Detection) *guardrails.CheckResult {
@@ -436,8 +483,10 @@ func defaultPatterns() map[string]string {
 		// Email: standard email pattern.
 		"email": `[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}`,
 
-		// Phone: US formats (+1-555-123-4567, (555) 123-4567, 555.123.4567, etc.)
-		"phone": `(?:\+?1[\s\-.]?)?\(?[2-9]\d{2}\)?[\s\-.]?\d{3}[\s\-.]?\d{4}`,
+		// Phone: US delimited formats (+1-555-123-4567, (555) 123-4567, 555.123.4567,
+		// 555-123-4567, 555 123 4567) and E.164 +15551234567. Bare 10-digit runs
+		// without separators are excluded to avoid matching UUIDs, git SHAs and IDs.
+		"phone": `(?:\+?1[\s\-.]?)?(?:\([2-9]\d{2}\)[\s\-.]?|[2-9]\d{2}[\s\-.])\d{3}[\s\-.]\d{4}|\+1[2-9]\d{2}\d{3}\d{4}`,
 
 		// SSN: 123-45-6789 or 123 45 6789 (RE2 compatible — excludes 000/666/9xx).
 		"ssn": `\b(?:00[1-9]|0[1-9]\d|[1-5]\d{2}|6[0-5]\d|66[0-5]|66[7-9]|6[7-9]\d|[7-8]\d{2})[\-\s]\d{2}[\-\s]\d{4}\b`,
@@ -452,8 +501,9 @@ func defaultPatterns() map[string]string {
 		// IPv6 address (simplified: groups of hex separated by colons).
 		"ipv6": `\b(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}\b`,
 
-		// Date of birth patterns: MM/DD/YYYY, DD/MM/YYYY, YYYY-MM-DD.
-		"dob": `\b(?:\d{1,2}[/\-]\d{1,2}[/\-]\d{4}|\d{4}[/\-]\d{1,2}[/\-]\d{1,2})\b`,
+		// Date of birth patterns: require a birth-date cue so ordinary ISO/calendar
+		// dates (e.g. meeting dates like 2026-12-10) are not falsely flagged as PII.
+		"dob": `(?i)\b(?:date\s+of\s+birth|birth\s*date|birthday|born(?:\s+on)?|dob)\s*(?:is\s*)?[#:\s\-]*\b(?:\d{1,2}[/\-]\d{1,2}[/\-]\d{4}|\d{4}[/\-]\d{1,2}[/\-]\d{1,2})\b`,
 
 		// US Passport: context keyword followed by 9 digits.
 		"passport": `(?i)passport[#:\s]+[A-Z]?\d{8,9}\b`,

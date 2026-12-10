@@ -145,6 +145,60 @@ class StoredCredentialIndex:
         )
 
 
+# Confirmed retired or upstream-absent model IDs hidden from pickers and
+# runtime catalog selection across Prompts, Experiments, and Evals.
+# Historical pricing remains in ``model_pricing._PRICING_MODELS`` so saved
+# traces and cost logs continue to price accurately.
+RETIRED_MODEL_IDS: frozenset[str] = frozenset(
+    {
+        # Retired OpenAI reasoning models (direct)
+        "o4-mini",
+        "o3-mini",
+        "o1",
+        "o1-2024-12-17",
+        # Retired DeepSeek / Perplexity / Google Gemini 1.5 & expired previews
+        "deepseek-coder",
+        "perplexity/llama-3.1-70b-instruct",
+        "perplexity/llama-3.1-8b-instruct",
+        "vertex_ai/gemini-1.5-pro-002",
+        "vertex_ai/gemini-1.5-flash-002",
+        "vertex_ai/gemini-2.5-flash-preview-05-20",
+        "gemini-1.5-pro",
+        "gemini-1.5-pro-002",
+        "gemini-1.5-flash",
+        "gemini-1.5-flash-002",
+        # Confirmed absent/retired OpenRouter upstream IDs
+        "openrouter/openai/o4-mini",
+        "openrouter/anthropic/claude-opus-4",
+        "openrouter/anthropic/claude-sonnet-4",
+        "openrouter/anthropic/claude-3.7-sonnet",
+        "openrouter/google/gemini-2.5-pro",
+        "openrouter/google/gemini-2.5-flash",
+        "openrouter/google/gemini-2.0-flash-001",
+        "openrouter/deepseek/deepseek-r1",
+        "openrouter/x-ai/grok-4",
+        "openrouter/x-ai/grok-3",
+        "openrouter/x-ai/grok-3-mini",
+        "openrouter/mistralai/mistral-large-2411",
+        "openrouter/mistralai/mistral-medium-3",
+        "openrouter/qwen/qwen3-235b-a22b",
+    }
+)
+
+
+def _excluded_providers_set(exclude_providers) -> set[str]:
+    if not exclude_providers:
+        return set()
+    if isinstance(exclude_providers, str):
+        val = exclude_providers.strip().lower()
+        return {val} if val else set()
+    return {
+        str(p).strip().lower()
+        for p in exclude_providers
+        if isinstance(p, str) and p.strip()
+    }
+
+
 class LiteLLMModelManager:
     def __init__(self, model_name, organization_id=None, exclude_providers=None):
         if exclude_providers is None:
@@ -161,14 +215,15 @@ class LiteLLMModelManager:
         self._remove_failed_models()
 
     def _add_gateway_discovered_models(self, organization_id):
-        if self.exclude_providers and "openrouter" in self.exclude_providers:
-            return
         try:
             from model_hub.services.gateway_provider_keys import (
-                get_gateway_openrouter_models,
+                get_gateway_discovered_models,
             )
 
-            discovered = get_gateway_openrouter_models(organization_id)
+            discovered = get_gateway_discovered_models(
+                organization_id,
+                exclude_providers=self.exclude_providers,
+            )
         except Exception:
             return
         if not discovered:
@@ -189,13 +244,14 @@ class LiteLLMModelManager:
 
         # Convert self.models list into dict keyed by model_name
         models_dict = {m["model_name"]: m for m in self.models}
+        excluded = _excluded_providers_set(self.exclude_providers)
 
         for model in custom_models:
             # Rename keys and add "mode"
             model_name = model.pop("user_model_id")
             providers = model.pop("provider")
 
-            if self.exclude_providers and providers in self.exclude_providers:
+            if excluded and str(providers or "").strip().lower() in excluded:
                 continue
 
             updated_model = {
@@ -273,6 +329,7 @@ class LiteLLMModelManager:
             "perplexity/llama-3.1-sonar-large-128k-chat",
             "perplexity/llama-3.1-sonar-small-128k-chat",
             "perplexity/llama-3.1-sonar-small-128k-online",
+            *RETIRED_MODEL_IDS,
         }
 
         self.models = [
@@ -392,25 +449,19 @@ class LiteLLMModelManager:
             # An alias removed by the whitelist cannot authorize the call.
             # Check before resolving any tenant URL.
             refuse_model_without_its_own_key(custom_models.provider, key_config)
+            from model_hub.utils.custom_model_credentials import (
+                custom_model_credential_error,
+            )
+
+            error = custom_model_credential_error(custom_models.provider, key_config)
+            if error:
+                raise InvalidCustomModelKeyError(custom_models.provider, error)
             assert_model_config_endpoints_allowed(key_config)
             return StoredCredentialLookup(
                 True, key_config, custom_models.provider, workspace_id
             )
         except CustomAIModel.DoesNotExist:
             pass
-        else:
-            from model_hub.utils.custom_model_credentials import (
-                custom_model_credential_error,
-            )
-
-            credentials = custom_models.actual_json
-            error = custom_model_credential_error(custom_models.provider, credentials)
-            if error:
-                raise InvalidCustomModelKeyError(custom_models.provider, error)
-            # Callers that build the provider call themselves (the evaluator)
-            # use the provider these credentials were saved for.
-            self.credential_provider = custom_models.provider
-            return credentials
         if not provider:
             provider = self.get_provider(self.model_name)
 

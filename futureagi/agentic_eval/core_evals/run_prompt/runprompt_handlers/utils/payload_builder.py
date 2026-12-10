@@ -37,7 +37,12 @@ from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
 from model_hub.utils.model_endpoints import (
     refuse_vertex_call_without_a_service_account_key,
 )
-from model_hub.utils.custom_model_credentials import api_key_kwargs, aws_credential_kwargs, log_dropped_credential_fields
+from model_hub.utils.custom_model_credentials import (
+    api_key_kwargs,
+    aws_credential_kwargs,
+    check_litellm_payload_credentials,
+    log_dropped_credential_fields,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -425,3 +430,17 @@ class PayloadBuilder:
         refuse_vertex_call_without_a_service_account_key(
             provider, payload, managed_route=True
         )
+
+        # Last check on what LiteLLM receives, by the provider it will use.
+        # Managed-route bindings are admitted at the gateway instead of carrying
+        # a BYOK secret; only callers that hand a "custom" payload to
+        # CustomModelHandler (plain HTTP with its own request guards) let it through.
+        from model_hub.services.model_route import is_managed_route_binding
+
+        if not is_managed_route_binding(api_key):
+            check_litellm_payload_credentials(
+                payload,
+                provider,
+                custom_goes_to_http=custom_goes_to_http,
+                org_credential=api_key not in (None, ""),
+            )

@@ -13,7 +13,8 @@ from django.utils import timezone
 
 from accounts.utils import get_request_organization
 from model_hub.models.custom_models import CustomAIModel, CustomAIModelPrice
-from model_hub.utils.workspace_scope import request_workspace_filter
+from model_hub.utils.workspace_scope import request_workspace, request_workspace_filter
+from tfc.utils.base_viewset import without_workspace
 
 # Clock skew allowed between a client's "now" and the server's for a new price.
 PRICE_BACKDATE_SKEW = timedelta(minutes=5)
@@ -27,10 +28,20 @@ BACKDATED_MESSAGE = (
 
 
 def custom_models_for_request(request):
-    """The custom models the caller's organization and workspace can see."""
-    return CustomAIModel.no_workspace_objects.filter(
-        organization=get_request_organization(request),
-    ).filter(request_workspace_filter(request))
+    """The custom models the caller's organization and workspace can see.
+
+    A request with no resolved workspace may read workspace-owned custom models
+    only for an organization Admin or Owner (``without_workspace``).
+    """
+    organization = get_request_organization(request)
+    if organization is None:
+        return CustomAIModel.no_workspace_objects.none()
+    queryset = CustomAIModel.no_workspace_objects.filter(
+        organization=organization,
+    )
+    if request_workspace(request) is None:
+        return without_workspace(queryset, request)
+    return queryset.filter(request_workspace_filter(request))
 
 
 class PriceRefused(Exception):

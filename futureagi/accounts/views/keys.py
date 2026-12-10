@@ -48,6 +48,7 @@ from accounts.serializers.org_api_key import (
     UserSecretKeySerializer,
 )
 from model_hub.models.api_key import mask_key
+from tfc.permissions.rbac import IsNotViewer
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.error_codes import get_error_message
@@ -131,7 +132,13 @@ ORG_KEYS_RETIRED_NEXT = (
 
 
 class GetKeysView(APIView):
-    permission_classes = [IsAuthenticated, RefusesWorkspaceBoundKey]
+    permission_classes = [
+        IsAuthenticated,
+        IsNotViewer,
+        CanReadOrganizationKey,
+        RefusesWorkspaceBoundKey,
+    ]
+    viewer_denied_action = "see API keys"
 
     @swagger_auto_schema(
         deprecated=True,
@@ -156,9 +163,7 @@ class GetKeysView(APIView):
             )
             if organization is not None:
                 if not is_organization_admin(request.user, organization):
-                    raise PermissionDenied(
-                        "Only organization admins can access organization API keys."
-                    )
+                    raise PermissionDenied(CanReadOrganizationKey.message)
                 existing = (
                     OrgApiKey.no_workspace_objects.filter(
                         organization=organization,

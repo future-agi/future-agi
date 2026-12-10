@@ -316,7 +316,7 @@ EE_ONLY_AVAILABLE_MODELS = [
         ],
         "cutoff": "06-2026",
         "latency": 400,
-        "pricing": {"input_per_1M_tokens": 1.5, "output_per_1M_tokens": 7.5},
+        "pricing": {"input_per_1M_tokens": 0.75, "output_per_1M_tokens": 3.75},
         "notes": "Global tier pricing; Non-global regions are ~10% higher.",
     },
     {

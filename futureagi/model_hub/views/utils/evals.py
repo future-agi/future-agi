@@ -249,6 +249,11 @@ def run_eval_func(
         # A composite link or jury seat that names its own model keeps it;
         # the pinned version's model does not replace it.
         runner.keep_selected_model = bool(kwargs.get("keep_selected_model"))
+        # Ground-truth and feedback examples join the evaluator's message. A caller
+        # that measured that message before sending passes ``with_examples=False``,
+        # so what it measured is what is sent.
+        with_examples = kwargs.get("with_examples", True)
+        runner.examples_from_feedback = with_examples
 
         source_config = {
             "reference_id": str(template.id),
