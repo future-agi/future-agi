@@ -7,8 +7,10 @@ from rest_framework import status
 from rest_framework.test import APIClient, APITestCase
 
 from accounts.models import Organization
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace
 from model_hub.models.ai_model import AIModel
+from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import set_workspace_context
 from tracer.models.observation_span import EndUser
@@ -192,6 +194,13 @@ class TestUsersViewAPI(APITestCase):
 
         self.original_initial = APIView.initial
         workspace = self.workspace
+
+        # The user reads the workspace through a current Owner membership.
+        OrganizationMembership.no_workspace_objects.get_or_create(
+            user=self.user,
+            organization=self.organization,
+            defaults={"role": OrganizationRoles.OWNER, "level": Level.OWNER},
+        )
 
         def initial_with_workspace(view_self, request, *args, **view_kwargs):
             # Inject workspace before view processing, and the organization

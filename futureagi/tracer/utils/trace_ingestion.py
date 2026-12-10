@@ -11,7 +11,15 @@ from typing import Any
 
 import structlog
 from django.conf import settings
-from django.db import IntegrityError, connection, models, transaction
+from django.db import (
+    DatabaseError,
+    IntegrityError,
+    InterfaceError,
+    OperationalError,
+    connection,
+    models,
+    transaction,
+)
 from django.utils import timezone
 
 from model_hub.models.prompt_label import PromptLabel
@@ -338,7 +346,7 @@ def _is_pk_unique_violation(exc: BaseException, table_name: str) -> bool:
     return constraint == f"{table_name}_pkey"
 
 
-def _bulk_create_with_copy(model: models.Model, objects: list[models.Model]):
+def _bulk_create_with_copy(model: type[models.Model], objects: Sequence[models.Model]):
     """Bulk creates model instances using PostgreSQL's fast COPY command."""
     if not objects:
         return
@@ -896,8 +904,101 @@ def _prepare_observation_spans_and_trace_updates(
     return spans_to_create, traces_to_update
 
 
+def _database_error_codes(exc: BaseException) -> dict[str, str | None]:
+    """The error's class, SQLSTATE and the column or constraint it names.
+
+    The server's message and context quote the failing value (span input,
+    output or attributes), so neither the message nor the exception is logged.
+    """
+    source = exc if getattr(exc, "diag", None) is not None else exc.__cause__
+    diag = getattr(source, "diag", None)
+    return {
+        "error": type(exc).__name__,
+        "sqlstate": getattr(source, "sqlstate", None),
+        "column": getattr(diag, "column_name", None),
+        "constraint": getattr(diag, "constraint_name", None),
+    }
+
+
+def _insert_spans_with_row_isolation(
+    spans_to_create: list[ObservationSpan],
+    original_exc: BaseException,
+) -> int:
+    """Insert spans after a batch failure, dropping only the unwritable rows.
+
+    COPY is all-or-nothing, so one bad row would otherwise drop the whole
+    batch. The batch is bisected: a chunk that inserts cleanly is kept, a chunk
+    that fails is split and retried, down to the individual bad rows.
+
+    * Every attempt runs in its own savepoint so a failed statement does not
+      abort the caller's transaction.
+    * Only database errors are isolated. Connection-level failures and
+      non-database exceptions propagate unchanged with their traceback.
+    * Each dropped row is logged by its id and its error's codes, never its
+      values.
+    * If no row could be written, ``original_exc`` is re-raised.
+
+    Returns the number of spans persisted.
+    """
+    from psycopg import Error as PgError
+    from psycopg import InterfaceError as PgInterfaceError
+    from psycopg import OperationalError as PgOperationalError
+    from psycopg.errors import UniqueViolation as PgUniqueViolation
+
+    systemic = (
+        OperationalError,
+        InterfaceError,
+        PgOperationalError,
+        PgInterfaceError,
+    )
+    dropped: list[tuple[ObservationSpan, BaseException]] = []
+
+    def _insert_chunk(chunk: list[ObservationSpan]) -> int:
+        try:
+            with transaction.atomic():
+                _bulk_create_with_copy(ObservationSpan, chunk)
+            return len(chunk)
+        except systemic:
+            raise
+        except (DatabaseError, PgError) as e:
+            if len(chunk) > 1:
+                mid = len(chunk) // 2
+                return _insert_chunk(chunk[:mid]) + _insert_chunk(chunk[mid:])
+            if isinstance(
+                e, (IntegrityError, PgUniqueViolation)
+            ) and _is_pk_unique_violation(e, "tracer_observation_span"):
+                # Already stored: nothing to write for this row.
+                return 1
+            dropped.append((chunk[0], e))
+            return 0
+
+    inserted = _insert_chunk(spans_to_create)
+
+    if dropped and inserted == 0:
+        raise original_exc
+
+    for span, exc in dropped:
+        logger.error(
+            "observation_span_dropped_unwritable_row",
+            span_id=str(span.id),
+            **_database_error_codes(exc),
+        )
+    if dropped:
+        logger.error(
+            "observation_span_batch_partially_dropped",
+            dropped_count=len(dropped),
+            inserted_count=inserted,
+            batch_size=len(spans_to_create),
+        )
+    return inserted
+
+
 def _try_copy_observation_spans(spans_to_create: list[ObservationSpan]) -> bool:
-    """Copy the group in a savepoint. Only a span primary-key clash returns False."""
+    """Copy the group in a savepoint. Only a span primary-key clash returns False.
+
+    Any other database failure propagates, so each caller decides how to
+    recover from it.
+    """
     if not spans_to_create:
         return True
 
@@ -922,8 +1023,23 @@ def _try_copy_observation_spans(spans_to_create: list[ObservationSpan]) -> bool:
 
 
 def _bulk_insert_observation_spans(spans_to_create: list[ObservationSpan]):
-    """Ordinary span ids keep their existing repeat-delivery behaviour."""
-    if _try_copy_observation_spans(spans_to_create):
+    """Ordinary span ids keep their existing repeat-delivery behaviour.
+
+    Fast path: PostgreSQL COPY (all-or-nothing). On a span primary-key clash
+    (e.g. a client double-submitting an OTLP batch) the rows are re-inserted
+    with bulk_create(ignore_conflicts=True), which skips only the duplicates.
+
+    Any other database failure falls back to a row-isolating insert so one
+    unwritable span does not drop the rest of the batch. Non-database
+    exceptions propagate unchanged.
+    """
+    from psycopg import Error as PgError
+
+    try:
+        if _try_copy_observation_spans(spans_to_create):
+            return
+    except (DatabaseError, PgError) as e:
+        _insert_spans_with_row_isolation(spans_to_create, e)
         return
     logger.warning(
         "observation_span_copy_pk_violation_falling_back",
@@ -934,11 +1050,19 @@ def _bulk_insert_observation_spans(spans_to_create: list[ObservationSpan]):
     for span, attname in json_nulls:
         setattr(span, attname, _json_null())
     try:
-        ObservationSpan.objects.bulk_create(
-            spans_to_create,
-            ignore_conflicts=True,
-            batch_size=500,
-        )
+        with transaction.atomic():
+            ObservationSpan.objects.bulk_create(
+                spans_to_create,
+                ignore_conflicts=True,
+                batch_size=500,
+            )
+    except (DatabaseError, PgError) as e2:
+        # Duplicates plus an unwritable row: ON CONFLICT cannot rescue it.
+        # COPY writes None as JSON null, so hand the spans back with None.
+        for span, attname in json_nulls:
+            setattr(span, attname, None)
+        json_nulls = []
+        _insert_spans_with_row_isolation(spans_to_create, e2)
     finally:
         for span, attname in json_nulls:
             setattr(span, attname, None)
