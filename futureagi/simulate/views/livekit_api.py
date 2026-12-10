@@ -1385,8 +1385,8 @@ class LiveKitWebhookView(AsyncAPIView):
                 body=request.body.decode("utf-8"),
                 auth_token=token,
             )
-        except Exception as exc:
-            logger.exception(
+        except Exception as exc:  # noqa: BLE001 - any failure is a 401, class logged
+            logger.warning(
                 "livekit_webhook_verification_failed",
                 error_type=type(exc).__name__,
             )
