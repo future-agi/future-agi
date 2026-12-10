@@ -688,9 +688,7 @@ def test_single_span_create_answers_500_when_the_engine_is_unavailable(
     payload = _create_payload(project, [_event("hello")])
 
     with mock.patch.object(pii_scrubber, "_ensure_engines", return_value=False):
-        response = auth_client.post(
-            "/tracer/observation-span/", payload, format="json"
-        )
+        response = auth_client.post("/tracer/observation-span/", payload, format="json")
 
     assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
     assert not ObservationSpan.objects.filter(id=payload["id"]).exists()

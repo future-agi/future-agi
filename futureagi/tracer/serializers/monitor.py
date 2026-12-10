@@ -113,7 +113,7 @@ class HideWebhookUrlsMixin:
     """
 
     def to_representation(self, instance):
-        data = super().to_representation(instance)
+        data = super().to_representation(instance)  # type: ignore[misc]
         for name in WEBHOOK_URL_FIELDS:
             if name in data:
                 data[name.replace("_url", "_configured")] = bool(data.pop(name))
