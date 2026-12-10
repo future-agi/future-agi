@@ -75,6 +75,24 @@ def _json_value(value, default):
     return value
 
 
+def _json_object(value):
+    """``value`` as a dict, read as the call-link resolver reads a container: a
+    dict as it is, JSON text decoded, and decoded once more when it held quoted
+    JSON text (a ``String`` column read through ``toJSONString``). Anything
+    else reads ``{}``."""
+    for _ in range(2):
+        if not isinstance(value, str):
+            break
+        text = value.strip()
+        if not text:
+            return {}
+        try:
+            value = json.loads(text)
+        except (ValueError, RecursionError):
+            return {}
+    return value if isinstance(value, dict) else {}
+
+
 def nonspan_attributes(value):
     value = _json_value(value, {})
     if not isinstance(value, dict):
@@ -107,8 +125,12 @@ def stored_file_attributes(value, *, ch_numbers=False):
                 value = {**value, key: int(count)}
     result = sanitize_skill_files_read(value)
     if "eval_attributes" in result:
+        # Decoded as the call-link resolver decodes it, so a call link held as
+        # quoted JSON text stays a link after the file evidence is taken out.
         result = {
             **result,
-            "eval_attributes": stored_file_attributes(result["eval_attributes"]),
+            "eval_attributes": stored_file_attributes(
+                _json_object(result["eval_attributes"])
+            ),
         }
     return result

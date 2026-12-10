@@ -6,9 +6,19 @@ from unittest.mock import patch
 
 import pytest
 
+from model_hub.tests.test_eval_playground_call_recording_gate import (
+    NO_RECORDING_LEVELS,
+    RECORDING_URL,
+)
 from tracer.serializers.observation_span import ObservationSpanSerializer
 from tracer.services.clickhouse.v2.adapter import adapt
 from tracer.services.clickhouse.v2.span_reader import merge_span_attributes
+from tracer.services.simulation_recordings import PageRecordingGate, span_call_links
+from tracer.tests.test_simulation_call_recordings import (
+    METADATA_LINK_FORMS,
+    _metadata_link,
+    linked_call,
+)
 from tracer.utils.otel import (
     _convert_single_span,
     convert_otel_span_to_observation_span,
@@ -248,3 +258,29 @@ def test_single_span_conversion_keeps_only_contract_values():
         assert attrs[UNMANAGED_COUNT_KEY] == 2
         assert ORDINAL_KEY not in attrs and "fi.skill" not in attrs
         assert PATHS[0] not in json.dumps(attrs, default=str)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
+@pytest.mark.parametrize("form", METADATA_LINK_FORMS)
+def test_a_quoted_text_call_link_in_eval_attributes_outlives_the_sanitizer(
+    organization, workspace, form, level
+):
+    # eval_attributes held as quoted JSON text (a String column read through
+    # toJSONString): the file evidence goes, the call link stays, and the
+    # recording gate still withholds the run's recordings.
+    call = linked_call(organization, workspace, level)
+    link = _metadata_link(form, call.id)
+    stored = {**link, "fi.skill.files_read.sha256": PATHS[0], ORDINAL_KEY: [1]}
+    quoted = json.dumps(json.dumps(stored))
+
+    attributes = merge_span_attributes(
+        {"eval_attributes": quoted, "recording_url": RECORDING_URL}, {}, {}, {}
+    )
+
+    assert attributes["eval_attributes"] == {**link, ORDINAL_KEY: [1]}
+    assert PATHS[0] not in json.dumps(attributes)
+    links, _ = span_call_links(attributes)
+    assert str(call.id) in links
+    gate = PageRecordingGate(organization, [attributes])
+    assert gate.withholds(attributes)
