@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/anthropicfmt"
+	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
@@ -52,6 +53,18 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	if int64(len(body)) > h.maxBodySize {
 		anthropicfmt.WriteError(w, http.StatusRequestEntityTooLarge, "invalid_request_error",
 			fmt.Sprintf("Request body exceeds maximum size of %d bytes", h.maxBodySize))
+		return
+	}
+
+	// Guardrails inspect, and routing and billing read, a parse of this body
+	// that keeps the last value of a repeated key and matches keys in any case,
+	// while a native provider gets the body as sent. A provider that keeps the
+	// first value, or reads keys in one case only, would act on content that
+	// was never inspected, so such a body is refused before it is read for
+	// anything else, before the model is looked up, and before anything is
+	// sent. The refusal is typed, so a release boundary keeps its message.
+	if err := genaifmt.CheckUniqueKeys(body); err != nil {
+		anthropicfmt.WriteAPIError(w, jsonBodyRefusal(err))
 		return
 	}
 
@@ -228,6 +241,14 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 	if int64(len(body)) > h.maxBodySize {
 		anthropicfmt.WriteError(w, http.StatusRequestEntityTooLarge, "invalid_request_error",
 			fmt.Sprintf("Request body exceeds maximum size of %d bytes", h.maxBodySize))
+		return
+	}
+
+	// The model is routed and checked from a parse that keeps the last value
+	// of a repeated key, while the provider gets the body as sent, so a body
+	// that repeats a key is refused here too, before anything is sent.
+	if err := genaifmt.CheckUniqueKeys(body); err != nil {
+		anthropicfmt.WriteAPIError(w, jsonBodyRefusal(err))
 		return
 	}
 

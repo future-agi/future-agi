@@ -2,6 +2,7 @@ import React from "react";
 import { describe, expect, it, vi } from "vitest";
 import { render, screen, userEvent } from "src/utils/test-utils";
 import EditGuardrailDialog from "./EditGuardrailDialog";
+import { MASK_ACTION_WARNING } from "../settings/guardrailChecks";
 
 const { updateGuardrail } = vi.hoisted(() => ({ updateGuardrail: vi.fn() }));
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
@@ -45,5 +46,40 @@ describe("Edit guardrail, cleared threshold", () => {
     expect(config).not.toHaveProperty("threshold");
     expect(config).not.toHaveProperty("confidence_threshold");
     expect(config.action).toBe("block");
+  });
+});
+
+describe("Edit guardrail, saved Mask action", () => {
+  it("shows the saved Mask with its warning and keeps it on a stage-only edit", async () => {
+    updateGuardrail.mockReset();
+    render(
+      <EditGuardrailDialog
+        open
+        onClose={vi.fn()}
+        gatewayId="gateway"
+        guardrail={{
+          name: "pii-detector",
+          action: "mask",
+          stage: "pre",
+          threshold: 0.5,
+        }}
+      />,
+    );
+
+    expect(screen.getByRole("combobox", { name: "Action" })).toHaveTextContent(
+      "mask",
+    );
+    expect(screen.getByText(MASK_ACTION_WARNING)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("combobox", { name: "Stage" }));
+    await userEvent.click(screen.getByRole("option", { name: "post" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(updateGuardrail).toHaveBeenCalledTimes(1);
+    expect(updateGuardrail.mock.calls[0][0].config).toMatchObject({
+      action: "mask",
+      stage: "post",
+      threshold: 0.5,
+    });
   });
 });
