@@ -1002,7 +1002,9 @@ def _public_metadata(value):
     return value
 
 
-def _metadata_for_read(job: HostedHarnessJob) -> dict[str, Any]:
+def _metadata_for_read(
+    job: HostedHarnessJob, outputs: list[Any] | None = None
+) -> dict[str, Any]:
     metadata = _public_metadata(job.payload.get("metadata", {}))
     if (
         isinstance(metadata, dict)
@@ -1055,7 +1057,8 @@ def _metadata_for_read(job: HostedHarnessJob) -> dict[str, Any]:
         from simulate.services.browser_surface import has_live_sites
         from simulate.services.hosted_harness import authored_contract_data
 
-        if has_live_sites(job.payload, authored_contract_data(job), is_payload=True):
+        contract = authored_contract_data(job, outputs)
+        if has_live_sites(job.payload, contract, is_payload=True):
             metadata = {**metadata, "rl_blocked_reason": "live_site"}
         elif metadata.get("rl_blocked_reason") == "live_site":
             metadata = {k: v for k, v in metadata.items() if k != "rl_blocked_reason"}
@@ -1263,7 +1266,11 @@ def serialize_job(
     ).first()
     if conversation is not None:
         conversation.job = job
-    public_metadata = _metadata_for_read(job)
+    # The contract comes from the bounded preview when the column is deferred.
+    preview = getattr(job, "world_preview_cache", None)
+    public_metadata = _metadata_for_read(
+        job, None if preview is None else (preview[0] or [])
+    )
     if public_metadata.get("customization"):
         from simulate.services.harness_releases import recoverable_customization
 

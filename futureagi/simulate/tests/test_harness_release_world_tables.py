@@ -4,6 +4,7 @@ import gzip
 import hashlib
 import io
 import json
+import re
 import sqlite3
 import tarfile
 import tempfile
@@ -14,7 +15,9 @@ from functools import partial
 from types import SimpleNamespace
 
 import pytest
+from django.db import connection
 from django.db.models import Func, IntegerField, JSONField
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from simulate.models import HostedHarnessConversation, HostedHarnessJob
@@ -293,6 +296,48 @@ def test_job_reads_fetch_only_budgeted_release_samples(
     assert job.stage_outputs == (
         served if state == HostedHarnessJob.State.COMPLETED else stored
     )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("view", ["list", "detail"])
+def test_running_job_reads_never_load_the_stage_outputs_column(
+    completed_composition, monkeypatch, view
+):
+    job = completed_composition
+    contract, world, stores = harness_releases.composition_stage_outputs(job)
+    contract["data"]["surface"] = {
+        "sites": [{"host": "live.example.com", "mode": "live"}]
+    }
+    world["data"]["tables"][0]["sample"] = [["large-cell" * 2000, "label"]]
+    job.stage_outputs = [contract, world, stores]
+    job.state = HostedHarnessJob.State.RUNNING
+    job.save(update_fields=["stage_outputs", "state"])
+    request = SimpleNamespace(organization=job.organization, workspace=job.workspace)
+    monkeypatch.setattr(harness_releases, "_WORLD_SAMPLE_BYTES", 100)
+    reloaded = []
+    refresh = HostedHarnessJob.refresh_from_db
+
+    def spy_refresh(instance, using=None, fields=None, **kwargs):
+        # A deferred attribute is loaded through refresh_from_db(fields=[name]).
+        reloaded.append(fields)
+        return refresh(instance, using=using, fields=fields, **kwargs)
+
+    monkeypatch.setattr(HostedHarnessJob, "refresh_from_db", spy_refresh)
+    provider = HostedHarnessProvider()
+    with CaptureQueriesContext(connection) as captured:
+        if view == "list":
+            (row,) = provider.list(request).data
+        else:
+            row = provider.retrieve(request, job.pk).data
+
+    column_reads = [
+        query["sql"]
+        for query in captured.captured_queries
+        if re.match(r'SELECT "[^"]+"\."stage_outputs" FROM', query["sql"])
+    ]
+    assert column_reads == []
+    assert not [fields for fields in reloaded if "stage_outputs" in (fields or [])]
+    assert row["job"]["metadata"]["rl_blocked_reason"] == "live_site"
 
 
 @pytest.mark.django_db

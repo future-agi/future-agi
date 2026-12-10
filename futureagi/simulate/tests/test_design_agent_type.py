@@ -101,7 +101,7 @@ def test_complete_design_records_the_approved_type(
         designs, "register_release", lambda *a, **k: (environment, suite)
     )
     monkeypatch.setattr(designs, "_expected_design", lambda *a: None)
-    monkeypatch.setattr(designs, "design_world_outputs", lambda *a: [])
+    monkeypatch.setattr(designs, "design_world_outputs", lambda *a, **k: [])
     monkeypatch.setattr(
         designs.HarnessEnvironmentRelease.no_workspace_objects,
         "select_related",
@@ -138,7 +138,7 @@ def test_complete_design_keeps_real_and_integer_samples_apart(
         designs, "register_release", lambda *a, **k: (environment, suite)
     )
     monkeypatch.setattr(designs, "_expected_design", lambda *a: None)
-    monkeypatch.setattr(designs, "design_world_outputs", lambda *a: world)
+    monkeypatch.setattr(designs, "design_world_outputs", lambda *a, **k: world)
     monkeypatch.setattr(
         designs.HarnessEnvironmentRelease.no_workspace_objects,
         "select_related",
