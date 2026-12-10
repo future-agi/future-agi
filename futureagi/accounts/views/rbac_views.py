@@ -21,7 +21,6 @@ from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.permissions import (
     MemberWorkspaceScope,
     RefuseOrgApiKeyChanges,
-    WorkspaceMemberChangePermission,
 )
 from accounts.serializers.contracts import ACCOUNTS_ERROR_RESPONSES
 from accounts.serializers.rbac import (
@@ -1664,7 +1663,7 @@ class WorkspaceMemberRoleUpdateAPIView(APIView):
     """
 
     authentication_classes = [MemberWorkspaceAuthentication]
-    permission_classes = [IsAuthenticated, WorkspaceMemberChangePermission]
+    permission_classes = [IsAuthenticated, MemberWorkspaceScope, RefuseOrgApiKeyChanges]
 
     @validated_request(
         request_serializer=WorkspaceMemberRoleUpdateSerializer,
@@ -1704,41 +1703,63 @@ class WorkspaceMemberRoleUpdateAPIView(APIView):
         user_id = data["user_id"]
         new_ws_level = data["ws_level"]
 
-        # Cannot modify Org Admin+ workspace roles (they auto-have WS Admin)
-        target_org_membership = OrganizationMembership.objects.filter(
-            user_id=user_id, organization=organization
-        ).first()
-        if (
-            target_org_membership
-            and target_org_membership.level_or_legacy >= Level.ADMIN
-        ):
-            return gm.bad_request(get_error_message("WS_ROLE_MODIFY_ORG_ADMIN"))
-
-        try:
-            ws_membership = WorkspaceMembership.no_workspace_objects.get(
-                workspace=workspace, user_id=user_id, is_active=True
-            )
-        except WorkspaceMembership.DoesNotExist:
+        target_user = User.objects.filter(pk=user_id).first()
+        if target_user is None:
             return gm.bad_request(get_error_message("WS_MEMBER_NOT_FOUND"))
 
-        # B2 fix: Verify actor's workspace level is strictly above target's
-        target_ws_level = ws_membership.level_or_legacy
-        if org_level < Level.ADMIN:
-            actor_ws_level = get_effective_workspace_level(request.user, workspace_id)
-            if actor_ws_level is None or actor_ws_level <= target_ws_level:
-                return gm.forbidden_response(
-                    get_error_message("WS_ROLE_MODIFY_FORBIDDEN")
+        with transaction.atomic():
+            # The target's account row, then its membership rows, in the order
+            # the other member-changing paths take them. Every decision below
+            # reads the target after these locks, so a concurrent promotion or
+            # removal is seen before the role is written.
+            target_org_membership = lock_account_and_membership(
+                organization, target_user
+            )
+            list(
+                WorkspaceMembership.no_workspace_objects.select_for_update()
+                .filter(
+                    user_id=user_id,
+                    workspace__organization=organization,
+                    is_active=True,
                 )
-            # Issue 9 fix: prevent non-Org-Admin from setting level >= their own
-            if new_ws_level >= actor_ws_level:
-                return gm.forbidden_response(
-                    get_error_message("WS_ROLE_ASSIGN_FORBIDDEN")
-                )
+                .order_by("pk")
+                .values_list("pk", flat=True)
+            )
 
-        old_level = ws_membership.level_or_legacy
-        ws_membership.level = new_ws_level
-        ws_membership.role = Level.to_ws_role(new_ws_level)
-        ws_membership.save(update_fields=["level", "role"])
+            # Cannot modify Org Admin+ workspace roles (they auto-have WS Admin)
+            if (
+                target_org_membership is not None
+                and target_org_membership.level_or_legacy >= Level.ADMIN
+            ):
+                return gm.bad_request(get_error_message("WS_ROLE_MODIFY_ORG_ADMIN"))
+
+            try:
+                ws_membership = WorkspaceMembership.no_workspace_objects.get(
+                    workspace=workspace, user_id=user_id, is_active=True
+                )
+            except WorkspaceMembership.DoesNotExist:
+                return gm.bad_request(get_error_message("WS_MEMBER_NOT_FOUND"))
+
+            # The actor's workspace level must be strictly above the target's.
+            target_ws_level = ws_membership.level_or_legacy
+            if org_level < Level.ADMIN:
+                actor_ws_level = get_effective_workspace_level(
+                    request.user, workspace_id
+                )
+                if actor_ws_level is None or actor_ws_level <= target_ws_level:
+                    return gm.forbidden_response(
+                        get_error_message("WS_ROLE_MODIFY_FORBIDDEN")
+                    )
+                # Below org Admin, no role at or above the actor's own.
+                if new_ws_level >= actor_ws_level:
+                    return gm.forbidden_response(
+                        get_error_message("WS_ROLE_ASSIGN_FORBIDDEN")
+                    )
+
+            old_level = ws_membership.level_or_legacy
+            ws_membership.level = new_ws_level
+            ws_membership.role = Level.to_ws_role(new_ws_level)
+            ws_membership.save(update_fields=["level", "role"])
 
         log_audit(
             organization=organization,
@@ -1769,7 +1790,7 @@ class WorkspaceMemberRemoveAPIView(APIView):
     """
 
     authentication_classes = [MemberWorkspaceAuthentication]
-    permission_classes = [IsAuthenticated, WorkspaceMemberChangePermission]
+    permission_classes = [IsAuthenticated, MemberWorkspaceScope, RefuseOrgApiKeyChanges]
 
     @validated_request(
         request_serializer=WorkspaceMemberRemoveSerializer,
@@ -1807,42 +1828,58 @@ class WorkspaceMemberRemoveAPIView(APIView):
         if str(request.user.id) == str(user_id):
             return gm.bad_request(get_error_message("CANNOT_REMOVE_SELF_FROM_WS"))
 
-        # Cannot remove Org Admin+ (they auto-access all workspaces)
-        target_org_membership = OrganizationMembership.objects.filter(
-            user_id=user_id, organization=organization
-        ).first()
-        if (
-            target_org_membership
-            and target_org_membership.level_or_legacy >= Level.ADMIN
-        ):
-            return gm.bad_request(get_error_message("CANNOT_REMOVE_ORG_ADMIN_FROM_WS"))
-
-        try:
-            ws_membership = WorkspaceMembership.no_workspace_objects.get(
-                workspace=workspace, user_id=user_id, is_active=True
-            )
-        except WorkspaceMembership.DoesNotExist:
+        target_user = User.objects.filter(pk=user_id).first()
+        if target_user is None:
             return gm.bad_request(get_error_message("WS_MEMBER_NOT_FOUND"))
 
-        # Below org Admin, another Workspace Admin of this workspace stays.
-        if (
-            org_level < Level.ADMIN
-            and ws_membership.level_or_legacy >= Level.WORKSPACE_ADMIN
-        ):
-            return gm.forbidden_response(get_error_message("WS_ROLE_MODIFY_FORBIDDEN"))
+        with transaction.atomic():
+            # The target's account row, then all of its workspace membership
+            # rows in this organization, so two removals of the same member in
+            # different workspaces wait on each other and the second counts
+            # what the first left.
+            target_org_membership = lock_account_and_membership(
+                organization, target_user
+            )
+            active_rows = list(
+                WorkspaceMembership.no_workspace_objects.select_for_update()
+                .filter(
+                    user_id=user_id,
+                    workspace__organization=organization,
+                    is_active=True,
+                )
+                .order_by("pk")
+            )
 
-        # Block removal if this is the user's last workspace in the org.
-        # Every org member must have at least one workspace.
-        # Use no_workspace_objects to count across ALL workspaces (not just current).
-        active_ws_count = WorkspaceMembership.no_workspace_objects.filter(
-            user_id=user_id,
-            workspace__organization=organization,
-            is_active=True,
-        ).count()
-        if active_ws_count <= 1:
-            return gm.bad_request(get_error_message("CANNOT_REMOVE_LAST_WS"))
+            # Cannot remove Org Admin+ (they auto-access all workspaces)
+            if (
+                target_org_membership is not None
+                and target_org_membership.level_or_legacy >= Level.ADMIN
+            ):
+                return gm.bad_request(
+                    get_error_message("CANNOT_REMOVE_ORG_ADMIN_FROM_WS")
+                )
 
-        ws_membership.delete()
+            ws_membership = next(
+                (row for row in active_rows if row.workspace_id == workspace.pk), None
+            )
+            if ws_membership is None:
+                return gm.bad_request(get_error_message("WS_MEMBER_NOT_FOUND"))
+
+            # Below org Admin, another Workspace Admin of this workspace stays.
+            if (
+                org_level < Level.ADMIN
+                and ws_membership.level_or_legacy >= Level.WORKSPACE_ADMIN
+            ):
+                return gm.forbidden_response(
+                    get_error_message("WS_ROLE_MODIFY_FORBIDDEN")
+                )
+
+            # Every org member keeps at least one workspace, counted across all
+            # of them under the locks above.
+            if len(active_rows) <= 1:
+                return gm.bad_request(get_error_message("CANNOT_REMOVE_LAST_WS"))
+
+            ws_membership.delete()
 
         log_audit(
             organization=organization,

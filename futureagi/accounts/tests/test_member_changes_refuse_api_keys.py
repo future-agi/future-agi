@@ -27,7 +27,7 @@ def _key(organization, workspace, user, key_type):
         organization=organization,
         workspace=workspace,
         type=key_type,
-        user=user if key_type == "user" else None,
+        user=user if key_type in {"user", "mcp"} else None,
     )
 
 
@@ -114,10 +114,11 @@ def test_api_key_cannot_invite_an_owner(
 
 @pytest.mark.integration
 @pytest.mark.django_db
+@pytest.mark.parametrize("key_type", ["user", "mcp", "system"])
 def test_api_key_cannot_change_members_roles_or_invitations(
-    api_client, user, organization, workspace
+    api_client, user, organization, workspace, key_type
 ):
-    key = _key(organization, workspace, None, "system")
+    key = _key(organization, workspace, user, key_type)
     client = _with_key(api_client, key)
 
     for method, path in _changes(workspace):

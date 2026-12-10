@@ -1,6 +1,6 @@
 """Workspace administration with a bound key stays in its own workspace."""
 
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 from rest_framework import status
@@ -9,12 +9,14 @@ from rest_framework.test import APIClient
 
 from accounts.authentication import APIKeyAuthentication
 from accounts.models.organization_invite import OrganizationInvite
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey, User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.permissions import RefuseOrgApiKeyChanges
 from accounts.services.token_service import issue_tokens
 from accounts.services.workspace_membership import create_workspace_membership
 from accounts.tests._api_key_tenant import add_user, make_key, make_organization
+from accounts.utils import lock_account_and_membership
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import clear_workspace_context
@@ -431,6 +433,14 @@ def member_access(request):
 
 def test_workspace_member_list_scope(member_access):
     caller, client, member, target = member_access
+    sibling = Workspace.no_workspace_objects.exclude(pk=target.pk).get(
+        organization=target.organization
+    )
+    # A non-admin member of each workspace, present in that workspace only.
+    unique_to_target = add_user(target.organization, level=Level.MEMBER)
+    _grant(unique_to_target, target, Level.WORKSPACE_MEMBER)
+    unique_to_sibling = add_user(target.organization, level=Level.MEMBER)
+    _grant(unique_to_sibling, sibling, Level.WORKSPACE_MEMBER)
     response = client.get(f"/accounts/workspace/{target.id}/members/")
 
     if caller == "bound-other":
@@ -445,8 +455,9 @@ def test_workspace_member_list_scope(member_access):
     )
     rows = {row["email"]: row for row in response.data["result"]["results"]}
     assert target.created_by.email in rows
-    if caller != "system":
-        assert rows[member.email]["ws_level"] == membership.level
+    assert rows[member.email]["ws_level"] == membership.level
+    assert unique_to_target.email in rows
+    assert unique_to_sibling.email not in rows
 
 
 def test_user_list_scope(member_access):
@@ -475,6 +486,9 @@ def test_user_list_scope(member_access):
     assert not WorkspaceMembership.no_workspace_objects.filter(
         user__in=admins, workspace=target
     ).exists()
+    # An organization Admin whose explicit workspace row is lower.
+    admin_lower_row = add_user(organization, level=Level.ADMIN)
+    _grant(admin_lower_row, target, Level.WORKSPACE_VIEWER)
 
     response = client.get("/accounts/user/list/", {"workspace_id": str(target.id)})
 
@@ -511,6 +525,9 @@ def test_user_list_scope(member_access):
     emails = {row["email"] for row in filtered.data["results"]}
     assert {admin.email, admin_without_account_role.email} <= emails
     assert member.email not in emails
+    # The filter and the returned role agree for an Admin with a lower row.
+    filtered_rows = {row["email"]: row for row in filtered.data["results"]}
+    assert filtered_rows[admin_lower_row.email]["workspace_role"] == workspace_admin
 
 
 @pytest.mark.parametrize("action", ["role", "remove"])
@@ -532,7 +549,7 @@ def test_workspace_member_change_scope(member_access, action):
 
     if caller == "bound-other":
         _refused(response)
-    elif caller in {"unbound", "system"}:
+    elif caller in {"bound-own", "unbound", "system"}:
         _asks_for_sign_in(response)
     else:
         assert response.status_code == status.HTTP_200_OK, response.data
@@ -663,3 +680,167 @@ def test_user_list_checks_implicit_workspace(monkeypatch):
 
     _refused(response)
     assert member.email not in str(response.data)
+
+
+def _key_client(key):
+    client = APIClient()
+    client.credentials(HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key)
+    return client
+
+
+def _session_client(user):
+    client = APIClient()
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {issue_tokens(user)['access']}")
+    return client
+
+
+@pytest.mark.parametrize(
+    ("level", "role_text", "admitted"),
+    [
+        (Level.VIEWER, OrganizationRoles.MEMBER, False),
+        (Level.MEMBER, Level.to_org_string(Level.VIEWER), True),
+    ],
+    ids=["stale-high-text", "stale-low-text"],
+)
+def test_user_list_follows_the_callers_level_not_the_role_text(
+    level, role_text, admitted
+):
+    organization = make_organization()
+    owner = add_user(organization, level=Level.OWNER)
+    caller = add_user(organization, level=level)
+    key = make_key(organization, owner, key_type="user", user=caller)
+    _grant(caller, key.workspace, Level.WORKSPACE_VIEWER)
+    OrganizationMembership.no_workspace_objects.filter(
+        user=caller, organization=organization
+    ).update(role=role_text)
+    User.objects.filter(pk=caller.pk).update(organization_role=role_text)
+
+    response = _key_client(key).get(
+        "/accounts/user/list/", {"workspace_id": str(key.workspace_id)}
+    )
+
+    if admitted:
+        assert response.status_code == status.HTTP_200_OK, response.data
+        assert caller.email in {row["email"] for row in response.data["results"]}
+    else:
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.data
+        assert get_error_message("UNAUTHORIZED_ACCESS") in str(response.data)
+
+
+def _after(change):
+    """A stand-in for the member locks that first makes ``change``, as a
+    request that finished while this one waited for them."""
+
+    def locked(*args, **kwargs):
+        change()
+        return lock_account_and_membership(*args, **kwargs)
+
+    return locked
+
+
+def test_role_change_reads_the_target_after_locking_it():
+    organization, key, member, _, _ = _owner_setup()
+    workspace = key.workspace
+    actor = add_user(organization, level=Level.MEMBER)
+    _grant(actor, workspace, Level.WORKSPACE_ADMIN)
+    _grant(member, workspace, Level.WORKSPACE_MEMBER)
+
+    def promote():
+        WorkspaceMembership.no_workspace_objects.filter(
+            user=member, workspace=workspace
+        ).update(
+            level=Level.WORKSPACE_ADMIN, role=Level.to_ws_role(Level.WORKSPACE_ADMIN)
+        )
+
+    with patch(
+        "accounts.views.rbac_views.lock_account_and_membership",
+        side_effect=_after(promote),
+    ):
+        response = _session_client(actor).post(
+            f"/accounts/workspace/{workspace.id}/members/role/",
+            {"user_id": str(member.id), "ws_level": Level.WORKSPACE_VIEWER},
+            format="json",
+        )
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.data
+    assert get_error_message("WS_ROLE_MODIFY_FORBIDDEN") in str(response.data)
+    stored = WorkspaceMembership.no_workspace_objects.get(
+        user=member, workspace=workspace
+    )
+    assert stored.level == Level.WORKSPACE_ADMIN
+
+
+def test_removal_counts_the_targets_workspaces_after_locking_it():
+    _, key, member, other, _ = _owner_setup()
+    _grant(member, key.workspace, Level.WORKSPACE_MEMBER)
+
+    def removed_elsewhere():
+        WorkspaceMembership.no_workspace_objects.filter(
+            user=member, workspace=other
+        ).update(is_active=False)
+
+    with patch(
+        "accounts.views.rbac_views.lock_account_and_membership",
+        side_effect=_after(removed_elsewhere),
+    ):
+        response = _session_client(key.user).delete(
+            f"/accounts/workspace/{key.workspace_id}/members/remove/",
+            {"user_id": str(member.id)},
+            format="json",
+        )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.data
+    assert get_error_message("CANNOT_REMOVE_LAST_WS") in str(response.data)
+    assert WorkspaceMembership.no_workspace_objects.filter(
+        user=member, workspace=key.workspace, is_active=True
+    ).exists()
+
+
+def test_workspace_admin_key_reads_its_workspace_and_changes_nothing():
+    organization = make_organization()
+    owner = add_user(organization, level=Level.OWNER)
+    admin = add_user(organization, level=Level.MEMBER)
+    key = make_key(organization, owner, key_type="user", user=admin)
+    sibling = Workspace.no_workspace_objects.create(
+        name="Sibling workspace",
+        organization=organization,
+        created_by=owner,
+        is_active=True,
+        is_default=False,
+    )
+    _grant(admin, key.workspace, Level.WORKSPACE_ADMIN)
+    target = add_user(organization, level=Level.MEMBER)
+    _grant(target, key.workspace, Level.WORKSPACE_MEMBER)
+    _grant(target, sibling, Level.WORKSPACE_MEMBER)
+    client = _key_client(key)
+    own = f"/accounts/workspace/{key.workspace_id}/members/"
+
+    members = client.get(own)
+    users = client.get("/accounts/user/list/", {"workspace_id": str(key.workspace_id)})
+    assert members.status_code == status.HTTP_200_OK, members.data
+    assert target.email in {row["email"] for row in members.data["result"]["results"]}
+    assert users.status_code == status.HTTP_200_OK, users.data
+    assert target.email in {row["email"] for row in users.data["results"]}
+
+    memberships = WorkspaceMembership.no_workspace_objects.filter(
+        user=target, is_active=True
+    )
+    before = set(memberships.values_list("workspace_id", "role", "level"))
+    changed = client.post(
+        f"{own}role/",
+        {"user_id": str(target.id), "ws_level": Level.WORKSPACE_VIEWER},
+        format="json",
+    )
+    removed = client.delete(f"{own}remove/", {"user_id": str(target.id)}, format="json")
+    _asks_for_sign_in(changed)
+    _asks_for_sign_in(removed)
+    assert set(memberships.values_list("workspace_id", "role", "level")) == before
+
+    sibling_members = client.get(f"/accounts/workspace/{sibling.id}/members/")
+    sibling_users = client.get(
+        "/accounts/user/list/", {"workspace_id": str(sibling.id)}
+    )
+    _refused(sibling_members)
+    _refused(sibling_users)
+    assert target.email not in str(sibling_members.data)
+    assert target.email not in str(sibling_users.data)

@@ -105,15 +105,6 @@ class MemberWorkspaceScope(BasePermission):
         return True
 
 
-class WorkspaceMemberChangePermission(MemberWorkspaceScope):
-    """Only a key scoped to the workspace in the path may act without sign-in."""
-
-    def has_permission(self, request, view):
-        if view.kwargs.get("workspace_id") and _is_workspace_bound_key(request):
-            return super().has_permission(request, view)
-        return RefuseOrgApiKeyChanges().has_permission(request, view)
-
-
 def refuse_org_api_key_change(request):
     """Raise for a change to members, invitations or roles made with an API key.
 

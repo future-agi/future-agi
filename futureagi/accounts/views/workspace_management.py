@@ -102,7 +102,7 @@ from tfc.permissions.rbac import (
     _is_workspace_bound_key,
     bound_key_names_other_workspace,
 )
-from tfc.permissions.utils import can_invite_at_level
+from tfc.permissions.utils import can_invite_at_level, get_org_membership
 from tfc.settings import settings
 from tfc.settings.settings import ssl
 from tfc.utils.api_contracts import validated_request
@@ -824,13 +824,23 @@ class UserListAPIView(APIView):
             if bound_key_names_other_workspace(request, current_workspace.id):
                 return self._gm.forbidden_response(BOUND_KEY_OTHER_WORKSPACE)
 
-            # Check permissions: allow org-level OWNER/ADMIN or workspace-level ADMIN
-            org_role = resolve_org_role(user, organization)
-            has_org_permission = org_role and org_role in [
-                OrganizationRoles.OWNER,
-                OrganizationRoles.ADMIN,
-                OrganizationRoles.MEMBER,
-            ]
+            # Check permissions: organization Member or above, or workspace
+            # Admin. The stored levels decide; the legacy role text is read
+            # only where a level is absent.
+            caller_membership = get_org_membership(user, organization=organization)
+            if caller_membership is not None:
+                has_org_permission = caller_membership.level_or_legacy >= Level.MEMBER
+            else:
+                org_role = resolve_org_role(user, organization)
+                has_org_permission = bool(
+                    org_role
+                    and org_role
+                    in [
+                        OrganizationRoles.OWNER,
+                        OrganizationRoles.ADMIN,
+                        OrganizationRoles.MEMBER,
+                    ]
+                )
 
             has_workspace_permission = False
             if current_workspace and not has_org_permission:
@@ -839,7 +849,7 @@ class UserListAPIView(APIView):
                         workspace=current_workspace, user=user, is_active=True
                     )
                     has_workspace_permission = (
-                        workspace_membership.role == OrganizationRoles.WORKSPACE_ADMIN
+                        workspace_membership.level_or_legacy >= Level.WORKSPACE_ADMIN
                     )
                 except WorkspaceMembership.DoesNotExist:
                     pass
@@ -1060,6 +1070,15 @@ class UserListAPIView(APIView):
                             )
                         )
                         user_data["workspace_role"] = workspace_membership.role
+                        if bound_key and user_obj.list_org_role in (
+                            OrganizationRoles.OWNER,
+                            OrganizationRoles.ADMIN,
+                        ):
+                            # The role the role filter used: organization-wide
+                            # access outranks a lower explicit workspace row.
+                            user_data["workspace_role"] = (
+                                OrganizationRoles.WORKSPACE_ADMIN
+                            )
                         user_data["workspace_member_since"] = (
                             workspace_membership.created_at.strftime("%Y-%m-%d")
                             if workspace_membership.created_at

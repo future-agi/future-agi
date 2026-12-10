@@ -91,8 +91,10 @@ def list_workspace_members(
 
 
 def _explicit_members(workspace, organization):
+    # The workspace is already authorized by the caller; the ambient request
+    # workspace must not narrow it further.
     ws_memberships = (
-        WorkspaceMembership.objects.filter(
+        WorkspaceMembership.no_workspace_objects.filter(
             workspace=workspace, is_active=True, user__is_active=True
         )
         .exclude(organization_membership__is_active=False)
