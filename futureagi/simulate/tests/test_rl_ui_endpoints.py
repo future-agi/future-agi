@@ -1769,3 +1769,64 @@ def test_compare_overlapping_ci_with_ten_point_delta_still_scores(
     assert worse_body["headline"]["basis"] == "held_out"
     assert worse_body["headline"]["delta"] == -0.2
     assert worse_body["headline"]["verdict"] == "worse"
+
+
+def test_org_wide_key_catalogue_training_lands_in_default_workspace_ui(
+    signed_in_client, user, workspace, monkeypatch
+):
+    from simulate.models import HarnessEnvironmentRelease, HarnessSuiteRelease
+
+    org = user.organization
+    Workspace.no_workspace_objects.filter(id=workspace.id).update(is_default=True)
+    org_key = _key(org, None, user, kind="rl_trainer")
+    assert org_key.workspace_id is None
+
+    env_rel = HarnessEnvironmentRelease.no_workspace_objects.create(
+        name="retail_org_key",
+        digest="sha256:" + "c" * 64,
+        object_key="ready/env-org-key",
+        manifest={"name": "retail_org_key"},
+    )
+    suite = HarnessSuiteRelease.no_workspace_objects.create(
+        organization=None,
+        environment=env_rel,
+        name="retail_org_key_suite",
+        digest="sha256:" + "d" * 64,
+        object_key="ready/suite-org-key",
+        manifest={
+            "name": "retail_org_key_suite",
+            "scenarios": [
+                {"key": "s1", "title": "S1", "split": "train"},
+                {"key": "t1", "title": "T1", "split": "test"},
+            ],
+        },
+        splits={"s1": "train", "t1": "test"},
+    )
+
+    monkeypatch.setattr(
+        "simulate.services.rl_sessions.require_admissions_open", lambda: None
+    )
+    monkeypatch.setattr(
+        "simulate.services.rl_sessions.require_rl_usage", lambda *args, **kwargs: None
+    )
+    monkeypatch.setattr(
+        "simulate.services.rl_sessions.ready_suites", lambda **kwargs: [suite]
+    )
+
+    session = rl_sessions.open_session_for(
+        rl_sessions.Playable.of_release(suite),
+        organization=org,
+        api_key=org_key,
+        training_run_name="org-key-run",
+        round_value=1,
+        checkpoint="c1",
+    )
+    assert session.workspace_id == workspace.id
+    assert session.training_run is not None
+    assert session.training_run.workspace_id == workspace.id
+
+    resp = signed_in_client.get(f"/simulate/api/rl-ui/ready/{suite.id}/runs/")
+    assert resp.status_code == 200
+    rows = resp.json()["results"]
+    assert len(rows) == 1
+    assert rows[0]["name"] == "org-key-run"

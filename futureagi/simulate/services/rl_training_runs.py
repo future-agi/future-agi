@@ -64,6 +64,23 @@ def parse_attempt_labels(
     return parsed_run, parsed_round, parsed_checkpoint
 
 
+def resolve_key_workspace(api_key, *, organization=None):
+    """Return the API key's workspace, or the organization's default workspace."""
+    workspace = getattr(api_key, "workspace", None)
+    if workspace is not None:
+        return workspace
+    org = organization or getattr(api_key, "organization", None)
+    if org is None:
+        return None
+    from accounts.models.workspace import Workspace
+
+    return (
+        Workspace.no_workspace_objects.filter(organization=org)
+        .order_by("-is_active", "-is_default", "created_at")
+        .first()
+    )
+
+
 def join_or_create_training_run(
     *,
     organization,
@@ -79,6 +96,11 @@ def join_or_create_training_run(
     """Join an existing ``RlTrainingRun`` or create one; refuse cross-kind mixing."""
     from simulate.services.harness_agent_versions import advisory_xact_lock
 
+    resolved_workspace = (
+        workspace
+        if workspace is not None
+        else resolve_key_workspace(api_key, organization=organization)
+    )
     if environment is not None:
         target_key = f"env:{environment.id}"
     elif suite_release is not None:
@@ -117,8 +139,8 @@ def join_or_create_training_run(
             if run.api_key_id is None and api_key is not None:
                 run.api_key = api_key
                 update_fields.append("api_key")
-            if run.workspace_id is None and workspace is not None:
-                run.workspace = workspace
+            if run.workspace_id is None and resolved_workspace is not None:
+                run.workspace = resolved_workspace
                 update_fields.append("workspace")
             if update_fields:
                 run.save(update_fields=[*update_fields, "updated_at"])
@@ -126,7 +148,7 @@ def join_or_create_training_run(
 
         return RlTrainingRun.no_workspace_objects.create(
             organization=organization,
-            workspace=workspace,
+            workspace=resolved_workspace,
             environment=environment,
             suite_release=suite_release,
             target_key=target_key,
