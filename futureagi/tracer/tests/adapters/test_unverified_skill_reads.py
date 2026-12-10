@@ -621,6 +621,33 @@ def test_availability_redaction_and_types_on_the_stored_row(enabled, as_json):
 
 
 @pytest.mark.unit
+def test_retained_skill_metadata_is_scrubbed_by_nested_content_key():
+    from tracer.utils import pii_scrubber
+
+    token = "<SCRUBBED>"
+
+    def scrub(text: str, *, strict: bool) -> str:
+        return token
+
+    retained = {
+        "langfuse.trace.id": "trace-a",
+        NATIVE_AVAILABILITY: "private availability",
+        "detail": {"content": "private text", "note": "kept"},
+    }
+    with patch.object(pii_scrubber, "scrub_pii_in_string", side_effect=scrub):
+        scrubbed = pii_scrubber._scrub_attributes(
+            {LANGFUSE_SKILLS: retained}, True, None
+        )
+    assert scrubbed == {
+        LANGFUSE_SKILLS: {
+            "langfuse.trace.id": "trace-a",
+            NATIVE_AVAILABILITY: token,
+            "detail": {"content": token, "note": "kept"},
+        }
+    }
+
+
+@pytest.mark.unit
 def test_oversized_native_availability_does_not_evict_source_ids():
     ids = {
         "langfuse.project.id": "project-a",
@@ -686,5 +713,46 @@ def test_wire_tool_arguments_classified_in_both_encodings(tool, key, as_map):
         args.string_value = json.dumps({key: value})
     raw = deserialize_trace_payload(request.SerializeToString(), "protobuf")
     parsed = _parse_otel_request(raw)
+    normalize_span_attributes(parsed)
+    assert _marker(parsed[0]["attributes"]) == _expected("refund-policy", tool)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "tool,first,second",
+    [
+        ("Read", "file_path", "path"),
+        ("Skill", "skill", "name"),
+        ("loadSkill", "skill", "name"),
+    ],
+)
+def test_wire_tool_arguments_keep_bytes_entry_out_of_the_string_choice(
+    tool, first, second
+):
+    """A bytes entry in the argument map is not a string, so the tool call is
+    read from the next argument. Only the tool-argument pass of
+    ``_convert_span_attributes`` keeps it as such; the generic conversion gives
+    its base64 text, which the classifier would take as the first string."""
+    from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
+        ExportTraceServiceRequest,
+    )
+
+    from tracer.utils.parsers import deserialize_trace_payload
+    from tracer.utils.trace_ingestion import _parse_otel_request
+
+    request = ExportTraceServiceRequest()
+    span = request.resource_spans.add().scope_spans.add().spans.add()
+    span.name = "execute_tool " + tool
+    span.attributes.add(key="gen_ai.operation.name").value.string_value = "execute_tool"
+    span.attributes.add(key="gen_ai.tool.name").value.string_value = tool
+    args = span.attributes.add(key="gen_ai.tool.call.arguments").value
+    args.kvlist_value.values.add(key=first).value.bytes_value = b"opaque"
+    value = SKILL_PATH if tool == "Read" else "refund-policy"
+    args.kvlist_value.values.add(key=second).value.string_value = value
+    raw = deserialize_trace_payload(request.SerializeToString(), "protobuf")
+    parsed = _parse_otel_request(raw)
+    arguments = parsed[0]["attributes"]["gen_ai.tool.call.arguments"]
+    assert isinstance(arguments[first], dict)
+    assert arguments[second] == value
     normalize_span_attributes(parsed)
     assert _marker(parsed[0]["attributes"]) == _expected("refund-policy", tool)
