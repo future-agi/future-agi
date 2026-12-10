@@ -27,7 +27,6 @@ from mcp_server.usage_helpers import (
     record_usage,
     update_session_counters,
 )
-from tfc.constants.levels import Level
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
 
@@ -87,19 +86,6 @@ class MCPToolCallView(APIView):
                 build_error_envelope("No workspace context", status_code=403),
                 status=403,
             )
-
-        # This tool skipped authentication's write check, which with no
-        # workspace admits only an organization Admin or Owner; keep that rule.
-        if workspace is None and tool_name == _OPEN_TEMPLATE_TOOL:
-            org_level = user.get_membership_level(organization)
-            if org_level is None or org_level < Level.ADMIN:
-                return Response(
-                    build_error_envelope(
-                        "Ask an admin to add you to a workspace first.",
-                        status_code=403,
-                    ),
-                    status=403,
-                )
 
         # Get tool from registry
         tool = registry.get(tool_name)
