@@ -4,24 +4,6 @@ import django.db.models.deletion
 from django.db import migrations, models
 
 
-def backfill_locked_agent_version(apps, schema_editor):
-    HarnessLockedVersion = apps.get_model("simulate", "HarnessLockedVersion")
-    to_update = []
-    for lock in (
-        HarnessLockedVersion.objects.filter(agent_version__isnull=True)
-        .select_related("environment_version")
-        .iterator(chunk_size=500)
-    ):
-        agent_version_id = getattr(lock.environment_version, "agent_version_id", None)
-        if agent_version_id is not None:
-            lock.agent_version_id = agent_version_id
-            to_update.append(lock)
-    if to_update:
-        HarnessLockedVersion.objects.bulk_update(
-            to_update, ["agent_version_id"], batch_size=500
-        )
-
-
 class Migration(migrations.Migration):
     dependencies = [
         ("simulate", "0166_rl_attempt_record"),
@@ -39,5 +21,4 @@ class Migration(migrations.Migration):
                 to="simulate.agentversion",
             ),
         ),
-        migrations.RunPython(backfill_locked_agent_version, migrations.RunPython.noop),
     ]

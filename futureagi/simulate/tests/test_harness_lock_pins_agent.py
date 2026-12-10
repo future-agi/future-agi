@@ -4,7 +4,7 @@ import importlib
 import json
 
 import pytest
-from django.apps import apps
+from django.db import migrations
 
 from simulate.models import (
     HarnessAgentVersionRuntime,
@@ -65,6 +65,10 @@ def env_with_two_agents(user, workspace, trainer, storage, ready, monkeypatch):
     monkeypatch.setattr(
         "simulate.services.harness_versioning.validation.can_validate",
         lambda *_a, **_kw: False,
+    )
+    monkeypatch.setattr(
+        "simulate.services.harness_versioning.assembly.bundle_ready",
+        lambda *_a, **_kw: True,
     )
     environment = _environment(user, workspace, storage)
     _suite(environment, _scenarios(20))
@@ -264,32 +268,99 @@ def test_old_lock_with_null_agent_version_falls_back_to_environment_default(
     assert run.agent_version_id == agent_b.id
 
 
-def test_backfill_locked_agent_version_migration(env_with_two_agents):
+def test_migration_0167_leaves_existing_locks_null_and_working(
+    env_with_two_agents, started
+):
     env = env_with_two_agents["environment"]
     user = env_with_two_agents["user"]
-    agent_a = env_with_two_agents["agent_a"]
-
-    lock = _lock_env(env, user)
-    HarnessLockedVersion.no_workspace_objects.filter(id=lock.id).update(
-        agent_version=None
-    )
+    agent_b = env_with_two_agents["agent_b"]
+    runtime_b = env_with_two_agents["runtime_b"]
+    client = env_with_two_agents["client"]
 
     migration_mod = importlib.import_module(
         "simulate.migrations.0167_harness_locked_version_agent_version"
     )
-    migration_mod.backfill_locked_agent_version(apps, None)
+    assert not hasattr(migration_mod, "backfill_locked_agent_version")
+    assert len(migration_mod.Migration.operations) == 1
+    op = migration_mod.Migration.operations[0]
+    assert isinstance(op, migrations.AddField)
+    assert op.model_name == "harnesslockedversion"
+    assert op.name == "agent_version"
+    assert op.field.null is True
 
-    lock.refresh_from_db()
-    assert lock.agent_version_id == agent_a.id
-
-    # If environment_version.agent_version is null, backfill leaves it null.
-    env_ver = lock.environment_version
-    env_ver.agent_version = None
-    env_ver.save(update_fields=["agent_version", "updated_at"])
+    # Existing locks created before 0167 remain null and fall back to env.agent_version.
+    lock = _lock_env(env, user)
+    _chat(lock, ENV)
     HarnessLockedVersion.no_workspace_objects.filter(id=lock.id).update(
         agent_version=None
     )
-
-    migration_mod.backfill_locked_agent_version(apps, None)
     lock.refresh_from_db()
     assert lock.agent_version_id is None
+
+    env.agent_version = agent_b
+    env.save(update_fields=["agent_version", "updated_at"])
+
+    assert rl_built._bundle_key(lock) == assembly.bundle_key(
+        runtime_b, lock.environment_version, lock.suite_version
+    )
+    response = client.post(
+        f"{BASE}/runs",
+        json.dumps({"env_name": ENV, "policy": POLICY}),
+        content_type="application/json",
+    )
+    assert response.status_code == 201, response.content
+    run = HostedHarnessJob.no_workspace_objects.get(id=response.json()["run_id"])
+    assert run.agent_version_id == agent_b.id
+
+
+def test_serve_secrets_uses_locked_agent_version_after_default_changes(
+    env_with_two_agents, monkeypatch
+):
+    env = env_with_two_agents["environment"]
+    user = env_with_two_agents["user"]
+    agent_a = env_with_two_agents["agent_a"]
+    agent_b = env_with_two_agents["agent_b"]
+
+    payload = dict(env.payload or {})
+    agent_payload = dict(payload.get("agent") or {})
+    agent_payload["secret_refs"] = {
+        "OPENAI_API_KEY": {
+            "manager": "platform-vault",
+            "key": "agent-version:OPENAI_API_KEY",
+            "purpose": "target_provider",
+        },
+    }
+    payload["agent"] = agent_payload
+    env.payload = payload
+    env.save(update_fields=["payload", "updated_at"])
+
+    lock = _lock_env(env, user)
+
+    env.agent_version = agent_b
+    env.save(update_fields=["agent_version", "updated_at"])
+
+    monkeypatch.setattr(
+        "simulate.services.harness_agent_versions._version_values",
+        lambda _org_id, version_id: {
+            "OPENAI_API_KEY": f"secret-for-{version_id}",
+        },
+    )
+
+    assert rl_built.serve_secrets(lock) == {
+        "OPENAI_API_KEY": {
+            "purpose": "target_provider",
+            "value": f"secret-for-{agent_a.id}",
+        }
+    }
+
+    # Unpinned (older null) lock falls back to the environment's current default.
+    HarnessLockedVersion.no_workspace_objects.filter(id=lock.id).update(
+        agent_version=None
+    )
+    lock.refresh_from_db()
+    assert rl_built.serve_secrets(lock) == {
+        "OPENAI_API_KEY": {
+            "purpose": "target_provider",
+            "value": f"secret-for-{agent_b.id}",
+        }
+    }

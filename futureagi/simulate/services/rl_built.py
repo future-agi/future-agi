@@ -194,15 +194,22 @@ def staged_archives(lock: HarnessLockedVersion) -> list[tuple[str, bytes]]:
 def serve_secrets(lock: HarnessLockedVersion) -> dict[str, dict[str, str]]:
     """The agent's configured secrets and environment as ``/rl/serve`` takes them, alias to
     its purpose and value: what a hosted run of the lock's environment resolves for its
-    agent, by the same resolver. Empty when the agent has none."""
+    pinned agent (falling back to the environment's default for older locks), by the same
+    resolver. Empty when the agent has none."""
     from simulate.services.hosted_harness_gateway import PlatformSecretResolver
 
     job = lock.environment
     refs = ((job.payload or {}).get("agent") or {}).get("secret_refs") or {}
+    resolver = PlatformSecretResolver()
+    resolved = (
+        resolver.resolve(job, agent_version_id=lock.agent_version_id)
+        if lock.agent_version_id is not None
+        else resolver.resolve(job)
+    )
     return {
         alias: {"purpose": refs[alias]["purpose"], "value": value}
         # ALK refuses an empty value, and an agent reads an empty one as unset.
-        for alias, value in PlatformSecretResolver().resolve(job).items()
+        for alias, value in resolved.items()
         if value
     }
 
