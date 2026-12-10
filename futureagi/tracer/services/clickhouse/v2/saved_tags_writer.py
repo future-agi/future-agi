@@ -35,6 +35,7 @@ from __future__ import annotations
 import json
 import re
 import threading
+import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
@@ -71,6 +72,8 @@ TAG_PALETTE: tuple[str, ...] = (
     "#94A3B8",  # slate
 )
 _HEX_COLOR = re.compile(r"#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})")
+# Unicode categories a tag name may not contain: control, format, surrogate.
+_REFUSED_CATEGORIES = frozenset({"Cc", "Cf", "Cs"})
 
 # Column order of the INSERT; must match schema 041.
 SAVED_TAGS_COLUMNS: tuple[str, ...] = (
@@ -103,6 +106,12 @@ def _tag_name(value: Any) -> str:
         raise InvalidTagsError("a tag name must not be empty")
     if len(name) > MAX_TAG_NAME:
         raise InvalidTagsError(f"a tag name can be at most {MAX_TAG_NAME} characters")
+    # Control, format (zero-width, bidi) and lone surrogate characters are
+    # refused: Postgres cannot store a NUL, and the others hide or reorder text.
+    if any(unicodedata.category(char) in _REFUSED_CATEGORIES for char in name):
+        raise InvalidTagsError(
+            "a tag name must not contain control or invisible characters"
+        )
     return name
 
 

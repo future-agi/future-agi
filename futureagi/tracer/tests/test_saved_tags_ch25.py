@@ -67,6 +67,10 @@ REFUSED = [
     pytest.param([{"name": "a", "color": "#ggg"}], id="color-not-hex"),
     pytest.param([{"name": "a", "color": None}], id="color-null"),
     pytest.param([f"t{n}" for n in range(MAX_TAGS + 1)], id="too-many"),
+    pytest.param(["a\x00b"], id="nul-in-name"),
+    pytest.param([{"name": "a\x07b"}], id="control-in-object-name"),
+    pytest.param(["a​b"], id="zero-width-in-name"),
+    pytest.param([{"name": "a‮b"}], id="bidi-override-in-object-name"),
 ]
 
 
@@ -491,6 +495,14 @@ def test_refused_tags_are_a_400_and_nothing_is_written(
     if row is not None:
         row.refresh_from_db()
         assert row.tags == []
+
+
+@pytest.mark.parametrize("tags", [["a\ud800"], [{"name": "\udfffb"}]])
+def test_a_lone_surrogate_in_a_tag_name_is_refused(tags):
+    # A JSON body can carry an unpaired surrogate escape; the test client
+    # cannot encode one, so the rule is checked on the validator itself.
+    with pytest.raises(InvalidTagsError):
+        normalize_tag_items(tags)
 
 
 @pytest.mark.parametrize("kind", ["span", "trace"])
