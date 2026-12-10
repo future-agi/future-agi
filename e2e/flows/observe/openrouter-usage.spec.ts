@@ -1,8 +1,9 @@
-import { request, type Request, type Response, type Page } from '@playwright/test';
+import { request, type Request, type Response, type Page, type TestInfo } from '@playwright/test';
 import { test, expect } from '../../lib/fixtures';
 import { sendTrace, type OtlpAttributes, type SendTraceConfig, type SeededTrace } from '../../lib/otlp';
 import { E2E } from '../../lib/env';
-import { POLL } from '../../lib/state-probe';
+import { POLL, type StateProbe } from '../../lib/state-probe';
+import type { TestActor } from '../../lib/provisioning';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { selectPageSize, pagerButton, waitForCurrentPage, collectGridRowIds } from '../../lib/pager';
 import { CursorPageAccumulator, type ListChunk } from '../../lib/cursor-pages';
@@ -48,34 +49,22 @@ const usage = (tokens: number, cost: number): OtlpAttributes => ({
   'gen_ai.request.model': 'openai/gpt-4o-mini',
 });
 
-test('OBS-E2E-052: OpenRouter-shaped traces keep coherent usage through filters, sorting and details', {
-  tag: ['@flow'],
-  annotation: flowAnnotation({
-    id: 'OBS-E2E-052', area: 'observe',
-    userGoal: 'A developer inspects OpenRouter-shaped traces and trusts content, identities and usage through filtering, sorting and trace/session details',
-    steps: [
-      'ingest empty-root generation/attempt trees, tiny/zero costs, nested summaries, parent-only and independent-call controls',
-      'select Total Tokens greater than 20 in the real Filter panel and cross a real page boundary',
-      'scroll to Tokens and Total Cost, sort each ascending and descending, and compare complete UI/API pages with the independent oracle',
-      'inspect tiny-cost and usage-control trace details',
-      'inspect first-generation session messages and exact Users identities',
-    ],
-    backendChecks: [
-      'A: exact latest source hierarchy, usage, project type and user linkage retain the scoped fixture identities',
-      'B: actual filter/sort requests and two complete pages equal the canonical usage oracle with exact total, stable ties and no duplicates',
-      'C: trace/span/session API precision and UI displays retain positive subprecision costs, nested 18, equal independent calls and parent-only usage',
-      'D: session first-generation messages and Users UI/API identities equal the scoped storage facts',
-    ],
-  }),
-}, async ({ page, actor, probe }, testInfo) => {
+// One scenario, five tests: every test seeds the same OpenRouter-shaped traces and
+// checks the same source facts (step A), then runs one independent part of the
+// flow, so the parts run on separate workers instead of one 230 s test.
+type Fixtures = { page: Page; actor: TestActor; probe: StateProbe };
+type Part = 'list' | 'sort-tokens' | 'sort-cost' | 'details' | 'session';
+
+const scenario = async ({ page, actor, probe }: Fixtures, testInfo: TestInfo, part: Part) => {
   // A: SPAN_VISIBLE 15s; B: unfiltered list/grid check, initial
   // navigation/filter/resize/next/back plus four sorts * three page actions
-  // <= 18 UI_READY; C: 7 detail navigations; D: 3 navigations.
-  // 15 + (18+7+3)*60 + 105s headroom = 1,800s. No retries.
+  // <= 18 UI_READY; C: 7 detail navigations; D: 3 navigations. Each part runs
+  // a share of these, so the old 1,800s bound (15 + (18+7+3)*60 + 105s
+  // headroom) holds for every part. No retries.
   test.setTimeout(1_800_000);
   page.setDefaultTimeout(UI_READY);
   const req = await request.newContext();
-  const prefix = `e2e-obs52-${testInfo.workerIndex}-${Date.now().toString(36)}`;
+  const prefix = `e2e-obs52-${part}-${testInfo.workerIndex}-${Date.now().toString(36)}`;
   const projectName = `${prefix}-project`;
   const experimentName = `${prefix}-experiment`;
   const orUser = `${prefix}-or-user`, plainUser = `${prefix}-plain-user`;
@@ -314,7 +303,7 @@ test('OBS-E2E-052: OpenRouter-shaped traces keep coherent usage through filters,
       return q.project_id === projectId && q.cursor === undefined && (q.page_number ?? 0) === 0
         && !JSON.parse(q.filters || '[]').some((f: any) => f.column_id === 'total_tokens');
     };
-    await test.step('B: unfiltered list API and grid hold every primary trace', async () => {
+    if (part === 'list') await test.step('B: unfiltered list API and grid hold every primary trace', async () => {
       const deadline = Date.now() + UI_READY;
       // Each phase keeps `reserve` ms of the step for the phases after it, so
       // a slow phase fails with its own message rather than the step timeout.
@@ -355,7 +344,7 @@ test('OBS-E2E-052: OpenRouter-shaped traces keep coherent usage through filters,
           .toEqual(exactPrimary);
       } finally { page.off('response', recordRoot); }
     }, { timeout: UI_READY });
-    await test.step('B: actual Total Tokens greater than 20 filter', async () => {
+    const filterStep = () => test.step('B: actual Total Tokens greater than 20 filter', async () => {
       await page.getByRole('button', { name: 'Filter', exact: true }).click();
       await page.getByRole('button', { name: 'Property', exact: true }).click();
       await page.getByPlaceholder('Search properties...').fill('Total Tokens');
@@ -372,23 +361,39 @@ test('OBS-E2E-052: OpenRouter-shaped traces keep coherent usage through filters,
       await expect(page.getByRole('tab', { name: 'Basic', exact: true })).toBeHidden({ timeout: UI_READY });
     }, { timeout: UI_READY });
     let first: TraceRow[];
-    await test.step('B: page size 10 is sent on the wire', async () => {
+    const pageSizeStep = () => test.step('B: page size 10 is sent on the wire', async () => {
       first = await capturePage(() => selectPageSize(page, PAGE_SIZE), r => filtered(r) && wire(r).page_size === PAGE_SIZE);
       expect(first).toHaveLength(PAGE_SIZE);
     }, { timeout: UI_READY });
-    await test.step('B: complete second page has no duplicate or omission', async () => {
-      const second = await captureNextPage();
-      expect([...ids(first), ...ids(second)]).toEqual(canonical.map(c => c.seeded.traceId));
-      expect(browser.accumulator.metadata!.has_more).toBe(false);
-      expect(browser.accumulator.metadata!.total_rows_is_lower_bound).toBe(false);
-      await pagerButton(page, 'Previous page').click();
-      await waitForCurrentPage(page, 1);
-      await expect.poll(() => gridIds(page), { timeout: UI_READY }).toEqual(ids(first));
-    }, { timeout: UI_READY });
+    if (part === 'list') {
+      await filterStep();
+      await pageSizeStep();
+      await test.step('B: complete second page has no duplicate or omission', async () => {
+        const second = await captureNextPage();
+        expect([...ids(first), ...ids(second)]).toEqual(canonical.map(c => c.seeded.traceId));
+        expect(browser.accumulator.metadata!.has_more).toBe(false);
+        expect(browser.accumulator.metadata!.total_rows_is_lower_bound).toBe(false);
+        await pagerButton(page, 'Previous page').click();
+        await waitForCurrentPage(page, 1);
+        await expect.poll(() => gridIds(page), { timeout: UI_READY }).toEqual(ids(first));
+      }, { timeout: UI_READY });
+    }
+    if (part === 'sort-tokens' || part === 'sort-cost') {
+      // The sorts start from the same state the list part leaves: the traces tab
+      // with the real Total Tokens > 20 filter applied and page size 10 selected.
+      await test.step('B: open the traces grid', async () => {
+        await page.goto(`/dashboard/observe/${projectId}/llm-tracing?tab=traces`, { waitUntil: 'domcontentloaded' });
+        await expect(page.getByRole('button', { name: 'Filter', exact: true })).toBeVisible({ timeout: UI_READY });
+        await expect(page.locator('.clean-data-table:visible .ag-center-cols-container .ag-row[row-id]').first()).toBeVisible({ timeout: UI_READY });
+      }, { timeout: UI_READY });
+      await filterStep();
+      await pageSizeStep();
+    }
     for (const [column, label, direction] of [
       ['total_tokens', 'Tokens', 'asc'], ['total_tokens', 'Tokens', 'desc'],
       ['cost', 'Total Cost', 'asc'], ['cost', 'Total Cost', 'desc'],
     ] as const) {
+      if (part !== (column === 'cost' ? 'sort-cost' : 'sort-tokens')) continue;
       let sortedFirst: TraceRow[];
       const expected = [...canonical];
       const value = (c: Case) => column === 'cost' ? c.cost : c.total;
@@ -414,8 +419,8 @@ test('OBS-E2E-052: OpenRouter-shaped traces keep coherent usage through filters,
       }, { timeout: UI_READY });
     }
     page.off('response', recordResponse);
-    await testInfo.attach('filtered-sorted-request', { body: JSON.stringify(lastQuery), contentType: 'application/json' });
-    for (const key of ['tiny', 'small', 'zero', 'nested', 'parent-only', 'equal-calls', 'root-content']) {
+    if (part !== 'details' && part !== 'session') await testInfo.attach('filtered-sorted-request', { body: JSON.stringify(lastQuery), contentType: 'application/json' });
+    if (part === 'details') for (const key of ['tiny', 'small', 'zero', 'nested', 'parent-only', 'equal-calls', 'root-content']) {
       const c = cases.find(c => c.key === key)!;
       await test.step(`C: ${key} trace and span precision`, async () => {
         await page.goto(`/dashboard/observe/${projectId}/llm-tracing?tab=traces`, { waitUntil: 'domcontentloaded' });
@@ -463,7 +468,7 @@ test('OBS-E2E-052: OpenRouter-shaped traces keep coherent usage through filters,
         await testInfo.attach(`detail-${key}`, { body: JSON.stringify(body.result), contentType: 'application/json' });
       }, { timeout: UI_READY });
     }
-    await test.step('C/D: session history uses the first generation messages and canonical precise usage', async () => {
+    if (part === 'session') await test.step('C/D: session history uses the first generation messages and canonical precise usage', async () => {
       await page.goto(`/dashboard/observe/${projectId}/sessions`, { waitUntil: 'domcontentloaded' });
       const sessionId = source.find(r => r.trace_id === cases[0].seeded.traceId)!.trace_session_id!;
       const sessionRows = await actor.api.get<{ result: { table: { session_id: string; total_cost: number; total_tokens: number; first_message: string; last_message: string }[] } }>(SESSIONS,
@@ -504,7 +509,7 @@ test('OBS-E2E-052: OpenRouter-shaped traces keep coherent usage through filters,
         near(sessionRows.result.table.find(r => r.session_id === sid)!.total_cost, c.cost);
       }
     }, { timeout: UI_READY });
-    await test.step('D: Users UI/API equals exact stored identities', async () => {
+    if (part === 'session') await test.step('D: Users UI/API equals exact stored identities', async () => {
       const expected = [orUser, plainUser].sort();
       const stored = await probe.ch<{ user_id: string }>('SELECT user_id FROM end_users FINAL WHERE project_id = {p:UUID} AND is_deleted = 0 ORDER BY user_id', { p: projectId });
       expect(stored.map(r => r.user_id)).toEqual(expected);
@@ -515,4 +520,40 @@ test('OBS-E2E-052: OpenRouter-shaped traces keep coherent usage through filters,
     }, { timeout: UI_READY });
     await testInfo.attach('final-observe', { body: await page.screenshot(), contentType: 'image/png' });
   } finally { await req.dispose(); }
-});
+};
+
+test('OBS-E2E-052: OpenRouter-shaped traces keep coherent usage through filters, sorting and details', {
+  tag: ['@flow'],
+  annotation: flowAnnotation({
+    id: 'OBS-E2E-052', area: 'observe',
+    userGoal: 'A developer inspects OpenRouter-shaped traces and trusts content, identities and usage through filtering, sorting and trace/session details',
+    steps: [
+      'ingest empty-root generation/attempt trees, tiny/zero costs, nested summaries, parent-only and independent-call controls',
+      'select Total Tokens greater than 20 in the real Filter panel and cross a real page boundary',
+      'scroll to Tokens and Total Cost, sort each ascending and descending, and compare complete UI/API pages with the independent oracle',
+      'inspect tiny-cost and usage-control trace details',
+      'inspect first-generation session messages and exact Users identities',
+    ],
+    backendChecks: [
+      'A: exact latest source hierarchy, usage, project type and user linkage retain the scoped fixture identities',
+      'B: actual filter/sort requests and two complete pages equal the canonical usage oracle with exact total, stable ties and no duplicates',
+      'C: trace/span/session API precision and UI displays retain positive subprecision costs, nested 18, equal independent calls and parent-only usage',
+      'D: session first-generation messages and Users UI/API identities equal the scoped storage facts',
+    ],
+  }),
+}, ({ page, actor, probe }, testInfo) => scenario({ page, actor, probe }, testInfo, 'list'));
+
+// The four companion stages carry no @flow tag or new flow id: the catalog
+// requires one id per flow, and these are parts of OBS-E2E-052. Keeping the
+// OBS-E2E-052: prefix preserves quarantine matching (lib/quarantine.ts).
+test('OBS-E2E-052: sort Tokens stage, ascending and descending order across pages',
+  ({ page, actor, probe }, testInfo) => scenario({ page, actor, probe }, testInfo, 'sort-tokens'));
+
+test('OBS-E2E-052: sort Total Cost stage, ascending and descending order across pages',
+  ({ page, actor, probe }, testInfo) => scenario({ page, actor, probe }, testInfo, 'sort-cost'));
+
+test('OBS-E2E-052: details stage, tiny-cost and usage-control trace and span precision',
+  ({ page, actor, probe }, testInfo) => scenario({ page, actor, probe }, testInfo, 'details'));
+
+test('OBS-E2E-052: session and Users stage, first-generation messages and exact identities',
+  ({ page, actor, probe }, testInfo) => scenario({ page, actor, probe }, testInfo, 'session'));

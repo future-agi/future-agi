@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test';
 import { test, expect } from '../../lib/fixtures';
 import { sendTrace } from '../../lib/otlp';
 import { E2E } from '../../lib/env';
@@ -15,6 +16,15 @@ const LISTS = { trace: '/tracer/trace/list_traces_of_session/',
 const METRICS = '/tracer/dashboard/metrics/';
 const VALUES = '/tracer/dashboard/filter_values/';
 const UI_READY = 60_000;
+// Same budget as POLL.CDC_VISIBLE, polled every 1-2s instead of 2-5s: the wait
+// ends within ~2s of the mirror catching up rather than up to 5s later.
+const CDC_POLL = { timeout: 180_000, intervals: [1000, 2000] };
+// Browser pages running the real filter UI at once. Keeping this at 2 stays
+// within the 4-browser single-Granian backend ceiling across 2 CI workers.
+const UI_PAGES = 2;
+// Bound concurrent API reads/writes against the single Granian worker so
+// ClickHouse-backed list replays do not queue into 30s timeouts.
+const API_CONCURRENCY = 3;
 type Value = { value: number | string } | { rating: number } | { text: string } | { selected: string[] };
 type Label = { id: string; name: string; type: string; settings: Record<string, unknown>;
   old: Value; next: Value; filter: [string | number, string | number]; choices: string[] };
@@ -49,6 +59,31 @@ function swapFilterValue(params: Record<string, string>, label: Label) {
     + `replaced ${replaced}: ${params.filters}`);
   return { params: { ...params, filters: JSON.stringify(filters) },
     filter: filters.find(f => f.column_id === label.id)! };
+}
+
+// Runs fn over items with at most `limit` in flight; fn receives a stable slot
+// index so each concurrent task can own one browser page. Stops taking new
+// items after the first failure, waits for active slots to settle so cleanup
+// never races an in-flight call, and rethrows the first failure.
+async function mapSlots<T>(items: T[], limit: number, fn: (item: T, slot: number, index: number) => Promise<void>) {
+  let next = 0;
+  let failed = false;
+  const settled = await Promise.allSettled(
+    Array.from({ length: Math.min(limit, items.length) }, async (_, slot) => {
+      while (!failed) {
+        const index = next++;
+        if (index >= items.length) return;
+        try {
+          await fn(items[index], slot, index);
+        } catch (error) {
+          failed = true;
+          throw error;
+        }
+      }
+    }),
+  );
+  const rejected = settled.find((s): s is PromiseRejectedResult => s.status === 'rejected');
+  if (rejected) throw rejected.reason;
 }
 
 for (const targetKind of ['trace', 'span'] as const) {
@@ -125,13 +160,16 @@ for (const targetKind of ['trace', 'span'] as const) {
           next: { selected: [options[1]] }, filter: [options[0], options[1]] as [string, string], choices: options };
       }),
     ];
-    for (const definition of definitions) {
+    // Independent label creations, bounded and preserving definition order.
+    const createdLabels = new Array<Label>(definitions.length);
+    await mapSlots(definitions, API_CONCURRENCY, async (definition, _slot, index) => {
       const created = await actor.api.post<{ result: { id: string } }>(LABELS, {
         name: definition.name, type: definition.type, project: projectId,
         settings: definition.settings, allow_notes: false,
       });
-      labels.push({ ...definition, id: created.result.id });
-    }
+      createdLabels[index] = { ...definition, id: created.result.id };
+    });
+    labels.push(...createdLabels);
     // Default queues resolve trace-first. An explicit span queue pins its child
     // QueueItem, so the native drawer must submit observation_span, not trace.
     // AnnotationQueueSerializer/create return a bare queue, unlike the default action.
@@ -176,9 +214,11 @@ for (const targetKind of ['trace', 'span'] as const) {
     const url = `/dashboard/observe/${projectId}/llm-tracing?tab=traces&viewMode=%22graph%22${isSpan ? '&selectedTab=spans' : ''}`;
     // Span row IDs are physical tuples; assert unique minted names in the UI and
     // independent span IDs in its captured API. TraceGrid uses plain trace IDs.
-    const cells = page.locator(`.clean-data-table:visible .ag-row [col-id="${isSpan ? 'span_name' : 'trace_name'}"]`);
-    const rowsInGrid = () => cells.evaluateAll((nodes, span) => nodes.map(c => span
+    const cellsOf = (on: Page) => on.locator(`.clean-data-table:visible .ag-row [col-id="${isSpan ? 'span_name' : 'trace_name'}"]`);
+    const rowsOf = (on: Page) => () => cellsOf(on).evaluateAll((nodes, span) => nodes.map(c => span
       ? c.textContent!.trim() : c.closest('.ag-row')!.getAttribute('row-id')).sort(), isSpan);
+    const cells = cellsOf(page);
+    const rowsInGrid = rowsOf(page);
     const initialGrid = isSpan ? ['annotated', 'unannotated'].flatMap(kind =>
       [`${prefix}-${kind}`, `${prefix}-${kind}-child`]).sort() : seeds.map(s => s.traceId).sort();
     let initial: Score[] = [];
@@ -194,7 +234,7 @@ for (const targetKind of ['trace', 'span'] as const) {
     const uiAfterCorrection = labels.find(l => l.type === 'categorical' && l.settings.multi_choice)!;
     // Opens the page, applies one annotation filter through the real filter
     // UI, and checks the response, the grid and an API replay of the request.
-    const filterThroughUi = async (label: Label, phase: 0 | 1, wanted: 0 | 1) => {
+    const filterThroughUi = async (label: Label, phase: 0 | 1, wanted: 0 | 1, page: Page) => {
       await page.goto(url, { waitUntil: 'domcontentloaded' });
       await page.getByRole('button', { name: 'Filter', exact: true }).click();
       await page.getByRole('button', { name: 'Property', exact: true }).first().click();
@@ -229,7 +269,7 @@ for (const targetKind of ['trace', 'span'] as const) {
       const expected = phase === wanted ? [sourceId] : [];
       expect(body.result.table.map(r => r[rowId])).toEqual(expected);
       complete(body);
-      await expect.poll(rowsInGrid, { timeout: UI_READY }).toEqual(phase === wanted ? [isSpan ? targetName : sourceId] : []);
+      await expect.poll(rowsOf(page), { timeout: UI_READY }).toEqual(phase === wanted ? [isSpan ? targetName : sourceId] : []);
       const replay = await actor.api.post<ListPage>(listPath, params);
       complete(replay);
       expect(replay.result.table.map(r => r[rowId])).toEqual(expected);
@@ -302,62 +342,81 @@ for (const targetKind of ['trace', 'span'] as const) {
         if (!phase) initial = facts;
       });
       await test.step(`backend check ${phase ? 4 : 2}: exact latest CDC score`, async () => {
-        await expect.poll(readCH, POLL.CDC_VISIBLE).toEqual(facts);
+        await expect.poll(readCH, CDC_POLL).toEqual(facts);
         await testInfo.attach(`score-storage-${phase}`, { body: JSON.stringify({ postgres: facts, clickhouse: await readCH() }), contentType: 'application/json' });
       });
 
       await test.step(`backend check ${phase ? 5 : 3}: current catalog and native filter parity`, async () => {
-        for (const label of labels) {
+        // Catalog metadata and filter-value choices for every label, bounded.
+        await mapSlots(labels, API_CONCURRENCY, async label => {
           const metadata = await actor.api.post<{ result: { metrics: { property_id: string; output_type: string }[] } }>(METRICS,
             { source: isSpan ? 'spans' : 'traces', category: 'annotation_metric', search: label.name, project_ids: projectId, cursor_mode: true, page_size: 25 });
           expect(metadata.result.metrics.map(m => m.property_id)).toEqual([`annotation:${label.id}`]);
           const values = await actor.api.post<{ result: { values: { value: string }[] } }>(VALUES,
             { source: 'traces', property_id: `annotation:${label.id}`, project_ids: projectId, page_size: 25 });
           expect(values.result.values.map(v => v.value).sort()).toEqual([...label.choices].sort());
-          if (!phase) {
-            // Every label type through the real filter UI once: this captures
-            // the exact wire filter the UI builds for that type.
-            uiFilters.set(label.id, await filterThroughUi(label, 0, 0));
-            continue;
+        });
+        if (!phase) {
+          // Every label type through the real filter UI once: this captures
+          // the exact wire filter the UI builds for that type. Labels are
+          // independent, so UI_PAGES of them run at once, each on its own page.
+          const extra = await Promise.all(Array.from({ length: UI_PAGES - 1 }, () => page.context().newPage()));
+          try {
+            const slots = [page, ...extra];
+            for (const p of extra) p.setDefaultTimeout(UI_READY);
+            await mapSlots(labels, slots.length, async (label, slot) => {
+              uiFilters.set(label.id, await filterThroughUi(label, 0, 0, slots[slot]));
+            });
+          } finally {
+            await Promise.all(extra.map(p => p.close()));
           }
-          // After the correction: the UI-built filter for the OLD value (which
-          // matched in phase 0) must match nothing, and the same filter with
-          // only its value changed to the NEW one must match the target. The
-          // positive match proves the swapped filter is well formed, so the
-          // empty one cannot pass on a malformed body.
-          const captured = uiFilters.get(label.id)!;
-          const swapped = swapFilterValue(captured.params, label);
-          for (const [wanted, params] of [[0, captured.params], [1, swapped.params]] as const) {
-            const replay = await actor.api.post<ListPage>(listPath, params);
-            complete(replay);
-            expect(replay.result.table.map(r => r[rowId])).toEqual(wanted ? [sourceId] : []);
-            await testInfo.attach(`filter-${label.type}-${label.id}-1-${wanted}-api`,
-              { body: JSON.stringify({ params, replay }), contentType: 'application/json' });
-          }
-          savedFilters.push({ labelId: label.id, filter: swapped.filter });
-          if (label.id === uiAfterCorrection.id) {
-            // One full UI pass after the correction, on the label whose drawer
-            // correction is the most involved. Its UI-built filter must equal
-            // the swapped one the other labels are checked with.
-            const ui = await filterThroughUi(label, 1, 1);
-            expect(ui.filter).toEqual(swapped.filter);
-          }
+          return;
         }
+        // Run the single post-correction UI pass alongside bounded API replays
+        // (at most 2 concurrent list replays + 1 UI page = 3 in flight).
+        const uiTargetSwapped = swapFilterValue(uiFilters.get(uiAfterCorrection.id)!.params, uiAfterCorrection);
+        const phase1Settled = await Promise.allSettled([
+          (async () => {
+            const ui = await filterThroughUi(uiAfterCorrection, 1, 1, page);
+            expect(ui.filter).toEqual(uiTargetSwapped.filter);
+          })(),
+          mapSlots(labels, 2, async label => {
+            // After the correction: the UI-built filter for the OLD value (which
+            // matched in phase 0) must match nothing, and the same filter with
+            // only its value changed to the NEW one must match the target. The
+            // positive match proves the swapped filter is well formed, so the
+            // empty one cannot pass on a malformed body.
+            const captured = uiFilters.get(label.id)!;
+            const swapped = label.id === uiAfterCorrection.id ? uiTargetSwapped : swapFilterValue(captured.params, label);
+            for (const [wanted, params] of [[0, captured.params], [1, swapped.params]] as const) {
+              const replay = await actor.api.post<ListPage>(listPath, params);
+              complete(replay);
+              expect(replay.result.table.map(r => r[rowId])).toEqual(wanted ? [sourceId] : []);
+              await testInfo.attach(`filter-${label.type}-${label.id}-1-${wanted}-api`,
+                { body: JSON.stringify({ params, replay }), contentType: 'application/json' });
+            }
+            savedFilters.push({ labelId: label.id, filter: swapped.filter });
+          }),
+        ]);
+        const phase1Rejected = phase1Settled.find((s): s is PromiseRejectedResult => s.status === 'rejected');
+        if (phase1Rejected) throw phase1Rejected.reason;
       });
     }
 
     await test.step('backend check 5: public score soft deletion excludes all corrected matches', async () => {
-      for (const score of initial) await actor.api.delete(`${SCORES}${score.id}/`);
+      await mapSlots(initial, API_CONCURRENCY, async score => {
+        await actor.api.delete(`${SCORES}${score.id}/`);
+      });
       const deleted = await readPG();
       expect(deleted.map(s => ({ id: s.id, deleted: s.deleted })))
         .toEqual(initial.map(s => ({ id: s.id, deleted: 1 })));
-      await expect.poll(readCH, POLL.CDC_VISIBLE).toEqual(deleted);
-      for (const { filter } of savedFilters) {
+      await expect.poll(readCH, CDC_POLL).toEqual(deleted);
+      await mapSlots(savedFilters, API_CONCURRENCY, async ({ filter }) => {
         const result = await actor.api.post<ListPage>(listPath, { project_id: projectId, page_size: 25, cursor_mode: true,
           filters: JSON.stringify([filter]) });
         complete(result);
         expect(result.result.table).toEqual([]);
-      }
+      });
       // Annotation scores are derived data; source spans/traces must be untouched.
       expect(await readSource()).toEqual(sourceBefore);
       expect(await probe.ch('SELECT id FROM traces FINAL WHERE id IN ({a:UUID}, {b:UUID}) ORDER BY toString(id)',
