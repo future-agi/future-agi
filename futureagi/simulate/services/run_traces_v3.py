@@ -404,7 +404,7 @@ def run_usage(execution: TestExecution) -> dict[str, CallUsage] | None:
         return None
     resets = call_resets(execution)
     calls = list(resets)
-    rows = []
+    rows: list[Any] = []
     # The reset pairs go into the query text, so a long run's are sent in chunks to
     # stay under the server's query size limit.
     for start in range(0, max(len(calls), 1), _RESET_PAIRS_PER_READ):
