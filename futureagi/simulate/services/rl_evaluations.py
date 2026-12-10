@@ -114,6 +114,16 @@ def _hosted_target(request, env_name: str | None) -> _Target:
     )
 
 
+def held_out_gates(*, is_ready: bool) -> tuple[bool, bool]:
+    """Return ``(policy_only_enabled, hosted_agent_enabled)`` for UI and API checks."""
+    if is_ready:
+        return True, False
+    return (
+        bool(settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY),
+        bool(settings.RL_TEST_EVALUATION_HOSTED_AGENT),
+    )
+
+
 def _policy_target(request, env_name: str | None) -> _Target:
     playable = rl_sessions.resolve_playable(request, env_name)
     lock = playable.lock
@@ -130,8 +140,12 @@ def _policy_target(request, env_name: str | None) -> _Target:
         workspace = lock.environment.workspace
         target_key = f"lock:{lock.id}"
     else:
+        from simulate.services.rl_training_runs import resolve_key_workspace
+
         organization = request_organization(request)
-        workspace = getattr(getattr(request, "org_api_key", None), "workspace", None)
+        workspace = getattr(request, "workspace", None) or resolve_key_workspace(
+            getattr(request, "org_api_key", None), organization=organization
+        )
         target_key = f"release:{playable.suite_release.id}"
     return _Target(
         env_name=playable.public_name,
@@ -302,6 +316,7 @@ def start_evaluation(
     api_key,
     started_by=None,
     training_run=None,
+    source_run=None,
     auto_started: bool = False,
     idempotency_key: str | None = None,
     env_name: str | None = None,
@@ -434,6 +449,7 @@ def start_evaluation(
             api_key=api_key,
             started_by=started_by,
             training_run=training_run,
+            source_run=source_run,
             auto_started=auto_started,
             policy_base_url=base_url,
             policy_model=model,
@@ -563,6 +579,8 @@ def start_hosted_auto_evaluation(run: HostedHarnessJob) -> RlEvaluation | None:
         return None
     metadata = (run.payload or {}).get("metadata") or {}
     endpoint = metadata.get("policy_endpoint")
+    if run.state != HostedHarnessJob.State.COMPLETED:
+        return None
     if run.split != TaskSplit.TRAIN or not isinstance(endpoint, Mapping):
         return None
     base_url = str(endpoint.get("base_url") or "").strip()
@@ -626,6 +644,19 @@ def start_hosted_auto_evaluation(run: HostedHarnessJob) -> RlEvaluation | None:
 
     idempotency_key = f"rl-auto-eval:{run.id}"
     target_key = f"lock:{lock.id}"
+    training_run_obj = None
+    raw_tr_id = metadata.get("training_run_id")
+    if raw_tr_id:
+        try:
+            tr_uuid = uuid.UUID(str(raw_tr_id))
+        except (TypeError, ValueError):
+            tr_uuid = None
+        if tr_uuid is not None:
+            from simulate.models import RlTrainingRun
+
+            training_run_obj = RlTrainingRun.no_workspace_objects.filter(
+                id=tr_uuid, organization=environment.organization
+            ).first()
     env_name = environment_name(environment)
     release = {
         "environment": {
@@ -676,6 +707,8 @@ def start_hosted_auto_evaluation(run: HostedHarnessJob) -> RlEvaluation | None:
             locked_version=lock,
             target_key=target_key,
             api_key=api_key,
+            training_run=training_run_obj,
+            source_run=run,
             auto_started=True,
             policy_base_url=base_url,
             policy_model="",

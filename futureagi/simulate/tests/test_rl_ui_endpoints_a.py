@@ -511,6 +511,7 @@ def test_scenarios_pass_rules_attempts_and_leak_prevention(
             },
         },
         log_key=f"rl-logs/{workspace.organization_id}/s_new.jsonl",
+        log_error_count=1,
     )
     RlSession.no_workspace_objects.filter(id=s_new.id).update(
         created_at=now - timedelta(minutes=10)
@@ -1288,6 +1289,7 @@ def test_labelled_run_logs_and_scenarios_checkpoint_filters(
         reward=1.0,
         grading={"graded": True, "observations": {"sub_goals": {"r1": True}}},
         log_key=f"rl-logs/{workspace.organization_id}/tr_log.jsonl",
+        log_error_count=1,
     )
     RlSession.no_workspace_objects.create(
         organization=workspace.organization,
@@ -1471,6 +1473,7 @@ def test_ready_suite_all_endpoints_isolation_and_leak_prevention(
             {"tool": "say", "arguments": {"message": "Hello"}, "ok": True, "output": ""}
         ],
         log_key=f"rl-logs/{workspace.organization_id}/ready_tr.jsonl",
+        log_error_count=1,
     )
     s_untagged_nolog = RlSession.no_workspace_objects.create(
         organization=workspace.organization,

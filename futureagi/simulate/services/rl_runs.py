@@ -748,12 +748,12 @@ def _transcript(call, *, include_tool_calls: bool = False) -> list[dict[str, Any
     exchange with each turn in ``content``; a spoken one as transcript lines."""
     lines = [
         {"role": line.speaker_role, "content": line.content}
-        for line in call.transcripts.all()
+        for line in call.transcripts.order_by("start_time_ms", "id")
     ]
     if lines:
         return lines
     out: list[dict[str, Any]] = []
-    for row in call.chat_messages.all():
+    for row in call.chat_messages.order_by("created_at", "id"):
         saw_tool_calls = False
         for item in row.content or []:
             if not isinstance(item, dict):

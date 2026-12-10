@@ -16,6 +16,11 @@ class Migration(migrations.Migration):
         ),
         migrations.AddField(
             model_name="rlsession",
+            name="log_error_count",
+            field=models.PositiveIntegerField(default=0),
+        ),
+        migrations.AddField(
+            model_name="rlsession",
             name="log_key",
             field=models.CharField(blank=True, default="", max_length=512),
         ),

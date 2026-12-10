@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from decimal import Decimal
 from typing import TYPE_CHECKING
-from uuid import UUID, uuid5
+from uuid import UUID
 
 from tfc.ee_gating import is_oss
 
@@ -26,10 +26,7 @@ def credits_by_event_ids(
     """Return ``{event_id: amount_display}`` for ``ai_credits`` rows in ``UsageEventLog``."""
     if is_oss():
         return {}
-    try:
-        from ee.usage.models.usage import UsageEventLog
-    except ImportError:
-        return {}
+    from ee.usage.models.usage import UsageEventLog
     normalized: list[UUID] = []
     for raw in event_ids:
         if not raw:
@@ -50,9 +47,14 @@ def credits_by_event_ids(
     }
 
 
+def _session_is_billable(session: RlSession) -> bool:
+    grading = getattr(session, "grading", None) or {}
+    return bool(grading.get("graded")) or bool(grading.get("customer_spoke"))
+
+
 def session_credits(sessions: Iterable[RlSession]) -> dict[UUID, Decimal | None]:
     """Return ``{session.id: credits_or_None}`` for non-test ``RlSession`` rows."""
-    from simulate.services.rl_sessions import _usage_event_id
+    from simulate.services.rl_sessions import usage_event_id
 
     trainer_sessions = [
         session
@@ -60,20 +62,31 @@ def session_credits(sessions: Iterable[RlSession]) -> dict[UUID, Decimal | None]
         if getattr(session, "test_evaluation_id", None) is None
     ]
     event_by_session = {
-        session.id: _usage_event_id(session) for session in trainer_sessions
+        session.id: usage_event_id(session) for session in trainer_sessions
     }
     by_event = credits_by_event_ids(event_by_session.values())
-    return {
-        session_id: by_event.get(event_id)
-        for session_id, event_id in event_by_session.items()
-    }
+    out: dict[UUID, Decimal | None] = {}
+    for session in trainer_sessions:
+        found = by_event.get(event_by_session[session.id])
+        if found is not None:
+            out[session.id] = found
+        elif session.finished_at is not None and not _session_is_billable(session):
+            out[session.id] = Decimal("0")
+        else:
+            out[session.id] = None
+    return out
 
 
 def hosted_execution_event_ids(
     executions: Iterable[HostedHarnessExecution],
 ) -> dict[UUID, list[UUID]]:
-    """Recompute the billing ``event_id`` values emitted for each ``HostedHarnessExecution``."""
+    """Compute the billable ``event_id`` values emitted for each ``HostedHarnessExecution``."""
     from simulate.models import HostedHarnessAttempt
+    from simulate.services import harness_usage
+    from simulate.services.hosted_harness import (
+        PLATFORM_FAILURE_DOMAINS,
+        is_billable_receipt,
+    )
 
     execution_list = list(executions)
     if not execution_list:
@@ -94,8 +107,13 @@ def hosted_execution_event_ids(
             scenario_key = item.get("scenario_key")
             if not item_id or not scenario_key:
                 continue
+            if item.get("failure_domain") in PLATFORM_FAILURE_DOMAINS:
+                continue
+            amount = item.get("amount")
+            if amount is not None and amount == 0:
+                continue
             try:
-                event_id = uuid5(UUID(str(attempt.id)), str(item_id))
+                event_id = harness_usage.usage_event_id(attempt.id, str(item_id))
             except (TypeError, ValueError):
                 continue
             records_by_job_key.setdefault(
@@ -104,6 +122,16 @@ def hosted_execution_event_ids(
 
     result: dict[UUID, list[UUID]] = {}
     for execution in execution_list:
+        receipt = getattr(execution, "receipt", None)
+        if receipt is not None:
+            body = getattr(receipt, "body", None) or {}
+            if not is_billable_receipt(
+                receipt.status,
+                body.get("call"),
+                (body.get("failure") or {}).get("domain"),
+            ):
+                result[execution.id] = []
+                continue
         exec_key = getattr(execution, "execution_key", None)
         if exec_key:
             key = str(exec_key)
@@ -128,11 +156,19 @@ def hosted_execution_credits(
     executions: Iterable[HostedHarnessExecution],
 ) -> dict[UUID, Decimal | None]:
     """Return ``{execution.id: total_credits_or_None}`` for hosted-agent executions."""
-    event_map = hosted_execution_event_ids(executions)
+    execution_list = list(executions)
+    exec_by_id = {ex.id: ex for ex in execution_list}
+    event_map = hosted_execution_event_ids(execution_list)
     all_ids = [eid for eids in event_map.values() for eid in eids]
     by_event = credits_by_event_ids(all_ids)
     out: dict[UUID, Decimal | None] = {}
     for execution_id, eids in event_map.items():
+        if not eids:
+            ex = exec_by_id[execution_id]
+            out[execution_id] = (
+                Decimal("0") if getattr(ex, "receipt", None) is not None else None
+            )
+            continue
         found = [by_event[eid] for eid in eids if eid in by_event]
         out[execution_id] = sum(found, Decimal("0")) if found else None
     return out

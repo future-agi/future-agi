@@ -115,11 +115,16 @@ def join_or_create_training_run(
         raise ValueError("environment or suite_release is required")
 
     with transaction.atomic():
-        advisory_xact_lock(f"rl-training-run:{organization.id}:{target_key}:{name}")
+        ws_key = str(getattr(resolved_workspace, "id", "") or "")
+        advisory_xact_lock(
+            f"rl-training-run:{organization.id}:{ws_key}:{target_key}:{name}"
+        )
         run = RlTrainingRun.no_workspace_objects.filter(
             organization=organization,
+            workspace=resolved_workspace,
             target_key=target_key,
             name=name,
+            deleted=False,
         ).first()
         if run is not None:
             if run.trains != trains:
@@ -134,6 +139,10 @@ def join_or_create_training_run(
                     status_code=409,
                 )
             update_fields: list[str] = []
+            if run.state == RlTrainingRun.State.FINISHED:
+                run.state = RlTrainingRun.State.RUNNING
+                run.finished_at = None
+                update_fields.extend(["state", "finished_at"])
             if round_value is not None and (
                 run.last_round is None or round_value >= run.last_round
             ):
@@ -185,12 +194,16 @@ def finish_training_run(request, body: Mapping[str, Any]) -> dict[str, Any]:
 
     organization = rl_sessions.request_organization(request)
     key = getattr(request, "org_api_key", None)
-    key_workspace = getattr(key, "workspace", None)
+    key_workspace = resolve_key_workspace(key, organization=organization)
     env_name = body.get("env_name") or request.headers.get("X-Deployment")
 
-    qs = RlTrainingRun.no_workspace_objects.select_related(
-        "environment", "suite_release__environment"
-    ).filter(organization=organization, name=name)
+    qs = rl_sessions.rl_scope(
+        request,
+        RlTrainingRun.no_workspace_objects.select_related(
+            "environment", "suite_release__environment"
+        ).filter(name=name, deleted=False),
+        "environment_id",
+    )
     if env_name:
         playable = rl_sessions.resolve_playable(request, env_name)
         target_key = (
@@ -217,14 +230,10 @@ def finish_training_run(request, body: Mapping[str, Any]) -> dict[str, Any]:
         if not checkpoint_id:
             raise _label_invalid("checkpoint is required when policy is provided.")
         if run.environment is not None:
-            from simulate.models import HarnessLockedVersion
-
             active_lock = (
-                HarnessLockedVersion.no_workspace_objects.filter(
-                    environment=run.environment, unlocked_at__isnull=True
-                )
+                rl_sessions.active_locks(request)
+                .filter(environment=run.environment)
                 .select_related("environment", "environment_version", "suite_version")
-                .order_by("-locked_at")
                 .first()
             )
             if active_lock is not None:
@@ -246,15 +255,23 @@ def finish_training_run(request, body: Mapping[str, Any]) -> dict[str, Any]:
                 status_code=404,
             )
 
+    target_state = (
+        RlTrainingRun.State.CANCELLED
+        if str(body.get("state") or "").strip().lower() == "cancelled"
+        else RlTrainingRun.State.FINISHED
+    )
+
     with transaction.atomic():
         update_fields: list[str] = []
         if checkpoint and checkpoint != run.last_checkpoint:
             run.last_checkpoint = checkpoint
             update_fields.append("last_checkpoint")
-        if run.state != RlTrainingRun.State.FINISHED:
-            run.state = RlTrainingRun.State.FINISHED
-            run.finished_at = timezone.now()
-            update_fields.extend(["state", "finished_at"])
+        if run.state != target_state:
+            run.state = target_state
+            if run.finished_at is None:
+                run.finished_at = timezone.now()
+                update_fields.append("finished_at")
+            update_fields.append("state")
         if update_fields:
             run.save(update_fields=[*update_fields, "updated_at"])
 

@@ -9,7 +9,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from django.conf import settings
+import structlog
 from django.db.models import Count, Q
 
 from simulate.models import (
@@ -21,26 +21,23 @@ from simulate.models import (
     RlSession,
     RlTrainingRun,
 )
-from simulate.models.harness_versioning import HarnessLockedVersion, TaskSplit
-from simulate.selectors import rl_ready
-from simulate.services import rl_built, rl_credits, rl_runs, rl_sessions
+from simulate.models.harness_versioning import TaskSplit
+from simulate.services import (
+    call_evidence,
+    rl_built,
+    rl_credits,
+    rl_evaluations,
+    rl_runs,
+    rl_sessions,
+    rl_ui_runs,
+)
 from simulate.services.harness_environment import environment_sub_goals
 from simulate.services.hosted_harness import HostedHarnessError
 
+logger = structlog.get_logger(__name__)
+
 _DEFAULT_PAGE_SIZE = 50
 _MAX_PAGE_SIZE = 200
-_PASS_REWARD_THRESHOLD = 1.0
-
-
-@dataclass(frozen=True)
-class _UiTarget:
-    """Resolved environment or ready suite release for an RL UI request."""
-
-    environment: HostedHarnessJob | None
-    lock: HarnessLockedVersion | None
-    suite_release: Any
-    playable: rl_sessions.Playable | None
-    ready_sessions: Any = None
 
 
 def _not_locked() -> HostedHarnessError:
@@ -81,53 +78,12 @@ def _resolve_target(
     environment_id=None,
     suite_release_id=None,
     require_lock: bool = True,
-) -> _UiTarget:
-    """Resolve an authored environment (with optional lock) or ready suite release."""
-    if suite_release_id is not None:
-        found = rl_ready.ready_access_release(request, suite_release_id)
-        if found is None:
-            raise HostedHarnessError(
-                "environment_not_found", "No such environment.", status_code=404
-            )
-        suite, sessions = found
-        playable = rl_sessions.Playable.of_release(suite)
-        return _UiTarget(
-            environment=None,
-            lock=None,
-            suite_release=suite,
-            playable=playable,
-            ready_sessions=sessions,
-        )
-
-    environment = (
-        rl_sessions._rl_environments(request).filter(id=environment_id).first()
-    )
-    if environment is None:
-        raise HostedHarnessError(
-            "environment_not_found", "No such environment.", status_code=404
-        )
-    lock = (
-        HarnessLockedVersion.no_workspace_objects.filter(
-            environment=environment, unlocked_at__isnull=True
-        )
-        .select_related("environment_version", "suite_version")
-        .order_by("-locked_at")
-        .first()
-    )
-    if lock is None:
-        if require_lock:
-            raise _not_locked()
-        return _UiTarget(
-            environment=environment,
-            lock=None,
-            suite_release=None,
-            playable=None,
-        )
-    return _UiTarget(
-        environment=environment,
-        lock=lock,
-        suite_release=None,
-        playable=rl_sessions.Playable.of(lock),
+) -> rl_ui_runs.UiTarget:
+    return rl_ui_runs.resolve_ui_target(
+        request,
+        environment_id=environment_id,
+        suite_release_id=suite_release_id,
+        require_lock=require_lock,
     )
 
 
@@ -176,7 +132,7 @@ class _RunFilter:
 
 def _resolve_run_filter(
     request,
-    target: _UiTarget,
+    target: rl_ui_runs.UiTarget,
     run_ref: str | None,
     checkpoint: str | None = None,
 ) -> _RunFilter:
@@ -189,11 +145,9 @@ def _resolve_run_filter(
         return _RunFilter(kind="untagged", checkpoint=clean_ckpt)
     if clean_ref.startswith("hr_"):
         run_id = _parse_uuid(clean_ref[3:])
-        if run_id is None or target.lock is None:
+        if run_id is None or target.environment is None:
             raise _run_not_found()
-        hosted = (
-            rl_runs._path_b_runs().filter(locked_version=target.lock, id=run_id).first()
-        )
+        hosted = rl_ui_runs.target_hosted_jobs_qs(target).filter(id=run_id).first()
         if hosted is None:
             raise _run_not_found()
         return _RunFilter(kind="hosted", hosted_run=hosted, checkpoint=clean_ckpt)
@@ -225,36 +179,23 @@ def _resolve_run_filter(
     raise _run_not_found()
 
 
-def _base_sessions_qs(target: _UiTarget):
-    """All train-split, non-evaluation outside-agent sessions for ``target``.
-
-    Every ``RlSession`` read in the RL UI MUST filter ``test_evaluation__isnull=True``
-    and ``split="train"`` so blind test trials never leak.
-    """
-    if target.ready_sessions is not None:
-        qs = target.ready_sessions.filter(
-            test_evaluation__isnull=True, split=TaskSplit.TRAIN
-        )
-    else:
-        qs = RlSession.no_workspace_objects.filter(
-            locked_version=target.lock,
-            test_evaluation__isnull=True,
-            split=TaskSplit.TRAIN,
-        )
-    return qs.exclude(task="")
+def _base_sessions_qs(
+    target: rl_ui_runs.UiTarget,
+    *,
+    defer_fields: tuple[str, ...] = ("moves", "first_message"),
+):
+    return rl_ui_runs.target_sessions_qs(target, defer_fields=defer_fields)
 
 
 def _filtered_sessions_and_runs(
-    target: _UiTarget,
+    target: rl_ui_runs.UiTarget,
     run_filter: _RunFilter,
+    *,
+    defer_fields: tuple[str, ...] = ("moves", "first_message"),
 ) -> tuple[list[RlSession], list[HostedHarnessJob]]:
     """Return outside-agent sessions and hosted-agent runs matching ``run_filter``."""
-    sessions_qs = _base_sessions_qs(target)
-    runs_qs = (
-        rl_runs._path_b_runs().filter(locked_version=target.lock)
-        if target.lock is not None
-        else HostedHarnessJob.no_workspace_objects.none()
-    )
+    sessions_qs = _base_sessions_qs(target, defer_fields=defer_fields)
+    runs_qs = rl_ui_runs.target_hosted_jobs_qs(target)
 
     if run_filter.kind == "untagged":
         if run_filter.checkpoint is not None:
@@ -281,7 +222,22 @@ def _filtered_sessions_and_runs(
     return list(sessions_qs), list(runs_qs)
 
 
-def _train_scenario_keys(target: _UiTarget) -> set[str]:
+def _is_allowed_train_key(
+    key: str,
+    *,
+    locked_version_id: uuid.UUID | None,
+    target: rl_ui_runs.UiTarget,
+    active_train_keys: set[str],
+    lock_obj=None,
+) -> bool:
+    if target.suite_release is not None or locked_version_id == getattr(
+        target.lock, "id", None
+    ):
+        return key in active_train_keys
+    if lock_obj is None:
+        return False
+    roster = rl_sessions.Playable.of(lock_obj).roster
+    return roster.get(key) == TaskSplit.TRAIN
     if target.playable is None:
         return set()
     return {
@@ -290,7 +246,7 @@ def _train_scenario_keys(target: _UiTarget) -> set[str]:
 
 
 def _scenario_metadata(
-    target: _UiTarget, keys: Iterable[str]
+    target: rl_ui_runs.UiTarget, keys: Iterable[str]
 ) -> dict[str, tuple[str, str | None]]:
     """Return ``{scenario_key: (title, category)}`` matching the environment's Scenarios tab."""
     key_set = set(keys)
@@ -323,7 +279,7 @@ def _scenario_metadata(
     return meta
 
 
-def _sub_goal_metadata(target: _UiTarget) -> dict[str, dict[str, str]]:
+def _sub_goal_metadata(target: rl_ui_runs.UiTarget) -> dict[str, dict[str, str]]:
     """Return ``{rule_name: {"what": str, "kind": "code" | "judge"}}``."""
     if target.environment is None:
         return {}
@@ -337,34 +293,8 @@ def _sub_goal_metadata(target: _UiTarget) -> dict[str, dict[str, str]]:
     }
 
 
-def _session_result(session: RlSession) -> tuple[str, bool, bool, str | None]:
-    """Return ``(result, scored, passed, not_scored_reason)`` for an ``RlSession``."""
-    outcome = session.outcome
-    if outcome in ("complete", "step_limit"):
-        if session.reward is None:
-            return "not_scored", False, False, "grading_error"
-        passed = float(session.reward) >= _PASS_REWARD_THRESHOLD
-        return ("passed" if passed else "failed"), True, passed, None
-    if outcome == "running":
-        return "running", False, False, None
-    if outcome == "cancelled":
-        return "cancelled", False, False, session.cancel_reason or "cancelled"
-    return "not_scored", False, False, "grading_error"
-
-
-def _hosted_result(
-    run: HostedHarnessJob, execution: HostedHarnessExecution
-) -> tuple[str, float | None, bool, bool, str | None]:
-    """Return ``(result, reward, scored, passed, not_scored_reason)`` for a hosted episode."""
-    status, value, reason = rl_runs._attempt_status(run, execution)
-    if status == "complete" and value is not None:
-        passed = float(value) >= _PASS_REWARD_THRESHOLD
-        return ("passed" if passed else "failed"), float(value), True, passed, None
-    if status == "running":
-        return "running", None, False, False, None
-    if status == "cancelled":
-        return "cancelled", None, False, False, reason or "cancelled"
-    return "not_scored", None, False, False, reason or "grading_error"
+_session_result = rl_ui_runs.session_result
+_hosted_result = rl_ui_runs.hosted_result
 
 
 def _session_sub_goals(
@@ -455,8 +385,10 @@ def support(
         require_lock=False,
     )
     if target.suite_release is not None:
-        assert target.playable is not None
+        if target.playable is None:
+            raise _not_locked()
         splits = list(target.playable.roster.values())
+        policy_on, _ = rl_evaluations.held_out_gates(is_ready=True)
         return {
             "locked": True,
             "lock": {
@@ -476,13 +408,18 @@ def support(
                 "reason": "Ready catalogue environments run outside agents only.",
             },
             "held_out": {
-                "available": True,
-                "reason_code": None,
-                "reason": None,
+                "available": policy_on,
+                "reason_code": None if policy_on else "setting_off",
+                "reason": None
+                if policy_on
+                else "Held-out evaluation is turned off for this environment.",
             },
         }
 
-    assert target.environment is not None
+    if target.environment is None:
+        raise HostedHarnessError(
+            "environment_not_found", "No such environment.", status_code=404
+        )
     if target.lock is None or target.playable is None:
         outside_payload: dict[str, Any] = {
             "supported": False,
@@ -538,10 +475,7 @@ def support(
             "reason": exc.message,
         }
 
-    policy_on = bool(
-        getattr(settings, "RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY", False)
-    )
-    hosted_on = bool(getattr(settings, "RL_TEST_EVALUATION_HOSTED_AGENT", False))
+    policy_on, hosted_on = rl_evaluations.held_out_gates(is_ready=False)
     held_out_available = (outside_payload["supported"] and policy_on) or (
         hosted_payload["supported"] and hosted_on
     )
@@ -572,6 +506,8 @@ def scenarios(
     *,
     environment_id=None,
     suite_release_id=None,
+    page: int | None = None,
+    page_size: int | None = None,
 ) -> dict[str, Any]:
     """Return paginated per-scenario pass rates, last-20 outcomes, and top failure."""
     target = _resolve_target(
@@ -583,7 +519,9 @@ def scenarios(
         request.query_params.get("run"),
         request.query_params.get("checkpoint"),
     )
-    sessions, runs = _filtered_sessions_and_runs(target, run_filter)
+    sessions, runs = _filtered_sessions_and_runs(
+        target, run_filter, defer_fields=("moves", "first_message")
+    )
     executions = _executions_for_runs(runs)
     train_keys = _train_scenario_keys(target)
 
@@ -594,7 +532,13 @@ def scenarios(
 
     for session in sessions:
         key = session.task
-        if key not in train_keys:
+        if not _is_allowed_train_key(
+            key,
+            locked_version_id=session.locked_version_id,
+            target=target,
+            active_train_keys=train_keys,
+            lock_obj=session.locked_version,
+        ):
             continue
         _, scored, passed, _ = _session_result(session)
         goals, reasons = _session_sub_goals(session) if scored else ({}, {})
@@ -604,11 +548,19 @@ def scenarios(
 
     for run, execution in executions:
         key = execution.source_scenario.scenario_key
-        if key not in train_keys:
+        if not _is_allowed_train_key(
+            key,
+            locked_version_id=run.locked_version_id,
+            target=target,
+            active_train_keys=train_keys,
+            lock_obj=run.locked_version,
+        ):
             continue
         _, _, scored, passed, _ = _hosted_result(run, execution)
         goals, reasons = (
-            _hosted_sub_goals(execution, lock=target.lock) if scored else ({}, {})
+            _hosted_sub_goals(execution, lock=run.locked_version or target.lock)
+            if scored
+            else ({}, {})
         )
         opened = (
             execution.created_at.isoformat()
@@ -628,7 +580,7 @@ def scenarios(
         scored_count = sum(1 for item in entries if item[2])
         passed_count = sum(1 for item in entries if item[1] == 1)
         not_scored_count = attempts_count - scored_count
-        pass_rate = round(passed_count / scored_count, 6) if scored_count > 0 else None
+        pass_rate = rl_ui_runs.pass_rate(passed_count, scored_count)
         last_20 = [item[1] for item in entries[:20]]
 
         missed_counts: Counter[str] = Counter()
@@ -683,7 +635,10 @@ def scenarios(
             row["scenario"],
         )
     )
-    page, page_size = _parse_pagination(request)
+    if page is None or page_size is None:
+        parsed_page, parsed_size = _parse_pagination(request)
+        page = page if page is not None else parsed_page
+        page_size = page_size if page_size is not None else parsed_size
     return _paginate(rows, page, page_size)
 
 
@@ -695,6 +650,7 @@ def _aggregate_rules(
     executions: list[tuple[HostedHarnessJob, HostedHarnessExecution]],
     train_keys: set[str],
     *,
+    target: rl_ui_runs.UiTarget,
     lock=None,
 ) -> dict[str, dict[str, Any]]:
     stats: dict[str, dict[str, Any]] = {}
@@ -719,7 +675,13 @@ def _aggregate_rules(
                     bucket["sentences"].append(sentence)
 
     for session in sessions:
-        if session.task not in train_keys:
+        if not _is_allowed_train_key(
+            session.task,
+            locked_version_id=session.locked_version_id,
+            target=target,
+            active_train_keys=train_keys,
+            lock_obj=session.locked_version,
+        ):
             continue
         _, scored, _, _ = _session_result(session)
         if not scored:
@@ -729,12 +691,18 @@ def _aggregate_rules(
 
     for run, execution in executions:
         key = execution.source_scenario.scenario_key
-        if key not in train_keys:
+        if not _is_allowed_train_key(
+            key,
+            locked_version_id=run.locked_version_id,
+            target=target,
+            active_train_keys=train_keys,
+            lock_obj=run.locked_version,
+        ):
             continue
         _, _, scored, _, _ = _hosted_result(run, execution)
         if not scored:
             continue
-        goals, reasons = _hosted_sub_goals(execution, lock=lock)
+        goals, reasons = _hosted_sub_goals(execution, lock=run.locked_version or lock)
         _record(key, goals, reasons)
 
     return stats
@@ -756,18 +724,22 @@ def pass_rules(
         request.query_params.get("run"),
         request.query_params.get("checkpoint"),
     )
-    sessions, runs = _filtered_sessions_and_runs(target, run_filter)
+    sessions, runs = _filtered_sessions_and_runs(
+        target, run_filter, defer_fields=("moves", "first_message")
+    )
     executions = _executions_for_runs(runs)
     train_keys = _train_scenario_keys(target)
 
-    stats = _aggregate_rules(sessions, executions, train_keys, lock=target.lock)
+    stats = _aggregate_rules(
+        sessions, executions, train_keys, target=target, lock=target.lock
+    )
     goal_meta = _sub_goal_metadata(target)
 
     results: list[dict[str, Any]] = []
     for rule, bucket in stats.items():
         checked = bucket["checked"]
         passed = bucket["passed"]
-        pass_rate = round(passed / checked, 6) if checked > 0 else None
+        pass_rate = rl_ui_runs.pass_rate(passed, checked)
         info = goal_meta.get(rule, {})
         results.append(
             {
@@ -799,7 +771,16 @@ def _hosted_step_counts(
     executions: list[tuple[HostedHarnessJob, HostedHarnessExecution]],
 ) -> dict[uuid.UUID, int]:
     call_ids = [
-        ex.call_execution_id for _, ex in executions if ex.call_execution_id is not None
+        ex.call_execution_id
+        for run, ex in executions
+        if ex.call_execution_id is not None
+        and _is_allowed_train_key(
+            ex.source_scenario.scenario_key,
+            locked_version_id=run.locked_version_id,
+            target=target,
+            active_train_keys=train_keys,
+            lock_obj=run.locked_version,
+        )
     ]
     if not call_ids:
         return {}
@@ -816,6 +797,8 @@ def attempts(
     *,
     environment_id=None,
     suite_release_id=None,
+    page: int | None = None,
+    page_size: int | None = None,
 ) -> dict[str, Any]:
     """Return paginated attempts list across outside-agent and hosted-agent runs."""
     target = _resolve_target(
@@ -830,9 +813,10 @@ def attempts(
     scenario_filter = (request.query_params.get("scenario") or "").strip() or None
     result_filter = (request.query_params.get("result") or "").strip() or None
 
-    sessions, runs = _filtered_sessions_and_runs(target, run_filter)
+    sessions, runs = _filtered_sessions_and_runs(
+        target, run_filter, defer_fields=("first_message", "grading")
+    )
     executions = _executions_for_runs(runs)
-    train_keys = _train_scenario_keys(target)
 
     # Number 1-based within each run by opened_at ascending.
     sessions_by_group: dict[Any, list[RlSession]] = {}
@@ -864,9 +848,16 @@ def attempts(
     }
     meta = _scenario_metadata(target, all_keys)
 
+    train_keys = _train_scenario_keys(target)
     rows: list[dict[str, Any]] = []
     for session in sessions:
-        if session.task not in train_keys:
+        if not _is_allowed_train_key(
+            session.task,
+            locked_version_id=session.locked_version_id,
+            target=target,
+            active_train_keys=train_keys,
+            lock_obj=session.locked_version,
+        ):
             continue
         if scenario_filter and session.task != scenario_filter:
             continue
@@ -904,7 +895,13 @@ def attempts(
 
     for run, execution in executions:
         key = execution.source_scenario.scenario_key
-        if key not in train_keys:
+        if not _is_allowed_train_key(
+            key,
+            locked_version_id=run.locked_version_id,
+            target=target,
+            active_train_keys=train_keys,
+            lock_obj=run.locked_version,
+        ):
             continue
         if scenario_filter and key != scenario_filter:
             continue
@@ -948,12 +945,15 @@ def attempts(
         )
 
     rows.sort(key=lambda row: row["opened_at"] or "", reverse=True)
-    page, page_size = _parse_pagination(request)
+    if page is None or page_size is None:
+        parsed_page, parsed_size = _parse_pagination(request)
+        page = page if page is not None else parsed_page
+        page_size = page_size if page_size is not None else parsed_size
     return _paginate(rows, page, page_size)
 
 
 def _resolve_attempt(
-    target: _UiTarget, attempt_ref: str
+    target: rl_ui_runs.UiTarget, attempt_ref: str
 ) -> tuple[
     str, RlSession | None, tuple[HostedHarnessJob, HostedHarnessExecution] | None
 ]:
@@ -962,16 +962,22 @@ def _resolve_attempt(
         uid = _parse_uuid(attempt_ref[2:])
         if uid is None:
             raise _attempt_not_found()
-        session = _base_sessions_qs(target).filter(id=uid).first()
+        session = _base_sessions_qs(target, defer_fields=()).filter(id=uid).first()
         if session is None:
             raise _attempt_not_found()
         train_keys = _train_scenario_keys(target)
-        if session.task not in train_keys:
+        if not _is_allowed_train_key(
+            session.task,
+            locked_version_id=session.locked_version_id,
+            target=target,
+            active_train_keys=train_keys,
+            lock_obj=session.locked_version,
+        ):
             raise _attempt_not_found()
         return "outside_agent", session, None
 
     if attempt_ref.startswith("e_"):
-        if target.lock is None:
+        if target.environment is None:
             raise _attempt_not_found()
         uid = _parse_uuid(attempt_ref[2:])
         if uid is None:
@@ -979,7 +985,7 @@ def _resolve_attempt(
         execution = (
             HostedHarnessExecution.no_workspace_objects.filter(
                 call_execution_id=uid,
-                job__in=rl_runs._path_b_runs().filter(locked_version=target.lock),
+                job__in=rl_ui_runs.target_hosted_jobs_qs(target),
             )
             .select_related("job", "source_scenario", "receipt", "call_execution")
             .first()
@@ -987,7 +993,13 @@ def _resolve_attempt(
         if execution is None:
             raise _attempt_not_found()
         train_keys = _train_scenario_keys(target)
-        if execution.source_scenario.scenario_key not in train_keys:
+        if not _is_allowed_train_key(
+            execution.source_scenario.scenario_key,
+            locked_version_id=execution.job.locked_version_id,
+            target=target,
+            active_train_keys=train_keys,
+            lock_obj=execution.job.locked_version,
+        ):
             raise _attempt_not_found()
         return "hosted_agent", None, (execution.job, execution)
 
@@ -1031,76 +1043,54 @@ def _outside_replay(session: RlSession) -> list[dict[str, Any]]:
 
 
 def _hosted_replay(execution: HostedHarnessExecution) -> list[dict[str, Any]]:
-    """Build replay steps from hosted episode chat messages and transcripts."""
+    """Build replay steps from hosted episode transcripts and chat messages via ``rl_runs._transcript``."""
+    if not getattr(execution, "call_execution_id", None):
+        return []
     call = execution.call_execution
+    raw_items = rl_runs._transcript(call, include_tool_calls=True)
     replay: list[dict[str, Any]] = []
-    chat_rows = list(
-        call.chat_messages.order_by("created_at", "id").only("role", "content")
-    )
-    if chat_rows:
-        pending_tools: list[dict[str, Any]] = []
-        for row in chat_rows:
-            for item in row.content or []:
-                if not isinstance(item, Mapping):
-                    continue
-                kind = item.get("kind")
-                if kind == "tool_calls":
-                    calls = item.get("tool_calls") or item.get("calls") or []
-                    if isinstance(calls, list) and calls:
-                        for tc in calls:
-                            if not isinstance(tc, Mapping):
-                                continue
-                            entry = {
-                                "role": "tool",
-                                "tool": str(tc.get("name") or tc.get("tool") or ""),
-                                "arguments": tc.get("arguments") or {},
-                                "ok": True,
-                                "output": None,
-                            }
-                            replay.append(entry)
-                            pending_tools.append(entry)
-                    elif item.get("name") or item.get("tool"):
-                        entry = {
-                            "role": "tool",
-                            "tool": str(item.get("name") or item.get("tool") or ""),
-                            "arguments": item.get("arguments") or {},
-                            "ok": True,
-                            "output": None,
-                        }
-                        replay.append(entry)
-                        pending_tools.append(entry)
-                elif kind == "tool_call_result":
-                    if pending_tools:
-                        target_entry = pending_tools.pop(0)
-                        target_entry["output"] = item.get("content")
-                        if item.get("is_error"):
-                            target_entry["ok"] = False
-                    else:
-                        replay.append(
-                            {
-                                "role": "tool",
-                                "tool": str(item.get("name") or ""),
-                                "arguments": {},
-                                "ok": not bool(item.get("is_error")),
-                                "output": item.get("content"),
-                            }
-                        )
-                else:
-                    raw_role = str(item.get("role") or row.role or "").lower()
-                    role = "customer" if raw_role in ("user", "customer") else "agent"
-                    text = item.get("content") or ""
-                    if text:
-                        replay.append({"role": role, "text": str(text)})
-        return replay
-
-    for line in call.transcripts.order_by("start_time_ms", "id").only(
-        "speaker_role", "content"
-    ):
-        raw_role = (line.speaker_role or "").lower()
-        role = "customer" if raw_role in ("user", "customer") else "agent"
-        if line.content:
-            replay.append({"role": role, "text": str(line.content)})
-    return replay
+    pending_tools: list[dict[str, Any]] = []
+    for item in raw_items:
+        kind = item.get("kind")
+        if kind == "tool_calls":
+            calls = item.get("tool_calls") or []
+            if isinstance(calls, list) and calls:
+                for tc in calls:
+                    if not isinstance(tc, Mapping):
+                        continue
+                    entry = {
+                        "role": "tool",
+                        "tool": str(tc.get("name") or tc.get("tool") or ""),
+                        "arguments": tc.get("arguments") or {},
+                        "ok": True,
+                        "output": None,
+                    }
+                    replay.append(entry)
+                    pending_tools.append(entry)
+        elif kind == "tool_call_result":
+            if pending_tools:
+                target_entry = pending_tools.pop(0)
+                target_entry["output"] = item.get("content")
+                if item.get("is_error"):
+                    target_entry["ok"] = False
+            else:
+                replay.append(
+                    {
+                        "role": "tool",
+                        "tool": str(item.get("name") or ""),
+                        "arguments": {},
+                        "ok": not bool(item.get("is_error")),
+                        "output": item.get("content"),
+                    }
+                )
+        else:
+            raw_role = str(item.get("role") or "").lower()
+            role = "customer" if raw_role in ("user", "customer") else "agent"
+            text = item.get("content") or ""
+            if text:
+                replay.append({"role": role, "text": str(text)})
+    masked, _ = call_evidence._masked(replay)
+    return list(masked)
 
 
 def attempt_detail(
@@ -1159,11 +1149,12 @@ def attempt_detail(
             "has_log": bool(session.log_key),
         }
 
-    assert hosted_pair is not None
+    if hosted_pair is None:
+        raise _attempt_not_found()
     run, execution = hosted_pair
     key = execution.source_scenario.scenario_key
     result_label, value, _, _, not_scored_reason = _hosted_result(run, execution)
-    goals, reasons = _hosted_sub_goals(execution, lock=target.lock)
+    goals, reasons = _hosted_sub_goals(execution, lock=run.locked_version or target.lock)
     rules = [
         {
             "rule": rule,
@@ -1263,13 +1254,23 @@ def attempt_log(
     if kind == "outside_agent" and session is not None:
         if not session.log_key:
             raise _log_not_kept()
+        from minio.error import S3Error
+        from urllib3.exceptions import HTTPError
+
         try:
             lines = _read_session_log_lines(session.log_key)
-        except Exception as exc:  # noqa: BLE001
+        except (S3Error, HTTPError, OSError) as exc:
+            logger.warning(
+                "rl_ui_attempt_log_read_failed",
+                session_id=str(session.id),
+                log_key=session.log_key,
+                exc_info=True,
+            )
             raise _log_not_kept() from exc
         return {"lines": lines, "truncated": bool(session.log_truncated)}
 
-    assert hosted_pair is not None
+    if hosted_pair is None:
+        raise _attempt_not_found()
     _, execution = hosted_pair
     if execution.call_execution_id is None:
         raise _log_not_kept()
@@ -1299,6 +1300,8 @@ def run_logs(
     *,
     environment_id=None,
     suite_release_id=None,
+    page: int | None = None,
+    page_size: int | None = None,
 ) -> dict[str, Any]:
     """Return paginated list of attempts in ``run_ref`` that have a stored log."""
     target = _resolve_target(
@@ -1307,12 +1310,25 @@ def run_logs(
     run_filter = _resolve_run_filter(request, target, run_ref)
     if run_filter.kind == "all":
         raise _run_not_found()
-    sessions, runs = _filtered_sessions_and_runs(target, run_filter)
+    sessions, runs = _filtered_sessions_and_runs(
+        target, run_filter, defer_fields=("moves", "first_message", "grading")
+    )
     executions = _executions_for_runs(runs)
-    train_keys = _train_scenario_keys(target)
 
+    train_keys = _train_scenario_keys(target)
     rows: list[dict[str, Any]] = []
-    logged_sessions = [s for s in sessions if s.log_key and s.task in train_keys]
+    logged_sessions = [
+        s
+        for s in sessions
+        if s.log_key
+        and _is_allowed_train_key(
+            s.task,
+            locked_version_id=s.locked_version_id,
+            target=target,
+            active_train_keys=train_keys,
+            lock_obj=s.locked_version,
+        )
+    ]
     for session in logged_sessions:
         result_label, _, _, _ = _session_result(session)
         rows.append(
@@ -1320,11 +1336,10 @@ def run_logs(
                 "attempt_ref": f"s_{session.id}",
                 "scenario": session.task,
                 "result": result_label,
-                "errors": 0,
+                "errors": session.log_error_count,
                 "finished_at": (
                     session.finished_at.isoformat() if session.finished_at else None
                 ),
-                "_log_key": session.log_key,
                 "_sort": (
                     session.finished_at.isoformat()
                     if session.finished_at
@@ -1337,7 +1352,6 @@ def run_logs(
         ex.call_execution_id
         for _, ex in executions
         if ex.call_execution_id is not None
-        and ex.source_scenario.scenario_key in train_keys
     ]
     if call_ids:
         log_counts = {
@@ -1376,19 +1390,10 @@ def run_logs(
             )
 
     rows.sort(key=lambda row: row["_sort"], reverse=True)
-    page, page_size = _parse_pagination(request)
-    paged = _paginate(rows, page, page_size)
-    for row in paged["results"]:
-        log_key = row.pop("_log_key", None)
+    for row in rows:
         row.pop("_sort", None)
-        if log_key:
-            try:
-                lines = _read_session_log_lines(log_key)
-                row["errors"] = sum(
-                    1
-                    for line in lines
-                    if line.get("level") in ("error", "critical", "fatal")
-                )
-            except Exception:  # noqa: BLE001
-                row["errors"] = 0
-    return paged
+    if page is None or page_size is None:
+        parsed_page, parsed_size = _parse_pagination(request)
+        page = page if page is not None else parsed_page
+        page_size = page_size if page_size is not None else parsed_size
+    return _paginate(rows, page, page_size)

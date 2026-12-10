@@ -252,6 +252,12 @@ class DeleteView(_OrsView):
     def post(self, request):
         session = rl_sessions.session_of(request, _sid(request))
         if session.state == RlSession.State.READY:
+            if (
+                not session.log_key
+                and session.sandbox_session_id
+                and session.test_evaluation_id is None
+            ):
+                rl_sessions.fetch_episode_log(session.id)
             status, content, content_type = rl_sessions.relay_buffered(
                 session, "POST", "delete", b""
             )
@@ -433,11 +439,15 @@ class RlEvaluationsView(_EvaluationView):
         validation_error_response=_evaluation_refused,
     )
     def post(self, request):
+        from simulate.services.rl_training_runs import resolve_key_workspace
+
+        organization = rl_sessions.request_organization(request)
+        api_key = getattr(request, "org_api_key", None)
         evaluation, created = rl_evaluations.start_evaluation(
             request.validated_data,
-            organization=rl_sessions.request_organization(request),
-            workspace=getattr(getattr(request, "org_api_key", None), "workspace", None),
-            api_key=getattr(request, "org_api_key", None),
+            organization=organization,
+            workspace=resolve_key_workspace(api_key, organization=organization),
+            api_key=api_key,
             idempotency_key=request.headers.get("Idempotency-Key", "").strip() or None,
             env_name=request.validated_data.get("env_name")
             or request.headers.get("X-Deployment"),

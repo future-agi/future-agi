@@ -3,6 +3,7 @@ import uuid
 import django.db.models.deletion
 from django.conf import settings
 from django.db import migrations, models
+from django.db.models import Q
 
 
 class Migration(migrations.Migration):
@@ -129,6 +130,17 @@ class Migration(migrations.Migration):
         ),
         migrations.AddField(
             model_name="rlevaluation",
+            name="source_run",
+            field=models.ForeignKey(
+                blank=True,
+                null=True,
+                on_delete=django.db.models.deletion.SET_NULL,
+                related_name="source_evaluations",
+                to="simulate.hostedharnessjob",
+            ),
+        ),
+        migrations.AddField(
+            model_name="rlevaluation",
             name="training_run",
             field=models.ForeignKey(
                 blank=True,
@@ -159,18 +171,20 @@ class Migration(migrations.Migration):
                 to="simulate.rltrainingrun",
             ),
         ),
-        migrations.AddIndex(
+        migrations.AddConstraint(
             model_name="rltrainingrun",
-            index=models.Index(
-                fields=["organization", "environment", "-created_at"],
-                name="idx_rl_training_run_env",
+            constraint=models.UniqueConstraint(
+                condition=Q(deleted=False, workspace__isnull=False),
+                fields=("organization", "workspace", "target_key", "name"),
+                name="uq_rl_training_run_name_ws",
             ),
         ),
         migrations.AddConstraint(
             model_name="rltrainingrun",
             constraint=models.UniqueConstraint(
+                condition=Q(deleted=False, workspace__isnull=True),
                 fields=("organization", "target_key", "name"),
-                name="uq_rl_training_run_name",
+                name="uq_rl_training_run_name_org",
             ),
         ),
     ]

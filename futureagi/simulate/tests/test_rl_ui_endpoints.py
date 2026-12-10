@@ -212,6 +212,7 @@ def test_runs_list_mixed_kinds_delta_and_run_page_by_round_vs_day(
     assert by_ref[f"tr_{tr2.id}"]["trend"] == [1.0, 1.0]
     assert by_ref[f"hr_{hosted_id}"]["trains"] == "agent"
     assert by_ref["untagged"]["kind"] == "untagged"
+    assert by_ref["untagged"]["trend"] == [1.0]
 
     # Run page for tr2 has numeric rounds and no previous_run comparison.
     detail = signed_in_client.get(_ui_url(env.id, f"runs/tr_{tr2.id}/"))
@@ -321,7 +322,11 @@ def test_held_out_start_revoked_key_cap_and_eta_seconds(
     ev = RlEvaluation.no_workspace_objects.get(id=ev_id)
     assert ev.api_key_id == key.id
     assert ev.started_by_id == user.id
+    assert ev.training_run_id == tr.id
     assert ev.auto_started is False
+    filtered_ho = signed_in_client.get(_ui_url(env.id, f"held-out/?run=tr_{tr.id}"))
+    assert filtered_ho.status_code == 200
+    assert [r["evaluation_id"] for r in filtered_ho.json()["results"]] == [str(ev_id)]
 
     # Before any trial finishes, eta_seconds is null.
     ev.state = RlEvaluation.State.RUNNING
@@ -1824,3 +1829,250 @@ def test_org_wide_key_catalogue_training_lands_in_default_workspace_ui(
     rows = resp.json()["results"]
     assert len(rows) == 1
     assert rows[0]["name"] == "org-key-run"
+
+
+@pytest.mark.django_db
+def test_hosted_run_pass_rate_sparkline_and_auto_held_out_linkage(
+    lock, trainer, signed_in_client, monkeypatch, settings
+):
+    """Blocker 2 + 4 + Should-fix 12 + UI gap 3: hosted runs score via _attempt_status,
+    emit sparklines, and auto held-out links source_run & training_run on COMPLETED only."""
+    from simulate.models import (
+        HostedHarnessExecution,
+        HostedHarnessJob,
+        HostedHarnessReceipt,
+        HostedHarnessScenario,
+        RlEvaluation,
+    )
+    from simulate.services import rl_evaluations
+    from simulate.services.hosted_harness_gateway import project_terminal_job_onto_run
+
+    env = lock.environment
+
+    settings.RL_TEST_EVALUATION_HOSTED_AGENT = True
+    monkeypatch.setattr(
+        "simulate.services.rl_evaluations.start_hosted_harness_gateway_workflow",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        "simulate.services.rl_evaluations._launch_hosted",
+        lambda *args, **kwargs: None,
+    )
+
+    # 1. Standalone hosted run with a passing receipt in receipt.body["call"]["policy_calls"]
+    resp = _start(trainer, {"checkpoint": "ckpt-a"})
+    assert resp.status_code == 201
+    hr_job = HostedHarnessJob.no_workspace_objects.get(id=resp.json()["run_id"])
+    scenario = HostedHarnessScenario.no_workspace_objects.filter(
+        job=hr_job, split="train"
+    ).first()
+    if scenario is None:
+        scenario = HostedHarnessScenario.no_workspace_objects.create(
+            organization=env.organization,
+            workspace=env.workspace,
+            job=hr_job,
+            scenario_key="s1",
+            split="train",
+            title="S1",
+        )
+    ex = HostedHarnessExecution.no_workspace_objects.filter(job=hr_job).first()
+    if ex is None:
+        ex = HostedHarnessExecution.no_workspace_objects.create(
+            organization=env.organization,
+            workspace=env.workspace,
+            job=hr_job,
+            source_scenario=scenario,
+            trial_index=1,
+            execution_key="s1",
+        )
+    HostedHarnessReceipt.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        job=hr_job,
+        execution=ex,
+        status="completed",
+        body={"call": {"policy_calls": 1, "reward_definition": "pass_v1"}},
+    )
+
+    runs_res = signed_in_client.get(_ui_url(env.id, "runs/"))
+    assert runs_res.status_code == 200
+    by_ref = {r["run_ref"]: r for r in runs_res.json()["results"]}
+    hr_row = by_ref[f"hr_{hr_job.id}"]
+    assert hr_row["scored"] == 1
+    assert hr_row["passed"] == 1
+    assert hr_row["training_pass_rate"] == 1.0
+    assert hr_row["trend"] == [1.0]
+
+    # Failed job does NOT trigger auto held-out (Should-fix 12).
+    hr_job.state = HostedHarnessJob.State.FAILED
+    hr_job.terminal_at = timezone.now()
+    hr_job.save(update_fields=["state", "terminal_at"])
+    assert rl_evaluations.start_hosted_auto_evaluation(hr_job) is None
+
+    # Completed job triggers auto held-out linked via source_run (Blocker 4).
+    hr_job.state = HostedHarnessJob.State.COMPLETED
+    hr_job.save(update_fields=["state"])
+    ev = rl_evaluations.start_hosted_auto_evaluation(hr_job)
+    assert ev is not None
+    assert ev.source_run_id == hr_job.id
+    assert ev.training_run_id is None
+
+    runs_res2 = signed_in_client.get(_ui_url(env.id, "runs/"))
+    by_ref2 = {r["run_ref"]: r for r in runs_res2.json()["results"]}
+    assert by_ref2[f"hr_{hr_job.id}"]["held_out"]["evaluation_id"] == str(ev.id)
+    ho_list = signed_in_client.get(_ui_url(env.id, f"held-out/?run=hr_{hr_job.id}"))
+    assert ho_list.status_code == 200
+    assert [r["evaluation_id"] for r in ho_list.json()["results"]] == [str(ev.id)]
+
+    # 2. Labelled hosted run links both training_run and source_run.
+    resp2 = _start(trainer, {"training_run": "hosted-tr", "round": 1, "checkpoint": "ckpt-b"})
+    assert resp2.status_code == 201
+    tr_job = HostedHarnessJob.no_workspace_objects.get(id=resp2.json()["run_id"])
+    tr_job.state = HostedHarnessJob.State.COMPLETED
+    tr_job.terminal_at = timezone.now()
+    tr_job.save(update_fields=["state", "terminal_at"])
+    project_terminal_job_onto_run(tr_job, timezone.now())
+    tr_ev = RlEvaluation.no_workspace_objects.get(
+        organization=env.organization, idempotency_key=f"rl-auto-eval:{tr_job.id}"
+    )
+    assert tr_ev.source_run_id == tr_job.id
+    assert tr_ev.training_run is not None
+    assert tr_ev.training_run.name == "hosted-tr"
+
+
+@pytest.mark.django_db
+def test_relock_preserves_older_run_tabs_and_same_org_other_workspace_404(
+    lock, user, signed_in_client
+):
+    """UI gap 4 + Nit: tabs read all locks on the environment after relock, and
+    another workspace in the same org returns 404."""
+    from rest_framework.test import APIClient
+
+    from accounts.models.user import User
+    from accounts.models.workspace import Workspace
+    from simulate.models import HarnessLockedVersion, OrgApiKey, RlTrainingRun
+
+    env = lock.environment
+    lock1 = lock
+    key = OrgApiKey.objects.create(
+        organization=env.organization, workspace=env.workspace, user=user, name="relock-k"
+    )
+
+    tr = RlTrainingRun.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        environment=env,
+        target_key=f"env:{env.id}",
+        name="pre-relock-run",
+        trains=RlTrainingRun.Trains.MODEL,
+        api_key=key,
+    )
+    _make_session(
+        lock1,
+        api_key=key,
+        task="s1",
+        training_run=tr,
+        round_num=1,
+        checkpoint="c1",
+        reward=1.0,
+    )
+
+    # Relock the environment.
+    HarnessLockedVersion.no_workspace_objects.filter(id=lock1.id).update(
+        unlocked_at=timezone.now()
+    )
+    HarnessLockedVersion.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        environment=env,
+        environment_version=lock1.environment_version,
+        suite_version=lock1.suite_version,
+        label="v2",
+        locked_by=user,
+    )
+
+    att = signed_in_client.get(_ui_url(env.id, f"attempts/?run=tr_{tr.id}"))
+    assert att.status_code == 200
+    assert att.json()["count"] == 1
+    sc = signed_in_client.get(_ui_url(env.id, f"scenarios/?run=tr_{tr.id}"))
+    assert sc.status_code == 200
+    assert any(r["attempts"] == 1 for r in sc.json()["results"])
+
+    # Same org, different workspace -> 404.
+    ws_user = User.objects.create(
+        email="other-ws@example.com", organization=env.organization, is_active=True
+    )
+    other_ws = Workspace.objects.create(
+        organization=env.organization,
+        name="Other WS",
+        is_default=False,
+        is_active=True,
+        created_by=ws_user,
+    )
+    ws_client = APIClient()
+    ws_client.force_authenticate(user=ws_user)
+    ws_client.defaults["HTTP_X_WORKSPACE_ID"] = str(other_ws.id)
+    assert ws_client.get(_ui_url(env.id, "runs/")).status_code == 404
+
+
+@pytest.mark.django_db
+def test_workspace_scoped_ready_runs_and_reopen_finished_run(monkeypatch):
+    """Should-fix 4 & 15: two workspaces in one org can use the same run name on a
+    ready release without colliding, and joining a finished run reopens it."""
+    from accounts.models import Organization
+    from accounts.models.user import OrgApiKey, User
+    from accounts.models.workspace import Workspace
+    from simulate.models import HarnessSuiteRelease, RlTrainingRun
+    from simulate.services import rl_training_runs
+
+    org = Organization.objects.create(name="WS Scope Org")
+    user = User.objects.create(email="ws-scope@example.com", organization=org, is_active=True)
+    ws_a = Workspace.objects.create(
+        organization=org, name="WS A", is_default=True, is_active=True, created_by=user
+    )
+    ws_b = Workspace.objects.create(
+        organization=org, name="WS B", is_default=False, is_active=True, created_by=user
+    )
+    key_a = OrgApiKey.objects.create(organization=org, workspace=ws_a, user=user, name="k-a")
+    key_b = OrgApiKey.objects.create(organization=org, workspace=ws_b, user=user, name="k-b")
+    suite = HarnessSuiteRelease.objects.create(
+        organization=None,
+        name="ws_scope_suite",
+        digest="sha256:" + "e" * 64,
+        object_key="ready/ws-scope",
+        manifest={"name": "ws_scope_suite", "scenarios": [{"key": "s1", "split": "train"}]},
+        splits={"s1": "train"},
+    )
+
+    run_a = rl_training_runs.join_or_create_training_run(
+        organization=org,
+        workspace=ws_a,
+        suite_release=suite,
+        name="shared-name",
+        trains=RlTrainingRun.Trains.MODEL,
+        api_key=key_a,
+    )
+    run_b = rl_training_runs.join_or_create_training_run(
+        organization=org,
+        workspace=ws_b,
+        suite_release=suite,
+        name="shared-name",
+        trains=RlTrainingRun.Trains.MODEL,
+        api_key=key_b,
+    )
+    assert run_a.id != run_b.id
+
+    RlTrainingRun.no_workspace_objects.filter(id=run_a.id).update(
+        state=RlTrainingRun.State.FINISHED, finished_at=timezone.now()
+    )
+    reopened = rl_training_runs.join_or_create_training_run(
+        organization=org,
+        workspace=ws_a,
+        suite_release=suite,
+        name="shared-name",
+        trains=RlTrainingRun.Trains.MODEL,
+        api_key=key_a,
+    )
+    assert reopened.id == run_a.id
+    assert reopened.state == RlTrainingRun.State.RUNNING
+    assert reopened.finished_at is None

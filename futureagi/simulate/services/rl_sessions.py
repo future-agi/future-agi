@@ -1511,7 +1511,7 @@ def close_session(session: RlSession) -> None:
     )
 
 
-def _delete_sandbox(session_id) -> bool:
+def _delete_sandbox(session_id, *, fetch_log: bool = True) -> bool:
     """Delete a session's sandbox and record it. A failure records nothing, so the sweep
     retries; the session's own outcome is never touched here."""
     session = RlSession.no_workspace_objects.get(id=session_id)
@@ -1520,7 +1520,8 @@ def _delete_sandbox(session_id) -> bool:
     if not session.provider_ref or session.sandbox_deleted_at is not None:
         return True
     if (
-        not session.log_key
+        fetch_log
+        and not session.log_key
         and session.sandbox_session_id
         and session.test_evaluation_id is None
     ):
@@ -1604,7 +1605,7 @@ def sweep_sessions() -> dict[str, int]:
     )
     deleted = 0
     for session_id in pending:
-        if _delete_sandbox(session_id):
+        if _delete_sandbox(session_id, fetch_log=False):
             deleted += 1
         else:
             RlSession.no_workspace_objects.filter(id=session_id).update(
@@ -2611,6 +2612,12 @@ def fetch_episode_log(session_id) -> bool:
         return False
 
     payload, truncated = _cap_jsonl_bytes(rows, _LOG_MAX_BYTES)
+    error_count = sum(
+        1
+        for row in rows
+        if isinstance(row, Mapping)
+        and str(row.get("level") or "info").lower() in ("error", "critical", "fatal")
+    )
     key = f"rl-logs/{session.organization_id}/{session.id}.jsonl"
     try:
         client = get_storage_client()
@@ -2636,7 +2643,11 @@ def fetch_episode_log(session_id) -> bool:
             .select_related("locked_version")
             .get(id=session_id)
         )
-        updates: dict[str, Any] = {"log_key": key, "log_truncated": truncated}
+        updates: dict[str, Any] = {
+            "log_key": key,
+            "log_truncated": truncated,
+            "log_error_count": error_count,
+        }
         if (
             isinstance(reasons, Mapping)
             and reasons
@@ -2867,10 +2878,13 @@ def _valid_usage_record(session: RlSession, record: Any) -> dict | None:
     return dict(serializer.validated_data)
 
 
-def _usage_event_id(session: RlSession) -> uuid.UUID:
+def usage_event_id(session: RlSession) -> uuid.UUID:
     # The charge is keyed on the session, not on the sandbox record's own id (which only satisfies
     # the serializer), so a repeated terminal answer with any record id is still one charge.
     return uuid.uuid5(uuid.UUID(str(session.id)), "rl-episode")
+
+
+_usage_event_id = usage_event_id
 
 
 def _judge_usage_record(session: RlSession) -> dict:

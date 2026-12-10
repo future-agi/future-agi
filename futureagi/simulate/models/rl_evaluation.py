@@ -110,6 +110,13 @@ class RlEvaluation(BaseModel):
         blank=True,
         related_name="evaluations",
     )
+    source_run = models.ForeignKey(
+        "simulate.HostedHarnessJob",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="source_evaluations",
+    )
     auto_started = models.BooleanField(default=False)
     started_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,

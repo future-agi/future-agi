@@ -10,6 +10,7 @@ from __future__ import annotations
 import uuid
 
 from django.db import models
+from django.db.models import Q
 
 from accounts.models import Organization
 from accounts.models.user import OrgApiKey
@@ -69,13 +70,13 @@ class RlTrainingRun(BaseModel):
         db_table = "simulate_rl_training_run"
         constraints = [
             models.UniqueConstraint(
-                fields=["organization", "target_key", "name"],
-                name="uq_rl_training_run_name",
+                fields=["organization", "workspace", "target_key", "name"],
+                condition=Q(deleted=False, workspace__isnull=False),
+                name="uq_rl_training_run_name_ws",
             ),
-        ]
-        indexes = [
-            models.Index(
-                fields=["organization", "environment", "-created_at"],
-                name="idx_rl_training_run_env",
+            models.UniqueConstraint(
+                fields=["organization", "target_key", "name"],
+                condition=Q(deleted=False, workspace__isnull=True),
+                name="uq_rl_training_run_name_org",
             ),
         ]

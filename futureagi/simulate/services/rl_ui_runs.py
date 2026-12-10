@@ -46,6 +46,43 @@ def _refuse(
     return HostedHarnessError(code, message, status_code=status_code, details=details)
 
 
+_PASS_REWARD_THRESHOLD = 1.0
+
+
+def pass_rate(passed: int, scored: int) -> float | None:
+    return round(passed / scored, 4) if scored > 0 else None
+
+
+def session_result(session: RlSession) -> tuple[str, bool, bool, str | None]:
+    """Return ``(result, scored, passed, not_scored_reason)`` for an ``RlSession``."""
+    outcome = session.outcome
+    if outcome in ("complete", "step_limit"):
+        if session.reward is None:
+            return "not_scored", False, False, "grading_error"
+        passed = float(session.reward) >= _PASS_REWARD_THRESHOLD
+        return ("passed" if passed else "failed"), True, passed, None
+    if outcome == "running":
+        return "running", False, False, None
+    if outcome == "cancelled":
+        return "cancelled", False, False, session.cancel_reason or "cancelled"
+    return "not_scored", False, False, "grading_error"
+
+
+def hosted_result(
+    run: HostedHarnessJob, execution: HostedHarnessExecution
+) -> tuple[str, float | None, bool, bool, str | None]:
+    """Return ``(result, reward, scored, passed, not_scored_reason)`` for a hosted episode."""
+    status, value, reason = rl_runs._attempt_status(run, execution)
+    if status == "complete" and value is not None:
+        passed = float(value) >= _PASS_REWARD_THRESHOLD
+        return ("passed" if passed else "failed"), float(value), True, passed, None
+    if status == "running":
+        return "running", None, False, False, None
+    if status == "cancelled":
+        return "cancelled", None, False, False, reason or "cancelled"
+    return "not_scored", None, False, False, reason or "grading_error"
+
+
 @dataclass(frozen=True)
 class UiTarget:
     organization: Any
@@ -57,6 +94,7 @@ class UiTarget:
     target_key: str
     run_target_key: str
     roster: dict[str, str]
+    playable: Any = None
     ready_sessions: Any = None
 
 
@@ -65,6 +103,7 @@ def resolve_ui_target(
     *,
     environment_id: uuid.UUID | None = None,
     suite_release_id: uuid.UUID | None = None,
+    require_lock: bool = True,
 ) -> UiTarget:
     """Resolve and scope an authored environment or ready catalogue release."""
     if environment_id is not None:
@@ -74,15 +113,26 @@ def resolve_ui_target(
         if environment is None:
             raise _refuse("environment_not_found", "No such environment.", 404)
         lock = (
-            HarnessLockedVersion.no_workspace_objects.filter(
-                environment=environment, unlocked_at__isnull=True
-            )
+            rl_sessions.active_locks(request)
+            .filter(environment=environment)
             .select_related("environment", "environment_version", "suite_version")
-            .order_by("-locked_at")
             .first()
         )
         if lock is None:
-            raise _refuse("not_locked", "This environment has no active lock.", 409)
+            if require_lock:
+                raise _refuse("not_locked", "This environment has no active lock.", 409)
+            return UiTarget(
+                organization=environment.organization,
+                workspace=environment.workspace,
+                environment=environment,
+                lock=None,
+                suite_release=None,
+                env_name=environment_name(environment),
+                target_key=f"env:{environment.id}",
+                run_target_key=f"env:{environment.id}",
+                roster={},
+                playable=None,
+            )
         playable = rl_sessions.Playable.of(lock)
         return UiTarget(
             organization=environment.organization,
@@ -94,6 +144,7 @@ def resolve_ui_target(
             target_key=f"lock:{lock.id}",
             run_target_key=f"env:{environment.id}",
             roster=dict(playable.roster),
+            playable=playable,
         )
 
     if suite_release_id is not None:
@@ -118,6 +169,7 @@ def resolve_ui_target(
             target_key=f"release:{suite.id}",
             run_target_key=f"release:{suite.id}",
             roster=dict(playable.roster),
+            playable=playable,
             ready_sessions=ready_sessions,
         )
 
@@ -134,28 +186,36 @@ def _paginate(
     return total, page, page_size, items[start : start + page_size]
 
 
-def _target_sessions_qs(target: UiTarget):
-    """Every RlSession read filters test_evaluation__isnull=True and split='train'."""
+def target_sessions_qs(
+    target: UiTarget, *, defer_fields: tuple[str, ...] = ("moves", "first_message", "grading")
+):
+    """Every RlSession read filters test_evaluation__isnull=True, split='train', and task!=''."""
     base = RlSession.no_workspace_objects.filter(
         organization=target.organization,
         test_evaluation__isnull=True,
         split=TaskSplit.TRAIN,
-    ).exclude(task="", state__in=(RlSession.State.CLOSED, RlSession.State.EXPIRED))
+    ).exclude(task="")
+    if defer_fields:
+        base = base.defer(*defer_fields)
     if target.environment is not None:
         return base.filter(locked_version__environment=target.environment)
     if target.workspace is None:
         return base.none()
     release_qs = (
-        target.ready_sessions.filter(split=TaskSplit.TRAIN)
+        target.ready_sessions.filter(
+            test_evaluation__isnull=True, split=TaskSplit.TRAIN
+        ).exclude(task="")
         if target.ready_sessions is not None
         else base.filter(
             suite_release=target.suite_release, locked_version__isnull=True
         )
     )
+    if defer_fields:
+        release_qs = release_qs.defer(*defer_fields)
     return release_qs.filter(workspace=target.workspace)
 
 
-def _target_hosted_jobs_qs(target: UiTarget):
+def target_hosted_jobs_qs(target: UiTarget):
     """Train-split hosted runs for this target, excluding blind test evaluations."""
     if target.environment is None:
         return HostedHarnessJob.no_workspace_objects.none()
@@ -176,6 +236,10 @@ def _target_hosted_jobs_qs(target: UiTarget):
             ),
         )
     )
+
+
+_target_sessions_qs = target_sessions_qs
+_target_hosted_jobs_qs = target_hosted_jobs_qs
 
 
 def _job_ui_state(state: str) -> str:
@@ -208,10 +272,7 @@ class _AttemptPoint:
 
 
 def _session_point(session: RlSession) -> _AttemptPoint:
-    scored = (
-        session.outcome in ("complete", "step_limit") and session.reward is not None
-    )
-    passed = scored and float(session.reward or 0.0) >= 1.0
+    _, scored, passed, _ = session_result(session)
     finished = session.finished_at is not None or session.state in (
         RlSession.State.CLOSED,
         RlSession.State.EXPIRED,
@@ -236,16 +297,7 @@ def _job_points(job: HostedHarnessJob) -> list[_AttemptPoint]:
     for execution in job.scenario_executions.all():
         receipt = getattr(execution, "receipt", None)
         call_exec = getattr(execution, "call_execution", None)
-        scored = False
-        passed = False
-        if receipt is not None:
-            reward_val, _ = rl_runs.reward(
-                receipt.status,
-                getattr(call_exec, "policy_calls", None) if call_exec else None,
-            )
-            if reward_val is not None:
-                scored = True
-                passed = float(reward_val) >= 1.0
+        _, _, scored, passed, _ = hosted_result(job, execution)
         opened_at = (
             getattr(call_exec, "started_at", None)
             or getattr(call_exec, "created_at", None)
@@ -319,8 +371,8 @@ def held_out_view(ev: RlEvaluation, *, run_ref: str | None = None) -> dict[str, 
     if resolved_ref is None:
         if ev.training_run_id is not None:
             resolved_ref = f"tr_{ev.training_run_id}"
-        elif ev.run_id is not None:
-            resolved_ref = f"hr_{ev.run_id}"
+        elif ev.source_run_id is not None:
+            resolved_ref = f"hr_{ev.source_run_id}"
     trains = "agent" if ev.mode == RlEvaluation.Mode.HOSTED_AGENT else "model"
     return {
         "evaluation_id": str(ev.id),
@@ -428,8 +480,8 @@ def _build_run_entries(
     for ev in evals:
         if ev.training_run_id is not None:
             evals_by_tr[ev.training_run_id].append(ev)
-        if ev.run_id is not None:
-            evals_by_job[ev.run_id].append(ev)
+        if ev.source_run_id is not None:
+            evals_by_job[ev.source_run_id].append(ev)
 
     entries: list[dict[str, Any]] = []
 
@@ -541,17 +593,18 @@ def _build_run_entries(
         attempts = len(pts)
         scored = sum(1 for p in pts if p.scored)
         passed = sum(1 for p in pts if p.passed)
-        pass_rate = round(passed / scored, 4) if scored > 0 else None
+        pass_rate_val = pass_rate(passed, scored)
         by_round = _by_round_points(pts)
         round_rows = [r for r in by_round if r["round"] is not None]
-        trend = [r["pass_rate"] for r in round_rows[-10:] if r["pass_rate"] is not None]
+        trend_source = round_rows if round_rows else by_round
+        trend = [r["pass_rate"] for r in trend_source[-10:] if r["pass_rate"] is not None]
 
         held_out_latest = _eval_summary(entry["evals"][0]) if entry["evals"] else None
         entry["attempts"] = attempts
         entry["scored"] = scored
         entry["passed"] = passed
         entry["not_scored"] = attempts - scored
-        entry["training_pass_rate"] = pass_rate
+        entry["training_pass_rate"] = pass_rate_val
         entry["rounds"] = len(round_rows)
         entry["trend"] = trend
         entry["by_round"] = by_round
@@ -659,7 +712,7 @@ def list_held_out(
         if entry["training_run"] is not None:
             qs = qs.filter(training_run=entry["training_run"])
         elif entry["hosted_job"] is not None:
-            qs = qs.filter(run=entry["hosted_job"])
+            qs = qs.filter(source_run=entry["hosted_job"])
         else:
             qs = qs.none()
     items = [held_out_view(ev, run_ref=run_ref) for ev in qs]
@@ -742,6 +795,7 @@ def start_held_out(request, target: UiTarget, body: dict[str, Any]) -> dict[str,
     entries = _build_run_entries(target)
 
     training_run_obj = None
+    source_run_obj = None
     run_key = None
     if run_ref is not None:
         entry = _find_entry(entries, run_ref)
@@ -751,6 +805,8 @@ def start_held_out(request, target: UiTarget, body: dict[str, Any]) -> dict[str,
                 f"Run '{run_ref}' trains {entry['trains']}, not {trains}.",
                 400,
             )
+        training_run_obj = entry["training_run"]
+        source_run_obj = entry["hosted_job"]
         run_key = _entry_api_key(entry, organization=target.organization)
     else:
         matching = [e for e in entries if e["trains"] == trains]
@@ -789,9 +845,10 @@ def start_held_out(request, target: UiTarget, body: dict[str, Any]) -> dict[str,
         api_key=run_key,
         started_by=request.user,
         training_run=training_run_obj,
+        source_run=source_run_obj,
         auto_started=False,
         env_name=target.env_name,
-        request=None,
+        request=request,
     )
     return held_out_view(ev, run_ref=run_ref)
 

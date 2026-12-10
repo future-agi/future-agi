@@ -266,7 +266,7 @@ def test_old_lock_with_null_agent_version_falls_back_to_environment_default(
     assert run.agent_version_id == agent_b.id
 
 
-def test_migration_0167_leaves_existing_locks_null_and_working(
+def test_migration_0170_leaves_existing_locks_null_and_working(
     env_with_two_agents, started
 ):
     env = env_with_two_agents["environment"]

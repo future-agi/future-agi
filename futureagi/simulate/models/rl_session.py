@@ -105,6 +105,7 @@ class RlSession(BaseModel):
     # Object storage key for the episode's sandbox log (JSONL), and whether it hit the 256 KB cap.
     log_key = models.CharField(max_length=512, blank=True, default="")
     log_truncated = models.BooleanField(default=False)
+    log_error_count = models.PositiveIntegerField(default=0)
     # Why a session that never finished stopped: closed, expired, key_revoked, unlocked,
     # sandbox_lost, boot_failed.
     cancel_reason = models.CharField(max_length=32, blank=True, default="")

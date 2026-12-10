@@ -7,115 +7,30 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from simulate.serializers.rl_ui import (
+    RlUiAttemptDetailSerializer,
+    RlUiAttemptListSerializer,
+    RlUiAttemptLogSerializer,
+    RlUiAttemptsQuerySerializer,
     RlUiCompareQuerySerializer,
     RlUiCompareSerializer,
     RlUiHeldOutListSerializer,
     RlUiHeldOutQuerySerializer,
     RlUiHeldOutSerializer,
     RlUiHeldOutStartRequestSerializer,
+    RlUiPassRuleListSerializer,
     RlUiRunDetailSerializer,
     RlUiRunListSerializer,
+    RlUiRunLogListSerializer,
+    RlUiRunScopedQuerySerializer,
     RlUiRunsQuerySerializer,
+    RlUiScenarioListSerializer,
+    RlUiScenariosQuerySerializer,
+    RlUiSupportSerializer,
 )
 from simulate.services import rl_ui, rl_ui_runs
 from simulate.services.hosted_harness import HostedHarnessError
-from simulate.views.rl_front_door import _RlAccessScreenView
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.errors import format_validation_error
-
-
-class RlUiSupportView(_RlAccessScreenView):
-    """Training support, active lock summary, unserved scenarios, and held-out availability."""
-
-    def get(self, request, environment_id=None, suite_release_id=None):
-        return Response(
-            rl_ui.support(
-                request,
-                environment_id=environment_id,
-                suite_release_id=suite_release_id,
-            )
-        )
-
-
-class RlUiScenariosView(_RlAccessScreenView):
-    """Per-scenario pass rates, last-20 outcomes, and most common failure."""
-
-    def get(self, request, environment_id=None, suite_release_id=None):
-        return Response(
-            rl_ui.scenarios(
-                request,
-                environment_id=environment_id,
-                suite_release_id=suite_release_id,
-            )
-        )
-
-
-class RlUiPassRulesView(_RlAccessScreenView):
-    """Per-rule pass rates and common failure sentences across scored train attempts."""
-
-    def get(self, request, environment_id=None, suite_release_id=None):
-        return Response(
-            rl_ui.pass_rules(
-                request,
-                environment_id=environment_id,
-                suite_release_id=suite_release_id,
-            )
-        )
-
-
-class RlUiAttemptsView(_RlAccessScreenView):
-    """Paginated attempts list across outside-agent and hosted-agent runs."""
-
-    def get(self, request, environment_id=None, suite_release_id=None):
-        return Response(
-            rl_ui.attempts(
-                request,
-                environment_id=environment_id,
-                suite_release_id=suite_release_id,
-            )
-        )
-
-
-class RlUiAttemptDetailView(_RlAccessScreenView):
-    """Attempt detail, pass rules, failure sentences, and replay."""
-
-    def get(self, request, attempt_ref, environment_id=None, suite_release_id=None):
-        return Response(
-            rl_ui.attempt_detail(
-                request,
-                attempt_ref,
-                environment_id=environment_id,
-                suite_release_id=suite_release_id,
-            )
-        )
-
-
-class RlUiAttemptLogView(_RlAccessScreenView):
-    """Stored sandbox or call log for one attempt."""
-
-    def get(self, request, attempt_ref, environment_id=None, suite_release_id=None):
-        return Response(
-            rl_ui.attempt_log(
-                request,
-                attempt_ref,
-                environment_id=environment_id,
-                suite_release_id=suite_release_id,
-            )
-        )
-
-
-class RlUiRunLogsView(_RlAccessScreenView):
-    """Paginated list of attempts in a run that have a stored log."""
-
-    def get(self, request, run_ref, environment_id=None, suite_release_id=None):
-        return Response(
-            rl_ui.run_logs(
-                request,
-                run_ref,
-                environment_id=environment_id,
-                suite_release_id=suite_release_id,
-            )
-        )
 
 
 class _RlUiView(APIView):
@@ -138,15 +53,10 @@ class _RlUiView(APIView):
 
     @staticmethod
     def _page_args(request) -> tuple[int, int]:
-        try:
-            page = int(request.query_params.get("page", 1))
-        except (TypeError, ValueError):
-            page = 1
-        try:
-            page_size = int(request.query_params.get("page_size", 50))
-        except (TypeError, ValueError):
-            page_size = 50
-        return page, page_size
+        params = getattr(request, "validated_query_data", None)
+        if isinstance(params, dict):
+            return int(params.get("page") or 1), int(params.get("page_size") or 50)
+        return 1, 50
 
 
 def _held_out_refused(errors: dict) -> Response:
@@ -157,6 +67,128 @@ def _held_out_refused(errors: dict) -> Response:
         format_validation_error(errors),
     )
     return Response(refused.as_dict(), status=refused.status_code)
+
+
+class RlUiSupportView(_RlUiView):
+    """Training support, active lock summary, unserved scenarios, and held-out availability."""
+
+    @validated_request(responses={200: RlUiSupportSerializer})
+    def get(self, request, environment_id=None, suite_release_id=None):
+        return Response(
+            rl_ui.support(
+                request,
+                environment_id=environment_id,
+                suite_release_id=suite_release_id,
+            )
+        )
+
+
+class RlUiScenariosView(_RlUiView):
+    """Per-scenario pass rates, last-20 outcomes, and most common failure."""
+
+    @validated_request(
+        query_serializer=RlUiScenariosQuerySerializer,
+        responses={200: RlUiScenarioListSerializer},
+    )
+    def get(self, request, environment_id=None, suite_release_id=None):
+        page, page_size = self._page_args(request)
+        return Response(
+            rl_ui.scenarios(
+                request,
+                environment_id=environment_id,
+                suite_release_id=suite_release_id,
+                page=page,
+                page_size=page_size,
+            )
+        )
+
+
+class RlUiPassRulesView(_RlUiView):
+    """Per-rule pass rates and common failure sentences across scored train attempts."""
+
+    @validated_request(
+        query_serializer=RlUiRunScopedQuerySerializer,
+        responses={200: RlUiPassRuleListSerializer},
+    )
+    def get(self, request, environment_id=None, suite_release_id=None):
+        return Response(
+            rl_ui.pass_rules(
+                request,
+                environment_id=environment_id,
+                suite_release_id=suite_release_id,
+            )
+        )
+
+
+class RlUiAttemptsView(_RlUiView):
+    """Paginated attempts list across outside-agent and hosted-agent runs."""
+
+    @validated_request(
+        query_serializer=RlUiAttemptsQuerySerializer,
+        responses={200: RlUiAttemptListSerializer},
+    )
+    def get(self, request, environment_id=None, suite_release_id=None):
+        page, page_size = self._page_args(request)
+        return Response(
+            rl_ui.attempts(
+                request,
+                environment_id=environment_id,
+                suite_release_id=suite_release_id,
+                page=page,
+                page_size=page_size,
+            )
+        )
+
+
+class RlUiAttemptDetailView(_RlUiView):
+    """Attempt detail, pass rules, failure sentences, and replay."""
+
+    @validated_request(responses={200: RlUiAttemptDetailSerializer})
+    def get(self, request, attempt_ref, environment_id=None, suite_release_id=None):
+        return Response(
+            rl_ui.attempt_detail(
+                request,
+                attempt_ref,
+                environment_id=environment_id,
+                suite_release_id=suite_release_id,
+            )
+        )
+
+
+class RlUiAttemptLogView(_RlUiView):
+    """Stored sandbox or call log for one attempt."""
+
+    @validated_request(responses={200: RlUiAttemptLogSerializer})
+    def get(self, request, attempt_ref, environment_id=None, suite_release_id=None):
+        return Response(
+            rl_ui.attempt_log(
+                request,
+                attempt_ref,
+                environment_id=environment_id,
+                suite_release_id=suite_release_id,
+            )
+        )
+
+
+class RlUiRunLogsView(_RlUiView):
+    """Paginated list of attempts in a run that have a stored log."""
+
+    @validated_request(
+        query_serializer=RlUiRunsQuerySerializer,
+        responses={200: RlUiRunLogListSerializer},
+    )
+    def get(self, request, run_ref, environment_id=None, suite_release_id=None):
+        page, page_size = self._page_args(request)
+        return Response(
+            rl_ui.run_logs(
+                request,
+                run_ref,
+                environment_id=environment_id,
+                suite_release_id=suite_release_id,
+                page=page,
+                page_size=page_size,
+            )
+        )
 
 
 class RlUiRunsView(_RlUiView):
