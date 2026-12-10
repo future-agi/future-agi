@@ -349,6 +349,8 @@ const NULLABLE_REFS = {
   AgentDefinitionListPaginatedResponse: [],
   // An agent without linked observability has no Observe project.
   AgentDefinitionListResponse: ["observe_project"],
+  // Tracing setup hints omit entry when absent.
+  AgentTracingSetup: [],
   // Global sample folders have no organization, workspace, parent or creator.
   // No nested refs; listed so those fields' x-nullable keeps null.
   PromptFolder: [],
@@ -2085,7 +2087,10 @@ export type ${jsonAlias} = JsonValueApi;`,
       [`"piece": zod.enum(['agent', 'environment', 'suite'])`, "piece"],
       ['"bundle_cached": zod.boolean()', "bundle_cached"],
       [`"split": zod.enum(['train', 'test'])`, "split"],
-      [`"blocked_code": zod.enum(['production_only', 'all_cases_blocked'])`, "blocked_code"],
+      [
+        `"blocked_code": zod.enum(['production_only', 'all_cases_blocked'])`,
+        "blocked_code",
+      ],
     ]) {
       zod = assertReplaceInNamedBlock(
         zod,
