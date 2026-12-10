@@ -1791,7 +1791,9 @@ describe("revise from failures", () => {
     );
   });
 
-  it("names a proposal check's two arms and never offers to revise the proposal", () => {
+  // A finished proposal check whose proposal failed a test case, in the decision state where a
+  // draft run offers a revision.
+  const proposalCheckRun = () => {
     Object.assign(api.run.data, {
       assistProposalId: "proposal-1",
       base: { draftRevision: 7, version: null, digest: "sha256:base" },
@@ -1800,15 +1802,66 @@ describe("revise from failures", () => {
       validityReasons: ["assistance_exposure"],
       answerComparisons: [{ baseline: "base", matchedCases: 1, expectedCases: 1, deltaPercentagePoints: null }],
     });
-    api.run.data.decision.state = "diagnostic";
+    api.run.data.decision.state = "needs_changes";
     api.results.data.results[0].variants[1].variant = "base";
     failTestedAttempt();
+  };
+
+  it("names a proposal check's two arms and never offers to revise the proposal", () => {
+    proposalCheckRun();
     mount(<TestRunResults skillId={ids.skill} runId={ids.run} onReviseFailures={vi.fn()} />);
     const table = screen.getByRole("table", { name: "Test case comparisons" });
     expect(within(table).getByRole("columnheader", { name: "Proposal" })).toBeInTheDocument();
     expect(within(table).getByRole("columnheader", { name: "Base draft r7" })).toBeInTheDocument();
     expect(
       screen.getByText(/Against Base draft r7: 1\/1 matched test cases · No answer delta reported/),
+    ).toBeInTheDocument();
+    expect(reviseAction()).toBeNull();
+  });
+
+  it("never offers to revise a proposal from a failed attempt in its drawer", () => {
+    const results = (
+      <TestRunResults
+        skillId={ids.skill}
+        runId={ids.run}
+        initialCaseId={ids.case}
+        initialAttemptId={ids.attempt}
+        onReviseFailures={vi.fn()}
+      />
+    );
+    const drawer = () =>
+      screen.getByRole("dialog", { name: "Eligible refund" });
+    const drawerActions = () =>
+      within(drawer()).queryAllByRole("button", {
+        name: "Revise from failures",
+      });
+    api.attempt.data.answerVerdict = "fail";
+    // The same failed attempt of a draft run is offered from the drawer.
+    mount(results);
+    expect(drawerActions()).not.toHaveLength(0);
+    cleanup();
+    proposalCheckRun();
+    mount(results);
+    // The attempt evidence has loaded beside where the action would be.
+    expect(
+      within(drawer()).getAllByRole("button", { name: "Review this check" }),
+    ).not.toHaveLength(0);
+    expect(drawerActions()).toHaveLength(0);
+  });
+
+  it("is not offered once the run's detailed evidence has expired", () => {
+    api.run.data.decision.state = "needs_changes";
+    api.run.data.payloadExpired = true;
+    failTestedAttempt();
+    mount(
+      <TestRunResults
+        skillId={ids.skill}
+        runId={ids.run}
+        onReviseFailures={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByText(/Detailed evidence expired. Summary counts/),
     ).toBeInTheDocument();
     expect(reviseAction()).toBeNull();
   });
