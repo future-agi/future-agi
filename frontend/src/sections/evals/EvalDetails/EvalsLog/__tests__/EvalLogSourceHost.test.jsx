@@ -564,9 +564,14 @@ describe("eval-owned source host", () => {
     },
   );
 
-  it.each(["unavailable", "ambiguous_reference", "ready"])(
-    "S05 revalidates a generic trace 400 and renders %s correctly",
-    async (status) => {
+  // A missing trace answers 404; older servers answered 400.
+  const missingTraceCases = [404, 400].flatMap((code) =>
+    ["unavailable", "ambiguous_reference", "ready"].map((s) => [code, s]),
+  );
+
+  it.each(missingTraceCases)(
+    "S05 revalidates a missing trace (%i) and renders %s correctly",
+    async (code, status) => {
       axios.get.mockImplementation(async (url) => {
         if (url === endpoints.develop.eval.getEvalLogs)
           return enriched(
@@ -574,7 +579,7 @@ describe("eval-owned source host", () => {
               ? { status }
               : ready,
           );
-        throw { statusCode: 400 };
+        throw { statusCode: code };
       });
       mount();
       await activate();
