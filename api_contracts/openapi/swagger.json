@@ -103617,7 +103617,8 @@
         "/tracer/observation-span/update-tags/": {
             "post": {
                 "operationId": "tracer_observation-span_update_tags",
-                "description": "Update tags for an observation span.",
+                "summary": "Update tags for a span of one of the caller's projects.",
+                "description": "The saved-tags table is written for any span that exists, with or\nwithout a Postgres row, and is written first so a failed write leaves\nPostgres untouched. A Postgres row is kept in step.",
                 "parameters": [
                     {
                         "name": "data",
@@ -109784,7 +109785,8 @@
         "/tracer/trace/{id}/tags/": {
             "patch": {
                 "operationId": "tracer_trace_update_tags",
-                "description": "Update tags for a trace.",
+                "summary": "Update tags for a trace of one of the caller's projects.",
+                "description": "The saved-tags table is written for any trace that exists, with or\nwithout a Postgres row, and is written first so a failed write leaves\nPostgres untouched. A Postgres row is kept in step.",
                 "parameters": [
                     {
                         "name": "data",
