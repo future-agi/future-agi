@@ -23,6 +23,7 @@ from rest_framework.settings import api_settings
 from rest_framework.test import APIClient
 
 from tfc.settings.settings import MIDDLEWARE as DEPLOYED_MIDDLEWARE
+from tfc.views import health as health_view
 
 URL = "/health/auth/"
 OK_BODY = {"status": True, "result": "auth-stack-ok"}
@@ -56,6 +57,17 @@ def deployed_middleware():
     """The middleware a deployment runs (the test settings trim it)."""
     with override_settings(MIDDLEWARE=DEPLOYED_MIDDLEWARE):
         yield
+
+
+@pytest.fixture(autouse=True)
+def probe_every_request():
+    """These tests check the probes themselves, so every request probes
+    afresh. Sharing a result across requests is tested in
+    test_auth_health_probe_reuse.py."""
+    health_view._auth_probe_result.clear()
+    with patch.object(health_view, "_AUTH_PROBE_RESULT_SECONDS", 0):
+        yield
+    health_view._auth_probe_result.clear()
 
 
 @pytest.fixture

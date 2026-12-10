@@ -276,7 +276,7 @@ def test_migration_0167_leaves_existing_locks_null_and_working(
     client = env_with_two_agents["client"]
 
     migration_mod = importlib.import_module(
-        "simulate.migrations.0167_harness_locked_version_agent_version"
+        "simulate.migrations.0170_harness_locked_version_agent_version"
     )
     assert not hasattr(migration_mod, "backfill_locked_agent_version")
     assert len(migration_mod.Migration.operations) == 1
@@ -286,7 +286,7 @@ def test_migration_0167_leaves_existing_locks_null_and_working(
     assert op.name == "agent_version"
     assert op.field.null is True
 
-    # Existing locks created before 0167 remain null and fall back to env.agent_version.
+    # Existing locks created before 0170 remain null and fall back to env.agent_version.
     lock = _lock_env(env, user)
     _chat(lock, ENV)
     HarnessLockedVersion.no_workspace_objects.filter(id=lock.id).update(
