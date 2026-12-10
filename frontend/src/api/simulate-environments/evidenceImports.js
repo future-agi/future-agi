@@ -79,9 +79,10 @@ const refreshImports = (queryClient, envId) => {
   });
 };
 // Every import review of the environment: one import's change can move another's
-// cases, as a discard that makes another import's repeat the case to draft. A read
-// still under way is dropped first, since it answers from before the change.
-const refreshReviews = async (queryClient, envId) => {
+// cases, as a discard or a Reject that makes another import's copy the case to
+// draft. A read still under way is dropped first, since it answers from before
+// the change.
+export const refreshReviews = async (queryClient, envId) => {
   const queryKey = evidenceImportKey(envId).slice(0, 2);
   await queryClient.cancelQueries({ queryKey });
   return queryClient.invalidateQueries({ queryKey });

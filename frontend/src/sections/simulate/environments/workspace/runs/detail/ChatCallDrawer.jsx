@@ -511,6 +511,8 @@ export default function ChatCallDrawer({
                 focusLineId={logFocus}
                 loading={Boolean(trialLogQuery?.isLoading)}
                 error={trialLogQuery?.error ?? null}
+                onRetry={trialLogQuery?.refetch}
+                retrying={Boolean(trialLogQuery?.isFetching)}
                 onDownload={trialLog ? trialLogQuery?.download : undefined}
                 onLoadMore={
                   trialLogQuery?.hasMore ? trialLogQuery.loadMore : undefined
