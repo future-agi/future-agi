@@ -290,18 +290,20 @@ test('EVAL-E2E-003: typed executed evaluations retain exact native results and r
     await attach('authoring-and-execution-boundary', { authoringApproved: true, runtimeSafetyGate: 'evalBackground opt-in: awaited before provisioning and every dispatch',
       specProof: 'No managed/negative/restored proof was performed during authoring',
       plannedFamilies: families.map(({ templateId, configId, ...f }) => f) });
-    // Seed ingestion needs only the collector; template creation (and the multi-choice UI edit) needs
-    // only the actor. They are independent, so run them together and bind the configs afterwards, once
-    // the project exists. The two traces stay sequential: the first one creates the project.
-    const ingestSeeds = async () => {
-      for (const i of [0, 1]) {
-        seeds.push(await sendTrace(req, { collectorUrl: E2E.collectorUrl,
-          apiKey: actor.apiKey, secretKey: actor.secretKey, projectName: prefix,
-          rootName: rootNames[i], childName: childNames[i],
-          childAttributes: { ...Object.fromEntries(families.map(f => [f.attribute, f.answers[i]])), eval3_marker: markers[i] } }));
-        await attach(`source-${i}`, { seed: seeds[i], rootName: rootNames[i], childName: childNames[i],
-          marker: markers[i], organizationId: actor.organizationId, workspaceId: actor.workspaceId });
-      }
+    // Send both OTLP traces before template POSTs and UI navigation: the first trace
+    // auto-creates the project, and bursting create-v2 calls + page.goto alongside
+    // sendTrace stalls POST /v1/traces past otlp-delivery.ts's 30s DELIVERY_MS budget.
+    for (const i of [0, 1]) {
+      seeds.push(await sendTrace(req, { collectorUrl: E2E.collectorUrl,
+        apiKey: actor.apiKey, secretKey: actor.secretKey, projectName: prefix,
+        rootName: rootNames[i], childName: childNames[i],
+        childAttributes: { ...Object.fromEntries(families.map(f => [f.attribute, f.answers[i]])), eval3_marker: markers[i] } }));
+      await attach(`source-${i}`, { seed: seeds[i], rootName: rootNames[i], childName: childNames[i],
+        marker: markers[i], organizationId: actor.organizationId, workspaceId: actor.workspaceId });
+    }
+    // ClickHouse/Postgres settlement polls hit storage directly, so overlap them with bounded
+    // template creation (and the multi-choice UI edit) and bind configs once projectId is verified.
+    const waitForSeedsSettled = async () => {
       const sourceStrings = idBindings(seeds.map(s => s.traceId), 'String');
       const sourceUUIDs = idBindings(seeds.map(s => s.traceId), 'UUID');
       await expect.poll(async () => (await probe.ch<{ id: string }>(
@@ -366,19 +368,34 @@ test('EVAL-E2E-003: typed executed evaluations retain exact native results and r
       }
     };
     // Wait for every parallel sibling before throwing so finally { req.dispose() }
-    // never races a still-running sendTrace or API call on fast failure.
+    // never races a still-running API call on fast failure.
     const settleTuple = async <T extends readonly Promise<unknown>[]>(promises: [...T]): Promise<{ [K in keyof T]: Awaited<T[K]> }> => {
       const settled = await Promise.allSettled(promises);
       const rejected = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
       if (rejected) throw rejected.reason;
       return settled.map(r => (r as PromiseFulfilledResult<unknown>).value) as { [K in keyof T]: Awaited<T[K]> };
     };
-    await settleTuple([ingestSeeds(), ...families.map(createTemplate)]);
-    await settleTuple(families.map(async f => {
+    const runPool = async <T>(items: readonly T[], limit: number, worker: (item: T) => Promise<void>) => {
+      let next = 0;
+      let failed = false;
+      const settled = await Promise.allSettled(Array.from({ length: Math.min(limit, items.length) }, async () => {
+        while (!failed) {
+          const index = next++;
+          if (index >= items.length) return;
+          try { await worker(items[index]); } catch (err) { failed = true; throw err; }
+        }
+      }));
+      const rejected = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+      if (rejected) throw rejected.reason;
+    };
+    // Start the multi-choice UI flow in slot 0 while slot 1 creates the API-only templates one at a time.
+    const templateOrder = [...families.filter(f => f.key === 'multi'), ...families.filter(f => f.key !== 'multi')];
+    await settleTuple([waitForSeedsSettled(), runPool(templateOrder, 2, createTemplate)]);
+    await runPool(families, 2, async f => {
       f.configId = await createConfig(f.templateId, f.name, { answer: f.attribute, marker: 'eval3_marker' });
       await attach(`binding-${f.key}`, { templateId: f.templateId, configId: f.configId, projectId,
         modelId: mockModel.id, model: mockModel.model });
-    }));
+    });
 
     await test.step('backend check 1: exact definition, task and source/config scope', async () => {
       for (const f of families) {
@@ -850,17 +867,19 @@ test('EVAL-E2E-003: typed executed evaluations retain exact native results and r
         return { malformedTemplate, malformedConfig, malformedTask };
       };
       const invalidNames = [`${prefix}-invalid-unknown-child`, `${prefix}-invalid-empty-child`];
-      const semanticRun = async () => {
-        // The project exists by now, so the two traces cannot race on creating it.
-        const invalidSeeds: SeededTrace[] = await Promise.all([0, 1].map(i => sendTrace(req, { collectorUrl: E2E.collectorUrl,
+      // Send both OTLP traces sequentially before issuing backend template/config/task writes
+      // so POST /v1/traces never contends with malformedRun for the 30s OTLP delivery budget.
+      const invalidSeeds: SeededTrace[] = [];
+      for (const i of [0, 1]) {
+        invalidSeeds.push(await sendTrace(req, { collectorUrl: E2E.collectorUrl,
           apiKey: actor.apiKey, secretKey: actor.secretKey, projectName: prefix,
           rootName: `${prefix}-invalid-${i}-root`, childName: invalidNames[i],
           childAttributes: { ...Object.fromEntries(families.map(f => [f.attribute, f.invalidAnswers[i]])),
-            eval3_marker: `invalid-${i}-${suffix}` } })));
-        for (const i of [0, 1]) {
-          await attach(`invalid-source-${i}`, { seed: invalidSeeds[i], childName: invalidNames[i],
-            inputs: Object.fromEntries(families.map(f => [f.attribute, f.invalidAnswers[i]])) });
-        }
+            eval3_marker: `invalid-${i}-${suffix}` } }));
+        await attach(`invalid-source-${i}`, { seed: invalidSeeds[i], childName: invalidNames[i],
+          inputs: Object.fromEntries(families.map(f => [f.attribute, f.invalidAnswers[i]])) });
+      }
+      const semanticRun = async () => {
         const invalidBindings = idBindings(invalidSeeds.map(s => s.traceId), 'String');
         await expect.poll(async () => (await probe.ch<{ id: string }>(
           `SELECT id FROM spans FINAL WHERE trace_id IN (${invalidBindings.sql}) ORDER BY id`,
@@ -875,10 +894,9 @@ test('EVAL-E2E-003: typed executed evaluations retain exact native results and r
           expect(JSON.parse(source[0].attributes)).toMatchObject({
             ...Object.fromEntries(families.map(f => [f.attribute, f.invalidAnswers[i]])), eval3_marker: `invalid-${i}-${suffix}` });
         }
-        const semanticTask = await createTask('semantic-invalid', families.map(f => f.configId), invalidSeeds);
-        return { invalidSeeds, semanticTask };
+        return createTask('semantic-invalid', families.map(f => f.configId), invalidSeeds);
       };
-      const [{ malformedTemplate, malformedConfig, malformedTask }, { invalidSeeds, semanticTask }] =
+      const [{ malformedTemplate, malformedConfig, malformedTask }, semanticTask] =
         await settleTuple([malformedRun(), semanticRun()]);
       const bad = await readPG([malformedTask, semanticTask]);
       await attach('invalid-postgres-actual', bad); // Capture actual success/error BEFORE assertions.
