@@ -220,12 +220,14 @@ def _voice_call_log(span, raw_log: dict, span_attrs: dict) -> dict:
         OSError,
     ) as e:
         # The payload carries phone numbers and a message can echo it: log the
-        # type as a field, and leave the message to the traceback.
+        # class and sanitized frames only, never the message or exc_info.
+        from tfc.utils.safe_traceback import sanitized_exception_traceback
+
         logger.warning(
             "voice_call_log_unavailable",
             span_id=str(getattr(span, "id", "")),
             error_type=type(e).__name__,
-            exc_info=True,
+            exception_traceback=sanitized_exception_traceback(e),
         )
         return {}
     return processed if isinstance(processed, dict) else {}

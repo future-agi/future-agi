@@ -8,6 +8,8 @@ own text, which the backend writes. Synthetic data only.
 
 import json
 import uuid
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 from django.utils import timezone
@@ -463,6 +465,267 @@ def test_a_plain_value_error_gives_the_fixed_reason():
     error = ValueError(f"judge said: {MARKER}")
 
     assert _run_failure_text(error) == EVALUATION_FAILED_REASON
+
+
+PHONE = "+15550100999"
+PROVIDER_MARKER = "synthetic-provider-body-91c2"
+
+
+def _raise_with_marker():
+    return RuntimeError(f"provider replied 500: {PROVIDER_MARKER}")
+
+
+# -- 7. The voice call-log fallback logs no payload text ---------------------
+
+
+def test_a_voice_call_log_parse_error_logs_no_payload_text(mocker):
+    from tracer.utils.eval import _voice_call_log
+
+    mocker.patch(
+        "tracer.services.observability_providers."
+        "ObservabilityService.process_raw_logs",
+        side_effect=ValueError(f"bad startedAt '{PHONE}'"),
+    )
+    span = SimpleNamespace(id="span-voice-1", provider="vapi")
+
+    with capture_logs() as logs:
+        result = _voice_call_log(span, {"startedAt": PHONE}, {})
+
+    assert result == {}
+    [event] = [e for e in logs if e.get("event") == "voice_call_log_unavailable"]
+    assert event["error_type"] == "ValueError"
+    assert "exception_traceback" in event
+    assert "exc_info" not in event
+    for value in event.values():
+        assert PHONE not in repr(value)
+    assert PHONE not in repr(logs)
+
+
+# -- 8. The SDK evaluation activity stores and returns the fixed reason ------
+
+
+def test_a_failed_sdk_evaluation_stores_and_returns_the_fixed_reason(mocker):
+    from tfc.temporal.evaluations import activities
+
+    evaluation = SimpleNamespace(
+        id="evaluation-1",
+        status="pending",
+        input_data={},
+        model_name=None,
+        user=None,
+        workspace=None,
+        eval_config={},
+        organization=None,
+        eval_template=None,
+        metadata=None,
+        error_message=None,
+        save=MagicMock(),
+    )
+    model = MagicMock()
+    model.objects.select_related.return_value.get.return_value = evaluation
+    mocker.patch("model_hub.models.evaluation.Evaluation", model)
+    mocker.patch.object(activities, "close_old_connections", lambda: None)
+    mocker.patch("sdk.utils.evaluations._run_eval", side_effect=_raise_with_marker())
+
+    with capture_logs() as logs:
+        result = activities._run_single_evaluation_sync("evaluation-1")
+
+    assert result["status"] == "FAILED"
+    assert result["error"] == EVALUATION_FAILED_REASON
+    assert evaluation.error_message == EVALUATION_FAILED_REASON
+    assert PROVIDER_MARKER not in repr([result, evaluation.__dict__, logs])
+
+
+# -- 9. Composite failure rows hold the fixed reason --------------------------
+
+
+@pytest.fixture
+def failing_composite(mocker):
+    children = MagicMock()
+    chain = children.objects.filter.return_value.select_related.return_value
+    chain.order_by.return_value = [object()]
+    mocker.patch("model_hub.models.evals_metric.CompositeEvalChild", children)
+    mocker.patch(
+        "model_hub.utils.composite_execution.execute_composite_children_sync",
+        side_effect=_raise_with_marker(),
+    )
+    return MagicMock()
+
+
+def _persisted_composite_row(mocker, logger_kwargs, target):
+    from tracer.utils.eval import _write_eval_logger
+
+    persist = mocker.patch("tracer.utils.eval._persist_eval_logger")
+    _write_eval_logger(logger_kwargs, target, logger_kwargs["custom_eval_config"], None)
+    [call] = persist.call_args_list
+    return call.args[0]
+
+
+def assert_fixed_composite_row(row):
+    composite_message = f"Composite eval failed: {EVALUATION_FAILED_REASON}"
+    assert row["error"] is True
+    assert row["output_metadata"]["error"] == EVALUATION_FAILED_REASON
+    assert row["results_explanation"] == {"reason": EVALUATION_FAILED_REASON}
+    assert row["error_message"] == composite_message
+    assert row["eval_explanation"] == composite_message
+    assert PROVIDER_MARKER not in repr(row)
+
+
+def test_a_failed_span_composite_row_holds_the_fixed_reason(
+    mocker, failing_composite
+):
+    from tracer.utils import eval as eval_module
+
+    config = MagicMock()
+    mocker.patch.object(eval_module, "CustomEvalConfig", MagicMock())
+    eval_module.CustomEvalConfig.objects.using.return_value.get.return_value = config
+
+    with capture_logs() as logs:
+        kwargs = eval_module._execute_composite_on_span(
+            "span-1", "config-1", None, observation_span=failing_composite
+        )
+        row = _persisted_composite_row(mocker, kwargs, failing_composite)
+
+    assert_fixed_composite_row(row)
+    assert PROVIDER_MARKER not in repr(logs)
+
+
+def test_a_failed_trace_composite_row_holds_the_fixed_reason(
+    mocker, failing_composite
+):
+    from tracer.utils import eval as eval_module
+
+    with capture_logs() as logs:
+        kwargs = eval_module._execute_composite_on_trace(
+            trace=failing_composite,
+            anchor_span=MagicMock(),
+            custom_eval_config=MagicMock(),
+            eval_task_id=None,
+        )
+        row = _persisted_composite_row(mocker, kwargs, failing_composite)
+
+    assert_fixed_composite_row(row)
+    assert PROVIDER_MARKER not in repr(logs)
+
+
+def test_a_failed_session_composite_row_holds_the_fixed_reason(
+    mocker, failing_composite
+):
+    from tracer.utils import eval as eval_module
+
+    with capture_logs() as logs:
+        kwargs = eval_module._execute_composite_on_session(
+            trace_session=failing_composite,
+            custom_eval_config=MagicMock(),
+            eval_task_id=None,
+        )
+        row = _persisted_composite_row(mocker, kwargs, failing_composite)
+
+    assert_fixed_composite_row(row)
+    assert PROVIDER_MARKER not in repr(logs)
+
+
+# -- 10. Class-only handlers log the class, not the error text ----------------
+
+
+def assert_class_only_event(logs, event):
+    [entry] = [e for e in logs if e.get("event") == event]
+    assert entry["error_type"] == "RuntimeError"
+    assert PROVIDER_MARKER not in repr(logs)
+    assert not [e for e in logs if e.get("exc_info")]
+
+
+def test_a_failed_composite_write_logs_the_class_only(mocker):
+    from tracer.utils.eval import _write_eval_logger
+
+    mocker.patch(
+        "tracer.utils.eval._persist_eval_logger", side_effect=_raise_with_marker()
+    )
+
+    with capture_logs() as logs:
+        _write_eval_logger({}, MagicMock(), MagicMock(), None)
+
+    assert_class_only_event(logs, "composite_eval_logger_write_failed")
+
+
+@pytest.mark.django_db
+def test_an_unexpected_trace_failure_logs_the_class_only(
+    mocker, no_retired_redirect, trace, observation_span, custom_eval_config
+):
+    mocker.patch(
+        "tracer.utils.eval._process_trace_mapping", side_effect=_raise_with_marker()
+    )
+
+    with capture_logs() as logs:
+        result = evaluate_trace_observe._original_func(
+            trace_id=str(trace.id),
+            custom_eval_config_id=str(custom_eval_config.id),
+        )
+
+    assert result is False
+    assert_class_only_event(logs, "evaluate_trace_observe_failed")
+
+
+@pytest.mark.django_db
+def test_an_unexpected_session_failure_logs_the_class_only(
+    mocker, no_retired_redirect, session_id, custom_eval_config
+):
+    mocker.patch(
+        "tracer.utils.eval._process_session_mapping", side_effect=_raise_with_marker()
+    )
+
+    with capture_logs() as logs:
+        result = evaluate_trace_session_observe._original_func(
+            session_id=session_id,
+            custom_eval_config_id=str(custom_eval_config.id),
+        )
+
+    assert result is False
+    assert_class_only_event(logs, "evaluate_trace_session_observe_failed")
+
+
+@pytest.mark.django_db
+def test_a_failed_trace_task_update_logs_the_class_only(
+    mocker, no_retired_redirect, trace, observation_span, custom_eval_config, eval_task
+):
+    mocker.patch(
+        "tracer.utils.eval._process_trace_mapping",
+        side_effect=ValueError("mapping failed"),
+    )
+    mocker.patch.object(
+        type(eval_task), "save", side_effect=_raise_with_marker(), create=True
+    )
+
+    with capture_logs() as logs:
+        evaluate_trace_observe._original_func(
+            trace_id=str(trace.id),
+            custom_eval_config_id=str(custom_eval_config.id),
+            eval_task_id=str(eval_task.id),
+        )
+
+    assert_class_only_event(logs, "trace_eval_failed_spans_update_failed")
+
+
+@pytest.mark.django_db
+def test_a_failed_session_task_update_logs_the_class_only(
+    mocker, no_retired_redirect, session_id, custom_eval_config, eval_task
+):
+    mocker.patch(
+        "tracer.utils.eval._process_session_mapping",
+        side_effect=ValueError("mapping failed"),
+    )
+    mocker.patch.object(
+        type(eval_task), "save", side_effect=_raise_with_marker(), create=True
+    )
+
+    with capture_logs() as logs:
+        evaluate_trace_session_observe._original_func(
+            session_id=session_id,
+            custom_eval_config_id=str(custom_eval_config.id),
+            eval_task_id=str(eval_task.id),
+        )
+
+    assert_class_only_event(logs, "session_eval_failed_spans_update_failed")
 
 
 def test_a_setup_error_keeps_its_own_text():
