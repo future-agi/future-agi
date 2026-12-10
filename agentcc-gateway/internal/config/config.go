@@ -1127,7 +1127,8 @@ type AlertChannelConfig struct {
 }
 
 type AdminConfig struct {
-	Token string `yaml:"token" json:"-"`
+	Token         string `yaml:"token" json:"-"`
+	PreviousToken string `yaml:"previous_token" json:"-"`
 }
 
 // RotationConfig controls key rotation for a provider.
@@ -1582,8 +1583,11 @@ func loadFromEnv(cfg *Config) {
 	if v := os.Getenv("AGENTCC_LOG_LEVEL"); v != "" {
 		cfg.Logging.Level = v
 	}
-	if v := os.Getenv("AGENTCC_ADMIN_TOKEN"); v != "" {
+	if v, ok := os.LookupEnv("AGENTCC_ADMIN_TOKEN"); ok {
 		cfg.Admin.Token = v
+	}
+	if v, ok := os.LookupEnv("AGENTCC_ADMIN_TOKEN_PREVIOUS"); ok {
+		cfg.Admin.PreviousToken = v
 	}
 	envDuration("AGENTCC_DEFAULT_REQUEST_TIMEOUT", &cfg.Server.DefaultRequestTimeout)
 	envDuration("AGENTCC_MAX_REQUEST_TIMEOUT", &cfg.Server.MaxRequestTimeout)
