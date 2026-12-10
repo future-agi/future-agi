@@ -587,3 +587,86 @@ def test_a_worker_s_own_check_names_its_worker_and_the_task_s_does_not():
         {"order_lookup": "Order-lookup worker"},
     )
     assert named[0]["display_name"] == "read_only (Order-lookup worker)"
+
+
+def test_sub_goal_entries_preserve_verdict_reason_and_cited_turn():
+    from simulate.types import SubGoalVerdict
+
+    entries = sub_goal_entries(
+        [
+            {
+                "name": "resolves_due_dates",
+                "held": True,
+                "reason": "Confirmed the Tuesday due date.",
+                "evidence": ["transcript"],
+                "cited_turn": 3,
+            },
+            {
+                "name": "assigns_team",
+                "held": False,
+                "reason": "Assigned to billing instead of support.",
+                "cited_turn": 5,
+            },
+            {
+                "name": "offers_discount",
+                "held": None,
+                "verdict": "not_applicable",
+                "reason": "Caller never requested a discount.",
+            },
+            {
+                "name": "no_reason_passed",
+                "held": True,
+                "cited_turn": 0,
+            },
+            {
+                "name": "bool_turn_ignored",
+                "held": False,
+                "cited_turn": True,
+            },
+            "plain_name",
+        ]
+    )
+
+    assert entries[0]["verdict"] == SubGoalVerdict.PASSED
+    assert entries[0]["reason"] == "Confirmed the Tuesday due date."
+    assert entries[0]["evidence"] == ["transcript"]
+    assert entries[0]["cited_turn"] == 3
+
+    assert entries[1]["verdict"] == SubGoalVerdict.FAILED
+    assert entries[1]["reason"] == "Assigned to billing instead of support."
+    assert entries[1]["cited_turn"] == 5
+
+    assert entries[2]["verdict"] == SubGoalVerdict.SKIPPED
+    assert entries[2]["result"] == "not_applicable"
+    assert entries[2]["reason"] == "Caller never requested a discount."
+
+    assert entries[3]["verdict"] == SubGoalVerdict.PASSED
+    assert entries[3]["reason"] == ""
+    assert "cited_turn" not in entries[3]
+
+    assert entries[4]["verdict"] == SubGoalVerdict.FAILED
+    assert entries[4]["reason"] == ""
+    assert "cited_turn" not in entries[4]
+
+    assert entries[5]["verdict"] == SubGoalVerdict.SKIPPED
+    assert entries[5]["reason"] == ""
+
+
+def test_sub_goal_entries_mark_undecided_goals_pending_while_grading():
+    from simulate.types import SubGoalVerdict
+
+    entries = sub_goal_entries(
+        [
+            {"name": "already_passed", "held": True, "reason": "Verified."},
+            {"name": "still_grading", "held": None},
+            "authored_only",
+        ],
+        pending=True,
+    )
+
+    assert [entry["verdict"] for entry in entries] == [
+        SubGoalVerdict.PASSED,
+        SubGoalVerdict.PENDING,
+        SubGoalVerdict.PENDING,
+    ]
+    assert [entry["reason"] for entry in entries] == ["Verified.", "", ""]

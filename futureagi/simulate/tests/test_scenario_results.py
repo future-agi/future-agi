@@ -642,8 +642,36 @@ def test_a_pass_fail_eval_counts_the_trials_that_passed_and_failed():
         "total": 3,
         "score_mean": pytest.approx(0.6667),
         "status": "succeeded",
+        "reason": "",
         "values": {},
     }
+
+
+def test_scenario_eval_picks_first_failing_reason_then_scored_then_unscored():
+    failed_wins = _only(
+        _rows(
+            [_eval(passed=True, score=1.0, reason="Passed in trial 1.")],
+            [_eval(passed=False, score=0.0, reason="Missed due date in trial 2.")],
+            [_eval(passed=False, score=0.0, reason="Missed due date in trial 3.")],
+        )
+    )
+    assert failed_wins["reason"] == "Missed due date in trial 2."
+
+    passed_fallback = _only(
+        _rows(
+            [_eval(passed=True, score=1.0, reason="")],
+            [_eval(passed=True, score=1.0, reason="Confirmed date in trial 2.")],
+        )
+    )
+    assert passed_fallback["reason"] == "Confirmed date in trial 2."
+
+    unscored_fallback = _only(
+        _rows(
+            [_eval(status="skipped", reason="No transcript available.")],
+            [_eval(status="skipped", reason="")],
+        )
+    )
+    assert unscored_fallback["reason"] == "No transcript available."
 
 
 def test_a_numeric_eval_with_a_threshold_reads_its_verdicts_and_mean():

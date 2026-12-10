@@ -142,6 +142,21 @@ UNSCORED_EVAL_STATUSES = frozenset(
 )
 
 
+def _scenario_eval_reason(
+    entries: list[Mapping[str, Any]], scored: list[Mapping[str, Any]]
+) -> str:
+    for group in (
+        (entry for entry in scored if entry.get("passed") is False),
+        scored,
+        entries,
+    ):
+        for entry in group:
+            reason = str(entry.get("reason") or "").strip()
+            if reason:
+                return reason
+    return ""
+
+
 def _scenario_eval(entries: list[Mapping[str, Any]], total: int) -> dict[str, Any]:
     scored = [entry for entry in entries if _scored_eval(entry)]
     passed = sum(entry.get("passed") is True for entry in scored)
@@ -163,6 +178,7 @@ def _scenario_eval(entries: list[Mapping[str, Any]], total: int) -> dict[str, An
         "status": _aggregate_status(
             [entry.get("status") for entry in entries], bool(scored)
         ),
+        "reason": _scenario_eval_reason(entries, scored),
         # A tally of the choices picked, for an eval with no pass or fail.
         "values": (
             dict(

@@ -128,7 +128,7 @@ from simulate.services.scoring_status import (
     scoring_counts,
 )
 from simulate.services.test_executor import build_eval_configs_map
-from simulate.types import SubjectKind
+from simulate.types import SubGoalVerdict, SubjectKind
 from simulate.utils.recording_visibility import (
     RECORDINGS_KEPT_CONTEXT_KEY,
     call_recording_source,
@@ -535,6 +535,11 @@ class CostBreakdownSerializer(serializers.Serializer):
 class SubGoalResultSerializer(serializers.Serializer):
     name = serializers.CharField()
     passed = serializers.BooleanField(allow_null=True)
+    verdict = serializers.ChoiceField(
+        choices=[verdict.value for verdict in SubGoalVerdict],
+        required=False,
+        help_text="Sub-goal grading verdict: passed, failed, skipped, or pending.",
+    )
     result = serializers.ChoiceField(
         choices=["not_applicable", "inconclusive", "unmeasured"], required=False
     )
@@ -543,6 +548,11 @@ class SubGoalResultSerializer(serializers.Serializer):
         child=serializers.CharField(),
         required=False,
         help_text="What the check was decided from: world_state, tool_calls, transcript, recording.",
+    )
+    cited_turn = serializers.IntegerField(
+        min_value=1,
+        required=False,
+        help_text="1-based transcript turn cited by the grader, when given.",
     )
     # `worker:<id>` for a worker's own check, reported beside the task verdict; absent for the task's.
     subject = serializers.CharField(required=False)
@@ -723,6 +733,11 @@ class ScenarioEvaluationSerializer(serializers.Serializer):
     )
     status = serializers.CharField(
         allow_null=True, help_text="pending while any trial's is."
+    )
+    reason = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text="Grader reason from the first failing trial, else the first trial with a reason.",
     )
     values = serializers.DictField(
         child=serializers.IntegerField(),
