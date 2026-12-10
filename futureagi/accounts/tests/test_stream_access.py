@@ -131,6 +131,54 @@ def test_a_check_that_cannot_run_ends_the_stream(clock):
     assert source.closed
 
 
+def test_a_check_that_cannot_run_leaves_nothing_more_to_read(clock):
+    source = Source(["a", "b", "c"])
+
+    def still_allowed():
+        raise OperationalError("synthetic database outage")
+
+    chunks = recheck_access(source, still_allowed, ended="# incomplete\n")
+    assert next(chunks) == "a"
+    clock.advance(DEFAULT_RECHECK_SECONDS)
+    with pytest.raises(OperationalError):
+        next(chunks)
+    # The stream is finished: no chunk and no further read follows.
+    assert list(chunks) == []
+    assert source.reads == 1
+    assert source.closed
+
+
+def test_an_async_check_that_cannot_run_leaves_nothing_more_to_read(clock):
+    async def collect():
+        reads = []
+        closed = []
+
+        async def source():
+            try:
+                for chunk in ["a", "b", "c"]:
+                    reads.append(chunk)
+                    yield chunk
+            finally:
+                closed.append(True)
+
+        def still_allowed():
+            raise OperationalError("synthetic database outage")
+
+        chunks = arecheck_access(source(), still_allowed, ended="# incomplete\n")
+        first = await anext(chunks)
+        clock.advance(DEFAULT_RECHECK_SECONDS)
+        with pytest.raises(OperationalError):
+            await anext(chunks)
+        rest = [chunk async for chunk in chunks]
+        return first, rest, reads, closed
+
+    first, rest, reads, closed = asyncio.run(collect())
+    assert first == "a"
+    assert rest == []
+    assert reads == ["a"]
+    assert closed == [True]
+
+
 def test_closing_the_stream_closes_its_source(clock):
     source = Source(["a", "b"])
     chunks = recheck_access(source, lambda: True)
