@@ -1196,7 +1196,8 @@ SELECT ce.test_execution_id, ce.id, ce.status, ce.row_id, ce.scenario_id,
       || COALESCE((e.value -> 'status')::text, 'null') || ','
       || COALESCE((e.value -> 'output')::text, 'null') || ','
       || COALESCE((e.value -> 'output_type')::text, 'null') || ','
-      || COALESCE((e.value -> 'source')::text, 'null') || ']',
+      || COALESCE((e.value -> 'source')::text, 'null') || ','
+      || COALESCE((e.value -> 'reason_code')::text, 'null') || ']',
       chr(30))
     FROM jsonb_each(ce.eval_outputs) e
     -- A worker's own check is shown beside the task's verdict, never part of the call's outcome.
