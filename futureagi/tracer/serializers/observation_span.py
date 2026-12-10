@@ -27,6 +27,7 @@ from tracer.serializers.filters import (
     bounded_filter_list_query_param_field,
     filter_list_query_param_field,
 )
+from tracer.serializers.project import validate_project_move
 from tracer.serializers.trace import RUN_SCOPE_KEYS, RunScopeQueryMixin
 from tracer.utils.skill_files_read import stored_events, stored_file_attributes
 
@@ -383,6 +384,7 @@ class ObservationSpanSerializer(serializers.ModelSerializer):
         if attrs.get("span_events") is not None:
             attrs["span_events"] = stored_events(attrs["span_events"])
 
+        validate_project_move(instance, attrs.get("project"))
         return attrs
 
     def get_provider_logo(self, obj):

@@ -363,7 +363,7 @@ def get_current_organization(request):
     try:
         user = request.user
         # Use the org resolved by authentication (already handles priority)
-        if hasattr(request, "organization") and request.organization:
+        if hasattr(request, "organization"):
             selected_org = request.organization
             source = "resolved"
         else:
@@ -389,8 +389,8 @@ def get_current_organization(request):
                 selected_org = user.organization
                 source = "primary"
 
-        if selected_org:
-            membership = user.get_membership(selected_org)
+        membership = user.get_membership(selected_org) if selected_org else None
+        if membership is not None:
             return _gm.success_response(
                 {
                     "organization": {
@@ -399,8 +399,8 @@ def get_current_organization(request):
                         "display_name": selected_org.display_name,
                         "ws_enabled": selected_org.ws_enabled,
                     },
-                    "role": membership.role if membership else user.organization_role,
-                    "level": membership.level_or_legacy if membership else None,
+                    "role": membership.role,
+                    "level": membership.level_or_legacy,
                     "source": source,
                 }
             )
