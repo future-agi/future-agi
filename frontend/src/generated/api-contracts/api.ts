@@ -15048,8 +15048,10 @@ export const getAgentccGatewaysUpdateMcpGuardrailsUrl = (id: string) => {
 };
 
 /**
- * Stateless proxy to the Go gateway (configured via env vars).
-No DB model — returns a virtual singleton gateway with live health.
+ * Text the config cannot store is refused before anything is written:
+a NUL character, or text that is not valid UTF-8 (a lone surrogate),
+in a key or a value.
+ * @summary Save the org's MCP guardrail settings.
  */
 export const agentccGatewaysUpdateMcpGuardrails = async (
   id: string,
@@ -19399,9 +19401,9 @@ export const getApiDeploymentInfoListUrl = () => {
 };
 
 /**
- * Public deployment mode, host update status capability and, off Future AGI
-Cloud, the URLs SDKs send API calls and spans to (``sdk_urls``): the first
-run screen shows them before anyone has signed in.
+ * Public deployment mode, host update status capability and, off production
+Future AGI Cloud, the URLs SDKs send API calls and spans to (``sdk_urls``):
+the first run screen shows them before anyone has signed in.
  */
 export const apiDeploymentInfoList = async (
   options?: RequestInit,
@@ -98871,6 +98873,12 @@ Query Parameters:
 - search: search string to filter run tests by name
 - limit: number of items per page (default: 10)
 - page: page number (default: 1)
+- simulation_type: filter by source type (RunTest.SourceTypes values:
+    'agent_definition' or 'prompt')
+- prompt_template_id: filter by prompt template ID (used when
+    simulation_type is 'prompt')
+- agent_type: filter by agent type ('voice' or 'text'); 'text' also
+    matches prompt simulations
 - summary: return the bounded list-card representation
  */
 export const simulateApiRunTestsList = async (
@@ -100211,6 +100219,8 @@ Query Parameters:
     'agent_definition' or 'prompt')
 - prompt_template_id: filter by prompt template ID (used when
     simulation_type is 'prompt')
+- agent_type: filter by agent type ('voice' or 'text'); 'text' also
+    matches prompt simulations
 - summary: return the bounded list-card representation
  */
 export const simulateRunTestsList = async (
@@ -101543,10 +101553,12 @@ export const getSimulateRunTestsExecutionsListUrl = (runTestId: string) => {
 Query Parameters:
 - search: search string to filter test executions by status or scenario name
 - status: filter by execution status
+- ids: optional comma-separated list of up to 100 run ids to include
 - limit: number of items per page (default: 10)
 - page: page number (default: 1)
-- summary: when true, each item carries only id, status and the pinned
-  versions, without reading the calls; search does not apply
+- summary: when true, each item carries id, status, agent version, stop,
+  status reason and the pinned versions, without reading the calls; search
+  does not apply
  */
 export const simulateRunTestsExecutionsList = async (
   runTestId: string,
@@ -102367,6 +102379,11 @@ export type simulateScenariosDeleteDeleteResponse200 = {
   status: 200;
 };
 
+export type simulateScenariosDeleteDeleteResponse400 = {
+  data: ScenarioErrorResponseApi;
+  status: 400;
+};
+
 export type simulateScenariosDeleteDeleteResponse404 = {
   data: ScenarioErrorResponseApi;
   status: 404;
@@ -102379,7 +102396,7 @@ export type simulateScenariosDeleteDeleteResponse500 = {
 
 export type simulateScenariosDeleteDeleteResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
 };
 
 export type simulateScenariosDeleteDeleteResponseSuccess =
@@ -102387,6 +102404,7 @@ export type simulateScenariosDeleteDeleteResponseSuccess =
     headers: ApiResponseHeaders;
   };
 export type simulateScenariosDeleteDeleteResponseError = (
+  | simulateScenariosDeleteDeleteResponse400
   | simulateScenariosDeleteDeleteResponse404
   | simulateScenariosDeleteDeleteResponse500
   | simulateScenariosDeleteDeleteResponseDefault
@@ -103854,6 +103872,11 @@ export type simulateTestExecutionsRerunCallsCreateResponse400 = {
   status: 400;
 };
 
+export type simulateTestExecutionsRerunCallsCreateResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
 export type simulateTestExecutionsRerunCallsCreateResponse404 = {
   data: ErrorResponseApi;
   status: 404;
@@ -103883,7 +103906,7 @@ export type simulateTestExecutionsRerunCallsCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
   status: Exclude<
     HTTPStatusCodes,
-    200 | 202 | 400 | 404 | 409 | 422 | 500 | 503
+    200 | 202 | 400 | 403 | 404 | 409 | 422 | 500 | 503
   >;
 };
 
@@ -103895,6 +103918,7 @@ export type simulateTestExecutionsRerunCallsCreateResponseSuccess = (
 };
 export type simulateTestExecutionsRerunCallsCreateResponseError = (
   | simulateTestExecutionsRerunCallsCreateResponse400
+  | simulateTestExecutionsRerunCallsCreateResponse403
   | simulateTestExecutionsRerunCallsCreateResponse404
   | simulateTestExecutionsRerunCallsCreateResponse409
   | simulateTestExecutionsRerunCallsCreateResponse422

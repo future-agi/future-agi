@@ -47562,6 +47562,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
               default: "",
             },
           },
+          agent_type: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["voice", "text"],
+            },
+          },
           prompt_template_id: {
             required: false,
             schema: {
@@ -48176,6 +48183,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
               type: "string",
               enum: ["", "agent_definition", "prompt"],
               default: "",
+            },
+          },
+          agent_type: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["voice", "text"],
             },
           },
           prompt_template_id: {
@@ -49170,6 +49184,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           200: {
             $ref: "#/definitions/ScenarioDeleteResponse",
           },
+          400: {
+            $ref: "#/definitions/ScenarioErrorResponse",
+          },
           404: {
             $ref: "#/definitions/ScenarioErrorResponse",
           },
@@ -49833,6 +49850,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           400: {
             $ref: "#/definitions/ErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
           },
           404: {
             $ref: "#/definitions/ErrorResponse",
@@ -67935,6 +67955,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         must_pass_summary: {
           $ref: "#/definitions/AgentMustPassSummary",
         },
+        tracing_setup: {
+          $ref: "#/definitions/AgentTracingSetup",
+        },
       },
     },
     AgentDefinitionEditRequest: {
@@ -69535,6 +69558,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           readOnly: true,
           "x-nullable": true,
         },
+        queue: {
+          $ref: "#/definitions/AgentFixQueue",
+        },
         notify_me: {
           title: "Notify me",
           type: "boolean",
@@ -69784,6 +69810,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           readOnly: true,
           "x-nullable": true,
+        },
+        queue: {
+          $ref: "#/definitions/AgentFixQueue",
         },
         notify_me: {
           title: "Notify me",
@@ -127996,6 +128025,36 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
       "x-nullable": true,
     },
+    AgentTracingSetup: {
+      type: "object",
+      properties: {
+        entry: {
+          title: "Entry",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+          "x-nullable": true,
+        },
+        instrumentor_packages: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          readOnly: true,
+        },
+        github_write_access: {
+          title: "Github write access",
+          type: "boolean",
+          readOnly: true,
+        },
+        github_app_configured: {
+          title: "Github app configured",
+          type: "boolean",
+          readOnly: true,
+        },
+      },
+    },
     ObserveProjectDetailRef: {
       required: ["id", "name"],
       type: "object",
@@ -129422,6 +129481,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           readOnly: true,
         },
+        display_number: {
+          title: "Display number",
+          type: "integer",
+          readOnly: true,
+        },
         agent_version_id: {
           title: "Agent version id",
           type: "string",
@@ -129579,6 +129643,34 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Title",
           type: "string",
           minLength: 1,
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
+    AgentFixQueue: {
+      required: ["position", "ahead", "reason", "estimated_wait_seconds"],
+      type: "object",
+      properties: {
+        position: {
+          title: "Position",
+          type: "integer",
+          minimum: 1,
+        },
+        ahead: {
+          title: "Ahead",
+          type: "integer",
+          minimum: 0,
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          enum: ["org_limit", "platform_capacity"],
+        },
+        estimated_wait_seconds: {
+          title: "Estimated wait seconds",
+          type: "integer",
+          minimum: 0,
           "x-nullable": true,
         },
       },
@@ -129791,6 +129883,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         attempt: {
           title: "Attempt",
+          type: "integer",
+          readOnly: true,
+        },
+        display_number: {
+          title: "Display number",
           type: "integer",
           readOnly: true,
         },
@@ -162091,6 +162188,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
         stop: {
           $ref: "#/definitions/RunStop",
         },
+        status_reason: {
+          title: "Status reason",
+          description:
+            "Why a failed or cancelled run ended (stopped, timed_out, usage_limit, platform_error, could_not_start); null for live, completed, or unclassified runs.",
+          type: "string",
+          enum: [
+            "stopped",
+            "timed_out",
+            "usage_limit",
+            "platform_error",
+            "could_not_start",
+          ],
+          "x-nullable": true,
+        },
         selected_scenario_keys: {
           type: "array",
           items: {
@@ -162909,6 +163020,32 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         unfinished: {
           $ref: "#/definitions/RunUnfinished",
+        },
+        status_reason: {
+          title: "Status reason",
+          description:
+            "Why a failed or cancelled run ended (stopped, timed_out, usage_limit, platform_error, could_not_start); null for live, completed, or unclassified runs.",
+          type: "string",
+          enum: [
+            "stopped",
+            "timed_out",
+            "usage_limit",
+            "platform_error",
+            "could_not_start",
+          ],
+          readOnly: true,
+          "x-nullable": true,
+        },
+        run_number: {
+          title: "Run number",
+          description:
+            "1-based chronological ordinal of the run within its run test.",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        default_baseline: {
+          $ref: "#/definitions/DefaultBaselineResponse",
         },
       },
     },
@@ -181096,7 +181233,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         traces_url: {
           title: "Traces url",
           type: "string",
-          minLength: 1,
         },
       },
       "x-nullable": true,
@@ -194134,6 +194270,44 @@ export const OPENAPI_CONTRACT = Object.freeze({
           "x-nullable": true,
         },
       },
+    },
+    DefaultBaselineResponse: {
+      description:
+        "Earliest completed, scored run on the same environment and scenario version pin; null for unpinned runs or pins with no scored candidate.",
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        run_number: {
+          title: "Run number",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        graded_pass_rate: {
+          title: "Graded pass rate",
+          type: "number",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        scenario_pass_rate: {
+          title: "Scenario pass rate",
+          type: "number",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        scenarios_flaky: {
+          title: "Scenarios flaky",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
     },
     RunUnfinished: {
       description:

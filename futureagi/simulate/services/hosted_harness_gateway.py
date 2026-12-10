@@ -4021,6 +4021,42 @@ def _authoring_egress_domains(
     return allowed_domains
 
 
+def _package_install_egress_domains() -> list[str]:
+    """The Python package index hosts a code agent's build installs from.
+
+    The override setting is a list or tuple of concrete public hostnames. A value of
+    any other type, a wildcard, and a private or reserved host are not used; with
+    nothing valid left the defaults apply.
+    """
+    defaults = ["pypi.org", "files.pythonhosted.org"]
+    configured = getattr(settings, "ALK_HOSTED_PACKAGE_EGRESS_DOMAINS", None)
+    if configured is None:
+        return defaults
+    if not isinstance(configured, (list, tuple)):
+        structlog_logger.warning(
+            "package_egress_override_ignored", dropped=1, reason="invalid_type"
+        )
+        return defaults
+    valid: list[str] = []
+    dropped = 0
+    for entry in configured:
+        host = entry.strip().lower().rstrip(".") if isinstance(entry, str) else ""
+        if not host or "*" in host:
+            dropped += 1
+            continue
+        try:
+            _validate_egress_host(host)
+        except HostedHarnessError:
+            dropped += 1
+            continue
+        valid.append(host)
+    if dropped:
+        structlog_logger.warning(
+            "package_egress_override_entries_dropped", dropped=dropped
+        )
+    return list(dict.fromkeys(valid)) or defaults
+
+
 def _with_certify_egress(
     allowed_domains: Iterable[str],
     simulator_env: Mapping[str, str],
@@ -4044,8 +4080,28 @@ def _with_certify_egress(
     return merged
 
 
-# Launch failures of the bundle cache, recorded against the environment-validation stage.
-_BUNDLE_CACHE_FAILURES = frozenset({"bundle_cache_miss_egress", "assembly_unavailable"})
+def _with_package_install_egress(
+    allowed_domains: Iterable[str], *, max_domains: int | None
+) -> set[str]:
+    """A code agent's build installs its packages, so the run needs the index hosts."""
+    merged = _normalize_egress_domains(
+        [*allowed_domains, *_package_install_egress_domains()]
+    )
+    if max_domains is not None and len(merged) > max_domains:
+        raise HostedHarnessError(
+            "agent_install_egress",
+            "this run installs its agent's packages, which needs "
+            f"{len(merged)} egress domains; the sandbox provider allows {max_domains}",
+            status_code=422,
+        )
+    return merged
+
+
+# Launch failures of the bundle cache and of the agent's package install egress, recorded
+# against the environment-validation stage.
+_BUNDLE_CACHE_FAILURES = frozenset(
+    {"bundle_cache_miss_egress", "assembly_unavailable", "agent_install_egress"}
+)
 
 
 def _prepare_assembly(job: HostedHarnessJob) -> tuple[Any, HostedHarnessError | None]:
@@ -4807,17 +4863,23 @@ class HostedHarnessGateway:
             platform_host,
             browser_sites=browser_sites_at_pin(payload),
         )
+        code_agent_release = release is not None and isinstance(
+            (payload.get("metadata") or {}).get(CODE_AGENT), dict
+        )
+        installs_agent_packages = (
+            (payload.get("source") or {}).get("kind") in _CODE_SOURCE_KINDS
+            and bool((payload.get("metadata") or {}).get("simulation_only"))
+            and not code_agent_release
+        )
         if (
             (payload.get("source") or {}).get("kind") in _CODE_SOURCE_KINDS
             and not (payload.get("metadata") or {}).get("simulation_only")
-        ) or (
-            release is not None
-            and isinstance((payload.get("metadata") or {}).get(CODE_AGENT), dict)
-        ):
+        ) or code_agent_release:
             # A build of a code agent's environment installs and starts the agent's own code to
             # check what it builds, and a code agent's run starts it beside the world, so both
             # reach the package indexes and source hosts authoring does.
-            # Existing simulation-only bundles keep their run policy. A cache miss adds
+            # A simulation-only code-source run gains only the package index hosts it installs
+            # from, added at launch with their own domain-limit failure. A cache miss adds
             # certification's hosts separately, with its own domain-limit failure handling.
             allowed_domains = _normalize_egress_domains(
                 [
@@ -4912,6 +4974,21 @@ class HostedHarnessGateway:
         _validate_resolved_egress_domains(
             allowed_domains, max_domains=self.client.max_egress_domains
         )
+        # E2B can combine domain and CIDR rules, which keeps LiveKit/WebRTC UDP media bounded.
+        # Daytona deliberately ignores CIDRs to preserve its established domain-only behavior.
+        unrestricted = bool(getattr(settings, "ALK_HOSTED_EGRESS_UNRESTRICTED", False))
+        # The run's own install needs come before the observability export, which may drop
+        # its collector host past the cap. An unrestricted provider ignores the allow list,
+        # so it takes neither the package hosts nor their cap. A failure is recorded at the
+        # launch stage below.
+        install_egress_error: HostedHarnessError | None = None
+        if installs_agent_packages and not certify and not unrestricted:
+            try:
+                allowed_domains = _with_package_install_egress(
+                    allowed_domains, max_domains=self.client.max_egress_domains
+                )
+            except HostedHarnessError as exc:
+                install_egress_error = exc
         # Decided before the attempt is registered or a sandbox exists, and applied in one
         # step below, so a failure anywhere in it leaves the secrets, the egress list and
         # the document exactly as they were.
@@ -5037,9 +5114,6 @@ class HostedHarnessGateway:
         ttl_seconds = _execution_ttl_seconds(
             attempt.job.payload["runtime"], self.client.name
         )
-        # E2B can combine domain and CIDR rules, which keeps LiveKit/WebRTC UDP media bounded.
-        # Daytona deliberately ignores CIDRs to preserve its established domain-only behavior.
-        unrestricted = bool(getattr(settings, "ALK_HOSTED_EGRESS_UNRESTRICTED", False))
         allowed_cidrs = _webrtc_egress_cidrs(payload, secrets_map)
         sandbox = None
         try:
@@ -5049,6 +5123,8 @@ class HostedHarnessGateway:
                 raise assembly_error
             if seed_error is not None:
                 raise seed_error
+            if install_egress_error is not None:
+                raise install_egress_error
             if certify:
                 allowed_domains = _with_certify_egress(
                     allowed_domains,

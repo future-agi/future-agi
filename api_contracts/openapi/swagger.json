@@ -11331,7 +11331,8 @@
         "/agentcc/gateways/{id}/update-mcp-guardrails/": {
             "post": {
                 "operationId": "agentcc_gateways_update_mcp_guardrails",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
+                "summary": "Save the org's MCP guardrail settings.",
+                "description": "Text the config cannot store is refused before anything is written:\na NUL character, or text that is not valid UTF-8 (a lone surrogate),\nin a key or a value.",
                 "parameters": [
                     {
                         "name": "data",
@@ -15034,7 +15035,7 @@
         "/api/deployment-info/": {
             "get": {
                 "operationId": "api_deployment-info_list",
-                "description": "Public deployment mode, host update status capability and, off Future AGI\nCloud, the URLs SDKs send API calls and spans to (``sdk_urls``): the first\nrun screen shows them before anyone has signed in.",
+                "description": "Public deployment mode, host update status capability and, off production\nFuture AGI Cloud, the URLs SDKs send API calls and spans to (``sdk_urls``):\nthe first run screen shows them before anyone has signed in.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -88583,7 +88584,7 @@
         "/simulate/api/run-tests/": {
             "get": {
                 "operationId": "simulate_api_run-tests_list",
-                "description": "Get paginated list of run tests for the user's organization\nQuery Parameters:\n- search: search string to filter run tests by name\n- limit: number of items per page (default: 10)\n- page: page number (default: 1)\n- summary: return the bounded list-card representation",
+                "description": "Get paginated list of run tests for the user's organization\nQuery Parameters:\n- search: search string to filter run tests by name\n- limit: number of items per page (default: 10)\n- page: page number (default: 1)\n- simulation_type: filter by source type (RunTest.SourceTypes values:\n    'agent_definition' or 'prompt')\n- prompt_template_id: filter by prompt template ID (used when\n    simulation_type is 'prompt')\n- agent_type: filter by agent type ('voice' or 'text'); 'text' also\n    matches prompt simulations\n- summary: return the bounded list-card representation",
                 "parameters": [
                     {
                         "name": "search",
@@ -88603,6 +88604,17 @@
                             "prompt"
                         ],
                         "default": ""
+                    },
+                    {
+                        "name": "agent_type",
+                        "in": "query",
+                        "description": "Filter by agent type. Text includes prompt simulations.",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "voice",
+                            "text"
+                        ]
                     },
                     {
                         "name": "prompt_template_id",
@@ -89671,7 +89683,7 @@
         "/simulate/run-tests/": {
             "get": {
                 "operationId": "simulate_run-tests_list",
-                "description": "Get paginated list of run tests for the user's organization\nQuery Parameters:\n- search: search string to filter run tests by name\n- limit: number of items per page (default: 10)\n- page: page number (default: 1)\n- simulation_type: filter by source type (RunTest.SourceTypes values:\n    'agent_definition' or 'prompt')\n- prompt_template_id: filter by prompt template ID (used when\n    simulation_type is 'prompt')\n- summary: return the bounded list-card representation",
+                "description": "Get paginated list of run tests for the user's organization\nQuery Parameters:\n- search: search string to filter run tests by name\n- limit: number of items per page (default: 10)\n- page: page number (default: 1)\n- simulation_type: filter by source type (RunTest.SourceTypes values:\n    'agent_definition' or 'prompt')\n- prompt_template_id: filter by prompt template ID (used when\n    simulation_type is 'prompt')\n- agent_type: filter by agent type ('voice' or 'text'); 'text' also\n    matches prompt simulations\n- summary: return the bounded list-card representation",
                 "parameters": [
                     {
                         "name": "search",
@@ -89691,6 +89703,17 @@
                             "prompt"
                         ],
                         "default": ""
+                    },
+                    {
+                        "name": "agent_type",
+                        "in": "query",
+                        "description": "Filter by agent type. Text includes prompt simulations.",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "voice",
+                            "text"
+                        ]
                     },
                     {
                         "name": "prompt_template_id",
@@ -90801,7 +90824,7 @@
         "/simulate/run-tests/{run_test_id}/executions/": {
             "get": {
                 "operationId": "simulate_run-tests_executions_list",
-                "description": "Get test execution data for a specific run test\nQuery Parameters:\n- search: search string to filter test executions by status or scenario name\n- status: filter by execution status\n- limit: number of items per page (default: 10)\n- page: page number (default: 1)\n- summary: when true, each item carries only id, status and the pinned\n  versions, without reading the calls; search does not apply",
+                "description": "Get test execution data for a specific run test\nQuery Parameters:\n- search: search string to filter test executions by status or scenario name\n- status: filter by execution status\n- ids: optional comma-separated list of up to 100 run ids to include\n- limit: number of items per page (default: 10)\n- page: page number (default: 1)\n- summary: when true, each item carries id, status, agent version, stop,\n  status reason and the pinned versions, without reading the calls; search\n  does not apply",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -91572,6 +91595,12 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ScenarioDeleteResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ScenarioErrorResponse"
                         }
                     },
                     "404": {
@@ -92821,6 +92850,12 @@
                     }
                 ],
                 "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
                     "200": {
                         "description": "",
                         "schema": {
@@ -129395,8 +129430,7 @@
                 },
                 "traces_url": {
                     "title": "Traces url",
-                    "type": "string",
-                    "minLength": 1
+                    "type": "string"
                 }
             },
             "x-nullable": true
@@ -190078,6 +190112,36 @@
             },
             "x-nullable": true
         },
+        "AgentTracingSetup": {
+            "type": "object",
+            "properties": {
+                "entry": {
+                    "title": "Entry",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "instrumentor_packages": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "readOnly": true
+                },
+                "github_write_access": {
+                    "title": "Github write access",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "github_app_configured": {
+                    "title": "Github app configured",
+                    "type": "boolean",
+                    "readOnly": true
+                }
+            }
+        },
         "AgentDefinitionDetailResponse": {
             "type": "object",
             "properties": {
@@ -190425,6 +190489,9 @@
                 },
                 "must_pass_summary": {
                     "$ref": "#/definitions/AgentMustPassSummary"
+                },
+                "tracing_setup": {
+                    "$ref": "#/definitions/AgentTracingSetup"
                 }
             }
         },
@@ -197762,6 +197829,42 @@
             },
             "x-nullable": true
         },
+        "AgentFixQueue": {
+            "required": [
+                "position",
+                "ahead",
+                "reason",
+                "estimated_wait_seconds"
+            ],
+            "type": "object",
+            "properties": {
+                "position": {
+                    "title": "Position",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "ahead": {
+                    "title": "Ahead",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "enum": [
+                        "org_limit",
+                        "platform_capacity"
+                    ]
+                },
+                "estimated_wait_seconds": {
+                    "title": "Estimated wait seconds",
+                    "type": "integer",
+                    "minimum": 0,
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
         "HarnessVersionPerson": {
             "required": [
                 "id",
@@ -197906,6 +198009,11 @@
                 },
                 "attempt": {
                     "title": "Attempt",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "display_number": {
+                    "title": "Display number",
                     "type": "integer",
                     "readOnly": true
                 },
@@ -198125,6 +198233,9 @@
                     "type": "integer",
                     "readOnly": true,
                     "x-nullable": true
+                },
+                "queue": {
+                    "$ref": "#/definitions/AgentFixQueue"
                 },
                 "notify_me": {
                     "title": "Notify me",
@@ -199286,6 +199397,11 @@
                     "type": "integer",
                     "readOnly": true
                 },
+                "display_number": {
+                    "title": "Display number",
+                    "type": "integer",
+                    "readOnly": true
+                },
                 "agent_version_id": {
                     "title": "Agent version id",
                     "type": "string",
@@ -199586,6 +199702,9 @@
                     "type": "integer",
                     "readOnly": true,
                     "x-nullable": true
+                },
+                "queue": {
+                    "$ref": "#/definitions/AgentFixQueue"
                 },
                 "notify_me": {
                     "title": "Notify me",
@@ -214731,6 +214850,19 @@
                 },
                 "stop": {
                     "$ref": "#/definitions/RunStop"
+                },
+                "status_reason": {
+                    "title": "Status reason",
+                    "description": "Why a failed or cancelled run ended (stopped, timed_out, usage_limit, platform_error, could_not_start); null for live, completed, or unclassified runs.",
+                    "type": "string",
+                    "enum": [
+                        "stopped",
+                        "timed_out",
+                        "usage_limit",
+                        "platform_error",
+                        "could_not_start"
+                    ],
+                    "x-nullable": true
                 },
                 "selected_scenario_keys": {
                     "type": "array",
@@ -238259,6 +238391,43 @@
             },
             "x-nullable": true
         },
+        "DefaultBaselineResponse": {
+            "description": "Earliest completed, scored run on the same environment and scenario version pin; null for unpinned runs or pins with no scored candidate.",
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "run_number": {
+                    "title": "Run number",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "graded_pass_rate": {
+                    "title": "Graded pass rate",
+                    "type": "number",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "scenario_pass_rate": {
+                    "title": "Scenario pass rate",
+                    "type": "number",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "scenarios_flaky": {
+                    "title": "Scenarios flaky",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
         "TestExecutionItemResponse": {
             "required": [
                 "graded_passed",
@@ -238625,6 +238794,30 @@
                 },
                 "unfinished": {
                     "$ref": "#/definitions/RunUnfinished"
+                },
+                "status_reason": {
+                    "title": "Status reason",
+                    "description": "Why a failed or cancelled run ended (stopped, timed_out, usage_limit, platform_error, could_not_start); null for live, completed, or unclassified runs.",
+                    "type": "string",
+                    "enum": [
+                        "stopped",
+                        "timed_out",
+                        "usage_limit",
+                        "platform_error",
+                        "could_not_start"
+                    ],
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "run_number": {
+                    "title": "Run number",
+                    "description": "1-based chronological ordinal of the run within its run test.",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "default_baseline": {
+                    "$ref": "#/definitions/DefaultBaselineResponse"
                 }
             }
         },

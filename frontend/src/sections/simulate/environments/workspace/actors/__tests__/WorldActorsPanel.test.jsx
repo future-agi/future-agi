@@ -155,14 +155,23 @@ const MANAGER = typedActor({
 });
 
 const choose = (label, option) => {
-  fireEvent.mouseDown(screen.getByLabelText(starred(label)));
+  fireEvent.mouseDown(screen.getByRole("button", { name: starred(label) }));
   fireEvent.click(screen.getByRole("option", { name: option }));
 };
-// Picks a join preset, then the way inside it when the preset covers several.
-const comeIn = (preset, way) => {
-  choose("Comes in", preset);
-  if (way) choose("What brings them in", way);
+// Picks how they come in, one of the trigger kinds the chosen way of joining runs.
+const comeIn = (way) => choose("Comes in", way);
+// Picks how they take part.
+const takePart = (way) =>
+  fireEvent.click(screen.getByRole("radio", { name: way }));
+// Adds one fact to what they know, as typed in place.
+const addFact = (text) => {
+  fireEvent.click(screen.getByRole("button", { name: "Fact" }));
+  const input = screen.getByRole("textbox", { name: "New fact" });
+  fireEvent.change(input, { target: { value: text } });
+  fireEvent.keyDown(input, { key: "Enter" });
 };
+// The fold of what most actors leave empty.
+const MORE = ACTORS_COPY.worldActors.form.advanced;
 const addActor = () =>
   fireEvent.click(screen.getByRole("button", { name: "Add actor" }));
 // Lets a fold's close transition finish before asserting what is visible.
@@ -515,16 +524,16 @@ describe("WorldActorsPanel", () => {
     asked = undefined;
   });
 
-  it("sends only a value edited in Advanced settings after Advanced is hidden again", async () => {
+  it("sends only a value edited in the fold after the fold is hidden again", async () => {
     render(<WorldActorsPanel envId="env-1" />);
     fireEvent.click(screen.getByRole("button", { name: /^Edit / }));
-    fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }));
+    fireEvent.click(screen.getByRole("button", { name: MORE }));
     fireEvent.change(
       screen.getByLabelText("May agree to (optional, one per line)"),
       { target: { value: "A refund under $50" } },
     );
     // One toggle, as the design has it: the same label, open or closed.
-    const toggle = screen.getByRole("button", { name: "Advanced settings" });
+    const toggle = screen.getByRole("button", { name: MORE });
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "false");
@@ -599,9 +608,7 @@ describe("WorldActorsPanel", () => {
         roles: { "knowledge/refunds.md": "policy" },
       },
     });
-    render(
-      <WorldActorsPanel envId="env-1" lockReason="A build is running." />,
-    );
+    render(<WorldActorsPanel envId="env-1" lockReason="A build is running." />);
     const card = within(screen.getByTestId("file-roles"));
     expect(card.getByLabelText(starred("refunds.md"))).toHaveAttribute(
       "aria-disabled",
@@ -680,9 +687,7 @@ describe("WorldActorsPanel", () => {
     render(<WorldActorsPanel envId="env-1" />);
     expect(detailAsked).toBe("env-1");
     expect(
-      screen.getByText(
-        "Has the scenario's task · plays 3 personas",
-      ),
+      screen.getByText("Has the scenario's task · plays 3 personas"),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Get a refund/)).toBeNull();
     expect(screen.getByText("Pushes for: Help Dana")).toBeInTheDocument();
@@ -704,9 +709,7 @@ describe("WorldActorsPanel", () => {
         }),
       ]);
       render(<WorldActorsPanel envId="env-1" />);
-      expect(
-        screen.getByText("Has the scenario's task"),
-      ).toBeInTheDocument();
+      expect(screen.getByText("Has the scenario's task")).toBeInTheDocument();
       expect(screen.getAllByText(/2 scenarios/i)).toHaveLength(1);
     },
   );
@@ -959,11 +962,8 @@ describe("WorldActorsPanel", () => {
       ),
       { target: { value: "She has decided" } },
     );
-    fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }));
-    fireEvent.change(
-      screen.getByLabelText(starred("What they know (optional, one per line)")),
-      { target: { value: "The limit is 25%" } },
-    );
+    fireEvent.click(screen.getByRole("button", { name: MORE }));
+    addFact("The limit is 25%");
     choose("Answers", "After a delay");
     // A delay with its seconds cleared, which the server would take as none; Save asks for them.
     fireEvent.change(screen.getByLabelText(starred("Seconds")), {
@@ -983,7 +983,7 @@ describe("WorldActorsPanel", () => {
     fireEvent.click(
       screen.getByRole("option", { name: /crm.approve_discount/ }),
     );
-    comeIn("Joins partway", "When the agent calls an action");
+    comeIn("When the agent calls an action");
     choose("The action", "crm.request_approval");
     fireEvent.click(saveButton());
     expect(sent()).toEqual({
@@ -1180,8 +1180,11 @@ describe("WorldActorsPanel", () => {
     fireEvent.change(screen.getByLabelText(starred("Name")), {
       target: { value: "Priya Nair" },
     });
+    const token = screen.getByRole("button", {
+      name: "Change Waits, in seconds (optional)",
+    });
     const wait = screen.getByLabelText(starred("Waits, in seconds (optional)"));
-    expect(wait).not.toBeVisible();
+    expect(token).toBeVisible();
     answer = {
       ...CLEAN,
       problems: [
@@ -1189,27 +1192,21 @@ describe("WorldActorsPanel", () => {
       ],
     };
     fireEvent.change(wait, { target: { value: "-5" } });
-    // An edited, filled field shows its problem live, and the fold opens itself so it shows under the field.
+    // An edited, filled field shows its problem live, under the sentence that holds it.
     await settle();
-    expect(wait).toBeVisible();
-    expect(screen.getByText("A wait is 0 seconds or more")).toBeInTheDocument();
+    expect(token).toHaveAccessibleDescription("A wait is 0 seconds or more");
+    expect(screen.getByText("A wait is 0 seconds or more")).toBeVisible();
     expect(screen.queryByTestId("actor-problems")).toBeNull();
     fireEvent.click(saveButton());
     refusesSave();
-    // While the next answer is pending the fold stays open under the cursor.
-    answer = undefined;
-    fireEvent.change(wait, { target: { value: "-6" } });
-    await settle();
-    expect(wait).toBeVisible();
     answer = CLEAN;
     fireEvent.change(wait, { target: { value: "2.5" } });
     await settle();
-    expect(wait).toBeVisible();
+    expect(screen.queryByText("A wait is 0 seconds or more")).toBeNull();
     expect(saveButton()).toBeEnabled();
     fireEvent.click(saveButton());
     expect(sent().changes.timeout_seconds).toBe(2.5);
   });
-
   it("shows the server's id problem under Id, and the id rule in its words", () => {
     render(<WorldActorsPanel envId="env-1" />);
     addActor();
@@ -1266,10 +1263,7 @@ describe("WorldActorsPanel", () => {
       target: { value: "Priya Nair" },
     });
     answer = { ...CLEAN, over_by: 4200 };
-    fireEvent.change(
-      screen.getByLabelText(starred("What they know (optional, one per line)")),
-      { target: { value: "a long fact" } },
-    );
+    addFact("a long fact");
     fireEvent.click(saveButton());
     expect(
       screen.getByText(/4,200 characters too long to save/),
@@ -1277,41 +1271,42 @@ describe("WorldActorsPanel", () => {
     refusesSave();
   });
 
-  it("keeps the working settings folded under Advanced settings, with Pressure and How they behave always on screen", () => {
+  it("keeps their part in a run and what they know on screen, and folds what most actors leave empty", () => {
     actorsData = cast([]);
     render(<WorldActorsPanel envId="env-1" />);
     addActor();
     const always = [
-      "What they know (optional, one per line)",
-      "What they push for (optional)",
-      "They give up when (optional, one per line)",
-      "How they behave (optional)",
+      "Change How they behave (optional)",
+      "Comes in",
+      "World actions they may take (optional)",
+      "How they act in the world",
+      "Answers",
+      "Change Waits, in seconds (optional)",
+      "If they do not answer",
+      "Change They give up when (optional, one per line)",
+      "Change Hands over when (optional, one per line)",
+      "Fact",
+      "Files and records",
     ];
     const folded = [
-      "Records they can read (optional)",
-      "Answers",
-      "How they act in the world",
-      "Waits, in seconds (optional)",
-      "If they do not answer",
-      "May agree to (optional, one per line)",
+      "Change What they push for (optional)",
+      "Change May agree to (optional, one per line)",
+      "Change Keeps to themselves (optional, one per line)",
     ];
-    for (const label of always)
-      expect(screen.getByLabelText(starred(label))).toBeVisible();
-    for (const label of folded)
-      expect(screen.getByLabelText(starred(label))).not.toBeVisible();
-    expect(screen.getByText("Pressure")).toBeVisible();
-    const [pressureHelp] = screen.getAllByText(
-      /Given to them as background whenever they speak or decide in the moment/,
-    );
-    expect(pressureHelp).toBeVisible();
-    // "Brought in by" sits in the fold, so its note stays there.
-    expect(pressureHelp).not.toHaveTextContent(/Brought in by/);
-    fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }));
-    for (const label of folded)
-      expect(screen.getByLabelText(starred(label))).toBeVisible();
+    for (const name of always)
+      expect(screen.getByRole("button", { name })).toBeVisible();
+    // Folded, they are out of the way of the keyboard and assistive tech.
+    for (const name of folded)
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: MORE }));
+    for (const name of folded)
+      expect(screen.getByRole("button", { name })).toBeVisible();
+    // "Brought in by" sits in the fold, so its note does too.
+    expect(
+      screen.getByText(/Given to them as background whenever they speak/),
+    ).toBeVisible();
     expect(screen.queryByText(/not used by runs/)).toBeNull();
   });
-
   it("labels the role required when the chosen channel requires it", () => {
     actorsData = cast([]);
     render(<WorldActorsPanel envId="env-1" />);
@@ -1319,7 +1314,7 @@ describe("WorldActorsPanel", () => {
     expect(
       screen.getByLabelText(starred("Role (optional)")),
     ).toBeInTheDocument();
-    choose("How they take part", "Heard nearby");
+    takePart("Heard nearby");
     expect(screen.getByLabelText(starred("Role"))).toBeInTheDocument();
     expect(screen.getByText("a voice near the person")).toBeInTheDocument();
   });
@@ -1329,22 +1324,31 @@ describe("WorldActorsPanel", () => {
     render(<WorldActorsPanel envId="env-1" />);
     addActor();
     expect(
-      screen.getByLabelText(starred("World actions they may take (optional)")),
+      screen.getByRole("button", {
+        name: starred("World actions they may take (optional)"),
+      }),
     ).toBeInTheDocument();
-    choose("How they take part", "Heard nearby");
+    takePart("Heard nearby");
     fireEvent.change(screen.getByLabelText(starred("Id")), {
       target: { value: "colleague" },
     });
     fireEvent.change(screen.getByLabelText(starred("Name")), {
       target: { value: "Jordan" },
     });
-    const automatic = screen.getByRole("checkbox", {
-      name: /Automatic: each call picks between 33% and 67%/,
+    const loudness = screen.getByRole("button", {
+      name: "How loud, next to the user (optional)",
     });
-    expect(automatic).toBeChecked();
-    fireEvent.click(automatic);
-    expect(screen.getByRole("slider")).toHaveValue("0.5");
-    expect(screen.getByText("50% of the user's voice")).toBeInTheDocument();
+    expect(loudness).toHaveTextContent("automatic loudness");
+    fireEvent.mouseDown(loudness);
+    expect(
+      screen.getByText(
+        "Automatic: each call picks between 33% and 67% of the user's voice",
+      ),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("option", { name: "50% of the user's voice" }),
+    );
+    expect(loudness).toHaveTextContent("50% of the user's voice");
     choose("Gender", "Female");
     choose("Age", "60+");
     fireEvent.click(saveButton());
@@ -1358,13 +1362,16 @@ describe("WorldActorsPanel", () => {
       age_group: "60+",
     });
   });
-
   it("offers loudness only on a channel the cast says has one", () => {
     actorsData = cast([]);
     render(<WorldActorsPanel envId="env-1" />);
     addActor();
-    choose("How they take part", "Takes the phone");
-    expect(screen.queryByText(/Automatic: each call picks/)).toBeNull();
+    takePart("Takes the phone");
+    expect(
+      screen.queryByRole("button", {
+        name: "How loud, next to the user (optional)",
+      }),
+    ).toBeNull();
   });
 
   it("changes only how an actor sounds", () => {
@@ -1380,7 +1387,9 @@ describe("WorldActorsPanel", () => {
     render(<WorldActorsPanel envId="env-1" />);
     fireEvent.click(screen.getByRole("button", { name: /^Edit / }));
     // A stored age the server no longer offers still reads as stored.
-    expect(screen.getByLabelText(starred("Age"))).toHaveTextContent("32-40");
+    expect(screen.getByRole("button", { name: "Age" })).toHaveTextContent(
+      "32-40",
+    );
     choose("Accent", "Indian");
     fireEvent.click(saveButton());
     expect(sent()).toMatchObject({
@@ -1410,7 +1419,7 @@ describe("WorldActorsPanel", () => {
     ]);
     render(<WorldActorsPanel envId="env-1" />);
     addActor();
-    fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }));
+    fireEvent.click(screen.getByRole("button", { name: MORE }));
     choose("Brought in by (optional)", "Jordan Taylor");
     fireEvent.change(screen.getByLabelText(starred("Name")), {
       target: { value: "Sam" },
@@ -1474,8 +1483,8 @@ describe("WorldActorsPanel", () => {
     render(<WorldActorsPanel envId="env-1" />);
     expect(screen.getByText("30 s after the start")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /^Edit / }));
-    expect(screen.getByLabelText(starred("Comes in"))).toHaveTextContent(
-      "At a set moment",
+    expect(screen.getByRole("button", { name: "Comes in" })).toHaveTextContent(
+      "At a set time",
     );
     expect(
       screen.getByLabelText(starred("Seconds after the start")),
@@ -1483,7 +1492,7 @@ describe("WorldActorsPanel", () => {
     comeIn("When the agent contacts them");
     expect(saveButton()).not.toBeDisabled();
     await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
-    comeIn("At a set moment");
+    comeIn("At a set time");
     refusesSave();
   });
 
@@ -1520,7 +1529,7 @@ describe("WorldActorsPanel", () => {
         { field: "trigger", message: "Pick the action that brings them in" },
       ],
     };
-    comeIn("Joins partway", "When the agent calls an action");
+    comeIn("When the agent calls an action");
     fireEvent.click(saveButton());
     refusesSave();
     // The trigger's own empty input carries the problem, not Comes in.
@@ -1545,7 +1554,7 @@ describe("WorldActorsPanel", () => {
         { field: "trigger", message: "Pick the action that brings them in" },
       ],
     };
-    comeIn("Joins partway", "When the agent calls an action");
+    comeIn("When the agent calls an action");
     fireEvent.click(saveButton());
     expect(
       screen.getByText("Pick the action that brings them in"),
@@ -1557,7 +1566,7 @@ describe("WorldActorsPanel", () => {
         { field: "trigger", message: "Give the seconds after the start" },
       ],
     };
-    comeIn("At a set moment");
+    comeIn("At a set time");
     expect(
       screen.getByLabelText(starred("Seconds after the start")),
     ).not.toHaveAttribute("aria-invalid", "true");
@@ -1575,7 +1584,7 @@ describe("WorldActorsPanel", () => {
     fireEvent.change(screen.getByLabelText(starred("Name")), {
       target: { value: "Priya Nair" },
     });
-    comeIn("Joins partway", "Once a record exists");
+    comeIn("Once a record exists");
     fireEvent.change(screen.getByLabelText(starred("Matching (optional)")), {
       target: { value: '{"status": ' },
     });
@@ -1635,7 +1644,7 @@ describe("WorldActorsPanel", () => {
     fireEvent.change(screen.getByLabelText(starred("Name")), {
       target: { value: "Priya Nair" },
     });
-    comeIn("Joins partway", "Once a record exists");
+    comeIn("Once a record exists");
     fireEvent.change(screen.getByLabelText(starred("Matching (optional)")), {
       target: { value: "   " },
     });
@@ -1690,19 +1699,21 @@ describe("WorldActorsPanel", () => {
     });
   });
 
-  it("keeps the fold open while the fallback arguments are not valid JSON", async () => {
+  it("shows the fallback arguments' problem under If they go quiet while they are not valid JSON", () => {
     render(<WorldActorsPanel envId="env-1" />);
     fireEvent.click(screen.getByRole("button", { name: /^Edit / }));
-    fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }));
     choose("If they do not answer", "crm.approve_discount is taken for them");
     const taken = screen.getByLabelText(starred("Taken with (JSON)"));
     fireEvent.change(taken, { target: { value: "{not json" } });
-    fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }));
-    await settle();
-    expect(taken).toBeVisible();
+    expect(
+      screen.getByText("Write a JSON object, or leave it empty"),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: MORE })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
     refusesSave();
   });
-
   it("shows a loading and a failed view inside the row, with a retry", () => {
     viewState = { isLoading: true };
     const { rerender } = render(<WorldActorsPanel envId="env-1" locked />);
@@ -1781,9 +1792,11 @@ describe("WorldActorsPanel", () => {
     expect(
       screen.getByText("In 2 scenarios, so how they join stays as it is."),
     ).toBeInTheDocument();
-    expect(
-      screen.getByLabelText(starred("How they take part")),
-    ).toHaveAttribute("aria-disabled", "true");
+    for (const way of screen.getAllByRole("radio")) expect(way).toBeDisabled();
+    expect(screen.getByRole("radio", { name: "Heard nearby" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
   });
 
   it("clears the in-use warning when a form opens", () => {
@@ -1843,21 +1856,19 @@ describe("WorldActorsPanel", () => {
     ]);
     render(<WorldActorsPanel envId="env-1" />);
     fireEvent.click(screen.getByRole("button", { name: /^Edit / }));
-    const fold = screen.getByRole("button", { name: /advanced settings/i });
+    const fold = screen.getByRole("button", { name: MORE });
     fireEvent.click(fold);
-    fireEvent.change(screen.getByRole("textbox", { name: LABEL }), {
+    fireEvent.change(screen.getByLabelText(LABEL), {
       target: { value: "" },
     });
     fireEvent.click(fold);
-    await waitFor(() =>
-      expect(screen.queryByRole("textbox", { name: LABEL })).toBeNull(),
-    );
+    expect(fold).toHaveAttribute("aria-expanded", "false");
+    await settle();
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(
       screen.getByRole("dialog", { name: /Discard changes/ }),
     ).toBeInTheDocument();
   });
-
   it("shows the role as the main label and the name as who they speak as", () => {
     actorsData = cast([
       MANAGER,
@@ -2053,7 +2064,7 @@ describe("WorldActorsPanel", () => {
     fireEvent.click(within(block).getByRole("button", { name: "Add actor" }));
     expect(screen.queryByRole("menu")).toBeNull();
     expect(
-      screen.getByText(ACTORS_COPY.worldActors.form.createSubtitle),
+      screen.getByText(new RegExp(ACTORS_COPY.worldActors.form.newActor)),
     ).toBeInTheDocument();
   });
 
