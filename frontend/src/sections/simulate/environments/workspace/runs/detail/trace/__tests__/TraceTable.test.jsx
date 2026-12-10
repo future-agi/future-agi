@@ -1039,7 +1039,7 @@ describe("TraceTable calls with no pass or fail", () => {
     expect(line).toHaveAccessibleName("The roommate never spoke");
   });
 
-  it("constrains a 500-character group header label within TRACE_HEAD_WIDTH.callDetails without overflowing", () => {
+  it("caps a 500-character group header label at GROUP_LABEL_MAX_PX without overflowing", () => {
     const longPrompt = "A".repeat(500);
     render(
       table({
@@ -1049,8 +1049,11 @@ describe("TraceTable calls with no pass or fail", () => {
     );
     const labelCell = screen.getByTestId("trace-group-label-cell");
     const style = window.getComputedStyle(labelCell);
-    expect(style.maxWidth).toBe("200px");
+    expect(style.minWidth).toBe("200px");
+    expect(style.maxWidth).toBe("480px");
     expect(style.overflow).toBe("hidden");
-    expect(screen.getByTestId("trace-group-label")).toHaveTextContent(longPrompt);
+    expect(screen.getByTestId("trace-group-label")).toHaveTextContent(
+      longPrompt,
+    );
   });
 });

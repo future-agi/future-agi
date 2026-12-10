@@ -382,6 +382,9 @@ export const CHECK_LINE_COPY = {
 // doesn't stretch; long text is cut at four lines — the drawer has the rest.
 export const TEXT_COL_WIDTH = { long: 260, short: 200 };
 
+// The group row's name and scenario counts widen their column up to this, then the name truncates.
+export const GROUP_LABEL_MAX_PX = 480;
+
 // The head width of each fixed column.
 export const TRACE_HEAD_WIDTH = {
   callDetails: 200,

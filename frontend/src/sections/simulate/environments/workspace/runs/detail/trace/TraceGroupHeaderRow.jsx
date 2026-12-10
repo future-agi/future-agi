@@ -12,6 +12,7 @@ import Iconify from "src/components/iconify";
 import { interpolateColorBasedOnScore } from "src/utils/utils";
 import { TruncTooltip } from "../../../scenarios/ScenarioTableCells";
 import {
+  GROUP_LABEL_MAX_PX,
   GROUP_METRIC_COLUMNS,
   HEAD_ROW_PX,
   TRACE_HEAD_WIDTH,
@@ -309,8 +310,8 @@ export default function TraceGroupHeaderRow({
             ...cellSx,
             pl: 2,
             overflow: "hidden",
-            width: TRACE_HEAD_WIDTH.callDetails,
-            maxWidth: TRACE_HEAD_WIDTH.callDetails,
+            minWidth: TRACE_HEAD_WIDTH.callDetails,
+            maxWidth: GROUP_LABEL_MAX_PX,
           }}
         >
           {label}
@@ -325,10 +326,9 @@ export default function TraceGroupHeaderRow({
               overflow: "hidden",
               ...(i === 0
                 ? {
-                    width:
+                    minWidth:
                       TRACE_HEAD_WIDTH[key] || TRACE_HEAD_WIDTH.callDetails,
-                    maxWidth:
-                      TRACE_HEAD_WIDTH[key] || TRACE_HEAD_WIDTH.callDetails,
+                    maxWidth: GROUP_LABEL_MAX_PX,
                   }
                 : {}),
             }}
