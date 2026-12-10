@@ -2206,6 +2206,9 @@ class CandidateScope(unittest.TestCase):
         for job in ("plan", "test", "collection", "terminal-parity", "saml-multiworker",
                     "migrated-database", "agentic-eval", "slim-smoke"):
             needs[job] = {"result": "success"}
+        # The isolated attachment schema leg runs with the backend suite,
+        # Metrics or not, so the aggregate requires it too.
+        needs["attachment-schema-isolated"] = {"result": "success"}
 
         def accepts(case):
             return subprocess.run(
@@ -2218,6 +2221,7 @@ class CandidateScope(unittest.TestCase):
         for job in ("test", "collection", "terminal-parity", "agentic-eval"):
             with self.subTest(failed=job):
                 self.assertFalse(accepts({**needs, job: {"result": "failure"}}))
+        self.assertFalse(accepts({**needs, "attachment-schema-isolated": {"result": "failure"}}))
         # Metrics without the backend suite is no plan Backend CI makes.
         outputs = {**needs["changes"]["outputs"], "backend": "false", "metrics": "true",
                    "shards": json.dumps({"include": []})}
@@ -2225,6 +2229,7 @@ class CandidateScope(unittest.TestCase):
         for job in ("plan", "test", "collection", "terminal-parity", "saml-multiworker",
                     "migrated-database", "agentic-eval", "slim-smoke"):
             skipped[job] = {"result": "skipped"}
+        skipped["attachment-schema-isolated"] = {"result": "skipped"}
         self.assertFalse(accepts(skipped))
         # The Metrics flag and the planned matrix must agree, both ways.
         full = main + [{"suite": "metrics", "name": "metrics", "group": 1}]
