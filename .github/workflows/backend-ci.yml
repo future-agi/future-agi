@@ -971,7 +971,7 @@ jobs:
           }
           PROFILE
           sudo apparmor_parser -r /etc/apparmor.d/bwrap-attachment-sandbox
-          bwrap --ro-bind / / --unshare-all --die-with-parent true
+          /usr/bin/bwrap --ro-bind / / --unshare-all --die-with-parent true
 
       - name: Fetch this run's pinned Temporal archive
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -1907,8 +1907,8 @@ jobs:
           cache-dependency-glob: futureagi/uv.lock
       - name: Install decoder sandbox and its per-app user namespace policy
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends bubblewrap
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends bubblewrap
           sudo tee /etc/apparmor.d/bwrap-attachment-sandbox >/dev/null <<'PROFILE'
           abi <abi/4.0>,
           include <tunables/global>
@@ -1917,7 +1917,7 @@ jobs:
           }
           PROFILE
           sudo apparmor_parser -r /etc/apparmor.d/bwrap-attachment-sandbox
-          bwrap --ro-bind / / --unshare-all --die-with-parent true
+          /usr/bin/bwrap --ro-bind / / --unshare-all --die-with-parent true
       - name: Install backend dependencies
         # Every extra except pii, without the dev group: neither holds a wheel these
         # Postgres-only tests need, and both pull en-core-web-sm from GitHub. pytest
