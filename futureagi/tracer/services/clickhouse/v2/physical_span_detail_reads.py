@@ -9,6 +9,11 @@ their bare span association cannot attest this physical reference.
 from datetime import UTC, datetime
 
 from tracer.services.clickhouse.application_read_policy import application_read_settings
+from tracer.services.clickhouse.v2.saved_tags_overlay import (
+    build_saved_tags_query,
+    saved_tags_from_rows,
+)
+from tracer.services.clickhouse.v2.saved_tags_writer import ENTITY_SPAN, tags_to_text
 
 
 class PhysicalSpanDetailError(RuntimeError):
@@ -72,6 +77,30 @@ def build_physical_span_detail_query(*, span_id, reference):
             "physical_service_name": reference["service_name"],
         },
     )
+
+
+def _overlay_saved_tags(analytics, row):
+    """Replace the winner's tags with its saved tags when a saved row exists
+    for the span in its project (an explicit empty list included)."""
+    sql, params = build_saved_tags_query(
+        project_id=row["project_id"],
+        entity_type=ENTITY_SPAN,
+        entity_ids=[row["id"]],
+    )
+    result = analytics.execute_ch_query(
+        sql, params, settings=application_read_settings({"max_threads": 1})
+    )
+    data = result.data
+    if getattr(result, "complete", True) is not True or not isinstance(data, list):
+        raise PhysicalSpanDetailError("span_reference_unavailable")
+    saved = saved_tags_from_rows(
+        (item["entity_id"], item["latest_tags"])
+        for item in data
+        if isinstance(item, dict)
+    )
+    tags = saved.get(str(row["id"]))
+    if tags is not None:
+        row["tags"] = tags_to_text(tags)
 
 
 def read_physical_span_detail(*, analytics, span_id, reference, authorized_project_id):
@@ -142,6 +171,7 @@ def read_physical_span_detail(*, analytics, span_id, reference, authorized_proje
     ):
         raise PhysicalSpanDetailError("span_reference_changed")
     row.update(start_time=_utc(row["start_time"]), start_hour=actual[3])
+    _overlay_saved_tags(analytics, row)
 
     from tracer.services.clickhouse.v2.trajectory_hydration import hydrate_span_dicts
 

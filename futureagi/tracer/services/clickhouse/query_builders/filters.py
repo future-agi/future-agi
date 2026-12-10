@@ -3173,6 +3173,17 @@ class ClickHouseFilterBuilder:
                 operation="contains",
                 index=0,
             )
+            string_param = "latest_filter_json_0_string"
+            if string_param in values_params:
+                # A saved tag is a string or a ``{"name", "color"}`` object:
+                # a string value also matches an object item by its name,
+                # never by its colour.
+                predicate = (
+                    f"({predicate}) OR arrayExists(latest_json_item_0 -> "
+                    "toString(JSONType(latest_json_item_0)) = 'Object' "
+                    "AND JSONExtractString(latest_json_item_0, 'name') "
+                    f"IN %({string_param})s, JSONExtractArrayRaw({tags}))"
+                )
             for name, value in values_params.items():
                 # Share the builder's counter, avoiding collisions with both
                 # other tag leaves and graph structured-attribute parameters.
@@ -3205,17 +3216,25 @@ class ClickHouseFilterBuilder:
             {outer_identity} {membership_op} (
                 SELECT {inner_identity}
                 FROM (
-                    SELECT project_id, id,
-                        argMax(tuple(tags, {self._TRACE_TAGS_DELETED}),
-                               {self._TRACE_TAGS_VERSION}) AS latest_native_trace_tags
-                    FROM {self._TRACE_TAGS_TABLE}
-                    WHERE {self._project_scope_predicate()}
-                      {self._candidate_trace_filter("id")}
-                    GROUP BY project_id, id
+                    {self._native_trace_tags_latest_sql()}
                 )
                 WHERE latest_native_trace_tags.2 = 0 AND ({predicate})
             )
         """
+
+    def _native_trace_tags_latest_sql(
+        self, tags_alias: str = "latest_native_trace_tags"
+    ) -> str:
+        """Rows of ``project_id, id, <tags_alias>`` where the last column is
+        the ``(tags, is_deleted)`` tuple the filter matches on."""
+
+        return f"""SELECT project_id, id,
+                        argMax(tuple(tags, {self._TRACE_TAGS_DELETED}),
+                               {self._TRACE_TAGS_VERSION}) AS {tags_alias}
+                    FROM {self._TRACE_TAGS_TABLE}
+                    WHERE {self._project_scope_predicate()}
+                      {self._candidate_trace_filter("id")}
+                    GROUP BY project_id, id"""
 
     def _enduser_dimension_id_subquery(self, inner: str) -> str:
         """Return physical end-user IDs matching one dimension predicate.

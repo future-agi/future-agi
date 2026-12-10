@@ -37,6 +37,9 @@ from tracer.services.clickhouse.v2.id_remap_sql import (
 from tracer.services.clickhouse.v2.query_builders.filters import (
     rewrite_v1_sql_to_v2,
 )
+from tracer.services.clickhouse.v2.saved_tags_overlay import (
+    latest_saved_tags_select,
+)
 
 # Keep two seconds of the product's ten-second SLA for HTTP serialization and
 # transport. Adjacent exact slices share this selector-owned wall.
@@ -206,7 +209,94 @@ def _value_digest(value: str) -> str:
     return blake2b(value.encode("utf-8"), digest_size=16).hexdigest()
 
 
+def _latest_tag_value_cte() -> str:
+    """One ``latest_spans`` row per span or trace carrying tags to suggest.
+
+    Span tags, trace tags and saved tags share the lookback window. A saved row
+    replaces the ingested tags of its entity (an explicit empty list included),
+    so a removed tag drops out once nothing carries it. Saved rows of entities
+    with no ingested row in the window count when they were written in it.
+    """
+
+    saved_span_tags = latest_saved_tags_select(
+        "project_id IN %(project_ids)s AND entity_type = 'span'"
+    )
+    saved_trace_tags = latest_saved_tags_select(
+        "project_id IN %(project_ids)s AND entity_type = 'trace'"
+    )
+    return f"""
+        span_tag_rows AS (
+            SELECT
+                project_id,
+                id AS entity_id,
+                argMax(is_deleted, _version) AS latest_is_deleted,
+                argMax(tuple(tags), _version).1 AS raw_value
+            FROM spans
+            PREWHERE project_id IN %(project_ids)s
+              AND start_time >= %(window_start)s
+              AND start_time < %(window_end)s
+            GROUP BY project_id, trace_id, id, start_time
+        ),
+        trace_tag_rows AS (
+            SELECT
+                project_id,
+                toString(id) AS entity_id,
+                argMax(is_deleted, _version) AS latest_is_deleted,
+                argMax(tuple(tags), _version).1 AS raw_value
+            FROM traces
+            PREWHERE project_id IN %(project_ids)s
+              AND created_at >= %(window_start)s
+              AND created_at < %(window_end)s
+            GROUP BY project_id, id
+        ),
+        saved_span_tags AS ({saved_span_tags}),
+        saved_trace_tags AS ({saved_trace_tags}),
+        latest_spans AS (
+            SELECT latest_is_deleted, raw_value
+            FROM (
+                SELECT
+                    ingested.latest_is_deleted AS latest_is_deleted,
+                    if(
+                        saved.entity_id != '', saved.latest_tags, ingested.raw_value
+                    ) AS raw_value
+                FROM span_tag_rows AS ingested
+                LEFT JOIN saved_span_tags AS saved
+                    ON saved.project_id = ingested.project_id
+                    AND saved.entity_id = ingested.entity_id
+                UNION ALL
+                SELECT
+                    ingested.latest_is_deleted AS latest_is_deleted,
+                    if(
+                        saved.entity_id != '', saved.latest_tags, ingested.raw_value
+                    ) AS raw_value
+                FROM trace_tag_rows AS ingested
+                LEFT JOIN saved_trace_tags AS saved
+                    ON saved.project_id = ingested.project_id
+                    AND saved.entity_id = ingested.entity_id
+                UNION ALL
+                SELECT 0 AS latest_is_deleted, latest_tags AS raw_value
+                FROM saved_span_tags
+                WHERE latest_version >= %(window_start)s
+                  AND latest_version < %(window_end)s
+                  AND (project_id, entity_id) NOT IN (
+                      SELECT project_id, entity_id FROM span_tag_rows
+                  )
+                UNION ALL
+                SELECT 0 AS latest_is_deleted, latest_tags AS raw_value
+                FROM saved_trace_tags
+                WHERE latest_version >= %(window_start)s
+                  AND latest_version < %(window_end)s
+                  AND (project_id, entity_id) NOT IN (
+                      SELECT project_id, entity_id FROM trace_tag_rows
+                  )
+            )
+        )
+    """
+
+
 def _latest_span_value_cte(source_column: str) -> str:
+    if source_column == "tags":
+        return _latest_tag_value_cte()
     return f"""
         latest_spans AS (
             SELECT
@@ -265,8 +355,13 @@ def _system_value_expression(metric_name: str) -> tuple[str, str]:
         value = resolved_id_expr("latest_spans.raw_value", "filter_value_session_remap")
         return value, join
     if metric_name == "tag":
+        # A saved tag is a string or a ``{"name", "color"}`` object; suggest
+        # the name either way, never the colour.
         return (
-            "arrayJoin(JSONExtract(latest_spans.raw_value, 'Array(String)'))",
+            "arrayJoin(arrayFilter(tag_name -> tag_name != '', arrayMap("
+            "tag_item -> if(toString(JSONType(tag_item)) = 'Object', "
+            "JSONExtractString(tag_item, 'name'), JSONExtractString(tag_item)), "
+            "JSONExtractArrayRaw(latest_spans.raw_value))))",
             "",
         )
     if metric_name == "prompt_name":

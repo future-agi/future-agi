@@ -59,6 +59,11 @@ _BACKFILL = {
     "spans_v2_dead_letter": ("003_dead_letter.sql", 1, 0),
     "backfill_checkpoints": ("006_backfill_checkpoints.sql", 1, 0),
 }
+# The UI-owned saved-tags table. It is created last and is additive: an install
+# that already holds data gains it without the retained-rows refusal below,
+# because it depends on no other object and nothing else depends on it.
+_SAVED_TAGS = ("saved_tags", ("041_saved_tags.sql", 1, 0))
+_ADDITIVE = frozenset({_SAVED_TAGS[0]})
 _EXTRAS = (
     (
         "007_additional_projections.sql",
@@ -266,6 +271,8 @@ def native_definitions(
         sql = _qualify_reference(sql, "FROM", "spans", database)
         sql = _qualify_reference(sql, "TO", name, database)
         result[name + "_mv"] = sql
+    name, spec = _SAVED_TAGS
+    result[name] = _without_ttl(_statement(spec, f"CREATE TABLE IF NOT EXISTS {name}"))
     for name, sql in result.items():
         kind = (
             "MATERIALIZED VIEW"
@@ -420,7 +427,8 @@ def _inspect(client, database, definitions):
                     f"{name}: incompatible native table contract"
                 ) from None
     # Do not start partial initialization over retained rows (including tombstones).
-    if missing:
+    # A missing additive table alone is not a partial layout.
+    if set(missing) - _ADDITIVE:
         for name, row in tables.items():
             if row[0] in {"ReplacingMergeTree", "AggregatingMergeTree", "MergeTree"}:
                 if _rows(client, f"SELECT 1 FROM {database}.{name} LIMIT 1", width=1):

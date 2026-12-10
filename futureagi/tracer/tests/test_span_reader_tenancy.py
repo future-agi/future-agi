@@ -59,6 +59,9 @@ class _RecordingClient:
         return self.calls[-1][0] if self.calls else None
 
     def query(self, sql, parameters=None, settings=None):
+        if "FROM saved_tags" in sql:
+            # The saved-tags lookup is not a span read: no rows, not recorded.
+            return SimpleNamespace(result_rows=[])
         self.calls.append((sql, dict(parameters or {}), dict(settings or {})))
         rows = self._items if "FROM trajectory_items" in sql else self._rows
         return SimpleNamespace(result_rows=rows)

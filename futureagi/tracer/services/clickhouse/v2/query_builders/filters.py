@@ -44,6 +44,8 @@ from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     _legacy_ascii_lower_bloom_predicate,
 )
 from tracer.services.clickhouse.v2.query_builders import columns as cols
+from tracer.services.clickhouse.v2.saved_tags_overlay import saved_tags_select_sql
+from tracer.services.clickhouse.v2.saved_tags_writer import ENTITY_TRACE
 
 # ─── Simple column-name renames ───────────────────────────────────────────────
 # These are tokens; word-boundary regex substitutes them safely.
@@ -417,6 +419,44 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
     _TRACE_TAGS_TABLE = "traces"
     _TRACE_TAGS_VERSION = "_version"
     _TRACE_TAGS_DELETED = "is_deleted"
+
+    def _native_trace_tags_latest_sql(
+        self, tags_alias: str = "latest_native_trace_tags"
+    ) -> str:
+        """Latest trace rows with saved tags taking the place of ingested tags.
+
+        A trace with a live saved row is matched on its saved tags (an explicit
+        empty list matches nothing), any other trace on its ingested tags. The
+        saved read has the same project and candidate scope as the trace read,
+        and a deleted trace stays deleted whatever was saved for it.
+        """
+
+        # The shared predicate reads ``1 = 1`` for an empty scope; the saved
+        # read must then match no row rather than every project's.
+        saved_scope = self._project_scope_predicate() if self.project_ids else "0 = 1"
+        saved_sql = saved_tags_select_sql(
+            project_predicate=saved_scope,
+            entity_type_sql=f"'{ENTITY_TRACE}'",
+            entity_filter=self._candidate_trace_filter("entity_id"),
+        )
+        ingested_sql = super()._native_trace_tags_latest_sql(
+            "ingested_native_trace_tags"
+        )
+        return f"""SELECT ing.project_id AS project_id,
+                        ing.id AS id,
+                        if(ifNull(sv.entity_id, '') != ''
+                                AND ing.ingested_native_trace_tags.2 = 0,
+                            tuple(ifNull(sv.latest_tags, '[]'), toUInt8(0)),
+                            ing.ingested_native_trace_tags
+                        ) AS {tags_alias}
+                    FROM (
+                        {ingested_sql}
+                    ) AS ing
+                    LEFT ANY JOIN (
+                        {saved_sql}
+                    ) AS sv
+                      ON ing.project_id = sv.project_id
+                     AND toString(ing.id) = sv.entity_id"""
 
     def _score_resolved_span_columns_sql(self) -> str:
         return "project_id, id, trace_id, start_time, observation_type, service_name"
