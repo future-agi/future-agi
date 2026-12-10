@@ -186,17 +186,28 @@ def get_version() -> str:
 _CI_ENV_VARS = ("CI", "GITHUB_ACTIONS", "BUILDKITE", "GITLAB_CI", "JENKINS_URL")
 
 
+_FALSE_CI_VALUES = frozenset({"0", "false", "no", "off"})
+
+
 def _running_in_ci() -> bool:
     for name in _CI_ENV_VARS:
         value = (os.getenv(name) or "").strip().lower()
-        if value and value not in ("0", "false"):
+        if value and value not in _FALSE_CI_VALUES:
             return True
     return False
 
 
+# The compose files set FUTURE_AGI_DEPLOYMENT_TYPE=docker, so these two
+# explicit values describe the stack's packaging, not an operator choice, and
+# must not hide a CI run. Any other explicit value still wins.
+_CI_OVERRIDABLE_TYPES = frozenset({"docker", "kubernetes"})
+
+
 def detect_deployment_type() -> str:
-    explicit = os.getenv("FUTURE_AGI_DEPLOYMENT_TYPE")
-    if explicit:
+    explicit = (os.getenv("FUTURE_AGI_DEPLOYMENT_TYPE") or "").strip()
+    if explicit and not (
+        explicit.lower() in _CI_OVERRIDABLE_TYPES and _running_in_ci()
+    ):
         return explicit
     if _running_in_ci():
         return "ci"

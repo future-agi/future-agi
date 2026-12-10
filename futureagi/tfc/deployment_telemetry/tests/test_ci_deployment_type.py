@@ -2,9 +2,9 @@ from unittest.mock import patch
 
 import pytest
 
-from tfc.deployment_telemetry.config import detect_deployment_type
+from tfc.deployment_telemetry.config import _CI_ENV_VARS, detect_deployment_type
 
-_CI_VARS = ("CI", "GITHUB_ACTIONS", "BUILDKITE", "GITLAB_CI", "JENKINS_URL")
+_CI_VARS = _CI_ENV_VARS
 
 
 @pytest.fixture(autouse=True)
@@ -28,13 +28,28 @@ def test_ci_wins_over_kubernetes_and_docker(monkeypatch):
         assert detect_deployment_type() == "ci"
 
 
-def test_explicit_deployment_type_wins_over_ci(monkeypatch):
+@pytest.mark.parametrize("explicit", ["docker", "kubernetes", "Docker"])
+def test_ci_wins_over_compose_packaging_type(monkeypatch, explicit):
+    # The compose stacks set FUTURE_AGI_DEPLOYMENT_TYPE=docker.
     monkeypatch.setenv("CI", "true")
+    monkeypatch.setenv("FUTURE_AGI_DEPLOYMENT_TYPE", explicit)
+    assert detect_deployment_type() == "ci"
+
+
+def test_other_explicit_deployment_type_wins_over_ci(monkeypatch):
+    monkeypatch.setenv("CI", "true")
+    monkeypatch.setenv("FUTURE_AGI_DEPLOYMENT_TYPE", "custom")
+    assert detect_deployment_type() == "custom"
+
+
+def test_explicit_docker_without_ci_is_kept(monkeypatch):
     monkeypatch.setenv("FUTURE_AGI_DEPLOYMENT_TYPE", "docker")
     assert detect_deployment_type() == "docker"
 
 
-@pytest.mark.parametrize("value", ["", "0", "false", "FALSE", "  "])
+@pytest.mark.parametrize(
+    "value", ["", "0", "false", "FALSE", "no", "No", "off", "OFF", "  "]
+)
 def test_falsey_ci_values_keep_detection(monkeypatch, value):
     monkeypatch.setenv("CI", value)
     with patch("tfc.deployment_telemetry.config.os.path.exists", return_value=False):
