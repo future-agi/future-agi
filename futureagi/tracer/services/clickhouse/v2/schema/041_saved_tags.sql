@@ -15,12 +15,18 @@
 -- tags were cleared and is NOT the same as "no saved row".
 --
 -- `entity_type` is 'span' or 'trace'. `entity_id` is the span id as ingested
--- (a string) or the dashed lowercase trace id. `tags` holds a JSON array of
--- strings, stored like `spans.tags` and `traces.tags`.
+-- (a string) or the dashed lowercase trace id. `tags` holds a JSON array whose
+-- items are strings or {"name", "color"} objects, as the tag endpoints accepted
+-- them. The column stays a String.
 --
 -- ENGINE: ReplacingMergeTree(version, is_deleted), latest wins. `version` is
 -- DateTime64(6,'UTC') like the curated tables 017 / 018, and is set by the
--- writer on every edit.
+-- writer on every edit from ONE clock: the Postgres primary's clock_timestamp(),
+-- never the local clock of the process that writes. ReplacingMergeTree keeps the
+-- greatest version whichever ClickHouse replica took the insert, so replica
+-- clock skew does not matter. Two edits stamped in the same microsecond tie:
+-- readers' argMax may return either row and a merge keeps the last inserted.
+-- Such edits are concurrent, so either result is accepted.
 --
 -- TTL: NONE. A saved tag is a user edit and must outlive the span and trace
 -- rows it describes, the same rule as the other small entity tables. Retention

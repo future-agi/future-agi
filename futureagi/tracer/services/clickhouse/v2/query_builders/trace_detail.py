@@ -193,6 +193,7 @@ def _withhold_trace_recordings(
     *,
     test_execution_id: UUID | None = None,
     call_execution_id: UUID | None = None,
+    header_tags: list[Any] | None = None,
 ) -> dict[str, Any] | None:
     """Serve the trace without recordings where its run keeps none.
 
@@ -219,7 +220,12 @@ def _withhold_trace_recordings(
 
     Changes the entries in place and returns the trace header as served:
     the Postgres trace row, when there is one, is served without them, and
-    with no URL at all, as the shared trace link serves its header. A trace
+    with no URL at all, as the shared trace link serves its header. For a
+    trace with no Postgres row, ``header_tags`` (the tags its header will
+    show, read outside the span entries) are passed through the same cleaning
+    as the trace row, in place: each tag name is cut as a span's tag is, an
+    object keeps its colour, and an item whose name is cut to empty stays,
+    with the empty name, as it does on the span. A trace
     of a run that keeps its recordings is returned as it is. A lookup that
     fails or runs out of time raises ``RecordingLookupUnavailable``, and the
     trace is not served.
@@ -281,7 +287,13 @@ def _withhold_trace_recordings(
         )
     if trace_data is None:
         # A trace with no Postgres row is built from the root span, which is
-        # already served without them.
+        # already served without them. Its header tags are read apart from the
+        # span entries, so they are cleaned here, as the trace row's are.
+        if header_tags is not None:
+            payload: dict[str, Any] = {"tags": list(header_tags)}
+            withhold_span_payload(payload, urls=trace_urls | recording_urls_in(payload))
+            withhold_every_url(payload)
+            header_tags[:] = payload["tags"]
         return None
     trace_data = dict(trace_data)
     withhold_span_payload(trace_data, urls=trace_urls | recording_urls_in(trace_data))
@@ -358,6 +370,7 @@ def retrieve_trace_detail_ch(
     from tracer.models.custom_eval_config import CustomEvalConfig
     from tracer.models.project import Project
     from tracer.models.trace import Trace
+    from tracer.services.clickhouse.v2.saved_tags_overlay import parse_tags
     from tracer.services.clickhouse.v2.saved_tags_writer import (
         ENTITY_SPAN,
         ENTITY_TRACE,
@@ -815,12 +828,24 @@ def retrieve_trace_detail_ch(
     # Run once every part of each span entry is attached (its eval scores,
     # annotations and eval rollup), so none of them serves a recording the
     # span itself is served without.
+    # A collector-only trace shows saved trace tags, else the root span's
+    # ingested tags (never the span's saved tags). Both are read outside the
+    # span entries the step below cleans, so they go through it as
+    # ``header_tags`` and are served cleaned where the trace is withheld.
+    header_tags: list[Any] | None = None
+    if trace_data is None:
+        header_tags = list(
+            saved_trace_tags
+            if saved_trace_tags is not None
+            else parse_tags(ingested_span_tags.get(root_span_id or "")) or []
+        )
     trace_data = _withhold_trace_recordings(
         request,
         span_map,
         trace_data,
         test_execution_id=test_execution_id,
         call_execution_id=call_execution_id,
+        header_tags=header_tags,
     )
 
     # Clean up internal fields. A stack of child iterators visits the entries
@@ -866,11 +891,7 @@ def retrieve_trace_detail_ch(
             "error": summary["error_count"] > 0,
             "session": session_id,
             "external_id": None,
-            "tags": (
-                saved_trace_tags
-                if saved_trace_tags is not None
-                else ingested_span_tags.get(str(root_obs.get("id"))) or []
-            ),
+            "tags": header_tags if header_tags is not None else [],
         }
 
     result: TraceDetail = {

@@ -18,7 +18,10 @@ import json
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from tracer.services.clickhouse.v2.saved_tags_writer import ENTITY_TYPES
+from tracer.services.clickhouse.v2.saved_tags_writer import (
+    ENTITY_TYPES,
+    TAG_OBJECT_KEYS,
+)
 
 
 def latest_saved_tags_select(where: str) -> str:
@@ -76,24 +79,55 @@ def build_saved_tags_query(
     return sql, params
 
 
-def parse_tags(value: Any) -> list[str] | None:
-    """A tag list from a stored JSON array or an already-parsed list; ``None``
-    when the value is not a list of strings."""
+def _is_tag_item(item: Any) -> bool:
+    """A structural check of one stored tag: a non-empty string, or a dict with
+    a non-empty string ``name``, an optional string ``color`` and no other key.
+
+    The writer's ``normalize_tag_items`` already enforced the full rules (name
+    length, colour format, count) when the row was stored, so a reader only
+    guards against a value it cannot show, and does not repeat that validation."""
+    if isinstance(item, str):
+        return bool(item)
+    if not isinstance(item, dict) or not set(item) <= TAG_OBJECT_KEYS:
+        return False
+    name = item.get("name")
+    return (
+        isinstance(name, str)
+        and bool(name)
+        and isinstance(item.get("color", ""), str)
+    )
+
+
+def parse_tags(value: Any) -> list[str | dict[str, str]] | None:
+    """A tag list from a stored JSON array or an already-parsed list, with the
+    items as stored: a string stays a string and an object stays an object.
+
+    ``None`` when the value is not a list, or any item is neither a non-empty
+    string nor an object with a string ``name`` and an optional string
+    ``color`` and no other key."""
     if isinstance(value, str):
         try:
             value = json.loads(value)
         except ValueError:
             return None
-    if isinstance(value, list) and all(isinstance(tag, str) for tag in value):
-        return list(value)
+    if isinstance(value, list) and all(_is_tag_item(item) for item in value):
+        return [dict(item) if isinstance(item, dict) else item for item in value]
     return None
 
 
-def saved_tags_from_rows(rows: Iterable[Iterable[Any]]) -> dict[str, list[str]]:
+def tag_names(tags: Iterable[str | Mapping[str, str]]) -> list[str]:
+    """The names of ``tags``: a string item as is, an object item's ``name``.
+    Exports write these, never an object."""
+    return [tag if isinstance(tag, str) else tag["name"] for tag in tags]
+
+
+def saved_tags_from_rows(
+    rows: Iterable[Iterable[Any]],
+) -> dict[str, list[str | dict[str, str]]]:
     """``{entity_id: tags}`` from the first two columns of the query's rows. A
-    row whose tags are not a JSON list of strings is skipped, so the ingested
-    tags show instead of a broken value."""
-    saved: dict[str, list[str]] = {}
+    row whose tags are not a JSON list of tag items (see ``parse_tags``) is
+    skipped, so the ingested tags show instead of a broken value."""
+    saved: dict[str, list[str | dict[str, str]]] = {}
     for row in rows:
         entity_id, raw_tags, *_ = row
         tags = parse_tags(raw_tags)
@@ -103,15 +137,15 @@ def saved_tags_from_rows(rows: Iterable[Iterable[Any]]) -> dict[str, list[str]]:
 
 
 def overlay_tags(
-    ingested: Mapping[str, Any], saved: Mapping[str, list[str]]
-) -> dict[str, list[str]]:
+    ingested: Mapping[str, Any], saved: Mapping[str, list[str | dict[str, str]]]
+) -> dict[str, list[str | dict[str, str]]]:
     """Tags to show per entity: the saved list when one exists (including an
     explicit empty list), otherwise the ingested tags.
 
     ``ingested`` maps entity id to its ingested tags (a list or a stored JSON
     array; anything else reads as no tags). Ids that only appear in ``saved``
-    are included too."""
-    merged: dict[str, list[str]] = {}
+    are included too. Items keep their stored shape (string or object)."""
+    merged: dict[str, list[str | dict[str, str]]] = {}
     for entity_id, raw in ingested.items():
         merged[str(entity_id)] = parse_tags(raw) or []
     for entity_id, tags in saved.items():

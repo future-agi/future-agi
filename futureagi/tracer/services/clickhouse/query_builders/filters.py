@@ -3173,6 +3173,17 @@ class ClickHouseFilterBuilder:
                 operation="contains",
                 index=0,
             )
+            string_param = "latest_filter_json_0_string"
+            if string_param in values_params:
+                # A saved tag is a string or a ``{"name", "color"}`` object:
+                # a string value also matches an object item by its name,
+                # never by its colour.
+                predicate = (
+                    f"({predicate}) OR arrayExists(latest_json_item_0 -> "
+                    "toString(JSONType(latest_json_item_0)) = 'Object' "
+                    "AND JSONExtractString(latest_json_item_0, 'name') "
+                    f"IN %({string_param})s, JSONExtractArrayRaw({tags}))"
+                )
             for name, value in values_params.items():
                 # Share the builder's counter, avoiding collisions with both
                 # other tag leaves and graph structured-attribute parameters.

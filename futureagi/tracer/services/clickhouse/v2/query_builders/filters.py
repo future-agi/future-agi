@@ -431,8 +431,11 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
         and a deleted trace stays deleted whatever was saved for it.
         """
 
+        # The shared predicate reads ``1 = 1`` for an empty scope; the saved
+        # read must then match no row rather than every project's.
+        saved_scope = self._project_scope_predicate() if self.project_ids else "0 = 1"
         saved_sql = saved_tags_select_sql(
-            project_predicate=self._project_scope_predicate(),
+            project_predicate=saved_scope,
             entity_type_sql=f"'{ENTITY_TRACE}'",
             entity_filter=self._candidate_trace_filter("entity_id"),
         )

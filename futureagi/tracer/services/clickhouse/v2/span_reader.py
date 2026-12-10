@@ -52,6 +52,7 @@ from tracer.services.clickhouse.v2.query_settings import (
 from tracer.services.clickhouse.v2.saved_tags_overlay import (
     build_saved_tags_query,
     saved_tags_from_rows,
+    tag_names,
 )
 from tracer.services.clickhouse.v2.saved_tags_writer import ENTITY_SPAN, tags_to_text
 from tracer.services.clickhouse.v2.trajectory_hydration import (
@@ -1075,12 +1076,14 @@ class CHSpanReader:
 
     def saved_span_tags(
         self, ids_by_project: Mapping[str, Iterable[str]]
-    ) -> dict[tuple[str, str], list[str]]:
+    ) -> dict[tuple[str, str], list[str | dict[str, str]]]:
         """Saved tags of spans, ``{(project_id, span_id): tags}``, from one
-        batched lookup per project. A span with no live saved row is absent;
-        a span whose saved list was cleared maps to ``[]``. Every lookup is
-        scoped to the project its ids were read from."""
-        saved: dict[tuple[str, str], list[str]] = {}
+        batched lookup per project. A span with no live saved row (or a row
+        that cannot be read) is absent; a span whose saved list was cleared
+        maps to ``[]``. Items keep their stored shape (a tag name or a
+        ``{"name", "color"}`` object). Every lookup is scoped to the project
+        its ids were read from."""
+        saved: dict[tuple[str, str], list[str | dict[str, str]]] = {}
         for project_id, span_ids in ids_by_project.items():
             unique = list(dict.fromkeys(str(i) for i in span_ids if i))
             for start in range(0, len(unique), _SAVED_TAGS_ID_BATCH):
@@ -1124,10 +1127,15 @@ class CHSpanReader:
         project_key: str,
         scope: _ReadScope,
         project_id_fallback: str | None = None,
+        names_only: bool = False,
     ) -> None:
         """Replace ``tags`` in place on each dict row that has a saved row. A
         row's project is its ``project_key`` value, or ``project_id_fallback``
-        when it carries none; rows outside ``scope`` are left as read."""
+        when it carries none; rows outside ``scope`` are left as read.
+
+        ``names_only`` writes each tag as its name (a string item as is, an
+        object item's ``name``), for the dataset export rows, so an export
+        never carries a tag object."""
         ids_by_project: dict[str, list[str]] = {}
         for row in rows:
             pid = row.get(project_key) or project_id_fallback
@@ -1138,7 +1146,7 @@ class CHSpanReader:
             pid = row.get(project_key) or project_id_fallback
             tags = saved.get((_uuid_text(pid or ""), str(row["id"])))
             if tags is not None:
-                row["tags"] = tags_to_text(tags)
+                row["tags"] = tags_to_text(tag_names(tags) if names_only else tags)
 
     def _hydrate_chspans(
         self, spans: list[CHSpan], *, scope: _ReadScope
@@ -2256,7 +2264,10 @@ class CHSpanReader:
         )
         if "tags" in columns and dicts:
             self._overlay_saved_tags_dicts(
-                dicts, project_key="saved_tags_project", scope=export_scope
+                dicts,
+                project_key="saved_tags_project",
+                scope=export_scope,
+                names_only=True,
             )
         if needs_hydration and dicts:
             self._hydrate_dict_rows(
@@ -2618,6 +2629,7 @@ class CHSpanReader:
                 all_dicts,
                 project_key="saved_tags_project",
                 scope=_ReadScope.of(project_id=project_id, project_ids=pids),
+                names_only=True,
             )
             if include_traj:
                 self._hydrate_dict_rows(
