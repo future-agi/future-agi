@@ -239,6 +239,7 @@ from tracer.utils.request_authority import (
     project_workspace_scope_q as _project_workspace_scope_q,
 )
 from tracer.utils.sdk_urls import sdk_url_lines
+from tracer.utils.skill_files_read import nonspan_attributes, stored_file_attributes
 from tracer.views.observation_span import _relation_id_key_error, get_observation_spans
 
 logger = structlog.get_logger(__name__)
@@ -809,18 +810,6 @@ def _safe_float(value, default=0.0):
     if not math.isfinite(parsed):
         return default
     return parsed
-
-
-def _safe_parse_metadata(raw):
-    """Parse a metadata JSON string from CH, returning {} on failure."""
-    if isinstance(raw, dict):
-        return raw
-    if not raw or not isinstance(raw, str):
-        return {}
-    try:
-        return json.loads(raw)
-    except (json.JSONDecodeError, TypeError):
-        return {}
 
 
 # The span metadata as a dict, for the simulation call link it may hold, as
@@ -4445,6 +4434,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             span_attrs.setdefault(k, v)
         for k, v in (row.get("attrs_bool") or {}).items():
             span_attrs.setdefault(k, bool(v))
+        span_attrs = stored_file_attributes(span_attrs, ch_numbers=True)
         # eval_attributes is not a top-level column on the CH `spans` table,
         # but the adapter merges it into `attributes_extra` under the key
         # "eval_attributes". Extract it so simulation_context can resolve
@@ -4453,15 +4443,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
 
         root_span_id = str(row.get("span_id", row.get("id", "")))
         raw_log = span_raw_log(span_attrs, span_id=root_span_id)
-        metadata_raw = row.get("metadata_json") or "{}"
-        try:
-            metadata = (
-                json.loads(metadata_raw)
-                if isinstance(metadata_raw, str)
-                else (metadata_raw or {})
-            )
-        except (json.JSONDecodeError, TypeError):
-            metadata = {}
+        metadata = nonspan_attributes(row.get("metadata_json"))
 
         processed_log = ObservabilityService.process_raw_logs(
             raw_log, provider, span_attributes=span_attrs
@@ -4527,6 +4509,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 child_span_attrs.setdefault(k, v)
             for k, v in child_attr_bool.items():
                 child_span_attrs.setdefault(k, v)
+            child_span_attrs = stored_file_attributes(child_span_attrs, ch_numbers=True)
 
             observation_span.append(
                 {
@@ -4561,7 +4544,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                         else None
                     ),
                     "span_attributes": child_span_attrs,
-                    "metadata": _safe_parse_metadata(child.get("metadata_json")),
+                    "metadata": nonspan_attributes(child.get("metadata_json")),
                     "tags": child.get("tags") or [],
                 }
             )

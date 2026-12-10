@@ -24,6 +24,7 @@ from tracer.services.clickhouse.span_attribute_lookups import (
 )
 from tracer.utils.attribute_accessor import span_raw_log, vapi_customer
 from tracer.utils.otel import ConversationAttributes
+from tracer.utils.skill_files_read import stored_file_attributes
 from tracer.utils.sql_queries import SQL_query_handler
 
 logger = structlog.get_logger(__name__)
@@ -547,8 +548,8 @@ def _chspan_to_legacy_dict(span) -> dict:
 
     return {
         "trace_id": span.trace_id,
-        "span_attributes": attrs,
-        "eval_attributes": extra.get("eval_attributes") or {},
+        "span_attributes": stored_file_attributes(attrs, ch_numbers=True),
+        "eval_attributes": stored_file_attributes(extra.get("eval_attributes")),
     }
 
 

@@ -1,8 +1,12 @@
 """File evidence keeps bounded integers, never names or emitter strings."""
 
 import json
+import uuid
+from contextlib import ExitStack
+from dataclasses import replace
+from inspect import unwrap
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 
@@ -12,13 +16,19 @@ from model_hub.tests.test_eval_playground_call_recording_gate import (
 )
 from tracer.serializers.observation_span import ObservationSpanSerializer
 from tracer.services.clickhouse.v2.adapter import adapt
-from tracer.services.clickhouse.v2.span_reader import merge_span_attributes
+from tracer.services.clickhouse.v2.span_reader import (
+    chspan_to_annotation_source_dict,
+    merge_span_attributes,
+)
 from tracer.services.simulation_recordings import PageRecordingGate, span_call_links
 from tracer.tests.test_simulation_call_recordings import (
     METADATA_LINK_FORMS,
     _metadata_link,
+    ch_span,
     linked_call,
 )
+from tracer.tests.test_voice_expected_source import CHILD, ROOT, render_call
+from tracer.tests.test_voice_expected_source import span as voice_span
 from tracer.utils.otel import (
     _convert_single_span,
     convert_otel_span_to_observation_span,
@@ -298,3 +308,277 @@ def test_a_quoted_text_call_link_in_eval_attributes_outlives_the_sanitizer(
     assert str(call.id) in links
     gate = PageRecordingGate(organization, [attributes])
     assert gate.withholds(attributes)
+
+
+# Historical rows still held under the old evidence names, as the remaining
+# read paths find them. A span attribute map keeps the bounded ordinal; a
+# metadata, resource or event map keeps no key of the namespace at all.
+OLD_EVIDENCE = {
+    "fi.skill.files_read.sha256": PATHS[0],
+    ORDINAL_KEY: [1],
+    "kept": "value",
+}
+KEPT_ATTRIBUTES = {ORDINAL_KEY: [1], "kept": "value"}
+KEPT_NONSPAN = {"kept": "value"}
+# The same map held as quoted JSON text (a String column read through
+# toJSONString), as the call-link resolver reads it.
+QUOTED = json.dumps(json.dumps(OLD_EVIDENCE))
+QUOTED_EVENTS = json.dumps([{"name": "read", "attributes": QUOTED}])
+KEPT_EVENTS = [{"name": "read", "attributes": KEPT_NONSPAN}]
+
+
+def _evidence_span():
+    """A ClickHouse span row with the old evidence in every column a read path
+    returns: the typed map, the overflow, ``eval_attributes`` as quoted text,
+    the metadata, the resource attributes and the events."""
+    return replace(
+        ch_span(
+            str(uuid.uuid4()),
+            str(uuid.uuid4()),
+            {"fi.skill.files_read.sha256": PATHS[0], "kept": "value"},
+            QUOTED,
+            extra=json.dumps(
+                {
+                    "eval_attributes": QUOTED,
+                    ORDINAL_KEY: [1],
+                    "fi.skill.files_read.name": PATHS[0],
+                }
+            ),
+        ),
+        span_events=QUOTED_EVENTS,
+        resource_attrs=QUOTED,
+    )
+
+
+def test_dataset_cells_from_spans_do_not_carry_file_evidence():
+    from tracer.tasks.dataset import _export_span_field_value
+
+    ch = _evidence_span()
+    row = {
+        "attributes_extra": ch.attributes_extra,
+        "attrs_string": ch.attrs_string,
+        "metadata": ch.metadata,
+        "resource_attrs": ch.resource_attrs,
+        "span_events": ch.span_events,
+    }
+    expected = {
+        "eval_attributes": KEPT_ATTRIBUTES,
+        "span_attributes": KEPT_ATTRIBUTES,
+        "metadata": KEPT_NONSPAN,
+        "span_events": KEPT_EVENTS,
+    }
+    # A CHSpan is read by ``_chspan_field_value``, a dict row by its own branch.
+    for source in (ch, row):
+        for field, kept in expected.items():
+            assert _export_span_field_value(source, field) == kept, (source, field)
+    assert _export_span_field_value(row, "resource_attributes") == KEPT_NONSPAN
+
+
+def test_dataset_cells_named_after_a_raw_column_do_not_carry_file_evidence():
+    # A mapping may name any column its read returns, not only the allow-listed
+    # field names: the typed maps, the overflow JSON and the resource JSON hold
+    # the same evidence as ``span_attributes`` does.
+    from tracer.tasks.dataset import _export_span_field_value
+
+    ch = replace(
+        _evidence_span(),
+        attrs_number={"fi.skill.files_read.size": 12.0, "kept": 1.0},
+        attrs_bool={"fi.skill.files_read.flag": 1, "kept": 1},
+    )
+    row = {
+        field: getattr(ch, field)
+        for field in (
+            "attributes_extra",
+            "attrs_string",
+            "attrs_number",
+            "attrs_bool",
+            "resource_attrs",
+        )
+    }
+    expected = {
+        "attributes_extra": {"eval_attributes": KEPT_ATTRIBUTES, ORDINAL_KEY: [1]},
+        "attrs_string": {"kept": "value"},
+        "attrs_number": {"kept": 1.0},
+        "attrs_bool": {"kept": 1},
+        "resource_attrs": KEPT_NONSPAN,
+    }
+    for source in (ch, row):
+        for field, kept in expected.items():
+            value = _export_span_field_value(source, field)
+            assert value == kept, (source, field)
+            assert PATHS[0] not in json.dumps(value)
+
+
+def test_django_dict_and_playground_view_do_not_carry_file_evidence():
+    from model_hub.views.separate_evals import _chspan_to_eval_playground_view
+    from tracer.services.clickhouse.v2.span_reader import CHSpanReader
+
+    span = _evidence_span()
+
+    assert CHSpanReader.to_django_dict(span)["metadata"] == KEPT_NONSPAN
+    view = _chspan_to_eval_playground_view(span)
+    assert view.metadata == KEPT_NONSPAN
+    assert view.resource_attributes == KEPT_NONSPAN
+
+
+def test_trace_detail_metadata_does_not_carry_file_evidence():
+    from tracer.services.clickhouse.v2.query_builders.trace_detail import (
+        retrieve_trace_detail_ch,
+    )
+    from tracer.tests.test_ch25_trace_detail_v2 import (
+        _FakeAnalytics,
+        _patch_v2_pg,
+        _root_span_row,
+    )
+
+    analytics = _FakeAnalytics(
+        project_rows=[{"project_id": "P1"}],
+        span_rows=[_root_span_row(metadata_json=QUOTED)],
+    )
+    with ExitStack() as stack:
+        _patch_v2_pg(stack, project_accessible=True, pg_trace=None)
+        result = retrieve_trace_detail_ch(MagicMock(), MagicMock(), "T1", analytics)
+
+    span = result["observation_spans"][0]["observation_span"]
+    assert span["metadata"] == KEPT_NONSPAN
+    assert PATHS[0] not in json.dumps(result, default=str)
+
+
+def test_span_detail_metadata_does_not_carry_file_evidence():
+    from tracer.models.project import Project
+    from tracer.services.clickhouse.v2.trace_detail_reads import TraceDetailRead
+    from tracer.tests.test_ch25_trace_detail_v2 import _root_span_row
+    from tracer.views.observation_span import ObservationSpanView
+
+    detail = TraceDetailRead(
+        project_id="P1",
+        spans=(_root_span_row(project_id="P1", metadata_json=QUOTED),),
+        eval_config_ids=(),
+        evals=(),
+        annotations=(),
+        query_count=3,
+        elapsed_ms=0.0,
+    )
+    project_manager = MagicMock()
+    project_manager.filter.return_value.values_list.return_value.__getitem__.return_value = [
+        "P1"
+    ]
+    request = SimpleNamespace(
+        organization=SimpleNamespace(id="ORG1"),
+        workspace=None,
+        user=SimpleNamespace(organization=SimpleNamespace(id="ORG1")),
+    )
+
+    with (
+        patch.object(Project, "no_workspace_objects", project_manager),
+        patch("tracer.views.observation_span.V2AnalyticsQueryService"),
+        patch(
+            "tracer.services.clickhouse.v2.trace_detail_reads.read_span_detail",
+            return_value=detail,
+        ),
+    ):
+        response = unwrap(ObservationSpanView.retrieve)(
+            ObservationSpanView(), request, pk="S1"
+        )
+
+    assert response.status_code == 200
+    span = response.data["result"]["observation_span"]
+    assert span["metadata"] == KEPT_NONSPAN
+    assert PATHS[0] not in json.dumps(span, default=str)
+
+
+def test_annotation_source_dict_does_not_carry_file_evidence():
+    source = chspan_to_annotation_source_dict(_evidence_span())
+
+    assert source["metadata"] == KEPT_NONSPAN
+    assert source["events"] == KEPT_EVENTS
+    assert source["resource_attributes"] == KEPT_NONSPAN
+    assert PATHS[0] not in json.dumps(source, default=str)
+
+
+def test_eval_loader_span_does_not_carry_file_evidence():
+    from tracer.services.clickhouse.v2.eval_loader import _construct_from_chspan
+
+    span = _construct_from_chspan(_evidence_span())
+
+    assert span.metadata == KEPT_NONSPAN
+    assert span.span_events == KEPT_EVENTS
+    assert span.resource_attributes == KEPT_NONSPAN
+    assert PATHS[0] not in json.dumps(span.span_attributes)
+
+
+def test_voice_call_detail_does_not_carry_file_evidence(monkeypatch):
+    root = {
+        **voice_span(ROOT, kind="conversation"),
+        "span_attributes": json.dumps(
+            {
+                "fi.skill.files_read.sha256": PATHS[0],
+                ORDINAL_KEY: [1],
+                "eval_attributes": QUOTED,
+            }
+        ),
+        "attrs_string": {"fi.skill.files_read.name": PATHS[0], "kept": "value"},
+        "metadata_json": QUOTED,
+    }
+    child = {
+        **voice_span(CHILD, ROOT),
+        "span_attributes": json.dumps(OLD_EVIDENCE),
+        "metadata_json": QUOTED,
+    }
+
+    response = render_call(monkeypatch, [root, child], expected=None)
+
+    assert response.status_code == 200
+    result = response.data["result"]
+    root_out, child_out = result["observation_span"]
+    assert root_out["span_attributes"] == {
+        **KEPT_ATTRIBUTES,
+        "eval_attributes": KEPT_ATTRIBUTES,
+    }
+    assert root_out["metadata"] == KEPT_NONSPAN
+    assert result["call_metadata"] == KEPT_NONSPAN
+    assert child_out["span_attributes"] == KEPT_ATTRIBUTES
+    assert child_out["metadata"] == KEPT_NONSPAN
+    assert PATHS[0] not in json.dumps(result, default=str)
+
+
+@pytest.mark.django_db
+def test_read_trace_span_tool_does_not_return_file_evidence(project, monkeypatch):
+    from ai_tools.base import ToolContext
+    from ai_tools.registry import registry
+    from tracer.models.trace import Trace
+
+    span = _evidence_span()
+    reader = MagicMock()
+    reader.list_by_trace.return_value = [span]
+    manager = MagicMock()
+    manager.__enter__.return_value = reader
+    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: manager)
+    monkeypatch.setattr(
+        Trace.objects,
+        "get",
+        Mock(return_value=SimpleNamespace(project_id=project.id)),
+    )
+    context = ToolContext(
+        project.workspace.created_by, project.organization, project.workspace
+    )
+
+    result = registry.get("read_trace_span").run(
+        {"trace_id": str(uuid.uuid4()), "span_id": span.id}, context
+    )
+
+    assert not result.is_error, result.content
+    assert "### Metadata" in result.content and "### Events" in result.content
+    assert "kept" in result.content
+    assert "fi.skill.files_read" not in result.content
+    assert PATHS[0] not in result.content
+
+
+def test_replay_session_span_dict_does_not_carry_file_evidence():
+    from tracer.utils.replay_session import _chspan_to_legacy_dict
+
+    legacy = _chspan_to_legacy_dict(_evidence_span())
+
+    assert legacy["span_attributes"] == KEPT_ATTRIBUTES
+    assert legacy["eval_attributes"] == KEPT_ATTRIBUTES
+    assert PATHS[0] not in json.dumps(legacy, default=str)
