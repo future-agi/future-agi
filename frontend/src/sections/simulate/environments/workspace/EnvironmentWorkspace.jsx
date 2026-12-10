@@ -472,6 +472,9 @@ export default function EnvironmentWorkspace() {
       evaluations={
         backed ? evalDetailQuery.data?.evaluations?.selected : envState?.evals
       }
+      suggestedEvaluations={
+        backed ? evalDetailQuery.data?.evaluations?.suggested : undefined
+      }
       onScenarioIdsChange={setRunPlanKeys}
       onTrialsChange={(trials) =>
         setRunDialog((open) => open && { ...open, trials })
