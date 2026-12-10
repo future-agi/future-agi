@@ -33,6 +33,7 @@ STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
         "showmigrations",
         "sqlmigrate",
         "rl_ready_roster",
+        "run_standalone_temporal_worker",
         "start_temporal_worker",
     }
 )
