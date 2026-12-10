@@ -6,6 +6,7 @@ from accounts.authentication import generate_encrypted_message
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
     REFRESH_TOKEN_EXPIRATION_TIME_IN_SECONDS,
+    SOS_ORIGIN,
     AuthToken,
     AuthTokenType,
 )
@@ -95,11 +96,14 @@ def issue_sos_tokens(user):
 
     Unlike issue_tokens(), this does NOT deactivate the user's existing refresh
     tokens — impersonating a user must not log them out of their own session.
+    Both rows carry ``SOS_ORIGIN``, so the session is never taken for the
+    user's own sign-in.
     Returns: {'access': encrypted_token, 'refresh': encrypted_token}
     """
     refresh_token = AuthToken.objects.create(
         user=user,
         auth_type=AuthTokenType.REFRESH.value,
+        auth_origin=SOS_ORIGIN,
         last_used_at=timezone.now(),
         is_active=True,
     )
@@ -115,6 +119,7 @@ def issue_sos_tokens(user):
     access_token = AuthToken.objects.create(
         user=user,
         auth_type=AuthTokenType.ACCESS.value,
+        auth_origin=SOS_ORIGIN,
         last_used_at=timezone.now(),
         is_active=True,
     )

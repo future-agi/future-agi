@@ -20,13 +20,18 @@ class RequiresUserSignIn(BasePermission):
 
 
 class RequiresIndependentAuth(BasePermission):
-    """Disallow credentials bound to a SAML organization from widening access."""
+    """Disallow credentials bound to a SAML organization, and sessions support
+    started for the user, from widening access."""
 
     message = "Sign in with your password or OAuth to manage authentication factors or connected apps"
 
     def has_permission(self, request, view):
+        from accounts.authentication import is_support_session
+
         if getattr(request, "auth_scope", None) is not None:
             raise PermissionDenied(self.message, code="saml_scoped_session")
+        if is_support_session(request):
+            raise PermissionDenied(self.message, code="support_session")
         return True
 
 
