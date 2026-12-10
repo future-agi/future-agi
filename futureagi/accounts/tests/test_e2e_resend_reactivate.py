@@ -28,7 +28,7 @@ from accounts.models.user import (
     User,
 )
 from accounts.models.workspace import Workspace, WorkspaceMembership
-from accounts.utils import build_invite_links
+from accounts.utils import build_invite_links, persist_pending_org_invite
 from accounts.views import signup as signup_views
 from conftest import WorkspaceAwareAPIClient
 from tfc.constants.levels import Level
@@ -2586,3 +2586,77 @@ class TestInvitingAnAccountTurnedOffElsewhere:
         assert OrganizationInvite.objects.filter(
             organization=inviting_org, target_email=fresh, status=InviteStatus.PENDING
         ).exists()
+
+
+def _within_a_minute_of_now(moment):
+    return abs(timezone.now() - moment) < timedelta(minutes=1)
+
+
+@pytest.mark.django_db
+class TestReinviteRefreshesPendingExpiry:
+    """Inviting an address that still has a pending invite gives the new email
+    a full validity period."""
+
+    def test_invite_endpoint_refreshes_a_pending_invite(
+        self, owner_client, owner, org, default_ws
+    ):
+        email = "reinvite_pending@example.com"
+        invite = _pending_invite(
+            org, owner, default_ws, email, timezone.now() - timedelta(days=30)
+        )
+        assert invite.is_expired is True
+
+        resp = _invite_user(
+            owner_client, [email], Level.MEMBER, _member_access(default_ws)
+        )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.content
+        invite.refresh_from_db()
+        assert _within_a_minute_of_now(invite.created_at)
+        assert invite.is_expired is False
+        assert (
+            OrganizationInvite.objects.filter(
+                organization=org, target_email=email, status=InviteStatus.PENDING
+            ).count()
+            == 1
+        )
+
+    def test_persist_pending_org_invite_refreshes_on_second_call(
+        self, org, owner, default_ws
+    ):
+        email = "persist_twice@example.com"
+        first = persist_pending_org_invite(
+            org, email, "Member", "Workspace Member", [default_ws], owner
+        )
+        first.created_at = timezone.now() - timedelta(days=30)
+        first.save(update_fields=["created_at"])
+
+        second = persist_pending_org_invite(
+            org, email, "Member", "Workspace Member", [default_ws], owner
+        )
+
+        assert second.pk == first.pk
+        second.refresh_from_db()
+        assert _within_a_minute_of_now(second.created_at)
+        assert second.is_expired is False
+
+    def test_first_invite_is_fresh_and_other_email_is_unaffected(
+        self, owner_client, owner, org, default_ws
+    ):
+        other = "reinvite_other@example.com"
+        fresh = "reinvite_first@example.com"
+        old = timezone.now() - timedelta(days=30)
+        other_invite = _pending_invite(org, owner, default_ws, other, old)
+
+        resp = _invite_user(
+            owner_client, [fresh], Level.MEMBER, _member_access(default_ws)
+        )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.content
+        created = OrganizationInvite.objects.get(
+            organization=org, target_email=fresh, status=InviteStatus.PENDING
+        )
+        assert _within_a_minute_of_now(created.created_at)
+        other_invite.refresh_from_db()
+        assert abs(other_invite.created_at - old) < timedelta(seconds=1)
+        assert other_invite.is_expired is True
