@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from typing import NoReturn
 
 from django.db import IntegrityError, transaction
@@ -25,6 +26,10 @@ from model_hub.services.skills_hub.checks import (
     run_checks,
 )
 from model_hub.services.skills_hub.errors import SkillsHubError
+from model_hub.services.skills_hub.file_refs import (
+    expand_file_refs,
+    recheck_file_refs,
+)
 from model_hub.services.skills_hub.labels import _set_label_locked, _validate_name
 from model_hub.services.skills_hub.limits import (
     MAX_DESCRIPTION,
@@ -37,7 +42,13 @@ from model_hub.services.skills_hub.limits import (
 )
 from model_hub.services.skills_hub.packages import file_sha256, manifest_digest
 from model_hub.services.skills_hub.templates_registry import get_template_files
-from model_hub.services.skills_hub.types import MISSING, Actor, FileInput, PublishResult
+from model_hub.services.skills_hub.types import (
+    MISSING,
+    Actor,
+    FileInput,
+    FileRef,
+    PublishResult,
+)
 from model_hub.services.skills_hub.v11.evidence import (
     attach_test_evidence_locked,
     validate_test_evidence_locked,
@@ -778,7 +789,7 @@ def publish_by_name(
     organization: Organization,
     workspace: Workspace,
     actor: Actor,
-    files: list[FileInput],
+    files: Sequence[FileInput | FileRef],
     note: str,
     labels: list[str],
     tags: object = MISSING,
@@ -796,10 +807,17 @@ def publish_by_name(
     Supplied expected_head_* values make the push a compare-and-swap on the
     published head. A mismatch is decided before any write: no identity is
     inserted and no tags or versions are saved.
+
+    A file may be {path, sha256} instead of {path, content} when the skill already
+    holds those bytes. They are expanded first, so everything below sees content.
     """
     source = {"type": "api"} if source is None else source
+    expanded, file_refs = expand_file_refs(organization, workspace, files)
     supplied_tags, checks, frontmatter = _push_inputs(
-        files=files, note=note, tags=tags, acknowledge_warnings=acknowledge_warnings
+        files=expanded,
+        note=note,
+        tags=tags,
+        acknowledge_warnings=acknowledge_warnings,
     )
     name = frontmatter["name"]
     # A guarded push compares against whoever owns the name once it holds the
@@ -807,7 +825,15 @@ def publish_by_name(
     # failing with skill_not_found. Unguarded pushes keep the earlier behaviour.
     guarded = _head_checked(expected_head_version, expected_head_digest)
     scope = skills_for_request_scope(organization, workspace)
-    skill = _lock_live_skill_by_name(scope, name, re_resolve=guarded)
+    # Refs were read without this lock: an archive while waiting for it is a
+    # stale_file_refs, not a skill_not_found, so the name is read again.
+    skill = _lock_live_skill_by_name(
+        scope, name, re_resolve=guarded or file_refs is not None
+    )
+    if file_refs is not None:
+        # Before any identity is created or head compared: an archive or
+        # quarantine since the refs were read is refused, and nothing is written.
+        recheck_file_refs(skill, file_refs)
     if skill is None and _expects_a_published_head(
         expected_head_version, expected_head_digest
     ):
@@ -818,7 +844,7 @@ def publish_by_name(
             name=name,
             description=frontmatter["description"],
             tags=[] if supplied_tags is None else supplied_tags,
-            files=files,
+            files=expanded,
             labels=labels,
             expected_release_revision=expected_release_revision,
             expected_head_version=expected_head_version,
@@ -847,7 +873,7 @@ def publish_by_name(
     return _publish_checked(
         skill=skill,
         actor=actor,
-        files=files,
+        files=expanded,
         note=note,
         base_version=skill.latest_version_number or None,
         labels=labels,
@@ -870,7 +896,7 @@ def preview_publish_by_name(
     organization: Organization,
     workspace: Workspace,
     actor: Actor,
-    files: list[FileInput],
+    files: Sequence[FileInput | FileRef],
     note: str = "",
     labels: list[str],
     tags: object = MISSING,
@@ -885,14 +911,19 @@ def preview_publish_by_name(
 
     This is the dry_run of POST publish/. Checks run in publish_by_name's order.
     Only row locks are taken, so the answer is current for this transaction and
-    may differ on a later push.
+    may differ on a later push. Files sent as {path, sha256} are expanded exactly
+    as a real push expands them, so the counts and digest are those of the push.
     """
     from model_hub.services.skills_hub.v12.resolution_leases import (
         require_distribution_eligibility,
     )
 
+    expanded, file_refs = expand_file_refs(organization, workspace, files)
     supplied_tags, checks, frontmatter = _push_inputs(
-        files=files, note=note, tags=tags, acknowledge_warnings=acknowledge_warnings
+        files=expanded,
+        note=note,
+        tags=tags,
+        acknowledge_warnings=acknowledge_warnings,
     )
     name = frontmatter["name"]
     description = frontmatter["description"]
@@ -909,6 +940,14 @@ def preview_publish_by_name(
         .select_for_update(of=("self",))
         .first()
     )
+    if file_refs is not None:
+        # The refs were read without this lock; see publish_by_name.
+        recheck_file_refs(
+            occupant
+            if occupant is not None and occupant.kind == HubSkill.Kind.SKILL
+            else None,
+            file_refs,
+        )
     skill: HubSkill
     exists = False
     if occupant is not None and occupant.kind == HubSkill.Kind.SKILL:
@@ -939,7 +978,7 @@ def preview_publish_by_name(
         )
     principal = principal_for_actor(skill=skill, actor=actor)
     head = _current_head(skill) if exists else None
-    candidate_digest = manifest_digest(files)
+    candidate_digest = manifest_digest(expanded)
     _authorize_push_release(
         principal=principal,
         skill=skill,
@@ -985,7 +1024,7 @@ def preview_publish_by_name(
             )
     _validate_persistable(
         skill=skill,
-        files=files,
+        files=expanded,
         note=note,
         description=description,
         frontmatter=frontmatter,
@@ -995,7 +1034,7 @@ def preview_publish_by_name(
         raise SkillsHubError(
             "candidate_changed", "The reviewed content changed.", status=409
         )
-    candidate = {file["path"]: file_sha256(file["content"]) for file in files}
+    candidate = {file["path"]: file_sha256(file["content"]) for file in expanded}
     changes: dict | None
     if head is None:
         action = "publish" if exists else "create"
@@ -1040,8 +1079,8 @@ def preview_publish_by_name(
         ),
         "labels": list(dict.fromkeys(labels)),
         "tags": list(tags_after),
-        "file_count": len(files),
-        "total_bytes": sum(len(file["content"].encode("utf-8")) for file in files),
+        "file_count": len(expanded),
+        "total_bytes": sum(len(file["content"].encode("utf-8")) for file in expanded),
         "changes": changes,
         "checks": checks,
     }

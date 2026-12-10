@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from functools import cache
 
 from django.conf import settings
@@ -11,6 +12,11 @@ from rest_framework import serializers as s
 
 from model_hub.services.skills_hub import limits
 from model_hub.services.skills_hub.errors import SkillsHubError
+from model_hub.services.skills_hub.file_refs import (
+    check_item_shape,
+    file_refs_enabled,
+    is_sha256,
+)
 from model_hub.services.skills_hub.resolve import MANIFEST_PAGE_SIZE
 from model_hub.services.skills_hub.usage import fetches_7d_map
 from model_hub.services.skills_hub.v11.principals import (
@@ -53,6 +59,52 @@ class FileText(s.CharField):
 class FileInput(HubSerializer):
     path = FileText(trim_whitespace=False, allow_blank=True)
     content = FileText(trim_whitespace=False, allow_blank=True)
+
+
+class PushFileInput(HubSerializer):
+    """A pushed file: its content, or the hash of bytes the skill already holds.
+
+    Send exactly one of content and sha256. Only publish by name accepts sha256,
+    and SKILL.md is always sent as content. Every other route keeps FileInput.
+    """
+
+    path = FileText(trim_whitespace=False, allow_blank=True)
+    content = FileText(trim_whitespace=False, allow_blank=True, required=False)
+    sha256 = FileText(
+        trim_whitespace=False,
+        allow_blank=True,
+        required=False,
+        help_text=(
+            "Bare 64-character lowercase hex SHA-256 of the file content, as a "
+            "manifest lists it. Names a file that an earlier published version of "
+            "this skill holds; send it instead of content, never with it."
+        ),
+    )
+
+    def to_internal_value(self, data):
+        if isinstance(data, Mapping) and "sha256" in data:
+            if not file_refs_enabled():
+                if "content" in data:
+                    # References off: the item contract is the one before they
+                    # existed. A manifest lists a hash next to each file's
+                    # content, so a client may send both, with any value; the
+                    # hash was always ignored.
+                    data = {k: v for k, v in data.items() if k != "sha256"}
+            elif not isinstance(data["sha256"], str):
+                # Not a hash at all. Name it as a bad file item, as a malformed
+                # string is named, rather than as a field type error.
+                check_item_shape(data)
+        return super().to_internal_value(data)
+
+    def validate(self, attrs):
+        # Without references an item with neither field keeps its old error; a
+        # hash-only item falls through and is refused as file_refs_disabled.
+        if not file_refs_enabled() and "content" not in attrs and "sha256" not in attrs:
+            raise s.ValidationError(
+                {"content": [s.Field.default_error_messages["required"]]}
+            )
+        check_item_shape(attrs)
+        return attrs
 
 
 class CreateSkillRequest(HubSerializer):
@@ -102,7 +154,8 @@ class StrictBoolean(s.BooleanField):
 
 
 class PushRequest(ReleaseRequest):
-    files = FileInput(many=True)
+    # Each item is {path, content}, or {path, sha256} for a file the skill holds.
+    files = PushFileInput(many=True)
     note = s.CharField(max_length=limits.MAX_NOTE, allow_blank=True, default="")
     labels = s.ListField(
         child=s.RegexField(limits.LABEL_RE), max_length=limits.MAX_LABELS, default=list
@@ -306,6 +359,25 @@ class FileQuery(HubSerializer):
         max_value=limits.MAX_CHUNK_BYTES,
         default=limits.DEFAULT_CHUNK_BYTES,
     )
+
+
+class FilesByHashQuery(HubSerializer):
+    hashes = s.CharField(
+        help_text=(
+            "Comma-separated SHA-256 hashes of files in this version: 1 to "
+            f"{MANIFEST_PAGE_SIZE}, each 64 lowercase hex characters, as a manifest "
+            "lists them. Repeated hashes count once."
+        )
+    )
+
+    def validate_hashes(self, value: str) -> list[str]:
+        hashes = list(dict.fromkeys(value.split(",")))
+        if len(hashes) > MANIFEST_PAGE_SIZE or not all(map(is_sha256, hashes)):
+            raise s.ValidationError(
+                f"Send 1 to {MANIFEST_PAGE_SIZE} comma-separated lowercase hex "
+                "SHA-256 hashes."
+            )
+        return hashes
 
 
 class CompareQuery(HubSerializer):
@@ -790,6 +862,27 @@ class FileChunk(HubSerializer):
     text = s.CharField(allow_blank=True, trim_whitespace=False)
 
 
+class FileByHash(HubSerializer):
+    sha256 = s.CharField()
+    size_bytes = s.IntegerField()
+    paths = s.ListField(
+        child=s.CharField(),
+        help_text="Every path in this version that holds these bytes.",
+    )
+    content = s.CharField(allow_blank=True, trim_whitespace=False)
+
+
+class FilesByHashResult(HubSerializer):
+    skill_id = s.UUIDField()
+    version = s.IntegerField()
+    digest = s.CharField()
+    files = FileByHash(many=True)
+    missing = s.ListField(
+        child=s.CharField(),
+        help_text="Requested hashes that no file of this version holds.",
+    )
+
+
 class DraftOut(HubSerializer):
     recovery_digest = s.SerializerMethodField()
 
@@ -1193,18 +1286,28 @@ class SkillsChecksError(SkillsError):
     detail = ChecksResult()  # type: ignore[assignment]
 
 
+class MissingFileRef(HubSerializer):
+    path = FileText(trim_whitespace=False, allow_blank=True)
+    sha256 = s.CharField()
+
+
+class FileRefsUnresolvedDetail(HubSerializer):
+    missing = MissingFileRef(many=True)
+
+
 class UnprocessableDetail(HubSerializer):
-    """Check diagnostics, or an empty object for a refusal without diagnostics.
+    """Check diagnostics, the unresolved file references, or an empty object.
 
     A push can be refused with checks_failed/warnings_unacknowledged (a full
-    ChecksResult) or with an empty detail object (context_quarantined, or a
-    storage pre-check refusal that carries no diagnostics).
+    ChecksResult), with file_refs_unresolved (the missing path and hash pairs
+    to resend with content) or with an empty detail object (context_quarantined,
+    or a storage pre-check refusal that carries no diagnostics).
 
-    Swagger 2 has no anyOf. The outer object lists the ChecksResult fields, all
-    optional and closed, so it accepts both bodies (as SkillsHubConflictDetail
-    does); x-anyOf keeps the exact alternatives for the generated clients.
-    Runtime validation does not use the optional fields: a non-empty detail must
-    be a complete ChecksResult.
+    Swagger 2 has no anyOf. The outer object lists the ChecksResult fields and
+    missing, all optional and closed, so it accepts every body (as
+    SkillsHubConflictDetail does); x-anyOf keeps the exact alternatives for the
+    generated clients. Runtime validation does not use the optional fields: a
+    non-empty detail must be a complete ChecksResult or a complete missing list.
     """
 
     class Meta:
@@ -1213,6 +1316,17 @@ class UnprocessableDetail(HubSerializer):
             "additionalProperties": False,
             "x-anyOf": [
                 {"$ref": "#/definitions/SkillsHubChecksResult"},
+                {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["missing"],
+                    "properties": {
+                        "missing": {
+                            "type": "array",
+                            "items": {"$ref": "#/definitions/SkillsHubMissingFileRef"},
+                        }
+                    },
+                },
                 {"type": "object", "additionalProperties": False, "maxProperties": 0},
             ],
         }
@@ -1221,12 +1335,19 @@ class UnprocessableDetail(HubSerializer):
     summary = CheckSummary(required=False)
     tokens = Tokens(required=False)
     frontmatter = s.JSONField(required=False, allow_null=True)
+    missing = MissingFileRef(many=True, required=False)
 
     def to_internal_value(self, data):
         if not isinstance(data, dict):
-            raise s.ValidationError("Expected a check result or an empty object.")
+            raise s.ValidationError(
+                "Expected a check result, missing files or an empty object."
+            )
         if data:
-            detail = ChecksResult(data=data)
+            detail = (
+                FileRefsUnresolvedDetail(data=data)
+                if "missing" in data
+                else ChecksResult(data=data)
+            )
             if set(data) - set(detail.fields):
                 raise s.ValidationError("Unknown check result fields.")
             detail.is_valid(raise_exception=True)

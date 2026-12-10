@@ -25,6 +25,7 @@ from model_hub.services.skills_hub import (
     checks,
     compare,
     drafts,
+    file_refs,
     labels,
     limits,
     packages,
@@ -336,7 +337,7 @@ class SkillPushView(SkillsView):
         },
         # Registers the PushPreview definition that only the 200 x-anyOf names.
         field_inspectors=[UnionVariantsInspector],
-        operation_description="Publish files by SKILL.md name; files are stored exactly as sent. Send expected_head_version and expected_head_digest (null means no published version) for a compare-and-swap on the current head: a mismatch returns 409 stale_base with the current head and writes nothing. Version numbers restart when a name is archived and reused, so send the digest with the version. If latest_digest equals candidate_digest, the requested files are already at head; that is not proof that this request's labels, tags or evidence were applied. A 409 release_conflict also carries the head fields when a head precondition was sent. Set dry_run to true to run the same checks and errors without writing anything: the 200 result is then a PushPreview (dry_run true); otherwise 201 is a new version and 200 an unchanged PushResult. Body fields are rejected in the query string.",
+        operation_description="Publish files by SKILL.md name; files are stored exactly as sent. Send expected_head_version and expected_head_digest (null means no published version) for a compare-and-swap on the current head: a mismatch returns 409 stale_base with the current head and writes nothing. Version numbers restart when a name is archived and reused, so send the digest with the version. If latest_digest equals candidate_digest, the requested files are already at head; that is not proof that this request's labels, tags or evidence were applied. A 409 release_conflict also carries the head fields when a head precondition was sent. Set dry_run to true to run the same checks and errors without writing anything: the 200 result is then a PushPreview (dry_run true); otherwise 201 is a new version and 200 an unchanged PushResult. A file may be sent as {path, sha256} instead of {path, content} when an earlier published version of this skill holds those bytes; send exactly one of content and sha256, and always send SKILL.md as content. Hashes that cannot be resolved return 422 file_refs_unresolved listing the items to resend with content, and nothing is written. Body fields are rejected in the query string.",
     )
     def post(self, request):
         # Body-only fields in the query string would otherwise be ignored, and a
@@ -566,6 +567,28 @@ class SkillFileView(SkillsView):
         if chunk["offset"] == 0:
             fetch(request, version)
         return self.output(request, s.FileChunk, chunk)
+
+
+class SkillFilesByHashView(SkillsView):
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        # Before any query validation: with references off the route is absent.
+        if not file_refs.file_refs_enabled():
+            raise SkillsHubError("not_found", "Not found.", status=404)
+
+    @contract(
+        s.FilesByHashResult,
+        query=s.FilesByHashQuery,
+        operation_description="Fetch several files of one published version by content hash in one request. Send up to 25 comma-separated hashes, as listed in the manifest. Each present hash returns its content once with every path of this version that holds it; a hash that this version does not hold is listed in missing, and no other version or skill is searched. A quarantined version is refused as a file read is.",
+    )
+    def get(self, request, skill_id, number):
+        version = selectors.version_for_skill(self.skill(request, skill_id), number)
+        result = resolve.read_files_by_hash(
+            version, request.validated_query_data["hashes"]
+        )
+        if result["files"]:
+            fetch(request, version)
+        return self.output(request, s.FilesByHashResult, result)
 
 
 class SkillVersionDownloadView(SkillsView):

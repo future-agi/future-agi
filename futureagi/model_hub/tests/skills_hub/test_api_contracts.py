@@ -405,3 +405,78 @@ def test_generated_error_union_validates_structured_details_without_broad_fallba
         validator.validate({"status": False, "detail": detail})
     for invalid_detail in [{"revision": "wrong"}, {"undocumented": True}, []]:
         assert not validator.is_valid({"status": False, "detail": invalid_detail})
+
+
+@cache
+def live_by_hash_contract():
+    """The by-hash read as the generator documents it from current code."""
+    from django.urls import path
+    from drf_yasg import openapi
+    from drf_yasg.generators import OpenAPISchemaGenerator
+
+    from model_hub.views import skills_hub as views
+
+    schema = OpenAPISchemaGenerator(
+        info=openapi.Info(title="Skills by hash", default_version="v1"),
+        patterns=[
+            path(
+                "model-hub/skills/<uuid:skill_id>/versions/<int:number>/files/by-hash/",
+                views.SkillFilesByHashView.as_view(),
+            )
+        ],
+    ).get_schema(request=None, public=True)
+    return json.loads(json.dumps(schema))
+
+
+def assert_live_by_hash_contract(response):
+    contract = live_by_hash_contract()
+    (item,) = contract["paths"].values()
+    schema = item["get"]["responses"][str(response.status_code)]["schema"]
+    Draft7Validator(
+        json_schema({**schema, "definitions": contract["definitions"]})
+    ).validate(json.loads(response.content))
+
+
+def test_file_refs_bodies_match_the_live_contract(client, settings, make_skill_files):
+    settings.SKILLS_FILE_REFS_ENABLED = True
+    from model_hub.services.skills_hub.packages import file_sha256
+
+    policy = "Policy."
+    files = make_skill_files(extra=[{"path": "references/policy.md", "content": policy}])
+    created = assert_live_push_contract(
+        client.post(BASE + "publish/", {"files": files}, format="json")
+    )["result"]
+    digest = file_sha256(policy)
+    changed = make_skill_files(body="A changed instruction.")[0]
+
+    def post(body):
+        return client.post(BASE + "publish/", body, format="json")
+
+    refused = post(
+        {"files": [changed, {"path": "references/other.md", "sha256": "0" * 64}]}
+    )
+    assert refused.status_code == 422, refused.data
+    assert refused.data["code"] == "file_refs_unresolved"
+    assert_live_push_contract(refused)
+    assert_live_unprocessable_outer_shape(refused)
+    published = post(
+        {"files": [changed, {"path": "references/policy.md", "sha256": digest}]}
+    )
+    assert published.status_code == 201, published.data
+    assert_live_push_contract(published)
+    invalid = post({"files": [changed, {"path": "references/policy.md"}]})
+    assert invalid.status_code == 400 and invalid.data["code"] == "invalid_file_input"
+    assert_live_push_contract(invalid)
+    # The request documents both optional fields; exactly one is enforced at runtime.
+    item = live_push_contract()["definitions"]["SkillsHubPushFileInput"]
+    assert set(item["properties"]) == {"path", "content", "sha256"}
+    assert item["required"] == ["path"]
+    # The by-hash read, its empty-hash error and its missing-hash list.
+    url = f"{BASE}{created['skill']['id']}/versions/1/files/by-hash/"
+    found = client.get(url, {"hashes": f"{digest},{'0' * 64}"})
+    assert found.status_code == 200, found.data
+    assert found.data["result"]["missing"] == ["0" * 64]
+    assert_live_by_hash_contract(found)
+    bad = client.get(url, {"hashes": "not-a-hash"})
+    assert bad.status_code == 400
+    assert_live_by_hash_contract(bad)

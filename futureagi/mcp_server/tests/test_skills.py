@@ -16,6 +16,7 @@ from mcp_server.api_executor import (
 )
 from mcp_server.constants import DEFAULT_TOOL_GROUPS, TOOL_GROUPS
 from mcp_server.generated_registry import GeneratedTool, GeneratedToolRegistry
+from mcp_server.models.usage import MCPUsageRecord
 from mcp_server.response_limits import bounded_response
 from model_hub.models.skills_hub import HubSkill, HubSkillUsageDaily, HubSkillVersion
 from model_hub.services.skills_hub.types import Actor
@@ -282,8 +283,9 @@ def test_skills_openapi_has_all_routes_and_errors():
         assert {"get", "post", "put", "patch", "delete"}.intersection(
             legacy_paths[path]
         ) == allowed, path
-    assert len(legacy_paths) == 50
-    assert len(paths) == 152
+    # Includes the by-hash file fetch, a REST read that no MCP tool exposes.
+    assert len(legacy_paths) == 51
+    assert len(paths) == 153
     methods = {"get", "post", "put", "patch", "delete"}
     for path, allowed in (
         authoring_operations
@@ -295,7 +297,7 @@ def test_skills_openapi_has_all_routes_and_errors():
     assert sum(map(len, authoring_operations.values())) == 39
     assert sum(map(len, workflow_operations.values())) == 24
     assert sum(map(len, native_operations.values())) == 19
-    assert sum(len(methods.intersection(item)) for item in legacy_paths.values()) == 62
+    assert sum(len(methods.intersection(item)) for item in legacy_paths.values()) == 63
     assert (
         sum(len(methods.intersection(paths[path])) for path in foundation_paths) == 11
     )
@@ -471,6 +473,62 @@ def test_publish_skill_dry_run_and_stale_head_write_nothing(
         assert error.value.status_code == 409, extra
     assert skill_versions.count() == 2
     assert HubSkill.no_workspace_objects.filter(workspace=workspace).count() == 1
+
+
+@pytest.mark.django_db
+def test_publish_skill_hash_reference_keeps_file_text_out_of_the_usage_record(
+    user, organization, workspace, settings, auth_client
+):
+    """A ref item publishes through the tool-call endpoint and stores only a hash.
+
+    The endpoint is the path that writes MCPUsageRecord for a tool call, so the
+    stored request_params are read back from the record that call wrote.
+    """
+    settings.SKILLS_FILE_REFS_ENABLED = True
+    content = "---\nname: ref-skill\ndescription: Use when a workspace needs reusable instructions for reviewing a request.\n---\n\nRead the request.\n"
+    policy = "Refunds above 100 need a lead's approval."
+    # The first version is written outside the endpoint, so the one publish_skill
+    # record below is the ref publish.
+    publish_by_name(
+        organization=organization,
+        workspace=workspace,
+        actor=Actor(user=user, api_key=None),
+        files=[
+            {"path": "SKILL.md", "content": content},
+            {"path": "references/policy.md", "content": policy},
+        ],
+        note="",
+        labels=[],
+        acknowledge_warnings=True,
+    )
+    digest = hashlib.sha256(policy.encode()).hexdigest()
+    arguments = {
+        "files": [
+            {"path": "SKILL.md", "content": content + "\nCheck the reply.\n"},
+            {"path": "references/policy.md", "sha256": digest},
+        ]
+    }
+    response = auth_client.post(
+        "/mcp/internal/tool-call/",
+        {"tool_name": "publish_skill", "params": arguments},
+        format="json",
+    )
+    assert response.status_code == 200, response.content
+    assert response.data["result"]["data"]["version"]["number"] == 2
+    stored = MCPUsageRecord.objects.get(tool_name="publish_skill")
+    assert stored.response_status == "success"
+    # The record keeps request params as sent, minus secret-named keys, so a ref
+    # item stores a hash where a content item would store file text.
+    assert stored.request_params["files"][1] == {
+        "path": "references/policy.md",
+        "sha256": digest,
+    }
+    assert policy not in json.dumps(stored.request_params)
+    # Batch fetch by hash is a REST/SDK read; no tool exposes it.
+    registry = GeneratedToolRegistry.from_manifest()
+    assert not any(
+        "by-hash" in listed.request["path"] for listed in registry.list_all()
+    )
 
 
 @pytest.mark.django_db

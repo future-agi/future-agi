@@ -985,15 +985,36 @@ def test_push_contract_documents_head_conflict_and_dry_run():
     detail = document["definitions"]["SkillsHubUnprocessableDetail"]
     assert detail["x-anyOf"] == [
         {"$ref": "#/definitions/SkillsHubChecksResult"},
+        # file_refs_unresolved: the items to resend with content.
+        {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["missing"],
+            "properties": {
+                "missing": {
+                    "type": "array",
+                    "items": {"$ref": "#/definitions/SkillsHubMissingFileRef"},
+                }
+            },
+        },
         {"type": "object", "additionalProperties": False, "maxProperties": 0},
     ]
     # The Swagger 2 outer shape is closed and lists exactly the ChecksResult
-    # fields, none required, so both a full result and {} fit it.
+    # fields and the unresolved-file list, none required, so a full result, a
+    # missing list and {} all fit it.
     assert detail["type"] == "object"
     assert detail["additionalProperties"] is False
     checks_result = document["definitions"]["SkillsHubChecksResult"]["properties"]
-    assert set(detail["properties"]) == set(checks_result)
+    assert set(detail["properties"]) == set(checks_result) | {"missing"}
     assert not detail.get("required")
+    missing_ref = document["definitions"]["SkillsHubMissingFileRef"]["properties"]
+    assert set(missing_ref) == {"path", "sha256"}
+    # Push items are {path, content?, sha256?}; exactly one is enforced when
+    # validating. Every other route keeps the content-only item.
+    item = document["definitions"]["SkillsHubPushFileInput"]
+    assert set(item["properties"]) == {"path", "content", "sha256"}
+    assert item["required"] == ["path"]
+    assert request["files"]["items"] == {"$ref": "#/definitions/SkillsHubPushFileInput"}
 
 
 def test_domain_error_contract_accepts_structured_conflict_detail():
