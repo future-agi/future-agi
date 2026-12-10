@@ -145,6 +145,10 @@ def _connect(consumer, user, query=""):
             )
             await communicator.wait(timeout=10)
         if response["type"] == "websocket.accept":
+            if not await communicator.receive_nothing(timeout=0.1):
+                next_response = await communicator.receive_output(timeout=10)
+                if next_response["type"] == "websocket.close":
+                    return False, next_response.get("code")
             return True, None
         assert response["type"] == "websocket.close", response
         return False, response.get("code")

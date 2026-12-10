@@ -27,6 +27,7 @@ from simulate.services.agent_fix_runs import (
     close_fix_run,
     create_fix_run,
     request_stop,
+    schedule_org_queue_changed,
     set_fix_run_disposition,
 )
 from simulate.tests.test_agent_fix_services import (  # noqa: F401 - fixtures
@@ -227,8 +228,63 @@ def test_claim_emits_on_promotion_and_queue_change_only_when_promoted(
         for e in epoch_updates
     )
     assert any(
-        str(queued_2.id) in e["data"]["affected_fix_run_ids"] for e in queue_updates
+        e["data"]["workspace_id"] == str(queued_2.workspace_id)
+        and str(queued_2.id) in e["data"]["affected_fix_run_ids"]
+        for e in queue_updates
     )
+
+
+def test_schedule_org_queue_changed_defers_select_and_partitions_by_workspace(
+    source_run, user, workspace, storage, django_capture_on_commit_callbacks
+):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from accounts.models import Workspace
+    from simulate.tests.test_harness_versioning_runs import _versioned
+
+    ws_2 = Workspace.no_workspace_objects.create(
+        name="ws-queue-second",
+        organization_id=workspace.organization_id,
+        created_by=user,
+    )
+    env_1 = _versioned(user, workspace, "ws-q-1", storage)
+    env_2 = _versioned(user, ws_2, "ws-q-2", storage)
+    q1 = _fix_run(source_run, state=AgentFixRun.State.QUEUED, started_at=None)
+    q2 = AgentFixRun.no_workspace_objects.create(
+        organization_id=env_2.organization_id,
+        workspace_id=ws_2.id,
+        environment=env_2,
+        source_run=source_run,
+        base_agent_version_id=source_run.agent_version_id,
+        state=AgentFixRun.State.QUEUED,
+        request=q1.request,
+    )
+    layer = MagicMock(group_send=AsyncMock())
+    mock_redis = MagicMock()
+    mock_redis.set.return_value = True
+
+    with (
+        patch(
+            "simulate.utils.websocket_notifications.get_channel_layer",
+            return_value=layer,
+        ),
+        patch(
+            "simulate.utils.websocket_notifications._get_redis", return_value=mock_redis
+        ),
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        with transaction.atomic():
+            with CaptureQueriesContext(connection) as in_tx_queries:
+                schedule_org_queue_changed(env_1.organization_id)
+            assert len(in_tx_queries) == 0
+
+    events = _captured_events(layer)
+    by_ws = {
+        e["data"]["workspace_id"]: e["data"]["affected_fix_run_ids"] for e in events
+    }
+    assert by_ws[str(workspace.id)] == [str(q1.id)]
+    assert by_ws[str(ws_2.id)] == [str(q2.id)]
 
 
 def test_apply_report_heartbeat_vs_stage_change_vs_ending(
@@ -242,19 +298,25 @@ def test_apply_report_heartbeat_vs_stage_change_vs_ending(
     )
     layer = MagicMock(group_send=AsyncMock())
 
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
     # 1. Pure heartbeat: same stage, no step/plan/diagnosis/candidates/ending -> 0 events
+    # and zero AgentFixCandidate queries.
     with (
         patch(
             "simulate.utils.websocket_notifications.get_channel_layer",
             return_value=layer,
         ),
         django_capture_on_commit_callbacks(execute=True),
+        CaptureQueriesContext(connection) as heartbeat_queries,
     ):
         engine.apply_report(
             fix_run,
             EngineReport(stage="reproduce", summary="still thinking"),
         )
     assert _captured_events(layer) == []
+    assert not any("agentfixcandidate" in q["sql"].lower() for q in heartbeat_queries)
 
     # 2. Stage change -> 1 stage_changed event
     with (

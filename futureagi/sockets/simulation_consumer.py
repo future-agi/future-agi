@@ -12,7 +12,12 @@ from django.conf import settings
 from sockets.membership import MembershipSocketGuard, user_socket_group
 from sockets.org_scope import epoch_updates_group, resolve_socket_organization
 from sockets.saml_guard import SamlSocketGuard
-from sockets.workspace_access import NOT_FOUND, WorkspaceAccessGate
+from sockets.workspace_access import (
+    NOT_FOUND,
+    WorkspaceAccessGate,
+    has_global_workspace_access,
+)
+from tfc.middleware.jwt_auth import AUTH_PROTOCOL
 
 logger = structlog.get_logger(__name__)
 
@@ -41,8 +46,19 @@ class SimulationUpdateConsumer(AsyncJsonWebsocketConsumer):
         self.organization_id: str | None = None
         self.user_group_name: str | None = None
         self.epoch_group_name: str | None = None
+        self._rejected = False
         self._guard = SamlSocketGuard(self)
         self._membership = MembershipSocketGuard(self)
+
+    def _accepted_subprotocol(self) -> str | None:
+        protocols = self.scope.get("subprotocols") or ()
+        return AUTH_PROTOCOL if AUTH_PROTOCOL in protocols else None
+
+    async def _reject(self, code: int) -> None:
+        """Accept solely to deliver ``code`` to the browser without joining groups."""
+        self._rejected = True
+        await self.accept(subprotocol=self._accepted_subprotocol())
+        await self.close(code=code)
 
     async def connect(self):
         user = self.scope.get("user")
@@ -57,7 +73,7 @@ class SimulationUpdateConsumer(AsyncJsonWebsocketConsumer):
         resolved_at = time.monotonic()
         org_id = await self._get_organization_id()
         if org_id is None:
-            await self.close(code=4002)
+            await self._reject(4002)
             return
         self.organization_id = str(org_id)
 
@@ -69,20 +85,25 @@ class SimulationUpdateConsumer(AsyncJsonWebsocketConsumer):
         self.fix_run_id = params.get("fix_run_id", [None])[0] or None
 
         if not self.test_id and self.scope_mode != "epochs":
-            await self.close(code=4003)
+            await self._reject(4003)
             return
 
-        if self.scope_mode == "epochs" and self.workspace_id:
-            access = await WorkspaceAccessGate(
-                user=user,
-                workspace_id=self.workspace_id,
-                auth_scope=self.scope.get("auth_scope"),
-            ).resolve(require_write=False)
-            if not access.ok:
-                await self.close(code=4404 if access.reason == NOT_FOUND else 4403)
-                return
-            if str(access.org_id) != str(self.organization_id):
-                await self.close(code=4403)
+        if self.scope_mode == "epochs":
+            if self.workspace_id:
+                access = await WorkspaceAccessGate(
+                    user=user,
+                    workspace_id=self.workspace_id,
+                    auth_scope=self.scope.get("auth_scope"),
+                ).resolve(require_write=False)
+                if not access.ok:
+                    await self._reject(4404 if access.reason == NOT_FOUND else 4403)
+                    return
+                if str(access.org_id) != str(self.organization_id):
+                    await self._reject(4403)
+                    return
+                self._membership.set_workspace(self.workspace_id)
+            elif not await self._has_global_workspace_access():
+                await self._reject(4403)
                 return
 
         # The per-user group lets membership changes close this socket.
@@ -92,7 +113,7 @@ class SimulationUpdateConsumer(AsyncJsonWebsocketConsumer):
             self.epoch_group_name = epoch_updates_group(self.organization_id)
             await self.channel_layer.group_add(self.epoch_group_name, self.channel_name)
         self._membership.mark_validated(resolved_at)
-        await self.accept()
+        await self.accept(subprotocol=self._accepted_subprotocol())
         logger.info(
             "simulation_ws_connected",
             test_id=self.test_id,
@@ -105,6 +126,9 @@ class SimulationUpdateConsumer(AsyncJsonWebsocketConsumer):
 
     async def _get_organization_id(self):
         return await resolve_socket_organization(self.scope, self.scope.get("user"))
+
+    async def _has_global_workspace_access(self) -> bool:
+        return bool(await has_global_workspace_access(self.user, self.organization_id))
 
     async def membership_changed(self, event):
         """Revalidate now; one of this user's memberships has changed."""
@@ -119,6 +143,8 @@ class SimulationUpdateConsumer(AsyncJsonWebsocketConsumer):
 
     async def receive_json(self, content: Any, **kwargs: Any) -> None:
         """Answer keepalive pings without dropping idle long-lived Epoch sockets."""
+        if self._rejected:
+            return
         if isinstance(content, dict) and content.get("type") == "ping":
             if not await self._guard.ensure_live(inbound=True):
                 return
@@ -139,15 +165,18 @@ class SimulationUpdateConsumer(AsyncJsonWebsocketConsumer):
         await self._forward_epoch_event(event)
 
     async def _forward_epoch_event(self, event: dict[str, Any]) -> None:
+        if self._rejected:
+            return
         if not await self._guard.ensure_live(inbound=False):
             return
         if not await self._membership.ensure_member():
             return
         payload = event["payload"]
         data = payload.get("data") or {}
-        event_ws = data.get("workspace_id")
-        if self.workspace_id and event_ws and str(event_ws) != self.workspace_id:
-            return
+        if self.workspace_id:
+            event_ws = data.get("workspace_id")
+            if not event_ws or str(event_ws) != self.workspace_id:
+                return
         if self.fix_run_id:
             if payload.get("type") == "epoch_queue_changed":
                 affected = data.get("affected_fix_run_ids") or []
@@ -170,14 +199,15 @@ class SimulationUpdateConsumer(AsyncJsonWebsocketConsumer):
             close_code=close_code,
         )
         try:
-            if self.user_group_name:
-                await self.channel_layer.group_discard(
-                    self.user_group_name, self.channel_name
-                )
-            if self.epoch_group_name:
-                await self.channel_layer.group_discard(
-                    self.epoch_group_name, self.channel_name
-                )
+            if self.channel_layer is not None:
+                if self.user_group_name:
+                    await self.channel_layer.group_discard(
+                        self.user_group_name, self.channel_name
+                    )
+                if self.epoch_group_name:
+                    await self.channel_layer.group_discard(
+                        self.epoch_group_name, self.channel_name
+                    )
         finally:
             await self._stop_subscriber()
             if self._pubsub:

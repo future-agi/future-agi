@@ -228,7 +228,31 @@ class TestEpochWebsocketNotifications:
                 "type": "epoch_queue_changed",
                 "payload": {
                     "type": "epoch_queue_changed",
-                    "data": {"affected_fix_run_ids": ["f1", "f2"]},
+                    "data": {
+                        "workspace_id": None,
+                        "affected_fix_run_ids": ["f1", "f2"],
+                    },
+                },
+            },
+        )
+
+        mock_redis.set.side_effect = [True]
+        layer.group_send.reset_mock()
+        notify_epoch_queue_changed(
+            organization_id="org-1",
+            workspace_id="ws-1",
+            affected_fix_run_ids=["f3"],
+        )
+        layer.group_send.assert_awaited_once_with(
+            "epoch_updates_org-1",
+            {
+                "type": "epoch_queue_changed",
+                "payload": {
+                    "type": "epoch_queue_changed",
+                    "data": {
+                        "workspace_id": "ws-1",
+                        "affected_fix_run_ids": ["f3"],
+                    },
                 },
             },
         )

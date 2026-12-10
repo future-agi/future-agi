@@ -4,6 +4,7 @@ import math
 from collections.abc import Sequence
 from copy import deepcopy
 from decimal import Decimal
+from functools import partial
 from typing import Any
 
 import structlog
@@ -95,7 +96,8 @@ from simulate.temporal.client import (
     start_agent_fix_workflow,
 )
 from simulate.utils.websocket_notifications import (
-    schedule_epoch_queue_changed,
+    acquire_epoch_queue_debounce,
+    notify_epoch_queue_changed,
     schedule_epoch_update,
 )
 
@@ -755,22 +757,39 @@ def _signal_stop(fix_run_id: Any) -> None:
         close_fix_run(fix_run_id, AgentFixRun.State.STOPPED)
 
 
-def schedule_org_queue_changed(organization_id: Any) -> None:
-    """Schedule a debounced queue-position shift notice for an org's queued runs."""
-    queued_ids = list(
+def _publish_org_queue_changed(organization_id: Any) -> None:
+    if not acquire_epoch_queue_debounce(organization_id):
+        return
+    rows = list(
         AgentFixRun.no_workspace_objects.filter(
             organization_id=organization_id,
             state=AgentFixRun.State.QUEUED,
             deleted=False,
         )
         .order_by("created_at", "id")
-        .values_list("id", flat=True)[:200]
+        .values_list("id", "workspace_id")[:200]
     )
-    if queued_ids:
-        schedule_epoch_queue_changed(
+    if not rows:
+        return
+    by_workspace: dict[str | None, list[str]] = {}
+    for run_id, workspace_id in rows:
+        key = str(workspace_id) if workspace_id is not None else None
+        by_workspace.setdefault(key, []).append(str(run_id))
+    for workspace_key, run_ids in by_workspace.items():
+        notify_epoch_queue_changed(
             organization_id=organization_id,
-            affected_fix_run_ids=queued_ids,
+            workspace_id=workspace_key,
+            affected_fix_run_ids=run_ids,
+            debounce=False,
         )
+
+
+def schedule_org_queue_changed(organization_id: Any) -> None:
+    """Schedule a debounced queue-position shift notice for an org's queued runs."""
+    transaction.on_commit(
+        partial(_publish_org_queue_changed, organization_id),
+        robust=True,
+    )
 
 
 def close_fix_run(

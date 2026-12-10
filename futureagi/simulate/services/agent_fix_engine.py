@@ -852,12 +852,19 @@ def apply_report(fix_run: AgentFixRun, report: EngineReport) -> AgentFixRun:
         prev_step = locked.step
         prev_plan = locked.plan
         prev_diagnosis = locked.diagnosis
-        prev_candidates = {
-            row["id"]: (row["outcome"], row["verdict"])
-            for row in AgentFixCandidate.no_workspace_objects.filter(
-                fix_run=locked
-            ).values("id", "outcome", "verdict")
-        }
+        track_candidates = report.ending is None and bool(
+            report.candidates or report.winner_candidate_id
+        )
+        prev_candidates = (
+            {
+                row["id"]: (row["outcome"], row["verdict"])
+                for row in AgentFixCandidate.no_workspace_objects.filter(
+                    fix_run=locked
+                ).values("id", "outcome", "verdict")
+            }
+            if track_candidates
+            else None
+        )
         locked.stage = report.stage
         locked.heartbeat_at = timezone.now()
         # An engine that does not send them keeps what an earlier report said.
@@ -916,7 +923,7 @@ def apply_report(fix_run: AgentFixRun, report: EngineReport) -> AgentFixRun:
                 outcome=CandidateOutcome.REJECTED, updated_at=timezone.now()
             )
         candidates_changed = False
-        if report.candidates or report.winner_candidate_id or report.ending is not None:
+        if track_candidates:
             curr_candidates = {
                 row["id"]: (row["outcome"], row["verdict"])
                 for row in AgentFixCandidate.no_workspace_objects.filter(

@@ -129,34 +129,48 @@ def notify_epoch_update(
     )
 
 
-def notify_epoch_queue_changed(
-    *,
-    organization_id: Any,
-    affected_fix_run_ids: Sequence[Any] = (),
-) -> None:
-    """Push a debounced (<=1 per 3s per org) queue-rank shift notice to org tabs."""
+def acquire_epoch_queue_debounce(organization_id: Any) -> bool:
+    """Claim the per-org queue-change debounce slot; fail open on Redis errors."""
     debounce_key = f"ws:epoch_q:{organization_id}"
     try:
-        acquired = _get_redis().set(
-            debounce_key,
-            "1",
-            nx=True,
-            ex=_EPOCH_QUEUE_DEBOUNCE_SECONDS,
+        return bool(
+            _get_redis().set(
+                debounce_key,
+                "1",
+                nx=True,
+                ex=_EPOCH_QUEUE_DEBOUNCE_SECONDS,
+            )
         )
-        if not acquired:
-            return
     except Exception:
         logger.warning(
             "epoch_queue_debounce_failed",
             organization_id=str(organization_id),
             exc_info=True,
         )
+        return True
+
+
+def notify_epoch_queue_changed(
+    *,
+    organization_id: Any,
+    workspace_id: Any = None,
+    affected_fix_run_ids: Sequence[Any] = (),
+    debounce: bool = True,
+) -> None:
+    """Push a debounced (<=1 per 3s per org) queue-rank shift notice to org tabs."""
+    if debounce and not acquire_epoch_queue_debounce(organization_id):
+        return
     ids = list(
         dict.fromkeys(str(one) for one in affected_fix_run_ids if one is not None)
     )
+    if not ids:
+        return
     payload = {
         "type": "epoch_queue_changed",
-        "data": {"affected_fix_run_ids": ids},
+        "data": {
+            "workspace_id": str(workspace_id) if workspace_id else None,
+            "affected_fix_run_ids": ids,
+        },
     }
     _send_epoch_group_event(
         organization_id,
@@ -218,6 +232,7 @@ def schedule_epoch_update(
 def schedule_epoch_queue_changed(
     *,
     organization_id: Any,
+    workspace_id: Any = None,
     affected_fix_run_ids: Sequence[Any] = (),
 ) -> None:
     """Publish a debounced ``epoch_queue_changed`` notification after commit."""
@@ -227,6 +242,7 @@ def schedule_epoch_queue_changed(
     callback = partial(
         notify_epoch_queue_changed,
         organization_id=str(organization_id),
+        workspace_id=str(workspace_id) if workspace_id else None,
         affected_fix_run_ids=ids,
     )
     transaction.on_commit(callback, robust=True)

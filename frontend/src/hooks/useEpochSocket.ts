@@ -2,7 +2,12 @@ import { useEffect, useRef, useState } from "react";
 
 import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
 import { openAuthenticatedSocket } from "src/components/websocket/open-authenticated-socket";
-import { getCurrentAccessToken } from "src/components/websocket/socket-auth";
+import {
+  AUTH_REJECTED_CLOSE_CODE,
+  MAX_AUTH_FAILURES,
+  getCurrentAccessToken,
+  refreshRejectedSocketToken,
+} from "src/components/websocket/socket-auth";
 import { WS_CLOSE_CODES } from "src/utils/constants";
 import logger from "src/utils/logger";
 import { SS_KEY_ORG_ID, SS_KEY_WORKSPACE_ID } from "src/utils/sessionKeys";
@@ -25,6 +30,7 @@ export interface EpochUpdateData {
 }
 
 export interface EpochQueueChangedData {
+  workspace_id?: string | null;
   affected_fix_run_ids: string[];
 }
 
@@ -66,14 +72,19 @@ interface Subscriber {
 
 interface ConnectionEntry {
   key: string;
-  token: string;
+  fallbackToken: string;
   orgId: string;
   workspaceId: string;
   socket: WebSocket | null;
+  socketId: number;
+  refreshingSocketId: number | null;
   connected: boolean;
+  hasReceivedFrame: boolean;
   wasDisconnected: boolean;
   retries: number;
+  authFailures: number;
   reconnectTimer: ReturnType<typeof setTimeout> | null;
+  refreshTimerRef: { current: ReturnType<typeof setTimeout> | null };
   pingTimer: ReturnType<typeof setInterval> | null;
   subscribers: Set<Subscriber>;
 }
@@ -86,7 +97,6 @@ const EPOCH_EVENT_TYPES = new Set([
 const NO_RECONNECT_CODES = new Set<number>([
   WS_CLOSE_CODES.UNAUTHENTICATED,
   4002,
-  WS_CLOSE_CODES.PERMISSION_DENIED,
   4401,
   4403,
   4404,
@@ -112,10 +122,25 @@ function clearEntryTimers(entry: ConnectionEntry): void {
     clearTimeout(entry.reconnectTimer);
     entry.reconnectTimer = null;
   }
+  if (entry.refreshTimerRef.current !== null) {
+    clearTimeout(entry.refreshTimerRef.current);
+    entry.refreshTimerRef.current = null;
+  }
   if (entry.pingTimer !== null) {
     clearInterval(entry.pingTimer);
     entry.pingTimer = null;
   }
+}
+
+function isEntrySocketCurrent(
+  entry: ConnectionEntry,
+  socketId: number,
+): boolean {
+  return (
+    connections.get(entry.key) === entry &&
+    entry.subscribers.size > 0 &&
+    entry.socketId === socketId
+  );
 }
 
 function notifyConnected(entry: ConnectionEntry, connected: boolean): void {
@@ -125,8 +150,46 @@ function notifyConnected(entry: ConnectionEntry, connected: boolean): void {
   });
 }
 
+async function refreshTokenThenReconnect(
+  entry: ConnectionEntry,
+  rejectedToken: string,
+  socketId: number,
+): Promise<void> {
+  if (entry.refreshingSocketId === socketId) return;
+  entry.refreshingSocketId = socketId;
+  let canRetry = false;
+  try {
+    canRetry = await refreshRejectedSocketToken(
+      rejectedToken,
+      entry.fallbackToken,
+      () => isEntrySocketCurrent(entry, socketId),
+      entry.refreshTimerRef,
+    );
+  } finally {
+    if (entry.refreshingSocketId === socketId) {
+      entry.refreshingSocketId = null;
+    }
+  }
+  if (!isEntrySocketCurrent(entry, socketId) || entry.socket) return;
+  if (!canRetry) {
+    entry.authFailures = MAX_AUTH_FAILURES;
+    logger.warn("Epoch WebSocket auth rejected; stopping reconnect");
+    return;
+  }
+  const delay = Math.min(
+    1000 * 2 ** Math.max(0, entry.authFailures - 1),
+    MAX_BACKOFF_MS,
+  );
+  entry.reconnectTimer = setTimeout(() => {
+    entry.reconnectTimer = null;
+    openEntrySocket(entry);
+  }, delay);
+}
+
 function openEntrySocket(entry: ConnectionEntry): void {
   if (entry.subscribers.size === 0) return;
+  if (entry.authFailures >= MAX_AUTH_FAILURES) return;
+  if (entry.refreshingSocketId !== null) return;
   if (
     entry.socket &&
     (entry.socket.readyState === WebSocket.CONNECTING ||
@@ -135,20 +198,24 @@ function openEntrySocket(entry: ConnectionEntry): void {
     return;
   }
 
+  const sentToken = getCurrentAccessToken(entry.fallbackToken);
+  if (!sentToken) return;
+
   const query: Record<string, string> = { scope: "epochs" };
   if (entry.workspaceId) query.workspace_id = entry.workspaceId;
   if (entry.orgId) query.organization_id = entry.orgId;
 
   const ws = openAuthenticatedSocket(
     "/ws/simulation-updates/",
-    entry.token,
+    sentToken,
     query,
   );
+  entry.socketId += 1;
+  const socketId = entry.socketId;
   entry.socket = ws;
 
   ws.onopen = () => {
     if (entry.socket !== ws) return;
-    entry.retries = 0;
     if (entry.pingTimer !== null) clearInterval(entry.pingTimer);
     entry.pingTimer = setInterval(() => {
       if (ws.readyState === WebSocket.OPEN) {
@@ -176,13 +243,14 @@ function openEntrySocket(entry: ConnectionEntry): void {
     } catch {
       return;
     }
-    if (
-      !parsed ||
-      typeof parsed !== "object" ||
-      !EPOCH_EVENT_TYPES.has((parsed as { type?: string }).type || "")
-    ) {
-      return;
-    }
+    if (!parsed || typeof parsed !== "object") return;
+    const frame = parsed as { type?: string; upgrade_required?: boolean };
+    if (frame.upgrade_required === true) return;
+    // Any non-upgrade frame (including pong) proves the token was accepted.
+    entry.retries = 0;
+    entry.authFailures = 0;
+    entry.hasReceivedFrame = true;
+    if (!EPOCH_EVENT_TYPES.has(frame.type || "")) return;
     const typed = parsed as EpochSocketEvent;
     [...entry.subscribers].forEach((sub) => {
       sub.onEventRef.current?.(typed);
@@ -200,11 +268,24 @@ function openEntrySocket(entry: ConnectionEntry): void {
       clearInterval(entry.pingTimer);
       entry.pingTimer = null;
     }
+    const wasConnected = entry.connected;
     notifyConnected(entry, false);
 
     if (entry.subscribers.size === 0) return;
     if (NO_RECONNECT_CODES.has(event.code)) {
       logger.warn("Epoch WebSocket auth/policy error:", event.code);
+      return;
+    }
+    if (event.code === AUTH_REJECTED_CLOSE_CODE) {
+      if (wasConnected && entry.hasReceivedFrame) {
+        entry.wasDisconnected = true;
+      }
+      entry.authFailures += 1;
+      if (entry.authFailures >= MAX_AUTH_FAILURES) {
+        logger.warn("Epoch WebSocket auth rejected max times");
+        return;
+      }
+      void refreshTokenThenReconnect(entry, sentToken, socketId);
       return;
     }
 
@@ -277,7 +358,9 @@ export function useEpochSocket({
 }: UseEpochSocketOptions = {}): UseEpochSocketResult {
   const { user } = useSafeAuthContext();
   const authUser = user as AuthUserLike;
-  const token = getCurrentAccessToken(authUser?.accessToken) || "";
+  const authContextToken = authUser?.accessToken || "";
+  const token = getCurrentAccessToken(authContextToken) || "";
+  const fallbackToken = authContextToken || token;
   const orgId = authUser?.organization?.id
     ? String(authUser.organization.id)
     : safeSessionGet(SS_KEY_ORG_ID);
@@ -292,24 +375,29 @@ export function useEpochSocket({
   const [connected, setConnected] = useState(false);
 
   useEffect(() => {
-    if (!enabled || !token) {
+    if (!enabled || !fallbackToken) {
       setConnected(false);
       return undefined;
     }
 
-    const key = `${token}|${orgId}|${resolvedWorkspaceId}`;
+    const key = `${fallbackToken}|${orgId}|${resolvedWorkspaceId}`;
     let entry = connections.get(key);
     if (!entry) {
       entry = {
         key,
-        token,
+        fallbackToken,
         orgId,
         workspaceId: resolvedWorkspaceId,
         socket: null,
+        socketId: 0,
+        refreshingSocketId: null,
         connected: false,
+        hasReceivedFrame: false,
         wasDisconnected: false,
         retries: 0,
+        authFailures: 0,
         reconnectTimer: null,
+        refreshTimerRef: { current: null },
         pingTimer: null,
         subscribers: new Set(),
       };
@@ -334,7 +422,7 @@ export function useEpochSocket({
       }
       setConnected(false);
     };
-  }, [enabled, token, orgId, resolvedWorkspaceId]);
+  }, [enabled, fallbackToken, orgId, resolvedWorkspaceId]);
 
   return { connected };
 }

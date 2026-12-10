@@ -649,7 +649,17 @@ def start_recheck_fix_run(
 
 def _mark_recheck_verify_stage(fix_run: AgentFixRun) -> None:
     """Move an active recheck run onto the verify stage and push an update once."""
-    _mark_recheck_verify_stage(fix_run)
+    with transaction.atomic():
+        updated = (
+            AgentFixRun.no_workspace_objects.filter(
+                id=fix_run.id, state__in=AgentFixRun.ACTIVE_STATES
+            )
+            .exclude(stage="recheck_verify")
+            .update(stage="recheck_verify", updated_at=timezone.now())
+        )
+        if updated:
+            fix_run.stage = "recheck_verify"
+            schedule_epoch_update(fix_run, event="stage_changed")
 
 
 def prepare_recheck_candidate(fix_run_id: str) -> bool:
@@ -826,17 +836,7 @@ def prepare_recheck_candidate(fix_run_id: str) -> bool:
             },
         )
         return True
-    with transaction.atomic():
-        updated = (
-            AgentFixRun.no_workspace_objects.filter(
-                id=fix_run.id, state__in=AgentFixRun.ACTIVE_STATES
-            )
-            .exclude(stage="recheck_verify")
-            .update(stage="recheck_verify", updated_at=timezone.now())
-        )
-        if updated:
-            fix_run.stage = "recheck_verify"
-            schedule_epoch_update(fix_run, event="stage_changed")
+    _mark_recheck_verify_stage(fix_run)
     return False
 
 

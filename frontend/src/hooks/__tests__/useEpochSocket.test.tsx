@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
     user: { id: "u1", accessToken: "tok-1==", organization: { id: "org-1" } },
     authenticated: true,
   },
+  get: vi.fn(),
 }));
 
 vi.mock("src/auth/hooks/use-auth-context", () => ({
@@ -14,6 +15,16 @@ vi.mock("src/auth/hooks/use-auth-context", () => ({
 
 vi.mock("src/config-global", () => ({
   HOST_API: "https://api.example.test",
+  CURRENT_ENVIRONMENT: "local",
+}));
+
+vi.mock("src/utils/axios", () => ({
+  default: { get: mocks.get },
+  endpoints: { auth: { me: "/accounts/user-info/" } },
+}));
+
+vi.mock("src/utils/recaptchaService", () => ({
+  getRecaptchaToken: vi.fn(),
 }));
 
 vi.mock("src/utils/logger", () => ({
@@ -83,6 +94,7 @@ describe("useEpochSocket", () => {
     FakeWebSocket.instances = [];
     localStorage.clear();
     sessionStorage.clear();
+    mocks.get.mockReset();
     mocks.auth = {
       user: { id: "u1", accessToken: "tok-1==", organization: { id: "org-1" } },
       authenticated: true,
@@ -174,4 +186,71 @@ describe("useEpochSocket", () => {
       expect(FakeWebSocket.instances).toHaveLength(1);
     },
   );
+
+  it("refreshes rejected token on 4003 via refreshRejectedSocketToken before reconnecting", async () => {
+    localStorage.setItem("rememberMe", "true");
+    localStorage.setItem("refreshToken", "refresh-1");
+    localStorage.setItem("accessToken", "tok-1==");
+    mocks.get.mockImplementation(async () => {
+      localStorage.setItem("accessToken", "tok-2==");
+      return { data: {} };
+    });
+
+    renderHook(() => useEpochSocket());
+    expect(FakeWebSocket.instances).toHaveLength(1);
+
+    await act(async () => {
+      FakeWebSocket.instances[0].open();
+      FakeWebSocket.instances[0].emitClose(4003);
+    });
+    expect(mocks.get).toHaveBeenCalledWith("/accounts/user-info/");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    expect(FakeWebSocket.instances[1].protocols).toEqual([
+      "fi.auth.v1",
+      "bearer.tok-2%3D%3D",
+    ]);
+  });
+
+  it("stops reconnecting on 4003 when token cannot refresh or max rejections reached", async () => {
+    // 1. No refresh token -> stops immediately after 4003
+    localStorage.setItem("accessToken", "tok-1==");
+    const hookA = renderHook(() => useEpochSocket());
+    await act(async () => {
+      FakeWebSocket.instances[0].open();
+      FakeWebSocket.instances[0].emitClose(4003);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    hookA.unmount();
+
+    // 2. Repeated 4003 up to MAX_AUTH_FAILURES (3) stops permanently
+    FakeWebSocket.instances = [];
+    let n = 1;
+    localStorage.setItem("rememberMe", "true");
+    localStorage.setItem("refreshToken", "refresh-1");
+    localStorage.setItem("accessToken", "tok-1==");
+    mocks.get.mockImplementation(async () => {
+      n += 1;
+      localStorage.setItem("accessToken", `tok-${n}==`);
+      return { data: {} };
+    });
+    renderHook(() => useEpochSocket());
+    for (let i = 0; i < 3; i += 1) {
+      const ws = FakeWebSocket.instances[FakeWebSocket.instances.length - 1];
+      await act(async () => {
+        ws.open();
+        ws.emitClose(4003);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+    }
+    expect(FakeWebSocket.instances).toHaveLength(3);
+  });
 });

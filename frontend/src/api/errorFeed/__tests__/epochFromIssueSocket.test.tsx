@@ -1,20 +1,23 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import PropTypes from "prop-types";
+import type { ReactNode } from "react";
 import { act, renderHook } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
-  ...(await importOriginal()),
+  ...((await importOriginal()) as Record<string, unknown>),
   useFeatureAllowed: () => ({ allowed: true, isLoading: false }),
 }));
 
 vi.mock("src/utils/axios", async (importOriginal) => {
-  const actual = await importOriginal();
+  const actual = (await importOriginal()) as {
+    default: Record<string, unknown>;
+    [k: string]: unknown;
+  };
   return {
     ...actual,
     default: {
-      ...actual.default,
-      get: vi.fn(async (url) => {
+      ...(actual.default || {}),
+      get: vi.fn(async (url: string) => {
         if (
           String(url).includes("/agent-fix-issues/") &&
           !String(url).endsWith("/agent-fix-issues/")
@@ -49,7 +52,9 @@ vi.mock("src/utils/axios", async (importOriginal) => {
   };
 });
 
-const axios = (await import("src/utils/axios")).default;
+const axios = (await import("src/utils/axios")).default as unknown as {
+  get: ReturnType<typeof vi.fn>;
+};
 const { useIssueEpochs, useIssueEpochJob, issueEpochJobKey } = await import(
   "../epochFromIssue"
 );
@@ -59,40 +64,46 @@ class FakeSocket {
   static OPEN = 1;
   static CLOSING = 2;
   static CLOSED = 3;
-  static instances = [];
+  static instances: FakeSocket[] = [];
 
-  constructor(url, protocols) {
+  url: string;
+  protocols: string | string[] | undefined;
+  readyState = FakeSocket.CONNECTING;
+  onopen: ((ev: Event) => void) | null = null;
+  onmessage: ((ev: MessageEvent) => void) | null = null;
+  onerror: ((ev: Event) => void) | null = null;
+  onclose: ((ev: CloseEvent) => void) | null = null;
+
+  constructor(url: string, protocols?: string | string[]) {
     this.url = url;
     this.protocols = protocols;
-    this.readyState = FakeSocket.CONNECTING;
-    this.onopen = null;
-    this.onmessage = null;
-    this.onerror = null;
-    this.onclose = null;
     FakeSocket.instances.push(this);
   }
 
   send() {}
+
   close() {
     this.readyState = FakeSocket.CLOSED;
   }
+
   open() {
     this.readyState = FakeSocket.OPEN;
-    this.onopen?.({});
+    this.onopen?.(new Event("open"));
   }
-  emitMessage(payload) {
-    this.onmessage?.({ data: JSON.stringify(payload) });
+
+  emitMessage(payload: unknown) {
+    this.onmessage?.({ data: JSON.stringify(payload) } as MessageEvent);
   }
 }
 
 describe("epochFromIssue WebSocket integration", () => {
-  let originalWebSocket;
+  let originalWebSocket: typeof globalThis.WebSocket;
 
   beforeEach(() => {
     vi.useFakeTimers();
     axios.get.mockClear();
     originalWebSocket = globalThis.WebSocket;
-    globalThis.WebSocket = FakeSocket;
+    globalThis.WebSocket = FakeSocket as unknown as typeof WebSocket;
     FakeSocket.instances = [];
     localStorage.setItem("accessToken", "issue-ws-token");
   });
@@ -111,10 +122,9 @@ describe("epochFromIssue WebSocket integration", () => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
-    const Wrapper = ({ children }) => (
+    const Wrapper = ({ children }: { children: ReactNode }) => (
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
     );
-    Wrapper.propTypes = { children: PropTypes.node };
 
     const invalidateSpy = vi.spyOn(client, "invalidateQueries");
     const { result } = renderHook(() => useIssueEpochJob("job-1"), {
@@ -165,10 +175,9 @@ describe("epochFromIssue WebSocket integration", () => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
-    const Wrapper = ({ children }) => (
+    const Wrapper = ({ children }: { children: ReactNode }) => (
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
     );
-    Wrapper.propTypes = { children: PropTypes.node };
 
     const invalidateSpy = vi.spyOn(client, "invalidateQueries");
     const { result } = renderHook(() => useIssueEpochs(["c1"]), {
@@ -178,7 +187,8 @@ describe("epochFromIssue WebSocket integration", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(10);
     });
-    expect(result.current.jobs["p1:c1"]?.id).toBe("job-1");
+    const jobs = result.current.jobs as Record<string, { id?: string }>;
+    expect(jobs["p1:c1"]?.id).toBe("job-1");
     expect(FakeSocket.instances).toHaveLength(1);
 
     const ws = FakeSocket.instances[0];
