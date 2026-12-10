@@ -87,7 +87,7 @@ describe("PlanFactRows", () => {
     expect(infoButton).toBeInTheDocument();
     await user.hover(infoButton);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "Runs with seed 42 repeat the same world (scenarios and world data), so results can be compared fairly.",
+      "Runs with seed 42 start every scenario from the same world data, so results can be compared fairly. Replies from the agent and the simulated user can still differ.",
     );
 
     await user.type(input, "42");
