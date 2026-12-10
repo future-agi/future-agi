@@ -68,7 +68,11 @@ from tfc.utils.api_serializers import (
     ApiTextErrorResponseSerializer,
     EmptyRequestSerializer,
 )
-from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg, workspace_q
+from tfc.utils.base_viewset import (
+    BaseModelViewSetMixinWithUserOrg,
+    for_request_organization,
+    workspace_q,
+)
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
@@ -115,13 +119,7 @@ class AnnotationTaskViewSet(viewsets.ReadOnlyModelViewSet):
             .order_by("-created_at")
         )
 
-        organization = getattr(self.request, "organization", None)
-        if not organization:
-            from accounts.utils import get_user_organization
-
-            organization = get_user_organization(self.request.user)
-        if organization:
-            queryset = queryset.filter(organization=organization)
+        queryset = for_request_organization(queryset, self.request)
 
         workspace = getattr(self.request, "workspace", None)
         if workspace:
@@ -167,21 +165,25 @@ class AnnotationsLabelsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelV
     def _scope_all_objects_to_request(self, queryset):
         """Scope an ``AnnotationsLabels.all_objects`` queryset to the request's
         workspace and organization, as the mixin does for live rows.
+
+        The organization is the request's, else the user's active membership,
+        and neither means no rows (``for_request_organization``).
         """
         request = getattr(self, "request", None)
-        org = getattr(request, "organization", None)
-        if request is None or org is None:
+        if request is None:
             return queryset.none()
+        queryset = for_request_organization(queryset, request)
         workspace = getattr(request, "workspace", None)
         if workspace:
-            if workspace.organization_id != org.pk:
+            org = getattr(request, "organization", None)
+            if org is not None and workspace.organization_id != org.pk:
                 return queryset.none()
-            queryset = queryset.filter(
+            return queryset.filter(
                 workspace_q(workspace, "workspace", AnnotationsLabels)
             )
-        elif not self._no_workspace_read_allowed(request):
+        if not self._no_workspace_read_allowed(request):
             return queryset.none()
-        return queryset.filter(organization=org)
+        return queryset
 
     def get_queryset(self):
         if getattr(self, "action", None) == "restore":
