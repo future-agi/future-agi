@@ -892,6 +892,34 @@ describe("saved WidgetEditor skill filters", () => {
       project_ids: [PROJECT],
     });
   });
+
+  it("reads no skill values and offers no skill field while skill traces are off", async () => {
+    skillTracesFlag.setSkillTracesOverride(false);
+    const lookup = spyOnLookup().mockResolvedValue(
+      lookupAnswer([{ value: COLUMN, label: "Refund" }]),
+    );
+    await captureReopen({
+      ...queryWith(TRACES),
+      project_ids: [PROJECT],
+      filters: [
+        savedPredicate("skill.id", "equals", COLUMN, { source: "traces" }),
+      ],
+    });
+
+    // The saved filter keeps its chip, but its values are not read.
+    press("1 selected");
+    await screen.findByText("Skill values are unavailable.");
+
+    openFieldPicker("global");
+    await screen.findByPlaceholderText("Search filter attributes...");
+    expect(
+      screen.queryByRole("button", { name: "Skill (Traces)" }),
+    ).not.toBeInTheDocument();
+    const valueReads = lookup.mock.calls.filter(
+      ([path]) => path === "/model-hub/skills/filter-values/",
+    );
+    expect(valueReads).toHaveLength(0);
+  });
 });
 
 describe("saved WidgetEditor actual reopen payload", () => {
