@@ -1,5 +1,6 @@
 """Saved MCP server credentials read as the placeholder and are kept on save."""
 
+import json
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -649,8 +650,12 @@ class TestSaveFailuresRepeatNoSavedValue:
     ):
         saved = _make_config(user, version=1, is_active=True)
 
+        # Sent as escaped JSON text: the test client's JSON renderer cannot
+        # encode a lone surrogate, while a client's escaped one parses into it.
         response = auth_client.post(
-            f"{GATEWAY}/update-mcp-guardrails/", {"config": config}, format="json"
+            f"{GATEWAY}/update-mcp-guardrails/",
+            json.dumps({"config": config}),
+            content_type="application/json",
         )
 
         body = response.content.decode()
