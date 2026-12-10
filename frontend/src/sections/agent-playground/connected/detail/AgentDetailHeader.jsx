@@ -63,7 +63,7 @@ const environmentsText = (count) => {
   return `${count} environment${count === 1 ? "" : "s"}`;
 };
 
-function NewVersionButton({ agent }) {
+export function NewVersionButton({ agent }) {
   const { enqueueSnackbar } = useSnackbar();
   const { role } = useAuthContext();
   const canEdit = !!RolePermission.SIMULATION_AGENT[PERMISSIONS.UPDATE][role];
