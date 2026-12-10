@@ -6789,6 +6789,24 @@ class TestHostedRunnerActivityHelpers:
             assert env["LIVEKIT_API_KEY"] == "lk-key"
             assert env["SIM_SLOT_LEASE_STORE"] == "/infra/leases"
 
+    def test_lease_helper_allowlist_pins_the_helper_specific_names(self):
+        from simulate.temporal.activities import hosted_runner as hr
+
+        # The names beyond interpreter and runtime basics are the ones the
+        # lease helper (lease_sim_slot.py, in the livekit-infra repo, run via
+        # ALK_SIM_SLOT_LEASE_SCRIPT) reads from its environment. That repo is
+        # not in this tree, so the list is pinned here: a new read in the
+        # helper needs an entry in both places, and this assert fails until
+        # the two agree.
+        helper_names = {"LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"}
+        helper_names.add("SIM_SLOT_LEASE_STORE")
+        extra = {
+            name
+            for name in hr._DID_LEASE_ENV_ALLOW_EXACT
+            if name not in hr._CHILD_ENV_ALLOW_EXACT
+        }
+        assert extra == helper_names
+
     def test_release_did_slot_argv_carries_run_id_when_present(self, monkeypatch):
         import asyncio
 

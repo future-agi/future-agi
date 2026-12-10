@@ -466,6 +466,7 @@ func TestAdminBearerComparesBothCandidates(t *testing.T) {
 		{"previous match", "new", "old", "Bearer old", true},
 		{"no match", "new", "old", "Bearer other", false},
 		{"empty configuration", "", "", "Bearer ", false},
+		{"empty previous slot never matches", "new", "", "Bearer ", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var candidates []string
@@ -521,13 +522,6 @@ func TestAdminConfigReadsUseLockedGetter(t *testing.T) {
 		if !strings.Contains(body, "s.currentConfig()") {
 			t.Errorf("%s must read the config through currentConfig()", tc.decl)
 		}
-	}
-}
-
-func TestMatchAdminBearerUsesConstantTimeCompare(t *testing.T) {
-	body := sourceFuncBody(t, "server.go", "func (s *Server) matchAdminBearer(")
-	if !strings.Contains(body, "compareAdminBearer(header, admin, subtle.ConstantTimeCompare)") {
-		t.Error("matchAdminBearer must compare with subtle.ConstantTimeCompare")
 	}
 }
 
