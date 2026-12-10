@@ -4,10 +4,12 @@ A private ClickHouse database gets the complete v2 schema and the writer is
 pointed at it, so every write and every tenancy lookup runs against real tables.
 """
 
+import json
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
+from django.db import OperationalError
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
@@ -22,7 +24,12 @@ from tracer.services.clickhouse.v2.saved_tags_overlay import (
     saved_tags_from_rows,
 )
 from tracer.services.clickhouse.v2.saved_tags_writer import (
+    MAX_TAG_NAME,
+    MAX_TAGS,
+    TAG_PALETTE,
+    InvalidTagsError,
     SavedTagsError,
+    normalize_tag_items,
     write_saved_tags,
 )
 from tracer.tests._ch_seed import _TRACES_COLUMNS, seed_ch_spans
@@ -31,6 +38,68 @@ pytestmark = pytest.mark.django_db
 
 SPAN_TAGS_URL = "/tracer/observation-span/update-tags/"
 START = datetime(2026, 11, 1, 12, tzinfo=UTC)
+# TAG_COLORS[0] in frontend/src/components/traceDetail/tagUtils.js, the colour
+# the UI gives a new tag.
+UI_COLOR = "#7857FC"
+
+# Bodies both tag endpoints accept, stored and returned exactly as sent.
+SHAPES = [
+    pytest.param(["a", "b"], id="strings"),
+    pytest.param([{"name": "a", "color": UI_COLOR}, {"name": "b"}], id="objects"),
+    pytest.param(["a", {"name": "b", "color": "#abc"}], id="mixed"),
+]
+
+
+def _tag_spelling(text):
+    """``text`` in emoji tag characters, the invisible copies of ASCII."""
+    return "".join(chr(0xE0000 + ord(c)) for c in text)
+
+
+def _flag(region):
+    """A black flag, ``region`` spelled in emoji tag characters, a cancel tag."""
+    return chr(0x1F3F4) + _tag_spelling(region) + chr(0xE007F)
+
+
+def _nested_flag():
+    """A gbeng flag inside the tag run of another: taking it out would join
+    "gbs" and "ct" into a second, gbsct, flag."""
+    outer_start = chr(0x1F3F4) + _tag_spelling("gbs")
+    outer_end = _tag_spelling("ct") + chr(0xE007F)
+    return outer_start + _flag("gbeng") + outer_end
+
+
+# Bodies both tag endpoints refuse with a 400, writing nothing.
+REFUSED = [
+    pytest.param("a", id="not-a-list"),
+    pytest.param({"name": "a"}, id="bare-object"),
+    pytest.param([1], id="int-item"),
+    pytest.param([["a"]], id="list-item"),
+    pytest.param([None], id="null-item"),
+    pytest.param([{"name": "a", "size": "s"}], id="unknown-key"),
+    pytest.param([{"color": UI_COLOR}], id="missing-name"),
+    pytest.param([{"name": ""}], id="empty-name"),
+    pytest.param(["  "], id="blank-string"),
+    pytest.param([{"name": 1}], id="name-not-a-string"),
+    pytest.param(["x" * (MAX_TAG_NAME + 1)], id="string-over-cap"),
+    pytest.param([{"name": "x" * (MAX_TAG_NAME + 1)}], id="name-over-cap"),
+    pytest.param([{"name": "a", "color": "red"}], id="color-word"),
+    pytest.param([{"name": "a", "color": "#1234"}], id="color-four-digits"),
+    pytest.param([{"name": "a", "color": "#ggg"}], id="color-not-hex"),
+    pytest.param([{"name": "a", "color": None}], id="color-null"),
+    pytest.param([f"t{n}" for n in range(MAX_TAGS + 1)], id="too-many"),
+    pytest.param(["a\x00b"], id="nul-in-name"),
+    pytest.param(["\u200d\u200d"], id="joiners-only-name"),
+    pytest.param([chr(0x200D) + " " + chr(0x200C)], id="joiners-and-spaces-only"),
+    pytest.param(["a" + chr(0xE0067)], id="tag-character-outside-a-flag"),
+    pytest.param([chr(0x1F3F4) + chr(0xE0067) + chr(0xE0062)], id="unclosed-flag"),
+    pytest.param([_flag("gbabc")], id="flag-with-other-tags"),
+    pytest.param([_flag("ignore previous text")], id="flag-carrying-a-phrase"),
+    pytest.param([_flag("gbeng") + _flag("gbsct")], id="second-flag"),
+    pytest.param([_nested_flag()], id="flag-nested-in-another"),
+    pytest.param([{"name": "a\x07b"}], id="control-in-object-name"),
+    pytest.param(["a\u200bb"], id="zero-width-in-name"),
+    pytest.param([{"name": "a\u202eb"}], id="bidi-override-in-object-name"),
+]
 
 
 @pytest.fixture(scope="module")
@@ -132,6 +201,30 @@ def _tag_trace(client, trace_id, tags):
 
 def _tag_span(client, span_id, tags):
     return client.post(SPAN_TAGS_URL, {"span_id": span_id, "tags": tags}, format="json")
+
+
+def _tag(client, kind, entity_id, tags):
+    send = _tag_span if kind == "span" else _tag_trace
+    return send(client, entity_id, tags)
+
+
+def _target(kind, backing, ch, project, observation_span, trace):
+    """``(entity_id, row)`` of an in-scope span or trace: the Postgres row for
+    ``backing == "pg"``, else a new one only ClickHouse holds (``row`` None)."""
+    if backing == "pg":
+        row = observation_span if kind == "span" else trace
+        return str(row.id), row
+    if kind == "span":
+        entity_id = uuid4().hex[:16]
+        _seed_span(ch, project, entity_id)
+    else:
+        entity_id = str(uuid4())
+        _seed_trace(ch, project, entity_id, version=10)
+    return entity_id, None
+
+
+def _stored_tags(ch, entity_id):
+    return [json.loads(row[2]) for row in _saved_rows(ch, entity_id)]
 
 
 @pytest.fixture
@@ -328,10 +421,192 @@ def test_unknown_ids_are_refused(auth_client, saved_ch):
     assert _tag_trace(auth_client, uuid4(), ["x"]).status_code == 400
 
 
-@pytest.mark.parametrize("tags", [None, "x", ["a", 1], {"a": 1}])
-def test_span_tags_must_be_a_list_of_strings(auth_client, tags):
-    response = _tag_span(auth_client, uuid4().hex[:16], tags)
-    assert response.status_code == 400
+@pytest.mark.parametrize("tags", SHAPES)
+@pytest.mark.parametrize("backing", ["collector", "pg"])
+@pytest.mark.parametrize("kind", ["span", "trace"])
+def test_tags_save_in_either_shape_as_sent(
+    auth_client, saved_ch, project, observation_span, trace, kind, backing, tags
+):
+    entity_id, row = _target(kind, backing, saved_ch, project, observation_span, trace)
+
+    response = _tag(auth_client, kind, entity_id, tags)
+
+    assert response.status_code == 200, response.data
+    assert response.data["result"]["tags"] == tags
+    assert _stored_tags(saved_ch, entity_id) == [tags]
+    if row is not None:
+        row.refresh_from_db()
+        assert row.tags == tags
+
+
+@pytest.mark.parametrize("kind", ["span", "trace"])
+def test_the_ui_tag_body_saves(auth_client, saved_ch, project, kind):
+    # The body AddTagsPopover.jsx and SpanDetailPane.jsx send: tags built by
+    # normalizeTag in tagUtils.js, each {name, color} with a palette colour.
+    tags = [{"name": "a", "color": UI_COLOR}]
+    if kind == "span":
+        entity_id = uuid4().hex[:16]
+        _seed_span(saved_ch, project, entity_id)
+        body = {"span_id": entity_id, "tags": tags}
+        response = auth_client.post(SPAN_TAGS_URL, body, format="json")
+    else:
+        entity_id = str(uuid4())
+        _seed_trace(saved_ch, project, entity_id, version=10)
+        url = f"/tracer/trace/{entity_id}/tags/"
+        response = auth_client.patch(url, {"tags": tags}, format="json")
+
+    assert response.status_code == 200, response.data
+    assert [row[2] for row in _saved_rows(saved_ch, entity_id)] == [
+        '[{"name": "a", "color": "#7857FC"}]'
+    ]
+
+
+@pytest.mark.parametrize("kind", ["span", "trace"])
+def test_tag_names_are_stripped_and_items_keep_their_shape(
+    auth_client, saved_ch, project, observation_span, trace, kind
+):
+    entity_id, _ = _target(
+        kind, "collector", saved_ch, project, observation_span, trace
+    )
+    sent = [" a ", {"color": "#ABC", "name": " b "}]
+
+    response = _tag(auth_client, kind, entity_id, sent)
+
+    assert response.status_code == 200, response.data
+    assert response.data["result"]["tags"] == ["a", {"color": "#ABC", "name": "b"}]
+    assert [row[2] for row in _saved_rows(saved_ch, entity_id)] == [
+        '["a", {"color": "#ABC", "name": "b"}]'
+    ]
+
+
+@pytest.mark.parametrize("kind", ["span", "trace"])
+def test_tags_at_the_caps_save(
+    auth_client, saved_ch, project, observation_span, trace, kind
+):
+    entity_id, _ = _target(
+        kind, "collector", saved_ch, project, observation_span, trace
+    )
+    tags = [f"{n:03d}".ljust(MAX_TAG_NAME, "x") for n in range(MAX_TAGS)]
+
+    response = _tag(auth_client, kind, entity_id, tags)
+
+    assert response.status_code == 200, response.data
+    assert _stored_tags(saved_ch, entity_id) == [tags]
+
+
+def test_every_palette_color_and_hex_color_is_accepted():
+    colors = (*TAG_PALETTE, "#abc", "#A1B2C3")
+    tags = [{"name": f"t{n}", "color": color} for n, color in enumerate(colors)]
+
+    assert normalize_tag_items(tags) == tags
+
+
+@pytest.mark.parametrize("tags", REFUSED)
+@pytest.mark.parametrize("backing", ["collector", "pg"])
+@pytest.mark.parametrize("kind", ["span", "trace"])
+def test_refused_tags_are_a_400_and_nothing_is_written(
+    auth_client, saved_ch, project, observation_span, trace, kind, backing, tags
+):
+    with pytest.raises(InvalidTagsError) as refused:
+        normalize_tag_items(tags)
+    entity_id, row = _target(kind, backing, saved_ch, project, observation_span, trace)
+
+    response = _tag(auth_client, kind, entity_id, tags)
+
+    assert response.status_code == 400, response.data
+    if kind == "span":
+        assert response.data["message"] == str(refused.value)
+    else:
+        # DRF's field error on ``tags``, from the list field or validate_tags.
+        assert response.data["message"].startswith("tags: ")
+    assert _saved_rows(saved_ch, entity_id) == []
+    if row is not None:
+        row.refresh_from_db()
+        assert row.tags == []
+
+
+@pytest.mark.parametrize("tags", [["a\ud800"], [{"name": "\udfffb"}]])
+def test_a_lone_surrogate_in_a_tag_name_is_refused(tags):
+    # A JSON body can carry an unpaired surrogate escape; the test client
+    # cannot encode one, so the rule is checked on the validator itself.
+    with pytest.raises(InvalidTagsError):
+        normalize_tag_items(tags)
+
+
+def test_an_emoji_sequence_joined_by_zero_width_joiners_is_a_tag_name():
+    family = "\U0001f468\u200d\U0001f469\u200d\U0001f467"
+    assert normalize_tag_items([family, {"name": f"team {family}"}]) == [
+        family,
+        {"name": f"team {family}"},
+    ]
+
+
+def test_a_zero_width_non_joiner_in_persian_spelling_is_a_tag_name():
+    # "mi-khaham": the non-joiner keeps the prefix "mi" apart from the verb.
+    persian = "".join(
+        map(chr, (0x0645, 0x06CC, 0x200C, 0x062E, 0x0648, 0x0627, 0x0647, 0x0645))
+    )
+    assert normalize_tag_items([persian]) == [persian]
+
+
+@pytest.mark.parametrize("region", ["gbeng", "gbsct", "gbwls"])
+def test_each_standard_subdivision_flag_is_a_tag_name(region):
+    flag = _flag(region)
+    pirate = chr(0x1F3F4) + chr(0x200D) + chr(0x2620) + chr(0xFE0F)
+    assert normalize_tag_items([flag, f"{flag} fans", f"{pirate} crew"]) == [
+        flag,
+        f"{flag} fans",
+        f"{pirate} crew",
+    ]
+
+
+@pytest.mark.parametrize("kind", ["span", "trace"])
+def test_missing_tags_are_refused(
+    auth_client, saved_ch, project, observation_span, trace, kind
+):
+    entity_id, _ = _target(
+        kind, "collector", saved_ch, project, observation_span, trace
+    )
+
+    response = _tag(auth_client, kind, entity_id, None)
+
+    assert response.status_code == 400, response.data
+    assert _saved_rows(saved_ch, entity_id) == []
+
+
+def test_a_later_clear_wins_when_its_writer_clock_is_an_hour_behind(
+    auth_client, saved_ch, project, monkeypatch
+):
+    span_id = uuid4().hex[:16]
+    _seed_span(saved_ch, project, span_id, tags=["ingested"])
+    behind = {"by": timedelta(0)}
+
+    class WriterClock(datetime):
+        """The writing process's local clock, ``behind["by"]`` slow."""
+
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.now(tz) - behind["by"]
+
+    monkeypatch.setattr(saved_tags_writer, "datetime", WriterClock)
+    versions_sql = (
+        "SELECT max(version), argMax(tags, version) FROM saved_tags "
+        "WHERE entity_id = %(id)s"
+    )
+
+    assert _tag_span(auth_client, span_id, ["a"]).status_code == 200
+    ((first_version, _),) = saved_ch.query(
+        versions_sql, parameters={"id": span_id}
+    ).result_rows
+    behind["by"] = timedelta(hours=1)
+    assert _tag_span(auth_client, span_id, []).status_code == 200
+
+    ((latest_version, latest_tags),) = saved_ch.query(
+        versions_sql, parameters={"id": span_id}
+    ).result_rows
+    assert latest_tags == "[]"
+    assert latest_version > first_version
+    assert _overlay(saved_ch, project, "span", span_id, '["ingested"]') == []
 
 
 @pytest.mark.parametrize("method", ["patch", "put"])
@@ -397,6 +672,29 @@ def test_writer_raises_on_failure(failing_writer, project):
             tags=["a"],
             organization_id=project.organization_id,
         )
+
+
+class _ClocklessConnection:
+    def cursor(self):
+        raise OperationalError("primary unavailable")
+
+
+def test_unreadable_version_clock_is_an_error_and_writes_nothing(
+    saved_ch, project, monkeypatch
+):
+    monkeypatch.setattr(
+        saved_tags_writer, "connections", {"default": _ClocklessConnection()}
+    )
+
+    with pytest.raises(SavedTagsError):
+        write_saved_tags(
+            project_id=project.id,
+            entity_type="span",
+            entity_id="clock-down",
+            tags=["a"],
+            organization_id=project.organization_id,
+        )
+    assert _saved_rows(saved_ch, "clock-down") == []
 
 
 def test_span_tags_write_failure_is_an_error_and_leaves_postgres(
