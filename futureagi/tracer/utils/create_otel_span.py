@@ -167,21 +167,56 @@ class UnreadableSpanEventsError(ValueError):
     """Span events of a redacting project that the scrubber cannot read."""
 
 
-def _require_readable_span_events(events: Any) -> None:
-    """Raise unless events are absent or a list of objects.
+# The only keys an event of a redacting project may carry: the scrubber reads
+# values under ``attributes`` alone.
+_EVENT_KEYS = frozenset(
+    {"name", "timestamp", "time_unix_nano", "dropped_attributes_count", "attributes"}
+)
+_EVENT_SCALAR_KEYS = ("name", "timestamp", "time_unix_nano")
 
-    An event's attributes, when present, must be an object as well.
+
+def _unreadable() -> UnreadableSpanEventsError:
+    return UnreadableSpanEventsError("span_events is not readable")
+
+
+def _require_readable_event(event: Any) -> None:
+    if not isinstance(event, dict) or not set(event) <= _EVENT_KEYS:
+        raise _unreadable()
+    for key in _EVENT_SCALAR_KEYS:
+        value = event.get(key)
+        if value is not None and (
+            isinstance(value, bool) or not isinstance(value, str | int | float)
+        ):
+            raise _unreadable()
+    dropped = event.get("dropped_attributes_count")
+    if dropped is not None and (
+        isinstance(dropped, bool) or not isinstance(dropped, int)
+    ):
+        raise _unreadable()
+    attributes = event.get("attributes")
+    if attributes is None:
+        return
+    if not isinstance(attributes, dict):
+        raise _unreadable()
+    for name in attributes:
+        # A name the scrubber would change carries the data itself.
+        if not isinstance(name, str) or scrub_pii_in_value(name, strict=True) != name:
+            raise _unreadable()
+
+
+def _require_readable_span_events(events: Any) -> None:
+    """Raise unless events are absent or a list of readable events.
+
+    An event has only the keys in ``_EVENT_KEYS``, scalar name and times, an
+    integer dropped count, and attributes that are an object whose names the
+    scrubber leaves unchanged.
     """
     if events is None:
         return
     if not isinstance(events, list):
-        raise UnreadableSpanEventsError("span_events is not readable")
+        raise _unreadable()
     for event in events:
-        if not isinstance(event, dict):
-            raise UnreadableSpanEventsError("span_events is not readable")
-        attributes = event.get("attributes")
-        if attributes is not None and not isinstance(attributes, dict):
-            raise UnreadableSpanEventsError("span_events is not readable")
+        _require_readable_event(event)
 
 
 def scrub_pii_in_span_fields(project: Any, fields: dict) -> dict:

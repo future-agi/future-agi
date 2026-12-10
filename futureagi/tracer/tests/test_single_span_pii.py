@@ -563,6 +563,63 @@ def test_single_span_create_refuses_unreadable_events_of_a_redacting_project(
     assert not ObservationSpan.objects.filter(id=payload["id"]).exists()
 
 
+_FAKE = "person@example.invalid"
+
+# Shapes the scrubber does not rewrite: data outside attribute values.
+_DATA_OUTSIDE_VALUES = [
+    [{"name": "exception", "message": _FAKE}],
+    [{"attributes": {}, "body": {"text": _FAKE}}],
+    [{"name": "exception", "attributes": {_FAKE: "x"}}],
+    [{"name": {"x": _FAKE}, "attributes": {}}],
+]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("events", _DATA_OUTSIDE_VALUES)
+def test_single_span_create_refuses_data_outside_event_attribute_values(
+    auth_client, organization, workspace, engines, events
+):
+    project = _project(organization, workspace, redaction=True)
+    payload = _create_payload(project, events)
+
+    response = auth_client.post("/tracer/observation-span/", payload, format="json")
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert _FAKE not in json.dumps(response.json())
+    assert not ObservationSpan.objects.filter(id=payload["id"]).exists()
+
+
+@pytest.mark.django_db
+def test_single_span_create_redacts_an_allowed_event_value(
+    auth_client, organization, workspace, engines
+):
+    project = _project(organization, workspace, redaction=True)
+    payload = _create_payload(project, [_event(f"Failed for {_FAKE}")])
+
+    response = auth_client.post("/tracer/observation-span/", payload, format="json")
+
+    assert response.status_code == status.HTTP_201_CREATED
+    span = ObservationSpan.objects.get(id=payload["id"])
+    stored = json.dumps(span.span_events, default=str)
+    assert _FAKE not in stored
+    assert TOKEN in stored
+
+
+@pytest.mark.django_db
+def test_single_span_create_keeps_extra_event_keys_without_redaction(
+    auth_client, organization, workspace, engines
+):
+    project = _project(organization, workspace, redaction=False)
+    events = [{"name": "exception", "message": "plain text"}]
+    payload = _create_payload(project, events)
+
+    response = auth_client.post("/tracer/observation-span/", payload, format="json")
+
+    assert response.status_code == status.HTTP_201_CREATED
+    span = ObservationSpan.objects.get(id=payload["id"])
+    assert span.span_events == events
+
+
 @pytest.mark.django_db
 def test_single_span_create_stores_a_well_formed_event_list_scrubbed(
     auth_client, organization, workspace, engines
