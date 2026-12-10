@@ -8,6 +8,7 @@ from model_hub.views.skills_hub_r3 import (
     ArchivedSkillsView,
     DraftCheckpointRestoreView,
     DraftCheckpointsView,
+    DraftCheckpointView,
     SpendPolicyView,
 )
 from model_hub.views.skills_migration import (
@@ -107,6 +108,16 @@ urlpatterns = [
         "contexts/<uuid:resource_id>/draft/checkpoints/<uuid:checkpoint_id>/restore/",
         DraftCheckpointRestoreView.as_view(resource_kind="agent_context"),
         name="context-checkpoint-restore",
+    ),
+    path(
+        "<uuid:resource_id>/draft/checkpoints/<uuid:checkpoint_id>/",
+        DraftCheckpointView.as_view(),
+        name="skill-checkpoint",
+    ),
+    path(
+        "contexts/<uuid:resource_id>/draft/checkpoints/<uuid:checkpoint_id>/",
+        DraftCheckpointView.as_view(resource_kind="agent_context"),
+        name="context-checkpoint",
     ),
     path("spend-policy/", SpendPolicyView.as_view(), name="skills-spend-policy"),
     path(

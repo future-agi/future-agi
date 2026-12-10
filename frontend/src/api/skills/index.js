@@ -54,7 +54,11 @@ export {
   usePreviewContextDependencies,
   useApplyContextDependencies,
 } from "./context-authoring";
-export { useDraftCheckpoints, useCheckpointDraft } from "./r3-intake";
+export {
+  useDraftCheckpoints,
+  useCheckpointDraft,
+  useDeleteDraftCheckpoint,
+} from "./r3-intake";
 export { useSkillsSpendPolicy, useUpdateSkillsSpendPolicy } from "./r3-spend";
 export {
   useContextBindings,
