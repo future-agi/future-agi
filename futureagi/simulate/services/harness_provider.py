@@ -4749,6 +4749,8 @@ class HostedHarnessProvider:
             max_credits=inherited_max_credits,
             apply_policy=True,
             clamp_to_policy=True,
+            # The same seed draws the same personas and variations again.
+            seed=job.seed,
         )
 
         if environment_values and credentials_agent is None:
