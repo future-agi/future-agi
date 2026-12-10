@@ -1629,6 +1629,40 @@ class TestRunResultsV3Views:
             "before worker limits, so its checks were not graded. Rebuild the environment to enforce them."
         )
 
+    def test_check_broken_receipt_reports_grading_domain_and_backend_copy(
+        self, auth_client, test_execution, analytics_call_executions
+    ):
+        call = analytics_call_executions[0]
+        call.status = CallExecution.CallStatus.COMPLETED
+        call.call_metadata = {
+            "harness_outcome_status": "errored",
+            "hosted_harness_receipt": {
+                "status": "errored",
+                "sub_goals": [],
+                "failure": {
+                    "domain": "simulator",
+                    "code": "check_broken",
+                    "message": "missing column 'refund_id'",
+                },
+            },
+        }
+        call.eval_outputs = {}
+        call.save(update_fields=["status", "call_metadata", "eval_outputs"])
+
+        row = next(
+            item
+            for item in auth_client.get(
+                f"/simulate/v3/test-executions/{test_execution.id}/calls/"
+            ).json()["results"]
+            if item["id"] == str(call.id)
+        )
+        assert row["failure_domain"] == "grading"
+        assert row["failure_code"] == "check_broken"
+        assert row["outcome_reason"] == (
+            "This scenario can't be graded: missing column 'refund_id'. Fix the scenario's sub-goals."
+        )
+        assert "simulator" not in row["outcome_reason"].lower()
+
     def test_a_call_where_nothing_it_tests_happened_reads_no_score(
         self, auth_client, test_execution, analytics_call_executions
     ):
