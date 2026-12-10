@@ -454,6 +454,70 @@ class TestRunCreate:
         assert error.value.message.startswith(f"{_key(NAMES[0])} grades no sub-goal")
         assert _run(environment, [_key(NAMES[1])], key="r2").assembled_bundle_id
 
+    def test_a_worker_only_scenario_is_refused_and_task_plus_worker_is_accepted(
+        self, user, workspace, storage
+    ):
+        body = _graded_authoring(
+            {
+                NAMES[0]: [{"name": "w_check", "subject": "worker:refund"}],
+                NAMES[1]: [
+                    {"name": "refunded", "subject": "task"},
+                    {"name": "w_check", "subject": "worker:refund"},
+                ],
+            }
+        )
+        environment = _environment(
+            user, workspace, "asm-worker-only", storage, body=body
+        )
+
+        with pytest.raises(HostedHarnessError) as error:
+            create_selected_harness_run(
+                environment,
+                scenario_keys=[_key(NAMES[0])],
+                trials=1,
+                idempotency_key="r-worker-only",
+            )
+
+        assert (error.value.code, error.value.status_code) == (
+            "scenario_ungradable",
+            422,
+        )
+        assert _key(NAMES[0]) in error.value.message
+        assert "worker sub-goals" in error.value.message
+        assert _run(environment, [_key(NAMES[1])], key="r-mixed").assembled_bundle_id
+
+    def test_a_worker_only_environment_refuses_worker_only_scenario(
+        self, user, workspace, storage
+    ):
+        from simulate.models import HarnessEnvironmentVersion
+
+        body = _graded_authoring(
+            {NAMES[0]: [{"name": "w_check", "subject": "worker:refund"}]}
+        )
+        environment = _environment(
+            user, workspace, "asm-worker-env", storage, body=body
+        )
+        HarnessEnvironmentVersion._base_manager.filter(
+            id=environment.environment_version_id
+        ).update(
+            documents={"sub_goals": [{"name": "w_check", "subject": "worker:refund"}]}
+        )
+
+        with pytest.raises(HostedHarnessError) as error:
+            create_selected_harness_run(
+                environment,
+                scenario_keys=[_key(NAMES[0])],
+                trials=1,
+                idempotency_key="r-worker-env",
+            )
+
+        assert (error.value.code, error.value.status_code) == (
+            "scenario_ungradable",
+            422,
+        )
+        assert _key(NAMES[0]) in error.value.message
+        assert "worker sub-goals" in error.value.message
+
     def test_a_scenario_without_sub_goals_is_not_refused(
         self, user, workspace, storage
     ):
@@ -496,6 +560,34 @@ class TestRunCreate:
 
 
 class TestLaunchHit:
+    def test_a_bundle_run_replays_its_pins_without_certifying_or_authoring_egress(
+        self, user, workspace, storage, gateway, monkeypatch
+    ):
+        environment = _environment(user, workspace, "bundle-run-pins", storage)
+        environment.payload["metadata"].update(
+            provided_bundle=True, provided_bundle_recorded=True
+        )
+        environment.save(update_fields=["payload"])
+        run = _run(environment)
+        pinned_environment_id = run.environment_version_id
+        pinned_suite_id = run.suite_version_id
+        # Move the default after creating the run: its recorded picks still win.
+        _move_defaults(environment)
+        assert environment.environment_version_id != pinned_environment_id
+        with patch(
+            "simulate.services.hosted_harness_gateway._with_certify_egress"
+        ) as egress:
+            _launch(gateway, run)
+        egress.assert_not_called()
+        assert "provided_bundle" not in run.payload["metadata"]
+        assert run.environment_version_id == pinned_environment_id
+        assert run.suite_version_id == pinned_suite_id
+        assert run.payload["metadata"]["assembly"]["outcome"] == "hit"
+        assert "--certify-only" not in _command(gateway)
+        assert "/work/certify-job.json" not in gateway.client.sandbox.fs.uploads
+        replayed = _files(gateway.client.sandbox.fs.uploads["/work/authoring.tar.gz"])
+        assert json.loads(replayed["environment-bundle/manifest.json"]) == MANIFEST
+
     def test_the_cached_bundle_is_replayed_after_a_source_check(
         self, user, workspace, storage, gateway
     ):
@@ -888,6 +980,7 @@ class TestTodaysPath:
                 {},
                 {"AGENTCC_BASE_URL": "https://gateway.example.test"},
                 "platform.example.com",
+                browser_sites=(),
             )
         )
 

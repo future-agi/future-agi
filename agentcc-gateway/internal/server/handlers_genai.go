@@ -94,6 +94,18 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Guardrails inspect, and billing counts, a parse of this body that keeps
+	// the last value of a repeated key, while the provider gets bytes of it as
+	// sent: the whole body on the native path, and function arguments, function
+	// responses and schemas when translated. A provider that keeps the first
+	// value would act on content that was never inspected or billed, so such a
+	// body is refused, for every action, before it is read for anything else,
+	// before the model is looked up, and before anything is sent.
+	if err := genaifmt.CheckUniqueKeys(body); err != nil {
+		genaifmt.WriteAPIError(w, jsonBodyRefusal(err))
+		return
+	}
+
 	// Caller dimensions from the body's own non-spec fields. Read from the raw
 	// bytes: the native pass-through below never unmarshals this body.
 	applyCallerExtrasFromBody(rc, body, geminitrans.KnownRequestFields())
@@ -346,16 +358,13 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 		holder = &lastEventHolder{}
 	}
 
-	// fail ends a stream that stopped early, telling the client why unless
-	// the client is the one that left.
-	fail := func(err error) {
+	reportError := func(err error) {
 		if holder != nil {
 			writeAndFlush(w, flusher, holder.flush(nil))
 		}
 		if apiErr := streamEndError(ctx, err); apiErr != nil {
 			writeGenAIStreamError(w, flusher, rc, apiErr)
 		}
-		finalize(ctx.Err() != nil)
 	}
 
 	// Relay the stream one event at a time, each as it arrived, so a failure
@@ -368,11 +377,15 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 			// The event the error cut off is not forwarded: run into the error
 			// chunk, it would hide that chunk from the client's parser.
 			slog.Warn("error reading genai stream", "request_id", rc.RequestID, "error", readErr)
-			fail(readErr)
-			return
+			reportError(readErr)
+			break
 		}
-		if apiErr := genaiStreamError(ev.Raw); apiErr != nil {
-			rc.AddError(apiErr)
+		if apiErr := nativeStreamError(ev.Name, ev.Data()); apiErr != nil {
+			reportError(apiErr)
+			if readErr == nil {
+				collectRemainingUsage(ctx, events, usage.Write)
+			}
+			break
 		}
 		out := ev.Raw
 		if holder != nil {
@@ -387,18 +400,19 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 			}
 			flusher.Flush()
 		}
-		switch {
-		case readErr == io.EOF:
+		if readErr == io.EOF {
 			finalize(false)
 			if holder != nil {
 				writeAndFlush(w, flusher, holder.flush(streamMetadata(rc)))
 			}
 			return
-		case ctx.Err() != nil:
-			fail(ctx.Err())
-			return
+		}
+		if ctx.Err() != nil {
+			reportError(ctx.Err())
+			break
 		}
 	}
+	finalize(ctx.Err() != nil)
 }
 
 // writeAndFlush sends bytes a stream has already committed to, if there are
@@ -805,6 +819,24 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 			}
 			return
 		}
+	}
+}
+
+// jsonBodyRefusal is the 400 for a body genaifmt.CheckUniqueKeys refuses, on
+// the GenAI and the Anthropic Messages routes alike. Only a repeated key's own
+// text is passed on: it names the key's path and never a value. Every other
+// refusal gets a fixed message. Built by the gateway's body refusal
+// constructor, so a release boundary keeps the message as written.
+func jsonBodyRefusal(err error) *models.APIError {
+	switch {
+	case errors.Is(err, genaifmt.ErrRepeatedKey):
+		return models.ErrJSONBodyRefusal("repeated_json_key", err.Error())
+	case errors.Is(err, genaifmt.ErrTrailingData):
+		return models.ErrJSONBodyRefusal("trailing_json_data", genaifmt.ErrTrailingData.Error())
+	case errors.Is(err, genaifmt.ErrNestedTooDeep):
+		return models.ErrJSONBodyRefusal("json_too_deep", genaifmt.ErrNestedTooDeep.Error())
+	default:
+		return models.ErrJSONBodyRefusal("malformed_json", genaifmt.ErrInvalidJSON.Error())
 	}
 }
 

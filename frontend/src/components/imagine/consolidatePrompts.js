@@ -48,10 +48,23 @@ function buildConsolidatedPrompt(userMessages, originalPrompt) {
 }
 
 /**
+ * A saved view is a reusable definition: drop what Falcon wrote for the trace
+ * it was built on (analysis text, and the trace and project it came from).
+ * Prompts, bindings and layout stay; each trace runs its own analysis.
+ */
+export function stripTraceContent(widgets) {
+  return (widgets || []).map(({ _source, ...widget }) => {
+    if (!widget.dynamicAnalysis) return widget;
+    const { content, ...config } = widget.config || {};
+    return { ...widget, config };
+  });
+}
+
+/**
  * Process widgets before saving — consolidate dynamicAnalysis prompts
  * using the conversation history.
  *
- * @param {Array} widgets - Current widget configs from the store
+ * @param {Array} widgets - Current widget configs of the Imagine tab
  * @param {Array} messages - Falcon conversation messages
  * @returns {Array} - Widgets with consolidated analysis prompts
  */
