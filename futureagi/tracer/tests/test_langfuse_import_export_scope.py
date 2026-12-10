@@ -14,6 +14,7 @@ from accounts.models.user import User
 from accounts.models.workspace import Workspace
 from integrations.transformers.langfuse_transformer import LangfuseTransformer
 from model_hub.models.ai_model import AIModel
+from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.project import Project
 from tracer.models.trace import Trace
@@ -127,6 +128,17 @@ def _export_metrics(pairs, project_id, org_id):
     return _eval_metrics_by_pair(pairs, str(project_id), str(org_id))
 
 
+def _eval_config(project, eval_template):
+    return CustomEvalConfig.objects.create(
+        name=f"Groundedness {uuid.uuid4().hex[:8]}",
+        project=project,
+        eval_template=eval_template,
+        config={},
+        mapping={},
+        filters={},
+    )
+
+
 def test_an_imported_score_is_copied_to_its_projects_export(observe_project):
     trace = _import_scored_trace(observe_project)
 
@@ -174,3 +186,64 @@ def test_an_imported_score_is_left_out_of_another_scopes_export(
         org_id = foreign_project.organization_id
 
     assert _export_metrics(pairs, project_id, org_id) == {}
+
+
+def test_a_result_whose_trace_id_has_no_trace_row_is_left_out(observe_project):
+    trace = _import_scored_trace(observe_project)
+    # The owner's span under a trace id with no Trace row, as for a trace kept
+    # only in ClickHouse. A matching trace id alone is not an owner.
+    unowned_trace_id = str(uuid.uuid4())
+    EvalLogger.objects.create(
+        trace_id=unowned_trace_id,
+        observation_span_id=SPAN_ID,
+        eval_type_id="unowned",
+        output_float=0.5,
+    )
+    assert not Trace.all_objects.filter(id=unowned_trace_id).exists()
+
+    pairs = _exported_pairs(trace) | {(unowned_trace_id, SPAN_ID)}
+    metrics = _export_metrics(
+        pairs, observe_project.id, observe_project.organization_id
+    )
+    assert metrics == {(str(trace.id), SPAN_ID): IMPORTED_METRIC}
+
+
+def test_a_result_with_an_eval_config_is_owned_by_its_configs_project(
+    observe_project, sibling_project, foreign_project, eval_template
+):
+    trace = _import_scored_trace(observe_project)
+    # Both on the imported trace and span, so the linked trace would own both.
+    EvalLogger.objects.create(
+        trace=trace,
+        observation_span_id=SPAN_ID,
+        custom_eval_config=_eval_config(observe_project, eval_template),
+        eval_type_id="groundedness",
+        output_float=1.0,
+    )
+    EvalLogger.objects.create(
+        trace=trace,
+        observation_span_id=SPAN_ID,
+        custom_eval_config=_eval_config(sibling_project, eval_template),
+        eval_type_id="sibling_check",
+        output_float=0.0,
+    )
+    pairs = _exported_pairs(trace)
+
+    metrics = _export_metrics(
+        pairs, observe_project.id, observe_project.organization_id
+    )
+    assert metrics == {
+        (str(trace.id), SPAN_ID): {
+            **IMPORTED_METRIC,
+            "groundedness": {
+                "score": 1.0,
+                "explanation": {},
+                "error": False,
+                "error_message": None,
+            },
+        }
+    }
+    # The owner's project id with another organization's id: only the eval
+    # config's organization filter leaves the configured result out.
+    foreign_org_id = foreign_project.organization_id
+    assert _export_metrics(pairs, observe_project.id, foreign_org_id) == {}
