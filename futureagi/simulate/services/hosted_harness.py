@@ -3336,8 +3336,8 @@ def executions_without_result(
     )
     if platform_receipts_settle:
         interrupted = interrupted.exclude(body__failure__code="result_not_received")
-    interrupted = interrupted.values("id")
-    received = receipts.exclude(id__in=interrupted).values("execution_id")
+    interrupted_ids = interrupted.values("id")
+    received = receipts.exclude(id__in=interrupted_ids).values("execution_id")
     return sorted(
         executions.exclude(id__in=received).values_list("execution_key", flat=True)
     )
