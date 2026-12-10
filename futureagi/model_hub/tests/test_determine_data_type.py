@@ -22,6 +22,7 @@ from model_hub.models.choices import (
     _is_float_string_column,
     _is_integer_string_column,
     _is_strict_datetime_column,
+    determine_cell_type,
     determine_data_type,
 )
 
@@ -238,7 +239,7 @@ class TestHelperFunctions:
         """Invalid JSON strings should return False"""
         assert _all_valid_json_strings(["{'key': 'value'}"]) is False  # Single quotes
 
-    def test_empty_list_returns_false(self):
+    def test_all_valid_json_strings_empty_list_returns_false(self):
         """Empty list should return False"""
         assert _all_valid_json_strings([]) is False
 
@@ -300,7 +301,7 @@ class TestHelperFunctions:
         """Random text should return False"""
         assert _is_strict_datetime_column(["hello", "world"]) is False
 
-    def test_empty_list_returns_false(self):
+    def test_strict_datetime_empty_list_returns_false(self):
         """Empty list should return False"""
         assert _is_strict_datetime_column([]) is False
 
@@ -326,7 +327,7 @@ class TestHelperFunctions:
         """Arrays containing objects should NOT be detected as ARRAY (should be JSON)"""
         assert _is_array_column(['[{"key": "value"}]', '[{"name": "test"}]']) is False
 
-    def test_empty_list_returns_false(self):
+    def test_array_column_empty_list_returns_false(self):
         """Empty list should return False"""
         assert _is_array_column([]) is False
 
@@ -622,6 +623,55 @@ class TestImagesDataTypeDetection:
         result = determine_data_type(column)
         # Should not be IMAGES since not all values have comma-separated multiple images
         assert result != DataTypeChoices.IMAGES.value
+
+
+class TestDocumentDataUrlDetection:
+    """Document data URLs are detected as DOCUMENT without any network call."""
+
+    def test_pdf_data_url_column_is_document(self):
+        column = pd.Series(["data:application/pdf;base64,JVBERi0="] * 3)
+        assert determine_data_type(column) == DataTypeChoices.DOCUMENT.value
+
+    def test_docx_data_url_column_is_document(self):
+        docx = (
+            "data:application/vnd.openxmlformats-officedocument."
+            "wordprocessingml.document;base64,UEsDBBQ="
+        )
+        column = pd.Series([docx, docx])
+        assert determine_data_type(column) == DataTypeChoices.DOCUMENT.value
+
+    def test_text_plain_data_url_column_is_document(self):
+        column = pd.Series(["data:text/plain;base64,aGVsbG8="] * 2)
+        assert determine_data_type(column) == DataTypeChoices.DOCUMENT.value
+
+    def test_mixed_pdf_data_url_and_text_is_text(self):
+        column = pd.Series(["data:application/pdf;base64,JVBERi0=", "hello"])
+        assert determine_data_type(column) == DataTypeChoices.TEXT.value
+
+    def test_mixed_pdf_and_image_data_urls_is_text(self):
+        column = pd.Series(
+            [
+                "data:application/pdf;base64,JVBERi0=",
+                "data:image/png;base64,iVBORw0KGgo=",
+            ]
+        )
+        assert determine_data_type(column) == DataTypeChoices.TEXT.value
+
+    def test_image_data_url_column_unchanged(self):
+        column = pd.Series(["data:image/png;base64,iVBORw0KGgo="] * 2)
+        assert determine_data_type(column) == DataTypeChoices.IMAGE.value
+
+    def test_audio_data_url_column_unchanged(self):
+        column = pd.Series(["data:audio/mpeg;base64,SUQzBAA="] * 2)
+        assert determine_data_type(column) == DataTypeChoices.AUDIO.value
+
+    def test_cell_pdf_data_url_is_document(self):
+        value = "data:application/pdf;base64,JVBERi0="
+        assert determine_cell_type(value) == DataTypeChoices.DOCUMENT.value
+
+    def test_cell_image_data_url_is_image(self):
+        value = "data:image/png;base64,iVBORw0KGgo="
+        assert determine_cell_type(value) == DataTypeChoices.IMAGE.value
 
 
 class TestIsDocumentUrlSSRF:
