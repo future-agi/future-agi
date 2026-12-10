@@ -98,7 +98,7 @@ function NaOrErrorScore({ status, reason }) {
         <Typography
           typography="s2"
           noWrap
-          sx={{ color: na ? "purple.600" : "orange.700", fontWeight: 500 }}
+          sx={{ color: na ? "status.discovery.fg" : "status.warning.fg", fontWeight: 500 }}
         >
           {word}
         </Typography>
@@ -272,8 +272,8 @@ export function opsTone(value, base) {
 }
 
 const TONE = {
-  good: "green.600",
-  bad: "red.600",
+  good: "status.success.fg",
+  bad: "status.danger.fg",
   neutral: "text.disabled",
 };
 
@@ -393,7 +393,7 @@ export const StepsCell = ({ data, context, runId }) => {
           <Typography
             typography="s3"
             fontWeight={500}
-            sx={{ color: more > 0 ? "red.600" : "green.600" }}
+            sx={{ color: more > 0 ? "status.danger.fg" : "status.success.fg" }}
           >
             {more > 0 ? `+${more}` : `−${Math.abs(more)}`}
           </Typography>
@@ -405,7 +405,7 @@ export const StepsCell = ({ data, context, runId }) => {
       {steps.tool_errors > 0 && (
         <Typography
           typography="s3"
-          color="red.600"
+          color="status.danger.fg"
           fontWeight={500}
           noWrap
           onClick={(e) => {

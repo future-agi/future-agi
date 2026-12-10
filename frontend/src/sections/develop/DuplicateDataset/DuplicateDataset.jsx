@@ -4,25 +4,23 @@ import {
   Box,
   Button,
   Checkbox,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
   FormControlLabel,
-  IconButton,
   MenuItem,
   Radio,
   RadioGroup,
   TextField,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import PropTypes from "prop-types";
 import React, { useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
-import Iconify from "src/components/iconify";
 import HelperText from "src/sections/develop-detail/Common/HelperText";
 import axios, { endpoints } from "src/utils/axios";
 import { trackEvent, Events, PropertyName } from "src/utils/Mixpanel";
@@ -153,7 +151,6 @@ const DuplicateDatasetDialog = ({ open, onClose, refreshGrid, selected }) => {
                 size="small"
                 color="inherit"
                 onClick={switchTo}
-                sx={{ fontWeight: 600 }}
               >
                 Switch workspace
               </Button>
@@ -220,7 +217,7 @@ const DuplicateDatasetDialog = ({ open, onClose, refreshGrid, selected }) => {
     error?.result ?? error?.response?.data?.result ?? error?.message ?? null;
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={handleClose}
       maxWidth={false}
@@ -245,9 +242,6 @@ const DuplicateDatasetDialog = ({ open, onClose, refreshGrid, selected }) => {
                 ? `${supportsTransfer ? "Duplicate or move" : "Duplicate"} “${datasetName}”`
                 : "Duplicate Dataset"}
             </Typography>
-            <IconButton onClick={handleClose} aria-label="Close">
-              <Iconify icon="solar:close-linear" color="text.primary" />
-            </IconButton>
           </Box>
           <HelperText
             text={
@@ -442,7 +436,7 @@ const DuplicateDatasetDialog = ({ open, onClose, refreshGrid, selected }) => {
           </DialogActions>
         </Box>
       </Box>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

@@ -338,7 +338,9 @@ const LinkedTracesCard = ({
                     : "mdi:alert-circle-outline"
                 }
                 width={16}
-                sx={{ color: line?.matched ? "green.600" : "text.disabled" }}
+                sx={{
+                  color: line?.matched ? "status.success.fg" : "text.disabled",
+                }}
               />
             )}
             {line ? (

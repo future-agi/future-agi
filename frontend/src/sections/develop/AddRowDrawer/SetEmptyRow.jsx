@@ -3,16 +3,14 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
-  IconButton,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import PropTypes from "prop-types";
 import React from "react";
 import { useForm } from "react-hook-form";
-import Iconify from "src/components/iconify";
 import HelperText from "src/sections/develop-detail/Common/HelperText";
 import { emptySetValidationSchema } from "./validation";
 import { useMutation } from "@tanstack/react-query";
@@ -83,7 +81,7 @@ const SetEmptyRow = ({
   };
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onCloseClick}
       maxWidth={false}
@@ -106,9 +104,6 @@ const SetEmptyRow = ({
             >
               Add empty rows
             </Typography>
-            <IconButton onClick={onCloseClick}>
-              <Iconify icon="solar:close-linear" color="text.primary" />
-            </IconButton>
           </Box>
           <HelperText text="Add 1 to 10 empty rows to this dataset." />
         </Box>
@@ -141,7 +136,7 @@ const SetEmptyRow = ({
           </LoadingButton>
         </DialogActions>
       </Box>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

@@ -1,38 +1,16 @@
 import React, { useMemo } from "react";
 import PropTypes from "prop-types";
 import { Box, Stack, Typography, useTheme } from "@mui/material";
+import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { fmtMs } from "src/sections/common/format/fmt";
 import { KIND_WORD } from "./StepCell";
+import {
+  stepDiffColor,
+  stepErrorColor,
+  stepKindColor,
+} from "./stepKindColor";
 
-const KIND_COLOR = {
-  light: {
-    customer: "#9CA3AF",
-    reply: "#3B82F6",
-    tool: "#0D9488",
-    retrieval: "#8B5CF6",
-    file_edit: "#A16207",
-    command: "#A16207",
-    test: "#A16207",
-    subagent: "#A16207",
-    end: "#475569",
-    think: "#CBD5E1",
-  },
-  dark: {
-    customer: "#6B7280",
-    reply: "#60A5FA",
-    tool: "#2DD4BF",
-    retrieval: "#A78BFA",
-    file_edit: "#D97706",
-    command: "#D97706",
-    test: "#D97706",
-    subagent: "#D97706",
-    end: "#94A3B8",
-    think: "#475569",
-  },
-};
-const FW_COLOR = { light: "#DC2626", dark: "#F87171" };
-const FD_COLOR = { light: "#7C3AED", dark: "#C4B5FD" };
 const LABEL_W = 116;
 const KEY_TEXT =
   "One bar per run, one block per aligned step. Blocks in the same column did the same action. Click a block to open that step in every run.";
@@ -52,7 +30,7 @@ const markerSx = {
   position: "absolute",
   top: 2,
   typography: "s3",
-  fontWeight: 700,
+  fontWeight: 600,
   whiteSpace: "nowrap",
   // Stays inside the map: long labels end in … (full text in the tooltip).
   maxWidth: 180,
@@ -84,7 +62,6 @@ const cellMs = (c) =>
 /** The map's key (legend): one line of text + the swatches (Map `Key`). */
 export function RibbonKey() {
   const theme = useTheme();
-  const mode = theme.palette.mode === "dark" ? "dark" : "light";
   return (
     <Box sx={{ maxWidth: 320 }}>
       <Typography typography="s2" sx={{ mb: 0.75 }}>
@@ -107,7 +84,7 @@ export function RibbonKey() {
                   width: 10,
                   height: 8,
                   borderRadius: "2px",
-                  bgcolor: KIND_COLOR[mode][k],
+                  bgcolor: stepKindColor(theme, k),
                 }}
               />
               {label}
@@ -120,7 +97,7 @@ export function RibbonKey() {
                 width: 10,
                 height: 8,
                 borderRadius: "2px",
-                background: `repeating-linear-gradient(135deg, ${KIND_COLOR[mode].tool} 0 2px, transparent 2px 5px)`,
+                background: `repeating-linear-gradient(135deg, ${stepKindColor(theme, "tool")} 0 2px, transparent 2px 5px)`,
               }}
             />
             only this run
@@ -146,12 +123,19 @@ export function RibbonKey() {
                 height: 8,
                 borderRadius: "2px",
                 border: "2px solid",
-                borderColor: FW_COLOR[mode],
+                borderColor: stepErrorColor(theme),
               }}
             />
             tool error
           </Box>
-          <Box component="span">✕ failed check</Box>
+          <Box component="span">
+            <Iconify
+              icon="solar:close-circle-linear"
+              width={12}
+              sx={{ color: "status.danger.fg" }}
+            />
+            failed check
+          </Box>
         </>
 
         <Box component="span">= same · ~ changed · + only here · − missing</Box>
@@ -183,7 +167,8 @@ export default function DivergenceRibbon({
   firstDiffText,
 }) {
   const theme = useTheme();
-  const mode = theme.palette.mode === "dark" ? "dark" : "light";
+  const fwColor = stepErrorColor(theme);
+  const fdColor = stepDiffColor(theme);
   const flex = useMemo(() => {
     if (width !== "time") return rows.map(() => 1);
     const ms = rows.map((r) => Math.max(...r.cells.map(cellMs)));
@@ -276,7 +261,7 @@ export default function DivergenceRibbon({
                   pos(fwIdx) > 70
                     ? "translateX(calc(-100% + 6px))"
                     : "translateX(-6px)",
-                color: FW_COLOR[mode],
+                color: fwColor,
               }}
             >
               {pos(fwIdx) > 70 ? "First wrong step ▲" : "▲ First wrong step"}
@@ -303,7 +288,7 @@ export default function DivergenceRibbon({
                   pos(fdIdx) > 70
                     ? "translate(-100%, 0) translateX(-12px)"
                     : "translateX(-2px)",
-                color: FD_COLOR[mode],
+                color: fdColor,
               }}
             >
               │ First difference
@@ -325,7 +310,7 @@ export default function DivergenceRibbon({
                 width: LABEL_W,
                 flexShrink: 0,
                 fontSize: 11,
-                fontWeight: 700,
+                fontWeight: 600,
                 color: lane.color?.solid,
                 lineHeight: "12px",
                 whiteSpace: "nowrap",
@@ -354,7 +339,7 @@ export default function DivergenceRibbon({
                 const failed = failedRow(l, r);
                 const gap = c?.type === "gap";
                 const color = step
-                  ? KIND_COLOR[mode][step.kind] ?? KIND_COLOR[mode].think
+                  ? stepKindColor(theme, step.kind)
                   : "transparent";
                 const tip = !c
                   ? `${lane.blindName ?? lane.label} · nothing here`
@@ -373,6 +358,7 @@ export default function DivergenceRibbon({
                       component="button"
                       type="button"
                       aria-label={tip}
+                      data-step-kind={step ? step.kind : undefined}
                       onClick={() => onSelect(r)}
                       sx={{
                         all: "unset",
@@ -391,7 +377,7 @@ export default function DivergenceRibbon({
                         borderColor: !c
                           ? "divider"
                           : err
-                            ? FW_COLOR[mode]
+                            ? fwColor
                             : undefined,
                         outline: anchor === r.id ? "2px solid" : "none",
                         outlineColor: theme.palette.text.primary,
@@ -410,14 +396,11 @@ export default function DivergenceRibbon({
                             inset: 0,
                             display: "grid",
                             placeItems: "center",
-                            fontSize: 9,
-                            lineHeight: 1,
-                            fontWeight: 800,
-                            color: "#fff",
-                            textShadow: "0 0 2px rgba(0,0,0,0.6)",
+                            color: "common.white",
+                            pointerEvents: "none",
                           }}
                         >
-                          ✕
+                          <Iconify icon="solar:close-linear" width={10} />
                         </Box>
                       ) : null}
                     </Box>
@@ -435,7 +418,7 @@ export default function DivergenceRibbon({
               bottom: -2,
               left: `calc(${LABEL_W}px + (100% - ${LABEL_W}px) * ${pos(fdIdx) / 100})`,
               width: "2px",
-              bgcolor: FD_COLOR[mode],
+              bgcolor: fdColor,
               pointerEvents: "none",
             }}
           />

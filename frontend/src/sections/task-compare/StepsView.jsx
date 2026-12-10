@@ -80,7 +80,7 @@ function Gutter({ change, pageProps }) {
             display: "grid",
             placeItems: "center",
             typography: "s2",
-            fontWeight: 700,
+            fontWeight: 600,
             color: c.color,
             bgcolor: change === "same" ? "transparent" : "action.hover",
           }}
@@ -601,11 +601,15 @@ export default function StepsView({
                   sx={{
                     display: "grid",
                     gridTemplateColumns: template,
-                    bgcolor: isAnchor ? "action.selected" : "transparent",
-                    boxShadow: isFD
-                      ? (t) =>
-                          `inset 3px 0 0 ${t.palette.accent?.agent ?? t.palette.primary.main}`
-                      : "none",
+                    bgcolor: isAnchor
+                      ? "action.selected"
+                      : isFD
+                        ? "status.discovery.bg"
+                        : "transparent",
+                    ...(isFD && {
+                      borderTop: "1px solid",
+                      borderColor: "status.discovery.border",
+                    }),
                     scrollMarginTop: 80,
                   }}
                 >

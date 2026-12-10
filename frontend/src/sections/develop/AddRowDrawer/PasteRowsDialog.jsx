@@ -4,7 +4,6 @@ import {
   Box,
   Button,
   Chip,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -16,6 +15,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { LoadingButton } from "@mui/lab";
 import { useQueryClient } from "@tanstack/react-query";
 import Iconify from "src/components/iconify";
@@ -296,15 +296,29 @@ const PasteRowsDialog = ({ open, onClose, datasetId }) => {
   };
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
-      onClose={() => {
-        if (!busy) onClose(false);
-      }}
+      onClose={busy ? undefined : () => onClose(false)}
       maxWidth="md"
       fullWidth
       aria-labelledby="paste-rows-title"
     >
+      {busy && (
+        <IconButton
+          size="small"
+          aria-label="Close"
+          disabled
+          sx={{
+            position: "absolute",
+            top: 12,
+            right: 12,
+            zIndex: 1,
+            color: "text.secondary",
+          }}
+        >
+          <Iconify icon="solar:close-linear" width={18} />
+        </IconButton>
+      )}
       <DialogTitle id="paste-rows-title" sx={{ pr: 6 }}>
         <Typography typography="m3" fontWeight="fontWeightSemiBold">
           Paste rows
@@ -313,14 +327,6 @@ const PasteRowsDialog = ({ open, onClose, datasetId }) => {
           CSV, TSV (a copy from a sheet), a JSON array or JSON lines. The first
           line (or the keys) names the columns.
         </Typography>
-        <IconButton
-          aria-label="Close"
-          disabled={busy}
-          onClick={() => onClose(false)}
-          sx={{ position: "absolute", right: 12, top: 12 }}
-        >
-          <Iconify icon="mingcute:close-line" />
-        </IconButton>
       </DialogTitle>
       <DialogContent>
         <TextField
@@ -455,7 +461,7 @@ const PasteRowsDialog = ({ open, onClose, datasetId }) => {
                       <Chip
                         size="small"
                         label={detectedType}
-                        sx={{ height: 20, typography: "s3", flexShrink: 0 }}
+                        sx={{ typography: "s3", flexShrink: 0 }}
                       />
                       <Iconify
                         icon="mdi:arrow-right"
@@ -551,7 +557,7 @@ const PasteRowsDialog = ({ open, onClose, datasetId }) => {
           </span>
         </CustomTooltip>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

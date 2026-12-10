@@ -340,7 +340,6 @@ const ToolModesBlock = ({
           data-testid="tool-modes-trigger"
           sx={{
             typography: "s2",
-            fontWeight: "fontWeightMedium",
             px: 0.5,
             py: 0,
             minWidth: 0,
@@ -563,20 +562,15 @@ const ToolModesBlock = ({
                       value={mode}
                       onChange={(_, v) => setToolMode(t.name, v)}
                       aria-label={`${t.name} mode`}
-                      sx={{
-                        "& .MuiToggleButton-root": {
-                          typography: "s3",
-                          py: 0.125,
-                          px: 0.75,
-                          gap: 0.5,
-                          textTransform: "none",
-                        },
-                      }}
                     >
                       {["mock", ...(canRecord ? ["recorded"] : []), "live"].map(
                         (m) => (
                           <ToggleButton key={m} value={m}>
-                            <Iconify icon={TOOL_MODES[m].icon} width={12} />
+                            <Iconify
+                              icon={TOOL_MODES[m].icon}
+                              width={12}
+                              sx={{ mr: 0.5 }}
+                            />
                             {TOOL_MODES[m].label}
                           </ToggleButton>
                         ),

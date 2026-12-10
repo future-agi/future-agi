@@ -3,15 +3,13 @@ import PropTypes from "prop-types";
 import {
   Box,
   Chip,
-  Dialog,
   DialogContent,
   DialogTitle,
-  IconButton,
   Skeleton,
   Stack,
   Typography,
 } from "@mui/material";
-import Iconify from "src/components/iconify";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { TextDiffLegend } from "src/sections/common/ValueViewer/TextDiff";
 import { useVersionChanges } from "src/api/develop/dataset-versions";
 import {
@@ -126,7 +124,7 @@ const VersionChangesDialog = ({
   const anyDiff = rows.some((r) => Object.keys(r.cells ?? {}).length);
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       maxWidth={false}
@@ -138,9 +136,6 @@ const VersionChangesDialog = ({
             {title}
           </Typography>
           <Box sx={{ flex: 1 }} />
-          <IconButton onClick={onClose} aria-label="Close">
-            <Iconify icon="mdi:close" />
-          </IconButton>
         </Stack>
         <Typography typography="s1" color="text.primary" sx={{ mt: 0.25 }}>
           {data ? changesTitle(data) : " "}
@@ -162,7 +157,6 @@ const VersionChangesDialog = ({
                 variant={filter === f.key ? "filled" : "outlined"}
                 color={filter === f.key ? "primary" : "default"}
                 onClick={() => setFilter(f.key)}
-                sx={{ borderRadius: 0.5, typography: "s2" }}
               />
             ),
           )}
@@ -198,7 +192,7 @@ const VersionChangesDialog = ({
           </ChangeList>
         )}
       </DialogContent>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

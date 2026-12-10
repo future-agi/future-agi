@@ -9,7 +9,7 @@ import {
   correctionDiffers,
 } from "./correctedOutputModel";
 
-const OneCorrection = ({ run, corrected, output, color, mode }) => {
+const OneCorrection = ({ run, corrected, output, color: _color, mode }) => {
   const [diff, setDiff] = useState(false);
   const differs = correctionDiffers(corrected, output);
   return (
@@ -19,9 +19,8 @@ const OneCorrection = ({ run, corrected, output, color, mode }) => {
       sx={{
         p: 1.25,
         border: "1px solid",
-        borderColor: "green.200",
-        borderLeft: "3px solid",
-        borderLeftColor: color?.solid ?? color ?? "green.500",
+        borderColor: "status.success.border",
+        bgcolor: "status.success.bg",
         borderRadius: 0.5,
       }}
     >

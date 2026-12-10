@@ -214,7 +214,7 @@ const VariableColumnSelect = ({
           dense
           aria-expanded={showNested}
           data-testid={`nested-toggle-${variable}`}
-          sx={{ pl: 1.5, typography: "s2", color: "text.secondary" }}
+          sx={{ pl: 1.5, typography: "s2" }}
         >
           {`Nested paths (${paths.length}) ${showNested ? "▾" : "▸"}`}
         </MenuItem>

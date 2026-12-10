@@ -1221,11 +1221,8 @@ const LeaderboardGrid = forwardRef(
           "& .lb-group-row": {
             bgcolor: alpha(theme.palette.text.primary, 0.025),
           },
-          "& .ag-pinned-left-cols-container .lb-baseline-row": {
-            boxShadow: `inset 3px 0 0 ${theme.palette.blue?.[500] ?? theme.palette.info.main}`,
-          },
           "& .lb-baseline-row": {
-            bgcolor: alpha(theme.palette.info.main, 0.04),
+            bgcolor: "status.info.bg",
           },
           // EL#12: the ghost baseline row shows its name only.
           "& .lb-ghost-row .ag-cell:not([col-id='experiment']):not([col-id='ag-Grid-AutoColumn']) > *":
@@ -1349,8 +1346,6 @@ const LeaderboardGrid = forwardRef(
                 onClick={scrollToNextColumn}
                 sx={{
                   pointerEvents: "auto",
-                  width: 24,
-                  height: 24,
                   color: "text.primary",
                   bgcolor: "background.paper",
                   border: "1px solid",

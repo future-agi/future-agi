@@ -6,6 +6,7 @@ import PropTypes from "prop-types";
 import {
   Box,
   Button,
+  Checkbox,
   ListSubheader,
   MenuItem,
   Select,
@@ -368,15 +369,15 @@ const EnhancedDataStep = ({
               px: 1.25,
               py: 0.75,
               borderRadius: 0.5,
-              bgcolor: "blue.o5",
+              bgcolor: "status.info.bg",
               border: "1px solid",
-              borderColor: "blue.o20",
+              borderColor: "status.info.border",
             }}
           >
             <Iconify
               icon="mdi:lock-outline"
               width={16}
-              sx={{ color: "blue.600" }}
+              sx={{ color: "status.info.fg" }}
             />
             <Typography typography="s2">
               Create a new experiment to change data or trials. This keeps
@@ -722,7 +723,9 @@ const EnhancedDataStep = ({
                     borderRadius: 0.5,
                     border: "1px solid",
                     borderColor: rowIds.length ? "primary.main" : "divider",
-                    bgcolor: rowIds.length ? "purple.o10" : "background.paper",
+                    bgcolor: rowIds.length
+                      ? "action.selected"
+                      : "background.paper",
                     cursor: isEditing ? "default" : "pointer",
                     typography: "s2",
                     fontWeight: "fontWeightMedium",
@@ -755,7 +758,7 @@ const EnhancedDataStep = ({
                       : "divider",
                   bgcolor:
                     !splitIds.length && !rowIds.length
-                      ? "purple.o10"
+                      ? "action.selected"
                       : "background.paper",
                   cursor: isEditing ? "default" : "pointer",
                   typography: "s2",
@@ -790,18 +793,17 @@ const EnhancedDataStep = ({
                       borderRadius: 0.5,
                       border: "1px solid",
                       borderColor: on ? "primary.main" : "divider",
-                      bgcolor: on ? "purple.o10" : "background.paper",
+                      bgcolor: on ? "status.discovery.bg" : "background.paper",
                       cursor: isEditing ? "default" : "pointer",
                     }}
                   >
-                    <Iconify
-                      icon={
-                        on
-                          ? "mdi:checkbox-marked"
-                          : "mdi:checkbox-blank-outline"
-                      }
-                      width={16}
-                      sx={{ color: on ? "primary.main" : "text.disabled" }}
+                    <Checkbox
+                      size="small"
+                      checked={on}
+                      tabIndex={-1}
+                      disableRipple
+                      inputProps={{ "aria-hidden": true }}
+                      sx={{ p: 0 }}
                     />
                     <SplitChip split={s} size="small" />
                     <Typography

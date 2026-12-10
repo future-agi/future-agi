@@ -570,15 +570,15 @@ const WaitingForResultsPanel = ({ launched, onDone }) => {
           alignItems: "flex-start",
           p: 1.5,
           borderRadius: 0.5,
-          bgcolor: "blue.o5",
+          bgcolor: "status.info.bg",
           border: "1px solid",
-          borderColor: "blue.o20",
+          borderColor: "status.info.border",
         }}
       >
         <Iconify
           icon="mdi:timer-sand"
           width={20}
-          sx={{ color: "blue.600", mt: 0.25 }}
+          sx={{ color: "status.info.fg", mt: 0.25 }}
         />
         <Box>
           <Typography typography="s1" fontWeight="fontWeightSemiBold">

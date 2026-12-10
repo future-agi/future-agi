@@ -7,7 +7,6 @@ import {
   Button,
   Checkbox,
   CircularProgress,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -22,6 +21,7 @@ import {
   ToggleButtonGroup,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import Iconify from "src/components/iconify";
 import { useAuthContext } from "src/auth/hooks";
 import { useDatasetRuns } from "src/api/develop/runs";
@@ -552,11 +552,27 @@ const StartReviewDialog = ({
   ));
 
   return (
-    <Dialog
+    <ClosableDialog
       open={Boolean(open)}
       onClose={busy ? undefined : onClose}
       PaperProps={{ sx: { width: 560, maxWidth: "calc(100vw - 32px)", p: 0 } }}
     >
+      {busy && (
+        <IconButton
+          size="small"
+          aria-label="Close"
+          disabled
+          sx={{
+            position: "absolute",
+            top: 12,
+            right: 12,
+            zIndex: 1,
+            color: "text.secondary",
+          }}
+        >
+          <Iconify icon="solar:close-linear" width={18} />
+        </IconButton>
+      )}
       <DialogTitle
         sx={{ display: "flex", alignItems: "center", px: 2.5, pt: 2, pb: 1 }}
       >
@@ -567,14 +583,6 @@ const StartReviewDialog = ({
         >
           Start a review
         </Typography>
-        <IconButton
-          size="small"
-          aria-label="Close"
-          onClick={onClose}
-          disabled={busy}
-        >
-          <Iconify icon="mdi:close" width={18} />
-        </IconButton>
       </DialogTitle>
       <DialogContent sx={{ px: 2.5, pb: 1 }}>
         <Stack spacing={2} sx={{ pt: 0.5 }}>
@@ -594,10 +602,10 @@ const StartReviewDialog = ({
               }}
               aria-label="Review type"
             >
-              <ToggleButton value="pairwise" sx={{ px: 2, typography: "s1" }}>
+              <ToggleButton value="pairwise">
                 Pairwise
               </ToggleButton>
-              <ToggleButton value="rubric" sx={{ px: 2, typography: "s1" }}>
+              <ToggleButton value="rubric">
                 Rubric
               </ToggleButton>
             </ToggleButtonGroup>
@@ -983,7 +991,7 @@ const StartReviewDialog = ({
           Start reviewing
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

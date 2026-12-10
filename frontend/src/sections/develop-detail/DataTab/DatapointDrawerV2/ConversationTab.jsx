@@ -7,7 +7,6 @@ import React, {
 } from "react";
 import PropTypes from "prop-types";
 import { Box, ButtonBase, Collapse, Stack, Typography } from "@mui/material";
-import { alpha } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 import ValueViewer from "src/sections/common/ValueViewer/ValueViewer";
 import useValueViewMode from "src/sections/common/ValueViewer/useValueViewMode";
@@ -43,14 +42,17 @@ const VerdictLine = ({ conv, onTurn }) => {
         px: 1.25,
         py: 0.875,
         borderRadius: 1,
-        bgcolor: (t) =>
-          alpha(fail ? t.palette.red[600] : t.palette.green[600], 0.08),
+        bgcolor: fail ? "status.danger.bg" : "status.success.bg",
       }}
     >
       <Iconify
         icon={fail ? "mdi:close-circle" : "mdi:check-circle"}
         width={16}
-        sx={{ color: fail ? "red.600" : "green.600", mt: "1px", flexShrink: 0 }}
+        sx={{
+          color: fail ? "status.danger.fg" : "status.success.fg",
+          mt: "1px",
+          flexShrink: 0,
+        }}
       />
       <Typography typography="s2" sx={{ minWidth: 0 }}>
         <Box component="span" fontWeight={600}>
@@ -67,7 +69,7 @@ const VerdictLine = ({ conv, onTurn }) => {
               sx={{
                 typography: "s2",
                 fontWeight: 600,
-                color: "red.600",
+                color: "status.danger.fg",
                 verticalAlign: "baseline",
                 "&:hover": { textDecoration: "underline" },
               }}
@@ -223,13 +225,13 @@ const ConversationTab = ({ datasetId, rowId, row }) => {
                 px: 1.25,
                 py: 0.75,
                 borderRadius: 1,
-                bgcolor: (t) => alpha(t.palette.amber[500], 0.12),
+                bgcolor: "status.warning.bg",
               }}
             >
               <Iconify
                 icon="mdi:history"
                 width={16}
-                sx={{ color: "amber.700", flexShrink: 0 }}
+                sx={{ color: "status.warning.fg", flexShrink: 0 }}
               />
               <Typography typography="s2">
                 {expiredCopyText(row.row_meta.source)}

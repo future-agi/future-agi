@@ -196,7 +196,7 @@ const ExperimentTabHeader = ({
                 marginRight: theme.spacing(1.5),
                 paddingRight: theme.spacing(3),
                 borderRight: "1px solid",
-                borderColor: "whiteScale.500",
+                borderColor: "divider",
                 [t.breakpoints.down("sm")]: {
                   mr: 0,
                   pr: 0,
@@ -226,6 +226,7 @@ const ExperimentTabHeader = ({
                     }
                   >
                     <Button
+                      size="small"
                       variant="text"
                       disabled={Boolean(compareUnavailableReason)}
                       onClick={onCompare}
@@ -233,7 +234,6 @@ const ExperimentTabHeader = ({
                         "aria-describedby": compareReasonId,
                       })}
                       sx={{
-                        height: theme.spacing(3.75),
                         color: "primary.main",
                         padding: `${theme.spacing(0.75)} ${theme.spacing(1.25)}`,
                       }}
@@ -274,9 +274,9 @@ const ExperimentTabHeader = ({
                   }}
                 >
                   <Button
+                    size="small"
                     variant="text"
                     sx={{
-                      height: theme.spacing(3.75),
                       color: action.color,
                       padding: `${theme.spacing(0.75)} ${theme.spacing(1.25)}`,
                     }}

@@ -275,7 +275,7 @@ const ErrorLocalizationSection = ({ evalOpen, onAnalysisLoaded }) => {
               color="primary"
               onClick={() => triggerMutation.mutate()}
               disabled={triggerMutation.isPending}
-              sx={{ textTransform: "none", fontSize: "12px", mt: 0.5 }}
+              sx={{ mt: 0.5 }}
             >
               Retry
             </Button>
@@ -327,12 +327,7 @@ const ErrorLocalizationSection = ({ evalOpen, onAnalysisLoaded }) => {
             color="primary"
             loading={triggerMutation.isPending}
             onClick={() => triggerMutation.mutate()}
-            sx={{
-              textTransform: "none",
-              fontSize: "12px",
-              flexShrink: 0,
-              height: 30,
-            }}
+            sx={{ flexShrink: 0 }}
           >
             Run
           </LoadingButton>

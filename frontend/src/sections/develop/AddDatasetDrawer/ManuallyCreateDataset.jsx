@@ -1,22 +1,20 @@
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   Link,
   Stack,
   TextField,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import PropTypes from "prop-types";
 import React, { useEffect, useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { LoadingButton } from "@mui/lab";
 import { useNavigate } from "react-router";
-import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import axios, { endpoints } from "src/utils/axios";
 import { trackEvent, Events, PropertyName } from "src/utils/Mixpanel";
@@ -162,7 +160,7 @@ const ManuallyCreateDataset = ({ open, onClose, refreshGrid, initialName }) => {
   };
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       maxWidth={false}
@@ -199,9 +197,6 @@ const ManuallyCreateDataset = ({ open, onClose, refreshGrid, initialName }) => {
           >
             Start with a blank grid
           </BlankGridTitle>
-          <IconButton onClick={onClose} aria-label="Close" size="small">
-            <Iconify icon="solar:close-linear" color="text.primary" />
-          </IconButton>
         </DialogTitle>
         <Typography typography="s2" color="text.secondary" sx={{ mb: 2 }}>
           Name the dataset and its columns. You can add rows now or later.
@@ -342,7 +337,7 @@ const ManuallyCreateDataset = ({ open, onClose, refreshGrid, initialName }) => {
           </CustomTooltip>
         </DialogActions>
       </Box>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

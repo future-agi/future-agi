@@ -391,7 +391,6 @@ const IterateDock = ({ datasetId, runIds, baselineId }) => {
             disabled={switchIds.length < 2}
             sx={{
               typography: "s1",
-              fontWeight: 600,
               px: 0.75,
               minWidth: 0,
               flexShrink: 0,
@@ -420,7 +419,7 @@ const IterateDock = ({ datasetId, runIds, baselineId }) => {
               variant="outlined"
               label={`compared with ${dock.runs.find((x) => x.run_id === comparedId)?.label ?? "another run"}`}
               data-testid="iterate-compared"
-              sx={{ height: 22, typography: "s3", flexShrink: 0 }}
+              sx={{ typography: "s3", flexShrink: 0 }}
             />
           ) : null}
           {/* P3: the door's page (the trace compare) is one click away. */}

@@ -518,16 +518,10 @@ const CheckEditor = ({
                       value={draft.expected === "false" ? "false" : "true"}
                       onChange={(_, v) => v && set({ expected: v })}
                     >
-                      <ToggleButton
-                        value="true"
-                        sx={{ textTransform: "none", py: 0.5 }}
-                      >
+                      <ToggleButton value="true">
                         exists
                       </ToggleButton>
-                      <ToggleButton
-                        value="false"
-                        sx={{ textTransform: "none", py: 0.5 }}
-                      >
+                      <ToggleButton value="false">
                         does not exist
                       </ToggleButton>
                     </ToggleButtonGroup>
@@ -592,15 +586,11 @@ const CheckEditor = ({
                   exclusive
                   value={draft.toolMode}
                   onChange={(_, v) => v && set({ toolMode: v })}
-                  sx={{ height: 40 }}
                 >
-                  <ToggleButton value="called" sx={{ textTransform: "none" }}>
+                  <ToggleButton value="called">
                     called
                   </ToggleButton>
-                  <ToggleButton
-                    value="not_called"
-                    sx={{ textTransform: "none" }}
-                  >
+                  <ToggleButton value="not_called">
                     not called
                   </ToggleButton>
                 </ToggleButtonGroup>

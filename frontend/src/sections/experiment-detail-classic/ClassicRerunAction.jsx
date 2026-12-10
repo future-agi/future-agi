@@ -4,7 +4,6 @@ import {
   Alert,
   Autocomplete,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -14,6 +13,7 @@ import {
   Typography,
 } from "@mui/material";
 import { LoadingButton } from "@mui/lab";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import CustomModelDropdown from "src/components/custom-model-dropdown/CustomModelDropdown";
 import { useExperimentDetail } from "src/api/develop/runs";
@@ -520,10 +520,11 @@ function AvailableRerunAction({ experimentId, onSaved }) {
           Refresh status
         </Button>
       )}
-      <Dialog
+      <ClosableDialog
         open={open}
         keepMounted
         onClose={() => setOpen(false)}
+        closeLabel="Close dialog"
         fullWidth
         maxWidth="sm"
         aria-labelledby="classic-rerun-title"
@@ -572,7 +573,7 @@ function AvailableRerunAction({ experimentId, onSaved }) {
             }}
           />
         )}
-      </Dialog>
+      </ClosableDialog>
     </>
   );
 }

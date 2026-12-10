@@ -85,14 +85,25 @@ function CallLine({ call, heat, cost }) {
           {main}
         </Typography>
         {call.kept ? (
-          <Typography
-            typography="s3"
-            color="warning.dark"
-            noWrap
+          <Stack
+            component="span"
+            direction="row"
+            alignItems="center"
+            spacing={0.25}
             title={`Interruption: kept talking over the caller ${call.kept} of ${call.bargeIns ?? 0} times`}
+            sx={{ color: "status.warning.fg" }}
           >
-            {`⚡${call.kept}`}
-          </Typography>
+            <Iconify icon="solar:bolt-linear" width={12} sx={{ flexShrink: 0 }} />
+            <Typography
+              component="span"
+              typography="s3"
+              color="inherit"
+              noWrap
+              sx={{ fontVariantNumeric: "tabular-nums" }}
+            >
+              {call.kept}
+            </Typography>
+          </Stack>
         ) : null}
         {call.failedTool ? (
           <Box
@@ -162,8 +173,8 @@ export function TrialDot({ kind, carried, tooltip }) {
           ...common,
           bgcolor: "error.main",
           color: "common.white",
-          fontSize: 8,
-          fontWeight: 700,
+          typography: "s3",
+          fontWeight: 600,
           lineHeight: 1,
         }}
       >

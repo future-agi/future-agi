@@ -1,16 +1,14 @@
 import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import {
-  Dialog,
   DialogContent,
   DialogTitle,
-  IconButton,
   Stack,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "react-router";
-import Iconify from "src/components/iconify";
 import axios, { endpoints } from "src/utils/axios";
 import { enqueueSnackbar } from "src/components/snackbar";
 import { getDatasetQueryOptions } from "src/api/develop/develop-detail";
@@ -140,7 +138,7 @@ export default function ExpressionColumnDialog() {
   const datasetId = open?.datasetId ?? dataset;
   if (!open || !datasetId) return null;
   return (
-    <Dialog
+    <ClosableDialog
       open
       onClose={close}
       fullWidth
@@ -155,9 +153,6 @@ export default function ExpressionColumnDialog() {
           justifyContent="space-between"
         >
           {open.editId ? "Edit expression column" : "Expression column"}
-          <IconButton size="small" onClick={close} aria-label="Close">
-            <Iconify icon="mingcute:close-line" width={18} />
-          </IconButton>
         </Stack>
       </DialogTitle>
       {/* The Name field's floating label sits inside the content's top
@@ -169,6 +164,6 @@ export default function ExpressionColumnDialog() {
           onClose={close}
         />
       </DialogContent>
-    </Dialog>
+    </ClosableDialog>
   );
 }

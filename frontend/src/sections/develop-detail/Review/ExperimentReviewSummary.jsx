@@ -40,7 +40,7 @@ const pct = (x) => fmtPct(x, { dp: 0 });
 // the share printed on the bar, never colour alone.
 const WIN = "info.main";
 const TIE = "grey.400";
-const LOSS = "orange.500";
+const LOSS = "status.warning.solid";
 
 function Bar({ parts }) {
   const total = parts.reduce((s, p) => s + p.value, 0) || 1;

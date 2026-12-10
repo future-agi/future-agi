@@ -29,7 +29,7 @@ const RunCardShell = ({
         border: "1px solid",
         borderColor: error ? "error.main" : "divider",
         borderRadius: 0.5,
-        bgcolor: error ? "red.o5" : "background.default",
+        bgcolor: error ? "status.danger.bg" : "background.default",
         px: 1.5,
         py: 1.25,
         display: "flex",
@@ -86,10 +86,6 @@ const RunCardShell = ({
               aria-label="Remove run"
               onClick={onRemove}
               sx={{
-                width: 22,
-                height: 22,
-                p: "3px",
-                borderRadius: "2px",
                 border: "1px solid",
                 borderColor: "divider",
                 bgcolor: "background.paper",

@@ -383,7 +383,7 @@ const DevelopDataRightSection = ({ hideScenarioFeatures = false }) => {
             variant="outlined"
             label={`${layout.hiddenCount} hidden`}
             onClick={() => layout.openMenu({ hiddenOnly: true })}
-            sx={{ typography: "s3", color: "text.secondary", height: 22 }}
+            sx={{ color: "text.secondary" }}
           />
         </CustomTooltip>
       )}

@@ -452,14 +452,6 @@ export default function StartItBlock({ cards, runs, ordinal, ctx }) {
           value={tab}
           onChange={(_, v) => v && setTab(v)}
           aria-label="Where you start it"
-          sx={{
-            "& .MuiToggleButton-root": {
-              py: 0.25,
-              px: 1,
-              typography: "s2",
-              textTransform: "none",
-            },
-          }}
         >
           <ToggleButton value="terminal" data-testid="start-it-terminal">
             Terminal

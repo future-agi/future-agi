@@ -18,7 +18,12 @@ export default function useScriptIds(
     experimentId: reserved?.experimentId ?? null,
     runId: reserved?.runIds?.[letterOf(ids.runLabel)] ?? null,
     runLabel: ids.runLabel,
-    inputColumn: dataset?.inputColumn ?? "input",
+    inputColumn:
+      dataset?.inputColumn ??
+      dataset?.sample?.columns?.find(
+        (c) => String(c?.role ?? "").toLowerCase() === "input",
+      )?.name ??
+      "input",
     tries: dataset?.trials,
     keys: dataset?.keys,
     token: ids.token,

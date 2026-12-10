@@ -336,10 +336,8 @@ const FilterMenu = ({ view, onAdd, compact = false }) => {
             <Iconify icon="material-symbols:filter-list-rounded" width={18} />
           }
           sx={{
-            height: 32,
             px: 1.25,
             typography: "s2",
-            fontWeight: 500,
             color: "text.primary",
             borderColor: "divider",
             // Compact (below 1440 px): icon only, so the toolbar stays one

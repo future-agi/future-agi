@@ -11,7 +11,6 @@ import {
   Box,
   Button,
   Chip,
-  Dialog,
   Link,
   ListItemIcon,
   ListItemText,
@@ -22,6 +21,7 @@ import {
   Stack,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { alpha } from "@mui/material/styles";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useDatasetKind } from "src/sections/common/Datasets/datasetKind";
@@ -1706,7 +1706,7 @@ const MatrixView = ({
                 />
               </span>
             }
-            sx={{ height: 26, typography: "s2" }}
+            sx={{ typography: "s2" }}
           />
         </CustomTooltip>
       ) : null}
@@ -1715,7 +1715,7 @@ const MatrixView = ({
           size="small"
           label={`${rowsPillActive.label ?? "Rows"} (${rowsPillActive.ids.length})`}
           onDelete={() => setRowsPill(null)}
-          sx={{ height: 26, typography: "s2" }}
+          sx={{ typography: "s2" }}
         />
       )}
       {hidden.length > 0 && (
@@ -1724,7 +1724,7 @@ const MatrixView = ({
           variant="outlined"
           label={`${hidden.length} hidden · Show all`}
           onClick={() => setHidden([])}
-          sx={{ height: 26, typography: "s2" }}
+          sx={{ typography: "s2" }}
         />
       )}
     </>
@@ -1884,7 +1884,6 @@ const MatrixView = ({
             typography: "s2",
             whiteSpace: "nowrap",
             flexShrink: 0,
-            height: 28,
             borderColor: "divider",
           }}
         >
@@ -1945,7 +1944,6 @@ const MatrixView = ({
           typography: "s2",
           whiteSpace: "nowrap",
           flexShrink: 0,
-          height: 28,
           borderColor: "divider",
         }}
       >
@@ -2004,7 +2002,7 @@ const MatrixView = ({
           />
         </Box>
       </Stack>
-      <Dialog
+      <ClosableDialog closeLabel="Close dialog"
         open={chartDialogOpen}
         onClose={() => setParetoOpen(false)}
         maxWidth="lg"
@@ -2023,7 +2021,7 @@ const MatrixView = ({
         {chartDialogOpen && pModel
           ? pareto(() => setParetoOpen(false), true)
           : null}
-      </Dialog>
+      </ClosableDialog>
       <MatrixToolbar
         moreMetrics={moreMetrics}
         onMoreMetrics={setMoreMetrics}
@@ -2115,7 +2113,7 @@ const MatrixView = ({
                 setPick(null);
                 openPair(a.row, a.runId, a.second.runId);
               }}
-              sx={{ typography: "s2", height: 26 }}
+              sx={{ typography: "s2" }}
             >
               Compare these 2
             </Button>
@@ -2124,7 +2122,7 @@ const MatrixView = ({
             size="small"
             color="inherit"
             onClick={() => setPick(null)}
-            sx={{ typography: "s2", height: 26 }}
+            sx={{ typography: "s2" }}
           >
             Cancel
           </Button>

@@ -13,18 +13,7 @@ import CustomTooltip from "src/components/tooltip";
 import { withKeyHint } from "src/utils/keymap";
 import { copyToClipboard } from "src/utils/utils";
 
-const TOGGLE_SX = {
-  "& .MuiToggleButton-root": {
-    py: 0.25,
-    px: 1.25,
-    typography: "s2",
-    fontWeight: 500,
-    textTransform: "none",
-    color: "text.secondary",
-    borderColor: "divider",
-    "&.Mui-selected": { color: "primary.main", bgcolor: "action.selected" },
-  },
-};
+const TOGGLE_SX = {};
 
 /**
  * The strip on top of the Conversation / Task / Trajectory tabs: the Row

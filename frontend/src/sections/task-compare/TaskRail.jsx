@@ -22,6 +22,7 @@ import {
   Stack,
   Typography,
   useMediaQuery,
+  useTheme,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
@@ -46,8 +47,9 @@ export const RAIL_WIDTH = 232;
 
 /** One rail dot: shape = outcome, colour = run (never colour alone). */
 export const RailDot = memo(function RailDot({ cell, run, dim, size = 10 }) {
+  const theme = useTheme();
   const d = dotOf(cell, run.label);
-  const c = run.color?.solid ?? "#999";
+  const c = run.color?.solid ?? theme.palette.text.disabled;
   const base = {
     width: size,
     height: size,
@@ -78,9 +80,9 @@ export const RailDot = memo(function RailDot({ cell, run, dim, size = 10 }) {
       <Box
         component="span"
         sx={{
-          fontSize: 8,
+          typography: "s3",
           lineHeight: 1,
-          fontWeight: 700,
+          fontWeight: 600,
           color: "error.main",
         }}
       >
@@ -200,8 +202,6 @@ const RailRow = memo(function RailRow({
         px: 1.25,
         py: 0.625,
         cursor: "pointer",
-        borderLeft: "3px solid",
-        borderColor: current ? "primary.main" : "transparent",
         bgcolor: current ? "action.selected" : "transparent",
         "&:hover": { bgcolor: current ? "action.selected" : "action.hover" },
         "&:focus-visible": {
@@ -247,7 +247,7 @@ const RailRow = memo(function RailRow({
         </Box>
         <Typography
           typography="s2"
-          fontWeight={current ? 700 : 600}
+          fontWeight={current ? 600 : 500}
           sx={{
             flexShrink: 0,
             fontVariantNumeric: "tabular-nums",
@@ -451,8 +451,6 @@ function RailStrip({
                 py: 0.5,
                 cursor: "pointer",
                 textAlign: "center",
-                borderLeft: "3px solid",
-                borderColor: current ? "primary.main" : "transparent",
                 bgcolor: current ? "action.selected" : "transparent",
                 "&:hover": { bgcolor: "action.hover" },
                 "&:focus-visible": {
@@ -464,7 +462,7 @@ function RailStrip({
             >
               <Typography
                 typography="s3"
-                fontWeight={current ? 700 : 600}
+                fontWeight={current ? 600 : 500}
                 sx={{ display: "block", fontVariantNumeric: "tabular-nums" }}
               >
                 {r.label}
@@ -504,7 +502,6 @@ function RailStrip({
           sx={{
             textAlign: "center",
             py: 0.5,
-            fontSize: 10,
             flexShrink: 0,
             borderTop: "1px solid",
             borderColor: "divider",
@@ -647,7 +644,7 @@ export default function TaskRail({
               top: 0,
               bottom: 0,
               zIndex: 20,
-              boxShadow: 8,
+              boxShadow: (t) => t.shadows[8],
             }
           : null),
       }}
@@ -684,8 +681,6 @@ export default function TaskRail({
             onClick={(e) => setAnchor(e.currentTarget)}
             endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
             sx={{
-              typography: "s2",
-              fontWeight: 600,
               px: 0.75,
               minWidth: 0,
               flexShrink: phone ? 1 : 0,

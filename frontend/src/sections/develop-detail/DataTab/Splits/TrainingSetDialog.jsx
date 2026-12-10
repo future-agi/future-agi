@@ -10,7 +10,6 @@ import PropTypes from "prop-types";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -18,6 +17,7 @@ import {
   Stack,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { useQueries } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { notify } from "src/sections/common/ux/toast";
@@ -232,7 +232,7 @@ export function TrainingSetDialog({ open, onClose, datasetId, splits }) {
     );
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       fullWidth
@@ -330,7 +330,7 @@ export function TrainingSetDialog({ open, onClose, datasetId, splits }) {
           </Button>
         )}
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 

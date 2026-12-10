@@ -23,8 +23,8 @@ function Pair({ a, b, f, delta, good }) {
     delta == null || delta === 0 || good == null
       ? "text.secondary"
       : delta > 0 === good
-        ? "green.600"
-        : "red.600";
+        ? "status.success.fg"
+        : "status.danger.fg";
   return (
     <Stack sx={{ minWidth: 0 }}>
       <Typography
@@ -176,7 +176,7 @@ export default function StepCompareTable({
             {r.delta.passPts ? (
               <Typography
                 typography="s3"
-                sx={{ color: r.delta.passPts > 0 ? "green.600" : "red.600" }}
+                sx={{ color: r.delta.passPts > 0 ? "status.success.fg" : "status.danger.fg" }}
               >
                 {r.delta.passPts > 0 ? "+" : "−"}
                 {ptsOf(Math.abs(r.delta.passPts))}
@@ -215,9 +215,9 @@ export default function StepCompareTable({
                   sx={{
                     color:
                       c.delta < 0
-                        ? "green.600"
+                        ? "status.success.fg"
                         : c.delta > 0
-                          ? "red.600"
+                          ? "status.danger.fg"
                           : "text.secondary",
                   }}
                 >

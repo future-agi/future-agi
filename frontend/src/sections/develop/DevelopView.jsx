@@ -1430,7 +1430,6 @@ const DevelopView = () => {
             typography: "s3",
             color: "text.secondary",
             gap: 0.5,
-            textTransform: "none",
             ...(phone && { display: "none" }),
           }}
         >

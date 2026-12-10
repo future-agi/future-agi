@@ -193,7 +193,7 @@ const RunPane = ({ dock, pending, onRun }) => {
                         },
                       )
                     }
-                    sx={{ height: 26, typography: "s2" }}
+                    sx={{ typography: "s2" }}
                   >
                     {`Publish ${ran.name}`}
                   </LoadingButton>
@@ -203,7 +203,7 @@ const RunPane = ({ dock, pending, onRun }) => {
                 size="small"
                 color="inherit"
                 onClick={() => dock.patch({ ran: { ...ran, kept: true } })}
-                sx={{ height: 26, typography: "s2", color: "text.secondary" }}
+                sx={{ typography: "s2", color: "text.secondary" }}
               >
                 Keep as draft
               </Button>

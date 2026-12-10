@@ -93,7 +93,7 @@ export default function CompareWithPicker({
             aria-label={`Compare ${run.label} with another run`}
             aria-haspopup="menu"
             onClick={(e) => setAnchor(e.currentTarget)}
-            sx={{ width: 22, height: 26, ml: -0.5, borderRadius: 0.5 }}
+            sx={{ ml: -0.5 }}
           >
             <Iconify icon="mdi:chevron-down" width={16} />
           </IconButton>

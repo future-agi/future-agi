@@ -2,26 +2,24 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
   FormControl,
   FormControlLabel,
   FormHelperText,
-  IconButton,
   Radio,
   RadioGroup,
   Stack,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import PropTypes from "prop-types";
 import React, { useEffect, useRef, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { FormCheckboxField } from "src/components/FormCheckboxField";
 import { FormSelectField } from "src/components/FormSelectField";
-import Iconify from "src/components/iconify";
 import { endpoints } from "src/utils/axios";
 import axios from "src/utils/axios";
 import {
@@ -572,7 +570,7 @@ export default function CompareDatasetEvalsAddFeedbackForm({
 
   const dialogTitle = `Feedback for ${evalDetail?.eval_name ?? ""}`;
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={() => {
         if (isSubmitting || submittingFields) return;
@@ -609,12 +607,6 @@ export default function CompareDatasetEvalsAddFeedbackForm({
             >
               {dialogTitle}
             </Typography>
-            <IconButton
-              disabled={isSubmitting || submittingFields}
-              onClick={handleClose}
-            >
-              <Iconify icon="solar:close-linear" />
-            </IconButton>
           </Stack>
           {/* <Typography
             variant="s1"
@@ -758,7 +750,7 @@ export default function CompareDatasetEvalsAddFeedbackForm({
           </Typography>
         </LoadingButton>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 

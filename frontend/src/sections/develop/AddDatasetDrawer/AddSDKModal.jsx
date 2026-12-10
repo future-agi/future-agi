@@ -5,7 +5,6 @@ import PersonalKeySnippet, {
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -14,6 +13,7 @@ import {
   Typography,
   Tab,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import PropTypes from "prop-types";
 import React, { useState } from "react";
 import { useForm } from "react-hook-form";
@@ -145,7 +145,7 @@ const AddSDKModal = ({ open, onClose, refreshGrid }) => {
 
   return (
     <PersonalKeySnippet active={isNext}>
-      <Dialog
+      <ClosableDialog
         open={open}
         onClose={onCloseClick}
         maxWidth={false}
@@ -168,9 +168,6 @@ const AddSDKModal = ({ open, onClose, refreshGrid }) => {
               >
                 Create Dataset
               </Typography>
-              <IconButton onClick={onCloseClick}>
-                <Iconify icon="solar:close-linear" color="text.primary" />
-              </IconButton>
             </Box>
             <HelperText text="Datasets can be used to for evals, prompt experimentation, or fine - tuning." />
           </DialogTitle>
@@ -213,7 +210,7 @@ const AddSDKModal = ({ open, onClose, refreshGrid }) => {
             </Box>
           </DialogActions>
         </Box>
-      </Dialog>
+      </ClosableDialog>
 
       <Modal
         open={isNext}

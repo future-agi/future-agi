@@ -9,7 +9,6 @@ import {
   Box,
   Button,
   Chip,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -18,6 +17,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import Iconify from "src/components/iconify";
 import { errorSentence, sequenceToast, useSaveDatasetOrg } from "src/api/develop/dataset-org";
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
@@ -177,7 +177,7 @@ export default function MetadataDialog({ open, datasets, onClose, onDone }) {
   };
 
   return (
-    <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
+    <ClosableDialog open={open} onClose={onClose} fullWidth maxWidth="sm">
       <DialogTitle sx={{ pb: 1 }}>
         <Typography typography="m3" fontWeight="fontWeightSemiBold">
           {single
@@ -283,7 +283,7 @@ export default function MetadataDialog({ open, datasets, onClose, onDone }) {
           </Button>
         </Stack>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 

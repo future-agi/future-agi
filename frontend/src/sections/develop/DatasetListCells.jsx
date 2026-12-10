@@ -100,7 +100,7 @@ export const Highlight = ({ text, query }) =>
               t.palette.mode === "dark" ? 0.35 : 0.25,
             ),
           color: "inherit",
-          fontWeight: 700,
+          fontWeight: 600,
           borderRadius: "2px",
           px: "1px",
         }}
@@ -963,7 +963,6 @@ export const RowMenuList = ({
                 sx={{
                   typography: "s2",
                   py: 0.75,
-                  color: it.danger ? "error.main" : undefined,
                   ...(it.note && {
                     alignItems: "flex-start",
                     whiteSpace: "normal",
@@ -974,7 +973,6 @@ export const RowMenuList = ({
                 <ListItemIcon
                   sx={{
                     minWidth: 28,
-                    color: it.danger ? "error.main" : undefined,
                     ...(it.note && { mt: 0.25, opacity: 0.6 }),
                   }}
                 >

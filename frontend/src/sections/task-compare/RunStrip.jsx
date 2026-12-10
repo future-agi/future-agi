@@ -128,7 +128,7 @@ export default function RunStrip({ runs, laneIds, cells, blind, onCompare }) {
             color="primary"
             data-testid="tc-strip-compare"
             onClick={() => onCompare(picked)}
-            sx={{ flexShrink: 0, height: 24 }}
+            sx={{ flexShrink: 0 }}
           >
             Compare {picked.length}
           </Button>

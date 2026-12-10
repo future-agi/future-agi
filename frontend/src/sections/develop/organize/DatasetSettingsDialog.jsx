@@ -4,13 +4,13 @@ import {
   Alert,
   Autocomplete,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
   Stack,
   TextField,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
@@ -169,10 +169,11 @@ export default function DatasetSettingsDialog({ datasetId, onClose }) {
   // Wait for this opening's read, not a cached list row or stale detail response.
   const ready = query.isFetchedAfterMount && !query.isError;
   return (
-    <Dialog
+    <ClosableDialog
       open
       fullWidth
       maxWidth="sm"
+      closeLabel="Close dialog"
       aria-labelledby="dataset-settings-title"
       disableEscapeKeyDown
       onClose={(_, reason) => {
@@ -208,7 +209,7 @@ export default function DatasetSettingsDialog({ datasetId, onClose }) {
           </DialogActions>
         </>
       )}
-    </Dialog>
+    </ClosableDialog>
   );
 }
 

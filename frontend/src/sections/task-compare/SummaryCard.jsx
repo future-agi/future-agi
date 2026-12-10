@@ -233,10 +233,8 @@ export default function SummaryCard({
               size="small"
               onClick={onJump}
               sx={{
-                typography: "s2",
                 px: 0.75,
                 py: 0,
-                height: 24,
                 minWidth: 0,
                 flexShrink: 0,
                 whiteSpace: "nowrap",

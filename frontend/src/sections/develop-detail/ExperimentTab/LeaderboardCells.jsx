@@ -579,9 +579,7 @@ export const CreatedByCell = (params) => {
         sx={{
           width: 20,
           height: 20,
-          fontSize: 10,
-          bgcolor: ci ? "action.selected" : "primary.main",
-          color: ci ? "text.primary" : "common.white",
+          fontSize: 11,
         }}
       >
         {ci ? (

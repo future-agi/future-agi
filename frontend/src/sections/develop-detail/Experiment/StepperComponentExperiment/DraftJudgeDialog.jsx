@@ -12,7 +12,6 @@ import {
   Box,
   Button,
   Checkbox,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -21,6 +20,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { LoadingButton } from "@mui/lab";
 import axios, { endpoints } from "src/utils/axios";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
@@ -157,7 +157,7 @@ const DraftJudgeDialog = ({
   };
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={saving ? undefined : onClose}
       fullWidth
@@ -251,7 +251,7 @@ const DraftJudgeDialog = ({
           Create draft judge
         </LoadingButton>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

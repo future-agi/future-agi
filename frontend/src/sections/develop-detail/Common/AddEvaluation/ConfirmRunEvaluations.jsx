@@ -1,16 +1,14 @@
 import React from "react";
 import PropTypes from "prop-types";
 import {
-  Dialog,
   DialogTitle,
   DialogContent,
   DialogActions,
   Button,
   Typography,
-  IconButton,
   Box,
 } from "@mui/material";
-import Iconify from "src/components/iconify";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import EvalColumnChip from "../../Evaluation/EvalColumnChip";
 
 const ConfirmRunEvaluations = ({
@@ -20,7 +18,7 @@ const ConfirmRunEvaluations = ({
   selectedUserEvalList,
 }) => {
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       aria-labelledby="confirm-dialog-title"
@@ -44,9 +42,6 @@ const ConfirmRunEvaluations = ({
           <Typography variant="h6">
             Are you sure you want to run the following evaluations?
           </Typography>
-          <IconButton onClick={onClose}>
-            <Iconify icon="solar:close-linear" />
-          </IconButton>
         </Box>
         <Typography variant="body1" color="text.secondary">
           This will overwrite the previous evaluation results.
@@ -71,7 +66,7 @@ const ConfirmRunEvaluations = ({
           Run Evaluations
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

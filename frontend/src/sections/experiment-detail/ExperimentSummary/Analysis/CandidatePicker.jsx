@@ -81,7 +81,6 @@ export default function CandidatePicker({
           data-testid="candidate-picker"
           sx={{
             px: compact ? 0.75 : 1.25,
-            height: compact ? 28 : 32,
             gap: compact ? 0.5 : 0.75,
             minWidth: 0,
             flexShrink: 0,

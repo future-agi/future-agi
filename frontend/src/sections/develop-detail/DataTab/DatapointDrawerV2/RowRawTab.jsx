@@ -99,15 +99,6 @@ const RowRawTab = ({ model, rowJson }) => {
             selected={wrap}
             onChange={() => setWrap((w) => !w)}
             aria-label="Wrap lines"
-            sx={{
-              py: 0.25,
-              px: 1.25,
-              typography: "s2",
-              textTransform: "none",
-              color: "text.secondary",
-              borderColor: "divider",
-              "&.Mui-selected": { color: "primary.main" },
-            }}
           >
             <Iconify icon="mdi:wrap" width={15} sx={{ mr: 0.5 }} />
             Wrap
@@ -215,7 +206,7 @@ export const CopyRowJsonButton = ({ getText }) => {
           <Iconify
             icon={copied ? "mdi:check" : "tabler:copy"}
             width={15}
-            sx={{ color: copied ? "green.600" : undefined }}
+            sx={{ color: copied ? "status.success.fg" : undefined }}
           />
         }
         sx={{ typography: "s2", color: "text.secondary", whiteSpace: "nowrap" }}

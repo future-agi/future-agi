@@ -630,7 +630,7 @@ const ExperimentTabHeader = ({ tabRef, rowSelected = [], setRowSelected }) => {
           />
         }
         data-testid="version-filter-chip"
-        sx={{ typography: "s2", height: 26, flexShrink: 0 }}
+        sx={{ flexShrink: 0 }}
       />
     </CustomTooltip>
   ) : null;

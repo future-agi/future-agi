@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
-import { Box, Dialog, useMediaQuery } from "@mui/material";
+import { Box, useMediaQuery } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { useTheme } from "@mui/material/styles";
 import { useLocation } from "react-router-dom";
 import CustomTooltip from "src/components/tooltip";
@@ -265,7 +266,7 @@ const ExperimentBarDataRightSection = ({
         name={datasetName}
       />
       {isExperiment && experimentId && frozenOpen && (
-        <Dialog
+        <ClosableDialog closeLabel="Close dialog"
           open={frozenOpen}
           onClose={() => setFrozenOpen(false)}
           maxWidth="md"
@@ -280,7 +281,7 @@ const ExperimentBarDataRightSection = ({
             readOnly={readOnly}
             onClose={() => setFrozenOpen(false)}
           />
-        </Dialog>
+        </ClosableDialog>
       )}
     </>
   );

@@ -157,13 +157,12 @@ function KindMenu({ anchor, onClose, onPick, datasetKind, availability }) {
                     <Typography
                       component="span"
                       typography="s3"
+                      color="status.discovery.fg"
                       data-testid="new-experiment-recommended-tag"
                       sx={{
                         px: 0.75,
                         borderRadius: 0.5,
-                        bgcolor: "purple.o10",
-                        color: "primary.main",
-                        fontWeight: "fontWeightMedium",
+                        bgcolor: "status.discovery.bg",
                         whiteSpace: "nowrap",
                       }}
                     >
@@ -205,7 +204,6 @@ const ArrowPart = ({
   disabled,
   variant,
   color,
-  height,
   availability,
 }) => (
   <CustomTooltip
@@ -224,7 +222,7 @@ const ArrowPart = ({
         aria-haspopup="menu"
         data-testid="new-experiment-kinds"
         onClick={(e) => onOpen(e.currentTarget)}
-        sx={{ px: 0.5, minWidth: 0, height }}
+        sx={{ px: 0.5, minWidth: 0 }}
       >
         <Iconify icon="mdi:chevron-down" width={18} />
       </Button>
@@ -237,7 +235,6 @@ ArrowPart.propTypes = {
   disabled: PropTypes.bool,
   variant: PropTypes.string,
   color: PropTypes.string,
-  height: PropTypes.number,
   availability: PropTypes.object,
 };
 
@@ -318,7 +315,7 @@ const NewExperimentButtonInner = ({
                 onClick={open}
                 // The toolbar's 32 px row height. R4: outlined, so the answer's
                 // `Compare latest vs previous` is the one primary (budget §C1.2).
-                sx={{ whiteSpace: "nowrap", height: 32, px: 1.5 }}
+                sx={{ whiteSpace: "nowrap", px: 1.5 }}
               >
                 New experiment
               </Button>
@@ -328,7 +325,6 @@ const NewExperimentButtonInner = ({
                   disabled={off}
                   variant="outlined"
                   color="primary"
-                  height={32}
                   availability={availability}
                 />
               ) : null}
@@ -358,7 +354,7 @@ const NewExperimentButtonInner = ({
                 <Link
                   href={DOCS_LINK}
                   underline="always"
-                  color="blue.500"
+                  color="inherit"
                   target="_blank"
                   rel="noopener noreferrer"
                   fontWeight="fontWeightMedium"

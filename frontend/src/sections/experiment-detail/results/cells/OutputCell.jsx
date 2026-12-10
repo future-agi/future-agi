@@ -63,7 +63,7 @@ export const TrialStepper = ({ trial, trials, onChange, size = "small" }) => (
       aria-label="Previous trial"
       disabled={trial <= 1}
       onClick={() => onChange(trial - 1)}
-      sx={{ p: 0, borderRadius: 0 }}
+      sx={{ p: 0 }}
     >
       <Iconify icon="mdi:chevron-left" width={16} />
     </IconButton>
@@ -79,7 +79,7 @@ export const TrialStepper = ({ trial, trials, onChange, size = "small" }) => (
       aria-label="Next trial"
       disabled={trial >= trials}
       onClick={() => onChange(trial + 1)}
-      sx={{ p: 0, borderRadius: 0 }}
+      sx={{ p: 0 }}
     >
       <Iconify icon="mdi:chevron-right" width={16} />
     </IconButton>
@@ -260,9 +260,9 @@ CellTraceChip.propTypes = {
 };
 
 const DOT_COLOR = {
-  pass: "green.600",
-  fail: "red.600",
-  flaky: "amber.500",
+  pass: "status.success.fg",
+  fail: "status.danger.fg",
+  flaky: "status.warning.fg",
   none: "text.disabled",
 };
 
@@ -313,9 +313,9 @@ export const TrialDots = ({
           typography="s3"
           color={
             outcome.tone === "pass"
-              ? "green.700"
+              ? "status.success.fg"
               : outcome.tone === "fail"
-                ? "red.700"
+                ? "status.danger.fg"
                 : "text.secondary"
           }
           sx={{ fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}
@@ -368,7 +368,7 @@ const OutputCell = ({ data, context, runId }) => {
       >
         <Typography
           typography="s2_1"
-          color="red.700"
+          color="status.danger.fg"
           fontWeight={500}
           sx={{
             flex: isCompactCell(ctx) ? 1 : undefined,
@@ -401,7 +401,6 @@ const OutputCell = ({ data, context, runId }) => {
               }}
               sx={{
                 alignSelf: "flex-start",
-                height: 24,
                 typography: "s2",
                 bgcolor: "background.paper",
               }}

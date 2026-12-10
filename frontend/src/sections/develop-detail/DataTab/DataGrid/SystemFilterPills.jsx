@@ -68,11 +68,9 @@ const Pill = ({ icon, label, tooltip, onDelete, active = false }) => (
         </Box>
       }
       sx={{
-        height: 26,
         bgcolor: active ? "action.selected" : "background.neutral",
         border: "1px solid",
         borderColor: active ? "primary.main" : "divider",
-        borderRadius: "6px",
         "& .MuiChip-label": { px: 0.75 },
         "& .MuiChip-deleteIcon": {
           color: "text.secondary",
@@ -248,7 +246,6 @@ const SystemFilterPills = ({ datasetId }) => {
             }
             onClick={(e) => setStatusAnchor(e.currentTarget)}
             onDelete={statuses?.length ? () => setStatuses([]) : undefined}
-            sx={{ height: 24, typography: "s3" }}
           />
           <Menu
             anchorEl={statusAnchor}
@@ -295,7 +292,6 @@ const SystemFilterPills = ({ datasetId }) => {
             label={tags?.length ? `Tags: ${tags.join(", ")}` : "Tags"}
             onClick={(e) => setTagAnchor(e.currentTarget)}
             onDelete={tags?.length ? () => setTags([]) : undefined}
-            sx={{ height: 24, typography: "s3" }}
           />
           <Menu
             anchorEl={tagAnchor}

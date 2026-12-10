@@ -534,7 +534,7 @@ const TryOnOneRow = ({
                   setRunAfterFix(true);
                 }}
                 data-testid="try-fix"
-                sx={{ typography: "s2", minWidth: 0, px: 0.75, height: 26 }}
+                sx={{ typography: "s2", minWidth: 0, px: 0.75 }}
               >
                 {blocked.fix.label}
               </Button>
@@ -543,7 +543,7 @@ const TryOnOneRow = ({
               <Button
                 size="small"
                 onClick={blocked.onAction}
-                sx={{ typography: "s2", minWidth: 0, px: 0.75, height: 26 }}
+                sx={{ typography: "s2", minWidth: 0, px: 0.75 }}
               >
                 {blocked.action}
               </Button>
@@ -842,9 +842,9 @@ const TryOnOneRow = ({
                         sx={{
                           color:
                             e.passed === false
-                              ? "red.600"
+                              ? "status.danger.fg"
                               : e.passed === true
-                                ? "green.600"
+                                ? "status.success.fg"
                                 : "text.disabled",
                           cursor: e.reason ? "help" : "default",
                         }}

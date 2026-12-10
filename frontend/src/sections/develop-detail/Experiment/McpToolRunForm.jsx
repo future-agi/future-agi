@@ -256,10 +256,10 @@ export default function McpToolRunForm({
               v && v !== server.transport && changeServer({ transport: v })
             }
           >
-            <ToggleButton value="stdio" sx={{ typography: "s2", px: 1 }}>
+            <ToggleButton value="stdio">
               stdio command
             </ToggleButton>
-            <ToggleButton value="http" sx={{ typography: "s2", px: 1 }}>
+            <ToggleButton value="http">
               Streamable HTTP
             </ToggleButton>
           </ToggleButtonGroup>
@@ -290,11 +290,11 @@ export default function McpToolRunForm({
           />
           <Button
             variant="outlined"
-            size="small"
+            size="medium"
             onClick={() => connect()}
             disabled={busy === "connect"}
             data-testid="mcp-connect"
-            sx={{ height: 40, flexShrink: 0 }}
+            sx={{ flexShrink: 0 }}
           >
             {busy === "connect" ? <CircularProgress size={14} /> : "Connect"}
           </Button>
@@ -343,7 +343,8 @@ export default function McpToolRunForm({
                     cursor: "pointer",
                     px: 0.5,
                     borderRadius: 0.5,
-                    bgcolor: m.tool === t.name ? "purple.o5" : "transparent",
+                    bgcolor:
+                      m.tool === t.name ? "action.selected" : "transparent",
                     minWidth: 0,
                   }}
                 >

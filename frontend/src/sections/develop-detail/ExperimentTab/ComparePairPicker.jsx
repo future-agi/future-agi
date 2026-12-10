@@ -73,12 +73,10 @@ export default function ComparePairPicker({
         endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
         data-testid="compare-pair-picker"
         sx={{
-          height: 28,
           px: 1,
           minWidth: 0,
           maxWidth: 340,
           typography: "s2",
-          fontWeight: 500,
           borderColor: "divider",
           justifyContent: "space-between",
         }}

@@ -1104,7 +1104,7 @@ const ExperimentRow = () => {
                 aria-expanded={Boolean(compareAnchor) || undefined}
                 onClick={(e) => setCompareAnchor(e.currentTarget)}
                 data-testid="exp-compare-menu"
-                sx={{ height: 32, whiteSpace: "nowrap", typography: "s1" }}
+                sx={{ whiteSpace: "nowrap", typography: "s1" }}
               >
                 Compare
               </Button>
@@ -1199,9 +1199,7 @@ const ExperimentRow = () => {
             sx={{
               border: "1px solid",
               borderColor: "divider",
-              borderRadius: 0.75,
               width: 38,
-              height: 38,
             }}
           >
             <Iconify icon="mdi:history" width={18} />
@@ -1344,9 +1342,7 @@ const ExperimentRow = () => {
                     sx={{
                       border: "1px solid",
                       borderColor: "divider",
-                      borderRadius: 0.75,
                       width: 38,
-                      height: 38,
                       color: "primary.main",
                     }}
                   >
@@ -1387,9 +1383,7 @@ const ExperimentRow = () => {
                 sx={{
                   border: "1px solid",
                   borderColor: "divider",
-                  borderRadius: 0.75,
                   width: 38,
-                  height: 38,
                 }}
               >
                 <Iconify icon="mdi:dots-horizontal" width={18} />

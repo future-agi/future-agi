@@ -37,7 +37,6 @@ export const TriggerButton = React.forwardRef(
         ) : undefined
       }
       sx={{
-        height: 32,
         px: 1.25,
         gap: 0.25,
         flexShrink: 0,
@@ -398,7 +397,12 @@ export function LeaderboardViewButton({
         <Box
           component="span"
           aria-hidden
-          sx={{ width: 6, height: 6, borderRadius: "50%", bgcolor: "red.600" }}
+          sx={{
+            width: 6,
+            height: 6,
+            borderRadius: "50%",
+            bgcolor: "status.danger.solid",
+          }}
         />
       ) : null}
       <Button
@@ -408,7 +412,7 @@ export function LeaderboardViewButton({
           onClick?.();
         }}
         data-testid={testId}
-        sx={{ typography: "s2", height: 28, px: 1, ml: "auto" }}
+        sx={{ typography: "s2", px: 1, ml: "auto" }}
       >
         Edit
       </Button>
@@ -428,7 +432,6 @@ export function LeaderboardViewButton({
         startIcon={<Iconify icon="mdi:tune-variant" width={16} />}
         sx={{
           typography: "s2",
-          height: 32,
           px: 1.25,
           borderColor: "divider",
           whiteSpace: "nowrap",

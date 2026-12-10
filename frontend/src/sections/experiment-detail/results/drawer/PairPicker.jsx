@@ -71,7 +71,6 @@ const PairPicker = ({
         onClick={(e) => setAnchor(e.currentTarget)}
         endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
         sx={{
-          height: 28,
           px: 1,
           typography: "s2",
           color: "text.primary",

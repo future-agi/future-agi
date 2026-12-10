@@ -308,7 +308,7 @@ const ExperimentBar = ({ basePath, focusRun }) => {
           sx={
             phone
               ? {
-                  "& .MuiTab-root": { minWidth: 0, px: 1.25, mr: 0 },
+                  "& .MuiTab-root": { minWidth: 0, mr: 0 },
                 }
               : undefined
           }

@@ -1,6 +1,7 @@
 import React, { useRef } from "react";
 import PropTypes from "prop-types";
 import { Box, ButtonBase, Typography } from "@mui/material";
+import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { turnStrip } from "src/sections/develop-detail/TaskSuite/itemModel";
 
@@ -39,7 +40,11 @@ const TurnTimeline = ({ conv, current, onPick }) => {
       {items.map((t, i) => {
         const active = t.n === current;
         const tone =
-          t.mark === "✗" ? "red.600" : t.mark === "✓" ? "green.600" : null;
+          t.mark === "✗"
+            ? "status.danger.fg"
+            : t.mark === "✓"
+              ? "status.success.fg"
+              : null;
         return (
           <React.Fragment key={t.n}>
             {i > 0 && (
@@ -79,7 +84,7 @@ const TurnTimeline = ({ conv, current, onPick }) => {
                   borderRadius: 0.5,
                   typography: "s3",
                   whiteSpace: "nowrap",
-                  color: t.failing ? "red.600" : "text.secondary",
+                  color: t.failing ? "status.danger.fg" : "text.secondary",
                   fontWeight: t.failing || active ? 600 : 400,
                   border: "1px solid",
                   borderColor: active ? "primary.main" : "transparent",
@@ -95,9 +100,23 @@ const TurnTimeline = ({ conv, current, onPick }) => {
                 {t.mark && (
                   <Box
                     component="span"
-                    sx={{ ml: 0.375, color: tone, fontWeight: 700 }}
+                    role="img"
+                    aria-label={t.mark === "✗" ? "Failed" : "Passed"}
+                    sx={{
+                      ml: 0.375,
+                      color: tone,
+                      display: "inline-flex",
+                      alignItems: "center",
+                    }}
                   >
-                    {t.mark}
+                    <Iconify
+                      icon={
+                        t.mark === "✗"
+                          ? "solar:close-circle-linear"
+                          : "solar:check-circle-linear"
+                      }
+                      width={12}
+                    />
                   </Box>
                 )}
               </ButtonBase>

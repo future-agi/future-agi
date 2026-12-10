@@ -79,7 +79,7 @@ export function ToolCalls({ lanes, onSelectStep }) {
                 component="th"
                 sx={{
                   color: l.color?.solid,
-                  fontWeight: 700,
+                  fontWeight: 600,
                   textAlign: "right",
                   whiteSpace: "nowrap",
                 }}

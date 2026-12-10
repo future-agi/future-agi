@@ -9,6 +9,7 @@ import React, { useMemo } from "react";
 import PropTypes from "prop-types";
 import { Link as RouterLink } from "react-router-dom";
 import { Box, Button, Link, Stack, Typography } from "@mui/material";
+import Iconify from "src/components/iconify";
 import CopyButton from "src/sections/common/ux/CopyButton";
 import {
   SDK_NOT_PUBLISHED_LINE,
@@ -17,8 +18,9 @@ import {
   YOUR_CODE_DOCS_TEXT,
   YOUR_CODE_DOCS_URL,
 } from "src/sections/develop-detail/Experiment/sdkRunner";
-import ScriptBlock from "./ScriptBlock";
+import ScriptBlock, { downloadText } from "./ScriptBlock";
 import { PY_FILE, pipPackages, traceUploadSteps } from "./snippets/python";
+import { sampleRowsJsonl } from "./snippets/runLocal";
 import { FI_BASE_URL } from "./snippets/lines";
 import { useInstallCollectorUrl } from "./snippets/installCollector";
 
@@ -90,6 +92,15 @@ export default function YourCodeRunnerPanel({ context, onRunInApp }) {
   const experimentId = c.experimentId ?? "";
   const runLabel = c.runLabel ?? "";
   const tries = c.tries;
+  const sampleRows = c.dataset?.sample?.rows ?? [];
+  const sampleColumns = c.dataset?.sample?.columns ?? [];
+  const nSample = Math.min(3, sampleRows.length);
+  const inputColumn =
+    c.dataset?.inputColumn ??
+    c.inputColumn ??
+    sampleColumns.find((col) => String(col?.role ?? "").toLowerCase() === "input")
+      ?.name ??
+    undefined;
   // The install's trace collector address: the wizard's when it holds one,
   // else the one this install publishes for its setup snippets. The script
   // then exports spans there unless FI_TRACES_URL says otherwise; without
@@ -106,11 +117,20 @@ export default function YourCodeRunnerPanel({ context, onRunInApp }) {
           datasetName,
           experimentId,
           runLabel,
+          inputColumn,
           tries,
           collectorUrl,
         },
       }),
-    [datasetId, datasetName, experimentId, runLabel, tries, collectorUrl],
+    [
+      datasetId,
+      datasetName,
+      experimentId,
+      runLabel,
+      inputColumn,
+      tries,
+      collectorUrl,
+    ],
   );
   const agent = runner.steps.find((s) => s.id === "agent") ?? null;
   const install = `pip install ${pipPackages(undefined)}`;
@@ -211,6 +231,28 @@ export default function YourCodeRunnerPanel({ context, onRunInApp }) {
             full
           />
         </Box>
+        {nSample > 0 ? (
+          <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={() =>
+                downloadText(
+                  "sample_rows.jsonl",
+                  sampleRowsJsonl(sampleRows, sampleColumns, 3),
+                  "application/jsonl",
+                )
+              }
+              startIcon={<Iconify icon="mdi:download-outline" width={16} />}
+              data-testid="download-sample-rows"
+            >
+              {`Download sample_rows.jsonl (${nSample} ${nSample === 1 ? "row" : "rows"})`}
+            </Button>
+            <Typography typography="s3" color="text.secondary">
+              {`Save alongside ${PY_FILE} for --dry-run (no API keys needed).`}
+            </Typography>
+          </Stack>
+        ) : null}
         {experimentId ? (
           <Hint>
             It creates its own run, uploads each row&apos;s result and lists the

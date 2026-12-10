@@ -282,11 +282,11 @@ export default function A2aRunForm({
           />
           <Button
             variant="outlined"
-            size="small"
+            size="medium"
             onClick={discover}
             disabled={!String(a2a.card_url ?? "").trim() || busy === "discover"}
             data-testid="a2a-discover"
-            sx={{ height: 40, flexShrink: 0 }}
+            sx={{ flexShrink: 0 }}
           >
             {busy === "discover" ? <CircularProgress size={14} /> : "Discover"}
           </Button>
@@ -354,7 +354,7 @@ export default function A2aRunForm({
                     p: 0.5,
                     borderRadius: 0.5,
                     bgcolor:
-                      a2a.skill_id === s.id ? "purple.o5" : "transparent",
+                      a2a.skill_id === s.id ? "action.selected" : "transparent",
                   }}
                 >
                   <Radio

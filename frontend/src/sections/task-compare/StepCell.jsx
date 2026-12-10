@@ -224,7 +224,7 @@ function StepSummary({ line, open, wrap, isBase = false }) {
           sx={{
             flexShrink: 0,
             ml: -0.25,
-            fontWeight: 700,
+            fontWeight: 600,
             lineHeight: "20px",
             color: "warning.main",
           }}
@@ -546,10 +546,11 @@ export function OneStep({
         position: "relative",
         ...(fw
           ? {
-              ml: "-10px",
-              pl: "7px",
-              borderLeft: "3px solid",
-              borderColor: "error.main",
+              mx: -0.75,
+              px: 0.75,
+              borderRadius: 1,
+              border: "1px solid",
+              borderColor: "status.danger.border",
               bgcolor: errTint,
             }
           : null),
@@ -581,9 +582,19 @@ export function OneStep({
       {fw && note ? (
         <Typography
           typography="s2"
-          sx={{ color: "error.main", fontWeight: 600, pl: "26px", pb: 0.25 }}
+          sx={{
+            color: "status.danger.fg",
+            fontWeight: 600,
+            pl: "26px",
+            pb: 0.25,
+          }}
         >
-          ✗ <Term k="firstWrongStep">First wrong step</Term>: {keepIds(note)}
+          <Iconify
+            icon="solar:close-circle-linear"
+            width={14}
+            sx={{ verticalAlign: "text-bottom", mr: 0.5 }}
+          />
+          <Term k="firstWrongStep">First wrong step</Term>: {keepIds(note)}
           {onFixStep ? (
             <Button
               size="small"
@@ -601,9 +612,14 @@ export function OneStep({
       {!fw && line.failed.length ? (
         <Typography
           typography="s2"
-          sx={{ color: "error.main", pl: "26px", pb: 0.25 }}
+          sx={{ color: "status.danger.fg", pl: "26px", pb: 0.25 }}
         >
-          ✗ {line.failed.map(checkName).join(", ")} failed here
+          <Iconify
+            icon="solar:close-circle-linear"
+            width={14}
+            sx={{ verticalAlign: "text-bottom", mr: 0.5 }}
+          />
+          {line.failed.map(checkName).join(", ")} failed here
         </Typography>
       ) : null}
     </Box>

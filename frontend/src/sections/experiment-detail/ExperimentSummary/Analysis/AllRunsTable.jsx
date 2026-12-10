@@ -1031,7 +1031,7 @@ const AllRunsTable = ({
                   />
                 }
                 onClick={() => onChart?.(view === "table" ? "radar" : "table")}
-                sx={{ height: 30, typography: "s2", borderColor: "divider" }}
+                sx={{ typography: "s2", borderColor: "divider" }}
               >
                 {view === "table" ? chartWord : "Table"}
               </Button>

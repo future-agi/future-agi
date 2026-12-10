@@ -41,7 +41,7 @@ function Col({ lane, i, children }) {
     >
       <Typography
         typography="s2"
-        fontWeight={700}
+        fontWeight={600}
         sx={{ color: lane.color?.solid, mb: 0.75 }}
       >
         {lane.blindName ?? lane.label}
@@ -269,8 +269,10 @@ function Transcript({ lines }) {
         sx={{
           fontFamily: "monospace",
           typography: "s3",
-          bgcolor: (t) => (t.palette.mode === "dark" ? "#0B1220" : "#0F172A"),
-          color: "#E2E8F0",
+          bgcolor: "background.neutral",
+          color: "text.primary",
+          border: "1px solid",
+          borderColor: "divider",
           borderRadius: 1,
           p: 1,
           maxHeight: 320,
@@ -282,7 +284,7 @@ function Transcript({ lines }) {
             <Box
               component="span"
               sx={{
-                color: "#94A3B8",
+                color: "text.tertiary",
                 flexShrink: 0,
                 width: 56,
                 textAlign: "right",
@@ -296,7 +298,10 @@ function Transcript({ lines }) {
               sx={{
                 flexShrink: 0,
                 mt: "2px",
-                color: x.kind === "command" ? "#FBBF24" : "#94A3B8",
+                color:
+                  x.kind === "command"
+                    ? "status.warning.fg"
+                    : "text.tertiary",
               }}
             />
             <Box
@@ -305,9 +310,9 @@ function Transcript({ lines }) {
                 wordBreak: "break-word",
                 color:
                   x.status === "error"
-                    ? "#FCA5A5"
+                    ? "status.danger.fg"
                     : x.kind === "customer"
-                      ? "#93C5FD"
+                      ? "status.info.fg"
                       : "inherit",
               }}
             >
@@ -316,7 +321,12 @@ function Transcript({ lines }) {
               {Number.isFinite(x.exit_code) ? (
                 <Box
                   component="span"
-                  sx={{ ml: 1, color: x.exit_code ? "#FCA5A5" : "#86EFAC" }}
+                  sx={{
+                    ml: 1,
+                    color: x.exit_code
+                      ? "status.danger.fg"
+                      : "status.success.fg",
+                  }}
                 >
                   exit {x.exit_code}
                 </Box>
@@ -426,17 +436,35 @@ export function WorkspaceTab({ lanes, onSteps }) {
                           >
                             <Box
                               component="span"
+                              role="img"
+                              aria-label={
+                                r.ok === false
+                                  ? "Failed"
+                                  : r.ok
+                                    ? "Passed"
+                                    : "Not checked"
+                              }
                               sx={{
-                                fontWeight: 700,
+                                display: "inline-flex",
+                                alignItems: "center",
                                 color:
                                   r.ok === false
-                                    ? "error.main"
+                                    ? "status.danger.fg"
                                     : r.ok
-                                      ? "success.main"
+                                      ? "status.success.fg"
                                       : "text.disabled",
                               }}
                             >
-                              {r.ok === false ? "✕" : r.ok ? "✓" : "–"}
+                              <Iconify
+                                icon={
+                                  r.ok === false
+                                    ? "solar:close-circle-linear"
+                                    : r.ok
+                                      ? "solar:check-circle-linear"
+                                      : "solar:minus-linear"
+                                }
+                                width={14}
+                              />
                             </Box>
                           </CustomTooltip>
                         </Box>
@@ -506,20 +534,38 @@ export function ScoresTab({ lanes, rowChecks = [] }) {
                     borderColor: "divider",
                   }}
                 >
-                  <Stack direction="row" spacing={0.75} alignItems="baseline">
+                  <Stack direction="row" spacing={0.75} alignItems="center">
                     <Box
                       component="span"
+                      role="img"
+                      aria-label={
+                        c.passed === false
+                          ? "Failed"
+                          : c.passed
+                            ? "Passed"
+                            : "Not checked"
+                      }
                       sx={{
-                        fontWeight: 700,
+                        display: "inline-flex",
+                        alignItems: "center",
                         color:
                           c.passed === false
-                            ? "error.main"
+                            ? "status.danger.fg"
                             : c.passed
-                              ? "success.main"
+                              ? "status.success.fg"
                               : "text.disabled",
                       }}
                     >
-                      {c.passed === false ? "✕" : c.passed ? "✓" : "–"}
+                      <Iconify
+                        icon={
+                          c.passed === false
+                            ? "solar:close-circle-linear"
+                            : c.passed
+                              ? "solar:check-circle-linear"
+                              : "solar:minus-linear"
+                        }
+                        width={14}
+                      />
                     </Box>
                     <Typography typography="s2" fontWeight={600}>
                       {rc?.name ?? c.key}

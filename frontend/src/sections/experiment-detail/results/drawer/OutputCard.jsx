@@ -48,8 +48,8 @@ const tone = (value, base) => {
   if (!Number.isFinite(value) || !Number.isFinite(base) || base === 0)
     return "text.secondary";
   const rel = (value - base) / Math.abs(base);
-  if (rel <= -0.1) return "green.600";
-  if (rel >= 0.1) return "red.600";
+  if (rel <= -0.1) return "status.success.fg";
+  if (rel >= 0.1) return "status.danger.fg";
   return "text.secondary";
 };
 
@@ -223,7 +223,7 @@ const OutputCard = ({
           py: 0.75,
         }}
       >
-        <Typography typography="s1" color="red.700" fontWeight={500}>
+        <Typography typography="s1" color="status.danger.fg" fontWeight={500}>
           {`Error · ${errorText(t?.error ?? result.error) || "Run failed on this row"}`}
         </Typography>
       </Box>
@@ -365,7 +365,7 @@ const OutputCard = ({
         {stepsLine(steps) && (
           <Typography
             typography="s2"
-            color={steps.tool_errors ? "red.600" : "text.secondary"}
+            color={steps.tool_errors ? "status.danger.fg" : "text.secondary"}
           >
             {stepsLine(steps)}
           </Typography>

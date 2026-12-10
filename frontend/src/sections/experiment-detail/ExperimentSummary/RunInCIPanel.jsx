@@ -3,7 +3,6 @@ import PropTypes from "prop-types";
 import {
   Alert,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -11,6 +10,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { isSurfaceShown } from "src/launch/launchSwitch";
 import ScriptBlock from "src/sections/common/RunSources/ScriptBlock";
 import { ciCommentStep } from "src/sections/common/RunSources/snippets/ciComment";
@@ -148,7 +148,7 @@ function RunInCIDoor(props) {
           existing evaluation upload.
         </Typography>
       </Stack>
-      <Dialog
+      <ClosableDialog closeLabel="Close dialog"
         open={open}
         onClose={() => setOpen(false)}
         aria-labelledby="run-in-ci-title"
@@ -160,7 +160,7 @@ function RunInCIDoor(props) {
         <DialogActions>
           <Button onClick={() => setOpen(false)}>Close</Button>
         </DialogActions>
-      </Dialog>
+      </ClosableDialog>
     </>
   );
 }

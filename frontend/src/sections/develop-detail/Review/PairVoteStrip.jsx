@@ -37,7 +37,7 @@ const PairVoteStrip = ({ vote }) => {
             disabled
             aria-describedby={unavailableId}
             data-testid={`compare-vote-${o.choice}`}
-            sx={{ height: 26, typography: "s2", px: 1 }}
+            sx={{ typography: "s2", px: 1 }}
           >
             {o.label}
           </Button>

@@ -4,16 +4,15 @@ import {
   Box,
   Button,
   Chip,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   TextField,
   Tooltip,
   Typography,
   useTheme,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import PropTypes from "prop-types";
 import React, { useState } from "react";
@@ -132,7 +131,7 @@ const ConfigureDatasetModal = ({
   };
   return (
     <>
-      <Dialog
+      <ClosableDialog closeLabel="close-share"
         open={open}
         onClose={onClose}
         PaperProps={{
@@ -156,18 +155,6 @@ const ConfigureDatasetModal = ({
           >
             {title}
           </Typography>
-          <IconButton
-            aria-label="close-share"
-            onClick={onClose}
-            sx={{
-              padding: 0,
-              width: "24px",
-              display: "flex",
-              alignItems: "center",
-            }}
-          >
-            <Iconify icon="solar:close-linear" />
-          </IconButton>
         </DialogTitle>
         <DialogContent
           sx={{
@@ -253,8 +240,6 @@ const ConfigureDatasetModal = ({
                     label={option}
                     size="small"
                     sx={{
-                      height: 22,
-                      typography: "s3",
                       bgcolor: "action.hover",
                       color: "text.primary",
                     }}
@@ -368,7 +353,7 @@ const ConfigureDatasetModal = ({
             </span>
           </Tooltip>
         </DialogActions>
-      </Dialog>
+      </ClosableDialog>
       <DeleteDataset
         open={openDelete}
         onClose={() => setOpenDelete(false)}

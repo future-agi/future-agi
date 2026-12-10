@@ -333,7 +333,7 @@ function MetricsCard({
                   cursor: "pointer",
                   px: 0.5,
                   borderRadius: 0.5,
-                  fontWeight: fmt === v ? 700 : 400,
+                  fontWeight: fmt === v ? 600 : 400,
                   bgcolor: fmt === v ? "action.selected" : "transparent",
                   "&:focus-visible": { outline: "2px solid" },
                 }}
@@ -682,7 +682,7 @@ export default function LaneHeader({
         <CustomTooltip describeChild show size="small" title={fullTip}>
           <Typography
             typography="s1"
-            fontWeight={700}
+            fontWeight={600}
             sx={{
               minWidth: 56,
               // IT-R1 G4: the run name shrinks last (the model, kind and
@@ -866,6 +866,7 @@ export default function LaneHeader({
           >
             <Button
               size="small"
+              variant="outlined"
               color="inherit"
               onClick={(e) => (e.stopPropagation(), onTestFix())}
               startIcon={
@@ -876,14 +877,8 @@ export default function LaneHeader({
               aria-label={`Test a fix for ${name}`}
               sx={{
                 flexShrink: 0,
-                typography: "s3",
-                fontWeight: 600,
                 px: 0.75,
-                py: 0,
                 minWidth: 0,
-                height: 22,
-                border: "1px solid",
-                borderColor: "divider",
                 whiteSpace: "nowrap",
               }}
               data-testid="lane-test-fix"
@@ -1277,7 +1272,6 @@ export default function LaneHeader({
                 <Typography
                   typography="s3"
                   sx={{
-                    fontSize: 10,
                     width: 14,
                     color: "text.secondary",
                     fontVariantNumeric: "tabular-nums",
@@ -1363,17 +1357,11 @@ export default function LaneHeader({
                     a.onClick();
                   }}
                   sx={{
-                    typography: "s2",
-                    color: a.danger ? "error.main" : undefined,
                     minWidth: 260,
                   }}
                 >
                   <ListItemIcon>
-                    <Iconify
-                      icon={a.icon}
-                      width={18}
-                      sx={{ color: a.danger ? "error.main" : undefined }}
-                    />
+                    <Iconify icon={a.icon} width={18} />
                   </ListItemIcon>
                   <ListItemText primaryTypographyProps={{ typography: "s2" }}>
                     {a.label}

@@ -133,10 +133,8 @@ const ByLabel = ({ groups }) => (
                     sx={{
                       width: 20,
                       height: 20,
-                      fontSize: 10,
-                      fontWeight: 700,
-                      bgcolor: "primary.lighter",
-                      color: "primary.darker",
+                      fontSize: 11,
+                      fontWeight: 600,
                     }}
                   >
                     {String(e.annotator).charAt(0).toUpperCase()}

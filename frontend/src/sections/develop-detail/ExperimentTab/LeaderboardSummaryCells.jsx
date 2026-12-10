@@ -50,8 +50,8 @@ import { RECORDED_REASON, RECORDED_SHORT } from "./recordedTaskNumbers";
 
 const isNum = (v) => typeof v === "number" && Number.isFinite(v);
 const TONE = {
-  good: "green.600",
-  bad: "red.600",
+  good: "status.success.fg",
+  bad: "status.danger.fg",
   neutral: "text.disabled",
 };
 

@@ -10,14 +10,12 @@ import {
   Alert,
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   Typography,
 } from "@mui/material";
-import Iconify from "src/components/iconify";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { FormSelectField } from "src/components/FormSelectField";
 import { LoadingButton } from "@mui/lab";
 import { ConfirmDialog } from "src/components/custom-dialog";
@@ -172,7 +170,7 @@ const EditColumnType = () => {
   return (
     <>
       {!isAlert && (
-        <Dialog
+        <ClosableDialog closeLabel="Close edit column type"
           open={Boolean(editColumnType)}
           onClose={onCloseCallback}
           maxWidth={false}
@@ -197,12 +195,6 @@ const EditColumnType = () => {
               <Typography fontWeight={600} fontSize="16px">
                 Update Column Type
               </Typography>
-              <IconButton
-                aria-label="Close edit column type"
-                onClick={onCloseCallback}
-              >
-                <Iconify icon="solar:close-linear" />
-              </IconButton>
             </Box>
           </DialogTitle>
           <form onSubmit={handleSubmit(onSubmit)}>
@@ -264,7 +256,7 @@ const EditColumnType = () => {
               )}
             </DialogActions>
           </form>
-        </Dialog>
+        </ClosableDialog>
       )}
       {isAlert && (
         <ConfirmDialog

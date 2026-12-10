@@ -35,10 +35,10 @@ export default function ProductionRetestCard({ row, run, metrics }) {
   const shown = all ? turns : turns.slice(from, from + VISIBLE);
   const newTone =
     outcome.tone === "pass"
-      ? "green.600"
+      ? "status.success.fg"
       : outcome.tone === "none"
         ? "text.secondary"
-        : "red.600";
+        : "status.danger.fg";
   return (
     <Box
       data-testid="drawer-production-retest"
@@ -109,7 +109,7 @@ export default function ProductionRetestCard({ row, run, metrics }) {
           <Typography
             typography="s3"
             fontWeight={600}
-            sx={{ color: failedProd ? "red.600" : "green.600", mb: 0.5 }}
+            sx={{ color: failedProd ? "status.danger.fg" : "status.success.fg", mb: 0.5 }}
           >
             {`Production · ${productionCellText(p)}`}
           </Typography>

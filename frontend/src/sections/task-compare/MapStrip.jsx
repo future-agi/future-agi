@@ -31,7 +31,7 @@ export default function MapStrip({ width, onWidth, onHide, ...ribbon }) {
       width={width}
       lead={
         <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
-          <Typography typography="s2" fontWeight={700}>
+          <Typography typography="s2" fontWeight={600}>
             Map
           </Typography>
           <HoverCard

@@ -475,13 +475,10 @@ const FailingTurnInput = ({ turn, data, context }) => {
       label={`${turn.total} turns · failed at turn ${turn.n}`}
       data-testid="input-failing-turn"
       sx={{
-        height: 20,
-        borderRadius: 0.5,
         typography: "s3",
-        fontWeight: 500,
         flexShrink: 0,
-        bgcolor: (t) => `${t.palette.error.main}14`,
-        color: "red.700",
+        bgcolor: "status.danger.bg",
+        color: "status.danger.fg",
       }}
     />
   );
@@ -702,8 +699,6 @@ const InputCellBody = ({ data, context }) => {
             label={`+${extra} ${extra === 1 ? "field" : "fields"}`}
             sx={{
               alignSelf: "flex-start",
-              height: 20,
-              borderRadius: 0.5,
               typography: "s3",
               bgcolor: "action.hover",
               color: "text.secondary",
@@ -774,10 +769,7 @@ function ChangedInChip({ expected, changedIn, from, to }) {
         label={`changed in v${changedIn}`}
         sx={{
           alignSelf: "flex-start",
-          height: 20,
-          borderRadius: 0.5,
           typography: "s3",
-          fontWeight: 500,
           bgcolor: (t) => `${t.palette.warning.main}1F`,
           color: "warning.dark",
         }}
@@ -946,10 +938,7 @@ export const WhyCell = ({ data, context }) => {
           sx={{
             alignSelf: "flex-start",
             maxWidth: "100%",
-            height: 22,
-            borderRadius: 0.5,
             typography: "s3",
-            fontWeight: 500,
             fontVariantNumeric: "tabular-nums",
             bgcolor: (t) =>
               `${c.tone === "bad" ? t.palette.error.main : t.palette.success.main}1F`,

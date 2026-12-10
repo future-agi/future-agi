@@ -19,17 +19,7 @@ import RunLinks from "./RunLinks";
 import { formatCost, formatLatency, runEvalVerdict } from "./runsModel";
 import RunCommentsSection from "src/sections/common/Collab/RunCommentsSection";
 
-const SMALL_TOGGLE = {
-  "& .MuiToggleButton-root": {
-    py: 0.125,
-    px: 1,
-    typography: "s3",
-    textTransform: "none",
-    color: "text.secondary",
-    borderColor: "divider",
-    "&.Mui-selected": { color: "primary.main", bgcolor: "action.selected" },
-  },
-};
+const SMALL_TOGGLE = {};
 
 const errorText = (error) => {
   if (typeof error === "string") return error || null;

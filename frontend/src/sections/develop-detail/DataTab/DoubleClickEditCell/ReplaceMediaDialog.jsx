@@ -2,17 +2,16 @@ import React, { useState } from "react";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   Stack,
   Tab,
   Tabs,
   Typography,
   useTheme,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import SvgColor from "src/components/svg-color";
 import PropTypes from "prop-types";
 import { ShowComponent } from "../../../../components/show";
@@ -105,7 +104,7 @@ export default function ReplaceMediaDialog({
   };
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={handleClose}
       sx={{}}
@@ -138,16 +137,6 @@ export default function ReplaceMediaDialog({
             >
               {titleMapper[type]}
             </Typography>
-            <IconButton size="small" onClick={handleClose}>
-              <SvgColor
-                sx={{
-                  height: 24,
-                  width: 24,
-                  bgcolor: "text.primary",
-                }}
-                src="/assets/icons/ic_close.svg"
-              />
-            </IconButton>
           </Stack>
           <Typography
             variant="s1"
@@ -330,7 +319,7 @@ export default function ReplaceMediaDialog({
           Upload
         </LoadingButton>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 

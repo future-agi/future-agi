@@ -62,7 +62,7 @@ export default function CellHistory({ trial, evalKeys }) {
               <Typography
                 typography="s2"
                 sx={{ mt: 0.5, wordBreak: "break-word" }}
-                color={e.status === "error" ? "red.700" : "text.primary"}
+                color={e.status === "error" ? "status.danger.fg" : "text.primary"}
               >
                 {e.status === "error"
                   ? `Error · ${e.error ?? "the try failed"}`

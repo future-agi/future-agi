@@ -1532,8 +1532,10 @@ const RunExperimentForm = ({
       // R4 (lane Ra): what the run-source picker's snippets need.
       datasetName: sample?.datasetName ?? null,
       inputColumn:
+        mappingColumns.find(
+          (c) => String(c.role ?? "").toLowerCase() === "input",
+        )?.name ??
         inputColumnFor("input", mappingColumns)?.column ??
-        mappingColumns.find((c) => c.role === "input")?.name ??
         null,
       // IT-R2 G1 P6: the voice config's estimate counts the same judges.
       judgeCount: judgesOf(values.userEvalMetrics ?? []).length,
@@ -1732,7 +1734,7 @@ const RunExperimentForm = ({
                 px: 1.25,
                 py: 0.75,
                 borderRadius: 0.5,
-                bgcolor: "red.o5",
+                bgcolor: "status.danger.bg",
               }}
             >
               <Iconify
@@ -1761,7 +1763,7 @@ const RunExperimentForm = ({
                 px: 1.25,
                 py: 0.75,
                 borderRadius: 0.5,
-                bgcolor: "red.o5",
+                bgcolor: "status.danger.bg",
               }}
             >
               <Iconify
@@ -1804,7 +1806,7 @@ const RunExperimentForm = ({
                 px: 1.25,
                 py: 0.75,
                 borderRadius: 0.5,
-                bgcolor: "red.o5",
+                bgcolor: "status.danger.bg",
               }}
             >
               <Iconify
@@ -1898,7 +1900,7 @@ const RunExperimentForm = ({
               px: 1.25,
               py: 0.75,
               borderRadius: 0.5,
-              bgcolor: "orange.o5",
+              bgcolor: "status.warning.bg",
               flexShrink: 0,
             }}
           >
@@ -1949,7 +1951,7 @@ const RunExperimentForm = ({
               px: 1.25,
               py: 0.75,
               borderRadius: 0.5,
-              bgcolor: "orange.o5",
+              bgcolor: "status.warning.bg",
               flexShrink: 0,
             }}
           >
@@ -1982,7 +1984,7 @@ const RunExperimentForm = ({
               px: 1.25,
               py: 0.75,
               borderRadius: 0.5,
-              bgcolor: "red.o5",
+              bgcolor: "status.danger.bg",
               flexShrink: 0,
             }}
           >

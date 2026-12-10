@@ -90,7 +90,6 @@ const SectionTitle = ({ children, right }) => (
       typography="s2"
       fontWeight="fontWeightSemiBold"
       color="text.secondary"
-      sx={{ textTransform: "uppercase", letterSpacing: "0.5px" }}
     >
       {children}
     </Typography>
@@ -350,13 +349,7 @@ const ResultCompareTab = ({
                 aria-label="Diff vs"
                 sx={{
                   flexShrink: 0,
-                  "& .MuiToggleButton-root": {
-                    py: 0.25,
-                    px: 1,
-                    typography: "s2",
-                    textTransform: "none",
-                    whiteSpace: "nowrap",
-                  },
+
                 }}
               >
                 <ToggleButton value="off">Off</ToggleButton>
@@ -408,12 +401,10 @@ const ResultCompareTab = ({
               data-testid="drawer-show-all-runs"
               sx={{
                 typography: "s2",
-                textTransform: "none",
                 letterSpacing: 0,
                 ml: 1,
                 px: 0.75,
                 minWidth: 0,
-                height: 22,
               }}
             >
               {showAll
@@ -464,9 +455,9 @@ const ResultCompareTab = ({
                       flexShrink: 0,
                       color:
                         o.tone === "pass"
-                          ? "green.600"
+                          ? "status.success.fg"
                           : o.tone === "fail"
-                            ? "red.600"
+                            ? "status.danger.fg"
                             : "text.secondary",
                     }}
                   >
@@ -591,8 +582,6 @@ const ResultCompareTab = ({
               size="small"
               label={`Updated in v${changedIn}`}
               sx={{
-                height: 22,
-                borderRadius: 0.5,
                 typography: "s3",
                 bgcolor: (t) => `${t.palette.warning.main}1F`,
                 color: "warning.dark",
@@ -631,9 +620,9 @@ const ResultCompareTab = ({
                     flexShrink: 0,
                     color:
                       c.passed === true
-                        ? "green.600"
+                        ? "status.success.fg"
                         : c.passed === false
-                          ? "red.600"
+                          ? "status.danger.fg"
                           : "text.disabled",
                   }}
                 />
@@ -715,12 +704,7 @@ const ResultCompareTab = ({
               value={mode}
               onChange={(_, v) => v && setMode(v)}
               sx={{
-                "& .MuiToggleButton-root": {
-                  py: 0.25,
-                  px: 1,
-                  typography: "s2",
-                  textTransform: "none",
-                },
+
               }}
             >
               <ToggleButton value="formatted">Formatted</ToggleButton>

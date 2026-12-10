@@ -1,7 +1,6 @@
 import PropTypes from "prop-types";
 import {
   Alert,
-  Dialog,
   DialogContent,
   DialogTitle,
   DialogActions,
@@ -10,6 +9,7 @@ import {
   IconButton,
   Box,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import Iconify from "src/components/iconify";
 import { LoadingButton } from "@mui/lab";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -84,12 +84,28 @@ const ConfirmDeleteColumn = ({ dataset: datasetId }) => {
   };
 
   return (
-    <Dialog
+    <ClosableDialog closeLabel="Close delete column"
       open={Boolean(deleteColumn)}
-      onClose={onClose}
+      onClose={isLoading ? undefined : onClose}
       aria-labelledby="confirm-dialog-title"
       aria-describedby="confirm-dialog-description"
     >
+      {isLoading && (
+        <IconButton
+          size="small"
+          aria-label="Close delete column"
+          disabled
+          sx={{
+            position: "absolute",
+            top: 12,
+            right: 12,
+            zIndex: 1,
+            color: "text.secondary",
+          }}
+        >
+          <Iconify icon="solar:close-linear" width={18} />
+        </IconButton>
+      )}
       <DialogTitle
         sx={{
           gap: "10px",
@@ -108,13 +124,6 @@ const ConfirmDeleteColumn = ({ dataset: datasetId }) => {
           <Typography variant="h6">
             {`Delete column “${deleteColumn?.name ?? ""}”?`}
           </Typography>
-          <IconButton
-            aria-label="Close delete column"
-            disabled={isLoading}
-            onClick={onClose}
-          >
-            <Iconify icon="solar:close-linear" />
-          </IconButton>
         </Box>
         {/* integration (DV-01): columns are not versioned; say what goes. */}
         <Typography typography="s1" color="text.secondary">
@@ -147,7 +156,7 @@ const ConfirmDeleteColumn = ({ dataset: datasetId }) => {
           Delete
         </LoadingButton>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

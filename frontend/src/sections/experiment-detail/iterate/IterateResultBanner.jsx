@@ -447,11 +447,11 @@ const IterateResultBanner = ({
   const pathsPrimary = partial && verdict.word !== "Fixed";
   const toneColor =
     !rerunCmp.partial && verdict.tone === "good"
-      ? "green.600"
+      ? "status.success.fg"
       : !rerunCmp.partial && verdict.tone === "bad"
-        ? "red.600"
+        ? "status.danger.fg"
         : !rerunCmp.partial && verdict.tone === "mixed"
-          ? "amber.500"
+          ? "status.warning.fg"
           : "primary.main";
 
   const kChip = passKChip(s);
@@ -706,7 +706,6 @@ const IterateResultBanner = ({
           data-testid="iterate-banner-guard"
           sx={{
             typography: "s2",
-            fontWeight: 600,
             whiteSpace: "nowrap",
             ...(open && { bgcolor: "background.paper" }),
           }}

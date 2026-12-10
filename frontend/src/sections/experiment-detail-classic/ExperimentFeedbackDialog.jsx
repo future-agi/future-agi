@@ -3,7 +3,6 @@ import PropTypes from "prop-types";
 import {
   Alert,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -12,6 +11,7 @@ import {
   Typography,
 } from "@mui/material";
 import { useMutation, useQuery } from "@tanstack/react-query";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import axios, { endpoints } from "src/utils/axios";
 
 /** Save row feedback without implicitly retuning a shared evaluator or rerunning. */
@@ -67,9 +67,10 @@ export default function ExperimentFeedbackDialog({
     save.reset();
   };
   return (
-    <Dialog
+    <ClosableDialog
       open
       onClose={close}
+      closeLabel="Close dialog"
       aria-labelledby="experiment-feedback-title"
       fullWidth
       maxWidth="sm"
@@ -152,7 +153,7 @@ export default function ExperimentFeedbackDialog({
           {save.isPending ? "Saving feedback..." : "Save feedback"}
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 ExperimentFeedbackDialog.propTypes = {

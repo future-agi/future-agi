@@ -1,14 +1,12 @@
 import React, { useMemo } from "react";
 import {
   Box,
-  Dialog,
   DialogTitle,
-  IconButton,
   Stack,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { useTheme } from "@mui/material/styles";
-import Iconify from "src/components/iconify";
 import EditImageZoom from "./EditImageZoom";
 import EditImages from "./EditImages";
 import AudioWaveformModal from "src/components/custom-audio/AudioPlayerModal";
@@ -82,16 +80,13 @@ const DoubleClickEditCell = ({ dataset }) => {
           {dialogTitle}
         </Typography>
         <Box sx={{ flex: 1 }} />
-        <IconButton onClick={onClose} aria-label="Close">
-          <Iconify icon="mdi:close" />
-        </IconButton>
       </Stack>
     </DialogTitle>
   );
 
   return (
     <>
-      <Dialog
+      <ClosableDialog
         open={open && dataType !== "persona" && !textSheet}
         onClose={onClose}
         maxWidth={false}
@@ -141,7 +136,7 @@ const DoubleClickEditCell = ({ dataset }) => {
             onCellValueChanged={onCellValueChanged}
           />
         ) : null}
-      </Dialog>
+      </ClosableDialog>
       <TextCellSheet
         open={open && textSheet}
         params={params}

@@ -333,7 +333,7 @@ const DevelopBarLeftSection = ({
                   invisible={!activeFilters}
                   sx={{
                     "& .MuiBadge-badge": {
-                      fontSize: 10,
+                      fontSize: 11,
                       height: 16,
                       minWidth: 16,
                       px: 0.5,

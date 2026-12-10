@@ -16,14 +16,18 @@ it.each([
   "../RunPrompt/RunPrompt.jsx",
   "../../common/EvaluationDrawer/EvaluationDrawer.jsx",
 ])("keeps icon-only close controls named in %s", (file) => {
-  const controls = [
-    ...source(file).matchAll(/<IconButton\b([\s\S]*?)<\/IconButton>/g),
+  const src = source(file);
+  const iconButtons = [
+    ...src.matchAll(/<IconButton\b([\s\S]*?)<\/IconButton>/g),
   ].filter(([markup]) =>
     /icon="(?:[^"]*close[^"]*|akar-icons:cross)"/.test(markup),
   );
-  expect(controls.length).toBeGreaterThan(0);
-  for (const [markup] of controls)
+  const closableDialogs = [...src.matchAll(/<ClosableDialog\b([\s\S]*?)>/g)];
+  expect(iconButtons.length + closableDialogs.length).toBeGreaterThan(0);
+  for (const [markup] of iconButtons)
     expect(markup).toMatch(/aria-label="(?:Close [^"]+|Remove file)"/);
+  for (const [markup] of closableDialogs)
+    expect(markup).toMatch(/closeLabel="Close [^"]+"/);
 });
 
 const luminance = (hex) => {

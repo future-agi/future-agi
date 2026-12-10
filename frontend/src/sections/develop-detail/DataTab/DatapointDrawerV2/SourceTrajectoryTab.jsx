@@ -228,12 +228,12 @@ const SourceTrajectoryTab = ({ datasetId, row }) => {
                         ? `Turn ${agentTurnNs[i]}`
                         : `Trace ${i + 1}`}
                       {err && (
-                        <Box
-                          component="span"
-                          sx={{ ml: 0.5, color: "red.600", fontWeight: 700 }}
-                        >
-                          ✗
-                        </Box>
+                        <Iconify
+                          icon="solar:close-circle-linear"
+                          width={13}
+                          aria-label="error"
+                          sx={{ ml: 0.5, color: "status.danger.fg" }}
+                        />
                       )}
                     </ButtonBase>
                   </CustomTooltip>

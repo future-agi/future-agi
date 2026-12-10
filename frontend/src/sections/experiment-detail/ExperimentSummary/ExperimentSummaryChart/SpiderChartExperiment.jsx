@@ -66,7 +66,7 @@ function Radar({ series, metrics, hover, setHover, baseline }) {
           <text
             x={c + 3}
             y={c - r * ring + 10}
-            fontSize={9}
+            fontSize={11}
             fill="currentColor"
             opacity={0.55}
           >

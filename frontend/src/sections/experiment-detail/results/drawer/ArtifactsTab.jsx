@@ -202,12 +202,6 @@ const ArtifactsTab = ({
         aria-label="Artifacts"
         sx={{
           alignSelf: "flex-start",
-          "& .MuiToggleButton-root": {
-            px: 1.5,
-            py: 0.25,
-            typography: "s2",
-            textTransform: "none",
-          },
         }}
       >
         {subtabs.map((s) => (
@@ -265,7 +259,7 @@ const ArtifactsTab = ({
                       icon={r.ok ? "mdi:check" : "mdi:close"}
                       width={14}
                       sx={{
-                        color: r.ok ? "green.600" : "red.600",
+                        color: r.ok ? "status.success.fg" : "status.danger.fg",
                         alignSelf: "center",
                       }}
                     />
@@ -302,9 +296,9 @@ const ArtifactsTab = ({
                   sx={{
                     width: 16,
                     color: e.passed
-                      ? "green.600"
+                      ? "status.success.fg"
                       : e.passed === false
-                        ? "red.600"
+                        ? "status.danger.fg"
                         : "text.disabled",
                   }}
                 >
@@ -383,7 +377,9 @@ const ArtifactsTab = ({
                   fontFamily: MONO,
                   fontWeight: "fontWeightMedium",
                   color:
-                    art.container?.exit_code === 0 ? "green.600" : "red.600",
+                    art.container?.exit_code === 0
+                      ? "status.success.fg"
+                      : "status.danger.fg",
                 }}
               >
                 {`exit ${art.container?.exit_code ?? "—"}`}

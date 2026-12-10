@@ -251,7 +251,7 @@ export default function LanePicker({
                 <>
                   <Typography
                     typography="s2"
-                    fontWeight={phone ? 600 : 700}
+                    fontWeight={600}
                     sx={{ flexShrink: 0, ...wrap }}
                   >
                     {r.label}

@@ -229,7 +229,10 @@ const VerdictBar = ({ segments, metricName, openId, onOpen }) => (
             height: 8,
             minWidth: 10,
             borderRadius: 0.5,
-            bgcolor: s.status === "pass" ? "green.600" : "red.600",
+            bgcolor:
+              s.status === "pass"
+                ? "status.success.solid"
+                : "status.danger.solid",
             opacity: openId && openId !== s.runId ? 0.45 : 1,
             outline: openId === s.runId ? "2px solid" : "none",
             outlineColor: "text.primary",

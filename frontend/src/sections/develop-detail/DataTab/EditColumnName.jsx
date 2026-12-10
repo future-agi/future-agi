@@ -4,13 +4,13 @@ import {
   Alert,
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
   IconButton,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { useEffect } from "react";
 import { getInlineActionErrorMessage } from "src/utils/errorUtils";
 import { useForm } from "react-hook-form";
@@ -132,13 +132,29 @@ const EditColumnName = ({ onSuccess }) => {
   };
 
   return (
-    <Dialog
+    <ClosableDialog closeLabel="Close edit column name"
       open={Boolean(editColumnName)}
-      onClose={handleClose}
+      onClose={isPending ? undefined : handleClose}
       maxWidth={false}
       PaperProps={{ sx: { maxWidth: 720 } }}
       fullWidth
     >
+      {isPending && (
+        <IconButton
+          size="small"
+          aria-label="Close edit column name"
+          disabled
+          sx={{
+            position: "absolute",
+            top: 12,
+            right: 12,
+            zIndex: 1,
+            color: "text.secondary",
+          }}
+        >
+          <Iconify icon="solar:close-linear" width={18} />
+        </IconButton>
+      )}
       <DialogTitle
         sx={{
           gap: "10px",
@@ -157,13 +173,6 @@ const EditColumnName = ({ onSuccess }) => {
           <Typography fontWeight={600} fontSize="16px">
             Edit Column Name
           </Typography>
-          <IconButton
-            aria-label="Close edit column name"
-            disabled={isPending}
-            onClick={handleClose}
-          >
-            <Iconify icon="solar:close-linear" />
-          </IconButton>
         </Box>
       </DialogTitle>
       <form onSubmit={handleSubmit(onSubmit)}>
@@ -202,7 +211,7 @@ const EditColumnName = ({ onSuccess }) => {
           </LoadingButton>
         </DialogActions>
       </form>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

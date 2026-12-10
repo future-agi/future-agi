@@ -6,6 +6,7 @@ import {
   ListItemText,
   Menu,
   MenuItem,
+  Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { PanelIconButton } from "src/sections/common/RowPanel/RowPanelShell";
@@ -41,9 +42,8 @@ const RowMoreMenu = ({ items, canEdit }) => {
         dense
         disabled={blocked || item.disabled}
         onClick={run(item.onClick, anchor)}
-        sx={opts.danger ? { color: "error.main" } : undefined}
       >
-        <ListItemIcon sx={opts.danger ? { color: "error.main" } : undefined}>
+        <ListItemIcon>
           <Iconify icon={icon} width={18} />
         </ListItemIcon>
         <ListItemText
@@ -53,11 +53,14 @@ const RowMoreMenu = ({ items, canEdit }) => {
           secondaryTypographyProps={{ typography: "s3" }}
         />
         {opts.key && (
-          <ListItemText
-            primary={keyLabel(opts.key)}
-            sx={{ flex: "0 0 auto", ml: 2, color: "text.disabled" }}
-            primaryTypographyProps={{ typography: "s2" }}
-          />
+          <Typography
+            component="span"
+            typography="s2"
+            color="text.disabled"
+            sx={{ flex: "0 0 auto", ml: 2 }}
+          >
+            {keyLabel(opts.key)}
+          </Typography>
         )}
       </MenuItem>
     );

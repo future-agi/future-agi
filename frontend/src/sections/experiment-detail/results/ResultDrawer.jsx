@@ -168,10 +168,10 @@ const RunStrip = ({
                 whiteSpace: "nowrap",
                 color:
                   o.tone === "pass"
-                    ? "green.700"
+                    ? "status.success.fg"
                     : o.tone === "fail"
-                      ? "red.700"
-                      : "amber.700",
+                      ? "status.danger.fg"
+                      : "status.warning.fg",
               }}
             >
               {o.n > 1 ? `${o.pass}/${o.n}` : o.label}
@@ -915,10 +915,10 @@ const ResultDrawer = ({
                   flexShrink: 0,
                   color:
                     why.tone === "pass"
-                      ? "green.600"
+                      ? "status.success.fg"
                       : why.tone === "flaky"
-                        ? "amber.500"
-                        : "red.600",
+                        ? "status.warning.fg"
+                        : "status.danger.fg",
                 }}
               />
               <Stack sx={{ minWidth: 0 }}>
@@ -964,7 +964,7 @@ const ResultDrawer = ({
                       component="span"
                       sx={{
                         fontFamily: "monospace",
-                        color: "red.700",
+                        color: "status.danger.fg",
                         wordBreak: "break-word",
                       }}
                     >

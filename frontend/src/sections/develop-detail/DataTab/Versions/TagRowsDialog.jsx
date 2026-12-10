@@ -3,7 +3,6 @@ import PropTypes from "prop-types";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -12,6 +11,7 @@ import {
   ToggleButtonGroup,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import CustomTooltip from "src/components/tooltip";
 import Iconify from "src/components/iconify";
 import TagPicker from "src/sections/common/Tags/TagPicker";
@@ -74,7 +74,7 @@ export default function TagRowsDialog({
     );
   };
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth>
+    <ClosableDialog open={open} onClose={onClose} maxWidth="xs" fullWidth>
       <DialogTitle sx={{ pb: 0.5 }}>
         <Typography typography="m3" fontWeight="fontWeightSemiBold">
           {`Tag ${count === 1 ? "1 row" : `${count} rows`}`}
@@ -88,10 +88,10 @@ export default function TagRowsDialog({
           onChange={(_, v) => v && setMode(v)}
           sx={{ mb: 1.5 }}
         >
-          <ToggleButton value="add" sx={{ typography: "s3", px: 1.5 }}>
+          <ToggleButton value="add">
             Add tags
           </ToggleButton>
-          <ToggleButton value="remove" sx={{ typography: "s3", px: 1.5 }}>
+          <ToggleButton value="remove">
             Remove tags
           </ToggleButton>
         </ToggleButtonGroup>
@@ -153,7 +153,7 @@ export default function TagRowsDialog({
           </Box>
         </CustomTooltip>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 

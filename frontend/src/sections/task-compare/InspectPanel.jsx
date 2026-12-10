@@ -61,7 +61,7 @@ export function InspectStrip({ tabs, tab, onTab, onOpen, aside }) {
               px: 0.875,
               borderRadius: 0.5,
               typography: "s3",
-              fontWeight: 700,
+              fontWeight: 600,
               color: "text.primary",
               cursor: "pointer",
               whiteSpace: "nowrap",
@@ -117,7 +117,7 @@ export function InspectStrip({ tabs, tab, onTab, onOpen, aside }) {
         <Typography
           typography="s3"
           color="text.secondary"
-          fontWeight={700}
+          fontWeight={600}
           sx={{ px: 0.5, flexShrink: 0, cursor: "default" }}
         >
           Inspect
@@ -147,7 +147,7 @@ export function InspectStrip({ tabs, tab, onTab, onOpen, aside }) {
                 px: 0.875,
                 borderRadius: 0.5,
                 typography: "s3",
-                fontWeight: on ? 700 : 500,
+                fontWeight: on ? 600 : 500,
                 color: on ? "text.primary" : "text.secondary",
                 bgcolor: on ? "background.paper" : "transparent",
                 boxShadow: on

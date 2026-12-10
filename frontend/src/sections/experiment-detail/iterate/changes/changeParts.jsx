@@ -82,7 +82,7 @@ export const ChangeDiffLegend = () => (
     <Box
       component="span"
       sx={{
-        color: "red.600",
+        color: "status.danger.fg",
         textDecoration: "line-through",
         bgcolor: (t) => `${t.palette.error.main}14`,
         px: 0.5,
@@ -97,7 +97,7 @@ export const ChangeDiffLegend = () => (
     <Box
       component="span"
       sx={{
-        color: "green.700",
+        color: "status.success.fg",
         bgcolor: (t) => `${t.palette.success.main}1f`,
         px: 0.5,
         borderRadius: 0.5,

@@ -3,7 +3,6 @@ import PropTypes from "prop-types";
 import {
   Alert,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -11,6 +10,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import axios from "src/utils/axios";
 import { isSurfaceShown } from "src/launch/launchSwitch";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
@@ -171,7 +171,7 @@ function JudgeForm({ experimentId, runA, runB, readOnly, onClose }) {
     return winner === "a" ? "b" : "a";
   };
   return (
-    <Dialog open onClose={onClose} fullWidth maxWidth="sm">
+    <ClosableDialog closeLabel="Close dialog" open onClose={onClose} fullWidth maxWidth="sm">
       <DialogTitle>Pairwise judge</DialogTitle>
       {error && <Alert severity="error">{error}</Alert>}
       <DialogContent>
@@ -321,7 +321,7 @@ function JudgeForm({ experimentId, runA, runB, readOnly, onClose }) {
       <DialogActions>
         <Button onClick={onClose}>Close</Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 

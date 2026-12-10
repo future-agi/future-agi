@@ -39,7 +39,7 @@ export function VersionChip({ tag }) {
       size="small"
       variant="outlined"
       label={tag.role ? `${tag.text} · ${tag.role}` : tag.text}
-      sx={{ height: 18, typography: "s3", "& .MuiChip-label": { px: 0.5 } }}
+      sx={{ typography: "s3", "& .MuiChip-label": { px: 0.5 } }}
     />
   );
 }
@@ -80,7 +80,6 @@ export default function CandidateSelect({
           data-testid="candidate-select"
           endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
           sx={{
-            height: 30,
             typography: "s2",
             borderColor: "divider",
             whiteSpace: "nowrap",
@@ -133,7 +132,7 @@ export default function CandidateSelect({
             <ListItemText
               primary={
                 <Typography typography="s2" noWrap>
-                  <Box component="span" sx={{ fontWeight: 600, mr: 0.75 }}>
+                  <Box component="span" sx={{ mr: 0.75 }}>
                     {r.label}
                   </Box>
                   {runShortName(r)}

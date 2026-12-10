@@ -655,11 +655,11 @@ export default function ExperimentDetailDrawerContent({
               <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
                 <SvgColor
                   src="/icons/datasets/diff_pencil.svg"
-                  sx={{ height: "16px", width: "16px", color: "red.500" }}
+                  sx={{ height: "16px", width: "16px", color: "status.danger.fg" }}
                 />
                 <Typography
                   variant="s3"
-                  color="red.500"
+                  color="status.danger.fg"
                   fontWeight={"fontWeightRegular"}
                 >
                   Missing Text
@@ -668,11 +668,11 @@ export default function ExperimentDetailDrawerContent({
               <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
                 <SvgColor
                   src="/icons/datasets/diff_pencil.svg"
-                  sx={{ height: "16px", width: "16px", color: "green.500" }}
+                  sx={{ height: "16px", width: "16px", color: "status.success.fg" }}
                 />
                 <Typography
                   variant="s3"
-                  color="green.500"
+                  color="status.success.fg"
                   fontWeight={"fontWeightRegular"}
                 >
                   New Text
@@ -757,7 +757,7 @@ export default function ExperimentDetailDrawerContent({
                 sx={{
                   display: "flex",
                   alignItems: "center",
-                  color: "black.1000",
+                  color: "text.primary",
                   cursor: "pointer",
                 }}
               >
@@ -787,11 +787,9 @@ export default function ExperimentDetailDrawerContent({
               loading={isPending}
               onClick={handleFetchPrevRow}
               disabled={Boolean(prevRowId || isPending)}
+              variant="outlined"
               size="small"
               sx={{
-                border: "1px solid",
-                borderColor: "action.hover",
-                borderRadius: "4px",
                 py: "2px",
                 px: "16px",
                 "&.Mui-disabled": {
@@ -819,11 +817,9 @@ export default function ExperimentDetailDrawerContent({
               loading={isPending}
               onClick={handleFetchNextRow}
               disabled={Boolean(nextRowId || isPending)}
+              variant="outlined"
               size="small"
               sx={{
-                border: "1px solid",
-                borderColor: "action.hover",
-                borderRadius: "4px",
                 py: "2px",
                 px: "16px",
                 "&.Mui-disabled": {

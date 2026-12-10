@@ -30,15 +30,6 @@ export const CodeModeToggle = ({ value, onChange, size = "small" }) => (
     value={value === CODE_MODES.sdk ? CODE_MODES.sdk : CODE_MODES.upload}
     onChange={(e, v) => v && onChange(v)}
     aria-label="How your code runs"
-    sx={{
-      "& .MuiToggleButton-root": {
-        px: 1.5,
-        py: 0.25,
-        typography: "s2",
-        textTransform: "none",
-        gap: 0.5,
-      },
-    }}
   >
     <ToggleButton value={CODE_MODES.upload}>Script</ToggleButton>
     <ToggleButton value={CODE_MODES.sdk}>SDK</ToggleButton>

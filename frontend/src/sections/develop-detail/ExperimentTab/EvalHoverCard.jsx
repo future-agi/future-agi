@@ -210,7 +210,7 @@ const EvalHoverCard = ({
               to={link("improved")}
               count={a.improved ?? 0}
               word="improved"
-              color="green.600"
+              color="status.success.fg"
             />
             <Typography typography="s2" color="text.disabled">
               ·
@@ -219,7 +219,7 @@ const EvalHoverCard = ({
               to={link("regressed")}
               count={a.regressed ?? 0}
               word="regressed"
-              color="red.600"
+              color="status.danger.fg"
             />
             <Typography typography="s2" color="text.secondary">
               · {a.unchanged ?? 0} unchanged

@@ -126,17 +126,8 @@ export const RowNumberCell = (props) => {
           label="New"
           size="small"
           sx={{
-            height: 20,
-            typography: "s3",
-            fontWeight: 600,
-            bgcolor: (t) => alpha(t.palette.warning.main, 0.16),
-            // Dark warning.light is a translucent tint, not a text colour;
-            // warning.main is the solid amber that reads on dark surfaces.
-            color: (t) =>
-              t.palette.mode === "dark"
-                ? t.palette.warning.main
-                : t.palette.warning.dark,
-            "& .MuiChip-label": { px: 0.75 },
+            bgcolor: "status.warning.bg",
+            color: "status.warning.fg",
           }}
         />
       </Box>
@@ -210,8 +201,10 @@ export const SplitsCell = (props) => {
       sx={{
         ...cellBox,
         ...(changed && {
-          bgcolor: (t) => alpha(t.palette.warning.main, 0.16),
-          boxShadow: (t) => `inset 3px 0 0 ${t.palette.warning.main}`,
+          bgcolor: "status.warning.bg",
+          outline: (t) =>
+            `1px solid ${t.palette.status?.warning?.border ?? t.palette.warning.main}`,
+          outlineOffset: -1,
         }),
       }}
     >

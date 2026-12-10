@@ -104,12 +104,10 @@ const ExperimentActions = ({ experimentId, status, onRefresh }) => {
           title="Rerun Experiment"
         >
           <IconButton
+            size="small"
             sx={{
-              width: 32,
-              height: 32,
               border: "1px solid",
               borderColor: isReRunningExperiment ? "text.disabled" : "divider",
-              borderRadius: "4px",
               backgroundColor: "transparent",
               p: 0,
             }}
@@ -140,14 +138,12 @@ const ExperimentActions = ({ experimentId, status, onRefresh }) => {
         >
           <span>
             <IconButton
+              size="small"
               sx={{
-                width: 32,
-                height: 32,
                 border: "1px solid",
                 borderColor: isStoppingExperiment
                   ? "border.hover"
                   : "border.default",
-                borderRadius: "4px",
                 backgroundColor: "transparent",
                 p: 0,
               }}

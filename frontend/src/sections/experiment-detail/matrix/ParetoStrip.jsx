@@ -113,8 +113,9 @@ export function bestValuePoint(frontier) {
 
 /** A run point: filled on the frontier, hollow when dominated; label above. */
 function PointShape({ cx, cy, payload, colors, highlighted, onPick }) {
+  const theme = useTheme();
   if (!Number.isFinite(cx) || !Number.isFinite(cy)) return null;
-  const color = colors[payload.id]?.solid ?? "#888";
+  const color = colors[payload.id]?.solid ?? theme.palette.text.disabled;
   const hi = highlighted === payload.id;
   return (
     <g
@@ -157,6 +158,7 @@ function PointLabels({
   highlighted,
   bestValueId,
 }) {
+  const theme = useTheme();
   const xAxis = xAxisMap && Object.values(xAxisMap)[0];
   const yAxis = yAxisMap && Object.values(yAxisMap)[0];
   if (!xAxis?.scale || !yAxis?.scale || !offset) return null;
@@ -193,9 +195,9 @@ function PointLabels({
             x={bv.x}
             y={bv.y + 21}
             textAnchor="middle"
-            fontSize={10.5}
-            fontWeight={700}
-            fill="#fff"
+            fontSize={11}
+            fontWeight={600}
+            fill={theme.palette.status?.success?.onSolid ?? theme.palette.common.white}
           >
             Best value
           </text>
@@ -350,7 +352,7 @@ function TooltipCard({ active, payload, runsById, x, y }) {
         bgcolor: "background.paper",
         border: "1px solid",
         borderColor: "divider",
-        boxShadow: 2,
+        boxShadow: (t) => t.shadows[2],
         maxWidth: 360,
       }}
     >

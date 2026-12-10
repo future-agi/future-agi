@@ -60,9 +60,11 @@ function MatrixCell({
   onOpen,
 }) {
   const theme = useTheme();
-  const tone = agree ? theme.palette.green[500] : theme.palette.red[500];
+  const tone = agree
+    ? theme.palette.status?.success?.solid ?? theme.palette.success.main
+    : theme.palette.status?.danger?.solid ?? theme.palette.error.main;
   const count = cell?.count ?? 0;
-  const describe = `${evalName} ${judge} · human ${human === "up" ? "👍" : "👎"}`;
+  const describe = `${evalName} ${judge} · human ${human === "up" ? "thumbs up" : "thumbs down"}`;
   return (
     <CustomTooltip
       show
@@ -254,12 +256,44 @@ const JudgeHumanMatrix = ({ pairs, datasetId, version, evalOrder }) => {
             }}
           >
             <span />
-            <Typography typography="s3" color="text.secondary" align="center">
-              Human 👍 {current.label_name}
-            </Typography>
-            <Typography typography="s3" color="text.secondary" align="center">
-              Human 👎 {current.label_name}
-            </Typography>
+            <Stack
+              direction="row"
+              alignItems="center"
+              justifyContent="center"
+              gap={0.5}
+            >
+              <Typography typography="s3" color="text.secondary">
+                Human
+              </Typography>
+              <Iconify
+                icon="solar:like-linear"
+                width={14}
+                sx={{ color: "status.success.fg" }}
+                aria-label="thumbs up"
+              />
+              <Typography typography="s3" color="text.secondary">
+                {current.label_name}
+              </Typography>
+            </Stack>
+            <Stack
+              direction="row"
+              alignItems="center"
+              justifyContent="center"
+              gap={0.5}
+            >
+              <Typography typography="s3" color="text.secondary">
+                Human
+              </Typography>
+              <Iconify
+                icon="solar:dislike-linear"
+                width={14}
+                sx={{ color: "status.danger.fg" }}
+                aria-label="thumbs down"
+              />
+              <Typography typography="s3" color="text.secondary">
+                {current.label_name}
+              </Typography>
+            </Stack>
             {[true, false].map((pass) => (
               <React.Fragment key={String(pass)}>
                 <Typography typography="s3" color="text.secondary">

@@ -70,12 +70,7 @@ function Segmented({ value, options, onChange, label }) {
         aria-label={label}
       >
         {options.map(([v, text, tip]) => (
-          <ToggleButton
-            key={v}
-            value={v}
-            title={tip}
-            sx={{ typography: "s3", py: 0.5, px: 0.5, textTransform: "none" }}
-          >
+          <ToggleButton key={v} value={v} title={tip}>
             {text}
           </ToggleButton>
         ))}

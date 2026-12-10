@@ -117,9 +117,9 @@ export default function LivePill({
             height: 6,
             borderRadius: "50%",
             bgcolor: live
-              ? "green.500"
+              ? "status.success.solid"
               : paused && polling
-                ? "amber.500"
+                ? "status.warning.solid"
                 : "text.disabled",
             "@keyframes faPulse": {
               "0%": { opacity: 1 },

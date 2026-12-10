@@ -188,8 +188,6 @@ const DevelopExperimentSelect = ({ experiment, maxWidth = 340 }) => {
               pt: 1,
               pb: 0.5,
               display: "block",
-              textTransform: "uppercase",
-              letterSpacing: "0.5px",
             }}
           >
             Experiments on this dataset

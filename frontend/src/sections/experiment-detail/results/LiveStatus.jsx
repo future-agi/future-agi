@@ -62,7 +62,7 @@ export default function LiveStatus({
           height: 8,
           borderRadius: "50%",
           flexShrink: 0,
-          bgcolor: paused ? "text.disabled" : "green.500",
+          bgcolor: paused ? "text.disabled" : "status.success.solid",
           ...(!paused && {
             animation: "faLivePulse 1.6s ease-in-out infinite",
             "@keyframes faLivePulse": {
@@ -100,7 +100,7 @@ export default function LiveStatus({
               variant="outlined"
               onClick={onUpdate}
               data-testid="results-live-update"
-              sx={{ height: 26, px: 1, typography: "s2", minWidth: 0 }}
+              sx={{ px: 1, typography: "s2", minWidth: 0 }}
             >
               Update
             </Button>
@@ -110,7 +110,6 @@ export default function LiveStatus({
             color="inherit"
             onClick={onResume}
             sx={{
-              height: 26,
               px: 0.75,
               typography: "s2",
               minWidth: 0,
@@ -139,7 +138,6 @@ export default function LiveStatus({
           onClick={onPause}
           data-testid="results-live-pause"
           sx={{
-            height: 26,
             px: 1,
             typography: "s2",
             minWidth: 0,

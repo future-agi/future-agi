@@ -2,13 +2,12 @@ import React from "react";
 import PropTypes from "prop-types";
 import {
   Box,
-  Dialog,
   DialogContent,
   DialogTitle,
-  IconButton,
   Stack,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import Iconify from "src/components/iconify";
 import DirectionIcon from "src/sections/common/Metrics/DirectionIcon";
 import OpenInEvalsLink from "src/sections/common/EvalHandoffs/OpenInEvalsLink";
@@ -37,7 +36,7 @@ const EvalDetailsDialog = ({ def, runsById, colors, onClose }) => {
   const open = !!def;
   const versions = Object.entries(def?.versions ?? {});
   return (
-    <Dialog open={open} onClose={onClose} fullWidth maxWidth="xs">
+    <ClosableDialog open={open} onClose={onClose} fullWidth maxWidth="xs">
       <DialogTitle sx={{ pr: 6 }}>
         <Stack direction="row" alignItems="center" gap={1}>
           <Iconify
@@ -49,13 +48,6 @@ const EvalDetailsDialog = ({ def, runsById, colors, onClose }) => {
           </Typography>
           <DirectionIcon higherIsBetter={def?.higher_is_better ?? null} />
         </Stack>
-        <IconButton
-          aria-label="Close"
-          onClick={onClose}
-          sx={{ position: "absolute", top: 12, right: 12 }}
-        >
-          <Iconify icon="mingcute:close-line" />
-        </IconButton>
       </DialogTitle>
       <DialogContent>
         <Stack spacing={1.25} sx={{ pb: 1 }}>
@@ -143,7 +135,7 @@ const EvalDetailsDialog = ({ def, runsById, colors, onClose }) => {
           )}
         </Stack>
       </DialogContent>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

@@ -3,13 +3,13 @@ import PropTypes from "prop-types";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
   TextField,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import CustomTooltip from "src/components/tooltip";
 
 /**
@@ -24,7 +24,7 @@ export default function ArchiveRowsDialog({ open, count, onClose, onArchive }) {
   }, [open]);
   const blocked = reason.trim() ? null : "Add a reason to archive";
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth>
+    <ClosableDialog open={open} onClose={onClose} maxWidth="xs" fullWidth>
       <DialogTitle sx={{ pb: 0.5 }}>
         <Typography typography="m3" fontWeight="fontWeightSemiBold">
           {`Why archive ${count === 1 ? "this row" : `these ${count} rows`}?`}
@@ -71,7 +71,7 @@ export default function ArchiveRowsDialog({ open, count, onClose, onArchive }) {
           </Box>
         </CustomTooltip>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 

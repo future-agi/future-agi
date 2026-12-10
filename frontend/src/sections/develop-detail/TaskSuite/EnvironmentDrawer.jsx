@@ -281,16 +281,10 @@ const EnvironmentDrawer = ({ open, onClose, datasetId }) => {
                 disabled={readOnly}
                 onChange={(_, v) => v && setForm((f) => ({ ...f, mcpMode: v }))}
               >
-                <ToggleButton
-                  value="url"
-                  sx={{ textTransform: "none", py: 0.25, typography: "s3" }}
-                >
+                <ToggleButton value="url">
                   Server URL
                 </ToggleButton>
-                <ToggleButton
-                  value="command"
-                  sx={{ textTransform: "none", py: 0.25, typography: "s3" }}
-                >
+                <ToggleButton value="command">
                   Command
                 </ToggleButton>
               </ToggleButtonGroup>
@@ -320,7 +314,7 @@ const EnvironmentDrawer = ({ open, onClose, datasetId }) => {
                 }}
               />
               <Button
-                size="small"
+                size="medium"
                 variant="outlined"
                 onClick={testConnection}
                 disabled={test.state === "testing"}
@@ -332,7 +326,7 @@ const EnvironmentDrawer = ({ open, onClose, datasetId }) => {
                     <Iconify icon="mdi:connection" width={16} />
                   )
                 }
-                sx={{ whiteSpace: "nowrap", height: 40, flexShrink: 0 }}
+                sx={{ whiteSpace: "nowrap", flexShrink: 0 }}
               >
                 Test connection
               </Button>
@@ -348,7 +342,7 @@ const EnvironmentDrawer = ({ open, onClose, datasetId }) => {
                   <Iconify
                     icon="mdi:check-circle"
                     width={16}
-                    sx={{ color: "green.600" }}
+                    sx={{ color: "status.success.fg" }}
                   />
                   <Typography typography="s2" fontWeight={600}>
                     {test.tools.length} tools found
@@ -381,7 +375,7 @@ const EnvironmentDrawer = ({ open, onClose, datasetId }) => {
               </Box>
             )}
             {test.state === "error" && (
-              <Typography typography="s2" color="red.600" sx={{ mt: 1 }}>
+              <Typography typography="s2" color="status.danger.fg" sx={{ mt: 1 }}>
                 {test.address
                   ? `No MCP server answered at ${test.address}.`
                   : "Enter the server's URL or command first."}
@@ -522,7 +516,7 @@ const EnvironmentDrawer = ({ open, onClose, datasetId }) => {
                   </Typography>
                   <Typography
                     typography="s3"
-                    color={s.set ? "green.600" : "amber.700"}
+                    color={s.set ? "status.success.fg" : "status.warning.fg"}
                   >
                     {s.set ? "Set" : "Not set"}
                   </Typography>

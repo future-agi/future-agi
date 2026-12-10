@@ -101,7 +101,7 @@ const ExperimentMetricChart = ({
         labels: {
           rotate: 0,
           hideOverlappingLabels: true,
-          style: { fontSize: "10px", colors: muted },
+          style: { fontSize: "11px", colors: muted },
           // Every other id when the card is narrow (the tooltip names each).
           formatter: (v, ts, opts) => {
             const i = opts?.i ?? categories.indexOf(v);
@@ -120,7 +120,7 @@ const ExperimentMetricChart = ({
         tickAmount: 2,
         forceNiceScale: yMax == null,
         labels: {
-          style: { fontSize: "10px", colors: muted },
+          style: { fontSize: "11px", colors: muted },
           formatter: (v) => (v == null ? "" : yFormatter(v)),
         },
       },
@@ -143,7 +143,7 @@ const ExperimentMetricChart = ({
                     style: {
                       background: "transparent",
                       color: theme.palette.text.secondary,
-                      fontSize: "10px",
+                      fontSize: "11px",
                     },
                   },
                 },

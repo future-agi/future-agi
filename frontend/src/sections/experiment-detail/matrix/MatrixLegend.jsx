@@ -59,7 +59,6 @@ export default function MatrixLegend({ carriedFrom, voice = false }) {
         sx={{
           typography: "s3",
           color: "text.secondary",
-          height: 22,
           px: 0.5,
           minWidth: 0,
         }}
@@ -99,13 +98,13 @@ export default function MatrixLegend({ carriedFrom, voice = false }) {
             <>
               <Item
                 icon={
-                  <Typography
-                    component="span"
-                    typography="s3"
-                    color="warning.dark"
-                  >
-                    ⚡
-                  </Typography>
+                  <Box component="span" sx={{ display: "inline-flex" }}>
+                    <Iconify
+                      icon="solar:bolt-linear"
+                      width={12}
+                      sx={{ color: "status.warning.fg" }}
+                    />
+                  </Box>
                 }
                 text="interruption"
                 title="Kept talking over the caller"
@@ -160,7 +159,18 @@ export function LegendHelp({ carriedFrom, voice = false }) {
       "didn't run",
       "Setup failed before the try ran (not counted)",
     ],
-    voice ? ["⚡", "interruption", "Kept talking over the caller"] : null,
+    voice
+      ? [
+          <Iconify
+            key="b"
+            icon="solar:bolt-linear"
+            width={12}
+            sx={{ color: "status.warning.fg" }}
+          />,
+          "interruption",
+          "Kept talking over the caller",
+        ]
+      : null,
     voice
       ? [
           <Iconify

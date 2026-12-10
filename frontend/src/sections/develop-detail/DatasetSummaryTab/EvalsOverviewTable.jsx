@@ -69,7 +69,7 @@ function PassRateBar({ value }) {
           sx={{
             width: `${Math.max(0, Math.min(1, value)) * 100}%`,
             height: "100%",
-            bgcolor: "green.500",
+            bgcolor: "status.success.solid",
           }}
         />
       </Box>
@@ -361,7 +361,7 @@ const EvalsOverviewTable = ({ rows, agreement, datasetId, version }) => {
             align="right"
             sx={{
               ...tabular,
-              color: row.errors ? "red.600" : "text.secondary",
+              color: row.errors ? "status.danger.fg" : "text.secondary",
             }}
           >
             {row.errors ?? 0}

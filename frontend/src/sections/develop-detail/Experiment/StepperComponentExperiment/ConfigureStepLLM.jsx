@@ -298,9 +298,18 @@ const EnhancedConfigureStepLLM = ({
     runId: reservedIds?.runIds?.[draftLetter] ?? null,
   };
   const rowNoun = datasetKind === "task_suite" ? "task" : "row";
+  const sample = {
+    rows: (ctx.rows ?? []).slice(0, 3),
+    columns: ctx.columns ?? [],
+  };
   // What the SDK doors (Your code, Upload results) fill into their command.
   const sdkContext = {
-    dataset: { id: ctx.datasetId, name: ctx.datasetName },
+    dataset: {
+      id: ctx.datasetId,
+      name: ctx.datasetName,
+      inputColumn: ctx.inputColumn,
+      sample,
+    },
     evals: (pickedEvals ?? [])
       .map(
         (e) =>
@@ -324,7 +333,7 @@ const EnhancedConfigureStepLLM = ({
     firstRowId: ctx.rows?.[0]?.row_id ?? null,
     keys: ctx.prototypeKeys ?? null,
     // IT-R1 G1 P1: `Download sample_rows.jsonl (3 rows)`.
-    sample: { rows: (ctx.rows ?? []).slice(0, 3), columns: ctx.columns ?? [] },
+    sample,
   };
   const addR4 = (draft) => {
     const card = newR4Card(draft);

@@ -70,10 +70,7 @@ const FilterPills = ({
             onDelete={() => onRemove(pill)}
             deleteIcon={<Iconify icon="mdi:close" width={14} />}
             sx={{
-              height: 26,
-              borderRadius: 0.75,
               typography: "s2",
-              fontWeight: 500,
               bgcolor: (t) => `${t.palette.primary.main}14`,
               color: "primary.dark",
               border: "1px solid",

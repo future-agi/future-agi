@@ -1,18 +1,16 @@
 import { LoadingButton } from "@mui/lab";
 import {
   Box,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import PropTypes from "prop-types";
 import React from "react";
 import { useForm } from "react-hook-form";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
-import Iconify from "src/components/iconify";
 import HelperText from "src/sections/develop-detail/Common/HelperText";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 
@@ -43,7 +41,7 @@ const CreateNewProperties = ({ open, onClose, data, setOptions, update }) => {
   };
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       aria-labelledby="confirm-dialog-title"
@@ -74,9 +72,6 @@ const CreateNewProperties = ({ open, onClose, data, setOptions, update }) => {
           >
             Add New Property
           </Typography>
-          <IconButton onClick={onClose}>
-            <Iconify icon="solar:close-linear" color="text.primary" />
-          </IconButton>
         </Box>
       </DialogTitle>
       <Box>
@@ -143,7 +138,7 @@ const CreateNewProperties = ({ open, onClose, data, setOptions, update }) => {
           </Typography>
         </LoadingButton>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

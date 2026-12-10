@@ -4,13 +4,13 @@ import PropTypes from "prop-types";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
   TextField,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import CopyButton from "src/sections/common/ux/CopyButton";
 import PublicLinkSection from "./PublicLinkSection";
 
@@ -29,7 +29,7 @@ export default function ShareDatasetDialog({ open, onClose, datasetId, name }) {
   const link = shareLinkOf(window.location.origin, datasetId);
   const queryClient = useContext(QueryClientContext);
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       maxWidth={queryClient ? "sm" : "xs"}
@@ -68,7 +68,7 @@ export default function ShareDatasetDialog({ open, onClose, datasetId, name }) {
           Done
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 

@@ -4,7 +4,6 @@ import {
   Box,
   Button,
   Chip,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -12,6 +11,7 @@ import {
   Stack,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { useQueries } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
@@ -108,7 +108,7 @@ const EvalVersionChangesContent = ({
     </Box>
   );
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth>
+    <ClosableDialog closeLabel="Close dialog" open={open} onClose={onClose} maxWidth="md" fullWidth>
       <DialogTitle sx={{ typography: "m3", pb: 1 }}>
         {`${def?.name ?? "Eval"} ${latest}: what changes`}
       </DialogTitle>
@@ -263,7 +263,7 @@ const EvalVersionChangesContent = ({
           : null}
         <Button onClick={onClose}>Close</Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

@@ -5,11 +5,9 @@ import {
   FormControlLabel,
   Radio,
   RadioGroup,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   Link,
   MenuItem,
   Popover,
@@ -17,10 +15,10 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import PropTypes from "prop-types";
 import React, { useEffect, useMemo, useState } from "react";
 import { useController, useForm } from "react-hook-form";
-import Iconify from "src/components/iconify";
 import UploadedFileIllustration from "./UploadFileIllustration";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { UploadFileValidationSchema } from "./validation";
@@ -299,7 +297,7 @@ const StagedUploadFileModal = ({
       : null;
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onCloseClick}
       fullWidth
@@ -323,9 +321,6 @@ const StagedUploadFileModal = ({
               >
                 Upload a file
               </Typography>
-              <IconButton onClick={onCloseClick}>
-                <Iconify icon="solar:close-linear" color="text.primary" />
-              </IconButton>
             </Box>
             <Stack
               direction="row"
@@ -754,7 +749,7 @@ const StagedUploadFileModal = ({
           )}
         </DialogActions>
       </Box>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

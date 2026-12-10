@@ -29,7 +29,7 @@ export default function CollabValueSelect({ value, onChange, property }) {
         sx={{ "& .MuiInputBase-root": { fontSize: 12, height: 28 } }}
       >
         {options.map((v) => (
-          <MenuItem key={v} value={v} sx={{ fontSize: 12 }}>
+          <MenuItem key={v} value={v}>
             {property?.enumLabels?.[v] ?? v}
           </MenuItem>
         ))}

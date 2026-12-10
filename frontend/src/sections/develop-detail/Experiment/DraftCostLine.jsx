@@ -66,7 +66,7 @@ export default function DraftCostLine({
           size="small"
           aria-label="How this is estimated"
           data-testid="source-cost-help"
-          sx={{ width: 24, height: 24, color: "text.secondary" }}
+          sx={{ color: "text.secondary" }}
         >
           <Iconify icon="mdi:help-circle-outline" width={14} />
         </IconButton>

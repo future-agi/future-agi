@@ -105,10 +105,8 @@ const SortMenu = ({
         startIcon={<Iconify icon="material-symbols:sort-rounded" width={18} />}
         endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
         sx={{
-          height: 32,
           px: 1.25,
           typography: "s2",
-          fontWeight: 500,
           maxWidth: 300,
           color: "text.primary",
           borderColor: "divider",

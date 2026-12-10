@@ -123,18 +123,8 @@ const TaskWorseChip = ({ chip }) => (
         data-testid="results-task-worse"
         aria-label={`${chip.label} (${chip.count})`}
         sx={{
-          height: 32,
-          px: 1,
-          typography: "s2",
-          fontWeight: 500,
-          textTransform: "none",
           whiteSpace: "nowrap",
-          color: chip.count ? "error.dark" : "text.secondary",
           borderColor: "divider",
-          "&.Mui-selected": {
-            color: "primary.main",
-            bgcolor: (t) => `${t.palette.primary.main}14`,
-          },
         }}
       >
         {chip.label}{" "}
@@ -223,22 +213,9 @@ const ShowControl = ({
         onChange={(_, v) => v && on(v) && onChange(v)}
         aria-label="Show rows"
         sx={{
-          height: 32,
-          p: "2px",
           alignItems: "center",
           "& .MuiToggleButton-root": {
-            px: 1.25,
-            py: 0,
-            height: 26,
-            typography: "s2",
-            fontWeight: 500,
-            textTransform: "none",
-            color: "text.secondary",
             gap: 0.5,
-          },
-          "& .Mui-selected": {
-            color: "primary.main !important",
-            bgcolor: (t) => `${t.palette.primary.main}14 !important`,
           },
         }}
       >
@@ -394,13 +371,10 @@ const ShowMenu = ({
           endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
           data-testid="results-show-menu"
           sx={{
-            height: 32,
             px: 1.25,
-            typography: "s2",
-            fontWeight: 500,
             whiteSpace: "nowrap",
             borderColor: "divider",
-            color: value === "all" ? "text.primary" : "primary.main",
+            color: "text.primary",
             "& .MuiButton-endIcon": { ml: 0.25 },
           }}
         >

@@ -431,7 +431,6 @@ const AddResultsToDatasetDialog = ({
                   closeSnackbar(key);
                   navigate(result.link);
                 }}
-                sx={{ fontWeight: 600 }}
               >
                 Open
               </Button>

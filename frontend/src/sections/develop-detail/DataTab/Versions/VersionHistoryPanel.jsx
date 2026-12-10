@@ -260,7 +260,6 @@ const History = ({ datasetId, onClose }) => {
                   setSelecting((st) => !st);
                   setPicked([]);
                 }}
-                sx={{ height: 30 }}
                 data-testid="history-compare-mode"
               >
                 {selecting ? "Cancel" : "Compare two versions"}
@@ -285,7 +284,7 @@ const History = ({ datasetId, onClose }) => {
             label="Compare production with staging"
             onClick={compareEnvs}
             data-testid="compare-environments"
-            sx={{ mt: 1, typography: "s3", height: 24 }}
+            sx={{ mt: 1 }}
           />
         )}
         {/* A1-34: the filter earns its room from 6 versions (or while a
@@ -333,7 +332,6 @@ const History = ({ datasetId, onClose }) => {
                           : [...hv.hchips, c.key],
                       })
                     }
-                    sx={{ typography: "s3", height: 24 }}
                   />
                 );
               })}

@@ -17,29 +17,10 @@ import { VerdictChip } from "./LaneHeader";
 import { MAX_LANES, kindChip, trialMetrics } from "./workspaceModel";
 import OneLine from "./OneLine";
 import { firstWrongLineOf } from "./whyModel";
-
-const MINI = {
-  light: {
-    customer: "#9CA3AF",
-    reply: "#3B82F6",
-    tool: "#0D9488",
-    retrieval: "#8B5CF6",
-    end: "#475569",
-    think: "#CBD5E1",
-  },
-  dark: {
-    customer: "#6B7280",
-    reply: "#60A5FA",
-    tool: "#2DD4BF",
-    retrieval: "#A78BFA",
-    end: "#94A3B8",
-    think: "#475569",
-  },
-};
+import { stepErrorColor, stepKindColor } from "./stepKindColor";
 
 function MiniRibbon({ steps }) {
   const theme = useTheme();
-  const mode = theme.palette.mode === "dark" ? "dark" : "light";
   return (
     <CustomTooltip
       describeChild
@@ -51,13 +32,14 @@ function MiniRibbon({ steps }) {
         {steps.map((s) => (
           <Box
             key={s.n}
+            data-step-kind={s.error ? "error" : s.kind}
             sx={{
               flex: 1,
               minWidth: 2,
               borderRadius: "1px",
               bgcolor: s.error
-                ? "error.main"
-                : MINI[mode][s.kind] ?? MINI[mode].think,
+                ? stepErrorColor(theme)
+                : stepKindColor(theme, s.kind),
             }}
           />
         ))}
@@ -190,7 +172,9 @@ export default function CardsView({
               }}
               sx={{
                 cursor: disabled ? "default" : "pointer",
-                "&:hover": disabled ? undefined : { boxShadow: 2 },
+                "&:hover": disabled
+                  ? undefined
+                  : { borderColor: "border.strong", bgcolor: "action.hover" },
                 outline: on ? "2px solid" : "none",
                 outlineColor: l.color?.solid,
                 outlineOffset: -1,
@@ -214,7 +198,7 @@ export default function CardsView({
               >
                 <Typography
                   typography="s1"
-                  fontWeight={700}
+                  fontWeight={600}
                   sx={{ flexShrink: 0 }}
                 >
                   {l.label}

@@ -2,7 +2,6 @@ import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
-  Dialog,
   DialogContent,
   DialogTitle,
   IconButton,
@@ -10,6 +9,7 @@ import {
   Tab,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { enqueueSnackbar } from "src/components/snackbar";
@@ -51,7 +51,7 @@ const CopyAsApiDialog = ({ open, onClose, experimentId, body, runLabel }) => {
   );
   const code = snippets[tab];
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth>
+    <ClosableDialog open={open} onClose={onClose} maxWidth="md" fullWidth>
       <DialogTitle sx={{ pb: 1 }}>
         <Stack direction="row" alignItems="center" gap={1}>
           <Typography
@@ -61,9 +61,6 @@ const CopyAsApiDialog = ({ open, onClose, experimentId, body, runLabel }) => {
           >
             {`Test a fix on ${runLabel} as an API call (REST)`}
           </Typography>
-          <IconButton aria-label="Close" onClick={onClose} size="small">
-            <Iconify icon="mdi:close" width={18} />
-          </IconButton>
         </Stack>
       </DialogTitle>
       <DialogContent>
@@ -124,7 +121,7 @@ const CopyAsApiDialog = ({ open, onClose, experimentId, body, runLabel }) => {
           </Typography>
         </Stack>
       </DialogContent>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

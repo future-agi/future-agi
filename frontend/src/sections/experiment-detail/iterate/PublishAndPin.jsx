@@ -3,12 +3,12 @@ import PropTypes from "prop-types";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import Iconify from "src/components/iconify";
@@ -152,7 +152,7 @@ export default function PublishAndPin({
           ) : null}
         </Box>
       </CustomTooltip>
-      <Dialog
+      <ClosableDialog closeLabel="Close dialog"
         open={open}
         onClose={() => !busy && setOpen(false)}
         maxWidth="xs"
@@ -187,7 +187,7 @@ export default function PublishAndPin({
             Publish
           </Button>
         </DialogActions>
-      </Dialog>
+      </ClosableDialog>
     </>
   );
 }

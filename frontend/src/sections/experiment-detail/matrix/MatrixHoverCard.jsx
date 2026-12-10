@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import PropTypes from "prop-types";
-import { Box, Button, Paper, Popper, Stack, Typography } from "@mui/material";
+import { Box, Button, Popper, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { useGetTraceDetail } from "src/api/project/trace-detail";
@@ -207,8 +207,7 @@ const MatrixHoverCard = ({
       sx={{ zIndex: (t) => t.zIndex.modal - 1 }}
       modifiers={[{ name: "offset", options: { offset: [0, 4] } }]}
     >
-      <Paper
-        elevation={6}
+      <Box
         onMouseEnter={onEnter}
         onMouseLeave={onLeave}
         role="dialog"
@@ -216,9 +215,11 @@ const MatrixHoverCard = ({
         sx={{
           p: 1.5,
           width: showTrajectory ? 460 : 300,
+          bgcolor: "background.paper",
           border: "1px solid",
           borderColor: "divider",
           borderRadius: 1,
+          boxShadow: (t) => t.shadows[6],
         }}
       >
         <Stack direction="row" alignItems="center" gap={0.5}>
@@ -356,7 +357,7 @@ const MatrixHoverCard = ({
             </span>
           </CustomTooltip>
         </Stack>
-      </Paper>
+      </Box>
     </Popper>
   );
 };

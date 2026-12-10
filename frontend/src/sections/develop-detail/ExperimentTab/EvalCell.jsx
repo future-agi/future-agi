@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
-import { Box, Paper, Popper, Stack, Typography } from "@mui/material";
+import { Box, Popper, Stack, Typography } from "@mui/material";
 import CustomTooltip from "src/components/tooltip";
 import DeltaBadge from "src/sections/common/Metrics/DeltaBadge";
 import {
@@ -202,10 +202,15 @@ function RunEvalValue({ def, run, context }) {
         sx={{ zIndex: 1300 }}
         modifiers={[{ name: "offset", options: { offset: [0, 4] } }]}
       >
-        <Paper
+        <Box
           data-eval-card
-          elevation={8}
-          sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1 }}
+          sx={{
+            bgcolor: "background.paper",
+            border: "1px solid",
+            borderColor: "divider",
+            borderRadius: 1,
+            boxShadow: (t) => t.shadows[8],
+          }}
           {...hover.cardProps}
         >
           <EvalHoverCard
@@ -216,7 +221,7 @@ function RunEvalValue({ def, run, context }) {
             fromUrl={context.fromUrl}
             agg={context.agg}
           />
-        </Paper>
+        </Box>
       </Popper>
     </>
   );

@@ -104,7 +104,7 @@ function PairwiseCell({ data, summary, save, readOnly }) {
       onChange={(_, winner) =>
         winner && save.mutate({ row_id: data.example_id, winner })
       }
-      sx={{ m: 0.5, "& button": { px: 1, py: 0.25, typography: "s2" } }}
+      sx={{ m: 0.5 }}
     >
       <ToggleButton value="a">Prefer A</ToggleButton>
       <ToggleButton value="tie">Tie</ToggleButton>
@@ -444,12 +444,11 @@ const ResultsGridContent = forwardRef(function ResultsGridContent(
         // open the open row is the cursor (tint + left bar).
         ...(activeSel
           ? {
-              // iterate r3 G3 (P1): the open row is marked on every part
-              // (a ring above heat-tinted cells + the left bar), so the row
-              // the drawer shows is findable next to it.
+              // The open row uses DS action.selected plus a subtle neutral ring
+              // above heat-tinted cells so it remains easy to find without a
+              // purple fill or left accent stripe.
               [activeSel]: {
-                bgcolor: (t) => `${t.palette.primary.main}1A !important`,
-                boxShadow: (t) => `inset 3px 0 0 ${t.palette.primary.main}`,
+                bgcolor: (t) => `${t.palette.action.selected} !important`,
               },
               [`${activeSel}::after`]: {
                 content: '""',
@@ -457,20 +456,14 @@ const ResultsGridContent = forwardRef(function ResultsGridContent(
                 inset: 0,
                 pointerEvents: "none",
                 zIndex: 2,
-                borderTop: (t) => `2px solid ${t.palette.primary.main}`,
-                borderBottom: (t) => `2px solid ${t.palette.primary.main}`,
+                borderTop: (t) => `1px solid ${t.palette.border?.strong ?? t.palette.text.secondary}`,
+                borderBottom: (t) => `1px solid ${t.palette.border?.strong ?? t.palette.text.secondary}`,
               },
-              [`& .ag-pinned-left-cols-container ${activeSel.slice(2)}::after`]:
-                {
-                  borderLeft: (t) => `3px solid ${t.palette.primary.main}`,
-                },
             }
           : {
-              // A ring drawn above the cells (heat-tinted score cells
-              // would cover an inset shadow): top + bottom on every part,
-              // the left edge on the pinned part.
+              // A neutral focus ring drawn above heat-tinted score cells.
               "& .ag-row-focus": {
-                bgcolor: (t) => `${t.palette.primary.main}14`,
+                bgcolor: "action.selected",
               },
               "& .ag-row-focus::after": {
                 content: '""',
@@ -478,11 +471,8 @@ const ResultsGridContent = forwardRef(function ResultsGridContent(
                 inset: 0,
                 pointerEvents: "none",
                 zIndex: 2,
-                borderTop: (t) => `2px solid ${t.palette.primary.main}`,
-                borderBottom: (t) => `2px solid ${t.palette.primary.main}`,
-              },
-              "& .ag-pinned-left-cols-container .ag-row-focus::after": {
-                borderLeft: (t) => `2px solid ${t.palette.primary.main}`,
+                borderTop: (t) => `1px solid ${t.palette.border?.strong ?? t.palette.text.secondary}`,
+                borderBottom: (t) => `1px solid ${t.palette.border?.strong ?? t.palette.text.secondary}`,
               },
             }),
         "& .ag-cell-focus:not(.ag-cell-range-selected):focus-within, & .ag-cell-focus:not(.ag-cell-range-selected)":
@@ -586,7 +576,6 @@ const ResultsGridContent = forwardRef(function ResultsGridContent(
               bgcolor: "background.paper",
               border: "1px solid",
               borderColor: "divider",
-              boxShadow: 1,
               typography: "s3",
               fontWeight: 500,
               color: "text.secondary",

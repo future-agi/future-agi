@@ -145,7 +145,7 @@ export default function ExperimentEvalsCard({
                 width={16}
               />
             }
-            sx={{ typography: "s1", fontWeight: 600, px: 0.5 }}
+            sx={{ typography: "s1", px: 0.5 }}
           >
             {`Evals from ${exp.experimentName ?? "the latest experiment"}`}
           </Button>
@@ -155,7 +155,7 @@ export default function ExperimentEvalsCard({
               label={`From ${tag}`}
               variant="outlined"
               data-testid="borrowed-evals-badge"
-              sx={{ height: 20, typography: "s3", color: "text.secondary" }}
+              sx={{ color: "text.secondary" }}
             />
           ) : null}
         </Stack>
@@ -245,11 +245,6 @@ export default function ExperimentEvalsCard({
                                   ? VOCAB.checkChip
                                   : VOCAB.judgeChip
                               }
-                              sx={{
-                                height: 18,
-                                borderRadius: 0.5,
-                                typography: "s3",
-                              }}
                             />
                           ) : null}
                         </Stack>

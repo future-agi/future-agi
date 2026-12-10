@@ -4,7 +4,6 @@ import {
   Box,
   Button,
   CircularProgress,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -13,6 +12,7 @@ import {
   Stack,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import PropTypes from "prop-types";
 import React from "react";
 import { useController, useWatch } from "react-hook-form";
@@ -115,7 +115,7 @@ const ExperimentTypeSelect = ({ control, onChange, disabled }) => {
   const toLabel = typeOptions.find((x) => x.value === pending)?.label;
   return (
     <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-      <Dialog
+      <ClosableDialog
         open={Boolean(pending)}
         onClose={() => setPending(null)}
         data-testid="type-switch-confirm"
@@ -140,7 +140,7 @@ const ExperimentTypeSelect = ({ control, onChange, disabled }) => {
             {`Switch and remove ${dropped === 1 ? "the run" : "them"}`}
           </Button>
         </DialogActions>
-      </Dialog>
+      </ClosableDialog>
       <Typography typography="s2" color="text.secondary">
         Experiment type
       </Typography>

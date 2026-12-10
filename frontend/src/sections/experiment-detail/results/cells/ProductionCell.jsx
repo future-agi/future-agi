@@ -41,7 +41,7 @@ export const ProductionCell = ({ data, context }) => {
           typography="s2"
           fontWeight={500}
           noWrap
-          sx={{ color: failed ? "red.600" : "green.600", minWidth: 0 }}
+          sx={{ color: failed ? "status.danger.fg" : "status.success.fg", minWidth: 0 }}
         >
           {/* IT-R5 G3 (S1): one line (compact rows) = what production
               replied; the criterion and turn are on hover. */}

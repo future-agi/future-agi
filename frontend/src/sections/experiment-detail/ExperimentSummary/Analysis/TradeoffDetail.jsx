@@ -194,9 +194,7 @@ export function TradeoffDetail({
                 to={c.kind === "errors" ? links.pill(c.pill) : undefined}
                 clickable={c.kind === "errors"}
                 sx={{
-                  height: 22,
                   typography: "s3",
-                  fontWeight: 500,
                   color: amber
                     ? theme.palette.amber?.[800] ?? theme.palette.warning.dark
                     : c.kind === "errors"
@@ -235,10 +233,8 @@ export function TradeoffDetail({
                     onClick={() => onRescore(c.rescore)}
                     sx={{
                       typography: "s3",
-                      fontWeight: 600,
                       minWidth: 0,
                       px: 0.75,
-                      height: 22,
                     }}
                   >
                     Re-score {c.rescore.run_label} on {c.rescore.version}

@@ -39,11 +39,7 @@ const SplitSelect = ({ splits, value, onChange }) => {
         onClick={(e) => setAnchor(e.currentTarget)}
         endIcon={<Iconify icon="mingcute:down-line" width={16} />}
         sx={{
-          height: 32,
           borderColor: "divider",
-          typography: "s2",
-          fontWeight: 600,
-          borderRadius: "4px",
         }}
       >
         Split: {label}

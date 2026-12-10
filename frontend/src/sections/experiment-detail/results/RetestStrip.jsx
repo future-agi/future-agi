@@ -14,7 +14,7 @@ export default function RetestStrip({ summary, runLabel, onShowStill }) {
   // or green on a partial answer (`2 of 6 scored so far`).
   const pending = summary.notScored > 0;
   const bad = !pending && summary.stillFail > 0;
-  const tone = pending ? "text.secondary" : bad ? "red.600" : "green.600";
+  const tone = pending ? "text.secondary" : bad ? "status.danger.fg" : "status.success.fg";
   const scored = summary.total - summary.notScored;
   const text = pending
     ? `Re-test of ${summary.total} production ${summary.total === 1 ? "failure" : "failures"}: ${scored} of ${summary.total} scored so far (${summary.nowPass} pass, ${summary.stillFail} fail) · the answer when all are scored`
@@ -67,7 +67,6 @@ export default function RetestStrip({ summary, runLabel, onShowStill }) {
           onClick={() => onShowStill(summary.stillIds)}
           data-testid="results-retest-still"
           sx={{
-            height: 24,
             px: 1,
             typography: "s2",
             flexShrink: 0,

@@ -306,7 +306,6 @@ export const CellAction = ({ title, icon, onClick, className }) => (
         bgcolor: "background.paper",
         border: "1px solid",
         borderColor: "divider",
-        borderRadius: 0.5,
         "&:hover": { bgcolor: "action.hover" },
       }}
     >

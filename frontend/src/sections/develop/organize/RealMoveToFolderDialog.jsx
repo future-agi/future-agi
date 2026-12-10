@@ -3,7 +3,6 @@ import PropTypes from "prop-types";
 import {
   Alert,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -11,6 +10,7 @@ import {
   ListItemButton,
   ListItemText,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import {
   folderErrorSentence,
   moveDatasetsToFolder,
@@ -42,7 +42,7 @@ export default function RealMoveToFolderDialog({ datasets, onClose, onDone }) {
     }
   };
   return (
-    <Dialog
+    <ClosableDialog
       open
       onClose={busy ? undefined : onClose}
       fullWidth
@@ -93,7 +93,7 @@ export default function RealMoveToFolderDialog({ datasets, onClose, onDone }) {
           Move
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 

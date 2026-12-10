@@ -63,7 +63,7 @@ const Item = ({
   label,
   onClick,
   disabled,
-  danger,
+  danger: _danger,
   tip,
   reason,
   endIcon,
@@ -82,7 +82,6 @@ const Item = ({
       aria-describedby={reason ? reasonId : undefined}
       sx={{
         typography: "s1",
-        color: danger ? "error.main" : undefined,
         ...(reason && {
           alignItems: "flex-start",
           "&.Mui-disabled": { opacity: 1 },
@@ -682,8 +681,6 @@ const RunRowMenu = (params) => {
           sx={{
             color: "text.secondary",
             bgcolor: "background.paper",
-            width: 26,
-            height: 26,
             "&:hover": { bgcolor: "action.hover" },
           }}
         >

@@ -4,11 +4,11 @@ import {
   Box,
   ButtonBase,
   Collapse,
-  Dialog,
   IconButton,
   Stack,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { alpha } from "@mui/material/styles";
 import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
@@ -19,7 +19,7 @@ import { fDateTime } from "src/utils/format-time";
 import { roleLabel } from "src/sections/develop-detail/TaskSuite/itemModel";
 import { normalizeToolCall, toolCallText, toolOutcome } from "./toolCallModel";
 
-const TONE = { ok: "green.600", error: "red.600" };
+const TONE = { ok: "status.success.fg", error: "status.danger.fg" };
 
 /** A recorded tool call: collapsed chip `lookup_order(order_id="8830") → 404`. */
 const ToolCallChip = ({ call, messages }) => {
@@ -43,11 +43,10 @@ const ToolCallChip = ({ call, messages }) => {
           px: 0.75,
           borderRadius: 0.75,
           border: "1px solid",
-          borderColor: (t) =>
-            alpha(
-              out.tone === "error" ? t.palette.red[600] : t.palette.green[600],
-              0.4,
-            ),
+          borderColor:
+            out.tone === "error"
+              ? "status.danger.border"
+              : "status.success.border",
           bgcolor: "background.paper",
           fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
           typography: "s3",
@@ -199,19 +198,12 @@ const Attachment = ({ item, transcript }) => {
           />
         </ButtonBase>
       </CustomTooltip>
-      <Dialog open={zoom} onClose={() => setZoom(false)} maxWidth="md">
+      <ClosableDialog open={zoom} onClose={() => setZoom(false)} maxWidth="md">
         <Stack sx={{ p: 1.5 }} gap={1}>
           <Stack direction="row" alignItems="center">
             <Typography typography="s1" fontWeight={600} sx={{ flex: 1 }}>
               {item.name ?? "Image"}
             </Typography>
-            <IconButton
-              size="small"
-              aria-label="Close"
-              onClick={() => setZoom(false)}
-            >
-              <Iconify icon="mdi:close" width={18} />
-            </IconButton>
           </Stack>
           <Box
             component="img"
@@ -220,7 +212,7 @@ const Attachment = ({ item, transcript }) => {
             sx={{ maxWidth: "80vw", maxHeight: "75vh", borderRadius: 1 }}
           />
         </Stack>
-      </Dialog>
+      </ClosableDialog>
     </>
   );
 };
@@ -244,9 +236,8 @@ const EvalBadge = ({ verdict }) => {
         borderRadius: 0.5,
         typography: "s3",
         fontWeight: 600,
-        bgcolor: (t) =>
-          alpha(pass ? t.palette.green[600] : t.palette.red[600], 0.12),
-        color: pass ? "green.600" : "red.600",
+        bgcolor: pass ? "status.success.bg" : "status.danger.bg",
+        color: pass ? "status.success.fg" : "status.danger.fg",
       }}
     >
       <Iconify icon={pass ? "mdi:check" : "mdi:close"} width={12} />
@@ -305,7 +296,7 @@ const ConversationThread = ({
               <Typography
                 typography="s3"
                 fontWeight={600}
-                color="red.600"
+                color="status.danger.fg"
                 data-testid="failing-turn-label"
                 sx={{ maxWidth: compact ? "92%" : "84%", textAlign: "right" }}
               >
@@ -316,7 +307,7 @@ const ConversationThread = ({
                 <Typography
                   typography="s3"
                   fontWeight={600}
-                  color="red.600"
+                  color="status.danger.fg"
                   data-testid="failing-turn-label"
                 >
                   First failing turn
@@ -333,10 +324,12 @@ const ConversationThread = ({
                 borderRadius: 1.5,
                 border: "1px solid",
                 borderColor:
-                  marked || failNote?.turn === t.n ? "red.600" : "divider",
+                  marked || failNote?.turn === t.n
+                    ? "status.danger.border"
+                    : "divider",
                 bgcolor: (th) =>
                   marked
-                    ? alpha(th.palette.red[600], 0.06)
+                    ? th.palette.status.danger.bg
                     : agent
                       ? alpha(th.palette.primary.main, 0.06)
                       : th.palette.background.neutral,

@@ -44,8 +44,7 @@ const KvRow = ({ field, mode, edit }) => {
       sx={{
         borderTop: "1px solid",
         borderColor: "divider",
-        borderLeft: "3px solid",
-        borderLeftColor: edited ? "amber.500" : "transparent",
+        bgcolor: edited ? "status.warning.bg" : "transparent",
         "&:first-of-type": { borderTop: 0 },
       }}
     >

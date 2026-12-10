@@ -186,7 +186,6 @@ const HumanReviewTab = ({
                   startIcon={
                     <Iconify icon="mdi:account-check-outline" width={16} />
                   }
-                  sx={{ typography: "s2", fontWeight: 600 }}
                 >
                   {queue.pending
                     ? `Review ${queue.pending} pending`

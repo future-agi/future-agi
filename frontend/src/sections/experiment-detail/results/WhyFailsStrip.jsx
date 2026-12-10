@@ -190,7 +190,6 @@ export default function WhyFailsStrip(props) {
           onClick={() => navigate(traceHref)}
           data-testid="results-why-compare"
           sx={{
-            height: 24,
             px: 1,
             typography: "s2",
             flexShrink: 0,
@@ -208,7 +207,6 @@ export default function WhyFailsStrip(props) {
           startIcon={<Iconify icon="mdi:source-branch" width={14} />}
           data-testid="results-why-fix"
           sx={{
-            height: 24,
             px: 1,
             typography: "s2",
             flexShrink: 0,

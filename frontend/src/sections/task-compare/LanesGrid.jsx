@@ -405,7 +405,6 @@ const LanesGrid = forwardRef(function LanesGrid(
               border: "1px solid",
               borderColor: "divider",
               color: "text.secondary",
-              boxShadow: 1,
               ...(fit && { pointerEvents: "none" }),
             }}
           >

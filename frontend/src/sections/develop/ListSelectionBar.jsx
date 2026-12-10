@@ -1,6 +1,6 @@
 import React from "react";
 import PropTypes from "prop-types";
-import { Box, Button, Divider, Paper, Typography } from "@mui/material";
+import { Box, Button, Divider, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { KeyCap } from "src/sections/common/ux/KeyCap";
@@ -24,8 +24,7 @@ export default function ListSelectionBar({
   if (!count) return null;
   const btn = { typography: "s2", textTransform: "none", whiteSpace: "nowrap" };
   return (
-    <Paper
-      elevation={8}
+    <Box
       role="region"
       aria-label="Selection actions"
       sx={{
@@ -40,8 +39,10 @@ export default function ListSelectionBar({
         px: 1.5,
         py: 0.75,
         borderRadius: 1.5,
+        bgcolor: "background.paper",
         border: "1px solid",
         borderColor: "divider",
+        boxShadow: (t) => t.shadows[8],
         maxWidth: "calc(100% - 32px)",
       }}
     >
@@ -131,7 +132,7 @@ export default function ListSelectionBar({
         <Box component="span">Clear</Box>
         <KeyCap>Esc</KeyCap>
       </Button>
-    </Paper>
+    </Box>
   );
 }
 

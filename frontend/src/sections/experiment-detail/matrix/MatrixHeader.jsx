@@ -378,7 +378,7 @@ export function MatrixToolbar({
             />
           }
           data-testid={`matrix-choice-chip-${c.id}`}
-          sx={{ height: 24, typography: "s2" }}
+          sx={{ typography: "s2" }}
         />
       ))}
       {heatLegend ? (
@@ -450,13 +450,11 @@ export function MatrixToolbar({
         endIcon={<Iconify icon="mdi:chevron-down" width={14} />}
         data-testid="matrix-show-more"
         sx={{
-          height: 30,
           px: 1,
           typography: "s2",
           whiteSpace: "nowrap",
           color: moreSelected ? "text.primary" : "text.secondary",
           bgcolor: moreSelected ? "action.selected" : "transparent",
-          fontWeight: moreSelected ? 500 : 400,
         }}
       >
         {moreSelected
@@ -507,7 +505,7 @@ export function MatrixToolbar({
             color="primary"
             startIcon={<Iconify icon="mdi:compare-horizontal" width={16} />}
             onClick={() => onReview(showOpt.rail)}
-            sx={{ height: 30, typography: "s2", whiteSpace: "nowrap" }}
+            sx={{ typography: "s2", whiteSpace: "nowrap" }}
             data-testid="matrix-review-side-by-side"
           >
             {`Review ${fmtCount(reviewCount, "task")} side by side`}
@@ -1053,8 +1051,6 @@ export function MatrixColumnHeader({
             color={isBaseline ? "primary" : "default"}
             variant="outlined"
             sx={{
-              height: "auto",
-              minHeight: 18,
               maxWidth: "100%",
               typography: "s3",
               "& .MuiChip-label": {
@@ -1094,7 +1090,7 @@ export function MatrixColumnHeader({
                 "aria-label": `Pick ${run?.label ?? "run"} to compare`,
               }}
               data-testid="matrix-pick-run"
-              sx={{ p: 0.5, "& .MuiSvgIcon-root": { fontSize: 18 } }}
+              sx={{ p: 0.5 }}
             />
           ) : null}
           {onRemove ? (
@@ -1372,7 +1368,6 @@ export function MatrixColumnHeader({
               label="Text only"
               data-testid="text-only-chip"
               sx={{
-                height: 16,
                 mr: "auto",
                 typography: "s3",
                 "& .MuiChip-label": { px: 0.5 },

@@ -112,7 +112,7 @@ const ViewDetailsModal = ({
           transform: "translate(-50%, -50%)",
           width: "30%",
           bgcolor: "background.paper",
-          boxShadow: 24,
+          boxShadow: (t) => t.shadows[24],
           borderRadius: theme.spacing(1.5),
           padding: theme.spacing(2.5),
           display: "flex",
@@ -171,7 +171,7 @@ const ViewDetailsModal = ({
                 sx={{ borderRadius: 1 }}
               />
             ) : evalData?.status === "error" ? (
-              <Typography sx={{ color: "red.700", margin: "8px" }}>
+              <Typography sx={{ color: "status.danger.fg", margin: "8px" }}>
                 error
               </Typography>
             ) : evalData?.output_type === OutputTypes.NUMERIC ? (
@@ -187,7 +187,6 @@ const ViewDetailsModal = ({
                     margin: "5px",
                     backgroundColor: "action.hover",
                     color: "primary.main",
-                    fontWeight: "400",
                     pointerEvents: "none",
                     "&:hover": {
                       color: "primary.main",
@@ -284,9 +283,9 @@ const ViewDetailsModal = ({
                     display: "flex",
                     flexDirection: "column",
                     gap: 1,
-                    bgcolor: "red.o5",
+                    bgcolor: "status.danger.bg",
                     border: "1px solid",
-                    borderColor: "red.200",
+                    borderColor: "status.danger.border",
                     borderRadius: theme.spacing(0.5),
                     padding: 2,
                   }}
@@ -308,11 +307,11 @@ const ViewDetailsModal = ({
                     >
                       <Iconify
                         icon="uil:exclamation-triangle"
-                        color="red.500"
+                        color="status.danger.fg"
                         width={20}
                       />
                       <Typography
-                        color="red.500"
+                        color="status.danger.fg"
                         fontSize={14}
                         fontWeight={500}
                       >
@@ -345,7 +344,7 @@ const ViewDetailsModal = ({
                   </Box>
                   {evalData?.metadata?.reason && (
                     <Typography
-                      color="red.700"
+                      color="status.danger.fg"
                       fontSize={13}
                       fontWeight={400}
                       sx={{

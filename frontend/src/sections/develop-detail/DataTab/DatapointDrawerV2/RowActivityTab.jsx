@@ -274,8 +274,6 @@ const RowActivityTab = ({ datasetId, rowId, onOpenVersion }) => {
                 data-testid={`activity-chip-${f.key}`}
                 onClick={() => setView({ ract: on ? "all" : f.key })}
                 sx={{
-                  height: 24,
-                  typography: "s2",
                   fontVariantNumeric: "tabular-nums",
                   ...(!on && { borderColor: "divider" }),
                 }}
@@ -347,8 +345,6 @@ const RowActivityTab = ({ datasetId, rowId, onOpenVersion }) => {
                   data-testid={`comment-status-${f.key}`}
                   onClick={() => setView({ rcs: f.key })}
                   sx={{
-                    height: 22,
-                    typography: "s3",
                     fontVariantNumeric: "tabular-nums",
                     ...(!on && { borderColor: "divider" }),
                   }}

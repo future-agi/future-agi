@@ -209,7 +209,7 @@ function ChangeRunsButton({
         onClick={() => setOpen(true)}
         endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
         data-testid="leaderboard-change-runs"
-        sx={{ typography: "s2", height: 28, px: 1, whiteSpace: "nowrap" }}
+        sx={{ typography: "s2", px: 1, whiteSpace: "nowrap" }}
       >
         Change runs
       </Button>
@@ -262,7 +262,7 @@ function ChangeRunsButton({
                 color="primary"
                 onClick={() => setOpen(false)}
                 data-testid="leaderboard-change-runs-compare"
-                sx={{ height: 28, whiteSpace: "nowrap" }}
+                sx={{ whiteSpace: "nowrap" }}
               >
                 Compare
               </Button>
@@ -1088,7 +1088,7 @@ export default function LeaderboardAnswer({
                 variant="outlined"
                 color="primary"
                 data-testid="compare-latest-previous"
-                sx={{ whiteSpace: "nowrap", height: 28 }}
+                sx={{ whiteSpace: "nowrap" }}
               >
                 Compare these two
               </Button>
@@ -1101,7 +1101,7 @@ export default function LeaderboardAnswer({
             onClick={() => setMore((m) => !m)}
             aria-expanded={more}
             data-testid="leaderboard-more"
-            sx={{ typography: "s2", height: 28, px: 1, whiteSpace: "nowrap" }}
+            sx={{ typography: "s2", px: 1, whiteSpace: "nowrap" }}
           >
             {more ? "Less" : moreCount ? `+${moreCount} more` : "More"}
           </Button>
@@ -1226,7 +1226,7 @@ function LatestChip({ latest }) {
           color="primary"
           data-testid="latest-vs-baseline"
           aria-label={`Latest vs baseline: ${pair}`}
-          sx={{ whiteSpace: "nowrap", height: 28, px: 1, minWidth: 0 }}
+          sx={{ whiteSpace: "nowrap", px: 1, minWidth: 0 }}
         >
           {`Latest ${pair}`}
         </Button>
@@ -1242,7 +1242,7 @@ function LatestChip({ latest }) {
             aria-expanded={open}
             onClick={() => setOpen(true)}
             data-testid="latest-vs-baseline-menu"
-            sx={{ height: 28, minWidth: 0, px: 0.25 }}
+            sx={{ minWidth: 0, px: 0.25 }}
           >
             <Iconify icon="mdi:chevron-down" width={16} />
           </Button>

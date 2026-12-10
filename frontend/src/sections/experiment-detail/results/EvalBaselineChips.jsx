@@ -140,7 +140,7 @@ const RunChips = ({
           color="inherit"
           disabled={isFetching || retryHeld}
           onClick={() => refetch()}
-          sx={{ height: 24, minWidth: 0, typography: "s2" }}
+          sx={{ minWidth: 0, typography: "s2" }}
         >
           Retry
         </Button>
@@ -335,7 +335,7 @@ const ComparedRuns = ({
               disabled={pin.isPending}
               onClick={() => pin.mutate(baselineId)}
               startIcon={<Iconify icon="mdi:pin-outline" width={14} />}
-              sx={{ height: 24, minWidth: 0, typography: "s2" }}
+              sx={{ minWidth: 0, typography: "s2" }}
             >
               {`Pin ${baselineLabel} as dataset baseline`}
             </Button>
@@ -354,7 +354,7 @@ const ComparedRuns = ({
             variant="outlined"
             label="Baseline"
             data-testid={`eval-baseline-tag-${currentPin}`}
-            sx={{ height: 20, typography: "s2" }}
+            sx={{ typography: "s2" }}
           />
           <Typography typography="s2" color="text.secondary">
             {pinLabel} is the pinned dataset baseline

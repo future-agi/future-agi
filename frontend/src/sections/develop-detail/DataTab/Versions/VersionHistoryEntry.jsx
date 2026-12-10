@@ -48,9 +48,9 @@ const MENU = [
 ];
 
 const DELTA_COLOR = {
-  added: "green.600",
-  modified: "blue.600",
-  deleted: "red.600",
+  added: "status.success.fg",
+  modified: "status.info.fg",
+  deleted: "status.danger.fg",
 };
 
 /**
@@ -122,7 +122,7 @@ const VersionHistoryEntry = ({
               bgcolor: "primary.main",
               color: "primary.contrastText",
               typography: "s3",
-              fontWeight: 700,
+              fontWeight: 600,
               lineHeight: "18px",
               textAlign: "center",
               flexShrink: 0,
@@ -241,7 +241,7 @@ const VersionHistoryEntry = ({
           >
             <Typography
               typography="s2"
-              color={r.failed ? "text.primary" : "green.700"}
+              color={r.failed ? "text.primary" : "status.success.fg"}
             >
               {r.line}
             </Typography>

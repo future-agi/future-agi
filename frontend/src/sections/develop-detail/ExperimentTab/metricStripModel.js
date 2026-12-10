@@ -19,20 +19,23 @@ import {
 } from "./leaderboardModel";
 import { costPerTask, fmtSecs1 } from "./leaderboardHeadline";
 import { waitingPhraseOf } from "src/sections/common/Runs/runLedger";
+import { dsPalette } from "src/theme/ds-tokens";
 
 /** URL view state of the strip: which score series, which percentile. */
 export const CHART_VIEW_DEFAULTS = { chart_eval: "", chart_lat: "p50" };
 
-// Validated with the dataviz palette checker (light: purple 500, orange 500,
-// blue 500, green 500; dark: purple 400 + the same three). Fixed order.
+const lightDs = dsPalette("light");
+const darkDs = dsPalette("dark");
+
+// Series colours come from the DS data palette (light & dark). Fixed order.
 export const SERIES_COLORS = {
-  light: ["#7857FC", "#E9690C", "#348AEF", "#00A251"],
-  dark: ["#856EFF", "#E9690C", "#348AEF", "#00A251"],
+  light: [lightDs.data[0], lightDs.data[5], lightDs.data[1], lightDs.data[2]],
+  dark: [darkDs.data[0], darkDs.data[5], darkDs.data[1], darkDs.data[2]],
 };
-// One hue, light -> dark, for p50 / p99.
+// One hue pair from DS status.info for p50 / p99.
 export const LATENCY_COLORS = {
-  light: ["#78B4F9", "#276DBD"],
-  dark: ["#559FF7", "#2E7CD6"],
+  light: [lightDs.status.info.solid, lightDs.status.info.fg],
+  dark: [darkDs.status.info.fg, darkDs.status.info.solid],
 };
 export const MAX_SCORE_SERIES = 4;
 

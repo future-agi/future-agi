@@ -55,18 +55,9 @@ const ChangePane = ({ dock }) => {
         onChange={(e, v) => patch({ tab: v })}
         variant="scrollable"
         sx={{
-          minHeight: 32,
           borderBottom: "1px solid",
           borderColor: "divider",
-          "& .MuiTab-root": {
-            minHeight: 32,
-            py: 0.5,
-            px: 1,
-            mr: 1.5,
-            minWidth: 0,
-            typography: "s2",
-            fontWeight: 500,
-          },
+          boxShadow: "none",
         }}
       >
         {tabs.map((t) => (

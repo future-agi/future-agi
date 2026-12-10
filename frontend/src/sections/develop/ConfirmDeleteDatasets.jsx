@@ -1,21 +1,20 @@
 import React from "react";
 import PropTypes from "prop-types";
 import {
-  Dialog,
   DialogTitle,
   DialogContent,
   DialogActions,
   Button,
   Typography,
-  IconButton,
   Box,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import Iconify from "src/components/iconify";
 import { LoadingButton } from "@mui/lab";
 
 const ConfirmDeleteDatasets = ({ open, onClose, onConfirm, isLoading }) => {
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       aria-labelledby="confirm-dialog-title"
@@ -43,9 +42,6 @@ const ConfirmDeleteDatasets = ({ open, onClose, onConfirm, isLoading }) => {
             />
             <Typography variant="h6">Delete Dataset</Typography>
           </Box>
-          <IconButton onClick={onClose}>
-            <Iconify icon="solar:close-linear" />
-          </IconButton>
         </Box>
       </DialogTitle>
 
@@ -68,7 +64,7 @@ const ConfirmDeleteDatasets = ({ open, onClose, onConfirm, isLoading }) => {
           Delete
         </LoadingButton>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

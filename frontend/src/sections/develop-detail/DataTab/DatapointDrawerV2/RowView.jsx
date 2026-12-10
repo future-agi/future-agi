@@ -125,7 +125,7 @@ const ROW_OVERLAY_SX = {
       zIndex: 6,
       borderLeft: "1px solid",
       borderColor: "divider",
-      boxShadow: "-12px 0 32px -12px rgba(0,0,0,0.18)",
+      boxShadow: (t) => t.shadows[16],
     },
   },
 };
@@ -1014,8 +1014,6 @@ const RowView = ({ grid, suppressed = false }) => {
                     data-testid="row-view-status"
                     label={`${ROW_STATUS_LABEL[statusShown.status] ?? statusShown.status}${statusShown.reason ? ` · ${statusShown.reason}` : ""}`}
                     sx={{
-                      height: 22,
-                      typography: "s3",
                       ml: 0.5,
                       maxWidth: 320,
                     }}

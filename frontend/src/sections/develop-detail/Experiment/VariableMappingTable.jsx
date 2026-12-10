@@ -385,8 +385,8 @@ const VariableMappingTable = ({
                               sx={{
                                 px: 0.5,
                                 borderRadius: 0.5,
-                                bgcolor: "purple.o10",
-                                color: "primary.main",
+                                bgcolor: "status.discovery.bg",
+                                color: "status.discovery.fg",
                               }}
                             >
                               {how === "meaning"
@@ -608,7 +608,7 @@ const VariableMappingTable = ({
             size="small"
             variant="outlined"
             onClick={() => setAllEmpty(status.unmapped)}
-            sx={{ typography: "s2", height: 24, px: 1 }}
+            sx={{ typography: "s2", px: 1 }}
           >
             {leaveEmptyLabel(status.unmapped.length)}
           </Button>
@@ -626,7 +626,7 @@ const VariableMappingTable = ({
                 );
                 setEditingConstant({ v: only, at: Date.now() });
               }}
-              sx={{ typography: "s2", height: 24, px: 1 }}
+              sx={{ typography: "s2", px: 1 }}
             >
               Same value…
             </Button>

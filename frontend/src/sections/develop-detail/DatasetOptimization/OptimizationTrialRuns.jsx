@@ -5,8 +5,9 @@
 // run as the dataset baseline (the existing commit and baseline doors).
 import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
-import { Box, Button, Chip, Link, Stack, Typography } from "@mui/material";
+import { Box, Button, Chip, Link, Stack, Typography, useTheme } from "@mui/material";
 import { LoadingButton } from "@mui/lab";
+import { seriesColor } from "src/theme/data-colors";
 import {
   CartesianGrid,
   Legend,
@@ -32,6 +33,7 @@ import {
 
 const OptimizationTrialRuns = ({ optimization }) => {
   const w6 = optimization?.w6;
+  const theme = useTheme();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [promoted, setPromoted] = useState(null);
@@ -153,14 +155,21 @@ const OptimizationTrialRuns = ({ optimization }) => {
               type="linear"
               dataKey="score"
               name="Trial score"
-              stroke="#7857FC"
+              stroke={
+                Array.isArray(theme.palette.data)
+                  ? seriesColor(theme, 0)
+                  : theme.palette.primary.main
+              }
               dot
             />
             <Line
               type="stepAfter"
               dataKey="best"
               name="Best so far"
-              stroke="#1BA672"
+              stroke={
+                theme.palette.status?.success?.solid ??
+                theme.palette.success.main
+              }
               strokeWidth={2}
               dot={false}
             />

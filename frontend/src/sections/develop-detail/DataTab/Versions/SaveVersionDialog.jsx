@@ -5,7 +5,6 @@ import {
   Autocomplete,
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -15,6 +14,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { LoadingButton } from "@mui/lab";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
@@ -297,7 +297,7 @@ const SaveVersionDialog = ({ open, datasetId, onClose, onSaved }) => {
   const hasCellDiffs = cs.ops.some((o) => o.op === "update_cell");
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={save.isPending ? undefined : onClose}
       maxWidth={false}
@@ -313,6 +313,22 @@ const SaveVersionDialog = ({ open, datasetId, onClose, onSaved }) => {
         },
       }}
     >
+      {save.isPending && (
+        <IconButton
+          size="small"
+          aria-label="Close"
+          disabled
+          sx={{
+            position: "absolute",
+            top: 12,
+            right: 12,
+            zIndex: 1,
+            color: "text.secondary",
+          }}
+        >
+          <Iconify icon="solar:close-linear" width={18} />
+        </IconButton>
+      )}
       <DialogTitle sx={{ p: 2, pb: 1 }}>
         <Stack direction="row" alignItems="center" gap={1}>
           <Typography typography="m2" fontWeight="fontWeightBold">
@@ -320,13 +336,6 @@ const SaveVersionDialog = ({ open, datasetId, onClose, onSaved }) => {
           </Typography>
           <VersionNumber number={nextNumber} />
           <Box sx={{ flex: 1 }} />
-          <IconButton
-            onClick={onClose}
-            disabled={save.isPending}
-            aria-label="Close"
-          >
-            <Iconify icon="mdi:close" />
-          </IconButton>
         </Stack>
         <Typography typography="s2" color="text.secondary" sx={{ mt: 0.25 }}>
           {countsText || "No changes"}
@@ -719,7 +728,7 @@ const SaveVersionDialog = ({ open, datasetId, onClose, onSaved }) => {
           </span>
         </CustomTooltip>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

@@ -351,7 +351,7 @@ const ExperimentBarSummaryRightSection = ({
                     }),
                   )
                 }
-                sx={{ height: 30, typography: "s2", fontWeight: 500 }}
+                sx={{ typography: "s2" }}
               />
             )}
             {onlyRun && (

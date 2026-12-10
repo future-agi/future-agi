@@ -51,7 +51,6 @@ export default function BottomDock({
         bgcolor: "background.paper",
         display: "flex",
         flexDirection: "column",
-        boxShadow: "0 -2px 8px rgba(0,0,0,0.04)",
       }}
     >
       <Stack

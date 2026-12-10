@@ -124,16 +124,12 @@ const mod = (n, m) => ((n % m) + m) % m;
 
 export const getColorByIndex = (index) => {
   const colors = [
-    { bg: "primary.lighter", text: "primary.light" },
-    { bg: "primary.lighter", text: "primary.dark" },
-    { bg: "orange.100", text: "orange.400" },
-    { bg: "orange.200", text: "orange.700" },
-    { bg: "green.100", text: "green.400" },
-    { bg: "green.200", text: "green.700" },
-    { bg: "blue.100", text: "blue.400" },
-    { bg: "blue.200", text: "blue.700" },
-    { bg: "pink.100", text: "pink.400" },
-    { bg: "pink.200", text: "pink.700" },
+    { bg: "status.discovery.bg", text: "status.discovery.fg" },
+    { bg: "status.warning.bg", text: "status.warning.fg" },
+    { bg: "status.success.bg", text: "status.success.fg" },
+    { bg: "status.info.bg", text: "status.info.fg" },
+    { bg: "status.danger.bg", text: "status.danger.fg" },
+    { bg: "status.neutral.bg", text: "status.neutral.fg" },
   ];
   return colors[mod(index, colors.length)];
 };

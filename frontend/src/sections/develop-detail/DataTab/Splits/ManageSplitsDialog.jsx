@@ -3,7 +3,6 @@ import PropTypes from "prop-types";
 import {
   Box,
   Button,
-  Dialog,
   DialogContent,
   DialogTitle,
   IconButton,
@@ -18,6 +17,7 @@ import {
   Typography,
   useTheme,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { LoadingButton } from "@mui/lab";
 import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
@@ -237,7 +237,7 @@ const ManageSplitsDialog = ({ datasetId }) => {
 
   return (
     <>
-      <Dialog
+      <ClosableDialog
         open={open}
         onClose={() => setOpen(false)}
         maxWidth={false}
@@ -252,9 +252,6 @@ const ManageSplitsDialog = ({ datasetId }) => {
             <Typography typography="m3" fontWeight="fontWeightSemiBold">
               Manage splits
             </Typography>
-            <IconButton onClick={() => setOpen(false)} aria-label="Close">
-              <Iconify icon="mdi:close" />
-            </IconButton>
           </Stack>
           <Typography typography="s2" color="text.secondary">
             Splits are named subsets of current rows. A row can be in several.
@@ -408,7 +405,7 @@ const ManageSplitsDialog = ({ datasetId }) => {
             </Button>
           </Stack>
         </DialogContent>
-      </Dialog>
+      </ClosableDialog>
       <ConfirmDialog
         open={Boolean(confirm)}
         onClose={() => setConfirm(null)}

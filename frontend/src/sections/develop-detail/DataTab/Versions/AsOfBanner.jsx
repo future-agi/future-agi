@@ -487,14 +487,6 @@ const AsOfLine = ({
           onChange={(_, v) =>
             v && setView(datasetId, { compare: v, change: null })
           }
-          sx={{
-            "& .MuiToggleButton-root": {
-              typography: "s2",
-              py: 0.25,
-              textTransform: "none",
-              height: 28,
-            },
-          }}
         >
           <ToggleButton value="since">
             <CustomTooltip

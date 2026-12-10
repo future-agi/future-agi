@@ -1,7 +1,6 @@
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -9,6 +8,7 @@ import {
   Link,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import PropTypes from "prop-types";
 import { v1LineText } from "./v1Line";
 import { useEffect, useMemo, useState } from "react";
@@ -384,15 +384,32 @@ const UploadFileModal = ({ open, onClose, refreshGrid, onDone }) => {
     }) ?? serverBlock;
 
   return (
-    <Dialog
+    <ClosableDialog
+      closeLabel="Close upload"
       open={open}
-      onClose={() => onCloseClick()}
+      onClose={isPending ? undefined : () => onCloseClick()}
       maxWidth={parsed ? "lg" : false}
       PaperProps={{ sx: { maxWidth: parsed ? undefined : 720 } }}
       fullWidth
       aria-labelledby="upload-file-dialog-title"
       aria-describedby="upload-file-dialog-description"
     >
+      {isPending && (
+        <IconButton
+          size="small"
+          aria-label="Close upload"
+          disabled
+          sx={{
+            position: "absolute",
+            top: 12,
+            right: 12,
+            zIndex: 1,
+            color: "text.secondary",
+          }}
+        >
+          <Iconify icon="solar:close-linear" width={18} />
+        </IconButton>
+      )}
       <Box sx={{ padding: 2 }}>
         {/* Its own id: without one, DialogTitle takes the dialog's
             aria-labelledby id, and the dialog's name would read the whole
@@ -423,13 +440,6 @@ const UploadFileModal = ({ open, onClose, refreshGrid, onDone }) => {
             >
               Upload a file
             </Typography>
-            <IconButton
-              aria-label="Close upload"
-              onClick={() => onCloseClick()}
-              disabled={isPending}
-            >
-              <Iconify icon="solar:close-linear" color="text.primary" />
-            </IconButton>
           </Box>
           <HelperText
             id="upload-file-dialog-description"
@@ -533,7 +543,6 @@ const UploadFileModal = ({ open, onClose, refreshGrid, onDone }) => {
                       background: (theme) => theme.palette.divider,
                       color: "text.primary",
                       borderColor: "text.disabled",
-                      borderRadius: (theme) => theme.spacing(1),
                     }}
                   >
                     Browse files
@@ -743,7 +752,7 @@ const UploadFileModal = ({ open, onClose, refreshGrid, onDone }) => {
           </Button>
         }
       />
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

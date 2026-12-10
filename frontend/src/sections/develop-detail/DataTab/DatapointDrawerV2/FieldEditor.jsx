@@ -131,15 +131,7 @@ const FieldEditor = ({ dataType, value, onApply, onCancel, applyRef }) => {
           value={format}
           onChange={(_, v) => switchFormat(v)}
           aria-label="Edit as"
-          sx={{
-            alignSelf: "flex-start",
-            "& .MuiToggleButton-root": {
-              py: 0,
-              px: 1,
-              typography: "s3",
-              height: 24,
-            },
-          }}
+          sx={{ alignSelf: "flex-start" }}
         >
           <ToggleButton value="json">JSON</ToggleButton>
           <ToggleButton value="yaml">YAML</ToggleButton>
@@ -260,7 +252,7 @@ const FieldEditor = ({ dataType, value, onApply, onCancel, applyRef }) => {
               alignItems="center"
               gap={0.5}
               data-testid="field-editor-json"
-              sx={{ color: "green.600", flexShrink: 0 }}
+              sx={{ color: "status.success.fg", flexShrink: 0 }}
             >
               <Iconify icon="mdi:check-circle-outline" width={14} />
               <Typography typography="s2" color="inherit">

@@ -4,7 +4,6 @@ import {
   Box,
   Button,
   CircularProgress,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -15,6 +14,7 @@ import {
   MenuItem,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import Iconify from "src/components/iconify";
 import axios, { endpoints } from "src/utils/axios";
@@ -127,7 +127,7 @@ const DatasetEvalTaskBridge = ({
         onClick={(e) => setMenuAnchor(e.currentTarget)}
         startIcon={<Iconify icon="solar:play-circle-linear" width={15} />}
         endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={13} />}
-        sx={{ textTransform: "none", whiteSpace: "nowrap" }}
+        sx={{ whiteSpace: "nowrap" }}
       >
         Run Eval Task
       </Button>
@@ -145,7 +145,7 @@ const DatasetEvalTaskBridge = ({
         </MenuItem>
       </Menu>
 
-      <Dialog
+      <ClosableDialog
         open={attachDialogOpen}
         onClose={() => !attachingTaskId && setAttachDialogOpen(false)}
         maxWidth="xs"
@@ -192,7 +192,7 @@ const DatasetEvalTaskBridge = ({
             New Eval Task
           </Button>
         </DialogActions>
-      </Dialog>
+      </ClosableDialog>
     </>
   );
 };

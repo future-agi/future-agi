@@ -4,7 +4,6 @@ import { useParams, useSearchParams } from "react-router-dom";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -12,6 +11,7 @@ import {
   Stack,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { closeSnackbar, enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
 import { latestOf, useDatasetVersions } from "src/api/develop/dataset-versions";
@@ -88,7 +88,7 @@ const GateDialog = ({ gate, onClose, onSaveFirst }) => {
   };
 
   return (
-    <Dialog
+    <ClosableDialog
       open
       maxWidth={false}
       onClose={onClose}
@@ -104,9 +104,6 @@ const GateDialog = ({ gate, onClose, onSaveFirst }) => {
             <Typography typography="m2" fontWeight="fontWeightBold">
               {experiment ? "Save your changes first?" : "Unsaved changes"}
             </Typography>
-            <IconButton onClick={onClose} aria-label="Close">
-              <Iconify icon="mdi:close" />
-            </IconButton>
           </Stack>
         </DialogTitle>
         <DialogContent sx={{ p: 0, mt: 1, color: "text.secondary" }}>
@@ -170,7 +167,7 @@ const GateDialog = ({ gate, onClose, onSaveFirst }) => {
           </Button>
         </DialogActions>
       </Box>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 
@@ -216,7 +213,6 @@ const PendingChangesGate = () => {
                 closeSnackbar(id);
                 openHistory();
               }}
-              sx={{ fontWeight: 600 }}
             >
               View history
             </Button>

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
-import { Box, Stack, Typography, useTheme } from "@mui/material";
+import { Box, Stack, Typography } from "@mui/material";
 import {
   defaultBodyTemplate,
   unknownColumns,
@@ -81,7 +81,6 @@ const HttpRunForm = ({
   const isGet = isGetMethod(method);
   // CR#32: validate on blur (and after a Next attempt), not only on Next.
   const [urlTouched, setUrlTouched] = useState(false);
-  const isDark = useTheme().palette.mode === "dark";
   const urlHint = urlTouched || showErrors ? httpUrlHint(url) : null;
   const columns = useMemo(
     () =>
@@ -197,7 +196,7 @@ const HttpRunForm = ({
             bgcolor: "background.paper",
             ...(urlHint?.level === "warning" && {
               "& .MuiFormHelperText-root": {
-                color: isDark ? "orange.400" : "orange.700",
+                color: "status.warning.fg",
               },
             }),
           }}

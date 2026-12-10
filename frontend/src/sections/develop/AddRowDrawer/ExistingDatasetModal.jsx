@@ -3,7 +3,6 @@ import {
   Button,
   ClickAwayListener,
   Collapse,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -14,6 +13,7 @@ import {
   Typography,
   useTheme,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import PropTypes from "prop-types";
 import { v1LineText } from "../AddDatasetDrawer/v1Line";
 import React, { useEffect, useId, useMemo, useState } from "react";
@@ -912,7 +912,7 @@ const ExistingDatasetModal = ({
               </Box>
             </Box>
 
-            <Dialog
+            <ClosableDialog closeLabel="Close new column"
               open={Boolean(openCreateColumn)}
               onClose={() => setOpenCreateColumn("")}
               maxWidth={false}
@@ -929,12 +929,6 @@ const ExistingDatasetModal = ({
                 <Typography fontWeight="fontWeightBold" variant="m2">
                   Create New Column
                 </Typography>
-                <IconButton
-                  onClick={() => setOpenCreateColumn("")}
-                  aria-label="Close new column"
-                >
-                  <Iconify icon="solar:close-linear" />
-                </IconButton>
               </DialogTitle>
               <form onSubmit={handleFormSubmit(onSubmitCreateColumn)}>
                 <DialogContent
@@ -970,7 +964,7 @@ const ExistingDatasetModal = ({
                   </LoadingButton>
                 </DialogActions>
               </form>
-            </Dialog>
+            </ClosableDialog>
 
             <ConfirmDialog
               open={isDialogOpen}

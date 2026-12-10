@@ -344,9 +344,6 @@ export default function PathsTable({
               borderBottom: "1px solid",
               borderColor: "divider",
               bgcolor: on ? "action.selected" : "transparent",
-              boxShadow: on
-                ? (t) => `inset 3px 0 0 ${t.palette.primary.main}`
-                : "none",
               "&:hover": { bgcolor: on ? "action.selected" : "action.hover" },
               "& > *": cellSx,
             }}
@@ -366,7 +363,6 @@ export default function PathsTable({
                       size="small"
                       label={`${r.chip === "new" ? "New in" : "Gone in"} ${labels.b}`}
                       sx={{
-                        height: 18,
                         typography: "s3",
                         color: "text.primary",
                         bgcolor: (t) =>
@@ -404,10 +400,7 @@ export default function PathsTable({
                             onFix?.(r);
                           }}
                           sx={{
-                            height: 24,
                             px: 1,
-                            typography: "s3",
-                            fontWeight: 600,
                             whiteSpace: "nowrap",
                           }}
                         >

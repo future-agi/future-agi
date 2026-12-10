@@ -3,20 +3,18 @@ import {
   Alert,
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   MenuItem,
   TextField,
   Typography as MuiTypography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import PropTypes from "prop-types";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import Iconify from "src/components/iconify";
 import HelperText from "src/sections/develop-detail/Common/HelperText";
 import { refusalSentence } from "src/sections/develop-detail/DataTab/Versions/classicWrites";
 import axios, { endpoints } from "src/utils/axios";
@@ -166,7 +164,6 @@ const DatasetTransferDialog = ({ open, onClose, refreshGrid, selected }) => {
               size="small"
               color="inherit"
               onClick={() => switchWorkspace(to, currentWorkspaceId)}
-              sx={{ fontWeight: 600 }}
             >
               Switch workspace
             </Button>
@@ -211,7 +208,7 @@ const DatasetTransferDialog = ({ open, onClose, refreshGrid, selected }) => {
   };
 
   return (
-    <Dialog open={open} onClose={handleClose} maxWidth="sm" fullWidth>
+    <ClosableDialog open={open} onClose={handleClose} maxWidth="sm" fullWidth>
       <Box sx={{ padding: 2 }}>
         <DialogTitle sx={{ padding: 0, margin: 0, gap: "2px" }}>
           <Box
@@ -228,9 +225,6 @@ const DatasetTransferDialog = ({ open, onClose, refreshGrid, selected }) => {
             >
               {datasetName ? `Duplicate “${datasetName}”` : "Duplicate dataset"}
             </Typography>
-            <IconButton onClick={handleClose} aria-label="Close">
-              <Iconify icon="mdi:close" color="text.primary" />
-            </IconButton>
           </Box>
           <HelperText
             text={
@@ -376,7 +370,7 @@ const DatasetTransferDialog = ({ open, onClose, refreshGrid, selected }) => {
           </DialogActions>
         </Box>
       </Box>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

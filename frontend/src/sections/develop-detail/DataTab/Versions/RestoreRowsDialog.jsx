@@ -91,7 +91,7 @@ const RestoreRowsDialog = ({ datasetId }) => {
                 color="inherit"
                 data-testid="rows-restore-open-latest"
                 onClick={() => viewVersion(null)}
-                sx={{ fontWeight: "fontWeightSemiBold", minWidth: 0, px: 1 }}
+                sx={{ minWidth: 0, px: 1 }}
               >
                 Open latest
               </Button>

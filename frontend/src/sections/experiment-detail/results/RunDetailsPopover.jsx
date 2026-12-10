@@ -49,7 +49,7 @@ const Section = ({ title, children }) => (
     <Typography
       typography="s3"
       color="text.disabled"
-      sx={{ textTransform: "uppercase", letterSpacing: "0.5px" }}
+      
     >
       {title}
     </Typography>

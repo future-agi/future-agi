@@ -7,7 +7,6 @@ import {
   Button,
   Checkbox,
   FormControlLabel,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -16,6 +15,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { LoadingButton } from "@mui/lab";
 import axios, { endpoints } from "src/utils/axios";
 import Iconify from "src/components/iconify";
@@ -173,7 +173,7 @@ const TagVersionDialog = ({ open, datasetId, version, onClose }) => {
   };
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={update.isPending ? undefined : onClose}
       maxWidth={false}
@@ -192,9 +192,6 @@ const TagVersionDialog = ({ open, datasetId, version, onClose }) => {
           </Typography>
           <VersionNumber number={current.number} />
           <Box sx={{ flex: 1 }} />
-          <IconButton onClick={onClose} aria-label="Close">
-            <Iconify icon="mdi:close" />
-          </IconButton>
         </Stack>
         <Typography
           typography="s2"
@@ -476,7 +473,7 @@ const TagVersionDialog = ({ open, datasetId, version, onClose }) => {
           </Box>
         </CustomTooltip>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

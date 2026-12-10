@@ -27,7 +27,7 @@ export function ScoredBeforeEditChip({ col }) {
         size="small"
         variant="outlined"
         label={SCORED_BEFORE_EDIT_CHIP}
-        sx={{ flexShrink: 0, height: 20, typography: "s3" }}
+        sx={{ flexShrink: 0, typography: "s3" }}
       />
     </Tooltip>
   );

@@ -547,7 +547,7 @@ const CriticalIssues = ({ mode = "develop", evalLinks }) => {
                       width={16}
                     />
                   }
-                  sx={{ typography: "s2", fontWeight: 500, px: 0.5 }}
+                  sx={{ typography: "s2", px: 0.5 }}
                 >
                   What works ({successes.length})
                 </Button>

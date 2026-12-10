@@ -8,7 +8,6 @@ import {
   Box,
   Button,
   Checkbox,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -16,6 +15,7 @@ import {
   Stack,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import {
   errorSentence,
   sequenceToast,
@@ -100,7 +100,7 @@ export default function AgentsDialog({ open, datasets, onClose, onDone }) {
     return undefined;
   };
   return (
-    <Dialog open={open} onClose={close} fullWidth maxWidth="sm">
+    <ClosableDialog open={open} onClose={close} fullWidth maxWidth="sm">
       <DialogTitle sx={{ pb: 1 }}>
         <Typography typography="m3" fontWeight="fontWeightSemiBold">
           {single ? `Agents of ${datasets[0].name}` : `Agents of ${n} datasets`}
@@ -239,7 +239,7 @@ export default function AgentsDialog({ open, datasets, onClose, onDone }) {
           Save
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 

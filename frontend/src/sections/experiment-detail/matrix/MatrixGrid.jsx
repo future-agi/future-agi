@@ -60,11 +60,9 @@ function GroupHeader({ group, runIds, dense, voiceGroup, onPick, runLabel }) {
               onClick={onPick}
               sx={{
                 typography: "s2",
-                fontWeight: "fontWeightSemiBold",
                 px: 0.5,
                 minWidth: 0,
                 color: "text.primary",
-                height: 24,
               }}
             >
               {group.key}

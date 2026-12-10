@@ -102,7 +102,7 @@ export const SplitDelta = ({ add = [], remove = [], splitOf }) => (
   <Stack direction="row" gap={0.75} flexWrap="wrap" alignItems="center">
     {add.map((id) => (
       <Stack key={`a-${id}`} direction="row" gap={0.25} alignItems="center">
-        <Typography typography="s2" color="green.600" fontWeight={600}>
+        <Typography typography="s2" color="status.success.fg" fontWeight={600}>
           +
         </Typography>
         <SplitChip split={splitOf(id)} />
@@ -110,7 +110,7 @@ export const SplitDelta = ({ add = [], remove = [], splitOf }) => (
     ))}
     {remove.map((id) => (
       <Stack key={`r-${id}`} direction="row" gap={0.25} alignItems="center">
-        <Typography typography="s2" color="red.600" fontWeight={600}>
+        <Typography typography="s2" color="status.danger.fg" fontWeight={600}>
           −
         </Typography>
         <Box sx={{ textDecoration: "line-through", opacity: 0.7 }}>
@@ -188,8 +188,6 @@ export const sectionLabelSx = {
   typography: "s3",
   fontWeight: "fontWeightMedium",
   color: "text.secondary",
-  textTransform: "uppercase",
-  letterSpacing: 0.4,
 };
 
 /**

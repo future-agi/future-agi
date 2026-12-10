@@ -3,13 +3,13 @@ import PropTypes from "prop-types";
 import {
   Alert,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
   TextField,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import axios from "src/utils/axios";
 import {
   FOLDERS_URL,
@@ -60,7 +60,7 @@ export default function RealFolderActionDialog({
     }
   };
   return (
-    <Dialog
+    <ClosableDialog
       open
       onClose={busy ? undefined : onClose}
       fullWidth
@@ -107,7 +107,7 @@ export default function RealFolderActionDialog({
           </Button>
         </DialogActions>
       </form>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 

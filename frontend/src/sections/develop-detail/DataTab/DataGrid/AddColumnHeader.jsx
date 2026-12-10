@@ -25,11 +25,8 @@ const AddColumnHeader = ({ datasetId }) => (
       data-testid="grid-add-column"
       onClick={() => useColumnFromPathStore.getState().openFor({ datasetId })}
       sx={{
-        width: 28,
-        height: 28,
         border: "1px dashed",
         borderColor: "divider",
-        borderRadius: 1,
         color: "text.secondary",
         "&:hover": { color: "primary.main", borderColor: "primary.main" },
       }}

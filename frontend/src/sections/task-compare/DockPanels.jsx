@@ -85,7 +85,7 @@ export function FinalAnswers({ lanes }) {
                 spacing={0.5}
                 sx={{ mb: 0.5 }}
               >
-                <Typography typography="s2" fontWeight={700}>
+                <Typography typography="s2" fontWeight={600}>
                   {l.blindName ?? l.label}
                 </Typography>
                 <Typography typography="s3" color="text.secondary">
@@ -131,9 +131,21 @@ FinalAnswers.propTypes = { lanes: PropTypes.array.isRequired };
 // ---------------------------------------------------------- checks matrix
 
 const GLYPH = {
-  true: { g: "✓", color: "success.main", word: "passed" },
-  false: { g: "✕", color: "error.main", word: "failed" },
-  null: { g: "–", color: "text.disabled", word: "not checked" },
+  true: {
+    icon: "solar:check-circle-linear",
+    color: "status.success.fg",
+    word: "passed",
+  },
+  false: {
+    icon: "solar:close-circle-linear",
+    color: "status.danger.fg",
+    word: "failed",
+  },
+  null: {
+    icon: "solar:minus-linear",
+    color: "text.disabled",
+    word: "not checked",
+  },
 };
 
 /** Checks × lanes (`✓ ✕ –`, judge scores); a cell opens its evidence. */
@@ -176,7 +188,7 @@ export function ChecksMatrix({ rowChecks, lanes, onGoToStep }) {
                 component="th"
                 sx={{
                   textAlign: "center",
-                  fontWeight: 700,
+                  fontWeight: 600,
                   color: l.color?.solid,
                   whiteSpace: "nowrap",
                 }}
@@ -261,12 +273,11 @@ export function ChecksMatrix({ rowChecks, lanes, onGoToStep }) {
                         },
                       }}
                     >
-                      <Box
-                        component="span"
-                        sx={{ color: g.color, fontWeight: 700 }}
-                      >
-                        {g.g}
-                      </Box>
+                      <Iconify
+                        icon={g.icon}
+                        width={14}
+                        sx={{ color: g.color, flexShrink: 0 }}
+                      />
                       {Number.isFinite(c.score) ? (
                         <Box
                           component="span"
@@ -296,7 +307,7 @@ export function ChecksMatrix({ rowChecks, lanes, onGoToStep }) {
       >
         {pop ? (
           <Box sx={{ p: 1.5, maxWidth: 360 }}>
-            <Typography typography="s2" fontWeight={700}>
+            <Typography typography="s2" fontWeight={600}>
               {pop.rc.name} · {pop.lane.blindName ?? pop.lane.label} ·{" "}
               {GLYPH[String(pop.check.passed ?? null)].word}
             </Typography>
@@ -400,8 +411,6 @@ export function NotesPanel({
                 width: 24,
                 height: 24,
                 typography: "s3",
-                bgcolor: "primary.lighter",
-                color: "primary.darker",
               }}
             >
               {initials(n.author)}

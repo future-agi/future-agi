@@ -462,18 +462,36 @@ export default function SourcePicker({
           >
             ‹ Back
           </Link>
-          {isRunnerDoor({ door }) ? (
-            <YourCodeRunnerPanel
-              context={{ ...sdkContext, runLabel, tries }}
-              onRunInApp={runInApp ?? null}
-            />
-          ) : (
-            <SdkDoorPanel
-              door={door}
-              context={{ ...sdkContext, runLabel, tries }}
-              onRunInApp={runInApp ?? null}
-            />
-          )}
+          {(() => {
+            const doorContext = {
+              ...sdkContext,
+              dataset: {
+                ...sdkContext?.dataset,
+                id: sdkContext?.dataset?.id ?? dataset?.id,
+                name: sdkContext?.dataset?.name ?? dataset?.name,
+                inputColumn:
+                  sdkContext?.dataset?.inputColumn ??
+                  dataset?.inputColumn ??
+                  undefined,
+                sample:
+                  sdkContext?.dataset?.sample ?? dataset?.sample ?? undefined,
+              },
+              runLabel,
+              tries,
+            };
+            return isRunnerDoor({ door }) ? (
+              <YourCodeRunnerPanel
+                context={doorContext}
+                onRunInApp={runInApp ?? null}
+              />
+            ) : (
+              <SdkDoorPanel
+                door={door}
+                context={doorContext}
+                onRunInApp={runInApp ?? null}
+              />
+            );
+          })()}
         </Box>
       ) : null}
       {!door && state.level === 1 ? (

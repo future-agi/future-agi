@@ -269,13 +269,11 @@ const ReviewTab = ({
           >
             <ToggleButton
               value="pairwise"
-              sx={{ px: 1.5, py: 0.25, typography: "s2" }}
             >
               Pairwise
             </ToggleButton>
             <ToggleButton
               value="rubric"
-              sx={{ px: 1.5, py: 0.25, typography: "s2" }}
             >
               Rubric
             </ToggleButton>
@@ -321,7 +319,7 @@ const ReviewTab = ({
             <Iconify
               icon="mdi:check-circle"
               width={20}
-              sx={{ color: tally.skipped.length ? "amber.500" : "green.600" }}
+              sx={{ color: tally.skipped.length ? "status.warning.fg" : "status.success.fg" }}
             />
             <Typography
               id={unavailableId}

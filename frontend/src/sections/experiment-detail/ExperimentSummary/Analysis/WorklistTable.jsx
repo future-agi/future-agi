@@ -51,8 +51,8 @@ function DeltaText({ metric, delta }) {
     Math.abs(delta) < 1e-9
       ? "text.secondary"
       : better
-        ? "green.600"
-        : "red.600";
+        ? "status.success.fg"
+        : "status.danger.fg";
   const flat = Math.abs(delta) < 1e-9;
   const text =
     metric.output_type === "pass_fail"
@@ -462,7 +462,7 @@ const WorklistTable = ({
                   {isWorseTab && base && (
                     <TableCell
                       align="right"
-                      sx={{ ...tabular, fontWeight: 600, color: "red.600" }}
+                      sx={{ ...tabular, fontWeight: 600, color: "status.danger.fg" }}
                     >
                       {item.tries?.baseline?.n && item.tries?.candidate?.n
                         ? `▼ ${fmtPts(

@@ -14,6 +14,7 @@ import {
   ToggleButtonGroup,
   Typography,
 } from "@mui/material";
+import Iconify from "src/components/iconify";
 import CopyButton from "src/sections/common/ux/CopyButton";
 import {
   SDK_CREDENTIALS_LINE,
@@ -25,9 +26,10 @@ import {
   sdkRunCodeCommand,
   sdkUploadCommand,
 } from "src/sections/develop-detail/Experiment/sdkRunner";
-import ScriptBlock from "./ScriptBlock";
+import ScriptBlock, { downloadText } from "./ScriptBlock";
 import { PY_FILE, traceUploadSteps } from "./snippets/python";
 import { TS_FILE, npmPackages, traceUploadStepsTs } from "./snippets/typescript";
+import { sampleRowsJsonl } from "./snippets/runLocal";
 import { useInstallCollectorUrl } from "./snippets/installCollector";
 
 function Line({ text, testId, copy }) {
@@ -68,6 +70,15 @@ export default function SdkDoorPanel({ door, context, onRunInApp }) {
   const experimentId = c.experimentId ?? "";
   const runLabel = c.runLabel ?? "";
   const tries = c.tries;
+  const sampleRows = c.dataset?.sample?.rows ?? [];
+  const sampleColumns = c.dataset?.sample?.columns ?? [];
+  const nSample = Math.min(3, sampleRows.length);
+  const inputColumn =
+    c.dataset?.inputColumn ??
+    c.inputColumn ??
+    sampleColumns.find((col) => String(col?.role ?? "").toLowerCase() === "input")
+      ?.name ??
+    undefined;
   const publishedCollector = useInstallCollectorUrl();
   const collectorUrl = c.collectorUrl || publishedCollector;
   const isTs = lang === "typescript";
@@ -79,6 +90,7 @@ export default function SdkDoorPanel({ door, context, onRunInApp }) {
       datasetName,
       experimentId,
       runLabel,
+      inputColumn,
       tries,
       collectorUrl,
     };
@@ -91,6 +103,7 @@ export default function SdkDoorPanel({ door, context, onRunInApp }) {
     datasetName,
     experimentId,
     runLabel,
+    inputColumn,
     tries,
     collectorUrl,
   ]);
@@ -121,17 +134,12 @@ export default function SdkDoorPanel({ door, context, onRunInApp }) {
           aria-label="Script language"
           data-testid="sdk-door-lang"
         >
-          <ToggleButton
-            value="python"
-            data-testid="sdk-door-lang-python"
-            sx={{ py: 0.25, px: 1, textTransform: "none" }}
-          >
+          <ToggleButton value="python" data-testid="sdk-door-lang-python">
             Python
           </ToggleButton>
           <ToggleButton
             value="typescript"
             data-testid="sdk-door-lang-typescript"
-            sx={{ py: 0.25, px: 1, textTransform: "none" }}
           >
             TypeScript
           </ToggleButton>
@@ -209,6 +217,28 @@ export default function SdkDoorPanel({ door, context, onRunInApp }) {
           full
         />
       </Box>
+      {nSample > 0 ? (
+        <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={() =>
+              downloadText(
+                "sample_rows.jsonl",
+                sampleRowsJsonl(sampleRows, sampleColumns, 3),
+                "application/jsonl",
+              )
+            }
+            startIcon={<Iconify icon="mdi:download-outline" width={16} />}
+            data-testid="download-sample-rows"
+          >
+            {`Download sample_rows.jsonl (${nSample} ${nSample === 1 ? "row" : "rows"})`}
+          </Button>
+          <Typography typography="s3" color="text.secondary">
+            {`Save alongside ${fileName} for --dry-run (no API keys needed).`}
+          </Typography>
+        </Stack>
+      ) : null}
       <Line text={command} testId="sdk-door-command" copy="Copy command" />
       {isUpload ? (
         <Typography

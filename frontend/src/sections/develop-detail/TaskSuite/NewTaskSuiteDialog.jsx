@@ -6,14 +6,14 @@ import {
   Button,
   ButtonBase,
   CircularProgress,
-  Dialog,
-  IconButton,
   MenuItem,
+  Radio,
   Select,
   Stack,
   TextField,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { alpha } from "@mui/material/styles";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
@@ -181,7 +181,7 @@ const NewTaskSuiteDialog = ({ open, onClose }) => {
   });
 
   return (
-    <Dialog
+    <ClosableDialog
       open={Boolean(open)}
       onClose={onClose}
       PaperProps={{
@@ -204,9 +204,6 @@ const NewTaskSuiteDialog = ({ open, onClose }) => {
             sandbox.
           </Typography>
         </Box>
-        <IconButton size="small" aria-label="Close" onClick={onClose}>
-          <Iconify icon="mdi:close" width={18} />
-        </IconButton>
       </Stack>
 
       <Stack gap={2.25} sx={{ px: 3, py: 2 }}>
@@ -346,10 +343,13 @@ const NewTaskSuiteDialog = ({ open, onClose }) => {
                           : "transparent",
                     }}
                   >
-                    <Iconify
-                      icon={on ? "mdi:radiobox-marked" : "mdi:radiobox-blank"}
-                      width={18}
-                      sx={{ color: on ? "primary.main" : "text.disabled" }}
+                    <Radio
+                      size="small"
+                      checked={on}
+                      tabIndex={-1}
+                      disableRipple
+                      inputProps={{ "aria-hidden": true }}
+                      sx={{ p: 0 }}
                     />
                     <Iconify
                       icon={o.icon}
@@ -437,7 +437,7 @@ const NewTaskSuiteDialog = ({ open, onClose }) => {
           </span>
         </CustomTooltip>
       </Stack>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

@@ -6,7 +6,6 @@ import React, { useEffect, useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -16,6 +15,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   invalidateDatasetLists,
@@ -110,7 +110,7 @@ export default function MoveToFolderDialog({
     return undefined;
   };
   return (
-    <Dialog open={open} onClose={onClose} fullWidth maxWidth="xs">
+    <ClosableDialog open={open} onClose={onClose} fullWidth maxWidth="xs">
       <DialogTitle sx={{ pb: 1 }}>
         <Typography typography="m3" fontWeight="fontWeightSemiBold">
           {`Move ${plural(datasets?.length ?? 0)} to a folder`}
@@ -190,7 +190,7 @@ export default function MoveToFolderDialog({
           Move
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 

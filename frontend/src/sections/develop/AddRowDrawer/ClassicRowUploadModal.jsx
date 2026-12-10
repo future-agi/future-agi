@@ -3,18 +3,16 @@ import PropTypes from "prop-types";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { LoadingButton } from "@mui/lab";
 import { useController, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import Iconify from "src/components/iconify";
 import { RHFUpload } from "src/components/hook-form";
 import { enqueueSnackbar } from "src/components/snackbar";
 import axios, { endpoints } from "src/utils/axios";
@@ -98,7 +96,7 @@ export default function ClassicRowUploadModal({
   };
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
+    <ClosableDialog closeLabel={COPY.close} open={open} onClose={onClose} maxWidth="sm" fullWidth>
       <Box padding={2}>
         <DialogTitle sx={{ padding: 0, margin: 0 }}>
           <Box
@@ -115,9 +113,6 @@ export default function ClassicRowUploadModal({
             >
               {COPY.title}
             </Typography>
-            <IconButton onClick={onClose} aria-label={COPY.close}>
-              <Iconify icon="mdi:close" color="text.primary" />
-            </IconButton>
           </Box>
           <Typography typography="s2" color="text.secondary">
             {COPY.subtitle}
@@ -190,7 +185,7 @@ export default function ClassicRowUploadModal({
           </LoadingButton>
         </DialogActions>
       </Box>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 

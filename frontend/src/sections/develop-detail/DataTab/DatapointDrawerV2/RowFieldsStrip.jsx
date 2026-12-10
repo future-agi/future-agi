@@ -69,7 +69,7 @@ const RowFieldsStrip = ({
           size="small"
           label={diffLabel}
           onDelete={() => setDiffOn(false)}
-          sx={{ height: 24, typography: "s3", flexShrink: 0 }}
+          sx={{ flexShrink: 0 }}
         />
       ) : null}
       {/* IT-R2 G5 P6: Diff and Collapse all live in one ⋯ (keys D / X). */}
