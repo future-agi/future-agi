@@ -131,7 +131,7 @@ class TestKpiQueuedCallsCount:
         with connection.cursor() as cursor:
             cursor.execute(query, params)
             columns = [col[0] for col in cursor.description]
-            m = dict(zip(columns, cursor.fetchone()))
+            m = dict(zip(columns, cursor.fetchone(), strict=True))
 
         assert m["queued_calls"] == 3
 
