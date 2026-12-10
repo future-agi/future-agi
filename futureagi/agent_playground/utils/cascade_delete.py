@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+from functools import partial
+from uuid import UUID
+
 import structlog
+from django.db import transaction
 from django.utils import timezone
 
 from agent_playground.models import (
@@ -17,6 +21,7 @@ from agent_playground.models import (
     PromptTemplateNode,
 )
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from tfc.routers import force_primary
 from tfc.temporal.agent_playground.client import cancel_graph_execution
 
 logger = structlog.get_logger(__name__)
@@ -29,43 +34,42 @@ def cascade_soft_delete_graph(graph: Graph) -> None:
     Soft-deletes in order:
     1. Execution data for each node execution
     2. Node executions for each graph execution
-    3. Graph executions for each version
+    3. Graph executions for each version, including descendant executions
+       (module runs of referenced graphs); the referenced graphs' own
+       content is kept
     4. Ports for each node
     5. Nodes for each version
-    6. Edges for each version
+    6. Edges and node connections for each version
     7. Prompt-template node links
     8. Graph versions
     9. Linked graph dataset, dataset columns, rows, and cells
     10. The graph itself
 
+    Temporal cancellation of every retired execution is requested after the
+    surrounding transaction commits.
+
     Args:
         graph: The Graph instance to soft-delete.
     """
-    versions = GraphVersion.no_workspace_objects.filter(graph=graph)
+    # A lagging replica can omit a live version from the cascade.
+    versions = GraphVersion.no_workspace_objects.using("default").filter(graph=graph)
     for version in versions:
         cascade_soft_delete_version_content(version)
 
     cascade_soft_delete_graph_dataset(graph)
 
-    graph.delete()
+    with force_primary():
+        graph.delete()
 
 
-def _cancel_executions(version: GraphVersion) -> None:
-    """
-    Cancel all Temporal workflows for a graph version's executions.
-
-    Args:
-        version: The GraphVersion whose executions should be cancelled.
-    """
-    executions = GraphExecution.no_workspace_objects.filter(graph_version=version)
-
-    for execution in executions:
+def _cancel_executions(execution_ids: list[UUID]) -> None:
+    for execution_id in execution_ids:
         try:
-            cancel_graph_execution(str(execution.id))
+            cancel_graph_execution(str(execution_id))
         except Exception:
             logger.error(
                 "Failed to cancel Temporal workflow for execution",
-                execution_id=str(execution.id),
+                execution_id=str(execution_id),
             )
 
 
@@ -74,18 +78,32 @@ def cascade_soft_delete_version_content(version: GraphVersion) -> None:
     Soft-delete a graph version and all its content
     (executions, node executions, execution data, nodes, ports, edges).
 
-    Cancels any active Temporal workflows before soft-deleting.
+    Requests Temporal cancellation after the deletion transaction commits.
 
     Args:
         version: The GraphVersion instance to soft-delete.
     """
-    _cancel_executions(version)
-
     now = timezone.now()
 
-    executions = GraphExecution.no_workspace_objects.filter(graph_version=version)
+    executions = GraphExecution.no_workspace_objects.using("default").filter(
+        graph_version=version
+    )
+    execution_ids = list(executions.values_list("pk", flat=True))
+
+    # Module runs of referenced graphs are children of these executions.
+    seen = set(execution_ids)
+    frontier = set(execution_ids)
+    while frontier:
+        children = set(
+            GraphExecution.no_workspace_objects.using("default")
+            .filter(parent_node_execution__graph_execution_id__in=frontier)
+            .values_list("pk", flat=True)
+        )
+        frontier = children - seen
+        seen |= frontier
+    execution_ids = list(seen)
     node_executions = NodeExecution.no_workspace_objects.filter(
-        graph_execution__in=executions
+        graph_execution_id__in=execution_ids
     )
 
     ExecutionData.no_workspace_objects.filter(
@@ -93,7 +111,9 @@ def cascade_soft_delete_version_content(version: GraphVersion) -> None:
     ).update(deleted=True, deleted_at=now)
 
     node_executions.update(deleted=True, deleted_at=now)
-    executions.update(deleted=True, deleted_at=now)
+    GraphExecution.no_workspace_objects.using("default").filter(
+        pk__in=execution_ids
+    ).update(deleted=True, deleted_at=now)
 
     Edge.no_workspace_objects.filter(graph_version=version).update(
         deleted=True, deleted_at=now
@@ -113,7 +133,14 @@ def cascade_soft_delete_version_content(version: GraphVersion) -> None:
     )
     nodes.update(deleted=True, deleted_at=now)
 
-    version.delete()
+    # The soft-delete calls save(), which validates versions, ports and edges.
+    with force_primary():
+        version.delete()
+
+    if execution_ids:
+        transaction.on_commit(
+            partial(_cancel_executions, execution_ids), using="default"
+        )
 
 
 def cascade_soft_delete_graph_dataset(graph: Graph) -> None:
@@ -121,7 +148,9 @@ def cascade_soft_delete_graph_dataset(graph: Graph) -> None:
     Soft-delete the graph's linked dataset and table data.
     """
     now = timezone.now()
-    graph_datasets = GraphDataset.no_workspace_objects.filter(graph=graph)
+    graph_datasets = GraphDataset.no_workspace_objects.using("default").filter(
+        graph=graph
+    )
     dataset_ids = list(graph_datasets.values_list("dataset_id", flat=True))
     if not dataset_ids:
         return

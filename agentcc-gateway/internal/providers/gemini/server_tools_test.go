@@ -164,17 +164,157 @@ func TestChatCompletion_FunctionsAndAServerToolTogether(t *testing.T) {
 	}
 }
 
+// Strict functions are sent with VALIDATED; a mixed set still goes upstream
+// as it did before, with no toolConfig and no error.
+func TestChatCompletion_ToolStrictOnTheWire(t *testing.T) {
+	const schema = `{"type":"object","properties":{"city":{"type":"string","enum":["Paris"]}},"required":["city"]}`
+	// OpenAI- and Anthropic-shaped strict tools always close their objects.
+	const closed = `{"type":"object","properties":{"city":{"type":"string","enum":["Paris"]}},"required":["city"],"additionalProperties":false}`
+	// Gemini cannot enforce const, so this is refused only where it is enforced.
+	const unenforceable = `{"type":"object","properties":{"n":{"type":"integer","const":7}},"required":["n"]}`
+	for _, tc := range []struct {
+		name       string
+		tools      string
+		choice     string
+		wantSearch bool
+		wantDecls  int
+		wantMode   string // "" when no toolConfig is sent
+		wantSchema string // the first declaration's schema, when set
+	}{
+		{
+			name:       "strict beside a server tool",
+			tools:      `{"type":"function","function":{"name":"a","strict":true,"parameters":` + schema + `}},{"google_search":{}}`,
+			wantSearch: true,
+			wantDecls:  1,
+			wantMode:   "VALIDATED",
+		},
+		{
+			name:      "strict zero-argument function",
+			tools:     `{"type":"function","function":{"name":"a","strict":true}}`,
+			wantDecls: 1,
+			wantMode:  "VALIDATED",
+		},
+		{
+			name:      "mixed strict and omitted",
+			tools:     `{"type":"function","function":{"name":"a","strict":true}},{"type":"function","function":{"name":"b"}}`,
+			wantDecls: 2,
+		},
+		{
+			name:      "mixed strict and false",
+			tools:     `{"type":"function","function":{"name":"a","strict":true}},{"type":"function","function":{"name":"b","strict":false}}`,
+			wantDecls: 2,
+		},
+		{
+			name:       "all strict and closed",
+			tools:      `{"type":"function","function":{"name":"a","strict":true,"parameters":` + closed + `}},{"type":"function","function":{"name":"b","strict":true,"parameters":` + closed + `}}`,
+			wantDecls:  2,
+			wantMode:   "VALIDATED",
+			wantSchema: closed,
+		},
+		{
+			name:      "mixed set with a closed strict function",
+			tools:     `{"type":"function","function":{"name":"a","strict":true,"parameters":` + closed + `}},{"type":"function","function":{"name":"b"}}`,
+			wantDecls: 2,
+		},
+		{
+			name:      "mixed set leaves a strict schema unenforced",
+			tools:     `{"type":"function","function":{"name":"a","strict":true,"parameters":` + unenforceable + `}},{"type":"function","function":{"name":"b"}}`,
+			wantDecls: 2,
+		},
+		{
+			name:      "tool_choice none leaves a strict schema unenforced",
+			tools:     `{"type":"function","function":{"name":"a","strict":true,"parameters":` + unenforceable + `}}`,
+			choice:    `,"tool_choice":"none"`,
+			wantDecls: 1,
+			wantMode:  "NONE",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := `{"model":"gemini-3.6-flash","messages":[{"role":"user","content":"hi"}],"tools":[` + tc.tools + `]` + tc.choice
+			sent := requestSentFor(t, body+`}`)
+			entries := toolsEntries(t, sent)
+			if tc.wantSearch {
+				if len(entries) != 2 || entries[1]["googleSearch"] == nil {
+					t.Fatalf("expected the strict declaration and googleSearch, got %s", sent["tools"])
+				}
+				withNull := requestSentFor(t, body+`,"tool_choice":null}`)
+				if string(withNull["toolConfig"]) != string(sent["toolConfig"]) {
+					t.Errorf("null tool choice: toolConfig = %s, omission gives %s", withNull["toolConfig"], sent["toolConfig"])
+				}
+			}
+			var decls []geminiFuncDecl
+			if err := json.Unmarshal(entries[0]["functionDeclarations"], &decls); err != nil {
+				t.Fatalf("reading function declarations: %v", err)
+			}
+			if len(decls) != tc.wantDecls {
+				t.Fatalf("function declarations = %+v, want %d", decls, tc.wantDecls)
+			}
+			if tc.wantSearch && string(decls[0].ParametersJSONSchema) != schema {
+				t.Errorf("schema sent for validation = %s, want %s", decls[0].ParametersJSONSchema, schema)
+			}
+			if tc.wantSchema != "" && string(decls[0].ParametersJSONSchema) != tc.wantSchema {
+				t.Errorf("schema sent for validation = %s, want %s", decls[0].ParametersJSONSchema, tc.wantSchema)
+			}
+			raw, ok := sent["toolConfig"]
+			if tc.wantMode == "" {
+				if ok {
+					t.Fatalf("toolConfig = %s, want none", raw)
+				}
+				return
+			}
+			var config geminiToolConfig
+			if err := json.Unmarshal(raw, &config); err != nil {
+				t.Fatalf("reading toolConfig %s: %v", raw, err)
+			}
+			if config.FunctionCallingConfig == nil || config.FunctionCallingConfig.Mode != tc.wantMode {
+				t.Fatalf("toolConfig = %s, want mode %s", raw, tc.wantMode)
+			}
+		})
+	}
+}
+
+func TestSelectedStrictDeclarationsOnTheWire(t *testing.T) {
+	const enum = `{"type":"object","properties":{"city":{"type":"string","enum":["Paris"]}},"required":["city"]}`
+	const lookup = `{"type":"function","function":{"name":"lookup","strict":true,"parameters":` + enum + `}}`
+	const lookupDecl = `{"name":"lookup","parametersJsonSchema":` + enum + `}`
+	const restricted = lookup + `,{"type":"function","function":{"name":"archive","strict":true,"parameters":{"const":7}}}`
+	for _, tc := range []struct {
+		name, tools, choice, wantMode, wantDecls string
+	}{
+		{"zero arguments beside enum", lookup + `,{"type":"function","function":{"name":"ping","strict":true}}`, "", "VALIDATED", lookupDecl + `,{"name":"ping"}`},
+		{"lossless array items", `{"type":"function","function":{"name":"collect","strict":true,"parameters":{"type":"object","properties":{"values":{"type":"array"}},"required":["values"]}}}`, "", "VALIDATED",
+			`{"name":"collect","parametersJsonSchema":{"type":"object","properties":{"values":{"type":"array","items":{}}},"required":["values"]}}`},
+		{"named choice", restricted, `,"tool_choice":{"type":"function","function":{"name":"lookup"}}`, "ANY", lookupDecl},
+		{"equivalent allowed subset", restricted, `,"tool_choice":{"type":"allowed_tools","allowed_tools":{"mode":"required","tools":[{"type":"function","name":"lookup"}]}}`, "ANY", lookupDecl},
+	} {
+		sent := requestSentFor(t, `{"model":"gemini-3.6-flash","messages":[{"role":"user","content":"hi"}],"tools":[`+tc.tools+`]`+tc.choice+`}`)
+		var got, want any
+		if err := json.Unmarshal(sent["tools"], &got); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal([]byte(`[{"functionDeclarations":[`+tc.wantDecls+`]}]`), &want); err != nil {
+			t.Fatal(err)
+		}
+		var config geminiToolConfig
+		if !jsonEqual(got, want) || json.Unmarshal(sent["toolConfig"], &config) != nil || config.FunctionCallingConfig == nil || config.FunctionCallingConfig.Mode != tc.wantMode {
+			t.Errorf("%s: declarations %s, toolConfig %s; want [%s] in %s mode", tc.name, sent["tools"], sent["toolConfig"], tc.wantDecls, tc.wantMode)
+		}
+	}
+}
+
 // A tool the provider cannot serve is refused rather than dropped. Dropping it
 // is how a caller pays for an answer that could not use the capability it
 // asked for.
 func TestChatCompletion_UnsupportedToolIsRefused(t *testing.T) {
 	tests := []struct {
-		name  string
-		tools string
+		name, tools, code string
 	}{
-		{"an unknown bare key", `[{"web_search": {}}]`},
-		{"an anthropic server tool", `[{"type":"web_search_20250305","max_uses":5}]`},
-		{"a legacy assistants type that also names a function", `[{"type":"retrieval","function":{"name":"r"}}]`},
+		{"an unknown bare key", `[{"web_search": {}}]`, "unsupported_tool"},
+		{"an anthropic server tool", `[{"type":"web_search_20250305","max_uses":5}]`, "unsupported_tool"},
+		{"a legacy assistants type that also names a function", `[{"type":"retrieval","function":{"name":"r"}}]`, "unsupported_tool"},
+		{"strict referenced enum", `[{"type":"function","function":{"name":"lookup","strict":true,"parameters":{"type":"object","properties":{"city":{"$ref":"#/$defs/city"}},"required":["city"],"$defs":{"city":{"type":"string","enum":["Paris"]}}}}}]`, "unsupported_tool_schema"},
+		{"strict const", `[{"type":"function","function":{"name":"lookup","strict":true,"parameters":{"type":"object","properties":{"n":{"type":"integer","const":7}},"required":["n"]}}}]`, "unsupported_tool_schema"},
+		{"strict tuple constraint", `[{"type":"function","function":{"name":"lookup","strict":true,"parameters":{"type":"object","properties":{"args":{"type":"array","items":{},"prefixItems":[{"const":7}]}},"required":["args"]}}}]`, "unsupported_tool_schema"},
 	}
 
 	for _, tc := range tests {
@@ -205,8 +345,8 @@ func TestChatCompletion_UnsupportedToolIsRefused(t *testing.T) {
 			if apiErr.Status != http.StatusBadRequest {
 				t.Errorf("status = %d, want %d", apiErr.Status, http.StatusBadRequest)
 			}
-			if apiErr.Code != "unsupported_tool" {
-				t.Errorf("code = %q, want %q", apiErr.Code, "unsupported_tool")
+			if apiErr.Code != tc.code {
+				t.Errorf("code = %q, want %q", apiErr.Code, tc.code)
 			}
 			if reached {
 				t.Error("the upstream was called for a request the gateway cannot serve")

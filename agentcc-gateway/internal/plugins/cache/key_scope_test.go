@@ -39,7 +39,7 @@ func TestBuildCacheKey_NamespaceCannotImpersonateScope(t *testing.T) {
 		cache.OrgScope(orgA),
 		cache.OrgScope(orgA) + "|default",
 		"|" + cache.OrgScope(orgA) + "|default",
-		"v2|" + cache.OrgScope(orgA) + "|default",
+		"v3|" + cache.OrgScope(orgA) + "|default",
 	} {
 		for _, attacker := range []string{cache.NoOrgScope, cache.OrgScope(orgB)} {
 			if BuildCacheKey(attacker, ns, req) == victim {

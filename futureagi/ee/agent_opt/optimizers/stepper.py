@@ -31,7 +31,7 @@ def _score_text(result: EvaluationResult) -> str:
 TEACHER_ATTEMPTS = 3
 
 VariationGenerator = Callable[
-    [str, int, str, Dict[str, Any], Optional[str], str], List[str]
+    [str, int, str, dict[str, Any], str | dict[str, Any] | None, str], list[str]
 ]
 
 
@@ -79,7 +79,7 @@ class RandomSearchStepper(OptimizerStepper):
     variations: List[str]
     teacher_model: str
     teacher_model_kwargs: Dict[str, Any] = field(default_factory=dict)
-    api_key: Optional[str] = None
+    api_key: str | dict[str, Any] | None = None
     current_index: int = 0
     _best_prompt: str = ""
     _best_score: float = -1.0
@@ -92,7 +92,7 @@ class RandomSearchStepper(OptimizerStepper):
         num_variations: int,
         teacher_model: str,
         teacher_model_kwargs: Optional[Dict[str, Any]] = None,
-        api_key: Optional[str] = None,
+        api_key: str | dict[str, Any] | None = None,
         variation_generator: VariationGenerator,
         task_description: str = "",
     ) -> "RandomSearchStepper":
@@ -206,7 +206,10 @@ class MetaPromptStepper(OptimizerStepper):
     teacher_generate: Callable[[str, Dict[str, Any]], str]
     num_rounds: int
     eval_subset_indices: List[int]
-    api_key: Optional[str] = None
+    # Saved credentials and the provider they were saved for; neither is
+    # part of the stored state.
+    api_key: str | dict[str, Any] | None = None
+    api_key_provider: str | None = None
     round_index: int = 0
     _best_prompt: str = ""
     _best_score: float = -1.0
@@ -224,7 +227,8 @@ class MetaPromptStepper(OptimizerStepper):
         eval_subset_size: int,
         dataset_size: int,
         meta_prompt_template: str,
-        api_key: Optional[str] = None,
+        api_key: str | dict[str, Any] | None = None,
+        api_key_provider: str | None = None,
     ) -> "MetaPromptStepper":
         subset_size = min(eval_subset_size, dataset_size) if dataset_size else 0
         subset_indices = list(range(subset_size))
@@ -235,6 +239,7 @@ class MetaPromptStepper(OptimizerStepper):
             num_rounds=num_rounds,
             eval_subset_indices=subset_indices,
             api_key=api_key,
+            api_key_provider=api_key_provider,
             _best_prompt=initial_prompt,
             meta_prompt_template=meta_prompt_template,
         )
@@ -259,6 +264,7 @@ class MetaPromptStepper(OptimizerStepper):
             num_rounds=state.get("num_rounds") or config.get("num_rounds", 0),
             eval_subset_indices=subset_indices,
             api_key=config.get("api_key"),
+            api_key_provider=config.get("api_key_provider"),
             round_index=state.get("round_index", 0),
             _best_prompt=state.get("best_prompt", state.get("current_prompt", "")),
             _best_score=state.get("best_score", -1.0),
@@ -305,9 +311,10 @@ class MetaPromptStepper(OptimizerStepper):
             task_description=metadata.get("task_description", "Improve the prompt."),
         )
 
-        generate_kwargs = {"response_format": {"type": "json_object"}}
+        generate_kwargs: dict[str, Any] = {"response_format": {"type": "json_object"}}
         if self.api_key:
             generate_kwargs["api_key"] = self.api_key
+            generate_kwargs["api_key_provider"] = self.api_key_provider
 
         improved_prompt = self._generate_improved_prompt(meta_prompt, generate_kwargs)
         if improved_prompt:

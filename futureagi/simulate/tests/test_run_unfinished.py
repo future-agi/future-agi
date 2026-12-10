@@ -26,6 +26,8 @@ from simulate.selectors.run_resume import (
     UnfinishedReasonCount,
     UnfinishedSummary,
     resume_state,
+    status_reasons,
+    unfinished_and_status_reasons,
     unfinished_executions,
     unfinished_summaries,
 )
@@ -775,3 +777,490 @@ def test_constant_query_count_and_payload_not_loaded(
     assert resp_many.status_code == 200
     assert len(resp_many.json()["results"]) == 5
     assert len(endpoint_many) == len(endpoint_one)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    (
+        "job_state",
+        "run_status",
+        "cancel_reason",
+        "failure",
+        "payload_metadata",
+        "attempt_reason",
+        "expected_status_reason",
+    ),
+    [
+        (
+            HostedHarnessJob.State.CANCELED,
+            TestExecution.ExecutionStatus.CANCELLED,
+            "user_canceled",
+            None,
+            None,
+            None,
+            UnfinishedReason.STOPPED,
+        ),
+        (
+            HostedHarnessJob.State.CANCELED,
+            TestExecution.ExecutionStatus.CANCELLED,
+            "ttl_exceeded",
+            None,
+            None,
+            None,
+            UnfinishedReason.TIMED_OUT,
+        ),
+        (
+            HostedHarnessJob.State.FAILED,
+            TestExecution.ExecutionStatus.FAILED,
+            None,
+            None,
+            None,
+            "ttl_exceeded",
+            UnfinishedReason.TIMED_OUT,
+        ),
+        (
+            HostedHarnessJob.State.FAILED,
+            TestExecution.ExecutionStatus.FAILED,
+            None,
+            None,
+            {"usage_limit": {"allowed": False, "reason": "limit"}},
+            None,
+            UnfinishedReason.USAGE_LIMIT,
+        ),
+        (
+            HostedHarnessJob.State.FAILED,
+            TestExecution.ExecutionStatus.FAILED,
+            None,
+            _failure("infrastructure", "sandbox_lost"),
+            None,
+            None,
+            UnfinishedReason.PLATFORM_ERROR,
+        ),
+        (
+            HostedHarnessJob.State.FAILED,
+            TestExecution.ExecutionStatus.FAILED,
+            None,
+            _failure("agent", "agent_crash"),
+            None,
+            None,
+            UnfinishedReason.COULD_NOT_START,
+        ),
+        (
+            HostedHarnessJob.State.COMPLETED,
+            TestExecution.ExecutionStatus.COMPLETED,
+            None,
+            None,
+            None,
+            None,
+            None,
+        ),
+        (
+            HostedHarnessJob.State.FAILED,
+            TestExecution.ExecutionStatus.FAILED,
+            None,
+            None,
+            None,
+            None,
+            None,
+        ),
+    ],
+)
+def test_status_reasons_maps_failed_and_cancelled_runs_even_without_allocations(
+    finished_run,  # noqa: F811
+    job_state,
+    run_status,
+    cancel_reason,
+    failure,
+    payload_metadata,
+    attempt_reason,
+    expected_status_reason,
+):
+    HostedHarnessExecution.no_workspace_objects.filter(job=finished_run).delete()
+    execution = _set_state(
+        finished_run,
+        job_state=job_state,
+        run_status=run_status,
+        cancel_reason=cancel_reason,
+        failure=failure,
+        payload_metadata=payload_metadata,
+        attempt_terminal_reason=attempt_reason,
+    )
+
+    assert status_reasons([execution])[execution.id] == expected_status_reason
+    _, combined_reasons = unfinished_and_status_reasons([execution])
+    assert combined_reasons[execution.id] == expected_status_reason
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "run_status",
+    [
+        TestExecution.ExecutionStatus.PENDING,
+        TestExecution.ExecutionStatus.RUNNING,
+        TestExecution.ExecutionStatus.EVALUATING,
+        TestExecution.ExecutionStatus.CANCELLING,
+        TestExecution.ExecutionStatus.COMPLETED,
+    ],
+)
+def test_status_reasons_live_and_completed_runs_execute_zero_queries(
+    finished_run,  # noqa: F811
+    run_status,
+):
+    execution = _set_state(
+        finished_run,
+        job_state=HostedHarnessJob.State.FAILED,
+        run_status=run_status,
+        attempt_terminal_reason="ttl_exceeded",
+    )
+    with CaptureQueriesContext(connection) as queries:
+        result = status_reasons([execution])
+    assert result == {execution.id: None}
+    assert len(queries) == 0
+
+    _, combined_reasons = unfinished_and_status_reasons([execution])
+    assert combined_reasons == {execution.id: None}
+
+
+@pytest.mark.django_db
+def test_job_usage_check_failed_is_platform_error(
+    finished_run,  # noqa: F811
+):
+    with_failure = _set_state(
+        finished_run,
+        job_state=HostedHarnessJob.State.FAILED,
+        run_status=TestExecution.ExecutionStatus.FAILED,
+        failure=_failure("platform_sync", "usage_check_failed"),
+        payload_metadata={
+            "usage_limit": {"allowed": False, "error_code": "usage_check_failed"}
+        },
+    )
+    assert status_reasons([with_failure])[with_failure.id] == (
+        UnfinishedReason.PLATFORM_ERROR
+    )
+    assert unfinished_and_status_reasons([with_failure])[1][with_failure.id] == (
+        UnfinishedReason.PLATFORM_ERROR
+    )
+
+    without_failure = _set_state(
+        finished_run,
+        job_state=HostedHarnessJob.State.FAILED,
+        run_status=TestExecution.ExecutionStatus.FAILED,
+        failure=None,
+        payload_metadata={
+            "usage_limit": {"allowed": False, "error_code": "usage_check_failed"}
+        },
+    )
+    assert status_reasons([without_failure])[without_failure.id] == (
+        UnfinishedReason.PLATFORM_ERROR
+    )
+    assert unfinished_and_status_reasons([without_failure])[1][without_failure.id] == (
+        UnfinishedReason.PLATFORM_ERROR
+    )
+
+    credit_limit = _set_state(
+        finished_run,
+        job_state=HostedHarnessJob.State.FAILED,
+        run_status=TestExecution.ExecutionStatus.FAILED,
+        failure=None,
+        payload_metadata={
+            "usage_limit": {"allowed": False, "error_code": "RUN_CREDIT_LIMIT"}
+        },
+    )
+    assert status_reasons([credit_limit])[credit_limit.id] == (
+        UnfinishedReason.USAGE_LIMIT
+    )
+    assert unfinished_and_status_reasons([credit_limit])[1][credit_limit.id] == (
+        UnfinishedReason.USAGE_LIMIT
+    )
+
+
+@pytest.mark.django_db
+def test_status_reasons_and_combined_never_load_raw_payload(
+    finished_run,  # noqa: F811
+):
+    failed_exec = _set_state(
+        finished_run,
+        job_state=HostedHarnessJob.State.FAILED,
+        run_status=TestExecution.ExecutionStatus.FAILED,
+        attempt_terminal_reason="ttl_exceeded",
+    )
+
+    for fn in (status_reasons, unfinished_and_status_reasons):
+        with CaptureQueriesContext(connection) as queries:
+            fn([failed_exec])
+        assert len(queries) > 0
+        for query in queries:
+            sql = query["sql"]
+            assert '"simulate_hosted_harness_job"."payload",' not in sql
+            assert '"simulate_hosted_harness_job"."payload" FROM' not in sql
+
+
+@pytest.mark.django_db(transaction=True)
+def test_finalize_hosted_execution_updates_status_reason_atomically(
+    monkeypatch,
+    user,
+    workspace,
+):
+    import asyncio
+
+    from django.db.models import JSONField, Value
+
+    from simulate.temporal.activities import hosted_runner
+    from simulate.temporal.types.hosted_runner import FinalizeRunnerInput
+
+    async def _inline(fn, /, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    monkeypatch.setattr(hosted_runner, "_run_db", _inline)
+    monkeypatch.setenv("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
+
+    run_test = RunTest.objects.create(
+        name="Atomic status_reason test",
+        organization=user.organization,
+        workspace=workspace,
+    )
+
+    # (a) Failed with status_reason=None clears stale status_reason and keeps other keys.
+    stale_exec = TestExecution.objects.create(
+        run_test=run_test,
+        status=TestExecution.ExecutionStatus.RUNNING,
+        execution_metadata={
+            "selected_scenario_keys": ["a"],
+            "status_reason": "timed_out",
+        },
+    )
+    asyncio.run(
+        hosted_runner.finalize_hosted_execution(
+            FinalizeRunnerInput(
+                test_execution_id=str(stale_exec.id),
+                job_phase="failed",
+                status_reason=None,
+            )
+        )
+    )
+    stale_exec.refresh_from_db()
+    assert stale_exec.status == TestExecution.ExecutionStatus.FAILED
+    assert stale_exec.execution_metadata == {"selected_scenario_keys": ["a"]}
+
+    # (b) Failed with status_reason="timed_out" sets only that key and keeps other keys.
+    timeout_exec = TestExecution.objects.create(
+        run_test=run_test,
+        status=TestExecution.ExecutionStatus.RUNNING,
+        execution_metadata={"selected_scenario_keys": ["a"]},
+    )
+    asyncio.run(
+        hosted_runner.finalize_hosted_execution(
+            FinalizeRunnerInput(
+                test_execution_id=str(timeout_exec.id),
+                job_phase="failed",
+                status_reason="timed_out",
+            )
+        )
+    )
+    timeout_exec.refresh_from_db()
+    assert timeout_exec.status == TestExecution.ExecutionStatus.FAILED
+    assert timeout_exec.execution_metadata == {
+        "selected_scenario_keys": ["a"],
+        "status_reason": "timed_out",
+    }
+
+    # (c) Cancelled sets status_reason="stopped" and status_reasons reports STOPPED.
+    cancelled_exec = TestExecution.objects.create(
+        run_test=run_test,
+        status=TestExecution.ExecutionStatus.RUNNING,
+        execution_metadata={"status_reason": "timed_out"},
+    )
+    asyncio.run(
+        hosted_runner.finalize_hosted_execution(
+            FinalizeRunnerInput(
+                test_execution_id=str(cancelled_exec.id),
+                job_phase="cancelled",
+            )
+        )
+    )
+    cancelled_exec.refresh_from_db()
+    assert cancelled_exec.status == TestExecution.ExecutionStatus.CANCELLED
+    assert cancelled_exec.execution_metadata["status_reason"] == "stopped"
+    assert status_reasons([cancelled_exec])[cancelled_exec.id] == (
+        UnfinishedReason.STOPPED
+    )
+
+    # (d) _record_status_reason(id, None) on JSON null or {} does not error and leaves {}.
+    empty_exec = TestExecution.objects.create(
+        run_test=run_test,
+        status=TestExecution.ExecutionStatus.RUNNING,
+        execution_metadata={},
+    )
+    hosted_runner._record_status_reason(empty_exec.id, None)
+    empty_exec.refresh_from_db()
+    assert empty_exec.execution_metadata == {}
+
+    null_exec = TestExecution.objects.create(
+        run_test=run_test,
+        status=TestExecution.ExecutionStatus.RUNNING,
+    )
+    TestExecution.no_workspace_objects.filter(id=null_exec.id).update(
+        execution_metadata=Value(None, output_field=JSONField())
+    )
+    hosted_runner._record_status_reason(null_exec.id, None)
+    null_exec.refresh_from_db()
+    assert null_exec.execution_metadata == {}
+
+
+@pytest.mark.django_db(transaction=True)
+def test_status_reasons_covers_sdk_runner_timeout_and_native_usage_limit(
+    monkeypatch,
+    user,
+    workspace,
+):
+    import asyncio
+
+    from temporalio.exceptions import ActivityError, TimeoutType
+    from temporalio.exceptions import TimeoutError as ActivityTimeoutError
+
+    from simulate.services.harness_usage import NATIVE_RUN_BUDGET_KEY
+    from simulate.temporal.activities import hosted_runner
+    from simulate.temporal.types.hosted_runner import (
+        FinalizeRunnerInput,
+        RunHostedJobOutput,
+    )
+    from simulate.temporal.workflows.simulation_runner_workflow import (
+        _failure_reason_from_exception,
+        _failure_reason_from_outcome,
+    )
+
+    async def _inline(fn, /, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    monkeypatch.setattr(hosted_runner, "_run_db", _inline)
+    monkeypatch.setenv("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
+
+    timeout_exc = ActivityError(
+        "sdk job timed out",
+        scheduled_event_id=1,
+        started_event_id=2,
+        identity="worker",
+        activity_type="run_hosted_sdk_job",
+        activity_id="2",
+        retry_state=None,
+    )
+    timeout_exc.__cause__ = ActivityTimeoutError(
+        "start_to_close exceeded",
+        type=TimeoutType.START_TO_CLOSE,
+        last_heartbeat_details=[],
+    )
+    assert _failure_reason_from_exception(timeout_exc) == "timed_out"
+
+    heartbeat_exc = ActivityError(
+        "worker lost",
+        scheduled_event_id=1,
+        started_event_id=2,
+        identity="worker",
+        activity_type="run_hosted_sdk_job",
+        activity_id="2",
+        retry_state=None,
+    )
+    heartbeat_exc.__cause__ = ActivityTimeoutError(
+        "heartbeat missed",
+        type=TimeoutType.HEARTBEAT,
+        last_heartbeat_details=[],
+    )
+    assert _failure_reason_from_exception(heartbeat_exc) == "platform_error"
+    assert (
+        _failure_reason_from_outcome(
+            RunHostedJobOutput(
+                phase="completed", return_code=0, submission_status="failed"
+            )
+        )
+        == "platform_error"
+    )
+
+    run_test = RunTest.objects.create(
+        name="SDK & native run test",
+        organization=user.organization,
+        workspace=workspace,
+    )
+    sdk_execution = TestExecution.objects.create(
+        run_test=run_test,
+        status=TestExecution.ExecutionStatus.RUNNING,
+    )
+    asyncio.run(
+        hosted_runner.finalize_hosted_execution(
+            FinalizeRunnerInput(
+                test_execution_id=str(sdk_execution.id),
+                job_phase="failed",
+                status_reason="timed_out",
+            )
+        )
+    )
+    sdk_execution.refresh_from_db()
+    assert sdk_execution.status == TestExecution.ExecutionStatus.FAILED
+
+    native_limit_exec = TestExecution.objects.create(
+        run_test=run_test,
+        status=TestExecution.ExecutionStatus.FAILED,
+        execution_metadata={
+            NATIVE_RUN_BUDGET_KEY: {"limit_reached_at": "2026-12-09T00:00:00Z"}
+        },
+    )
+    native_check_err_exec = TestExecution.objects.create(
+        run_test=run_test,
+        status=TestExecution.ExecutionStatus.FAILED,
+        execution_metadata={
+            NATIVE_RUN_BUDGET_KEY: {
+                "usage_limit": {"allowed": False, "error_code": "usage_check_failed"}
+            }
+        },
+    )
+
+    reasons = status_reasons([sdk_execution, native_limit_exec, native_check_err_exec])
+    assert reasons == {
+        sdk_execution.id: UnfinishedReason.TIMED_OUT,
+        native_limit_exec.id: UnfinishedReason.USAGE_LIMIT,
+        native_check_err_exec.id: UnfinishedReason.PLATFORM_ERROR,
+    }
+
+
+@pytest.mark.django_db
+def test_runs_list_and_v3_detail_expose_status_reason(
+    auth_client,
+    finished_run,  # noqa: F811
+):
+    environment = finished_run.environment
+    timed_out_job, timed_out_exec, _ = _create_sibling_run(
+        environment,
+        job_state=HostedHarnessJob.State.FAILED,
+        run_status=TestExecution.ExecutionStatus.FAILED,
+        cancel_reason=None,
+    )
+    timed_out_exec = _set_state(
+        timed_out_job,
+        job_state=HostedHarnessJob.State.FAILED,
+        run_status=TestExecution.ExecutionStatus.FAILED,
+        attempt_terminal_reason="ttl_exceeded",
+    )
+    completed_exec = _set_state(
+        finished_run,
+        job_state=HostedHarnessJob.State.COMPLETED,
+        run_status=TestExecution.ExecutionStatus.COMPLETED,
+    )
+    for call in CallExecution.no_workspace_objects.filter(
+        test_execution_id=completed_exec.id
+    ):
+        _result(finished_run, call, status="passed")
+
+    list_resp = auth_client.get(
+        f"/simulate/run-tests/{environment.run_test_id}/executions/"
+    )
+    assert list_resp.status_code == 200, list_resp.content
+    rows = {row["id"]: row for row in list_resp.json()["results"]}
+    assert rows[str(timed_out_exec.id)]["status"] == "Failed"
+    assert rows[str(timed_out_exec.id)]["status_reason"] == "timed_out"
+    assert rows[str(completed_exec.id)]["status"] == "Completed"
+    assert rows[str(completed_exec.id)]["status_reason"] is None
+
+    detail_resp = auth_client.get(
+        f"/simulate/v3/test-executions/{timed_out_exec.id}/calls/"
+    )
+    assert detail_resp.status_code == 200, detail_resp.content
+    assert detail_resp.json()["execution"]["status_reason"] == "timed_out"

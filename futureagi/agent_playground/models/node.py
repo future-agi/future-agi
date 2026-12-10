@@ -2,7 +2,7 @@ import uuid
 
 import jsonschema
 from django.core.exceptions import ValidationError
-from django.db import models
+from django.db import models, transaction
 
 from agent_playground.models.choices import (
     RESERVED_NAME_CHARS,
@@ -244,6 +244,22 @@ class Node(BaseModel):
 
     def save(self, *args, **kwargs):
         skip_validation = kwargs.pop("skip_validation", False)
+        if self.ref_graph_version_id and not self.deleted:
+            from agent_playground.utils.reference_locks import lock_reference_graphs
+
+            # Draft saves skip content validation, not referential integrity.
+            with transaction.atomic():
+                owner = (
+                    GraphVersion.no_workspace_objects.using("default")
+                    .select_related("graph")
+                    .get(pk=self.graph_version_id)
+                )
+                lock_reference_graphs(
+                    owner.graph, [owner.pk, self.ref_graph_version_id]
+                )
+                if not skip_validation:
+                    self.clean()
+                return super().save(*args, **kwargs)
         if not skip_validation:
             self.clean()
-        super().save(*args, **kwargs)
+        return super().save(*args, **kwargs)

@@ -14,6 +14,7 @@ import {
 import Iconify from "src/components/iconify";
 import { Bars, NoMeasurement } from "../detail/analytics/DashboardCharts";
 import { COMPARE_COPY } from "../../workspace.constants";
+import { compareRunName } from "./compareCells";
 
 export const SCORE_BANDS = Array.from(
   { length: 10 },
@@ -44,7 +45,7 @@ export default function CompareScoreChart({
   const rows = useMemo(() => histogramRows(runs, evalId), [runs, evalId]);
   const series = runs.map((run) => ({
     key: run.id,
-    label: `${run.ordinal} · ${COMPARE_COPY.runLabel(run.agentLabel, run.environmentLabel)}`,
+    label: `${run.ordinal ?? compareRunName(run)} · ${COMPARE_COPY.runLabel(run.agentLabel, run.environmentLabel)}`,
     colorIndex: run.colorIndex,
   }));
   // Open when there's something to chart, until the user toggles it.
