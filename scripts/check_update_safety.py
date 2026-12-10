@@ -15,7 +15,6 @@ import hashlib
 import inspect
 import json
 import os
-from pathlib import Path
 import re
 import shlex
 import shutil
@@ -23,6 +22,8 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from pathlib import Path
+from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = Path("deploy/update")
@@ -616,6 +617,14 @@ def physical_column(field):
     return field.model._meta.db_table, field.column
 
 
+class PhysicalFK(NamedTuple):
+    """A physical column pair, distinguished by constraint name when known."""
+
+    source: tuple[str, str]
+    target: tuple[str, str | None]
+    name: str | None = None
+
+
 def fk_constraints(fields):
     """Physical source and target columns, including implicit join tables."""
     from django.db.models import ForeignKey
@@ -630,39 +639,200 @@ def fk_constraints(fields):
             local_fields = (field,)
         for fk in local_fields:
             if isinstance(fk, ForeignKey) and fk.db_constraint:
-                yield physical_column(fk), physical_column(fk.target_field)
+                yield PhysicalFK(physical_column(fk), physical_column(fk.target_field))
+
+
+def model_fks(meta):
+    return fk_constraints((*meta.local_fields, *meta.local_many_to_many))
+
+
+def state_fks(state):
+    for model in state.apps.get_models():
+        if migrates_on_postgres(model._meta):
+            yield from model_fks(model._meta)
+
+
+def sql_table_alters(statement):
+    """Yield parsed table alterations in action order."""
+    from sqlglot import exp, parse_one, tokenize
+    from sqlglot.errors import SqlglotError
+    from sqlglot.tokens import TokenType
+
+    if isinstance(statement, exp.Alter):
+        if statement.args["kind"] == "TABLE":
+            yield statement
+        return
+    if not isinstance(statement, exp.Command) or statement.name.upper() != "ALTER":
+        return
+
+    # Mixed actions can be returned as a Command. Keep the relation prefix and
+    # parse each action separately; commas inside expressions aren't separators.
+    text = statement.text("expression")
+    tokens = tokenize(text, read="postgres")
+    if not tokens or tokens[0].token_type != TokenType.TABLE:
+        return
+    table = 1
+    if [token.text.upper() for token in tokens[1:3]] == ["IF", "EXISTS"]:
+        table += 2
+    if table < len(tokens) and tokens[table].token_type == TokenType.ONLY:
+        table += 1
+    if table >= len(tokens):
+        return
+    while table + 2 < len(tokens) and tokens[table + 1].token_type == TokenType.DOT:
+        table += 2
+    start = tokens[table].end + 1
+    prefix = text[:start]
+    commas = []
+    depth = 0
+    for token in tokens[table + 1 :]:
+        if token.token_type in (TokenType.L_PAREN, TokenType.L_BRACKET):
+            depth += 1
+        elif token.token_type in (TokenType.R_PAREN, TokenType.R_BRACKET):
+            depth -= 1
+        elif token.token_type == TokenType.COMMA and depth == 0:
+            commas.append(token.start)
+    if commas:
+        for end in (*commas, len(text)):
+            action = text[start:end]
+            start = end + 1
+            try:
+                alter = parse_one(f"ALTER {prefix} {action}", read="postgres")
+            except SqlglotError:
+                continue
+            if isinstance(alter, exp.Alter):
+                yield alter
 
 
 class MigrationFKs:
-    """Physical constraints and deferred DDL within one schema-editor session."""
+    """Physical constraints across migrations, with a queue per schema editor."""
 
     def __init__(self, state):
         self._baseline = state.clone()
         self.pending = set()
-        self.opaque_sql = False
+        self.opaque_operations = 0
+        self.original_names = {}
 
     @functools.cached_property
     def installed(self):
         # Render the migration's entry state only when physical FKs are needed.
         state = self._baseline
         del self._baseline
-        return {
-            fk
-            for model in state.apps.get_models()
-            if migrates_on_postgres(model._meta)
-            for fk in fk_constraints(
-                (*model._meta.local_fields, *model._meta.local_many_to_many)
-            )
-        }
+        return set(state_fks(state))
 
-    def drop(self, tables, columns):
+    def remember_sql_state(self, before, after):
+        """Treat the fields described alongside database code as possibly installed."""
+        for key, model in after.models.items():
+            old = before.models.get(key)
+            table = model.options.get("db_table")
+            whole_table = old is None or old.options.get("db_table") != table
+            # ModelState clones share field objects until an operation replaces one.
+            names = [
+                name
+                for name, field in model.fields.items()
+                if whole_table or old.fields.get(name) is not field
+            ]
+            if not (names or whole_table):
+                continue
+            meta = after.apps.get_model(*key)._meta
+            if not migrates_on_postgres(meta):
+                continue
+            if whole_table:
+                self.installed.update(model_fks(meta))
+            else:
+                self.installed.update(fk_constraints(meta.get_field(n) for n in names))
+
+    def remember_alter(self, alter, queued, state):
+        from sqlglot import exp
+        from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
+
+        normalize_identifiers(alter, dialect="postgres")
+        table = alter.this.name
+        for action in alter.args["actions"]:
+            if isinstance(action, exp.Drop) and action.args["kind"] == "CONSTRAINT":
+                dropped = {
+                    fk
+                    for fk in self.installed
+                    if fk.source[0] == table and fk.name == action.this.name
+                }
+                self.installed.difference_update(dropped)
+            if not queued:
+                continue
+            for key in action.find_all(exp.ForeignKey):
+                reference = key.find(exp.Reference)
+                parent = key.find(exp.Table)
+                if reference is None or parent is None:
+                    continue
+                constraint = key.find_ancestor(exp.Constraint)
+                name = constraint.name if constraint is not None else None
+                targets = [col.name for col in reference.this.expressions]
+                if not targets:
+                    models = state.apps.get_models(include_auto_created=True)
+                    primary_keys = (
+                        model._meta.pk.column
+                        for model in models
+                        if model._meta.db_table == parent.name
+                    )
+                    targets = [next(primary_keys, None)]
+                for column, target in zip(key.expressions, targets):
+                    source = table, column.name
+                    if source in queued:
+                        fk = PhysicalFK(source, (parent.name, target), name)
+                        self.installed.add(fk)
+
+    def remember_sql(self, sql, state):
+        """Record explicit constraints and return whether SQL may change the schema."""
+        from sqlglot import exp, parse
+        from sqlglot.errors import SqlglotError
+
+        may_change_schema = False
+        queued = {fk.source for fk in self.pending}
+        entries = sql if isinstance(sql, (list, tuple)) else (sql,)
+        for entry in entries:
+            text = entry[0] if isinstance(entry, (list, tuple)) and entry else entry
+            if not isinstance(text, str):
+                may_change_schema = True
+                continue
+            try:
+                statements = parse(text, read="postgres")
+            except SqlglotError:
+                may_change_schema = True
+                continue
+            for statement in statements:
+                if statement is None or isinstance(statement, exp.Semicolon):
+                    continue
+                if (
+                    isinstance(statement, exp.Query)
+                    and statement.find(exp.Anonymous, exp.DML, exp.Into) is None
+                ):
+                    continue
+                may_change_schema = True
+                for alter in sql_table_alters(statement):
+                    self.remember_alter(alter, queued, state)
+        return may_change_schema
+
+    def flush_pending(self):
+        if self.pending:
+            self.installed.update(self.pending)
+            self.pending.clear()
+
+    def drop(self, tables, columns, fresh):
         def removed(point):
             return point[0] in tables or point in columns
 
-        parents = {target[0] for source, target in self.installed if removed(source)}
+        parents = {fk.target[0] for fk in self.installed if removed(fk.source)}
+        parents.difference_update(fresh)
+        # A name borrowed from another physical table still identifies that table.
+        names = parents.difference(self.original_names, self.original_names.values())
+        for parent in parents.intersection(self.original_names):
+            names.add(self.original_names[parent])
         for refs in (self.installed, self.pending):
-            refs.difference_update({fk for fk in refs if any(map(removed, fk))})
-        return sorted(parents)
+            refs.difference_update(
+                {fk for fk in refs if removed(fk.source) or removed(fk.target)}
+            )
+        for table in tables:
+            self.original_names.pop(table, None)
+        fresh.difference_update(tables)
+        return sorted(names)
 
     def move(self, old_table, new_table, fresh, columns=None):
         if old_table != new_table:
@@ -670,6 +840,10 @@ class MigrationFKs:
             if old_table in fresh:
                 fresh.remove(old_table)
                 fresh.add(new_table)
+            else:
+                origin = self.original_names.pop(old_table, old_table)
+                if origin != new_table:
+                    self.original_names[new_table] = origin
         if old_table == new_table and not columns:
             return
         columns = columns or {}
@@ -681,7 +855,10 @@ class MigrationFKs:
             return point
 
         for refs in (self.installed, self.pending):
-            moved = {(move_point(src), move_point(dst)) for src, dst in refs}
+            moved = {
+                PhysicalFK(move_point(fk.source), move_point(fk.target), fk.name)
+                for fk in refs
+            }
             refs.clear()
             refs.update(moved)
 
@@ -713,7 +890,7 @@ def alter_fks(fks, before, current, editor, fresh):
             if not editor._field_should_be_altered(old, new, ignore={"db_comment"}):
                 return
             source = physical_column(new)
-            dropped = {fk for fk in fks.installed if fk[0] == source}
+            dropped = {fk for fk in fks.installed if fk.source == source}
             if not dropped:
                 return
             fks.installed.difference_update(dropped)
@@ -748,10 +925,13 @@ def rename_fks(fks, operation, app, state, model, fresh):
         return
     old = state.apps.get_model(app, model)._meta
     if isinstance(operation, migrations.RenameField):
-        move_field_refs(
+        from django.db import connection
+
+        alter_fks(
             fks,
             old.get_field(operation.old_name),
             new.get_field(operation.new_name),
+            connection.schema_editor(atomic=False),
             fresh,
         )
         return
@@ -772,16 +952,52 @@ def operation_risks(
 ):
     """Use real Django operation objects + historical ProjectState table options."""
     from django.db import migrations
-    from django.db.models import NOT_PROVIDED, Model, Value
+    from django.db.models import NOT_PROVIDED, Value
 
     fresh = fresh if fresh is not None else set()
     fks = fks if fks is not None else MigrationFKs(state)
-    pg = registry_tables(registry, "postgres")
     kind = type(operation).__name__
-    module = type(operation).__module__
-    require(isinstance(operation, (migrations.RunPython, migrations.RunSQL)) or
-            module.startswith(("django.db.migrations.operations.", "django.contrib.postgres.operations")),
-            f"unclassified custom migration operation {module}.{kind}", "the migration and scripts/check_update_safety.py (explicit classifier)")
+    if registry is None:
+        # Dependency replay collects physical facts, not declaration requirements.
+        if state_only and not isinstance(
+            operation,
+            (
+                migrations.AlterModelOptions,
+                migrations.SeparateDatabaseAndState,
+                migrations.RunSQL,
+            ),
+        ):
+            return []
+        if not isinstance(
+            operation,
+            (
+                migrations.CreateModel,
+                migrations.AddField,
+                migrations.AlterField,
+                migrations.AlterModelOptions,
+                migrations.RenameModel,
+                migrations.RenameField,
+                migrations.AlterModelTable,
+                migrations.RemoveField,
+                migrations.DeleteModel,
+                migrations.RunSQL,
+                migrations.RunPython,
+                migrations.SeparateDatabaseAndState,
+            ),
+        ):
+            return []
+        pg = set()
+    else:
+        pg = registry_tables(registry, "postgres")
+        module = type(operation).__module__
+        standard = module.startswith(
+            ("django.db.migrations.operations.", "django.contrib.postgres.operations")
+        )
+        require(
+            standard or isinstance(operation, (migrations.RunPython, migrations.RunSQL)),
+            f"unclassified custom migration operation {module}.{kind}",
+            "the migration and scripts/check_update_safety.py (explicit classifier)",
+        )
     risks = []
 
     def add(table, risk):
@@ -790,6 +1006,7 @@ def operation_risks(
             risks.append(row)
 
     if isinstance(operation, migrations.SeparateDatabaseAndState):
+        opaque_before = fks.opaque_operations
         for operations, nested_state_only in (
             (operation.database_operations, state_only),
             (operation.state_operations, True),
@@ -802,32 +1019,22 @@ def operation_risks(
                     state_only=nested_state_only,
                 )
                 op.state_forwards(app, nested_state)
+        if operation.state_operations and fks.opaque_operations != opaque_before:
+            fks.remember_sql_state(state, nested_state)
         return risks
     if isinstance(operation, migrations.CreateModel):
         if state_only:
             return []
-        table = operation.options.get("db_table", f"{app}_{operation.name.lower()}")
-        historical = {model_table(state, a, m) for a, m in state.models}
-        # State-only/unmanaged/proxy aliases do not create empty physical data.
-        if (operation.options.get("managed", True) and not operation.options.get("proxy", False)
-                and table not in historical):
-            fresh.add(table)
-        if operation.bases != (Model,) or any(
-            getattr(field, "db_constraint", False)
-            or (
-                field.many_to_many
-                and field.remote_field.through is None
-                and field.remote_field.db_constraint
-            )
-            for _, field in operation.fields
-        ):
-            after = state.clone()
-            operation.state_forwards(app, after)
-            meta = after.apps.get_model(app, operation.name)._meta
-            if migrates_on_postgres(meta):
-                # PostgreSQL queues table-creation FKs until schema-editor exit.
-                fields = (*meta.local_fields, *meta.local_many_to_many)
-                fks.pending.update(fk_constraints(fields))
+        after = state.clone()
+        operation.state_forwards(app, after)
+        meta = after.apps.get_model(app, operation.name)._meta
+        if migrates_on_postgres(meta):
+            historical = {model_table(state, a, m) for a, m in state.models}
+            if meta.db_table not in historical:
+                fresh.add(meta.db_table)
+                fks.original_names.pop(meta.db_table, None)
+            # PostgreSQL queues table-creation FKs until schema-editor exit.
+            fks.pending.update(model_fks(meta))
         return []
     if isinstance(operation, (migrations.RunPython, migrations.RunSQL)):
         # Both directions must be positively identified as Django's own no-op.
@@ -855,12 +1062,17 @@ def operation_risks(
             and (type(operation.sql) is list or type(operation.sql) is tuple)
             and not operation.sql
         )
-        if not state_only and not (noop_python or noop_sql or empty_sql):
-            # Forward database code may install constraints, including deferred ones.
-            if fks.pending:
-                fks.installed.update(fks.pending)
-                fks.pending.clear()
-            fks.opaque_sql = True
+        may_change_schema = not (state_only or noop_python or noop_sql or empty_sql)
+        if may_change_schema and type(operation) is migrations.RunSQL:
+            may_change_schema = fks.remember_sql(operation.sql, state)
+        if may_change_schema:
+            if type(operation) is not migrations.RunSQL:
+                fks.flush_pending()
+            queued = {fk.source for fk in fks.pending}
+            fks.installed.update(
+                fk for fk in state_fks(state) if fk.source not in queued
+            )
+            fks.opaque_operations += 1
         if isinstance(operation, migrations.RunSQL):
             nested_state = state.clone()
             for op in operation.state_operations:
@@ -868,6 +1080,8 @@ def operation_risks(
                     op, app, nested_state, registry, fresh, fks, state_only=True
                 )
                 op.state_forwards(app, nested_state)
+            if may_change_schema and operation.state_operations:
+                fks.remember_sql_state(state, nested_state)
         return risks
     model = getattr(operation, "model_name", getattr(operation, "name", getattr(operation, "old_name", None)))
     if not model:
@@ -900,6 +1114,8 @@ def operation_risks(
                         editor,
                         fresh,
                     )
+            if registry is None:
+                return []
             for before_model in state.apps.get_models(include_auto_created=True):
                 hot_table = before_model._meta.db_table
                 if hot_table not in pg or hot_table in fresh:
@@ -960,7 +1176,9 @@ def operation_risks(
         operation.state_forwards(app, after)
         try:
             rendered = after.apps.get_model(app, model)._meta.get_field(operation.name)
-            check = rendered.db_parameters(connection).get("check")
+            check = False
+            if registry is not None:
+                check = rendered.db_parameters(connection).get("check")
         except Exception as exc:
             raise GateError(f"{app}.{model}.{operation.name}: cannot resolve historical backend column constraint; "
                             "update the migration/field implementation and scripts/check_update_safety.py") from exc
@@ -1007,24 +1225,58 @@ def operation_risks(
                     tables.add(through.db_table)
             elif field.column is not None:
                 columns.add(physical_column(field))
-        if fks.opaque_sql:
-            # Arbitrary database code can install constraints described by state.
-            queued = {source for source, _ in fks.pending}
-            fks.installed.update(
-                fk for fk in fk_constraints(fields) if fk[0] not in queued
-            )
-        for parent in fks.drop(tables, columns):
-            add(parent, "constraint")
-        fresh.difference_update(tables)
+        for parent in fks.drop(tables, columns, fresh):
+            if parent in pg:
+                risks.append(
+                    {
+                        "table": "postgres:" + parent,
+                        "risk_class": "constraint",
+                        "operation": kind,
+                    }
+                )
     elif kind in ("AlterModelTable", "RenameModel", "RenameField"):
         add(table, "table_rewrite")
         if not state_only:
             rename_fks(fks, operation, app, state, model, fresh)
+    elif isinstance(operation, migrations.AlterModelOptions):
+        options = state.models[app, model.lower()].options
+        if not options.get("managed", True):
+            after = state.clone()
+            operation.state_forwards(app, after)
+            meta = after.apps.get_model(app, model)._meta
+            if migrates_on_postgres(meta):
+                fks.installed.update(model_fks(meta))
     elif kind == "AlterOrderWithRespectTo":
         add(table, "table_rewrite")
-    elif kind not in ("AlterModelOptions", "AlterModelManagers", "AlterModelTableComment"):
+    elif kind not in ("AlterModelManagers", "AlterModelTableComment"):
         require(False, f"unclassified migration operation {kind}", "scripts/check_update_safety.py with a risk classifier")
     return risks
+
+
+def migration_entry(loader, key, migration):
+    from django.db import migrations
+    from django.db.migrations.state import ProjectState
+
+    def drops_storage(operation):
+        if isinstance(operation, migrations.SeparateDatabaseAndState):
+            return any(map(drops_storage, operation.database_operations))
+        return isinstance(operation, (migrations.RemoveField, migrations.DeleteModel))
+
+    if not any(map(drops_storage, migration.operations)):
+        state = loader.project_state(key, at_end=False)
+        return state, MigrationFKs(state)
+
+    state = ProjectState(real_apps=loader.unmigrated_apps)
+    fks = MigrationFKs(state)
+    for ancestor in loader.graph.forwards_plan(key)[:-1]:
+        app, _ = ancestor
+        fresh = set()
+        for op in loader.graph.nodes[ancestor].operations:
+            operation_risks(op, app, state, None, fresh, fks)
+            op.state_forwards(app, state)
+        fks.flush_pending()
+        fks.opaque_operations = 0
+    return state, fks
 
 
 def lint_migrations(loader, paths, root, registry, mapping=None):
@@ -1040,10 +1292,10 @@ def lint_migrations(loader, paths, root, registry, mapping=None):
                 # Never infer migration labels from path basenames.
                 continue
         require(path in by_path, f"{relative}: added migration is not in the active OSS MigrationLoader", "that migration or deploy/update/migration-apps.json (unsupported apps stay notify-only)")
-        (app, name), migration = by_path[path]
-        parents = [node.key for node in loader.graph.node_map[(app, name)].parents]
-        state = loader.project_state(parents) if parents else __import__("django.db.migrations.state", fromlist=["ProjectState"]).ProjectState()
-        risks, fresh, fks = [], set(), MigrationFKs(state)
+        key, migration = by_path[path]
+        app, _ = key
+        state, fks = migration_entry(loader, key, migration)
+        risks, fresh = [], set()
         for operation in migration.operations:
             risks += operation_risks(operation, app, state, registry, fresh, fks)
             operation.state_forwards(app, state)

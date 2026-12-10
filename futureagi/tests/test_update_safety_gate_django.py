@@ -1335,6 +1335,30 @@ class Migration(migrations.Migration):
             with self.subTest(operation=type(operation).__name__):
                 self.assertEqual(self.risks(operation), [])
 
+    def test_taking_management_records_the_existing_tables_declared_fks(self):
+        migrations.CreateModel(
+            "EventLink",
+            [
+                ("id", models.AutoField(primary_key=True)),
+                ("event", self.event_fk()),
+            ],
+            options={"managed": False},
+        ).state_forwards("fixed_label", self.state)
+        adopt = migrations.AlterModelOptions("eventlink", {"managed": True})
+        for operation in (
+            adopt,
+            migrations.SeparateDatabaseAndState(state_operations=[adopt]),
+        ):
+            with self.subTest(operation=type(operation).__name__):
+                steps = self.migration_steps(
+                    operation,
+                    migrations.RemoveField("eventlink", "event"),
+                )
+                self.assertEqual(
+                    steps[-1],
+                    [("postgres:hot_events", "constraint", "RemoveField")],
+                )
+
     def test_drops_report_parent_constraints_for_postgresql_models_only(self):
         registry = copy.deepcopy(REGISTRY)
         registry["tables"].append(dict(registry["tables"][0], table="event_links"))
@@ -1473,9 +1497,94 @@ class Migration(migrations.Migration):
                     steps, [[], [("postgres:hot_events", "constraint", "DeleteModel")]]
                 )
 
+    def test_loader_retains_installed_fk_across_state_only_removal(self):
+        self.load_candidate(
+            "0003_link_state",
+            """from django.db import migrations, models
+class Migration(migrations.Migration):
+    dependencies = [("fixed_label", "0002_backfill")]
+    operations = [
+        migrations.AddField(
+            "coldevent",
+            "event",
+            models.ForeignKey("fixed_label.Event", models.CASCADE),
+        ),
+        migrations.SeparateDatabaseAndState(
+            state_operations=[migrations.RemoveField("coldevent", "event")]
+        ),
+    ]
+""",
+        )
+        loader, relative = self.load_candidate(
+            "0004_drop_child",
+            """from django.db import migrations
+class Migration(migrations.Migration):
+    dependencies = [("fixed_label", "0003_link_state")]
+    operations = [migrations.DeleteModel("ColdEvent")]
+""",
+        )
+        with self.assertRaisesRegex(
+            gate.GateError,
+            "0004_drop_child.*constraint.*postgres:hot_events",
+        ):
+            gate.lint_migrations(loader, [relative], self.root, REGISTRY)
+
+    def test_loader_records_fks_when_a_dependency_adopts_a_table(self):
+        self.load_candidate(
+            "0003_adopt_link",
+            """from django.db import migrations, models
+class Migration(migrations.Migration):
+    dependencies = [("fixed_label", "0002_backfill")]
+    operations = [
+        migrations.CreateModel(
+            "EventLink",
+            [
+                ("id", models.AutoField(primary_key=True)),
+                ("event", models.ForeignKey("fixed_label.Event", models.CASCADE)),
+            ],
+            options={"managed": False},
+        ),
+        migrations.SeparateDatabaseAndState(
+            state_operations=[
+                migrations.AlterModelOptions("eventlink", {"managed": True}),
+            ],
+        ),
+    ]
+""",
+        )
+        loader, relative = self.load_candidate(
+            "0004_remove_event",
+            """from django.db import migrations
+class Migration(migrations.Migration):
+    dependencies = [("fixed_label", "0003_adopt_link")]
+    operations = [migrations.RemoveField("eventlink", "event")]
+""",
+        )
+        with self.assertRaisesRegex(gate.GateError, "constraint.*postgres:hot_events"):
+            gate.lint_migrations(loader, [relative], self.root, REGISTRY)
+
+    def test_skipped_creation_preserves_review_for_the_existing_parent(self):
+        steps = self.migration_steps(
+            migrations.SeparateDatabaseAndState(
+                state_operations=[migrations.DeleteModel("Event")]
+            ),
+            migrations.CreateModel(
+                "Event",
+                [("id", models.AutoField(primary_key=True))],
+                options={"db_table": "hot_events", "required_db_vendor": "mysql"},
+            ),
+            migrations.AddField("coldevent", "event", self.event_fk()),
+            migrations.RemoveField("coldevent", "event"),
+        )
+        self.assertEqual(
+            steps[-1],
+            [("postgres:hot_events", "constraint", "RemoveField")],
+        )
+
     def test_reused_table_name_reports_the_installed_parent(self):
         temporary = migrations.CreateModel(
-            "Temporary", [("id", models.AutoField(primary_key=True))],
+            "Temporary",
+            [("id", models.AutoField(primary_key=True))],
             options={"db_table": "hot_events"},
         )
         for retire in (
@@ -1487,13 +1596,43 @@ class Migration(migrations.Migration):
                     migrations.AddField("coldevent", "event", self.event_fk()),
                     migrations.AlterModelTable("event", "archive_events"),
                     temporary,
+                    migrations.AddField(
+                        "coldevent",
+                        "temporary",
+                        models.ForeignKey("fixed_label.Temporary", models.CASCADE),
+                    ),
+                    migrations.RemoveField("coldevent", "temporary"),
+                    migrations.RemoveField("coldevent", "event"),
+                    migrations.AddField("coldevent", "event", self.event_fk()),
                     retire,
                     migrations.AlterModelTable("event", "hot_events"),
                     migrations.RemoveField("coldevent", "event"),
                 )
-                self.assertEqual(
-                    steps[-1], [("postgres:hot_events", "constraint", "RemoveField")]
+                expected = [("postgres:hot_events", "constraint", "RemoveField")]
+                self.assertEqual(steps[4], [])
+                self.assertEqual(steps[5], expected)
+                self.assertEqual(steps[-1], expected)
+
+    def test_round_trip_rename_preserves_the_unregistered_parent(self):
+        restore = (
+            migrations.AlterModelTable("coldevent", "cold_events"),
+            migrations.AlterModelTable("event", "hot_events"),
+        )
+        for changes in ((), restore, (migrations.DeleteModel("Event"),)):
+            with self.subTest(changes=changes):
+                steps = self.migration_steps(
+                    self.new_event_link(),
+                    migrations.AddField(
+                        "eventlink",
+                        "cold",
+                        models.ForeignKey("fixed_label.ColdEvent", models.CASCADE),
+                    ),
+                    migrations.AlterModelTable("event", "archive_events"),
+                    migrations.AlterModelTable("coldevent", "hot_events"),
+                    *changes,
+                    migrations.RemoveField("eventlink", "cold"),
                 )
+                self.assertEqual(steps[-1], [])
 
     def test_fresh_parent_exemption_follows_the_physical_rename(self):
         steps = self.migration_steps(
@@ -1501,7 +1640,8 @@ class Migration(migrations.Migration):
             self.new_event_link(),
             migrations.AlterModelTable("eventlink", "hot_events"),
             migrations.AddField(
-                "coldevent", "link",
+                "coldevent",
+                "link",
                 models.ForeignKey("fixed_label.EventLink", models.CASCADE),
             ),
             migrations.RemoveField("coldevent", "link"),
@@ -1535,6 +1675,89 @@ class Migration(migrations.Migration):
                     steps[-1], [("postgres:cold_events", "constraint", "RemoveField")]
                 )
 
+    def test_select_requires_review_and_leaves_table_creation_fks_queued(self):
+        rename = migrations.SeparateDatabaseAndState(
+            state_operations=[migrations.RenameField("eventlink", "event", "saved")]
+        )
+        for sql in ("SELECT 1", "SELECT 1; -- note"):
+            select = migrations.RunSQL(sql)
+            for operations in ((select,), (rename, select), (select, rename)):
+                with self.subTest(sql=sql, operations=operations):
+                    steps = self.migration_steps(
+                        self.new_event_link(event=self.event_fk()),
+                        *operations,
+                        migrations.DeleteModel("EventLink"),
+                    )
+                    self.assertEqual(
+                        steps[1 + operations.index(select)],
+                        [(None, "data_migration", "RunSQL")],
+                    )
+                    self.assertEqual(steps[-1], [])
+
+    def test_child_drop_reports_an_sql_installed_fk_on_a_queued_column(self):
+        registry = copy.deepcopy(REGISTRY)
+        registry["tables"].append(dict(registry["tables"][0], table="cold_events"))
+        alter = "ALTER TABLE fixed_label_eventlink "
+        fk = " FOREIGN KEY (event_id) REFERENCES hot_events (id)"
+        add = "ADD CONSTRAINT event_link_fk" + fk
+        install = alter + add
+        drop = alter + "DROP CONSTRAINT event_link_fk"
+        other_drop = "ALTER TABLE cold_events DROP CONSTRAINT IF EXISTS event_link_fk"
+        parent = [("postgres:hot_events", "constraint", "DeleteModel")]
+        review = [(None, "data_migration", "RunSQL")]
+        for statements, expected in (
+            ((install,), parent),
+            ((alter + "ALTER COLUMN event_id DROP NOT NULL, " + add,), parent),
+            ((install, drop), []),
+            ((install, alter + "ADD CONSTRAINT other_fk" + fk, drop), parent),
+            ((install, other_drop), parent),
+        ):
+            with self.subTest(statements=statements):
+                steps = self.migration_steps(
+                    self.new_event_link(
+                        event=self.event_fk(),
+                        cold=models.ForeignKey("fixed_label.ColdEvent", models.CASCADE),
+                    ),
+                    *(migrations.RunSQL(sql) for sql in statements),
+                    migrations.DeleteModel("EventLink"),
+                    registry=registry,
+                )
+                self.assertEqual(steps[1:-1], [review] * len(statements))
+                self.assertEqual(steps[-1], expected)
+
+    def test_sql_declared_fk_remains_installed_after_state_only_removal(self):
+        sql = "ALTER TABLE cold_events ADD COLUMN event_id int REFERENCES hot_events"
+        add = migrations.AddField("coldevent", "event", self.event_fk())
+        for operations in (
+            [migrations.RunSQL(sql, state_operations=[add])],
+            [
+                migrations.SeparateDatabaseAndState(
+                    database_operations=[migrations.RunSQL(sql)],
+                    state_operations=[add],
+                ),
+            ],
+            [
+                migrations.SeparateDatabaseAndState(state_operations=[add]),
+                migrations.RunSQL(sql),
+            ],
+        ):
+            with self.subTest(operations=operations):
+                steps = self.migration_steps(
+                    *operations,
+                    migrations.SeparateDatabaseAndState(
+                        state_operations=[migrations.RemoveField("coldevent", "event")]
+                    ),
+                    migrations.DeleteModel("ColdEvent"),
+                )
+                self.assertEqual(
+                    steps[-3:],
+                    [
+                        [(None, "data_migration", "RunSQL")],
+                        [],
+                        [("postgres:hot_events", "constraint", "DeleteModel")],
+                    ],
+                )
+
     def test_empty_sql_sequences_require_review_and_preserve_deferred_fks(self):
         for sql in ([], ()):
             with self.subTest(sql=sql):
@@ -1544,6 +1767,35 @@ class Migration(migrations.Migration):
                     migrations.RemoveField("eventlink", "event"),
                 )
                 self.assertEqual(steps[1:], [[(None, "data_migration", "RunSQL")], []])
+
+    def test_fk_column_rename_installs_the_parent_from_rendered_state(self):
+        for column in (None, "parent_id"):
+            with self.subTest(column=column):
+                steps = self.migration_steps(
+                    self.new_event_link(),
+                    migrations.AddField(
+                        "eventlink",
+                        "parent",
+                        models.ForeignKey(
+                            "fixed_label.ColdEvent",
+                            models.CASCADE,
+                            db_column=column,
+                        ),
+                    ),
+                    migrations.SeparateDatabaseAndState(
+                        state_operations=[
+                            migrations.AlterField(
+                                "eventlink",
+                                "parent",
+                                self.event_fk(db_column=column),
+                            ),
+                        ],
+                    ),
+                    migrations.RenameField("eventlink", "parent", "saved"),
+                    migrations.RemoveField("eventlink", "saved"),
+                )
+                expected = [("postgres:hot_events", "constraint", "RemoveField")]
+                self.assertEqual(steps[-1], expected if column is None else [])
 
     def test_drops_follow_physical_fk_column_renames(self):
         fk = self.event_fk
