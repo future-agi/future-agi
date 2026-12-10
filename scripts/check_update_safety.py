@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = Path("deploy/update")
@@ -440,7 +441,7 @@ def check_env(compose_text, reference_text, generators):
                     "docker-compose.yml or deploy/update/env-generators.json, and deploy/env-reference.toml")
 
 
-def check_migration_layout(apps, loader, settings, mapping):
+def check_migration_layout(apps, loader, settings, mapping, inventory="oss"):
     update = "deploy/update/migration-apps.json and the fixed host observer together"
     require(mapping.get("schema_version") == 1, "unsupported migration app mapping", update)
     require(not getattr(settings, "MIGRATION_MODULES", {}), "custom MIGRATION_MODULES is unsupported", "tfc/settings/settings.py; use default app migrations")
@@ -451,7 +452,7 @@ def check_migration_layout(apps, loader, settings, mapping):
         require(label in expected and expected[label]["module"] == config.name,
                 f"INSTALLED_APPS: unknown label/module {label} ({config.name})", update)
         row = expected[label]
-        require(row["condition"] != "unsupported_ee", f"{label}: not a supported OSS app", "tfc/settings/settings.py and deploy/update/migration-apps.json")
+        require(row["condition"] != "unsupported_ee" or inventory == "ee", f"{label}: not a supported OSS app", "tfc/settings/settings.py and deploy/update/migration-apps.json")
         require(Path(config.path).as_posix().endswith("/" + row["source_root"]),
                 f"{label}: source root differs from mapping", update)
         require((label in loader.migrated_apps) == row["migrations"], f"{label}: migration package presence changed", update)
@@ -466,6 +467,12 @@ def check_migration_layout(apps, loader, settings, mapping):
             # Repo-shipped conditional apps must not silently disappear.
             root = backend_root / row["source_root"]
             require((label in actual) == root.is_dir(), f"conditional app {label}: presence differs from registry", update)
+        elif row["condition"] == "unsupported_ee" and inventory == "ee":
+            # An EE pass that silently fell back to OSS settings would lint nothing.
+            require((label in actual) == (backend_root / row["source_root"]).is_dir(),
+                    f"EE pass: {label} presence differs from source", "scripts/check_update_safety.py gate_env and tfc/settings/settings.py")
+    require(inventory != "ee" or getattr(settings, "EE_LICENSE_KEY", ""), "EE pass: settings carry no EE license key",
+            "scripts/check_update_safety.py gate_env")
     for (label, name), migration in loader.disk_migrations.items():
         require(label in actual and label in expected, f"MigrationLoader: unknown active label {label}", update)
         require(not migration.replaces, f"{label}.{name}: squashed/replaces migrations are unsupported", "that migration; retain the unsquashed migration chain")
@@ -755,19 +762,26 @@ def operation_risks(operation, app, state, registry, fresh=None):
     return risks
 
 
-def lint_migrations(loader, paths, root, registry, mapping=None):
+def lint_migrations(loader, paths, root, registry, mapping=None, *, inventory="oss", deferred=None):
+    """`deferred` collects EE-only paths the OSS loader cannot see, for the EE pass.
+
+    Without a list they fail here rather than go unlinted.
+    """
     result = []
     by_path = {Path(inspect.getfile(type(m))).resolve(): (key, m) for key, m in loader.disk_migrations.items()}
     for relative in paths:
         path = (root / relative).resolve()
         if path not in by_path and mapping:
-            inactive = [r for r in mapping["apps"] if r["condition"] in ("unsupported_ee", "if_present") and
-                        Path(relative).parent == Path("futureagi") / r["source_root"] / "migrations"]
-            if inactive:
-                # This source is not part of an OSS image's active inventory.
-                # Never infer migration labels from path basenames.
+            # Never infer migration labels from path basenames.
+            conditions = {r["condition"] for r in mapping["apps"]
+                          if Path(relative).parent == Path("futureagi") / r["source_root"] / "migrations"}
+            if "if_present" in conditions:
+                continue  # Not part of this image's active inventory.
+            if "unsupported_ee" in conditions and inventory == "oss" and deferred is not None:
+                deferred.append(relative)
                 continue
-        require(path in by_path, f"{relative}: added migration is not in the active OSS MigrationLoader", "that migration or deploy/update/migration-apps.json (unsupported apps stay notify-only)")
+        require(path in by_path, f"{relative}: added migration is not in the active {inventory.upper()} MigrationLoader",
+                "that migration or deploy/update/migration-apps.json (EE-only apps are linted by the separate EE loader pass)")
         (app, name), migration = by_path[path]
         parents = [node.key for node in loader.graph.node_map[(app, name)].parents]
         state = loader.project_state(parents) if parents else __import__("django.db.migrations.state", fromlist=["ProjectState"]).ProjectState()
@@ -1102,22 +1116,129 @@ def check_clickhouse_changes(root, changes, baseline, sources, reviews, registry
     return required
 
 
-def check_registry_models(apps, registry, mapping):
+def check_registry_models(apps, registry, mapping, inventory="oss"):
+    # EE-only apps are absent from the OSS inventory; the EE pass checks their rows.
+    optional = ("if_present", "unsupported_ee") if inventory == "oss" else ("if_present",)
     for row in registry["tables"]:
         if row["database"] != "postgres" or "model" not in row:
             continue
         try:
             model = apps.get_model(row["app_label"], row["model"])
         except LookupError as exc:
-            # Absent optional EE apps are not in the active OSS inventory.
+            # Absent optional EE apps are not in the active inventory.
             if row["app_label"] not in {a.label for a in apps.get_app_configs()} and any(
-                    app["label"] == row["app_label"] and app["condition"] == "if_present" for app in mapping["apps"]):
+                    app["label"] == row["app_label"] and app["condition"] in optional for app in mapping["apps"]):
                 continue
             raise GateError(f"{row['source']}: registered model {row['model']} no longer exists; "
                             "update deploy/update/high-volume-tables.json, retaining historical table coverage") from exc
         require(model._meta.db_table == row["table"],
                 f"{row['source']}: {row['app_label']}.{row['model']} table differs from registry",
                 "deploy/update/high-volume-tables.json, retaining historical table coverage")
+
+
+# Production OSS settings for loader children (tfc.settings.test deliberately enables EE).
+# License, telemetry, cloud-gateway and internal-gateway URLs point at a closed
+# loopback port, so none of them can be reached from a child.
+GATE_ENV = {"DJANGO_SETTINGS_MODULE": "tfc.settings.settings", "EE_LICENSE_KEY": "", "ENV_TYPE": "local",
+            "LITELLM_MODE": "PRODUCTION", "NO_STARTUP_DB_MUTATIONS": "true", "FI_SKIP_CH25_MIGRATION": "1",
+            "FUTURE_AGI_TELEMETRY_DISABLED": "true", "FUTURE_AGI_LICENSE_URL": "http://127.0.0.1:9",
+            "FUTURE_AGI_TELEMETRY_URL": "http://127.0.0.1:9", "FUTUREAGI_CLOUD_GATEWAY_URL": "http://127.0.0.1:9",
+            "AGENTCC_INTERNAL_URL": "http://127.0.0.1:9"}
+# A fixed literal that only switches EE apps on (ee_loader.ee_feature_enabled). It is
+# never read from the environment or a secret, and validates as no license.
+EE_GATE_LICENSE = "update-safety-gate-not-a-license"
+# Parent license, cloud, activation and internal-gateway settings (URLs and keys)
+# never reach a child, in either inventory.
+LICENSE_OR_CLOUD = re.compile(r"LICEN[CS]E|CLOUD|ACTIVATION|AGENTCC_INTERNAL", re.I)
+CHILD_KEYS = {"real_django_loader", "installed", "linted", "migrations", "requirements", "deferred_ee"}
+EE_CALIBRATION_BUDGET = 180  # seconds, all tags together: the EE report must fit the 15-minute job.
+
+
+def gate_env(inventory):
+    require(inventory in ("oss", "ee"), f"unknown loader inventory {inventory!r}", "scripts/check_update_safety.py")
+    env = {key: value for key, value in os.environ.items() if not LICENSE_OR_CLOUD.search(key)}
+    env.update(GATE_ENV)
+    if inventory == "ee":
+        env["EE_LICENSE_KEY"] = EE_GATE_LICENSE
+    return env
+
+
+# argv: script source_root inputs inventory mode. "strict" (the PR gate) refuses on
+# the first GateError; "report" (calibration) records per-path findings instead.
+LOADER_CHILD = '''import contextlib, importlib.util, inspect, json, sys
+from pathlib import Path
+script, source_root, inputs_path = map(Path, sys.argv[1:4])
+inventory, mode = sys.argv[4:6]
+spec = importlib.util.spec_from_file_location("gate", script)
+gate = importlib.util.module_from_spec(spec); spec.loader.exec_module(gate)
+data = gate.document(inputs_path)
+try:
+    with contextlib.redirect_stdout(sys.stderr):
+        sys.path.insert(0, str(source_root / "futureagi"))
+        import django; django.setup()
+        from django.apps import apps
+        from django.conf import settings
+        from django.db.migrations.loader import MigrationLoader
+        loader = MigrationLoader(None, ignore_no_migrations=True, replace_migrations=False)
+        gate.check_migration_layout(apps, loader, settings, data["mapping"], inventory=inventory)
+        if mode == "strict":
+            # Today's registry matches today's models only, never a historical tag's.
+            gate.check_registry_models(apps, data["registry"], data["mapping"], inventory=inventory)
+        findings, requirements, deferred = [], [], []
+        for path in data["paths"]:
+            skipped = []
+            try:
+                required = gate.lint_migrations(loader, [path], source_root, data["registry"], data["mapping"],
+                                                inventory=inventory, deferred=skipped)
+            except gate.GateError as exc:
+                if mode == "strict":
+                    raise
+                findings.append({"path": path, "status": "flagged", "message": str(exc)})
+                continue
+            deferred += skipped
+            requirements += required
+            findings.append({"path": path, "status": "deferred_ee" if skipped else "declared" if required else "passed",
+                             "requirements": required})
+        loaded = {Path(inspect.getfile(type(m))).resolve() for m in loader.disk_migrations.values()}
+        linted = [path for path in data["paths"] if (source_root / path).resolve() in loaded]
+except gate.GateError as exc:
+    if mode != "strict":
+        raise
+    print(json.dumps({"error": str(exc)}))
+    sys.exit(1)
+print(json.dumps({"real_django_loader": True, "installed": sorted(a.label for a in apps.get_app_configs()),
+                  "linted": linted, "migrations": findings, "requirements": requirements, "deferred_ee": deferred}))
+'''
+
+
+def loader_child(source_root, inventory, paths, mapping, registry, *, strict, timeout=180):
+    """One inventory's real loader in a fresh interpreter, so EE settings never enter the OSS process.
+
+    strict: a crash, nonzero exit, timeout or unreadable result is a GateError.
+    Otherwise it is returned as a not-loaded result and nothing is raised.
+    """
+    try:
+        with tempfile.TemporaryDirectory(prefix="update-safety-gate-loader-") as temporary:
+            inputs = Path(temporary) / "inputs.json"
+            inputs.write_text(json.dumps({"mapping": mapping, "registry": registry, "paths": list(paths)}))
+            process = subprocess.run([sys.executable, "-I", "-B", "-c", LOADER_CHILD, str(Path(__file__).resolve()),
+                                      str(source_root), str(inputs), inventory, "strict" if strict else "report"],
+                                     env=gate_env(inventory), text=True, capture_output=True, timeout=timeout)
+        result = json.loads(process.stdout or "null")
+        if (not process.returncode and isinstance(result, dict) and result.get("real_django_loader") is True and
+                CHILD_KEYS <= set(result)):
+            return result
+        error = result.get("error") if isinstance(result, dict) else None
+        message = error or (process.stderr or "")[-4000:] or f"exit {process.returncode} without a result"
+    except subprocess.TimeoutExpired:
+        # Not str(exc): that repeats the whole child source.
+        message = f"timed out after {timeout} s"
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        message = f"{type(exc).__name__}: {exc}"[-4000:]
+    message = f"{inventory.upper()} loader child: {message}"
+    if strict:
+        raise GateError(f"{message}; update the affected migration/settings (deploy/update/UPDATE_SAFETY.md)")
+    return {"real_django_loader": False, "loader_error": message}
 
 
 def django_gate(root, paths, mapping, registry):
@@ -1131,7 +1252,15 @@ def django_gate(root, paths, mapping, registry):
     loader = MigrationLoader(None, ignore_no_migrations=True, replace_migrations=False)
     check_migration_layout(apps, loader, settings, mapping)
     check_registry_models(apps, registry, mapping)
-    return lint_migrations(loader, paths, root, registry, mapping)
+    deferred = []
+    result = lint_migrations(loader, paths, root, registry, mapping, deferred=deferred)
+    if deferred:
+        # EE-only apps (falcon_ai) load only in EE mode, which must not mix into this process.
+        ee = loader_child(root, "ee", deferred, mapping, registry, strict=True, timeout=180)
+        require(sorted(ee["linted"]) == sorted(deferred),
+                f"EE loader pass linted {sorted(ee['linted'])}, not the deferred {sorted(deferred)}", "scripts/check_update_safety.py")
+        result += ee["requirements"]
+    return result
 
 
 def calibrate_releases(root):
@@ -1140,33 +1269,12 @@ def calibrate_releases(root):
     This is a developer calibration report, never product qualification. Source
     is isolated in a new empty directory; no checkout/reset/worktree mutation.
     No historical code is used as the driver or installed into the interpreter.
+    EE-only paths are recorded as deferred_ee; their EE loader result is report-only.
     """
-    child = '''import contextlib, importlib.util, json, sys
-from pathlib import Path
-script, source_root, inputs_path = map(Path, sys.argv[1:])
-spec = importlib.util.spec_from_file_location("gate", script)
-gate = importlib.util.module_from_spec(spec); spec.loader.exec_module(gate)
-data = gate.document(inputs_path)
-with contextlib.redirect_stdout(sys.stderr):
-    sys.path.insert(0, str(source_root / "futureagi"))
-    import django; django.setup()
-    from django.apps import apps
-    from django.conf import settings
-    from django.db.migrations.loader import MigrationLoader
-    loader = MigrationLoader(None, ignore_no_migrations=True, replace_migrations=False)
-    gate.check_migration_layout(apps, loader, settings, data["mapping"])
-    findings = []
-    for path in data["paths"]:
-        try:
-            required = gate.lint_migrations(loader, [path], source_root, data["registry"], data["mapping"])
-            findings.append({"path": path, "status": "declared" if required else "passed", "requirements": required})
-        except gate.GateError as exc:
-            findings.append({"path": path, "status": "flagged", "message": str(exc)})
-print(json.dumps({"real_django_loader": True, "migrations": findings}))
-'''
     mapping = document(root / DATA / "migration-apps.json")
+    registry = document(root / DATA / "high-volume-tables.json")
     sources = source_registry(document(root / DATA / "clickhouse-sources.json"))
-    reports, previous = [], "v1.47.1"
+    reports, previous, ee_spent = [], "v1.47.1", 0.0
     for minor in range(48, 56):
         tag = f"v1.{minor}.0"
         paths = [p for status, p in changed_paths(root, previous, tag) if status == "A" and migration_path(p)]
@@ -1188,14 +1296,18 @@ print(json.dumps({"real_django_loader": True, "migrations": findings}))
                         target.parent.mkdir(parents=True, exist_ok=True)
                         with target.open("xb") as output, stream.extractfile(member) as content:
                             shutil.copyfileobj(content, output, length=1024 * 1024)
-            inputs = directory / "inputs.json"
-            inputs.write_text(json.dumps({"mapping": mapping,
-                                          "registry": document(root / DATA / "high-volume-tables.json"), "paths": paths}))
-            env = {**os.environ, "DJANGO_SETTINGS_MODULE": "tfc.settings.settings", "EE_LICENSE_KEY": "", "ENV_TYPE": "local",
-                   "LITELLM_MODE": "PRODUCTION", "NO_STARTUP_DB_MUTATIONS": "true", "FI_SKIP_CH25_MIGRATION": "1",
-                   "FUTURE_AGI_TELEMETRY_DISABLED": "true"}
-            process = subprocess.run([sys.executable, "-I", "-B", "-c", child, str(Path(__file__).resolve()), str(source), str(inputs)],
-                                     env=env, text=True, capture_output=True, timeout=180)
+            oss = loader_child(source, "oss", paths, mapping, registry, strict=False, timeout=180)
+            deferred = oss.get("deferred_ee", [])
+            ee = None
+            if deferred:
+                # Report-only: no old tag was qualified in EE mode, so this never sets status.
+                remaining = EE_CALIBRATION_BUDGET - ee_spent
+                if remaining <= 0:
+                    ee = {"skipped": "budget"}
+                else:
+                    started = time.monotonic()
+                    ee = loader_child(source, "ee", deferred, mapping, registry, strict=False, timeout=min(90, remaining))
+                    ee_spent += time.monotonic() - started
             literal_requirements = []
             for relative in paths:
                 tree = ast.parse((source / relative).read_text())
@@ -1212,10 +1324,9 @@ print(json.dumps({"real_django_loader": True, "migrations": findings}))
                       "clickhouse_source_changes_requiring_review": [row["path"] for row in candidates],
                       "clickhouse_statement_reviews": candidates,
                       "data_operation_source_inventory": literal_requirements}
-            if process.returncode:
-                report.update(real_django_loader=False, loader_error=process.stderr[-4000:])
-            else:
-                report.update(json.loads(process.stdout))
+            report.update({key: oss[key] for key in ("real_django_loader", "loader_error", "migrations", "deferred_ee") if key in oss})
+            if ee is not None:
+                report["ee"] = ee
             findings = report.get("migrations", [])
             declarations = [row["path"] for row in findings if row["status"] == "declared" or
                             (row["status"] == "flagged" and "reviewed declaration required" in row.get("message", ""))]

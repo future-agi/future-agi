@@ -1266,5 +1266,140 @@ class DeclarationTests(unittest.TestCase):
         self.assertFalse(gate.migration_path("futureagi/new/migrations/__init__.py"))
 
 
+class LoaderChildTests(unittest.TestCase):
+    """The EE loader pass's env and launcher. This job has no Django: subprocess.run is patched."""
+
+    PATH = "futureagi/ee_only/migrations/0001_initial.py"
+    PLACEHOLDER = "update-safety-gate-not-a-license"
+    # One name from each license/cloud family the backend reads, plus an unrelated one.
+    PARENT = {"CLOUD_DEPLOYMENT": "US", "CLOUD_DEPLOYMENT_SECRET": "parent-cloud-secret",
+              "EE_LICENSE_KEY": "parent-license", "EE_LICENSE_PUBLIC_KEYS": "parent-public-keys",
+              "EE_LICENSE_PRIVATE_KEY": "parent-private-key", "FUTUREAGI_CLOUD_API_KEY": "parent-cloud-key",
+              "ACTIVATION_PRIVATE_KEY": "parent-activation-key", "ACTIVATION_SIGNING_SERVICE_URL": "https://signer.example",
+              "FUTURE_AGI_LICENSE_URL": "https://license.example", "FUTURE_AGI_TELEMETRY_URL": "https://telemetry.example",
+              "FUTUREAGI_CLOUD_GATEWAY_URL": "https://gateway.example", "AGENTCC_INTERNAL_URL": "http://gateway.internal",
+              "AGENTCC_INTERNAL_API_KEY": "parent-internal-key", "UNRELATED_SETTING": "kept"}
+    OK = {"real_django_loader": True, "installed": ["falcon_ai"], "linted": [PATH], "migrations": [],
+          "requirements": [], "deferred_ee": []}
+
+    def env(self, inventory):
+        from unittest.mock import patch
+        with patch.dict(os.environ, self.PARENT):
+            return gate.gate_env(inventory)
+
+    def test_child_env_drops_every_parent_license_and_cloud_setting(self):
+        import re
+        ee, oss = self.env("ee"), self.env("oss")
+        self.assertEqual(ee["EE_LICENSE_KEY"], self.PLACEHOLDER)
+        self.assertEqual(oss["EE_LICENSE_KEY"], "")
+        for env in (ee, oss):
+            with self.subTest(key=env["EE_LICENSE_KEY"]):
+                # Only the gate's own fixed values remain; no parent value survives.
+                self.assertEqual(sorted(k for k in env if re.search("LICEN[CS]E|CLOUD|ACTIVATION|AGENTCC_INTERNAL", k, re.I)),
+                                 ["AGENTCC_INTERNAL_URL", "EE_LICENSE_KEY", "FUTUREAGI_CLOUD_GATEWAY_URL",
+                                  "FUTURE_AGI_LICENSE_URL"])
+                self.assertEqual([k for k, v in self.PARENT.items() if env.get(k) == v], ["UNRELATED_SETTING"])
+                self.assertEqual(env["UNRELATED_SETTING"], "kept")
+                self.assertEqual(env["DJANGO_SETTINGS_MODULE"], "tfc.settings.settings")
+                self.assertEqual(env["FUTURE_AGI_TELEMETRY_DISABLED"], "true")
+        # A source literal, never read from the environment or a secret.
+        self.assertIn(f'EE_GATE_LICENSE = "{self.PLACEHOLDER}"', (ROOT / "scripts/check_update_safety.py").read_text())
+
+    def test_child_license_and_telemetry_urls_are_a_refused_loopback_port(self):
+        import socket
+        from urllib.parse import urlsplit
+        for inventory in ("ee", "oss"):
+            env = self.env(inventory)
+            for name in ("FUTURE_AGI_LICENSE_URL", "FUTURE_AGI_TELEMETRY_URL", "FUTUREAGI_CLOUD_GATEWAY_URL",
+                         "AGENTCC_INTERNAL_URL"):
+                parts = urlsplit(env[name])
+                with self.subTest(inventory=inventory, name=name):
+                    self.assertEqual((parts.scheme, parts.hostname, parts.port), ("http", "127.0.0.1", 9))
+                    # Loopback only: the configured endpoint refuses, so the child has no egress.
+                    with self.assertRaises(OSError):
+                        socket.create_connection((parts.hostname, parts.port), timeout=5).close()
+
+    def launch(self, outcome, strict):
+        from unittest.mock import patch
+        effect = {"side_effect": outcome} if isinstance(outcome, BaseException) else {"return_value": outcome}
+        with patch.dict(os.environ, self.PARENT), patch.object(gate.subprocess, "run", **effect) as run:
+            try:
+                return gate.loader_child(ROOT, "ee", [self.PATH], {"apps": []}, registry(), strict=strict, timeout=7)
+            finally:
+                command = run.call_args.args[0]
+                self.assertEqual(command[:4], [sys.executable, "-I", "-B", "-c"])
+                self.assertEqual(command[-2:], ["ee", "strict" if strict else "report"])
+                self.assertEqual(run.call_args.kwargs["env"]["EE_LICENSE_KEY"], self.PLACEHOLDER)
+                self.assertNotIn("CLOUD_DEPLOYMENT", run.call_args.kwargs["env"])
+                self.assertEqual(run.call_args.kwargs["timeout"], 7)
+
+    def test_loaded_result_is_returned_in_both_modes(self):
+        for strict in (True, False):
+            with self.subTest(strict=strict):
+                self.assertEqual(self.launch(subprocess.CompletedProcess([], 0, json.dumps(self.OK), ""), strict), self.OK)
+
+    def test_crash_exit_timeout_and_unreadable_output_fail_closed_when_strict(self):
+        failures = (
+            (subprocess.CompletedProcess([], 1, "", "Traceback\nImportError: no falcon"), "ImportError: no falcon"),
+            (subprocess.CompletedProcess([], 1, json.dumps({"error": "x.py: reviewed declaration required"}), ""),
+             "reviewed declaration required"),
+            (subprocess.CompletedProcess([], -9, "", ""), "exit -9 without a result"),
+            (subprocess.TimeoutExpired(["python"], 7), "timed out after 7 s"),
+            (subprocess.CompletedProcess([], 0, "not json", ""), "JSONDecodeError"),
+            (subprocess.CompletedProcess([], 0, "", ""), "exit 0 without a result"),
+            (subprocess.CompletedProcess([], 0, json.dumps({"real_django_loader": True}), ""), "exit 0 without a result"),
+            (subprocess.CompletedProcess([], 0, json.dumps({**self.OK, "real_django_loader": False}), ""), "exit 0"),
+            (OSError("no interpreter"), "no interpreter"),
+        )
+        for outcome, message in failures:
+            with self.subTest(outcome=outcome):
+                with self.assertRaisesRegex(gate.GateError, "(?s)EE loader child: .*" + message):
+                    self.launch(outcome, strict=True)
+                result = self.launch(outcome, strict=False)
+                self.assertIs(result["real_django_loader"], False)
+                self.assertIn(message, result["loader_error"])
+
+    def test_calibration_ee_pass_is_report_only_within_its_budget(self):
+        import io
+        import itertools
+        import tarfile
+        from unittest.mock import patch
+
+        def archive(command, **kwargs):
+            data = b"from django.db import migrations\n"
+            member = tarfile.TarInfo(self.PATH)
+            member.size = len(data)
+            with tarfile.open(command[command.index("--output") + 1], "w") as stream:
+                stream.addfile(member, io.BytesIO(data))
+            return subprocess.CompletedProcess(command, 0)
+
+        calls = []
+
+        def child(source, inventory, paths, mapping, registry, *, strict, timeout):
+            calls.append((inventory, paths, strict, timeout))
+            if inventory == "oss":
+                return {**self.OK, "installed": [], "linted": [], "deferred_ee": list(paths),
+                        "migrations": [{"path": p, "status": "deferred_ee", "requirements": []} for p in paths]}
+            return {"real_django_loader": False, "loader_error": "EE loader child: timed out"}
+
+        clock = itertools.count(0, 100)  # each EE child "takes" 100 s
+        with patch.object(gate, "changed_paths", return_value=[("A", self.PATH)]), \
+                patch.object(gate, "clickhouse_review_candidates", return_value=[]), \
+                patch.object(gate.subprocess, "run", side_effect=archive), \
+                patch.object(gate.time, "monotonic", side_effect=lambda: next(clock)), \
+                patch.object(gate, "loader_child", side_effect=child):
+            result = gate.calibrate_releases(ROOT)
+        # A failed EE child never turns calibration red; deferred paths are not "passed".
+        self.assertEqual(result["status"], "calibrated")
+        releases = result["releases"]
+        self.assertEqual([r["migrations"][0]["status"] for r in releases], ["deferred_ee"] * len(releases))
+        self.assertTrue(all(r["developer_cost"]["exact_migration_cost_verified"] for r in releases))
+        self.assertEqual([c for c in calls if c[0] == "oss"], [("oss", [self.PATH], False, 180)] * len(releases))
+        # 180 s in total: 90 s, then the 80 s left, then no more children.
+        self.assertEqual([c for c in calls if c[0] == "ee"], [("ee", [self.PATH], False, 90), ("ee", [self.PATH], False, 80)])
+        self.assertEqual(releases[0]["ee"]["loader_error"], "EE loader child: timed out")
+        self.assertEqual([r["ee"] for r in releases[2:]], [{"skipped": "budget"}] * (len(releases) - 2))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -16,6 +16,7 @@ import sys
 import tempfile
 import unittest
 
+import pytest
 from django.db import migrations, models
 from django.db.migrations.loader import MigrationLoader
 from django.test import override_settings
@@ -176,6 +177,174 @@ class TestLoaderFixtures(unittest.TestCase):
         self.mapping["apps"][0]["condition"] = "if_present"
         with override_settings(BASE_DIR=self.root / "misleading_tfc"):
             gate.check_migration_layout(apps, self.loader, settings, self.mapping)
+
+    EE_PATH = "futureagi/ee_only/migrations/0001_initial.py"
+
+    def ee_mapping(self):
+        # An EE-only app this OSS fixture registry does not install.
+        mapping = copy.deepcopy(self.mapping)
+        mapping["apps"].append(
+            {
+                "label": "ee_only",
+                "module": "ee_only",
+                "source_root": "ee_only",
+                "condition": "unsupported_ee",
+                "migrations": True,
+            }
+        )
+        return mapping
+
+    def test_uninstalled_ee_only_migration_is_deferred_never_skipped(self):
+        deferred = []
+        self.assertEqual(
+            gate.lint_migrations(
+                self.loader,
+                [self.EE_PATH],
+                self.root,
+                REGISTRY,
+                self.ee_mapping(),
+                deferred=deferred,
+            ),
+            [],
+        )
+        self.assertEqual(deferred, [self.EE_PATH])
+        # Without a list for the EE pass the path is refused, not dropped.
+        with self.assertRaisesRegex(
+            gate.GateError, "not in the active OSS MigrationLoader"
+        ):
+            gate.lint_migrations(
+                self.loader, [self.EE_PATH], self.root, REGISTRY, self.ee_mapping()
+            )
+        # The EE pass itself never defers.
+        deferred = []
+        with self.assertRaisesRegex(
+            gate.GateError, "not in the active EE MigrationLoader"
+        ):
+            gate.lint_migrations(
+                self.loader,
+                [self.EE_PATH],
+                self.root,
+                REGISTRY,
+                self.ee_mapping(),
+                inventory="ee",
+                deferred=deferred,
+            )
+        self.assertEqual(deferred, [])
+
+    def test_ee_only_app_is_refused_by_oss_layout_and_required_by_ee_layout(self):
+        from django.apps import apps
+        from django.conf import settings
+
+        self.mapping["apps"][0]["condition"] = "unsupported_ee"
+        with self.assertRaisesRegex(gate.GateError, "not a supported OSS app"):
+            gate.check_migration_layout(apps, self.loader, settings, self.mapping)
+        with override_settings(EE_LICENSE_KEY="update-safety-gate-not-a-license"):
+            gate.check_migration_layout(
+                apps, self.loader, settings, self.mapping, inventory="ee"
+            )
+        with override_settings(EE_LICENSE_KEY=""):
+            with self.assertRaisesRegex(gate.GateError, "no EE license key"):
+                gate.check_migration_layout(
+                    apps, self.loader, settings, self.mapping, inventory="ee"
+                )
+
+    def test_ee_layout_refuses_a_shipped_ee_app_that_did_not_load(self):
+        from django.apps import apps
+        from django.conf import settings
+
+        mapping = copy.deepcopy(self.mapping)
+        # Its source directory exists, but EE settings did not install it.
+        mapping["apps"].append(
+            {
+                "label": "ee_shipped",
+                "module": "ee_shipped",
+                "source_root": "update_gate_fixture/migrations",
+                "condition": "unsupported_ee",
+                "migrations": True,
+            }
+        )
+        gate.check_migration_layout(apps, self.loader, settings, mapping)
+        with override_settings(EE_LICENSE_KEY="update-safety-gate-not-a-license"):
+            with self.assertRaisesRegex(
+                gate.GateError, "EE pass: ee_shipped presence differs from source"
+            ):
+                gate.check_migration_layout(
+                    apps, self.loader, settings, mapping, inventory="ee"
+                )
+
+    def test_ee_inventory_lints_a_loaded_ee_only_data_migration(self):
+        self.mapping["apps"][0]["condition"] = "unsupported_ee"
+        with self.assertRaisesRegex(gate.GateError, "reviewed declaration required"):
+            gate.lint_migrations(
+                self.loader,
+                ["update_gate_fixture/migrations/0002_backfill.py"],
+                self.root,
+                REGISTRY,
+                self.mapping,
+                inventory="ee",
+                deferred=[],
+            )
+
+    def test_registry_excuses_an_absent_ee_only_app_only_in_oss(self):
+        from django.apps import apps
+
+        registry = copy.deepcopy(REGISTRY)
+        registry["tables"][0].update(app_label="ee_only", model="Event")
+        gate.check_registry_models(apps, registry, self.ee_mapping())
+        with self.assertRaisesRegex(gate.GateError, "no longer exists"):
+            gate.check_registry_models(
+                apps, registry, self.ee_mapping(), inventory="ee"
+            )
+
+    def test_django_gate_requires_the_ee_pass_to_lint_exactly_the_deferred(self):
+        from unittest.mock import patch
+
+        row = {
+            "path": self.EE_PATH,
+            "tables": ["postgres:ee_table"],
+            "risk_classes": ["data_migration"],
+            "large_volume_rehearsal": True,
+        }
+        cases = (
+            ([], [self.EE_PATH], None),
+            ([self.EE_PATH], [self.EE_PATH], None),
+            ([self.EE_PATH], [], "EE loader pass linted"),
+            ([self.EE_PATH], [self.EE_PATH, "other.py"], "EE loader pass linted"),
+        )
+        for paths, linted, error in cases:
+            child = {
+                "real_django_loader": True,
+                "linted": linted,
+                "requirements": [row],
+            }
+            # django_gate's own setup is a no-op here; undo its path/env edits.
+            self.addCleanup(sys.path.remove, str(self.root / "futureagi"))
+            with self.subTest(paths=paths, linted=linted), patch.dict(
+                os.environ
+            ), patch("django.setup"), patch.object(
+                gate, "loader_child", return_value=child
+            ) as launch:
+                mapping = self.ee_mapping()
+                if error:
+                    with self.assertRaisesRegex(gate.GateError, error):
+                        gate.django_gate(self.root, paths, mapping, REGISTRY)
+                else:
+                    self.assertEqual(
+                        gate.django_gate(self.root, paths, mapping, REGISTRY),
+                        [row] if paths else [],
+                    )
+                if paths:
+                    launch.assert_called_once_with(
+                        self.root,
+                        "ee",
+                        paths,
+                        self.ee_mapping(),
+                        REGISTRY,
+                        strict=True,
+                        timeout=180,
+                    )
+                else:
+                    launch.assert_not_called()
 
     def test_wrong_basename_label_fails(self):
         from django.apps import apps
@@ -1518,6 +1687,113 @@ gate.django_gate(root,[],gate.document(root/"deploy/update/migration-apps.json")
             timeout=180,
         )
         self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
+
+
+@pytest.mark.requires_ee
+class TestProductionEERegistry(unittest.TestCase):
+    """The EE loader pass in the gate's own locked env (uv sync --no-dev)."""
+
+    FALCON = "futureagi/ee/falcon_ai/migrations/0009_resync_builtin_skills.py"
+
+    def documents(self):
+        return (
+            gate.document(ROOT / "deploy/update/migration-apps.json"),
+            gate.document(ROOT / "deploy/update/high-volume-tables.json"),
+        )
+
+    def test_ee_child_installs_falcon_and_checks_the_registry(self):
+        # Runs on every job, so EE setup and the EE registry check never go stale.
+        result = gate.loader_child(ROOT, "ee", [], *self.documents(), strict=True)
+        self.assertIn("falcon_ai", result["installed"])
+        self.assertEqual(result["linted"], [])
+
+    def test_oss_child_defers_falcon_instead_of_passing_it(self):
+        result = gate.loader_child(
+            ROOT, "oss", [self.FALCON], *self.documents(), strict=False
+        )
+        self.assertTrue(result["real_django_loader"], result.get("loader_error"))
+        self.assertNotIn("falcon_ai", result["installed"])
+        self.assertEqual(result["deferred_ee"], [self.FALCON])
+        self.assertEqual(
+            [row["status"] for row in result["migrations"]], ["deferred_ee"]
+        )
+
+    def test_django_gate_lints_a_falcon_data_migration_in_the_ee_pass(self):
+        runner = """import sys
+sys.path.insert(0,sys.argv[1])
+import importlib.util
+from pathlib import Path
+root=Path(sys.argv[2]); spec=importlib.util.spec_from_file_location("gate",root/"scripts/check_update_safety.py")
+gate=importlib.util.module_from_spec(spec);spec.loader.exec_module(gate)
+try:
+    gate.django_gate(root,[sys.argv[3]],gate.document(root/"deploy/update/migration-apps.json"),gate.document(root/"deploy/update/high-volume-tables.json"))
+except gate.GateError as exc:
+    print(exc); sys.exit(3)
+"""
+        process = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-B",
+                "-c",
+                runner,
+                str(ROOT / "futureagi"),
+                str(ROOT),
+                self.FALCON,
+            ],
+            env=gate.gate_env("oss"),
+            capture_output=True,
+            text=True,
+            timeout=420,  # The OSS setup plus the EE child's own 180 s limit.
+        )
+        self.assertEqual(process.returncode, 3, process.stdout + process.stderr)
+        self.assertIn("EE loader child", process.stdout)
+        self.assertIn(self.FALCON, process.stdout)
+        self.assertIn(
+            "reviewed declaration required for ['data_migration']", process.stdout
+        )
+
+    def test_ee_child_env_has_no_license_or_telemetry_egress(self):
+        # The real URL getters, after EE-mode django.setup(), in a fresh process.
+        runner = """import socket, sys
+from urllib.parse import urlsplit
+sys.path.insert(0, sys.argv[1])
+import django; django.setup()
+from django.conf import settings
+assert settings.EE_LICENSE_KEY == "update-safety-gate-not-a-license", "license key"
+assert not getattr(settings, "CLOUD_DEPLOYMENT", ""), "cloud deployment"
+from ee.licensing.activation_client import get_activation_url
+from ee.licensing.heartbeat import get_heartbeat_url
+from tfc.deployment_telemetry.config import get_telemetry_url
+for url in (get_activation_url(), get_heartbeat_url(), get_telemetry_url()):
+    parts = urlsplit(url)
+    assert (parts.hostname, parts.port) == ("127.0.0.1", 9), url
+    try:
+        socket.create_connection((parts.hostname, parts.port), timeout=5).close()
+    except OSError:
+        continue
+    sys.exit("connected to " + url)
+print("no egress")
+"""
+        from unittest.mock import patch
+
+        parent = {
+            "CLOUD_DEPLOYMENT": "US",
+            "EE_LICENSE_KEY": "parent-license",
+            "FUTURE_AGI_LICENSE_URL": "https://license.example",
+            "FUTURE_AGI_TELEMETRY_URL": "https://telemetry.example",
+        }
+        with patch.dict(os.environ, parent):
+            env = gate.gate_env("ee")
+        process = subprocess.run(
+            [sys.executable, "-I", "-B", "-c", runner, str(ROOT / "futureagi")],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=180,
+        )
+        self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
+        self.assertIn("no egress", process.stdout)
 
 
 if __name__ == "__main__":
