@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import PropTypes from "prop-types";
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Chip from "@mui/material/Chip";
@@ -563,6 +564,7 @@ export default function FilesTab({ sandbox }) {
   }
 
   const entries = listing.data?.entries ?? [];
+  const truncated = listing.data?.truncated === true;
   // No list yet: names can't be checked while its first read is in flight
   // ("loading") or after that read failed ("failed"). A failed re-read keeps
   // the last list, which still can be.
@@ -712,7 +714,7 @@ export default function FilesTab({ sandbox }) {
               {watchActive
                 ? watchEvent
                   ? `files.watch · ${watchEvent}`
-                  : `files.watch live · ${entries.length} item${entries.length === 1 ? "" : "s"}`
+                  : `files.watch live · ${entries.length.toLocaleString()} item${entries.length === 1 ? "" : "s"}${truncated ? " (truncated)" : ""}`
                 : "files.watch paused"}
             </Typography>
           </Box>
@@ -778,6 +780,17 @@ export default function FilesTab({ sandbox }) {
                 ? "No files yet. Upload or create one here, or make one from the Run tab."
                 : "No files yet."}
           </Typography>
+        )}
+        {truncated && !listing.isLoading && !listing.error && (
+          <Box
+            sx={{ p: 1, borderBottom: "1px solid", borderColor: "divider" }}
+          >
+            <Alert severity="info" data-testid="files-truncated-notice">
+              Showing the first {entries.length.toLocaleString()} entries in
+              alphabetical order. This folder contains more items; browse a
+              subfolder or run a command to inspect the rest.
+            </Alert>
+          </Box>
         )}
         {entries.length > 0 && <FileColumns sort={sort} onSort={setSort} />}
         <Box component="ul" sx={{ listStyle: "none", m: 0, p: 0.5 }}>

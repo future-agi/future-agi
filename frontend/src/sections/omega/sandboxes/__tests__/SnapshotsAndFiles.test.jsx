@@ -144,4 +144,70 @@ describe("Files tab", () => {
     ).toBeInTheDocument();
     expect(api.listFiles).not.toHaveBeenCalled();
   });
+
+  it("renders no truncation notice when truncated is false", async () => {
+    const api = fakeApi({
+      listFiles: vi.fn(async () => ({
+        path: "",
+        entries: [
+          { name: "alpha.txt", size: 12, mode: "644" },
+          { name: "beta.txt", size: 24, mode: "644" },
+        ],
+        truncated: false,
+      })),
+    });
+    renderSandboxes(<FilesTab sandbox={sandboxView()} />, { api });
+    await screen.findAllByTestId("file-entry");
+    expect(
+      screen.queryByTestId("files-truncated-notice"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId("files-watch-bar")).toHaveTextContent(
+      "files.watch live · 2 items",
+    );
+    expect(screen.getByTestId("files-watch-bar")).not.toHaveTextContent(
+      "(truncated)",
+    );
+  });
+
+  it("renders a truncation notice when truncated is true and clears it in non-truncated subfolders", async () => {
+    const api = fakeApi({
+      listFiles: vi.fn(async (_id, relPath = "") => {
+        if (relPath === "sub") {
+          return {
+            path: "sub",
+            entries: [{ name: "leaf.txt", size: 4, mode: "644" }],
+            truncated: false,
+          };
+        }
+        return {
+          path: "",
+          entries: [
+            { name: "000-first.txt", size: 10, mode: "644" },
+            { name: "sub", size: 64, mode: "755", directory: true },
+          ],
+          truncated: true,
+        };
+      }),
+    });
+    renderSandboxes(<FilesTab sandbox={sandboxView()} />, { api });
+    const notice = await screen.findByTestId("files-truncated-notice");
+    expect(notice).toHaveTextContent(
+      "Showing the first 2 entries in alphabetical order. This folder contains more items; browse a subfolder or run a command to inspect the rest.",
+    );
+    expect(screen.getByTestId("files-watch-bar")).toHaveTextContent(
+      "files.watch live · 2 items (truncated)",
+    );
+
+    const entries = screen.getAllByTestId("file-entry");
+    const subRow = entries.find((el) => el.dataset.name === "sub");
+    fireEvent.click(subRow);
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId("files-truncated-notice"),
+      ).not.toBeInTheDocument(),
+    );
+    expect(screen.getByTestId("files-watch-bar")).toHaveTextContent(
+      "files.watch live · 1 item",
+    );
+  });
 });
