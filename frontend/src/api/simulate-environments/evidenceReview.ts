@@ -29,9 +29,11 @@ import type {
 } from "src/generated/api-contracts/api.schemas";
 import { simulateApiHarnessEnvironmentsEvidenceImportsBodyIdsMax } from "src/generated/api-contracts/api.zod";
 import {
+  EVIDENCE_REQUEST_TIMEOUT_MS,
   REVIEW_POLL_MS,
   evidenceImportKey,
   evidenceImportsKey,
+  refreshReviews,
 } from "./evidenceImports";
 
 export type { ObserveKind };
@@ -135,8 +137,17 @@ export const reviewMoving = (review?: EvidenceReview | null) =>
 export const runnableCases = (cases: ReviewCase[]) =>
   cases.filter((one) => one.status === "drafted");
 
-export const getEvidenceReview = async (envId: string, importId: string) =>
-  (await axios.get<EvidenceReview>(IMPORT_ROUTES.review(envId, importId))).data;
+export const getEvidenceReview = async (
+  envId: string,
+  importId: string,
+  { signal }: { signal?: AbortSignal } = {},
+) =>
+  (
+    await axios.get<EvidenceReview>(IMPORT_ROUTES.review(envId, importId), {
+      signal,
+      timeout: EVIDENCE_REQUEST_TIMEOUT_MS,
+    })
+  ).data;
 
 // From the database only, so asking again is cheap: read while batches draft.
 export function useEvidenceReview(
@@ -146,7 +157,8 @@ export function useEvidenceReview(
 ) {
   return useQuery({
     queryKey: evidenceReviewKey(envId, importId),
-    queryFn: () => getEvidenceReview(envId, importId as string),
+    queryFn: ({ signal }) =>
+      getEvidenceReview(envId, importId as string, { signal }),
     enabled: Boolean(enabled && envId && importId),
     refetchOnWindowFocus: false,
     refetchInterval: (query) =>
@@ -166,10 +178,11 @@ export function useEvidenceCase(
 ) {
   return useQuery({
     queryKey: evidenceCaseKey(envId, importId, caseId),
-    queryFn: async () =>
+    queryFn: async ({ signal }) =>
       (
         await axios.get<EvidenceCaseDetail>(
           casePath(envId, importId, caseId as string),
+          { signal, timeout: EVIDENCE_REQUEST_TIMEOUT_MS },
         )
       ).data,
     enabled: Boolean(envId && importId && caseId),
@@ -179,6 +192,11 @@ export function useEvidenceCase(
     meta: { errorHandled: true },
   });
 }
+
+// Writes that can move another import's cases: a Reject makes another import's
+// copy of a rejected case the one to draft, and a Merge points repeats at the
+// case it keeps.
+const MOVES_OTHER_IMPORTS = new Set<ImportRoute>(["reject", "merge"]);
 
 // Every write here answers with the review: keep it, and let the strip of
 // draft imports and the full import read again.
@@ -197,7 +215,12 @@ function useReviewWrite<TBody>(
           body,
         )
       ).data,
-    onSuccess: (data) => {
+    onSuccess: async (data) => {
+      if (MOVES_OTHER_IMPORTS.has(route)) {
+        // Every review of the environment reads again, as after a discard.
+        // This one then keeps the answer its write returned.
+        await refreshReviews(queryClient, envId);
+      }
       queryClient.setQueryData(evidenceReviewKey(envId, importId), data);
       queryClient.invalidateQueries({ queryKey: evidenceImportsKey(envId) });
       queryClient.invalidateQueries({
@@ -250,7 +273,7 @@ export function useEvidencePeek(
 ) {
   return useQuery({
     queryKey: ["harness-evidence-peek", envId, source],
-    queryFn: async () =>
+    queryFn: async ({ signal }) =>
       (
         await axios.get<EvidencePeek>(peekPath(envId), {
           params: {
@@ -258,6 +281,8 @@ export function useEvidencePeek(
             kind: source?.kind,
             id: source?.id,
           },
+          signal,
+          timeout: EVIDENCE_REQUEST_TIMEOUT_MS,
         })
       ).data,
     enabled: Boolean(envId && source),
@@ -292,7 +317,7 @@ export function useLinkedEnvironments(
 ) {
   return useQuery({
     queryKey: linkedEnvironmentsKey(projectId),
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const { data } = await axios.get<{
         results: Array<{
           id: string;
@@ -308,6 +333,8 @@ export function useLinkedEnvironments(
         }>;
       }>(apiPath("/simulate/api/harness-environments/"), {
         params: { project_id: projectId, limit: 50 },
+        signal,
+        timeout: EVIDENCE_REQUEST_TIMEOUT_MS,
       });
       return (data?.results ?? []).map(
         ({ id, name, status, agent, agent_version }) => ({
@@ -327,6 +354,7 @@ export function useLinkedEnvironments(
       );
     },
     enabled: Boolean(enabled && projectId),
+    refetchOnWindowFocus: false,
     retry: false,
     meta: { errorHandled: true },
   });
@@ -461,12 +489,14 @@ export async function fetchObservePage({
   filters,
   cursor,
   exact = false,
+  signal,
 }: {
   kind: ObserveKind;
   projectId: string;
   filters: unknown[];
   cursor?: string | null;
   exact?: boolean;
+  signal?: AbortSignal;
 }): Promise<ObservePage> {
   const base = {
     project_id: projectId,
@@ -479,6 +509,8 @@ export async function fetchObservePage({
     const response = parseAxiosResult(
       await readQuery(endpoints.project.getCallLogs, {
         params: { ...base, remove_simulation_calls: true },
+        signal,
+        timeout: EVIDENCE_REQUEST_TIMEOUT_MS,
       }),
       parseVoiceCallListResponse,
     );
@@ -513,6 +545,8 @@ export async function fetchObservePage({
             : {}),
           ...(exact ? { allow_sampled: false } : {}),
         },
+        signal,
+        timeout: EVIDENCE_REQUEST_TIMEOUT_MS,
       },
     ),
     session ? parseSessionObserveListResponse : parseTraceObserveListResponse,
@@ -539,12 +573,13 @@ export function useObserveRows({
 }) {
   return useInfiniteQuery({
     queryKey: ["evidence-observe-rows", projectId, kind, filters],
-    queryFn: ({ pageParam }) =>
+    queryFn: ({ pageParam, signal }) =>
       fetchObservePage({
         kind,
         projectId: projectId as string,
         filters,
         cursor: pageParam,
+        signal,
       }),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
