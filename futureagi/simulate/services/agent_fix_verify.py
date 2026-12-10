@@ -124,6 +124,7 @@ def start_verify_change(
     agent_version_id: UUID,
     summary: str = "",
     user: Any,
+    notify_me: bool = False,
 ) -> AgentFixRun:
     """Start a sandbox-free verification of ``agent_version_id`` against ``source_run``.
 
@@ -282,6 +283,7 @@ def start_verify_change(
                 plan=plan,
                 request=fix_request.model_dump(mode="json"),
                 started_at=timezone.now(),
+                notify_user_ids=[str(user.id)] if notify_me and user else [],
             )
         except IntegrityError as exc:
             if "uniq_active_agent_fix_per_environment" not in str(exc):
