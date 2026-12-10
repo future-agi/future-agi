@@ -64,6 +64,20 @@ export const OVERVIEW_COPY = {
   startingShow: "Show the starting data",
   startingHide: "Hide the starting data",
   startingFile: "base_environment",
+  startingViews: { grid: "Grid", json: "JSON" },
+  startingViewLabel: "Show the starting data as",
+  searchRows: "Search rows",
+  rowCount: (n) => `${n.toLocaleString()} ${n === 1 ? "row" : "rows"}`,
+  rowMatch: (m, n) =>
+    `${m.toLocaleString()} of ${n.toLocaleString()} ${n === 1 ? "row matches" : "rows match"}`,
+  noRowsMatch: "No rows match.",
+  searchJson: "Search the starting data",
+  matchAt: (at, n) =>
+    n
+      ? `${at.toLocaleString()} of ${n.toLocaleString()} ${n === 1 ? "match" : "matches"}`
+      : "No matches.",
+  previousMatch: "Previous match",
+  nextMatch: "Next match",
 };
 
 // The agent summary (test-subject) card copy.
@@ -84,6 +98,7 @@ export const CONNECTOR_LABEL = {
   retell: "Retell",
   retell_chat: "Retell (chat)",
   phone: "Phone",
+  cua_endpoint: "Remote CUA endpoint",
   auto: "Auto",
 };
 
@@ -263,6 +278,24 @@ const rowCountOf = (rows) => {
   if (!isPlainObject(rows)) return null;
   const records = Object.values(rows);
   return records.length && records.every(isPlainObject) ? records.length : null;
+};
+
+// One starting-data collection as grid rows and columns: the keys the rows
+// carry, in the schema's order and with its types where it has them. Schema
+// entries no row carries (table constraints such as primary_key) are left out.
+export const startingTable = (collection, schemaColumns) => {
+  const records = Array.isArray(collection)
+    ? collection
+    : Object.values(collection || {});
+  const rows = records.map((row) =>
+    isPlainObject(row) ? row : { value: row },
+  );
+  const keys = new Set(rows.flatMap((row) => Object.keys(row)));
+  const columns = (Array.isArray(schemaColumns) ? schemaColumns : [])
+    .filter((c) => keys.delete(c.name))
+    .map((c) => ({ name: c.name, type: c.type }));
+  keys.forEach((name) => columns.push({ name, type: null }));
+  return { rows, columns };
 };
 
 export const startingCollections = (baseEnvironment) =>

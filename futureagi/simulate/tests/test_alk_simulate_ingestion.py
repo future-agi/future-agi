@@ -8077,6 +8077,7 @@ _NEWLY_DENIED_CHILD_ENV = [
     "INTEGRATION_ENCRYPTION_KEY",
     "AGENTCC_INTERNAL_API_KEY",
     "AGENTCC_ADMIN_TOKEN",
+    "AGENTCC_ADMIN_TOKEN_PREVIOUS",
     "AGENTCC_WEBHOOK_SECRET",
     "AGENTCC_HARNESS_API_KEY",
     "PROPERTY_CATALOG_CH_PASSWORD",
@@ -8492,6 +8493,33 @@ class TestHostedChatTargetKey:
         assert child_env["FI_INTERNAL_SUBMIT_SECRET"] == "sink-ref-value"
         assert "INTERNAL_API_SECRET" not in child_env
 
+    @pytest.mark.parametrize(
+        ("purpose", "source"),
+        [
+            ("internal_api_secret", "AGENTCC_ADMIN_TOKEN"),
+            ("internal_api_secret", "AGENTCC_ADMIN_TOKEN_PREVIOUS"),
+            ("api_key", "FI_SECRET_KEY"),
+        ],
+    )
+    def test_sink_ref_requires_its_own_source_before_spawn(
+        self, monkeypatch, tmp_path, purpose, source
+    ):
+        from temporalio.exceptions import ApplicationError
+
+        job = _chat_job({})
+        job["sink"]["secret_refs"] = {
+            purpose: {"manager": "env", "key": source, "purpose": purpose}
+        }
+        exec_calls = []
+        state = _watch_run_state(monkeypatch, tmp_path)
+
+        with pytest.raises(ApplicationError) as excinfo:
+            _run_chat_job(monkeypatch, state.runs, job, exec_calls)
+
+        assert excinfo.value.type == "sink_secret_ref_refused"
+        assert excinfo.value.non_retryable
+        _assert_no_partial_state(state, exec_calls)
+
     @pytest.mark.parametrize("manager", ["env", "setting", None])
     def test_target_ref_with_other_manager_is_refused(self, monkeypatch, manager):
         from temporalio.exceptions import ApplicationError
@@ -8532,6 +8560,12 @@ class TestHostedChatTargetKey:
         assert excinfo.value.type == "target_secret_ref_refused"
         assert excinfo.value.non_retryable
         _assert_no_partial_state(state, exec_calls)
+
+    def test_admin_token_names_are_denied_exactly(self):
+        from simulate.temporal.activities.hosted_runner import _CHILD_ENV_DENY_EXACT
+
+        assert "AGENTCC_ADMIN_TOKEN" in _CHILD_ENV_DENY_EXACT
+        assert "AGENTCC_ADMIN_TOKEN_PREVIOUS" in _CHILD_ENV_DENY_EXACT
 
     @pytest.mark.parametrize("name", _NEWLY_DENIED_CHILD_ENV)
     def test_denied_worker_value_is_not_inherited(self, monkeypatch, name):
@@ -8698,6 +8732,16 @@ class TestHostedChatTargetKey:
             {"key": "SIM_VALUE", "manager": "env", "source": "PG_SOMETHING"},
             {"key": "FI_API_KEY", "manager": "env"},
             {"key": "AGENTCC_ADMIN_TOKEN", "manager": "env"},
+            {
+                "key": "SIM_VALUE",
+                "manager": "env",
+                "source": "AGENTCC_ADMIN_TOKEN_PREVIOUS",
+            },
+            {
+                "key": "AGENTCC_ADMIN_TOKEN_PREVIOUS",
+                "manager": "env",
+                "source": "LIVEKIT_API_KEY",
+            },
             {"key": "SIM_VALUE", "manager": "setting", "setting": "CH_PASSWORD"},
             {"key": "SIM_VALUE", "manager": "setting", "setting": "CHANNEL_REDIS_URL"},
             {"key": "SIM_VALUE", "manager": "setting", "setting": "SECRET_KEY"},
@@ -8731,7 +8775,10 @@ class TestHostedChatTargetKey:
 
         assert excinfo.value.type == "secret_env_source_refused"
         assert excinfo.value.non_retryable
-        assert "synthetic-denied-value" not in str(excinfo.value)
+        message = str(excinfo.value)
+        assert "synthetic-denied-value" not in message
+        if ref.get("source") == "AGENTCC_ADMIN_TOKEN_PREVIOUS":
+            assert f"source {ref['source']!r} names a backend-only" in message
 
     def test_denied_source_is_refused_before_any_credential_resolves(self, monkeypatch):
         import asyncio
