@@ -454,6 +454,8 @@ class KeyTest(Workspace):
             "futureagi/.ci/migrated_db.py",
             "futureagi/pyproject.toml",
             "futureagi/pytest.ini",
+            "futureagi/tfc/apps.py",
+            "futureagi/tfc/db/fast_migrate.py",
             "futureagi/tfc/ee_loader.py",
             # Data a migration reads before post_migrate.
             "futureagi/ee/falcon_ai/builtin_skills/cluster-rca.yaml",
@@ -1511,13 +1513,41 @@ class BackendWorkflowTest(unittest.TestCase):
         self.assertNotIn("continue-on-error", self.shard + self.control)
         self.assertIn("        migrated-database,", self.workflow)
 
-    def test_saml_uses_no_dump_and_e2e_never_this_one(self):
+    def test_saml_and_agentic_eval_restore_verified_dump_and_e2e_never_this_one(self):
         e2e = (ROOT / ".github/workflows/e2e-ci.yml").read_text()
         saml = self.workflow.split("\n  saml-multiworker:\n")[1].split(
             "\n  migrated-database:"
         )[0]
+        agentic = self.workflow.split("\n  agentic-eval:\n")[1].split(
+            "\n  extended-overlay:"
+        )[0]
+        exact_gate = (
+            "if: needs.plan.outputs.db_artifact != '' "
+            "&& needs.plan.outputs.db_recipe == steps.db-key.outputs.key"
+        )
+        for label, job in (("saml-multiworker", saml), ("agentic-eval", agentic)):
+            with self.subTest(job=label):
+                self.assertIn(exact_gate, job)
+                self.assertIn(
+                    'bash ../.github/actions/backend-test-packages/database/verify-record.sh "$RUNNER_TEMP/migrated-db" "$RECIPE"',
+                    job,
+                )
+                self.assertIn(
+                    'python3 -I .ci/db_dump.py restore "$RUNNER_TEMP/migrated-db/dump.sql.gz"',
+                    job,
+                )
+                self.assertIn(
+                    'cmp "$RUNNER_TEMP/replayed" "$RUNNER_TEMP/migrated-db/preseed"',
+                    job,
+                )
+                self.assertIn('UV_PYTHON: "3.12.3"', job)
+                self.assertIn("uses: astral-sh/setup-uv@", job)
+                self.assertNotIn('version: "0.13.9"', job)
+                self.assertNotIn("continue-on-error", job)
+        # SAML keeps its --create-db fallback on dump miss; agentic-eval reuses
+        # the restored DB via --reuse-db (creating fresh on miss).
         self.assertIn("--create-db", saml)
-        self.assertNotIn("db_dump.py", saml)
+        self.assertIn("--reuse-db", agentic)
         # E2E has a dump of its own (.ci/e2e_db.py): the stack's image and
         # the stack's settings. This workflow's dump is pytest's database and
         # must never reach a stack.

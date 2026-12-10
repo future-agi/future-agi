@@ -38,6 +38,8 @@ function inferFailedStage(code, needsRegistryAuth) {
     code === "network_refused" ||
     code === "inspection_timeout" ||
     code === "image_probe_failed" ||
+    code === "image_export_failed" ||
+    code === "image_export_too_large" ||
     code === "image_schema_invalid" ||
     code === "container_world_empty" ||
     code === "container_world_unmaterializable"
