@@ -2861,6 +2861,15 @@ class HostedHarnessProvider:
             return Response(
                 serialize_job(build.existing_job), status=status.HTTP_202_ACCEPTED
             )
+        if build.payload is None:
+            release_image_world_claim(inspection)
+            return Response(
+                {
+                    "error": "build_payload_missing",
+                    "message": "Container image build payload was not prepared.",
+                },
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
         try:
             response = self._submit_design(
                 request, organization, build.payload, build.idempotency_key

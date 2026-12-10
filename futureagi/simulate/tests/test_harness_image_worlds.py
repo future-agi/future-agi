@@ -2777,96 +2777,210 @@ class TestImageWorldBuild:
     """Option B hosted design build flow: claim, idempotency, staging, complete_design, continue, overview."""
 
     def _make_real_alk_inspection(self, *, probe_source: str = "docker"):
-        alk_ci = pytest.importorskip("fi.alk.harness.container_image")
-        alk_sm = pytest.importorskip("fi.alk.harness.source_model")
+        """Pure-Python ALK ContainerImageInspection double (no `fi` package required in Platform CI)."""
+        import copy
+
         pinned_digest = PINNED_IMAGE.split("@", 1)[1]
-        source_model = alk_sm.SourceModel.create(
+        fingerprint = "sha256:" + "1" * 64
+        col_id = SimpleNamespace(
+            name="id",
+            logical_type=SimpleNamespace(value="integer"),
+            native_type="INTEGER",
+            nullable=False,
+            has_default=False,
+            default_expression=None,
+            enum_values=(),
+        )
+        col_email = SimpleNamespace(
+            name="email",
+            logical_type=SimpleNamespace(value="string"),
+            native_type="TEXT",
+            nullable=False,
+            has_default=False,
+            default_expression=None,
+            enum_values=(),
+        )
+        col_status = SimpleNamespace(
+            name="status",
+            logical_type=SimpleNamespace(value="enum"),
+            native_type="TEXT",
+            nullable=False,
+            has_default=False,
+            default_expression=None,
+            enum_values=("active", "suspended"),
+        )
+        table_customers = SimpleNamespace(
+            name="customers",
+            primary_key=("id",),
+            columns=(col_id, col_email, col_status),
+            foreign_keys=(),
+            unique_constraints=(),
+            check_constraints=(),
+        )
+        action_get_customer = SimpleNamespace(
+            name="get_customer",
+            input_schema={
+                "type": "object",
+                "properties": {"id": {"type": "integer"}},
+                "required": ["id"],
+                "additionalProperties": False,
+            },
+            implementation_kind="mcp_tool",
+            implementation_ref="get_customer",
+            effect="read_only",
+        )
+        source_model = SimpleNamespace(
+            fingerprint=fingerprint,
             source_digest=pinned_digest,
             engine="sqlite",
-            tables=(
-                alk_sm.SourceTable(
-                    name="customers",
-                    primary_key=("id",),
-                    columns=(
-                        alk_sm.SourceColumn(
-                            name="id",
-                            logical_type=alk_sm.LogicalType.INTEGER,
-                            native_type="INTEGER",
-                            nullable=False,
-                            has_default=False,
-                        ),
-                        alk_sm.SourceColumn(
-                            name="email",
-                            logical_type=alk_sm.LogicalType.STRING,
-                            native_type="TEXT",
-                            nullable=False,
-                            has_default=False,
-                        ),
-                        alk_sm.SourceColumn(
-                            name="status",
-                            logical_type=alk_sm.LogicalType.ENUM,
-                            native_type="TEXT",
-                            nullable=False,
-                            has_default=False,
-                            enum_values=("active", "suspended"),
-                        ),
-                    ),
-                ),
-            ),
-            actions=(
-                alk_sm.SourceAction(
-                    name="get_customer",
-                    input_schema={
-                        "type": "object",
-                        "properties": {"id": {"type": "integer"}},
-                        "required": ["id"],
-                        "additionalProperties": False,
-                    },
-                    implementation_kind="mcp_tool",
-                    implementation_ref="get_customer",
-                    effect="read_only",
-                ),
-            ),
+            tables=(table_customers,),
+            actions=(action_get_customer,),
+            relationships=(),
         )
-        return alk_ci.ContainerImageInspection.model_validate(
+        tool_definitions = [
             {
-                "image_ref": PINNED_IMAGE,
-                "runtime": "sqlite_mcp",
-                "probe_source": probe_source,
-                "resolved_image_digest": PINNED_IMAGE,
-                "source_model": source_model,
-                "table_row_counts": {"customers": 10},
-                "tool_definitions": [
+                "name": "get_customer",
+                "description": "Look up a customer by id.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"id": {"type": "integer"}},
+                    "required": ["id"],
+                    "additionalProperties": False,
+                },
+                "mutates_state": False,
+            }
+        ]
+        personal_data = [
+            {
+                "table": "customers",
+                "column": "email",
+                "kind": "email",
+                "action": "replace_with_generated_data",
+            }
+        ]
+        schema_sql = (
+            "CREATE TABLE customers (id INTEGER PRIMARY KEY, email TEXT NOT NULL, "
+            "status TEXT NOT NULL CHECK (status IN ('active', 'suspended')));"
+        )
+        dumped_payload = {
+            "image_ref": PINNED_IMAGE,
+            "runtime": "sqlite_mcp",
+            "probe_source": probe_source,
+            "resolved_image_digest": PINNED_IMAGE,
+            "source_model": {
+                "fingerprint": fingerprint,
+                "source_digest": pinned_digest,
+                "engine": "sqlite",
+                "tables": [
+                    {
+                        "name": "customers",
+                        "primary_key": ["id"],
+                        "columns": [
+                            {
+                                "name": "id",
+                                "logical_type": "integer",
+                                "native_type": "INTEGER",
+                                "nullable": False,
+                                "has_default": False,
+                                "enum_values": [],
+                            },
+                            {
+                                "name": "email",
+                                "logical_type": "string",
+                                "native_type": "TEXT",
+                                "nullable": False,
+                                "has_default": False,
+                                "enum_values": [],
+                            },
+                            {
+                                "name": "status",
+                                "logical_type": "enum",
+                                "native_type": "TEXT",
+                                "nullable": False,
+                                "has_default": False,
+                                "enum_values": ["active", "suspended"],
+                            },
+                        ],
+                        "foreign_keys": [],
+                    }
+                ],
+                "actions": [
                     {
                         "name": "get_customer",
-                        "description": "Look up a customer by id.",
-                        "parameters": {
-                            "type": "object",
-                            "properties": {"id": {"type": "integer"}},
-                            "required": ["id"],
-                            "additionalProperties": False,
-                        },
-                        "mutates_state": False,
+                        "input_schema": action_get_customer.input_schema,
+                        "implementation_kind": "mcp_tool",
+                        "implementation_ref": "get_customer",
+                        "effect": "read_only",
                     }
                 ],
-                "personal_data": [
-                    {
-                        "table": "customers",
-                        "column": "email",
-                        "kind": "email",
-                        "action": "replace_with_generated_data",
-                    }
-                ],
-                "schema_sql": (
-                    "CREATE TABLE customers (id INTEGER PRIMARY KEY, email TEXT NOT NULL, "
-                    "status TEXT NOT NULL CHECK (status IN ('active', 'suspended')));"
-                ),
-            }
+            },
+            "table_row_counts": {"customers": 10},
+            "tool_definitions": tool_definitions,
+            "personal_data": personal_data,
+            "schema_sql": schema_sql,
+        }
+
+        class _FakeAlkInspection:
+            def __init__(self) -> None:
+                self.image_ref = PINNED_IMAGE
+                self.runtime = "sqlite_mcp"
+                self.probe_source = probe_source
+                self.resolved_image_digest = PINNED_IMAGE
+                self.source_model = source_model
+                self.table_row_counts = {"customers": 10}
+                self.tool_definitions = tool_definitions
+                self.personal_data = personal_data
+                self.schema_sql = schema_sql
+                self.stages = []
+                self.not_read = []
+
+            def model_dump(self, *, mode: str = "json") -> dict[str, Any]:
+                assert mode == "json"
+                return copy.deepcopy(dumped_payload)
+
+        return _FakeAlkInspection()
+
+    def _install_fake_alk_validator(self, monkeypatch) -> None:
+        """Install pure-Python ALK validator stubs when `fi` is absent (Platform CI)."""
+        import sys
+        import types
+
+        class _FakeContainerImageError(Exception):
+            def __init__(self, code: str, message: str) -> None:
+                super().__init__(message)
+                self.code = code
+                self.message = message
+
+        class _FakeContainerImageInspection:
+            def __init__(self, doc: dict[str, Any]) -> None:
+                self.doc = doc
+                self.source_model = SimpleNamespace(
+                    fingerprint=str(
+                        (doc.get("source_model") or {}).get("fingerprint") or ""
+                    )
+                )
+
+            @classmethod
+            def model_validate_json(cls, raw: bytes | str):
+                doc = json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw)
+                return cls(doc)
+
+        fake_ci = types.ModuleType("fi.alk.harness.container_image")
+        fake_ci.ContainerImageError = _FakeContainerImageError
+        fake_ci.ContainerImageInspection = _FakeContainerImageInspection
+
+        fake_wb = types.ModuleType("fi.alk.harness.container_image.world_builder")
+        fake_wb.validate_inspection_schema = lambda insp: (insp.source_model, "")
+
+        monkeypatch.setitem(sys.modules, "fi.alk.harness.container_image", fake_ci)
+        monkeypatch.setitem(
+            sys.modules, "fi.alk.harness.container_image.world_builder", fake_wb
         )
 
     def _create_reviewed_inspection(
         self, organization, workspace, user, monkeypatch, *, probe_source="docker"
     ):
+        self._install_fake_alk_validator(monkeypatch)
         alk_insp = self._make_real_alk_inspection(probe_source=probe_source)
         monkeypatch.setattr(
             harness_image_worlds,
@@ -2999,6 +3113,7 @@ class TestImageWorldBuild:
         from simulate.services.harness_provider import HostedHarnessProvider
 
         settings.HARNESS_CONTAINER_IMAGE_WORLDS_ENABLED = True
+        self._install_fake_alk_validator(monkeypatch)
         client = auth_client
 
         # 1. review_incomplete
@@ -3220,8 +3335,81 @@ class TestImageWorldBuild:
         )
         assert HarnessSuiteRelease.no_workspace_objects.count() == suite_count_before
 
-    def test_legacy_extract_and_rebuild_preserves_enum_values(self):
-        alk_ci = pytest.importorskip("fi.alk.harness.container_image")
+    def test_legacy_extract_and_rebuild_preserves_enum_values(self, monkeypatch):
+        import sys
+        import types
+        from dataclasses import dataclass
+        from enum import StrEnum
+
+        class FakeLogicalType(StrEnum):
+            STRING = "string"
+            INTEGER = "integer"
+            FLOAT = "float"
+            BOOLEAN = "boolean"
+            DATETIME = "datetime"
+            JSON = "json"
+            ENUM = "enum"
+
+        @dataclass(frozen=True)
+        class FakeForeignKey:
+            columns: tuple[str, ...]
+            referenced_table: str
+            referenced_columns: tuple[str, ...]
+
+        @dataclass(frozen=True)
+        class FakeSourceColumn:
+            name: str
+            logical_type: FakeLogicalType
+            native_type: str
+            nullable: bool = True
+            has_default: bool = False
+            default_expression: str | None = None
+            enum_values: tuple[str, ...] = ()
+
+        @dataclass(frozen=True)
+        class FakeSourceTable:
+            name: str
+            primary_key: tuple[str, ...]
+            columns: tuple[FakeSourceColumn, ...]
+            foreign_keys: tuple[FakeForeignKey, ...] = ()
+
+        @dataclass(frozen=True)
+        class FakeSourceAction:
+            name: str
+            input_schema: dict[str, Any]
+            implementation_kind: str
+            implementation_ref: str
+            effect: str
+
+        @dataclass(frozen=True)
+        class FakeSourceModel:
+            fingerprint: str
+            source_digest: str
+            engine: str
+            tables: tuple[FakeSourceTable, ...]
+            actions: tuple[FakeSourceAction, ...]
+
+            @classmethod
+            def create(cls, **kwargs):
+                return cls(fingerprint="sha256:" + "0" * 64, **kwargs)
+
+        class FakeInspectionCls:
+            def __init__(self, source_model):
+                self.source_model = source_model
+
+            @classmethod
+            def model_validate(cls, payload):
+                return cls(source_model=payload["source_model"])
+
+        fake_sm = types.ModuleType("fi.alk.harness.source_model")
+        fake_sm.LogicalType = FakeLogicalType
+        fake_sm.ForeignKey = FakeForeignKey
+        fake_sm.SourceColumn = FakeSourceColumn
+        fake_sm.SourceTable = FakeSourceTable
+        fake_sm.SourceAction = FakeSourceAction
+        fake_sm.SourceModel = FakeSourceModel
+        monkeypatch.setitem(sys.modules, "fi.alk.harness.source_model", fake_sm)
+
         alk_insp = self._make_real_alk_inspection()
         extracted = harness_image_worlds._extract_tables(
             alk_insp.source_model, alk_insp.table_row_counts
@@ -3246,11 +3434,12 @@ class TestImageWorldBuild:
             alk_inspection=None,
         )
         rebuilt = harness_image_worlds._build_alk_inspection(
-            alk_ci.ContainerImageInspection, legacy_snap
+            FakeInspectionCls, legacy_snap
         )
         rebuilt_status = next(
             c for c in rebuilt.source_model.tables[0].columns if c.name == "status"
         )
+        assert rebuilt_status.logical_type == FakeLogicalType.ENUM
         assert rebuilt_status.enum_values == ("active", "suspended")
 
     def test_rebuild_after_failed_or_canceled_job_creates_fresh_job_and_heals_stale_building(

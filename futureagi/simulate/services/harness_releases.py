@@ -2533,9 +2533,8 @@ def design_world_outputs(
     if not include_contract:
         return outputs
     manifest = environment.manifest if isinstance(environment.manifest, dict) else {}
-    catalogue = (
-        manifest.get("catalogue") if isinstance(manifest.get("catalogue"), dict) else {}
-    )
+    raw_catalogue = manifest.get("catalogue")
+    catalogue: dict[str, Any] = raw_catalogue if isinstance(raw_catalogue, dict) else {}
     summary = str(catalogue.get("summary") or "").strip()
     contract_output: dict[str, Any] = {
         "id": "release-contract",
