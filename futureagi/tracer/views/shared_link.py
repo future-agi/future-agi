@@ -500,6 +500,9 @@ def _resolve_resource(link):
             with get_reader() as reader:
                 ch_spans = reader.list_by_trace(trace_id, project_id=project_id)
             spans_data = [CHSpanReader.to_django_dict(s) for s in ch_spans]
+            saved_trace_tags = _apply_saved_shared_tags(
+                trace_id, project_id, spans_data
+            )
             # The Postgres trace row, read before the gate: its own metadata
             # may link the call too, as the trace detail reads it.
             trace_row = _shared_trace_row(trace_id, project_id)
@@ -524,6 +527,8 @@ def _resolve_resource(link):
                     roots.append(entry)
 
             header = _shared_trace_header(trace_id, project_id, roots, trace_row)
+            if saved_trace_tags is not None:
+                header["tags"] = saved_trace_tags
             if recording_urls is not None:
                 from simulate.utils.recording_visibility import (
                     recording_urls_in,
@@ -825,6 +830,36 @@ def _withhold_shared_trace_recordings(organization, spans_data, trace_row=None):
     if not gate.withholds_any:
         return None
     return withhold_trace_spans(spans_data, gate.call_urls(), every_url=True)
+
+
+def _read_saved_tags(entity_type, project_id, entity_ids):
+    """``{entity_id: tags}`` of the live saved tags among ``entity_ids``."""
+    from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+    from tracer.services.clickhouse.v2.saved_tags_overlay import (
+        build_saved_tags_query,
+        saved_tags_from_rows,
+    )
+
+    if not entity_ids:
+        return {}
+    query, params = build_saved_tags_query(
+        project_id=project_id, entity_type=entity_type, entity_ids=entity_ids
+    )
+    rows = V2AnalyticsQueryService().execute_ch_query(query, params).data or []
+    return saved_tags_from_rows((row["entity_id"], row["latest_tags"]) for row in rows)
+
+
+def _apply_saved_shared_tags(trace_id, project_id, spans_data):
+    """Show the saved tags of the trace's spans, and return the trace's own
+    saved tags (``None`` when it has none). A saved list replaces the ingested
+    tags of its span, an empty one included."""
+    span_tags = _read_saved_tags(
+        "span", project_id, [span["id"] for span in spans_data]
+    )
+    for span in spans_data:
+        if str(span["id"]) in span_tags:
+            span["tags"] = span_tags[str(span["id"])]
+    return _read_saved_tags("trace", project_id, [trace_id]).get(str(trace_id))
 
 
 def _shared_trace_row(trace_id, project_id):

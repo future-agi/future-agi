@@ -21,25 +21,33 @@ from typing import Any
 from tracer.services.clickhouse.v2.saved_tags_writer import ENTITY_TYPES
 
 
+def latest_saved_tags_select(where: str) -> str:
+    """SQL returning the latest live saved row per entity matching ``where``.
+
+    Columns: ``entity_id``, ``latest_tags``, ``latest_is_deleted``,
+    ``project_id``, ``latest_version`` (when the latest row was written).
+    Entities whose latest row is a tombstone are absent. ``where`` is
+    code-owned SQL over ``saved_tags`` columns; values stay parameters."""
+    return (
+        "SELECT entity_id, argMax(tags, version) AS latest_tags,"
+        " argMax(is_deleted, version) AS latest_is_deleted,"
+        " project_id, max(version) AS latest_version"
+        " FROM saved_tags"
+        f" WHERE {where}"
+        " GROUP BY project_id, entity_type, entity_id"
+        " HAVING latest_is_deleted = 0"
+    )
+
+
 def saved_tags_select_sql(
     *, project_predicate: str, entity_type_sql: str, entity_filter: str = ""
 ) -> str:
-    """The latest-live-row SELECT shared by every reader.
-
-    Returns ``entity_id, latest_tags, latest_is_deleted, project_id`` for each
-    entity with a live saved row. ``project_predicate`` is the caller's project
-    scope on ``project_id``, ``entity_type_sql`` a SQL literal or parameter for
-    the entity type and ``entity_filter`` an optional ``" AND ..."`` fragment
-    that bounds ``entity_id``."""
-    return (
-        "SELECT entity_id, argMax(tags, version) AS latest_tags,"
-        " argMax(is_deleted, version) AS latest_is_deleted, project_id"
-        " FROM saved_tags"
-        f" WHERE {project_predicate}"
-        f" AND entity_type = {entity_type_sql}"
-        f"{entity_filter}"
-        " GROUP BY project_id, entity_id"
-        " HAVING latest_is_deleted = 0"
+    """The same latest-live-row SELECT for one entity type, for readers that
+    scope by a project predicate. ``entity_type_sql`` is a SQL literal or
+    parameter and ``entity_filter`` an optional ``" AND ..."`` fragment that
+    bounds ``entity_id``."""
+    return latest_saved_tags_select(
+        f"{project_predicate} AND entity_type = {entity_type_sql}{entity_filter}"
     )
 
 
