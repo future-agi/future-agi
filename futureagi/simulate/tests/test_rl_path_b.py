@@ -2945,7 +2945,7 @@ def test_episodes_endpoint_returns_pagination_metadata_and_pages_past_default_li
 def test_episodes_pagination_tiebreaks_by_id_across_page_boundary(finished):
     from django.utils import timezone
 
-    from simulate.models import CallExecution
+    from simulate.models import CallExecution, HostedHarnessJob, HostedHarnessScenario
 
     run, _ = finished
     first_exec = run.scenario_executions.order_by("trial_index", "id").first()
@@ -2956,16 +2956,38 @@ def test_episodes_pagination_tiebreaks_by_id_across_page_boundary(finished):
 
     exec_cls.no_workspace_objects.filter(job=run).delete()
     tied_ts = timezone.now()
+    # Tie both source_scenario__scenario_key and trial_index across 4 rows and
+    # insert in descending id order so omitting "id" from .order_by(...) returns
+    # insertion (reverse-id) order and fails across the page boundary.
+    reverse_uuids = [
+        uuid.UUID(f"00000000-0000-0000-0000-00000000000{n}") for n in (4, 3, 2, 1)
+    ]
     created_ids = []
-    for idx in range(4):
+    for idx, exec_id in enumerate(reverse_uuids):
+        if idx == 0:
+            row_scenario = scenario
+        else:
+            helper_job = HostedHarnessJob.no_workspace_objects.get(id=run.id)
+            helper_job.pk = None
+            helper_job.id = uuid.uuid4()
+            helper_job.run_id = uuid.uuid4()
+            helper_job.idempotency_key = f"{run.idempotency_key}-tied-{idx}"
+            helper_job.test_execution = None
+            helper_job.verify_of = None
+            helper_job.save()
+            row_scenario = HostedHarnessScenario.no_workspace_objects.create(
+                job=helper_job,
+                scenario_key=scenario.scenario_key,
+            )
         template_call.pk = None
         template_call.id = uuid.uuid4()
         template_call.save()
         created = exec_cls.no_workspace_objects.create(
+            id=exec_id,
             job=run,
-            source_scenario=scenario,
+            source_scenario=row_scenario,
             execution_key=f"{scenario.scenario_key}-tied-{idx}",
-            trial_index=idx + 1,
+            trial_index=1,
             call_execution=template_call,
         )
         created_ids.append(created.id)
