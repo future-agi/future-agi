@@ -14,7 +14,7 @@ import MetricStrip from "src/components/metric-strip";
 import { isVerifyChange } from "src/api/simulate-environments/verifyChange";
 import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 
-import { formatCredits } from "./fixRunView";
+import { candidateNumber, formatCredits } from "./fixRunView";
 
 const num = { fontVariantNumeric: "tabular-nums" };
 
@@ -93,7 +93,7 @@ export default function FixCostTab({ fix }) {
                 >
                   <TableCell>
                     <Typography sx={{ typography: "s2", fontWeight: 500 }}>
-                      {`Candidate ${c.attempt}`}
+                      {`Candidate ${candidateNumber(c, fix.candidates)}`}
                       {c.version_number != null
                         ? ` · v${c.version_number}`
                         : ""}

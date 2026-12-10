@@ -128103,6 +128103,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           readOnly: true,
         },
+        display_number: {
+          title: "Display number",
+          type: "integer",
+          readOnly: true,
+        },
         agent_version_id: {
           title: "Agent version id",
           type: "string",
@@ -128500,6 +128505,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         attempt: {
           title: "Attempt",
+          type: "integer",
+          readOnly: true,
+        },
+        display_number: {
+          title: "Display number",
           type: "integer",
           readOnly: true,
         },

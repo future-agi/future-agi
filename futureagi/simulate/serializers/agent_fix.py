@@ -36,6 +36,9 @@ from simulate.selectors.agent_fix import (
     agent_identity,
     agent_moved_on,
     base_check_runs,
+    candidate_display_number,
+    candidate_display_numbers,
+    candidate_siblings,
     current_agent_version_view,
     estimated_seconds_remaining,
     eval_review,
@@ -484,6 +487,7 @@ def _hidden(context: dict, fix_run: AgentFixRun) -> set[str]:
 
 class AgentFixCandidateSerializer(serializers.ModelSerializer):
     attempt = serializers.SerializerMethodField()
+    display_number = serializers.SerializerMethodField()
     agent_version_id = serializers.UUIDField()
     version_number = serializers.IntegerField(source="agent_version.version_number")
     verdict = AgentFixVerdictSerializer(allow_null=True)
@@ -496,6 +500,28 @@ class AgentFixCandidateSerializer(serializers.ModelSerializer):
     @swagger_serializer_method(serializer_or_field=serializers.IntegerField())
     def get_attempt(self, candidate: AgentFixCandidate) -> int:
         return int(getattr(candidate, "_chain_attempt", candidate.attempt))
+
+    @swagger_serializer_method(serializer_or_field=serializers.IntegerField())
+    def get_display_number(self, candidate: AgentFixCandidate) -> int:
+        numbers: dict[UUID, int] = self.context.setdefault(
+            "_candidate_display_numbers", {}
+        )
+        if candidate.id in numbers:
+            return numbers[candidate.id]
+        chain_attempt = getattr(candidate, "_chain_attempt", None)
+        if chain_attempt is not None:
+            return max(1, int(chain_attempt))
+        run_id = getattr(candidate, "fix_run_id", None)
+        if run_id is not None:
+            seen_runs: set[UUID] = self.context.setdefault(
+                "_candidate_display_runs", set()
+            )
+            if run_id not in seen_runs:
+                seen_runs.add(run_id)
+                numbers.update(candidate_display_numbers(candidate_siblings(candidate)))
+            if candidate.id in numbers:
+                return numbers[candidate.id]
+        return candidate_display_number(candidate)
 
     def _candidate_check_runs(
         self, candidate: AgentFixCandidate
@@ -557,6 +583,7 @@ class AgentFixCandidateSerializer(serializers.ModelSerializer):
         fields = [
             "id",
             "attempt",
+            "display_number",
             "agent_version_id",
             "version_number",
             "summary",
@@ -745,9 +772,12 @@ class AgentFixRunSerializer(serializers.ModelSerializer):
             "_candidates_by_run", {}
         )
         if fix_run.id not in cached:
-            cached[fix_run.id] = aggregated_verify_candidates(
+            candidates = aggregated_verify_candidates(
                 fix_run, chain=self._verify_chain_runs(fix_run)
             )
+            numbers = self.context.setdefault("_candidate_display_numbers", {})
+            numbers.update(candidate_display_numbers(candidates))
+            cached[fix_run.id] = candidates
         return cached[fix_run.id]
 
     @swagger_serializer_method(serializer_or_field=serializers.FloatField())
