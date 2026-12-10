@@ -4376,6 +4376,19 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 "Voice call details are temporarily unavailable. Please retry.",
                 code="service_unavailable",
             )
+        except RecordingLookupUnavailable as exc:
+            # The recording verdict of the call was not reached: the detail is
+            # unavailable, not served without it, as the span detail answers.
+            logger.warning(
+                "voice_call_detail_recordings_unavailable",
+                trace_id=trace_id,
+                error_type=type(exc.__cause__ or exc).__name__,
+            )
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "Voice call details are temporarily unavailable. Please retry.",
+                code="service_unavailable",
+            )
         except Exception as e:
             logger.exception(
                 "voice_call_detail_error",
@@ -4794,10 +4807,28 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             resource_marks.get(str(row.get("id"))),
             *(resource_marks.get(str(span.get("id"))) for span in observation_span),
         ]
-        # A span of the trace that is not one of the rows above (another root)
-        # is read too, as one more row with no attributes: the trace detail
-        # reads every span of the trace.
+        # A span of the trace that is not one of the rows above (another
+        # parentless span) is read too, as one more row with its attributes,
+        # metadata and resource marks: the trace detail reads every span of
+        # the trace.
         gate_ids = {str(row.get("id")), *(str(s.get("id")) for s in observation_span)}
+        for other in detail.spans:
+            other_id = str(other.get("id"))
+            if other_id in gate_ids:
+                continue
+            gate_ids.add(other_id)
+            gate_attributes.append(
+                merge_span_attributes(
+                    other.get("attrs_string"),
+                    other.get("attrs_number"),
+                    other.get("attrs_bool"),
+                    other.get("span_attributes"),
+                )
+            )
+            gate_metadata.append(_safe_parse_metadata(other.get("metadata_json")))
+            gate_resources.append(resource_marks.get(other_id))
+        # Marks held for a span the read served no row of, as one more row
+        # with no attributes.
         for span_id, marks in resource_marks.items():
             if str(span_id) not in gate_ids:
                 gate_attributes.append({})
