@@ -144,7 +144,10 @@ class DedicatedBackupRestoreTests(unittest.TestCase):
         return result.stdout.decode()
 
     def save_report(self):
-        path = self.evidence / (self.prefix + '.json')
+        name = self.prefix
+        if os.environ.get("FAGI_UPDATE_NATIVE_BACKUP_IMAGES"):
+            name = self._testMethodName
+        path = self.evidence / (name + ".json")
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
         try:
             backup._write_all(fd, json.dumps(self.report, indent=2).encode())

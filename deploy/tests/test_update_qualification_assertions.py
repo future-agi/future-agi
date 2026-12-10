@@ -324,6 +324,7 @@ class QualificationAssertionTests(unittest.TestCase):
         rows = [{'id': 'private-span'}] if 'collector span' in remaining else []
         spool = mock.Mock(return_value='shared-file spool' not in remaining)
         io_driver = SimpleNamespace(
+            deadline=float('inf'), _diagnostic_data={},
             app_python=mock.Mock(side_effect=[
                 {kind: kind in remaining for kind in relations},
                 {'absent': 'stored object' not in remaining},
@@ -420,16 +421,201 @@ class QualificationAssertionTests(unittest.TestCase):
                 self.assertEqual(failure['failed_assertion_detail'], detail)
                 self.assertNotIn('private-', json.dumps(failure))
 
-    def test_object_and_workflow_read_errors_propagate_after_a_survivor(self):
+    def test_probe_errors_preserve_first_error_and_confirmed_survivors(self):
         present = dict(user=True, organization=False, workspace=False, project=False)
         error = RuntimeError('private-read-error')
-        for responses in ([present, error], [present, {'absent': True}, error]):
-            with self.subTest(read=len(responses)):
-                witnesses = self.absence_witnesses(())
+        for responses, stores in (
+            ([present, error, {'absent': True}], ['object_store']),
+            ([present, {'absent': True}, error], ['temporal']),
+            ([present, error, OSError('private')], ['object_store', 'temporal']),
+        ):
+            with self.subTest(stores=stores):
+                witnesses = self.absence_witnesses(('shared-file spool',))
                 witnesses.d.app_python.side_effect = responses
                 with self.assertRaises(RuntimeError) as caught:
                     witnesses.assert_absent('target')
                 self.assertIs(caught.exception, error)
+                self.assertEqual(witnesses.d._diagnostic_data['witness_absence'], {
+                    'failed_probes': stores, 'survivors': ['user', 'shared-file spool'],
+                })
+
+    def test_no_more_probes_start_after_the_read_budget_expires(self):
+        witnesses = self.absence_witnesses(('user',))
+        error = OSError('private-service')
+
+        def expire(*args, **kwargs):
+            witnesses.d.deadline = 0
+            raise error
+
+        witnesses.d.clickhouse.side_effect = expire
+        with self.assertRaises(OSError) as caught:
+            witnesses.assert_absent('target')
+        self.assertIs(caught.exception, error)
+        self.assertEqual(witnesses.d.app_python.call_count, 1)
+        witnesses.d.spool_witness.assert_absent.assert_not_called()
+        self.assertEqual(witnesses.d._diagnostic_data['witness_absence'], {
+            'failed_probes': ['clickhouse'], 'survivors': ['user'],
+        })
+
+    def test_failed_object_read_exports_only_operation_status_and_witness_kinds(self):
+        from scripts.update_rehearsal_shipping import ShippingRehearsal
+
+        witnesses = self.absence_witnesses(())
+        driver = object.__new__(ShippingRehearsal)
+        driver.clickhouse = witnesses.d.clickhouse
+        driver.spool_witness = witnesses.d.spool_witness
+        witnesses.d = driver
+        driver.deadline = float('inf')
+        driver.root = p.ROOT
+        driver.cleanup_verified = False
+        driver._diagnostic_data = dict(
+            product_operations=[], product_logs={}, resources=[], collection_errors=[]
+        )
+        driver.project = 'unit-project'
+        driver.installation = SimpleNamespace(
+            docker=['docker'], subprocess_env=dict,
+            containers=lambda: [dict(id='app-id', service='app')],
+        )
+        obj = witnesses.namespaces['target']['object']
+        error = 'connection failed: http://service/' + obj['bucket'] + '/' + obj['key']
+        driver.runner = mock.Mock(side_effect=[
+            SimpleNamespace(returncode=0, stdout=json.dumps(dict(
+                user=True, organization=False, workspace=False, project=False,
+            ))),
+            SimpleNamespace(returncode=1, stderr=error.encode(), stdout=b''),
+            SimpleNamespace(returncode=0, stdout=b'{"absent":false}'),
+        ])
+        session = object.__new__(p.QualificationSession)
+        session.executor, session.binding = driver, None
+        session.shipping_executor_available = False
+        session.executed_cases = cases = p.ExecutedCases()
+        driver._secret_values = {obj['bucket'], obj['key']}
+
+        def inspection(service):
+            labels = {
+                "com.docker.compose.project": driver.project,
+                "com.docker.compose.service": service,
+            }
+            record = {
+                "Id": service + "-id",
+                "Config": {"Labels": labels},
+                "State": {},
+                "RestartCount": 0,
+            }
+            return SimpleNamespace(stdout=json.dumps([record]))
+
+        user_id = 'sentinel-signup-user-id'
+        name = 'target-only-signup-name'
+        email = name + '@example.test'
+        request = json.dumps(dict(
+            event='signup_request',
+            payload=dict(full_name=name, company_name=name, email=email),
+        ))
+        login = json.dumps(dict(event='signup_auto_login', user_id=user_id, email=email))
+        pending_id = 'unregistered-witness-user-id'
+        failed_login = json.dumps(
+            dict(event='login_infrastructure_unavailable', user_id=pending_id)
+        )
+        account_event = json.dumps(
+            {
+                "event": "request_failed",
+                "user_id": pending_id,
+                "detail": "signup_request",
+            }
+        )
+        object_path = obj['bucket'] + '/' + obj['key']
+        console_login = (
+            "2026-01-01T00:00:00Z 2026-01-01T00:00:00Z [info     ] "
+            "\x1b[1msignup_auto_login\x1b[0m user_id=" + user_id
+        )
+        sentinel = "runner-only-plain-stderr"
+        stderr = "\n".join(
+            (
+                "2026-01-01T00:00:00.000000000Z " + request,
+                login,
+                failed_login,
+                account_event,
+                object_path,
+                sentinel,
+            )
+        )
+        with mock.patch('deploy.update.docker_host.bounded_installation') as bounded:
+            bounded.return_value.containers.return_value = [
+                {"id": "postgres-id"},
+                {"id": "app-id"},
+            ]
+            docker_run = bounded.return_value.docker_run
+            docker_run.side_effect = [
+                inspection("postgres"),
+                SimpleNamespace(returncode=1, stdout=login, stderr=sentinel),
+                inspection("app"),
+                SimpleNamespace(
+                    returncode=0,
+                    stdout="\n".join((sentinel, login, console_login)),
+                    stderr=stderr,
+                ),
+                SimpleNamespace(stdout='{"ID":"app-id"}'),
+            ]
+            with self.assertRaisesRegex(p.RehearsalError, 'product witness operation'):
+                cases.check('failure_restore', 'candidate_only_absent',
+                            lambda: witnesses.assert_absent('target'))
+            bounded.return_value.containers.assert_called_once_with()
+            docker_run.assert_any_call(
+                "logs",
+                "--timestamps",
+                "--tail",
+                "60",
+                "postgres-id",
+                check=False,
+            )
+        with self.assertRaises(p.ManualRelease) as outer:
+            cases.complete()
+        failure = p.failure_diagnostics(outer.exception, session)
+        with tempfile.TemporaryDirectory() as temp:
+            p.retain_diagnostics(Path(temp), session, failure=failure)
+            raw = (Path(temp) / 'diagnostics.json').read_text()
+        self.assertNotIn('private-', raw)
+        self.assertNotIn('connection failed', raw)
+        self.assertNotIn(user_id, raw)
+        self.assertNotIn(pending_id, raw)
+        self.assertNotIn(email, raw)
+        self.assertNotIn(name, raw)
+        self.assertNotIn(sentinel, raw)
+        product = json.loads(raw)["product"]["product"]
+        streams = product["product_logs"]["app"]
+        self.assertEqual(
+            streams["stdout"],
+            {"events": {"signup_auto_login": 2}, "dropped_lines": 1},
+        )
+        self.assertEqual(
+            streams["stderr"],
+            {
+                "events": {
+                    "signup_request": 1,
+                    "signup_auto_login": 1,
+                    "login_infrastructure_unavailable": 1,
+                },
+                "dropped_lines": 3,
+            },
+        )
+        self.assertEqual(product["collection_errors"], [{"kind": "log_read_failed"}])
+        self.assertEqual(
+            product["product_logs"]["postgres"],
+            {
+                "stdout": {"events": {"signup_auto_login": 1}, "dropped_lines": 0},
+                "stderr": {"events": {}, "dropped_lines": 1},
+            },
+        )
+        self.assertEqual(product["resources"][-1]["stats"], [{"ID": "app-id"}])
+        (operation,) = product['product_operations']
+        self.assertEqual(operation['operation'], 'object_store_absence')
+        self.assertEqual(operation['exit_code'], 1)
+        self.assertEqual(operation['stderr_class'], 'other')
+        self.assertNotIn('stderr', operation)
+        self.assertEqual(product['witness_absence'], {
+            'failed_probes': ['object_store'],
+            'survivors': ['user', 'Temporal workflow'],
+        })
 
     def test_spool_presence_and_unavailable_observations_are_distinct(self):
         from scripts.update_rehearsal_spool import ObservedSpoolWitnessError

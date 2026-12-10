@@ -329,6 +329,69 @@ class ProtectedProducerTests(unittest.TestCase):
             self.assertTrue(json.loads(manifest)['compatibility']['automatic_apply'])
             self.assertEqual(json.loads(proof)['run_id'], 42)
 
+    def test_dispatched_stopped_target_check_keeps_only_fixed_detail(self):
+        from scripts import update_rehearsal_qualification as q
+        from scripts import update_rehearsal_resources as resources
+
+        executor = SyntheticExecutor()
+        detail = 'stopped target was accepted as healthy'
+        for error in (None, p.RehearsalError('private-readiness-message')):
+            driver = object.__new__(q.QualificationRehearsal)
+            driver.installation = mock.Mock()
+            driver._target_migrations = {}
+            driver._diagnostic_data = dict(
+                active_phase='failure_restore', phase_timings=[]
+            )
+            driver.cleanup = mock.Mock()
+            driver.cleanup_verified = True
+            driver.pending_migration_tables = lambda: []
+            readiness = mock.Mock()
+            readiness.check.side_effect = error
+
+            def run(name, args):
+                driver.sink = session = args.qualification
+                session.prepare_reference(driver)
+                layout = topology_profile('standalone', ())
+                for suite in SUITES[:SUITES.index('failure_restore')]:
+                    for case in p.required_cases(suite, layout):
+                        session.check(suite, case, lambda: None)
+                driver.execute = lambda: driver.inject_failure_after_migration(
+                    {'app': {'Id': 'private-container'}}, readiness
+                )
+                return q.run_qualification(args)
+
+            module = self.milestone(run)
+            inventory = mock.patch.object(q.ProductHarness, 'migration_inventory',
+                                          return_value={})
+            native = mock.patch.object(resources, '_native_amd64_actions',
+                                       return_value=True)
+            with self.subTest(fixed=error is None), inventory, native, \
+                    tempfile.TemporaryDirectory(dir=Path.home()) as temp, \
+                    mock.patch.object(p, '_validate_context'), \
+                    mock.patch.object(p, 'milestone_api', return_value=module), \
+                    mock.patch.object(q, 'QualificationRehearsal', return_value=driver):
+                root = Path(temp)
+                output = root / 'evidence'
+                with self.assertRaisesRegex(p.ManualRelease, 'suite_failed'):
+                    p.produce(executor.target, [executor.row], root, output, run_id=42)
+                driver.installation.docker_run.assert_called_once_with(
+                    'stop', '--time', '60', 'private-container'
+                )
+                readiness.check.assert_called_once_with()
+                for path in (output / 'failure.json', output / 'diagnostics.json',
+                             root / 'product-milestone-0' / 'failure.json'):
+                    raw = path.read_text()
+                    self.assertNotIn('private-', raw)
+                    doc = json.loads(raw)
+                    failure = doc.get('failure', doc)
+                    self.assertEqual(failure['failed_assertion'], [
+                        'failure_restore', 'failure_after_migration',
+                    ])
+                    if error is None:
+                        self.assertEqual(failure['failed_assertion_detail'], detail)
+                    else:
+                        self.assertNotIn('failed_assertion_detail', failure)
+
     def test_protected_main_reaches_product_session_without_legacy_shipping_factory(self):
         executor = SyntheticExecutor()
         def run(name, args):

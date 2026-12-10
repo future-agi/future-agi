@@ -1629,8 +1629,10 @@ def failure_diagnostics(exc, executor=None, *, completed_rows=0):
     if failed and executed.failed_interruption_boundary is not None:
         result['interruption_boundary'] = executed.failed_interruption_boundary
     if isinstance(exc, RehearsalError):
-        # Only this producer's own fixed diagnostics, not third-party stderr.
-        result['assertion_detail'] = str(exc)[:512]
+        if not failed or isinstance(exc, ManualRelease):
+            result['assertion_detail'] = str(exc)[:512]
+        elif type(exc) is RehearsalError and exc.fixed_assertion_detail is not None:
+            result['assertion_detail'] = exc.fixed_assertion_detail
     if getattr(exc, 'reason_code', None) is not None:
         # The updater check that refused, as basename:line; never locals or paths.
         package = Path(sys.modules['deploy.update'].__file__).resolve().parent

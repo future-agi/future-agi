@@ -451,7 +451,7 @@ jobs:
         if: matrix.chunk == 3
         run: |
           python -m unittest discover -s deploy/tests/update_e2e -p 'test_admission_diagnostics.py' -v
-          python -m unittest discover -s deploy/tests/update_e2e -p 'test_real_automatic_harness.py' -v
+          python -I -m unittest discover -s deploy/tests/update_e2e -p 'test_real_automatic_harness.py' -v
           python -m unittest discover -s deploy/tests/update_e2e -p 'test_automatic_publisher.py' -v
           python -m unittest discover -s deploy/tests/update_e2e -p 'test_acceptance_ci.py' -v
           python -m unittest discover -s deploy/tests/update_e2e -p 'test_acceptance_guards.py' -v
@@ -713,7 +713,7 @@ jobs:
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/summary.json
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/cron-deliveries.json
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/failure.json
-            ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/test-output.log
+            ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/test-result.json
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/command-diagnostics.json
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/pr-image-transport.json
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/pr-built-images.json
@@ -1003,7 +1003,7 @@ jobs:
             ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/summary.json
             ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/cron-deliveries.json
             ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/failure.json
-            ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/test-output.log
+            ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/test-result.json
             ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/command-diagnostics.json
             ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/platform-images.json
             ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/cron-environment.json
@@ -1129,7 +1129,7 @@ jobs:
           name: native-backup-result
           path: |
             ~/fagi-upd-e2e-real-backup-${{ github.run_id }}-${{ github.run_attempt }}/summary.json
-            ~/fagi-upd-e2e-real-backup-${{ github.run_id }}-${{ github.run_attempt }}/test-output.log
-            ~/fagi-upd-e2e-real-backup-${{ github.run_id }}-${{ github.run_attempt }}/fagi-upd-e2e-ci-acceptance-*.json
+            ~/fagi-upd-e2e-real-backup-${{ github.run_id }}-${{ github.run_attempt }}/test_home_bound_storage_helpers_and_crash_matrices.json
+            ~/fagi-upd-e2e-real-backup-${{ github.run_id }}-${{ github.run_attempt }}/test_small_postgres_and_clickhouse_same_volume_round_trip.json
           if-no-files-found: warn
           retention-days: 7

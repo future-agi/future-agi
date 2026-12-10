@@ -572,7 +572,7 @@ class NativeFixturePermissionTests(unittest.TestCase):
 
 
 class CIDiagnosticTests(unittest.TestCase):
-    def test_failed_native_build_retains_bounded_redacted_errors_not_private_argv(self):
+    def test_failed_native_build_retains_only_operation_and_error_status(self):
         with tempfile.TemporaryDirectory(dir=Path.home()) as temp, \
              patch.dict(os.environ, {'EXAMPLE_API_KEY': 'generated-secret-for-test'}):
             driver = acceptance.NativeAcceptance(Path(temp))
@@ -586,7 +586,8 @@ class CIDiagnosticTests(unittest.TestCase):
             data = json.loads(path.read_bytes())
             row = data['commands'][0]
             self.assertEqual((row['operation'], row['exit_code']), ('build', 7))
-            self.assertIn('ERROR build failed', row['stderr_tail'])
+            self.assertEqual(row['stderr_class'], 'other')
+            self.assertNotIn('ERROR build failed', path.read_text())
             self.assertNotIn('generated-secret-for-test', path.read_text())
             self.assertNotIn('abc.def.secret', path.read_text())
             self.assertNotIn('private-argv', path.read_text())
@@ -607,40 +608,92 @@ class CIDiagnosticTests(unittest.TestCase):
                 # git and other tools are not docker tools: no tail at all.
                 with self.assertRaises(RuntimeError):
                     driver.command(['git', 'rev-parse', 'HEAD'])
-                # A failed pull keeps its filtered tail, as in the real harness.
+                # Registry inspection and pulls use the same error classes.
                 with self.assertRaises(RuntimeError):
                     driver.command(['docker', '--context', real.CONTEXT, 'pull', 'x'])
             path = Path(temp)/'command-diagnostics.json'
             text = path.read_text()
             docker_row, git_row, pull_row = json.loads(text)['commands']
-            self.assertEqual(docker_row['stderr_tail'], 'Error: manifest unknown\n')
-            self.assertEqual(pull_row['stderr_tail'], 'Error: manifest unknown\n')
+            self.assertEqual(docker_row['stderr_class'], 'manifest_unknown')
+            self.assertEqual(pull_row['stderr_class'], 'manifest_unknown')
+            self.assertNotIn('Error: manifest unknown', text)
             for leaked in ('FOO_SECRET', 'abc', 'u:p@', 'https://u:p@host'):
                 self.assertNotIn(leaked, text)
             self.assertEqual((git_row['operation'], git_row['exit_code']), ('rev-parse', 1))
             self.assertNotIn('stderr_tail', git_row)
 
     def test_product_diagnostics_are_bounded_read_only_owned_and_scrub_generated_credentials(self):
-        h = real.ProductHarness(Path.home()/'fagi-unit-diagnostics', ROOT, 'fagi-upd-e2e-real-unit')
+        temp = tempfile.TemporaryDirectory(dir=Path.home())
+        self.addCleanup(temp.cleanup)
+        h = real.ProductHarness(Path(temp.name), ROOT, 'fagi-upd-e2e-real-unit')
         h._secret_values.add('actual-generated-secret')
-        cid = 'a'*64
-        row = dict(Config={'Env': ['SECRET_KEY=actual-generated-secret'], 'Labels': {
-            'com.docker.compose.project': h.project, 'com.docker.compose.service': 'app'}},
-            State=dict(Status='running', Health={'Status': 'unhealthy'}, ExitCode=0, OOMKilled=False), RestartCount=2)
+        user_id = 'acceptance-signup-user-id'
+        signup = json.dumps(dict(event='signup_auto_login', user_id=user_id)).encode()
+        pending_id = 'unregistered-witness-user-id'
+        failed_login = json.dumps(
+            dict(event='login_infrastructure_unavailable', user_id=pending_id)
+        ).encode()
+        account_event = ("request_failed user_id=" + pending_id).encode()
+        sentinel = b"runner-only-plain-stderr"
+        services = {"b" * 64: "postgres", "a" * 64: "app"}
+
         def read(argv, **kwargs):
             command = argv[3:]
-            if command[0] == 'ps':
-                stdout = cid.encode()
-            elif command[0] == 'inspect':
+            if command[0] == "ps":
+                stdout = "\n".join(services).encode()
+            elif command[0] == "inspect":
+                row = {
+                    "Config": {
+                        "Env": ["SECRET_KEY=actual-generated-secret"],
+                        "Labels": {
+                            "com.docker.compose.project": h.project,
+                            "com.docker.compose.service": services[command[-1]],
+                        },
+                    },
+                    "State": {
+                        "Status": "running",
+                        "Health": {"Status": "unhealthy"},
+                        "ExitCode": 0,
+                        "OOMKilled": False,
+                    },
+                    "RestartCount": 2,
+                }
                 stdout = json.dumps([row]).encode()
             else:
-                self.assertEqual(command[:2], ['logs', '--timestamps'])
-                return subprocess.CompletedProcess(argv, 0, b'failure actual-generated-secret', b'Bearer api.token.value')
+                self.assertEqual(command[:2], ["logs", "--timestamps"])
+                if services[command[-1]] == "postgres":
+                    return subprocess.CompletedProcess(argv, 1, signup, sentinel)
+                stderr = (b"Bearer api.token.value", signup, account_event, sentinel)
+                return subprocess.CompletedProcess(
+                    argv,
+                    0,
+                    b"failure actual-generated-secret\n" + failed_login,
+                    b"\n".join(stderr),
+                )
             return subprocess.CompletedProcess(argv, 0, stdout, b'')
-        with patch('deploy.update.processes.ProcessSupervisor') as supervisor, patch.object(h, 'record') as record:
+        with patch('deploy.update.processes.ProcessSupervisor') as supervisor:
             supervisor.return_value.side_effect = read
-            data = h.collect_diagnostics(RuntimeError('must not upload arbitrary exception text'))
-        encoded = json.dumps(data)
+            h.collect_diagnostics(RuntimeError('arbitrary exception text'))
+        encoded = (h.evidence / 'acceptance-diagnostics.json').read_text()
+        data = json.loads(encoded)
+        self.assertNotIn(sentinel.decode(), encoded)
+        self.assertEqual(data["collection_errors"], ["log_read_failed"])
+        self.assertEqual(
+            data["services"]["postgres"]["logs"],
+            {"events": {"signup_auto_login": 1}, "dropped_lines": 1},
+        )
+        self.assertEqual(
+            data["services"]["app"]["logs"],
+            {
+                "events": {
+                    "signup_auto_login": 1,
+                    "login_infrastructure_unavailable": 1,
+                },
+                "dropped_lines": 4,
+            },
+        )
+        self.assertNotIn(pending_id, encoded)
+        self.assertNotIn(user_id, encoded)
         self.assertNotIn('actual-generated-secret', encoded)
         self.assertNotIn('api.token.value', encoded)
         self.assertNotIn('SECRET_KEY', encoded)
@@ -649,7 +702,6 @@ class CIDiagnosticTests(unittest.TestCase):
         self.assertEqual(data['exception_type'], 'RuntimeError')
         self.assertFalse(data['qualification_evidence'])
         self.assertEqual(supervisor.call_args.kwargs['output_limit'], 65536)
-        self.assertEqual(record.call_args.args[0], 'acceptance-diagnostics.json')
 
     def test_artifact_paths_are_an_explicit_safe_diagnostic_allowlist(self):
         text = (ROOT/'.github/workflows/update-ci.yml').read_text()

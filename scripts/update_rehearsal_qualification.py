@@ -552,10 +552,27 @@ print(json.dumps({'postgres':schema}))
         finally:
             self.runner.deadline = original
 
+    def inject_failure_after_migration(self, roster, session):
+        from deploy.update.automatic_runtime import RuntimeRefused
+        from deploy.update.orchestrator import GuardRefused
+
+        def fault():
+            p.equal(ProductHarness.migration_inventory(self), self._target_migrations,
+                    'target changed before failure injection')
+            self.installation.docker_run('stop', '--time', '60', roster['app']['Id'])
+            try:
+                session.check()
+            except (GuardRefused, RuntimeRefused) as exc:
+                p.equal(exc.reason_code.value, 'readiness_failed',
+                        'injected failure has another cause')
+                self.forward_failure = exc
+            else:
+                p.need(False, 'stopped target was accepted as healthy')
+
+        self.check('failure_restore', 'failure_after_migration', fault)
+
     def run_forward_and_failure(self):
         from deploy.update.apply import Interrupted, Updater
-        from deploy.update.orchestrator import GuardRefused
-        from deploy.update.automatic_runtime import RuntimeRefused
         from deploy.update.standalone_restore import StandaloneRestore
         from scripts.update_rehearsal_shipping import ShippingRehearsal
         with self.locks():
@@ -577,18 +594,7 @@ print(json.dumps({'postgres':schema}))
                         ('redis_ephemeral', ShippingRehearsal._redis_ephemeral)):
                         self.check('target_readiness', name, lambda operation=method: operation(self))
                     session.check()
-                    def fault():
-                        p.equal(ProductHarness.migration_inventory(self), self._target_migrations,
-                                'target changed before failure injection')
-                        self.installation.docker_run('stop', '--time', '60', roster['app']['Id'])
-                        try:
-                            session.check()
-                        except (GuardRefused, RuntimeRefused) as exc:
-                            p.equal(exc.reason_code.value, 'readiness_failed', 'injected failure has another cause')
-                            self.forward_failure = exc
-                        else:
-                            raise p.RehearsalError('stopped target was accepted as healthy')
-                    self.check('failure_restore', 'failure_after_migration', fault)
+                    self.inject_failure_after_migration(roster, session)
             except (Exception, Interrupted, KeyboardInterrupt) as exc:
                 # A failed assertion is still a real failed forward attempt.
                 # Restore through the same shipping handler before keeping it red.

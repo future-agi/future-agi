@@ -37,8 +37,17 @@ def main(argv=None):
     out=home_path(args.out); out.mkdir(mode=0o700)
     images={}
     for service,ref in VENDOR_IMAGES.items():
-        subprocess.run(['docker','--context',CONTEXT,'pull','--platform','linux/amd64',ref],check=True)
-        raw=subprocess.check_output(['docker','--context',CONTEXT,'image','inspect',ref])
+        docker = ["docker", "--context", CONTEXT]
+        subprocess.run(
+            [*docker, "pull", "--platform", "linux/amd64", ref],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.STDOUT,
+        )
+        raw = subprocess.check_output(
+            [*docker, "image", "inspect", ref],
+            stderr=subprocess.PIPE,
+        )
         image=json.loads(raw)[0]
         if image['Architecture'] != 'amd64' or image['Os'] != 'linux' or not image.get('RepoDigests'):
             raise ValueError('native vendor fixture image required')
@@ -56,7 +65,6 @@ def main(argv=None):
         if log.stat().st_size > 8*1024*1024:
             raise RuntimeError('vendor fixture output exceeds verification bound')
         text = log.read_text(errors='replace')
-        print(text, end='')
         found = re.search(r'Ran ([0-9]+) tests? in ',text)
         count = int(found[1]) if found else None
         if result.returncode == 0 and (count != 2 or re.search(r'skipped=[1-9]',text)):
