@@ -81,6 +81,7 @@ from accounts.utils import (
     generate_password,
     persist_pending_org_invite,
     refresh_pending_invite_expiration,
+    removed_membership_refusal,
     resolve_org,
     resolve_org_role,
     workspace_invite_has_deactivated_account,
@@ -350,6 +351,27 @@ class WorkspaceListAPIView(APIView):
             return self._gm.bad_request("Error while fetching workspace list")
 
 
+def _restore_invited_workspace_membership(workspace, member, role, inviter):
+    seat = (
+        WorkspaceMembership._base_manager.select_for_update()
+        .filter(workspace=workspace, user=member, deleted=True)
+        .first()
+    )
+    if seat is None:
+        return False
+    seat.deleted = False
+    seat.deleted_at = None
+    seat.is_active = True
+    seat.role = role
+    seat.level = Level.from_string(role)
+    seat.invited_by = inviter
+    seat.organization_membership = resolve_org_membership(
+        member, workspace.organization
+    )
+    seat.save()
+    return True
+
+
 class WorkspaceInviteAPIView(APIView):
     """API for inviting users to workspaces"""
 
@@ -511,11 +533,32 @@ class WorkspaceInviteAPIView(APIView):
                         email=email, organization=organization
                     )
 
-                    # Reactivate org membership if it was deactivated
-                    # (e.g. user was deactivated then re-invited).
+                    # A membership that was removed or deactivated in this
+                    # organization comes back only through Reactivate or an
+                    # organization Admin's invite, which check who may restore
+                    # it and at what level. Only a membership still waiting
+                    # on a pending invite is handled here.
+                    refusal_code = removed_membership_refusal(
+                        target_user, organization, email
+                    )
+                    if refusal_code is not None:
+                        logger.info(
+                            "workspace_invite_refused_removed_membership",
+                            user_id=str(target_user.id),
+                            invite_expired=refusal_code == "INVITE_PENDING_EXPIRED",
+                        )
+                        errors.append(
+                            {
+                                "email": email,
+                                "error": get_error_message(refusal_code),
+                            }
+                        )
+                        continue
+
+                    # Activate the org membership of a pending invitee.
                     # Without this, login returns requires_org_setup=True.
                     org_mem = OrganizationMembership.all_objects.filter(
-                        user=target_user, organization=organization
+                        user=target_user, organization=organization, deleted=False
                     ).first()
                     if org_mem and not org_mem.is_active:
                         org_mem.is_active = True
@@ -529,27 +572,10 @@ class WorkspaceInviteAPIView(APIView):
 
                     # Add user to workspaces
                     for workspace in workspaces:
-                        # Check if there's a soft-deleted membership that we should reactivate
-                        existing_deleted_membership = (
-                            WorkspaceMembership.all_objects.filter(
-                                workspace=workspace,
-                                user=target_user,
-                                deleted=True,
-                            ).first()
-                        )
-
-                        if existing_deleted_membership:
-                            # Reactivate the soft-deleted membership
-                            existing_deleted_membership.deleted = False
-                            existing_deleted_membership.is_active = True
-                            existing_deleted_membership.role = workspace_role
-                            existing_deleted_membership.level = Level.from_string(
-                                workspace_role
-                            )
-                            existing_deleted_membership.invited_by = user
-                            existing_deleted_membership.save()
+                        if _restore_invited_workspace_membership(
+                            workspace, target_user, workspace_role, user
+                        ):
                             created = False
-                            membership = existing_deleted_membership
                         else:
                             # No soft-deleted membership exists, create or get existing active one
                             membership, created = (
@@ -646,26 +672,9 @@ class WorkspaceInviteAPIView(APIView):
 
                             # Add user to ALL selected workspaces
                             for workspace in workspaces:
-                                # Check if there's a soft-deleted membership first (unlikely for new user, but handle it)
-                                existing_deleted_membership = (
-                                    WorkspaceMembership.all_objects.filter(
-                                        workspace=workspace,
-                                        user=new_member,
-                                        deleted=True,
-                                    ).first()
-                                )
-
-                                if existing_deleted_membership:
-                                    # Reactivate the soft-deleted membership
-                                    existing_deleted_membership.deleted = False
-                                    existing_deleted_membership.is_active = True
-                                    existing_deleted_membership.role = workspace_role
-                                    existing_deleted_membership.level = (
-                                        Level.from_string(workspace_role)
-                                    )
-                                    existing_deleted_membership.invited_by = user
-                                    existing_deleted_membership.save()
-                                else:
+                                if not _restore_invited_workspace_membership(
+                                    workspace, new_member, workspace_role, user
+                                ):
                                     create_workspace_membership(
                                         workspace=workspace,
                                         user=new_member,
@@ -778,6 +787,8 @@ class UserListAPIView(APIView):
 
             # Resolve workspace context: prefer explicit query param, else request-global, else org default
             workspace_id = query.get("workspace_id")
+            if bound_key_names_other_workspace(request, workspace_id):
+                return self._gm.forbidden_response(BOUND_KEY_OTHER_WORKSPACE)
             current_workspace = None
             if workspace_id:
                 try:
@@ -1986,6 +1997,8 @@ class SwitchWorkspaceAPIView(APIView):
                 )
 
             new_workspace_id = data["new_workspace_id"]
+            if bound_key_names_other_workspace(request, new_workspace_id):
+                return self._gm.forbidden_response(BOUND_KEY_OTHER_WORKSPACE)
 
             try:
                 workspace = Workspace.objects.get(

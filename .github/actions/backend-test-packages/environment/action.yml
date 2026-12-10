@@ -11,7 +11,8 @@ runs:
         version: "0.13.9"
         enable-cache: ${{ inputs.uv-cache }}
         cache-dependency-glob: futureagi/uv.lock
-    - uses: ./.github/actions/backend-test-packages
+    - if: inputs.install-apt == 'true'
+      uses: ./.github/actions/backend-test-packages
       with:
         cache-key-prefix: ${{ inputs.apt-cache-prefix }}
     - shell: bash
@@ -42,3 +43,7 @@ inputs:
     # Off-pool merge-queue shards pass "mq-bs-", a key no other run asks for.
     description: Prefix for the apt package cache key; empty keeps the shared key.
     default: ""
+  install-apt:
+    # Metrics shards and fresh-migrate jobs need neither ffmpeg, xmlsec1, nor pgbouncer.
+    description: Whether to install apt test packages ("true" or "false").
+    default: "true"
