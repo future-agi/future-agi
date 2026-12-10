@@ -54,7 +54,7 @@ export const DEFAULT_NOT_READ_ITEMS = Object.freeze([
     id: "network",
     label: "Live external services & network traffic",
     detail:
-      "Inspection runs in a sealed --network=none sandbox; outbound calls are refused.",
+      "The image is never started; its files are copied out and read in a sealed sandbox.",
   },
   {
     id: "db_internals",

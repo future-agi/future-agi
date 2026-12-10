@@ -51,10 +51,15 @@ const REFUSAL_COPY = Object.freeze({
     title: "Unsupported runtime",
     guidance: null,
   },
-  image_python_required: {
-    title: "python3 required in image",
+  image_export_failed: {
+    title: "Could not read files from image",
     guidance:
-      "Isolated inspection requires python3 inside the image, so Node, Go, or distroless images without python3 cannot be inspected directly.",
+      "The image's schema or specification files could not be exported cleanly for inspection.",
+  },
+  image_export_too_large: {
+    title: "Image schema files too large",
+    guidance:
+      "The database or specification files inside the image exceed the inspection size cap.",
   },
   network_refused: {
     title: "Network access refused during inspection",

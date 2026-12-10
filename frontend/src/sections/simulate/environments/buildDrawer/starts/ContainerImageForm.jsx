@@ -348,7 +348,7 @@ export default function ContainerImageForm({
     !world || !allReviewed || nameInvalid || busy || isLocked;
 
   let footerHint =
-    "Not every image can be inspected; unsupported ones are refused, not guessed at.";
+    "The image is never started; unsupported or empty images are refused, not guessed at.";
   if (isPublished) {
     footerHint =
       "Published as a private environment release in your organization.";
@@ -580,8 +580,7 @@ export default function ContainerImageForm({
                 <Stack direction="row" alignItems="center" spacing={1}>
                   <CircularProgress size={14} thickness={5} />
                   <Typography sx={{ ...T12, color: "text.secondary" }}>
-                    Starting the image in isolation and reading its schema and
-                    API…
+                    Reading the image&apos;s files (the image is never started)…
                   </Typography>
                 </Stack>
               )}

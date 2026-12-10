@@ -344,7 +344,7 @@ describe("ContainerImageForm (World from your image)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Inspect image" }));
     expect(
       screen.getByText(
-        "Starting the image in isolation and reading its schema and API…",
+        "Reading the image's files (the image is never started)…",
       ),
     ).toBeInTheDocument();
     const progressList = screen.getByRole("list", {

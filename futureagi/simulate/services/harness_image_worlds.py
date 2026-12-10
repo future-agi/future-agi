@@ -94,8 +94,8 @@ DEFAULT_NOT_READ: tuple[dict[str, str], ...] = (
         "id": "network",
         "label": "Live external services & network traffic",
         "detail": (
-            "Live external services are not queried or modeled; only schemas "
-            "declared inside the inspected image are captured."
+            "The image is never started; its files are copied out and read "
+            "in a sealed sandbox."
         ),
     },
     {
@@ -158,10 +158,11 @@ _FAILED_STAGE_BY_CODE: dict[str, str] = {
     "image_digest_mismatch": "resolve_digest",
     "private_registry_auth_required": "verify_access",
     "runtime_unsupported": "detect_runtime",
-    "image_python_required": "detect_runtime",
     "network_refused": "inspect_schema",
     "inspection_timeout": "inspect_schema",
     "image_probe_failed": "inspect_schema",
+    "image_export_failed": "inspect_schema",
+    "image_export_too_large": "inspect_schema",
     "image_schema_invalid": "inspect_schema",
     "container_world_empty": "inspect_schema",
     "container_world_unmaterializable": "inspect_schema",
@@ -188,7 +189,6 @@ _CLIENT_VISIBLE_ALK_CODES = frozenset(
         "image_ref_unpinned",
         "image_digest_mismatch",
         "runtime_unsupported",
-        "image_python_required",
         "container_world_empty",
         "container_world_unproved",
         "container_name_invalid",
@@ -205,9 +205,11 @@ _SAFE_ALK_FAILURE_MESSAGES: dict[str, str] = {
         "This container image is in a private registry and requires read-only credentials "
         "to inspect."
     ),
-    "image_python_required": (
-        "Isolated container image inspection requires python3 inside the image, so Node, Go, "
-        "or distroless images without python3 cannot be inspected directly."
+    "image_export_failed": (
+        "Failed to read schema and specification files from the container image."
+    ),
+    "image_export_too_large": (
+        "Container image schema or specification files exceed the maximum allowed inspection size."
     ),
     "network_refused": (
         "Container image attempted outbound network access during isolated inspection "
@@ -967,6 +969,13 @@ def _map_container_image_error(
         extra_details["needs_registry_auth"] = True
     elif code == "runtime_unsupported":
         extra_details["supported_runtimes"] = list(SUPPORTED_RUNTIMES)
+
+    logger.info(
+        "container_image_inspection_failed",
+        code=code,
+        failed_stage=failed_stage,
+        runtime=runtime,
+    )
 
     if code in _CLIENT_VISIBLE_ALK_CODES:
         message = scrubbed_detail or _SAFE_ALK_FAILURE_MESSAGES.get(

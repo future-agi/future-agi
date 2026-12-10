@@ -2249,7 +2249,8 @@ class TestHarnessImageWorldAPI:
     @pytest.mark.parametrize(
         ("code", "expected_stage", "client_visible"),
         [
-            ("image_python_required", "detect_runtime", True),
+            ("image_export_failed", "inspect_schema", False),
+            ("image_export_too_large", "inspect_schema", False),
             ("db_path_not_found", "inspect_schema", False),
             ("ddl_path_not_found", "inspect_schema", False),
             ("openapi_path_not_found", "inspect_schema", False),
@@ -2285,6 +2286,35 @@ class TestHarnessImageWorldAPI:
         else:
             assert raw_detail not in mapped.message
             assert mapped.message != harness_image_worlds._DEFAULT_SAFE_ALK_MESSAGE
+
+    def test_map_container_image_error_logs_failure_distribution_without_image_ref(
+        self, monkeypatch
+    ):
+        captured: list[tuple[str, dict]] = []
+        monkeypatch.setattr(
+            harness_image_worlds.logger,
+            "info",
+            lambda event, **kw: captured.append((event, kw)),
+        )
+        fake_exc = SimpleNamespace(
+            code="image_export_too_large",
+            detail="exported file too big",
+            retryable=False,
+        )
+        harness_image_worlds._map_container_image_error(
+            fake_exc, image_ref=PINNED_IMAGE, runtime="sqlite_mcp"
+        )
+        assert captured == [
+            (
+                "container_image_inspection_failed",
+                {
+                    "code": "image_export_too_large",
+                    "failed_stage": "inspect_schema",
+                    "runtime": "sqlite_mcp",
+                },
+            )
+        ]
+        assert "image_ref" not in captured[0][1]
 
     def test_concurrent_pii_action_change_raises_409_inspection_changed(
         self, organization, workspace, user, monkeypatch
