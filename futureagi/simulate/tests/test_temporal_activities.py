@@ -4209,7 +4209,7 @@ class TestRecordingIdentityPerRun:
 
         assert _rehost_object_key_base(
             "exec-1", "recording", "project-1", "vapi", "vapi-call"
-        ) == ("call-recordings/project-1/vapi/exec-1/vapi-call/recording")
+        ) == ("call-recordings/project-1/vapi/exec-1/vapi-call-recording")
         # The observability (and Retell, Bland) callers pass no call id.
         storage = _StoredObjects()
         response = MagicMock()
@@ -4284,8 +4284,8 @@ class TestRecordingIdentityPerRun:
 
         await call_execution.arefresh_from_db()
         prefix = "call-recordings/unknown-project/vapi"
-        run_1_key = f"{prefix}/{call_execution.pk}/run-1-call/recording.wav"
-        run_2_key = f"{prefix}/{call_execution.pk}/run-2-call/recording.wav"
+        run_1_key = f"{prefix}/{call_execution.pk}/run-1-call-recording.wav"
+        run_2_key = f"{prefix}/{call_execution.pk}/run-2-call-recording.wav"
         assert first_recording == storage.url(run_1_key)
         # CSAT and evaluation input read this column: run 2's own audio.
         assert call_execution.recording_url == storage.url(run_2_key)
@@ -4344,7 +4344,7 @@ class TestRecordingIdentityPerRun:
 
         assert result.verified_provider_call_id == "vapi-call"
         assert len(await _transcript_rows(call_execution)) == 2
-        new_key = f"call-recordings/unknown-project/vapi/{pk}/vapi-call/recording.wav"
+        new_key = f"call-recordings/unknown-project/vapi/{pk}/vapi-call-recording.wav"
         assert set(storage.objects) == {old_key, new_key}
         new_event = _storage_event_id(call_execution.pk, "vapi-call", "recording")
         assert [call.args[0].event_id for call in emit.call_args_list] == [new_event]
