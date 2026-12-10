@@ -841,6 +841,9 @@ class TestConditionalColumnView(DynamicColumnsBaseTestCase):
 
 
 @pytest.mark.django_db
+_USE_DEFAULT_WORKSPACE = object()
+
+
 class TestConditionalBranchTools(DynamicColumnsBaseTestCase):
     """Tool references on a run_prompt branch are sent as full definitions."""
 
@@ -857,9 +860,13 @@ class TestConditionalBranchTools(DynamicColumnsBaseTestCase):
             **extra,
         )
 
-    def _run_branch(self, tools):
+    def _run_branch(self, tools, dataset_workspace=_USE_DEFAULT_WORKSPACE):
         dataset, _, rows = self.create_test_dataset()
-        dataset.workspace = self.workspace
+        dataset.workspace = (
+            self.workspace
+            if dataset_workspace is _USE_DEFAULT_WORKSPACE
+            else dataset_workspace
+        )
         dataset.save()
         branch = {
             "branch_type": "if",
@@ -937,6 +944,28 @@ class TestConditionalBranchTools(DynamicColumnsBaseTestCase):
         tool = self._make_tool(workspace=team_workspace)
 
         run_prompt, result = self._run_branch([str(tool.id)])
+
+        run_prompt.assert_not_called()
+        assert result[0] is None
+        assert "unavailable" in result[1]["reason"]
+
+    def test_dataset_without_a_workspace_sees_default_workspace_tools(self):
+        tool = self._make_tool()
+
+        run_prompt, _ = self._run_branch([str(tool.id)], dataset_workspace=None)
+
+        assert run_prompt.call_args.kwargs["tools"] == [tool.as_openai_tool()]
+
+    def test_dataset_without_a_workspace_sees_no_other_workspace_tool(self):
+        team_workspace = Workspace.objects.create(
+            name="Team Workspace",
+            organization=self.organization,
+            is_default=False,
+            created_by=self.user,
+        )
+        tool = self._make_tool(workspace=team_workspace)
+
+        run_prompt, result = self._run_branch([str(tool.id)], dataset_workspace=None)
 
         run_prompt.assert_not_called()
         assert result[0] is None

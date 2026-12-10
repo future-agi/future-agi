@@ -1571,16 +1571,19 @@ def _resolve_branch_tools(tools, dataset):
             organization=dataset.organization,
             deleted=False,
         )
-        if workspace:
-            # The same scope run prompt applies: tools with no workspace belong
-            # to the organization's default workspace.
+        # The same scope run prompt applies: tools with no workspace belong to
+        # the organization's default workspace, and so does a dataset with none.
+        default_scope = Q(
+            workspace__is_default=True,
+            workspace__organization_id=dataset.organization_id,
+        ) | Q(workspace__isnull=True)
+        if workspace is None:
+            scope = default_scope
+        elif getattr(workspace, "is_default", False):
+            scope = Q(workspace=workspace) | default_scope
+        else:
             scope = Q(workspace=workspace)
-            if getattr(workspace, "is_default", False):
-                scope |= Q(
-                    workspace__is_default=True,
-                    workspace__organization_id=workspace.organization_id,
-                ) | Q(workspace__isnull=True)
-            queryset = queryset.filter(scope)
+        queryset = queryset.filter(scope)
         found = {tool.id: tool for tool in queryset}
         if set(found) != requested_ids:
             raise ValueError(error_message)
