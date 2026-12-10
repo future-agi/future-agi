@@ -8,8 +8,13 @@ starts the read in an organization with a run and no call.
 
 from __future__ import annotations
 
-import pytest
+import uuid
+from datetime import timedelta
 
+import pytest
+from django.utils import timezone
+
+from simulate.models import HostedHarnessJob, RunTest
 from simulate.tests.test_call_recording_read_paths import _voice_run
 from simulate.utils.recording_visibility import organization_has_calls
 from tracer.services.simulation_recordings import (
@@ -62,6 +67,75 @@ def test_the_run_check_does_not_read_another_organizations_runs(
     other = Organization.objects.create(name="Trigger Other Org")
 
     assert organization_has_calls(other, {}) is False
+
+
+def _job_without_run_test(organization, workspace):
+    """A hosted harness job of ``organization`` that names no run test."""
+    return HostedHarnessJob.objects.create(
+        organization=organization,
+        workspace=workspace,
+        run_id=uuid.uuid4(),
+        idempotency_key=f"idem-{uuid.uuid4().hex}",
+        request_digest="sha256:" + "0" * 64,
+        schema_version="1",
+        payload={},
+        state=HostedHarnessJob.State.COMPLETED,
+        seed=1,
+        scenario_count=1,
+        artifact_level="standard",
+        max_artifact_bytes=1024,
+        deadline_at=timezone.now() + timedelta(hours=1),
+    )
+
+
+@pytest.mark.django_db
+def test_an_organization_with_only_a_hosted_job_has_calls(organization, workspace):
+    _job_without_run_test(organization, workspace)
+
+    assert RunTest._base_manager.filter(organization_id=organization.id).count() == 0
+    assert organization_has_calls(organization, {}) is True
+
+
+@pytest.mark.django_db
+def test_a_hosted_job_of_another_organization_is_not_counted(organization, workspace):
+    from accounts.models.organization import Organization
+
+    _job_without_run_test(organization, workspace)
+    other = Organization.objects.create(name="Trigger Other Job Org")
+
+    assert organization_has_calls(other, {}) is False
+
+
+@pytest.mark.django_db
+def test_the_job_only_check_is_asked_once_per_memo(
+    organization, workspace, django_assert_num_queries
+):
+    _job_without_run_test(organization, workspace)
+    memo: dict = {}
+
+    assert organization_has_calls(organization, memo) is True
+    with django_assert_num_queries(0):
+        assert organization_has_calls(organization, memo) is True
+        assert organization_has_calls(organization.id, memo) is True
+
+
+@pytest.mark.django_db
+def test_the_job_table_is_not_asked_where_the_organization_has_a_run(
+    organization, workspace
+):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    _voice_run(organization, workspace, calls=0)
+
+    with CaptureQueriesContext(connection) as captured:
+        assert organization_has_calls(organization, {}) is True
+
+    assert not [
+        query
+        for query in captured.captured_queries
+        if HostedHarnessJob._meta.db_table in query["sql"]
+    ]
 
 
 # --- spans_name_a_link ----------------------------------------------------------

@@ -651,17 +651,21 @@ def resolve_provider_call_ids(
 
 
 def organization_has_calls(organization, memo: dict | None = None) -> bool:
-    """Whether ``organization`` has any simulation run, deleted ones included.
+    """Whether ``organization`` has any simulation run or hosted harness job,
+    deleted ones included.
 
     Any call belongs to a run, so the evidence read runs wherever a simulation
     mark or run reference could name one of the organization's runs, as well
-    as wherever it has a call. One ``EXISTS`` query under ``_bounded_lookup``,
-    answered into ``memo``, so a request sharing the memo asks it once.
-    ``True`` where ``organization`` is unknown: no run can be ruled out then.
-    The query filters by the organization's id, so an organization given as
-    any object with an ``id`` (or as the id itself) is asked as the model is.
+    as wherever it has a call. A hosted harness job may have no run test, so
+    an organization with a job and no run is counted too. Up to two ``EXISTS``
+    queries under ``_bounded_lookup``, run tests first and hosted harness jobs
+    only where it has none, answered into ``memo``, so a request sharing the
+    memo asks them once. ``True`` where ``organization`` is unknown: no run
+    can be ruled out then. The queries filter by the organization's id, so an
+    organization given as any object with an ``id`` (or as the id itself) is
+    asked as the model is.
     """
-    from simulate.models import RunTest
+    from simulate.models import HostedHarnessJob, RunTest
 
     if organization is None:
         return True
@@ -670,9 +674,12 @@ def organization_has_calls(organization, memo: dict | None = None) -> bool:
     key = ("organization_runs", str(organization_id))
     if key not in memo:
         with _bounded_lookup():
-            memo[key] = RunTest._base_manager.filter(
-                organization_id=organization_id
-            ).exists()
+            memo[key] = (
+                RunTest._base_manager.filter(organization_id=organization_id).exists()
+                or HostedHarnessJob._base_manager.filter(
+                    organization_id=organization_id
+                ).exists()
+            )
     return cast(bool, memo[key])
 
 
