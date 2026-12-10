@@ -59,7 +59,9 @@ class TestRefreshDeadline:
 
         result, _ = await asyncio.gather(call(), ticker())
 
-        gaps = [later - earlier for earlier, later in zip(ticks, ticks[1:])]
+        gaps = [
+            later - earlier for earlier, later in zip(ticks, ticks[1:], strict=False)
+        ]
         assert len(ticks) == 6
         # A blocked loop would stall the first tick for the whole 0.2s deadline.
         assert max(gaps) < 0.15
@@ -93,9 +95,7 @@ class TestRefreshDeadline:
         with pytest.raises(mcp_proxy.TokenRefreshTimeout):
             await MCPConnectorProxy()._build_headers_async(connector)
 
-    async def test_a_prompt_refresh_still_returns_headers(
-        self, connector, monkeypatch
-    ):
+    async def test_a_prompt_refresh_still_returns_headers(self, connector, monkeypatch):
         monkeypatch.setattr(
             oauth_client, "get_valid_access_token", lambda conn: "fresh-token"
         )
