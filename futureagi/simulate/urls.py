@@ -56,6 +56,7 @@ from simulate.views.rl_front_door import (
     SessionView,
     SplitsView,
     TasksView,
+    ToolsView,
     TrainingRunFinishView,
 )
 from simulate.views.run_test import (
@@ -458,8 +459,9 @@ urlpatterns = [
     ),
     re_path(_RL + _RL_ENV + r"splits/?$", SplitsView.as_view(), name="rl-splits"),
     re_path(_RL + _RL_ENV + r"tasks/?$", TasksView.as_view(), name="rl-tasks"),
+    re_path(_RL + _RL_ENV + r"tools/?$", ToolsView.as_view(), name="rl-tools"),
     re_path(
-        _RL + _RL_ENV + r"(?P<route>tools|task_tools|prompt|call)/?$",
+        _RL + _RL_ENV + r"(?P<route>task_tools|prompt|call)/?$",
         EpisodeRelayView.as_view(),
         name="rl-episode",
     ),

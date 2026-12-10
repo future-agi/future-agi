@@ -43085,6 +43085,9 @@ export interface RlRunRequestApi {
    * @maximum 20
    */
   trials?: number;
+  lock_id?: string;
+  /** @maxLength 160 */
+  release_digest?: string;
   policy: RlPolicyApi;
   training_run?: string;
   round?: number;
