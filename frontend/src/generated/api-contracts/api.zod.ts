@@ -94936,7 +94936,8 @@ export const SimulateApiHarnessImageWorldsListResponse = zod.object({
       runtime: zod.string().min(1),
       probe_source: zod.string(),
       resolved_image_digest: zod.string(),
-      status: zod.string().min(1),
+      status: zod.string().optional(),
+      design_job_id: zod.string().uuid().optional(),
       tables: zod.array(zod.record(zod.string(), zod.string())),
       tools: zod.array(zod.record(zod.string(), zod.string())),
       personal_data: zod.array(zod.record(zod.string(), zod.string())),
@@ -95018,7 +95019,8 @@ export const SimulateApiHarnessImageWorldsReadResponse = zod.object({
   runtime: zod.string().min(1),
   probe_source: zod.string(),
   resolved_image_digest: zod.string(),
-  status: zod.string().min(1),
+  status: zod.string().optional(),
+  design_job_id: zod.string().uuid().optional(),
   tables: zod.array(zod.record(zod.string(), zod.string())),
   tools: zod.array(zod.record(zod.string(), zod.string())),
   personal_data: zod.array(zod.record(zod.string(), zod.string())),
@@ -95036,6 +95038,26 @@ export const SimulateApiHarnessImageWorldsReadResponse = zod.object({
   updated_at: zod.string().datetime({ offset: true }),
 });
 
+export const SimulateApiHarnessImageWorldsBuildParams = zod.object({
+  id: zod.string(),
+});
+
+export const simulateApiHarnessImageWorldsBuildBodyNameMax = 128;
+
+export const simulateApiHarnessImageWorldsBuildBodyNameRegExp = new RegExp(
+  "^[a-z][a-z0-9_]*$",
+);
+
+export const SimulateApiHarnessImageWorldsBuildBody = zod.object({
+  name: zod
+    .string()
+    .min(1)
+    .max(simulateApiHarnessImageWorldsBuildBodyNameMax)
+    .regex(simulateApiHarnessImageWorldsBuildBodyNameRegExp)
+    .optional()
+    .describe("Optional release slug matching ^[a-z][a-z0-9_]*$."),
+});
+
 export const SimulateApiHarnessImageWorldsProveParams = zod.object({
   id: zod.string(),
 });
@@ -95049,7 +95071,8 @@ export const SimulateApiHarnessImageWorldsProveResponse = zod.object({
   runtime: zod.string().min(1),
   probe_source: zod.string(),
   resolved_image_digest: zod.string(),
-  status: zod.string().min(1),
+  status: zod.string().optional(),
+  design_job_id: zod.string().uuid().optional(),
   tables: zod.array(zod.record(zod.string(), zod.string())),
   tools: zod.array(zod.record(zod.string(), zod.string())),
   personal_data: zod.array(zod.record(zod.string(), zod.string())),
@@ -95112,7 +95135,8 @@ export const SimulateApiHarnessImageWorldsReviewResponse = zod.object({
   runtime: zod.string().min(1),
   probe_source: zod.string(),
   resolved_image_digest: zod.string(),
-  status: zod.string().min(1),
+  status: zod.string().optional(),
+  design_job_id: zod.string().uuid().optional(),
   tables: zod.array(zod.record(zod.string(), zod.string())),
   tools: zod.array(zod.record(zod.string(), zod.string())),
   personal_data: zod.array(zod.record(zod.string(), zod.string())),

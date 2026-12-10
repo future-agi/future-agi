@@ -178,12 +178,8 @@ export const reviewImageWorld = async (
   return (await axios.post(worldPath(id, "review/"), payload)).data;
 };
 
-/** Run the four reset and grading proof checks against the inspected world. */
-export const proveImageWorld = async (id) =>
-  (await axios.post(worldPath(id, "prove/"), {})).data;
-
-/** Publish a proved image world as a private environment release. */
-export const publishImageWorld = async (id, { name } = {}) => {
+/** Start a hosted environment design build from a reviewed container image inspection. */
+export const buildImageWorld = async (id, { name } = {}) => {
   const payload = name ? { name } : {};
-  return (await axios.post(worldPath(id, "publish/"), payload)).data;
+  return (await axios.post(worldPath(id, "build/"), payload)).data;
 };

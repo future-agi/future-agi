@@ -9,6 +9,7 @@ ALK-proved companion starter `HarnessSuiteRelease`).
 
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import json
 import re
@@ -17,15 +18,19 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, TypedDict, cast
 from uuid import UUID
 
 import structlog
 from django.conf import settings
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.utils import timezone
 
-from simulate.models import HarnessImageWorldInspection
+from simulate.models import (
+    HarnessEnvironmentRelease,
+    HarnessImageWorldInspection,
+    HostedHarnessJob,
+)
 from simulate.models.harness_image_world import (
     PERSONAL_DATA_ACTIONS,
     RELEASE_NAME_MAX_LENGTH,
@@ -297,10 +302,12 @@ class _InspectionSnapshot:
     not_read: list[dict[str, str]]
     schema_sql: str
     inspected_at: str | None = None
+    alk_inspection: dict[str, Any] | None = None
 
 
 def _snapshot_of(inspection: HarnessImageWorldInspection) -> _InspectionSnapshot:
     inspected_at = inspection.inspected_at or inspection.created_at
+    raw_alk = inspection.alk_inspection
     return _InspectionSnapshot(
         image_ref=inspection.image_ref,
         runtime=inspection.runtime,
@@ -313,6 +320,7 @@ def _snapshot_of(inspection: HarnessImageWorldInspection) -> _InspectionSnapshot
         not_read=_extract_not_read(inspection.not_read),
         schema_sql=inspection.schema_sql or "",
         inspected_at=inspected_at.isoformat() if inspected_at else None,
+        alk_inspection=dict(raw_alk) if isinstance(raw_alk, Mapping) else None,
     )
 
 
@@ -823,15 +831,18 @@ def _extract_tables(
             )
             col_type = native_type or logical_str or "TEXT"
             default_expr = _get(col, "default_expression", None)
-            columns.append(
-                {
-                    "name": col_name,
-                    "type": col_type,
-                    "nullable": bool(_get(col, "nullable", True)),
-                    "primary_key": col_name in pk_cols,
-                    "default": None if default_expr is None else str(default_expr),
-                }
-            )
+            col_entry: dict[str, Any] = {
+                "name": col_name,
+                "type": col_type,
+                "nullable": bool(_get(col, "nullable", True)),
+                "primary_key": col_name in pk_cols,
+                "default": None if default_expr is None else str(default_expr),
+            }
+            raw_enums = _get(col, "enum_values") or ()
+            enum_values = [str(v) for v in raw_enums if v is not None]
+            if enum_values:
+                col_entry["enum_values"] = enum_values
+            columns.append(col_entry)
         tables.append(
             {
                 "name": table_name,
@@ -1032,15 +1043,60 @@ def _map_validation_error(
     )
 
 
+def _personal_data_overlay(
+    personal_data: Sequence[Mapping[str, Any]],
+) -> list[dict[str, str]]:
+    return [
+        {
+            "table": str(item.get("table", "")),
+            "column": str(item.get("column", "")),
+            "kind": str(item.get("kind", "")),
+            "action": str(item.get("action", "replace_with_generated_data")),
+        }
+        for item in (personal_data or [])
+        if isinstance(item, Mapping)
+    ]
+
+
+def _serialize_alk_inspection(result: Any) -> dict[str, Any] | None:
+    if hasattr(result, "model_dump") and callable(result.model_dump):
+        dumped = result.model_dump(mode="json")
+        if not isinstance(dumped, dict):
+            raise HostedHarnessError(
+                "image_inspect_failed",
+                "Container image inspector returned an unserializable inspection payload.",
+                status_code=502,
+            )
+        return dumped
+    if isinstance(result, Mapping):
+        # Unit-test dict fixtures exercise allowlist extraction without Pydantic models.
+        return None
+    raise HostedHarnessError(
+        "image_inspect_failed",
+        "Container image inspector returned an unsupported inspection payload.",
+        status_code=502,
+    )
+
+
 def _build_alk_inspection(
     alk_inspection_cls: Any, snapshot: _InspectionSnapshot
 ) -> Any:
-    """Reconstruct ALK's canonical ``ContainerImageInspection`` from a DB snapshot.
+    """Build ALK's canonical ``ContainerImageInspection`` from a DB snapshot.
 
+    Uses the persisted canonical ``alk_inspection`` JSON (with reviewed ``personal_data``
+    overlaid) when available, preserving CHECKs, UNIQUE keys, ENUMs, and evidence verbatim.
+    Falls back to legacy reconstruction for rows inspected before migration 0162.
     Preserves the exact stored ``probe_source`` without defaulting to ``"docker"`` so
     ALK's deserialized trust boundary (live digest re-verification and fixture seal refusal)
     cannot be bypassed.
     """
+    if isinstance(snapshot.alk_inspection, Mapping):
+        doc = {
+            **dict(snapshot.alk_inspection),
+            "personal_data": _personal_data_overlay(snapshot.personal_data),
+        }
+        return alk_inspection_cls.model_validate(doc)
+
     from fi.alk.harness.source_model import (
         ForeignKey,
         LogicalType,
@@ -1083,14 +1139,22 @@ def _build_alk_inspection(
             native_type = str(col.get("type") or "")
             default_val = col.get("default", None)
             has_default = default_val is not None
+            raw_enums = col.get("enum_values") or ()
+            enum_values = tuple(str(v) for v in raw_enums if v is not None)
+            logical_type = (
+                LogicalType.ENUM
+                if enum_values
+                else _infer_logical_type(native_type, LogicalType)
+            )
             source_cols.append(
                 SourceColumn(
                     name=col_name,
-                    logical_type=_infer_logical_type(native_type, LogicalType),
+                    logical_type=logical_type,
                     native_type=native_type,
                     nullable=bool(col.get("nullable", True)),
                     has_default=has_default,
                     default_expression=str(default_val) if has_default else None,
+                    enum_values=enum_values,
                 )
             )
             if col.get("primary_key"):
@@ -1452,7 +1516,9 @@ def list_inspections_for_scope(
     if organization is None:
         return []
     return list(
-        HarnessImageWorldInspection.no_workspace_objects.select_related("release")
+        HarnessImageWorldInspection.no_workspace_objects.select_related(
+            "release", "design_job"
+        )
         .filter(organization=organization, deleted=False)
         .filter(in_scope(workspace))
         .order_by("-created_at")[:limit]
@@ -1473,7 +1539,9 @@ def get_inspection_for_scope(
             status_code=404,
         )
     inspection = (
-        HarnessImageWorldInspection.no_workspace_objects.select_related("release")
+        HarnessImageWorldInspection.no_workspace_objects.select_related(
+            "release", "design_job"
+        )
         .filter(
             id=identifier,
             organization=organization,
@@ -1553,6 +1621,7 @@ def inspect_image_world(
         check_details={},
         inspected_at=timezone.now(),
         schema_sql=str(_get(result, "schema_sql") or ""),
+        alk_inspection=_serialize_alk_inspection(result),
         scenario_count=0,
     )
 
@@ -1588,14 +1657,23 @@ def review_image_world(
 
     with transaction.atomic():
         locked = (
-            HarnessImageWorldInspection.no_workspace_objects.select_for_update().get(
-                pk=inspection.pk
+            HarnessImageWorldInspection.no_workspace_objects.select_for_update(
+                of=("self",)
             )
+            .select_related("design_job")
+            .get(pk=inspection.pk)
         )
+        _heal_stale_build(locked)
         if locked.status == HarnessImageWorldInspection.Status.PUBLISHED:
             raise HostedHarnessError(
                 "already_published",
                 "This container image world has already been published as an immutable release.",
+                status_code=409,
+            )
+        if locked.status == HarnessImageWorldInspection.Status.BUILDING:
+            raise HostedHarnessError(
+                "build_in_progress",
+                "This container image world is currently building and cannot be modified.",
                 status_code=409,
             )
 
@@ -1690,14 +1768,23 @@ def prove_image_world(
     """Run the four container-world proof checks after all four review sections are ticked."""
     with transaction.atomic():
         locked = (
-            HarnessImageWorldInspection.no_workspace_objects.select_for_update().get(
-                pk=inspection.pk
+            HarnessImageWorldInspection.no_workspace_objects.select_for_update(
+                of=("self",)
             )
+            .select_related("design_job")
+            .get(pk=inspection.pk)
         )
+        _heal_stale_build(locked)
         if locked.status == HarnessImageWorldInspection.Status.PUBLISHED:
             raise HostedHarnessError(
                 "already_published",
                 "This container image world has already been published as an immutable release.",
+                status_code=409,
+            )
+        if locked.status == HarnessImageWorldInspection.Status.BUILDING:
+            raise HostedHarnessError(
+                "build_in_progress",
+                "This container image world is currently building and cannot be modified.",
                 status_code=409,
             )
         if not _all_reviews_approved(locked):
@@ -1719,14 +1806,23 @@ def prove_image_world(
 
     with transaction.atomic():
         locked = (
-            HarnessImageWorldInspection.no_workspace_objects.select_for_update().get(
-                pk=inspection.pk
+            HarnessImageWorldInspection.no_workspace_objects.select_for_update(
+                of=("self",)
             )
+            .select_related("design_job")
+            .get(pk=inspection.pk)
         )
+        _heal_stale_build(locked)
         if locked.status == HarnessImageWorldInspection.Status.PUBLISHED:
             raise HostedHarnessError(
                 "already_published",
                 "This container image world has already been published as an immutable release.",
+                status_code=409,
+            )
+        if locked.status == HarnessImageWorldInspection.Status.BUILDING:
+            raise HostedHarnessError(
+                "build_in_progress",
+                "This container image world is currently building and cannot be modified.",
                 status_code=409,
             )
         if not _all_reviews_approved(locked):
@@ -1773,15 +1869,24 @@ def publish_image_world(
     """
     with transaction.atomic():
         locked = (
-            HarnessImageWorldInspection.no_workspace_objects.select_for_update().get(
-                pk=inspection.pk
+            HarnessImageWorldInspection.no_workspace_objects.select_for_update(
+                of=("self",)
             )
+            .select_related("design_job")
+            .get(pk=inspection.pk)
         )
+        _heal_stale_build(locked)
         if (
             locked.status == HarnessImageWorldInspection.Status.PUBLISHED
             and locked.release_digest
         ):
             return locked
+        if locked.status == HarnessImageWorldInspection.Status.BUILDING:
+            raise HostedHarnessError(
+                "build_in_progress",
+                "This container image world is currently building.",
+                status_code=409,
+            )
         if not (_all_reviews_approved(locked) and _all_checks_passed(locked)):
             raise HostedHarnessError(
                 "proof_required",
@@ -1796,6 +1901,14 @@ def publish_image_world(
         getattr(settings, "HARNESS_CONTAINER_IMAGE_PROOF_POSTGRES_DSN", None) or None
     )
 
+    effective_suite_source_dir = suite_source_dir
+    if (
+        effective_suite_source_dir is None
+        and world_dir is not None
+        and (Path(world_dir) / "sub_goals.json").is_file()
+    ):
+        effective_suite_source_dir = Path(world_dir)
+
     with tempfile.TemporaryDirectory(prefix="platform-image-world-seal-") as tmp:
         env_dest = Path(tmp) / "environment"
         suite_dest = Path(tmp) / "suite"
@@ -1804,14 +1917,14 @@ def publish_image_world(
             world_dir,
             env_dest,
             name=release_name,
-            suite_dir=suite_source_dir,
+            suite_dir=effective_suite_source_dir,
             verify_digest=verify_digest,
         )
         if postgres_dsn:
             _alk_seal_suite(
                 snapshot,
                 env_dest,
-                suite_source_dir,
+                effective_suite_source_dir,
                 suite_dest,
                 name=release_name,
                 postgres_dsn=postgres_dsn,
@@ -1874,3 +1987,451 @@ def publish_image_world(
                 ]
             )
             return locked
+
+
+def _ended_job_states() -> frozenset[str]:
+    from simulate.services.harness_designs import _ENDED
+
+    return _ENDED
+
+
+def _is_stale_build(row: HarnessImageWorldInspection) -> bool:
+    """True when a BUILDING row still points at an ended non-completed design job."""
+    if (
+        row.status != HarnessImageWorldInspection.Status.BUILDING
+        or row.design_job_id is None
+    ):
+        return False
+    job = row.design_job
+    if (
+        job is None
+        or job.state not in _ended_job_states()
+        or job.state == HostedHarnessJob.State.COMPLETED
+    ):
+        return False
+    # During the brief claim->bind window of a rebuild, row.updated_at is newer than the old job's terminal_at.
+    if job.terminal_at is not None and row.updated_at > job.terminal_at:
+        return False
+    return True
+
+
+def effective_inspection_status(row: HarnessImageWorldInspection) -> str:
+    """Read-only status accounting for a bound design job that ended without `complete_design`."""
+    if _is_stale_build(row):
+        return HarnessImageWorldInspection.Status.INSPECTED
+    return str(row.status)
+
+
+def _heal_stale_build(locked: HarnessImageWorldInspection) -> None:
+    """Lazy-heal a BUILDING inspection whose linked design job ended as failed or canceled."""
+    if _is_stale_build(locked):
+        locked.status = HarnessImageWorldInspection.Status.INSPECTED
+        locked.save(update_fields=["status", "updated_at"])
+
+
+class ContainerImageDesignRef(TypedDict):
+    """Canonical shape stored at `job.payload["metadata"]["design"]["container_image"]`."""
+
+    inspection_id: str
+    sha256: str
+    image_ref: str
+    resolved_image_digest: str
+    runtime: str
+    inspected_at: str | None
+    source_model_fingerprint: str
+
+
+@dataclass(frozen=True)
+class ImageWorldBuild:
+    """Result of claiming a container-image inspection for hosted design build."""
+
+    existing_job: HostedHarnessJob | None = None
+    payload: dict[str, Any] | None = None
+    idempotency_key: str = ""
+
+
+def staged_inspection_bytes(row: HarnessImageWorldInspection) -> bytes:
+    """Canonical byte-deterministic inspection payload staged into the sandbox.
+
+    Performs a dict-level overlay of the reviewed `personal_data` actions onto
+    `row.alk_inspection` so infra retries produce identical bytes regardless of ALK version.
+    """
+    if not isinstance(row.alk_inspection, Mapping):
+        raise HostedHarnessError(
+            "reinspect_required",
+            "Re-inspect this container image before building.",
+            status_code=409,
+        )
+    doc = {
+        **dict(row.alk_inspection),
+        "personal_data": _personal_data_overlay(row.personal_data),
+    }
+    return json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def _validate_staged_inspection_schema(
+    staged_bytes: bytes, *, image_ref: str, runtime: str
+) -> str:
+    """Validate staged inspection bytes and effective schema via ALK, returning effective fingerprint."""
+    try:
+        from fi.alk.harness.container_image import (
+            ContainerImageError,
+            ContainerImageInspection,
+        )
+        from fi.alk.harness.container_image.world_builder import (
+            validate_inspection_schema,
+        )
+        from pydantic import ValidationError
+    except ImportError as exc:
+        raise HostedHarnessError(
+            "container_image_builder_unavailable",
+            "Container image build runtime (fi.alk.harness.container_image) is not available.",
+            status_code=503,
+        ) from exc
+
+    try:
+        inspection = ContainerImageInspection.model_validate_json(staged_bytes)
+        effective_model, _ = validate_inspection_schema(inspection)
+        return str(effective_model.fingerprint)
+    except ContainerImageError as exc:
+        raise _map_container_image_error(
+            exc, image_ref=image_ref, runtime=runtime
+        ) from exc
+    except ValidationError as exc:
+        raise _map_validation_error(exc, image_ref=image_ref, runtime=runtime) from exc
+
+
+def claim_image_world_build(
+    inspection: HarnessImageWorldInspection,
+    *,
+    name: str | None = None,
+) -> ImageWorldBuild:
+    """Atomically claim a reviewed inspection for a hosted design job.
+
+    Returns an existing active `HostedHarnessJob` when already building, or claims the row
+    (`status=BUILDING`) and returns a ready `design_payload` + server-derived idempotency key.
+    """
+    from simulate.services.harness_designs import design_payload
+
+    with transaction.atomic():
+        locked = (
+            HarnessImageWorldInspection.no_workspace_objects.select_for_update(
+                of=("self",)
+            )
+            .select_related("organization", "design_job")
+            .get(pk=inspection.pk)
+        )
+        _heal_stale_build(locked)
+        if locked.status == HarnessImageWorldInspection.Status.PUBLISHED:
+            raise HostedHarnessError(
+                "already_published",
+                "This container image world has already been published as an immutable release.",
+                status_code=409,
+            )
+        if locked.status == HarnessImageWorldInspection.Status.BUILDING:
+            existing = locked.design_job
+            if existing is not None:
+                if existing.state not in _ended_job_states():
+                    return ImageWorldBuild(existing_job=existing)
+                if existing.state == HostedHarnessJob.State.COMPLETED:
+                    raise HostedHarnessError(
+                        "already_published",
+                        "This container image world build has already completed.",
+                        status_code=409,
+                    )
+        if not _all_reviews_approved(locked):
+            raise HostedHarnessError(
+                "review_incomplete",
+                "Tick Looks right on Tables, Tools, Personal data and Relationships first.",
+                status_code=409,
+            )
+        if not isinstance(locked.alk_inspection, Mapping):
+            raise HostedHarnessError(
+                "reinspect_required",
+                "Re-inspect this container image before building.",
+                status_code=409,
+            )
+        if locked.probe_source != "docker":
+            raise HostedHarnessError(
+                "fixture_build_refused",
+                "Fixture inspections cannot be built as releases; inspect the pinned image via Docker.",
+                status_code=409,
+            )
+
+        release_name = validate_release_name(name if name is not None else locked.name)
+        staged = staged_inspection_bytes(locked)
+        sha = hashlib.sha256(staged).hexdigest()
+        # Include prior design_job_id before writing status so rebuilding after a failed/canceled
+        # job creates a fresh job while concurrent double-clicks before bind share one key.
+        idempotency_key = (
+            f"image-world-build:{locked.id}:{sha[:32]}:"
+            f"{locked.design_job_id or 'first'}"
+        )
+        effective_fingerprint = _validate_staged_inspection_schema(
+            staged, image_ref=locked.image_ref, runtime=locked.runtime
+        )
+
+        update_fields = ["status", "updated_at"]
+        locked.status = HarnessImageWorldInspection.Status.BUILDING
+        if locked.name != release_name:
+            locked.name = release_name
+            update_fields.append("name")
+        locked.save(update_fields=update_fields)
+
+        inspected_at = locked.inspected_at or locked.created_at
+        canonical_image_ref = str(
+            locked.alk_inspection.get("image_ref") or locked.image_ref
+        )
+        canonical_digest = str(
+            locked.alk_inspection.get("resolved_image_digest")
+            or locked.resolved_image_digest
+        )
+        payload = design_payload(
+            locked.organization,
+            name=release_name,
+            requirements="",
+            modality="chat",
+            workspace_id=locked.workspace_id,
+        )
+        container_ref: ContainerImageDesignRef = {
+            "inspection_id": str(locked.id),
+            "sha256": sha,
+            "image_ref": canonical_image_ref,
+            "resolved_image_digest": canonical_digest,
+            "runtime": locked.runtime,
+            "inspected_at": inspected_at.isoformat() if inspected_at else None,
+            "source_model_fingerprint": effective_fingerprint,
+        }
+        payload["metadata"]["design"]["container_image"] = container_ref
+        return ImageWorldBuild(
+            existing_job=None,
+            payload=payload,
+            idempotency_key=idempotency_key,
+        )
+
+
+def reclaim_image_world_build(
+    job: HostedHarnessJob,
+) -> HarnessImageWorldInspection | None:
+    """Atomically reclaim an inspection row before submitting a continued container-image design.
+
+    Verifies that `job` is still the inspection's bound build (not superseded by a newer build)
+    and that the reviewed inspection bytes still match the checkpoint's sha256, then transitions
+    the row to BUILDING before workflow submission so launch cannot race binding.
+    """
+    ref = (
+        ((job.payload or {}).get("metadata") or {})
+        .get("design", {})
+        .get("container_image")
+    )
+    if not isinstance(ref, Mapping):
+        return None
+    inspection_id = _uuid_or_none(ref.get("inspection_id"))
+    expected_sha = str(ref.get("sha256") or "")
+    if inspection_id is None or not expected_sha:
+        raise HostedHarnessError(
+            "image_world_changed",
+            "Container image build reference is incomplete.",
+            status_code=409,
+        )
+
+    with transaction.atomic():
+        locked = (
+            HarnessImageWorldInspection.no_workspace_objects.select_for_update(
+                of=("self",)
+            )
+            .select_related("design_job")
+            .filter(
+                id=inspection_id,
+                organization_id=job.organization_id,
+                deleted=False,
+            )
+            .first()
+        )
+        if locked is None:
+            raise HostedHarnessError(
+                "image_world_changed",
+                "The container image inspection no longer exists.",
+                status_code=409,
+            )
+        _heal_stale_build(locked)
+        if locked.status == HarnessImageWorldInspection.Status.PUBLISHED:
+            raise HostedHarnessError(
+                "already_published",
+                "This container image world has already been published as an immutable release.",
+                status_code=409,
+            )
+        if locked.design_job_id != job.id:
+            raise HostedHarnessError(
+                "build_in_progress",
+                "A newer build already owns this container image inspection.",
+                status_code=409,
+            )
+        if locked.status == HarnessImageWorldInspection.Status.BUILDING:
+            raise HostedHarnessError(
+                "build_in_progress",
+                "This container image world is currently building.",
+                status_code=409,
+            )
+        if locked.status not in (
+            HarnessImageWorldInspection.Status.INSPECTED,
+            HarnessImageWorldInspection.Status.PROVED,
+        ):
+            raise HostedHarnessError(
+                "image_world_changed",
+                "The container image inspection is no longer in a buildable state.",
+                status_code=409,
+            )
+        if hashlib.sha256(staged_inspection_bytes(locked)).hexdigest() != expected_sha:
+            raise HostedHarnessError(
+                "image_world_changed",
+                "The container image inspection changed after the build started.",
+                status_code=409,
+            )
+        locked.status = HarnessImageWorldInspection.Status.BUILDING
+        locked.save(update_fields=["status", "updated_at"])
+        return locked
+
+
+def bind_image_world_build(
+    inspection: HarnessImageWorldInspection,
+    job: HostedHarnessJob,
+) -> HarnessImageWorldInspection:
+    """Bind the submitted hosted design job onto the claimed inspection row."""
+    with transaction.atomic():
+        locked = (
+            HarnessImageWorldInspection.no_workspace_objects.select_for_update().get(
+                pk=inspection.pk
+            )
+        )
+        locked.design_job = job
+        locked.save(update_fields=["design_job", "updated_at"])
+    if job.state in _ended_job_states():
+        settle_image_world_build(job)
+        locked.refresh_from_db()
+    return locked
+
+
+def release_image_world_claim(inspection: HarnessImageWorldInspection) -> None:
+    """Release a BUILDING claim if job submission failed before returning 202."""
+    with transaction.atomic():
+        locked = (
+            HarnessImageWorldInspection.no_workspace_objects.select_for_update(
+                of=("self",)
+            )
+            .select_related("design_job")
+            .get(pk=inspection.pk)
+        )
+        if locked.status != HarnessImageWorldInspection.Status.BUILDING:
+            return
+        if (
+            locked.design_job is not None
+            and locked.design_job.state not in _ended_job_states()
+        ):
+            return
+        locked.status = HarnessImageWorldInspection.Status.INSPECTED
+        locked.save(update_fields=["status", "updated_at"])
+
+
+def image_world_launch_bytes(organization, ref: Mapping[str, Any]) -> bytes:
+    """Re-render and verify staged container-image inspection bytes at sandbox launch time."""
+    inspection_id = _uuid_or_none(ref.get("inspection_id"))
+    expected_sha = str(ref.get("sha256") or "")
+    if inspection_id is None or not expected_sha:
+        raise HostedHarnessError(
+            "image_world_changed",
+            "Container image build reference is incomplete.",
+            status_code=409,
+        )
+    row = HarnessImageWorldInspection.no_workspace_objects.filter(
+        id=inspection_id,
+        organization=organization,
+        status=HarnessImageWorldInspection.Status.BUILDING,
+        deleted=False,
+    ).first()
+    if row is None or not isinstance(row.alk_inspection, Mapping):
+        raise HostedHarnessError(
+            "image_world_changed",
+            "The container image inspection is no longer in a buildable state.",
+            status_code=409,
+        )
+    body = staged_inspection_bytes(row)
+    if hashlib.sha256(body).hexdigest() != expected_sha:
+        raise HostedHarnessError(
+            "image_world_changed",
+            "The container image inspection changed after the build started.",
+            status_code=409,
+        )
+    return body
+
+
+def settle_image_world_build(job: HostedHarnessJob) -> None:
+    """Synchronize any `HarnessImageWorldInspection` linked to `job` after design completion.
+
+    Runs inside a nested savepoint so DB errors on the inspection row never roll back
+    a completed design job (the job is the source of truth).
+    """
+    try:
+        with transaction.atomic():
+            rows = list(
+                HarnessImageWorldInspection.no_workspace_objects.select_for_update().filter(
+                    design_job=job,
+                    deleted=False,
+                )
+            )
+            if not rows:
+                return
+            if job.state == HostedHarnessJob.State.COMPLETED:
+                design_result = ((job.payload or {}).get("metadata") or {}).get(
+                    "design_result"
+                ) or {}
+                env_info = design_result.get("environment") or {}
+                suite_info = design_result.get("suite") or {}
+                env_id = env_info.get("id")
+                env_release = (
+                    HarnessEnvironmentRelease.no_workspace_objects.filter(
+                        id=env_id
+                    ).first()
+                    if env_id
+                    else None
+                )
+                manifest_meta = (
+                    (env_release.manifest or {}).get("metadata") or {}
+                    if env_release is not None
+                    else {}
+                )
+                proof_meta = manifest_meta.get("proof") or {}
+                checks, check_details = _extract_proof_verdicts(proof_meta)
+                for row in rows:
+                    row.status = HarnessImageWorldInspection.Status.PUBLISHED
+                    row.release = env_release
+                    row.release_digest = env_info.get("digest") or (
+                        env_release.digest if env_release is not None else None
+                    )
+                    row.suite_digest = suite_info.get("digest")
+                    row.scenario_count = int(suite_info.get("scenarios") or 0)
+                    row.checks = checks
+                    row.check_details = check_details
+                    row.save(
+                        update_fields=[
+                            "status",
+                            "release",
+                            "release_digest",
+                            "suite_digest",
+                            "scenario_count",
+                            "checks",
+                            "check_details",
+                            "updated_at",
+                        ]
+                    )
+            else:
+                for row in rows:
+                    if row.status == HarnessImageWorldInspection.Status.BUILDING:
+                        row.status = HarnessImageWorldInspection.Status.INSPECTED
+                        row.save(update_fields=["status", "updated_at"])
+    except DatabaseError:
+        logger.warning(
+            "settle_image_world_build_failed",
+            job_id=str(job.id),
+            exc_info=True,
+        )

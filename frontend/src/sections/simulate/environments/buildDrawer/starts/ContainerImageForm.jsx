@@ -1,7 +1,7 @@
 import PropTypes from "prop-types";
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { enqueueSnackbar } from "notistack";
+import { useNavigate } from "react-router-dom";
 import {
   Alert,
   Box,
@@ -15,15 +15,15 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
-import { HARNESS_RELEASES_KEY } from "src/api/harness/releases";
+import { paths } from "src/routes/paths";
+import { myEnvironmentsListKey } from "src/api/simulate-environments/environments";
 import {
   ACTIVE_IMAGE_WORLD_STORAGE_KEY,
   CONTAINER_IMAGE_RUNTIMES,
   PII_ACTION_OPTIONS,
+  buildImageWorld,
   getImageWorld,
   inspectImageWorld,
-  proveImageWorld,
-  publishImageWorld,
   reviewImageWorld,
 } from "src/api/simulate-environments/containerImageWorlds";
 import { BTN_SX, OUTLINED_BTN_SX, T12 } from "../drawerStyles";
@@ -33,7 +33,6 @@ import {
   InspectionRefusalPanel,
   InspectionStepper,
   LooksRightToggle,
-  ProofCheckRow,
   PublishedWorldBanner,
   WhatWeDidntReadCard,
 } from "./containerImageBits";
@@ -56,36 +55,6 @@ const REVIEW_SECTION_META = [
   { key: "personal_data", label: "Personal data" },
   { key: "relationships", label: "Relationships" },
 ];
-
-const PROOF_CHECK_DEFS = [
-  {
-    key: "starts_from_pinned_image",
-    label: "It starts from the pinned image",
-  },
-  {
-    key: "resets_to_same_state_twice",
-    label: "It resets to the same state twice",
-  },
-  {
-    key: "reference_solution_passes",
-    label: "The reference solution passes",
-  },
-  {
-    key: "wrong_answer_fails",
-    label: "A wrong answer fails",
-  },
-];
-
-function checkDetailText(detail, status) {
-  if (typeof detail === "string") return detail;
-  if (status === "failed" && detail && typeof detail === "object") {
-    if (typeof detail.log === "string") return detail.log;
-    if (typeof detail.message === "string") return detail.message;
-    if (typeof detail.detail === "string") return detail.detail;
-    return JSON.stringify(detail, null, 2);
-  }
-  return "";
-}
 
 function resolvePiiAction(col) {
   const candidate = col.action || PII_ACTION_OPTIONS[0].id;
@@ -128,12 +97,12 @@ function resolveInitialRuntime(candidate) {
 }
 
 /**
- * Six-step flow for building a private environment release from a digest-pinned
- * container image on a supported runtime:
+ * Flow for building a hosted environment from a digest-pinned container image:
  * 1. Inspect the image in an isolated sandbox (staged progress + refusal states)
  * 2-5. Review Tables, Tools, Personal data (with per-column PII action),
  *      Relationships, and "What we didn't read"
- * 6. Prove it resets and grades (4 checks with inline failure logs) -> Publish
+ * 6. Build environment -> opens the live EnvironmentWorkspace (proves, seals, and
+ *    authors starter scenarios in E2B).
  */
 export default function ContainerImageForm({
   item,
@@ -148,6 +117,7 @@ export default function ContainerImageForm({
   const skipResume = Boolean(presetName);
 
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const publishedBannerRef = useRef(null);
   const [imageRef, setImageRef] = useState("");
   const [runtime, setRuntime] = useState(presetRuntime);
@@ -163,14 +133,10 @@ export default function ContainerImageForm({
   const [inspectFailure, setInspectFailure] = useState(null);
   const [reviewingSection, setReviewingSection] = useState(null);
   const [reviewError, setReviewError] = useState(null);
-  const [proving, setProving] = useState(false);
-  const [proveError, setProveError] = useState(null);
-  const [publishing, setPublishing] = useState(false);
-  const [publishError, setPublishError] = useState(null);
+  const [building, setBuilding] = useState(false);
+  const [buildError, setBuildError] = useState(null);
 
-  const busy = Boolean(
-    resuming || inspecting || reviewingSection || proving || publishing,
-  );
+  const busy = Boolean(resuming || inspecting || reviewingSection || building);
 
   useEffect(() => {
     onBusyChange?.(busy);
@@ -206,6 +172,8 @@ export default function ContainerImageForm({
   }, [skipResume]);
 
   const isPublished = world?.status === "published";
+  const isBuilding = world?.status === "building";
+  const isLocked = isPublished || (isBuilding && Boolean(world?.design_job_id));
 
   useEffect(() => {
     if (!isPublished) return;
@@ -220,8 +188,7 @@ export default function ContainerImageForm({
     }
     setInspectFailure(null);
     setReviewError(null);
-    setProveError(null);
-    setPublishError(null);
+    setBuildError(null);
   };
 
   const trimmedImage = imageRef.trim();
@@ -256,20 +223,6 @@ export default function ContainerImageForm({
     ? `Tick Looks right on ${listOf(missingReviewLabels)} first (${reviewedCount} of ${REVIEW_SECTION_META.length} reviewed).`
     : "";
 
-  const checks = PROOF_CHECK_DEFS.map((def) => {
-    const status = world?.checks?.[def.key] || "not_run";
-    return {
-      key: def.key,
-      label: def.label,
-      status,
-      detail: checkDetailText(world?.check_details?.[def.key], status),
-    };
-  });
-  const allChecksPassed =
-    Boolean(world) && checks.every((c) => c.status === "passed");
-  const anyCheckFailed = checks.some((c) => c.status === "failed");
-  const anyCheckRun = checks.some((c) => c.status !== "not_run");
-
   const inspectionStages = normalizeInspectionStages({
     stages: world?.stages || inspectFailure?.stages || null,
     failedStage: inspectFailure?.failedStage || null,
@@ -287,8 +240,7 @@ export default function ContainerImageForm({
     setInspecting(true);
     setInspectFailure(null);
     setReviewError(null);
-    setProveError(null);
-    setPublishError(null);
+    setBuildError(null);
     try {
       const requestPayload = {
         image_ref: trimmedImage,
@@ -329,7 +281,7 @@ export default function ContainerImageForm({
   };
 
   const handlePersonalDataActionChange = async (colKey, nextAction) => {
-    if (!world?.id || busy || isPublished) return;
+    if (!world?.id || busy || isLocked) return;
     const nextActions = Object.fromEntries(
       (world.personal_data || []).map((col) => {
         const key = `${col.table}.${col.column}`;
@@ -352,45 +304,28 @@ export default function ContainerImageForm({
     }
   };
 
-  const handleProve = async () => {
-    if (!world?.id || !allReviewed || busy) return;
-    setProving(true);
-    setProveError(null);
-    setPublishError(null);
+  const handleBuild = async () => {
+    if (!world?.id || !allReviewed || nameInvalid || busy || isLocked) return;
+    setBuilding(true);
+    setBuildError(null);
     try {
-      const proved = await proveImageWorld(world.id);
-      setWorld(proved);
-    } catch (err) {
-      setProveError(errorMessage(err));
-    } finally {
-      setProving(false);
-    }
-  };
-
-  const handlePublish = async () => {
-    if (!world?.id || !allReviewed || !allChecksPassed || nameInvalid || busy)
-      return;
-    setPublishing(true);
-    setPublishError(null);
-    try {
-      const published = await publishImageWorld(
+      const created = await buildImageWorld(
         world.id,
         trimmedName ? { name: trimmedName } : {},
       );
-      setWorld(published);
-      clearActiveWorldId();
-      await queryClient.invalidateQueries({
-        queryKey: HARNESS_RELEASES_KEY,
-      });
-      enqueueSnackbar(
-        "Published as a private environment release in your organization.",
-        { variant: "success" },
+      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+      navigate(
+        paths.dashboard.simulate.environments.detail(created.job.job_id),
       );
     } catch (err) {
-      setPublishError(errorMessage(err));
-    } finally {
-      setPublishing(false);
+      setBuildError(errorMessage(err));
+      setBuilding(false);
     }
+  };
+
+  const handleOpenEnvironment = () => {
+    if (!world?.design_job_id) return;
+    navigate(paths.dashboard.simulate.environments.detail(world.design_job_id));
   };
 
   const handleReinspectNewDigest = () => {
@@ -403,49 +338,90 @@ export default function ContainerImageForm({
     clearActiveWorldId();
     setInspectFailure(null);
     setReviewError(null);
-    setProveError(null);
-    setPublishError(null);
+    setBuildError(null);
     setRegistryUsername("");
     setRegistryToken("");
     setShowCredentials(false);
   };
 
   const footerDisabled =
-    !world ||
-    !allReviewed ||
-    !allChecksPassed ||
-    nameInvalid ||
-    busy ||
-    isPublished;
+    !world || !allReviewed || nameInvalid || busy || isLocked;
 
   let footerHint =
     "Not every image can be inspected; unsupported ones are refused, not guessed at.";
   if (isPublished) {
     footerHint =
       "Published as a private environment release in your organization.";
+  } else if (isBuilding) {
+    footerHint = "This environment is building in your workspace.";
   } else if (nameInvalid) {
     footerHint =
-      "Fix the world name format before publishing (lowercase letters, numbers, and underscores).";
+      "Fix the world name format before building (lowercase letters, numbers, and underscores).";
   } else if (world && !allReviewed) {
     footerHint = `Next: ${remainingReviewLine.charAt(0).toLowerCase()}${remainingReviewLine.slice(1)}`;
-  } else if (world && anyCheckFailed) {
-    footerHint = "All four checks must pass before publishing.";
-  } else if (world && !allChecksPassed) {
-    footerHint = "Run checks to verify reset and grading.";
-  } else if (world && allChecksPassed) {
+  } else if (world && allReviewed) {
     footerHint =
-      "Ready: it resets and grades. Only your organization will see it.";
+      "Building proves it resets and grades (4 checks) and writes starter scenarios.";
   }
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", minHeight: "100%" }}>
       <Stack spacing={2.25} sx={{ p: 2.5, flex: 1 }}>
         {isPublished && (
-          <PublishedWorldBanner
-            ref={publishedBannerRef}
-            world={world}
-            onReinspect={handleReinspectNewDigest}
-          />
+          <Stack spacing={1}>
+            <PublishedWorldBanner
+              ref={publishedBannerRef}
+              world={world}
+              onReinspect={handleReinspectNewDigest}
+            />
+            {world.design_job_id && (
+              <Box>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  onClick={handleOpenEnvironment}
+                  sx={OUTLINED_BTN_SX}
+                >
+                  Open environment
+                </Button>
+              </Box>
+            )}
+          </Stack>
+        )}
+
+        {isBuilding && world?.design_job_id && (
+          <Alert
+            severity="info"
+            action={
+              <Button
+                size="small"
+                color="inherit"
+                onClick={handleOpenEnvironment}
+              >
+                Open environment
+              </Button>
+            }
+          >
+            This environment is currently building in your workspace.
+          </Alert>
+        )}
+
+        {!isLocked && world?.status === "inspected" && world?.design_job_id && (
+          <Alert
+            severity="warning"
+            action={
+              <Button
+                size="small"
+                color="inherit"
+                onClick={handleOpenEnvironment}
+              >
+                Last build stopped — open it
+              </Button>
+            }
+          >
+            The previous build did not finish. Open it to continue, or start a
+            new build below.
+          </Alert>
         )}
 
         {/* Step 1: The image */}
@@ -650,7 +626,7 @@ export default function ContainerImageForm({
                 <LooksRightToggle
                   sectionLabel="Tables"
                   checked={Boolean(world.reviews.tables)}
-                  disabled={busy || isPublished}
+                  disabled={busy || isLocked}
                   loading={reviewingSection === "tables"}
                   onChange={(approved) =>
                     handleReviewToggle("tables", approved)
@@ -723,7 +699,7 @@ export default function ContainerImageForm({
                 <LooksRightToggle
                   sectionLabel="Tools"
                   checked={Boolean(world.reviews.tools)}
-                  disabled={busy || isPublished}
+                  disabled={busy || isLocked}
                   loading={reviewingSection === "tools"}
                   onChange={(approved) => handleReviewToggle("tools", approved)}
                 />
@@ -801,7 +777,7 @@ export default function ContainerImageForm({
                 <LooksRightToggle
                   sectionLabel="Personal data"
                   checked={Boolean(world.reviews.personal_data)}
-                  disabled={busy || isPublished}
+                  disabled={busy || isLocked}
                   loading={reviewingSection === "personal_data"}
                   onChange={(approved) =>
                     handleReviewToggle("personal_data", approved)
@@ -858,7 +834,7 @@ export default function ContainerImageForm({
                         <Select
                           size="small"
                           value={currentAction}
-                          disabled={busy || isPublished}
+                          disabled={busy || isLocked}
                           inputProps={{
                             "aria-label": `Action for ${colKey}`,
                           }}
@@ -904,7 +880,7 @@ export default function ContainerImageForm({
                 <LooksRightToggle
                   sectionLabel="Relationships"
                   checked={Boolean(world.reviews.relationships)}
-                  disabled={busy || isPublished}
+                  disabled={busy || isLocked}
                   loading={reviewingSection === "relationships"}
                   onChange={(approved) =>
                     handleReviewToggle("relationships", approved)
@@ -941,80 +917,25 @@ export default function ContainerImageForm({
 
             {/* Screen 4: What we didn't read */}
             <WhatWeDidntReadCard items={world.not_read} />
-
-            {/* Step 6: Prove it resets and grades */}
-            <StartCard
-              title="6. Prove it resets and grades"
-              subtitle="All four must pass before it becomes a private release."
-              action={
-                <Button
-                  size="small"
-                  variant="outlined"
-                  disabled={!allReviewed || busy || isPublished}
-                  onClick={handleProve}
-                  startIcon={
-                    proving ? (
-                      <CircularProgress size={12} thickness={5} />
-                    ) : undefined
-                  }
-                  sx={{ ...OUTLINED_BTN_SX, flexShrink: 0 }}
-                >
-                  {proving
-                    ? "Running checks…"
-                    : anyCheckRun
-                      ? "Run again"
-                      : "Run checks"}
-                </Button>
-              }
-            >
-              <Box>
-                {!allReviewed && (
-                  <Box
-                    sx={{
-                      px: 2,
-                      py: 1,
-                      bgcolor: "action.hover",
-                      borderBottom: "1px solid",
-                      borderColor: "divider",
-                    }}
-                  >
-                    <Typography sx={{ ...T12, color: "text.secondary" }}>
-                      {remainingReviewLine}
-                    </Typography>
-                  </Box>
-                )}
-                {proveError && (
-                  <Box sx={{ p: 1.5 }}>
-                    <Alert severity="error">{proveError}</Alert>
-                  </Box>
-                )}
-                {checks.map((check, idx) => (
-                  <ProofCheckRow
-                    key={check.key}
-                    check={check}
-                    index={idx}
-                    proving={proving}
-                  />
-                ))}
-              </Box>
-            </StartCard>
           </>
         )}
 
-        {publishError && <Alert severity="error">{publishError}</Alert>}
+        {buildError && <Alert severity="error">{buildError}</Alert>}
       </Stack>
 
       <StartFooter
         hint={footerHint}
         alwaysShowHint
         disabled={footerDisabled}
-        onClick={handlePublish}
+        onClick={handleBuild}
         label={
-          publishing
-            ? "Publishing…"
-            : isPublished
-              ? "Published"
-              : "Publish private release"
+          building
+            ? "Starting build…"
+            : isBuilding
+              ? "Building…"
+              : isPublished
+                ? "Published"
+                : "Build environment"
         }
         icon="solar:box-minimalistic-linear"
       />
