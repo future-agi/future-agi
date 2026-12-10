@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
-from typing import Optional, Type
+from typing import Optional
 
 from pydantic import BaseModel as PydanticBaseModel
 from pydantic import create_model
@@ -43,7 +43,7 @@ def _model_tool_name(connector_name: str, tool_name: str) -> str:
     return f"{stem[: _MAX_TOOL_NAME_LENGTH - len(digest) - 1]}_{digest}"
 
 
-def _build_pydantic_model(name: str, json_schema: dict) -> Type[PydanticBaseModel]:
+def _build_pydantic_model(name: str, json_schema: dict) -> type[PydanticBaseModel]:
     """Build a Pydantic model from a JSON Schema dict (MCP tool inputSchema)."""
     properties = json_schema.get("properties", {})
     required = set(json_schema.get("required", []))
@@ -103,7 +103,7 @@ class MCPToolWrapper(BaseTool):
     name: str = ""
     description: str = ""
     category: str = "mcp_external"
-    input_model: Type[PydanticBaseModel] = PydanticBaseModel
+    input_model: type[PydanticBaseModel] = PydanticBaseModel
 
     def __init__(self, connector, tool_schema: dict):
         self._connector = connector
