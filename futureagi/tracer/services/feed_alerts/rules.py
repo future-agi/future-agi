@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import uuid
 
 from django.db import transaction
@@ -435,7 +436,7 @@ def test_rule(*, rule_id, organization, workspace, user) -> dict:
         result = SlackService().post_message(
             credentials,
             rule.slack_channel_id,
-            f"[Test] Error Feed alert: {rule.name}",
+            f"[Test] Error Feed alert: {html.escape(rule.name, quote=False)}",
         )
     except Exception as exc:
         raise FeedAlertError("Slack test notification failed.", 502) from exc

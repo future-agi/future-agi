@@ -96,6 +96,7 @@ from tfc.constants.api_calls import APICallStatusChoices
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.telemetry import wrap_for_thread
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.base_viewset import no_workspace_q
 from tfc.utils.error_codes import (
     get_error_for_api_status,
     get_error_message,
@@ -164,7 +165,8 @@ def _request_organization(request):
 def _request_workspace_filter(request, field_name="workspace"):
     workspace = getattr(request, "workspace", None) or get_current_workspace()
     if not workspace:
-        return models.Q()
+        # Every workspace for an organization Admin or Owner, else none.
+        return no_workspace_q(request)
 
     if getattr(workspace, "is_default", False):
         return (
@@ -1840,8 +1842,15 @@ class EvaluationRunner:
         # preview, the stored config's own dataset_id and source are left
         # out either way, so the record has the dataset_id and source the
         # runner was built with, or none (readers then use the row's own
-        # source). The mappings below are also written after the stored keys.
-        server_only_keys = () if preview else ("dataset_id", "source")
+        # source). A stored ``inputs_as_text`` is not recorded on either path:
+        # the meter skips its audio check for it, and only a caller of the ask
+        # path sets it. The mappings below are also written after the stored
+        # keys.
+        server_only_keys = (
+            ("inputs_as_text",)
+            if preview
+            else ("dataset_id", "source", "inputs_as_text")
+        )
         api_call_config = merge_under_server_fields(
             server_fields, config, server_only_keys=server_only_keys
         )

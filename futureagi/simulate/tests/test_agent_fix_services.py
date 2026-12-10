@@ -4,26 +4,33 @@ import hashlib
 import io
 import os
 import re
+import secrets
 import subprocess
 import tarfile
 import threading
-from contextlib import ExitStack, contextmanager
+import uuid
+from contextlib import ExitStack, contextmanager, nullcontext
+from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from django.conf import settings as django_settings
 from django.db import connection, transaction
 from django.test import TestCase
 from django.utils import timezone
+from django_redis.exceptions import ConnectionInterrupted
+from urllib3.exceptions import HTTPError
 
+from integrations.services import github_app
 from simulate.models import (
     AgentFixCandidate,
     AgentFixRun,
     AgentVersion,
     CallExecution,
+    CodeArchive,
     HarnessAgentVersionRuntime,
     HarnessLockedVersion,
     HarnessLockedVersionMember,
@@ -79,10 +86,16 @@ from simulate.selectors.agent_fix import (
     with_spend,
 )
 from simulate.services import agent_fix_engine as engine
-from simulate.services import agent_fix_github
+from simulate.services import (
+    agent_fix_github,
+    agent_fix_tree,
+    agent_fix_tree_counts,
+    harness_github,
+)
 from simulate.services.agent_epoch_constraints import set_epoch_constraints
 from simulate.services.agent_fix_runs import (
     close_fix_run,
+    continue_fix_run,
     launch_fix_run,
     locked_test_keys,
     make_candidate_default,
@@ -92,6 +105,7 @@ from simulate.services.agent_fix_runs import (
 )
 from simulate.services.agent_setup import store_agent
 from simulate.services.alk_simulate_ingestion import _store_alk_chat_messages
+from simulate.services.harness_github import GitHubResponse
 from simulate.services.harness_run_evals import queue_evals_for_finished_calls
 from simulate.services.harness_versioning.locked_versions import run_locked_version
 from simulate.services.harness_versioning.versions import record_authoring
@@ -102,11 +116,16 @@ from simulate.services.hosted_harness import (
     hash_secret,
     register_attempt,
 )
-from simulate.services.hosted_harness_gateway import _source_object_key
+from simulate.services.hosted_harness_gateway import (
+    HostedSourceAcquirer,
+    _source_object_key,
+)
 from simulate.services.hosted_harness_ingestion import ingest_result_receipt
 from simulate.services.run_traces_v3 import CallUsage
 from simulate.tests.harness_validation import settle_validations
 from simulate.tests.test_agent_setup_service import source_agent
+from simulate.tests.test_code_archives import COMMIT
+from simulate.tests.test_code_archives import clones as clones
 from simulate.tests.test_harness_affected_scenarios import _proved_on
 from simulate.tests.test_harness_agent_versions import _environment, _passing
 from simulate.tests.test_harness_amend_archive import NAMES, _key, _read
@@ -457,9 +476,24 @@ def _check(
         )
 
 
+def _complete_check(*runs, held=None):
+    """Mark check runs completed with valid judged receipts on every trial."""
+    outcome = held if held is not None else {"refunded": True}
+    for run in runs:
+        for execution in _executions(run):
+            _receipt(
+                execution.call_execution,
+                execution.source_scenario.scenario_key,
+                outcome,
+            )
+    HostedHarnessJob.no_workspace_objects.filter(
+        id__in=[run.id for run in runs]
+    ).update(state="completed")
+
+
 def _degraded(run, *, to):
     """Finish a check run that really ran at parallelism ``to``."""
-    HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(state="completed")
+    _complete_check(run)
     HostedHarnessAttempt.no_workspace_objects.create(
         job=run,
         attempt_number=1,
@@ -1127,6 +1161,595 @@ class TestLaunch:
         assert again.id != first.id
 
 
+def _pin_github(source_run, **access):
+    """Make ``source_run`` a run of a public GitHub repository at a commit of its own,
+    recorded as the gateway records it, or reached as ``access`` says. Its listing's
+    counts are kept per commit."""
+    commit = access.pop("commit_sha", None) or secrets.token_hex(20)
+    payload = {
+        **source_run.payload,
+        "source": {
+            "kind": "github",
+            "repository": "acme/agent",
+            "ref": "main",
+            "visibility": "public",
+            "commit_sha": commit,
+            **access,
+        },
+    }
+    HostedHarnessJob.no_workspace_objects.filter(id=source_run.id).update(
+        payload=payload
+    )
+    source_run.refresh_from_db()
+    return commit
+
+
+def _listing(
+    files,
+    *,
+    size=1,
+    links=0,
+    submodules=0,
+    folders=0,
+    truncated=False,
+    attributes=b"",
+):
+    """GitHub's recursive listing of a commit's tree, before checkout filters."""
+    tree = [
+        {"path": f"f{n}.py", "mode": "100644", "type": "blob", "size": size}
+        for n in range(files)
+    ]
+    if attributes:
+        tree.append(
+            {
+                "path": ".gitattributes",
+                "mode": "100644",
+                "type": "blob",
+                "size": len(attributes),
+            }
+        )
+    tree += [
+        {"path": f"link{n}", "mode": "120000", "type": "blob", "size": 9}
+        for n in range(links)
+    ]
+    tree += [
+        {"path": f"sub{n}", "mode": "160000", "type": "commit"}
+        for n in range(submodules)
+    ]
+    tree += [
+        {"path": f"dir{n}", "mode": "040000", "type": "tree"} for n in range(folders)
+    ]
+    return GitHubResponse("ok", {"tree": tree, "truncated": truncated})
+
+
+@contextmanager
+def _github_lists(reply, *, stored=None):
+    """GitHub answering every listing with ``reply``, the archive the platform stored
+    for the commit being ``stored``, and the agent's code never fetched."""
+    row = SimpleNamespace(object_key=str(uuid.uuid4())) if stored is not None else None
+    with (
+        patch.object(
+            agent_fix_tree, "commit_archive_record", return_value=row
+        ) as record,
+        patch.object(agent_fix_tree, "take_workspace_read"),
+        patch.object(agent_fix_tree, "github_get", return_value=reply) as listing,
+        patch.object(
+            agent_fix_tree, "read_commit_archive", return_value=stored
+        ) as archive,
+        patch.object(
+            engine, "run_source_archive", side_effect=AssertionError("fetched code")
+        ),
+    ):
+        yield SimpleNamespace(listing=listing, record=record, archive=archive)
+
+
+class TestLaunchTreeLimits:
+    """A GitHub agent's repository over the limits candidate processing enforces is
+    refused at launch, before any run of the base version is billed."""
+
+    @pytest.mark.parametrize(
+        ("setting", "limit", "listed"),
+        [
+            ("AGENT_FIX_MAX_TREE_FILES", 5, {"files": 6}),
+            # Ten entries listed fit the cap of ten: the archive's own source/
+            # folder takes it over.
+            ("AGENT_FIX_MAX_TREE_FILES", 5, {"files": 1, "folders": 9}),
+        ],
+        ids=["files", "entries"],
+    )
+    def test_a_repository_over_a_limit_is_refused_before_any_fix_exists(
+        self, source_run, user, settings, setting, limit, listed
+    ):
+        setattr(settings, setting, limit)
+        _pin_github(source_run)
+
+        with _github_lists(_listing(**listed)) as github:
+            options = launch_options(source_run)
+            refused = _refusal(_launch, source_run, user)
+
+        assert options.blocked.code == "fix_tree_too_large"
+        assert refused == ("fix_tree_too_large", 413)
+        assert not AgentFixRun.no_workspace_objects.exists()
+        assert not HostedHarnessJob.no_workspace_objects.filter(
+            fix_run__isnull=False
+        ).exists()
+        # The listing of the run's commit decided: no archive was read.
+        github.archive.assert_not_called()
+        path = github.listing.call_args.args[0]
+        assert path.startswith("/repos/acme/agent/git/trees/")
+        assert path.endswith("?recursive=1")
+
+    def test_links_and_submodules_are_no_files_so_a_tree_that_fits_launches(
+        self, source_run, user, settings
+    ):
+        settings.AGENT_FIX_MAX_TREE_FILES = 5
+        _pin_github(source_run)
+
+        with _github_lists(_listing(5, links=2, submodules=1)) as github:
+            options = launch_options(source_run)
+            fix_run = _launch(source_run, user)
+
+        assert options.blocked is None
+        assert fix_run.state == State.QUEUED
+        github.archive.assert_not_called()
+
+    def test_a_tree_at_the_entry_cap_with_its_source_folder_launches(
+        self, source_run, user, settings
+    ):
+        settings.AGENT_FIX_MAX_TREE_FILES = 5
+        _pin_github(source_run)
+
+        # Nine entries listed and the archive's source/ folder: the cap of ten.
+        with _github_lists(_listing(1, folders=8)) as github:
+            options = launch_options(source_run)
+            fix_run = _launch(source_run, user)
+
+        assert options.blocked is None
+        assert fix_run.state == State.QUEUED
+        github.archive.assert_not_called()
+
+    def test_measured_checkout_bytes_block_the_form_and_launch_without_io(
+        self, source_run, user, settings
+    ):
+        settings.AGENT_FIX_MAX_TREE_BYTES = 100
+        _pin_github(source_run)
+        with _github_lists(_listing(1), stored=_tree()) as github:
+            key = agent_fix_tree_counts.archive_size_key(
+                github.record.return_value.object_key
+            )
+            agent_fix_tree_counts.keep_size(
+                key, agent_fix_tree_counts.TreeSize(1, 101, 2, complete=True)
+            )
+            assert launch_options(source_run).blocked.code == "fix_tree_too_large"
+            assert _refusal(_launch, source_run, user) == ("fix_tree_too_large", 413)
+
+        github.listing.assert_not_called()
+        github.archive.assert_not_called()
+        assert not AgentFixRun.no_workspace_objects.exists()
+
+    def test_failed_upload_keeps_the_byte_limit_for_the_measured_checkout(
+        self, source_run, user, settings, storage, clones
+    ):
+        settings.AGENT_FIX_MAX_TREE_FILES = 5
+        settings.AGENT_FIX_MAX_TREE_BYTES = 8
+        _pin_github(source_run, commit_sha=COMMIT)
+        with patch.object(storage, "put_object", side_effect=HTTPError()) as put:
+            _, commit = HostedSourceAcquirer().acquire(source_run)
+
+        assert commit == COMMIT
+        assert len(clones) == 1
+        put.assert_called_once()
+        assert not CodeArchive.no_workspace_objects.filter(
+            organization_id=source_run.organization_id,
+            workspace_id=source_run.workspace_id,
+            repository=source_run.payload["source"]["repository"],
+            commit_sha=commit,
+        ).exists()
+        with (
+            patch.object(agent_fix_tree, "take_workspace_read"),
+            patch.object(agent_fix_tree, "github_get", return_value=_listing(1)),
+        ):
+            assert _refusal(_launch, source_run, user) == ("fix_tree_too_large", 413)
+
+        assert not AgentFixRun.no_workspace_objects.exists()
+
+    def test_listed_bytes_that_fit_are_no_proof_when_checkout_can_change_them(
+        self, source_run, user, settings
+    ):
+        settings.AGENT_FIX_MAX_TREE_BYTES = 100
+        commit = _pin_github(source_run)
+        attributes = b"*.py text eol=crlf\n"
+        blob = b"x\n" * 32
+        checkout = blob.replace(b"\n", b"\r\n")
+        limit = settings.AGENT_FIX_MAX_TREE_BYTES
+        assert len(blob) + len(attributes) <= limit < len(checkout) + len(attributes)
+        listed = _listing(1, size=len(blob), attributes=attributes)
+        over = _tree({"f0.py": checkout, ".gitattributes": attributes})
+
+        with _github_lists(listed, stored=over) as github:
+            options = launch_options(source_run)
+            read_by_the_form = github.archive.call_count
+            refused = _refusal(_launch, source_run, user)
+
+        assert (options.blocked, read_by_the_form) == (None, 0)
+        assert refused == ("fix_tree_too_large", 413)
+        assert github.record.call_args.kwargs["commit_sha"] == commit
+        github.archive.assert_called_once_with(github.record.return_value)
+        assert not AgentFixRun.no_workspace_objects.exists()
+        assert not HostedHarnessJob.no_workspace_objects.filter(
+            fix_run__isnull=False
+        ).exists()
+
+    def test_an_over_limit_byte_total_that_checkout_can_change_leaves_the_form_open(
+        self, source_run, user, settings
+    ):
+        settings.AGENT_FIX_MAX_TREE_BYTES = 100
+        _pin_github(source_run)
+        attributes = b"*.py text working-tree-encoding=ISO-8859-1\n"
+        text = "é" * 40
+        blob, checkout = text.encode("utf-8"), text.encode("latin-1")
+        limit = settings.AGENT_FIX_MAX_TREE_BYTES
+        assert len(checkout) + len(attributes) <= limit < len(blob) + len(attributes)
+        listed = _listing(1, size=len(blob), attributes=attributes)
+        fits = _tree({"f0.py": checkout, ".gitattributes": attributes})
+
+        with _github_lists(listed, stored=fits) as github:
+            options = launch_options(source_run)
+            read_by_the_form = github.archive.call_count
+            fix_run = _launch(source_run, user)
+
+        assert (options.blocked, read_by_the_form) == (None, 0)
+        assert fix_run.state == State.QUEUED
+        github.archive.assert_called_once()
+
+    def test_an_unread_listing_leaves_the_form_open_and_the_launch_reads_the_archive(
+        self, source_run, user, settings
+    ):
+        settings.AGENT_FIX_MAX_TREE_FILES = 5
+        commit = _pin_github(source_run)
+        over = _tree({f"f{n}.py": b"x" for n in range(6)})
+
+        with _github_lists(GitHubResponse("rate_limited"), stored=over) as github:
+            options = launch_options(source_run)
+            read_by_the_form = github.archive.call_count
+            refused = _refusal(_launch, source_run, user)
+
+        assert (options.blocked, read_by_the_form) == (None, 0)
+        assert refused == ("fix_tree_too_large", 413)
+        assert github.record.call_args.kwargs["commit_sha"] == commit
+        github.archive.assert_called_once_with(github.record.return_value)
+        assert not AgentFixRun.no_workspace_objects.exists()
+
+    def test_a_partial_listing_that_fits_so_far_is_no_proof_the_tree_fits(
+        self, source_run, user, settings
+    ):
+        settings.AGENT_FIX_MAX_TREE_FILES = 5
+        _pin_github(source_run)
+        over = _tree({f"f{n}.py": b"x" for n in range(6)})
+
+        with _github_lists(_listing(3, truncated=True), stored=over):
+            options = launch_options(source_run)
+            refused = _refusal(_launch, source_run, user)
+
+        assert options.blocked is None
+        assert refused == ("fix_tree_too_large", 413)
+
+    @pytest.mark.parametrize(
+        ("state", "launch", "options"),
+        [
+            (State.FAILED, retry_fix_run, {}),
+            (State.OUT_OF_BUDGET, continue_fix_run, {"budget_credits": 1500}),
+        ],
+        ids=["retry", "continue"],
+    )
+    def test_an_oversized_archive_refuses_the_next_epoch(
+        self, source_run, user, settings, state, launch, options
+    ):
+        settings.AGENT_FIX_MAX_TREE_FILES = 1
+        commit = _pin_github(source_run)
+        original = _fix_run(source_run, state=state)
+        over = _tree({"one.py": b"1", "two.py": b"2"})
+
+        # One failed listing; the archive still prevents another epoch.
+        with _github_lists(GitHubResponse("error"), stored=over) as github:
+            refused = _refusal(launch, original, user=user, **options)
+
+        assert refused == ("fix_tree_too_large", 413)
+        github.archive.assert_called_once_with(github.record.return_value)
+        github.listing.assert_called_once()
+        github.record.assert_called_once_with(
+            organization_id=source_run.organization_id,
+            workspace_id=source_run.workspace_id,
+            repository="acme/agent",
+            commit_sha=commit,
+        )
+        assert AgentFixRun.no_workspace_objects.get().id == original.id
+
+    def test_without_the_listing_or_a_stored_archive_the_launch_goes_ahead(
+        self, source_run, user, settings
+    ):
+        settings.AGENT_FIX_MAX_TREE_FILES = 5
+        _pin_github(source_run)
+
+        with _github_lists(GitHubResponse("error")) as github:
+            fix_run = _launch(source_run, user)
+
+        # Candidate processing still refuses a tree over the limits.
+        assert fix_run.state == State.QUEUED
+        github.record.assert_called_once()
+        github.listing.assert_called_once()
+        github.archive.assert_not_called()
+
+    def test_a_run_without_a_github_commit_never_asks_github(self, source_run, user):
+        with _github_lists(GitHubResponse("error")) as github:
+            options = launch_options(source_run)
+            fix_run = _launch(source_run, user)
+
+        assert (options.blocked, fix_run.state) == (None, State.QUEUED)
+        github.listing.assert_not_called()
+        github.archive.assert_not_called()
+
+    def test_public_run_without_a_workspace_can_launch(self, source_run, user):
+        HostedHarnessJob.no_workspace_objects.filter(
+            id__in=[source_run.id, source_run.environment_id]
+        ).update(workspace_id=None)
+        commit = _pin_github(source_run)
+
+        with _github_lists(_listing(1), stored=_tree()) as github:
+            options = launch_options(source_run)
+            fix_run = _launch(source_run, user)
+
+        assert options.blocked is None
+        assert fix_run.state == State.QUEUED
+        # No workspace budget or installation is borrowed. Both paths look up the
+        # checkout in the original scope; only the launch needs its bytes.
+        github.listing.assert_not_called()
+        assert github.record.call_count == 2
+        for lookup in github.record.call_args_list:
+            assert lookup.kwargs == {
+                "organization_id": source_run.organization_id,
+                "workspace_id": None,
+                "repository": "acme/agent",
+                "commit_sha": commit,
+            }
+        github.archive.assert_called_once_with(github.record.return_value)
+
+    def test_a_private_repository_whose_installation_left_is_never_read(
+        self, source_run, user, settings, temporal, django_capture_on_commit_callbacks
+    ):
+        settings.AGENT_FIX_MAX_TREE_FILES = 1
+        _pin_github(source_run, visibility="private", installation_id="77")
+        over = _tree({"one.py": b"1", "two.py": b"2"})
+        kept = MagicMock()
+
+        with (
+            _github_lists(_listing(2), stored=over) as github,
+            patch.object(agent_fix_tree_counts, "cache", kept),
+            patch(
+                "integrations.services.github_app.installation_connected",
+                return_value=False,
+            ) as connected,
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            blocked = agent_fix_tree.tree_blocker(source_run)
+            check = agent_fix_tree.check_tree(agent_fix_tree.run_tree(source_run))
+            refused = _refusal(_launch, source_run, user)
+
+        assert refused == ("github_installation_not_connected", 422)
+        assert not AgentFixRun.no_workspace_objects.exists()
+        temporal.start.assert_not_called()
+        assert blocked.code == "github_installation_not_connected"
+        assert check.denied
+        github.record.assert_not_called()
+        connected.assert_called_with(
+            organization_id=source_run.organization_id,
+            workspace_id=source_run.workspace_id,
+            installation_id="77",
+        )
+        # Neither the counts kept, GitHub nor the stored archive is read.
+        kept.get.assert_not_called()
+        github.listing.assert_not_called()
+        github.archive.assert_not_called()
+
+    def test_removing_one_repository_revokes_its_stored_tree(self, source_run, user):
+        installation = str(uuid.uuid4().int)
+        _pin_github(source_run, visibility="private", installation_id=installation)
+        repo = {"id": 1, "full_name": "acme/agent", "private": True}
+        other = {"id": 2, "full_name": "acme/agent-tools", "private": True}
+        with (
+            patch.object(github_app, "installation_connected", return_value=True),
+            patch.object(
+                github_app, "installation_credential", return_value=nullcontext("token")
+            ),
+            patch.object(github_app, "_paged", side_effect=[[repo, other], [other]]),
+            _github_lists(_listing(1), stored=_tree()) as github,
+        ):
+            key = agent_fix_tree_counts.archive_size_key(
+                github.record.return_value.object_key
+            )
+            agent_fix_tree_counts.keep_size(
+                key, agent_fix_tree_counts.TreeSize(1, 1, 2, complete=True)
+            )
+            assert launch_options(source_run).blocked is None
+            # The repository-selection webhook invalidates grants, not the connection
+            # or the archive's cached measurements.
+            github_app.forget_repositories(installation)
+            with patch.object(agent_fix_tree, "kept_size") as counts:
+                blocked = launch_options(source_run).blocked
+                assert blocked.code == "github_repository_not_found"
+                assert _refusal(_launch, source_run, user) == (
+                    "github_repository_not_found",
+                    422,
+                )
+
+        counts.assert_not_called()
+        github.record.assert_called_once()
+        github.listing.assert_not_called()
+        github.archive.assert_not_called()
+        assert not AgentFixRun.no_workspace_objects.exists()
+
+    def test_a_private_repository_is_listed_with_its_own_installation_only(
+        self, source_run, settings
+    ):
+        settings.AGENT_FIX_MAX_TREE_FILES = 1
+        _pin_github(source_run, visibility="private", installation_id="77")
+        provider = MagicMock()
+        provider.from_settings.return_value.credential.return_value = nullcontext(
+            "installation-token"
+        )
+
+        with (
+            _github_lists(_listing(2)) as github,
+            patch.object(agent_fix_tree, "GitHubAppTokenProvider", provider),
+            patch.object(github_app, "installation_connected", return_value=True),
+            patch(
+                "simulate.services.agent_connect.installation_repository_id",
+                return_value=1,
+            ),
+        ):
+            blocked = agent_fix_tree.tree_blocker(source_run)
+
+        assert blocked.code == "fix_tree_too_large"
+        provider.from_settings.return_value.credential.assert_called_once_with("77")
+        credential = github.listing.call_args.kwargs["credential"]
+        assert (credential.token, credential.installation_id) == (
+            "installation-token",
+            "77",
+        )
+
+    def test_private_counts_are_not_reused_across_workspaces_or_installations(
+        self, source_run
+    ):
+        _pin_github(source_run, visibility="private", installation_id="77")
+        tree = agent_fix_tree.run_tree(source_run)
+        provider = MagicMock()
+        provider.credential.side_effect = lambda _: nullcontext("installation-token")
+        with (
+            _github_lists(_listing(2)) as github,
+            patch.object(
+                agent_fix_tree.GitHubAppTokenProvider,
+                "from_settings",
+                return_value=provider,
+            ),
+            patch.object(github_app, "installation_connected", return_value=True),
+            patch(
+                "simulate.services.agent_connect.installation_repository_id",
+                return_value=1,
+            ),
+        ):
+            first = agent_fix_tree.listed_tree_size(tree)
+            assert agent_fix_tree.listed_tree_size(tree) == first
+            assert github.listing.call_count == 1
+            for other in (
+                replace(tree, workspace_id=uuid.uuid4()),
+                replace(tree, installation_id="88"),
+            ):
+                assert agent_fix_tree.listed_tree_size(other) == first
+
+        assert github.listing.call_count == 3
+
+    def test_an_unreachable_cache_still_lets_the_archive_decide(
+        self, source_run, user, settings
+    ):
+        settings.AGENT_FIX_MAX_TREE_FILES = 5
+        _pin_github(source_run)
+        over = _tree({f"f{n}.py": b"x" for n in range(6)})
+        down = MagicMock()
+        down.get.side_effect = ConnectionInterrupted(connection=None)
+
+        with (
+            _github_lists(_listing(3, truncated=True), stored=over) as github,
+            patch.object(agent_fix_tree_counts, "cache", down),
+        ):
+            options = launch_options(source_run)
+            refused = _refusal(_launch, source_run, user)
+
+        assert options.blocked is None
+        assert refused == ("fix_tree_too_large", 413)
+        github.archive.assert_called_once()
+
+    def test_a_listing_that_cannot_be_kept_still_decides(
+        self, source_run, user, settings
+    ):
+        settings.AGENT_FIX_MAX_TREE_FILES = 5
+        _pin_github(source_run)
+        down = MagicMock()
+        down.get.return_value = None
+        down.set.side_effect = ConnectionInterrupted(connection=None)
+
+        with (
+            _github_lists(_listing(6)) as github,
+            patch.object(agent_fix_tree_counts, "cache", down),
+        ):
+            options = launch_options(source_run)
+            refused = _refusal(_launch, source_run, user)
+
+        assert options.blocked.code == "fix_tree_too_large"
+        assert refused == ("fix_tree_too_large", 413)
+        down.set.assert_called()
+        github.archive.assert_not_called()
+
+    def test_a_failed_quota_write_does_not_discard_the_listing(
+        self, source_run, user, settings
+    ):
+        settings.AGENT_FIX_MAX_TREE_FILES = 5
+        _pin_github(source_run)
+        response = MagicMock(status_code=200, headers={"X-RateLimit-Remaining": "17"})
+        response.json.return_value = _listing(6).body
+
+        with (
+            patch.object(harness_github.requests, "get", return_value=response) as get,
+            patch.object(harness_github, "cache", wraps=harness_github.cache) as cache,
+        ):
+            cache.set.side_effect = ConnectionInterrupted(connection=None)
+            refused = _refusal(_launch, source_run, user)
+
+        cache.incr.assert_called_once()
+        get.assert_called_once()
+        cache.set.assert_called_once_with("harness:gh-remaining:None", 17, 3600)
+        assert refused == ("fix_tree_too_large", 413)
+        assert not AgentFixRun.no_workspace_objects.exists()
+
+    def test_with_no_workspace_reads_left_github_is_not_asked(
+        self, source_run, user, settings
+    ):
+        settings.AGENT_FIX_MAX_TREE_FILES = 5
+        _pin_github(source_run)
+        over = _tree({f"f{n}.py": b"x" for n in range(6)})
+        spent = HostedHarnessError(
+            "github_workspace_limit", "No reads left", status_code=429
+        )
+
+        with (
+            _github_lists(_listing(6), stored=over) as github,
+            patch.object(
+                agent_fix_tree, "take_workspace_read", side_effect=spent
+            ) as take,
+        ):
+            options = launch_options(source_run)
+            refused = _refusal(_launch, source_run, user)
+
+        assert options.blocked is None
+        assert refused == ("fix_tree_too_large", 413)
+        take.assert_called_with(source_run.workspace_id)
+        github.listing.assert_not_called()
+        github.archive.assert_called_once()
+
+    def test_a_kept_listing_takes_no_workspace_read(self, source_run, settings):
+        settings.AGENT_FIX_MAX_TREE_FILES = 5
+        _pin_github(source_run)
+
+        with (
+            _github_lists(_listing(6)) as github,
+            patch.object(agent_fix_tree, "take_workspace_read") as take,
+        ):
+            first = launch_options(source_run)
+            again = launch_options(source_run)
+
+        assert first.blocked.code == again.blocked.code == "fix_tree_too_large"
+        assert (take.call_count, github.listing.call_count) == (1, 1)
+
+
 class TestRetry:
     def test_a_failed_fix_starts_again_once_with_its_request(
         self, source_run, user, temporal, django_capture_on_commit_callbacks
@@ -1326,9 +1949,7 @@ class TestRetry:
         failed = _fix_run(source_run, token_hash=hash_secret("t"))
         baseline = _check(failed, label="baseline")
         cut_short = _check(failed, label="c1-target")
-        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
-            state="completed"
-        )
+        _complete_check(baseline)
         # Closing cancels the check run still going.
         close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
         with django_capture_on_commit_callbacks(execute=True):
@@ -1357,9 +1978,7 @@ class TestRetry:
     ):
         failed = _fix_run(source_run, token_hash=hash_secret("t"))
         baseline = _check(failed, label="baseline")
-        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
-            state="completed"
-        )
+        _complete_check(baseline)
         close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
         with django_capture_on_commit_callbacks(execute=True):
             retried = retry_fix_run(
@@ -1400,9 +2019,7 @@ class TestRetry:
         lost = _check(failed, label="baseline-r1")
         again = _check(failed, label="baseline-r1-again")
         HostedHarnessJob.no_workspace_objects.filter(id=lost.id).update(state="failed")
-        HostedHarnessJob.no_workspace_objects.filter(id=again.id).update(
-            state="completed"
-        )
+        _complete_check(again)
         close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
         with django_capture_on_commit_callbacks(execute=True):
             retried = retry_fix_run(
@@ -1417,6 +2034,182 @@ class TestRetry:
         assert not HostedHarnessJob.no_workspace_objects.filter(
             fix_run=retried
         ).exists()
+
+    @pytest.mark.parametrize(
+        ("errored_count", "reused"),
+        [
+            pytest.param(1, True, id="at-25-percent-floor"),
+            pytest.param(2, False, id="above-25-percent-floor"),
+            pytest.param(4, False, id="all-errored"),
+        ],
+    )
+    def test_a_retry_skips_a_completed_baseline_when_over_a_quarter_of_trials_errored(
+        self,
+        source_run,
+        user,
+        temporal,
+        django_capture_on_commit_callbacks,
+        errored_count,
+        reused,
+    ):
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        baseline = _check(failed, label="baseline-r1", keys=KEYS, trials=2)
+        executions = list(_executions(baseline).order_by("execution_key"))
+        assert len(executions) == 4
+        for idx, execution in enumerate(executions):
+            key = execution.source_scenario.scenario_key
+            if idx < errored_count:
+                call = execution.call_execution
+                call.call_metadata = {
+                    **(call.call_metadata or {}),
+                    "hosted_harness_receipt": {
+                        "scenario_key": key,
+                        "status": "errored",
+                        "failure": {
+                            "domain": "harness",
+                            "code": "sealed_without_door",
+                            "message": "pre-door bundle",
+                        },
+                        "sub_goals": [],
+                    },
+                }
+                call.save(update_fields=["call_metadata"])
+            else:
+                _receipt(execution.call_execution, key, {"refunded": False})
+        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
+            state="completed"
+        )
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+
+        got = _check(retried, label="baseline-r1", keys=KEYS, trials=2)
+        assert (got.id == baseline.id) is reused
+
+    @pytest.mark.parametrize(
+        "receipt_payload",
+        [
+            pytest.param(None, id="missing-receipt"),
+            pytest.param(
+                {
+                    "scenario_key": KEYS[0],
+                    "status": "failed",
+                    "sub_goals": [{"name": "refunded", "verdict": "unmeasured"}],
+                },
+                id="unmeasured-sub-goal",
+            ),
+            pytest.param(
+                {
+                    "scenario_key": KEYS[0],
+                    "status": "errored",
+                    "failure": {"domain": "agent", "code": "agent_crashed"},
+                    "sub_goals": [{"name": "refunded", "verdict": "unmeasured"}],
+                },
+                id="agent-failure-with-unmeasured-sub-goal",
+            ),
+        ],
+    )
+    def test_a_retry_skips_completed_baseline_with_unmeasured_or_missing_receipts(
+        self,
+        source_run,
+        user,
+        temporal,
+        django_capture_on_commit_callbacks,
+        receipt_payload,
+    ):
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        baseline = _check(failed, label="baseline-r1")
+        if receipt_payload is not None:
+            for execution in _executions(baseline):
+                call = execution.call_execution
+                call.call_metadata = {
+                    **(call.call_metadata or {}),
+                    "hosted_harness_receipt": receipt_payload,
+                }
+                call.save(update_fields=["call_metadata"])
+        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
+            state="completed"
+        )
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+
+        assert _check(retried, label="baseline-r1").id != baseline.id
+
+    def test_a_retry_reuses_a_completed_baseline_with_agent_domain_failures(
+        self, source_run, user, temporal, django_capture_on_commit_callbacks
+    ):
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        baseline = _check(failed, label="baseline-r1")
+        for execution in _executions(baseline):
+            call = execution.call_execution
+            call.call_metadata = {
+                **(call.call_metadata or {}),
+                "hosted_harness_receipt": {
+                    "scenario_key": execution.source_scenario.scenario_key,
+                    "status": "errored",
+                    "failure": {"domain": "agent", "code": "agent_crashed"},
+                    "sub_goals": [{"name": "refunded", "held": None}],
+                },
+            }
+            call.save(update_fields=["call_metadata"])
+        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
+            state="completed"
+        )
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+
+        assert _check(retried, label="baseline-r1").id == baseline.id
+
+    def test_a_retry_ignores_errored_baseline_parallelism_and_uses_default(
+        self, source_run, user, temporal, django_capture_on_commit_callbacks, settings
+    ):
+        settings.AGENT_FIX_CHECK_RUN_PARALLELISM = 4
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        errored = _check(failed, label="baseline-r1")
+        HostedHarnessJob.no_workspace_objects.filter(id=errored.id).update(
+            state="completed"
+        )
+        HostedHarnessAttempt.no_workspace_objects.create(
+            job=errored,
+            attempt_number=1,
+            token_hash=hash_secret("a"),
+            fence_hash=hash_secret("b"),
+            expires_at=timezone.now(),
+            effective_parallelism=1,
+        )
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+
+        rerun = _check(retried, label="baseline-r1")
+        assert rerun.id != errored.id
+        assert rerun.payload["runtime"]["parallelism"] == 4
 
 
 class TestAddCandidate:
@@ -3435,11 +4228,20 @@ def _finished_and_sealed(run):
     for execution in _executions(run):
         call = execution.call_execution
         call.status = CallExecution.CallStatus.COMPLETED
-        call.call_metadata = {
+        metadata = {
             **(call.call_metadata or {}),
             "eval_started": True,
             "eval_completed": True,
         }
+        if "hosted_harness_receipt" not in metadata:
+            metadata["hosted_harness_receipt"] = {
+                "scenario_key": execution.source_scenario.scenario_key,
+                "status": "passed",
+                "sub_goals": [
+                    {"name": "refunded", "held": True, "reason": "refunded?"}
+                ],
+            }
+        call.call_metadata = metadata
         call.save(update_fields=["status", "call_metadata"])
     HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
         fix_cost_usd=Decimal("0.01")
@@ -3686,7 +4488,9 @@ class TestWinnerGrading:
             TestCase.captureOnCommitCallbacks(execute=True),
             transaction.atomic(),
         ):
-            queue_evals_for_finished_calls(run.test_execution, [first, second])
+            queue_evals_for_finished_calls(
+                run.test_execution, [first, second], keep_replaced=False
+            )
 
         assert [call.kwargs["args"][0] for call in hand_off.call_args_list] == calls[:2]
         assert sorted(

@@ -90,7 +90,7 @@ from tracer.models.trace_investigation import (
     TraceInvestigationReport,
     TraceInvestigationSource,
 )
-from tracer.selectors.observe_evidence import observe_evidence
+from tracer.selectors.observe_evidence import _call_turns, observe_evidence
 from tracer.services.clickhouse.v2.span_reader import CHSpan
 
 
@@ -171,6 +171,51 @@ def _make_span(
         attrs_number={},
         attrs_bool={},
     )
+
+
+@pytest.mark.parametrize(
+    ("attrs", "expected"),
+    [
+        ({"provider_transcript": "[null]"}, []),
+        (
+            {
+                "provider_transcript": json.dumps(
+                    [
+                        None,
+                        {"role": "user", "content": "Hello"},
+                        "note",
+                        7,
+                        {"role": "assistant", "content": "Welcome"},
+                    ]
+                )
+            },
+            [("user", "Hello"), ("agent", "Welcome")],
+        ),
+        (
+            {
+                "raw_log": json.dumps(
+                    {
+                        "messages": [
+                            None,
+                            {"role": "user", "message": "Hello"},
+                            "note",
+                            7,
+                            {"role": "bot", "message": "Welcome"},
+                        ]
+                    }
+                )
+            },
+            [("user", "Hello"), ("agent", "Welcome")],
+        ),
+    ],
+    ids=["provider-null", "provider-mixed", "raw-log-mixed"],
+)
+def test_call_turns_skips_non_object_transcript_entries(attrs, expected):
+    root = _make_span(
+        trace_id="trace-1", observation_type="conversation", attrs_string=attrs
+    )
+    turns, _ = _call_turns([root])
+    assert [(turn.role, turn.text) for turn in turns] == expected
 
 
 @pytest.mark.django_db

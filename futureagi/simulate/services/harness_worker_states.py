@@ -37,6 +37,7 @@ from simulate.types import (
 )
 
 _SCENARIO_DOMAINS = frozenset({"simulator", "environment"})
+_ENDED_FAILURE_CODES = SCENARIO_FAILURE_CODES | frozenset({"check_broken"})
 
 # A worker's end when the trial stopped it before it returned; one that returned or never ran has none.
 CUT_SHORT_STATES: frozenset[WorkerState] = frozenset(
@@ -188,9 +189,9 @@ def trial_ending(call: CallExecution, job: HostedHarnessJob | None) -> TrialEndi
         # Stopped by the user (a receipt ingested before the call was marked cancelled for it): never infrastructure.
         confirmed = job is not None and job.state == HostedHarnessJob.State.CANCELED
         return "cancelled" if confirmed else "cancel_requested"
-    # A scenario's own problem (simulator or environment side, or a scenario hold) is not an infrastructure fault.
+    # A scenario's own problem (simulator or environment side, a broken check, or a scenario hold) is not an infrastructure fault.
     if (
-        failure.get("code") in SCENARIO_FAILURE_CODES
+        failure.get("code") in _ENDED_FAILURE_CODES
         or failure.get("domain") in _SCENARIO_DOMAINS
     ):
         return "ended"

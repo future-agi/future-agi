@@ -51,6 +51,7 @@ from simulate.selectors.agent_fix import (
     epoch_environments,
     inventory,
     judged_sub_goals,
+    launch_options,
 )
 from simulate.serializers.agent_fix import (
     AgentFixLaunchSerializer,
@@ -85,10 +86,15 @@ from simulate.tests.test_agent_fix_services import (
     _applied,
     _candidate,
     _check,
+    _complete_check,
     _executions,
     _fix_run,
+    _github_lists,
+    _launch,
     _legacy_objects,
+    _listing,
     _measured_by_the_sandbox,
+    _pin_github,
     _receipt,
     _receipts,
     _run,
@@ -1125,6 +1131,33 @@ class TestUserApi:
         assert entitled.call_args.args == (EEFeature.FIX_MY_AGENT,)
         assert not AgentFixRun.no_workspace_objects.exists()
 
+    def test_usage_refuses_both_form_and_launch_before_an_oversized_tree(
+        self, source_run, user, settings
+    ):
+        from ee.usage.exceptions import UsageLimitExceeded
+        from simulate.services.harness_usage import usage_limit_error
+
+        settings.AGENT_FIX_MAX_TREE_FILES = 5
+        _pin_github(source_run)
+        with (
+            patch("simulate.services.harness_usage.is_oss", return_value=False),
+            patch(
+                "ee.usage.services.metering.check_usage",
+                return_value=_out_of_credits().check_result,
+            ),
+            _github_lists(_listing(6)) as github,
+        ):
+            options = launch_options(source_run)
+            with pytest.raises(UsageLimitExceeded) as refused:
+                _launch(source_run, user)
+            direct = usage_limit_error(refused.value)
+
+        assert refused.value.check_result.error_code == "BUDGET_PAUSED"
+        assert options.blocked.code == direct.code == "usage_limit"
+        assert direct.status_code == 402
+        github.listing.assert_not_called()
+        assert not AgentFixRun.no_workspace_objects.exists()
+
     def test_out_of_ai_credits_nothing_starts(self, auth_client, source_run, temporal):
         decision = _out_of_credits().check_result.model_dump(mode="json")
         with patch(
@@ -1510,7 +1543,7 @@ class TestUserApi:
     def test_launch_options_say_what_would_refuse_the_launch(
         self, auth_client, environment, source_run
     ):
-        _fix_run(source_run)
+        active = _fix_run(source_run)
 
         options = auth_client.get(
             f"{BASE}/launch-options/",
@@ -1523,6 +1556,8 @@ class TestUserApi:
             409,
             "fix_run_active",
         )
+        assert launched.json()["fix_run_id"] == str(active.id)
+        assert launched.json()["environment_id"] == str(environment.id)
 
     @pytest.mark.parametrize(
         ("agent", "code"),
@@ -1663,6 +1698,59 @@ class TestUserApi:
         assert body["suggested"]["target_scenario_keys"] == []
         assert body["suggested"]["protected_scenario_keys"] == []
         assert body["blocked"]["code"] == "fix_source_eval_only_failures"
+
+    @pytest.mark.parametrize("all_skipped", [False, True])
+    def test_launch_options_does_not_mark_skipped_required_eval_as_passed(
+        self, auth_client, environment, settings, all_skipped
+    ):
+        settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = True
+        run = _run(
+            environment,
+            key="skipped-required-all" if all_skipped else "skipped-required-one",
+        )
+        _receipts(run, {KEYS[0]: {"refunded": True}, KEYS[1]: {"refunded": True}})
+        template = EvalTemplate.objects.create(
+            name="Pass/Fail Eval",
+            config={"output": "Pass/Fail"},
+            organization=environment.organization,
+            output_type_normalized="pass_fail",
+        )
+        coherence_eval = SimulateEvalConfig.objects.create(
+            name="Coherence",
+            eval_template=template,
+            run_test=run.run_test,
+            config={"required": True},
+        )
+        for execution in _executions(run):
+            key = execution.source_scenario.scenario_key
+            call = execution.call_execution
+            skipped = all_skipped or key == KEYS[1]
+            call.eval_outputs = {
+                str(coherence_eval.id): (
+                    {"status": "skipped", "skipped": True, "output": None}
+                    if skipped
+                    else {"status": "Completed", "output": "Passed"}
+                )
+            }
+            call.save(update_fields=["eval_outputs"])
+
+        response = auth_client.get(
+            f"{BASE}/launch-options/",
+            {"source_run_id": str(run.test_execution_id)},
+        )
+
+        assert response.status_code == 200, response.content
+        body = response.json()
+        by_key = {row["key"]: row for row in body["scenarios"]}
+        assert by_key[KEYS[1]]["passed"] is None
+        assert KEYS[1] not in body["suggested"]["protected_scenario_keys"]
+        if all_skipped:
+            assert by_key[KEYS[0]]["passed"] is None
+            assert body["suggested"]["protected_scenario_keys"] == []
+            assert body["blocked"]["code"] == "fix_source_unjudged"
+        else:
+            assert by_key[KEYS[0]]["passed"] is True
+            assert body["suggested"]["protected_scenario_keys"] == [KEYS[0]]
 
     def test_launch_options_does_not_mark_unmeasured_sub_goals_as_passed(
         self, auth_client, environment
@@ -2642,9 +2730,7 @@ class TestUserApi:
         failed = _fix_run(source_run)
         baseline = _check(failed, label="baseline")
         _check(failed, label="c1-target")  # Cut short, so a retry runs it again.
-        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
-            state="completed"
-        )
+        _complete_check(baseline)
         AgentFixRun.no_workspace_objects.filter(id=failed.id).update(
             state=AgentFixRun.State.FAILED
         )
@@ -2656,15 +2742,75 @@ class TestUserApi:
             (str(baseline.run_test_id), "baseline")
         ]
 
+    def test_a_retry_hides_errored_check_runs_it_will_not_reuse(
+        self, auth_client, source_run
+    ):
+        failed = _fix_run(source_run)
+        baseline = _check(failed, label="baseline")
+        for execution in _executions(baseline):
+            call = execution.call_execution
+            call.call_metadata = {
+                **(call.call_metadata or {}),
+                "hosted_harness_receipt": {
+                    "scenario_key": execution.source_scenario.scenario_key,
+                    "status": "errored",
+                    "failure": {"domain": "harness", "code": "sealed_without_door"},
+                    "sub_goals": [],
+                },
+            }
+            call.save(update_fields=["call_metadata"])
+        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
+            state="completed"
+        )
+        AgentFixRun.no_workspace_objects.filter(id=failed.id).update(
+            state=AgentFixRun.State.FAILED
+        )
+        retried = _fix_run(source_run, retried_from=failed)
+
+        body = auth_client.get(f"{BASE}/{retried.id}/").json()
+
+        assert body["check_runs"] == []
+
+    def test_list_batches_reused_base_check_runs_without_n_plus_1(
+        self, auth_client, source_run
+    ):
+        def add_retried_pair():
+            failed = _fix_run(source_run)
+            baseline = _check(failed, label="baseline")
+            _complete_check(baseline)
+            AgentFixRun.no_workspace_objects.filter(id=failed.id).update(
+                state=AgentFixRun.State.FAILED
+            )
+            return (
+                _fix_run(
+                    source_run, retried_from=failed, state=AgentFixRun.State.FAILED
+                ),
+                baseline,
+            )
+
+        first_retry, first_base = add_retried_pair()
+        with CaptureQueriesContext(connection) as q_one:
+            r1 = auth_client.get(f"{BASE}/?environment_id={source_run.environment_id}")
+        assert r1.status_code == 200
+        by_id = {row["id"]: row for row in r1.json()["results"]}
+        assert [run["run_id"] for run in by_id[str(first_retry.id)]["check_runs"]] == [
+            str(first_base.run_test_id)
+        ]
+
+        for _ in range(3):
+            add_retried_pair()
+        with CaptureQueriesContext(connection) as q_four:
+            r4 = auth_client.get(f"{BASE}/?environment_id={source_run.environment_id}")
+        assert r4.status_code == 200
+        assert len(q_four) <= len(q_one)
+
     @pytest.mark.parametrize("deleted", ["run", "execution"])
     def test_check_runs_of_a_deleted_run_open_no_results(
         self, auth_client, source_run, deleted
     ):
         failed = _fix_run(source_run)
         reused = _check(failed, label="baseline")
-        HostedHarnessJob.no_workspace_objects.filter(id=reused.id).update(
-            state="completed"
-        )
+        _complete_check(reused)
         AgentFixRun.no_workspace_objects.filter(id=failed.id).update(
             state=AgentFixRun.State.FAILED
         )
@@ -4173,11 +4319,32 @@ class TestCheckRunsStayOutOfTheUsersRuns:
             assert response.status_code == 200, response.content
             return response.json()["execution"]
 
-        assert execution_of(runs.check)["fix_run"] == {
+        check_execution = execution_of(runs.check)
+        assert check_execution["fix_run"] == {
             "id": str(runs.check.fix_run_id),
             "label": "c2-target",
+            "source_execution_id": str(runs.first.test_execution_id),
         }
+        assert check_execution["ordinal"] is None
         assert execution_of(runs.latest)["fix_run"] is None
+
+    def test_a_check_run_has_no_run_number(self, runs):
+        check_execution = Execution.objects.get(id=runs.check.test_execution_id)
+
+        assert _execution_payload(check_execution, {})["ordinal"] is None
+        assert _execution_payload(check_execution, {}, ordinal=5)["ordinal"] is None
+
+        AgentFixRun.no_workspace_objects.filter(id=runs.check.fix_run_id).update(
+            source_run=None
+        )
+        refreshed = Execution.objects.select_related(
+            "hosted_harness_job__fix_run__source_run"
+        ).get(id=runs.check.test_execution_id)
+        assert _execution_payload(refreshed, {})["fix_run"] == {
+            "id": str(runs.check.fix_run_id),
+            "label": "",
+            "source_execution_id": None,
+        }
 
     def test_the_run_preview(self, auth_client, environment, runs):
         with (

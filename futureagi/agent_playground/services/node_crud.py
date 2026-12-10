@@ -10,7 +10,7 @@ from uuid import UUID
 
 import structlog
 from django.core.exceptions import ValidationError
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 from django.utils import timezone
 
 from agent_playground.models.choices import (
@@ -225,7 +225,7 @@ def create_node(
             _create_input_ports_from_prompt(node, prompt_data)
         # Use FE-supplied output ports if provided, otherwise auto-create default
         if ports_data:
-            _create_ports_from_fe_array(node, ports_data)
+            _create_ports_from_fe_array(node, ports_data, organization, workspace)
         else:
             _create_default_output_port_from_prompt(node, effective_prompt)
 
@@ -243,13 +243,13 @@ def create_node(
         # Use FE-supplied ports if provided, otherwise auto-create output ports
         if ports_data:
             _validate_subgraph_fe_ports(ports_data, ref_graph_version)
-            _create_ports_from_fe_array(node, ports_data)
+            _create_ports_from_fe_array(node, ports_data, organization, workspace)
         else:
             _create_subgraph_output_ports(node, ref_graph_version)
 
     # Handle explicit FE ports (used for non-LLM atomic nodes or when FE sends ports)
     elif ports_data:
-        _create_ports_from_fe_array(node, ports_data)
+        _create_ports_from_fe_array(node, ports_data, organization, workspace)
 
     # Create NodeConnection if source_node_id provided
     nc = None
@@ -318,7 +318,7 @@ def update_node(
 
     # Handle ports update (output ports only)
     if "ports" in data:
-        _replace_output_ports(node, data["ports"])
+        _replace_output_ports(node, data["ports"], organization, workspace)
 
     # Sync name to linked PromptTemplate (if any)
     if prompt_template_for_name_sync is not None:
@@ -850,8 +850,48 @@ def _create_default_output_port_from_prompt(
     ).save(skip_validation=True)
 
 
-def _create_ports_from_fe_array(node: Node, ports_data: list[dict]) -> None:
-    """Create ports using FE-provided IDs."""
+def _resolve_ref_port(
+    node: Node,
+    ref_port_id: UUID | str | None,
+    direction: str,
+    versions: QuerySet[GraphVersion] | None = None,
+) -> Port | None:
+    """Fetch a Port by ID for ref_port, raising ValidationError if not found.
+
+    The port must sit on a live node of the subgraph's referenced version and
+    face the same way. ``versions``, when given, further limits that version
+    (for example to the caller's reference scope). Any other port answers
+    like a missing one.
+    """
+    if not ref_port_id:
+        return None
+    not_found = f"Referenced port '{ref_port_id}' not found"
+    if node.type != NodeType.SUBGRAPH or not node.ref_graph_version_id:
+        raise ValidationError(not_found)
+    ports = Port.no_workspace_objects.using("default").filter(
+        node__graph_version_id=node.ref_graph_version_id,
+        node__deleted=False,
+        direction=direction,
+    )
+    if versions is not None:
+        ports = ports.filter(node__graph_version__in=versions)
+    try:
+        return ports.get(pk=ref_port_id)
+    except Port.DoesNotExist:
+        raise ValidationError(not_found) from None
+
+
+def _create_ports_from_fe_array(
+    node: Node,
+    ports_data: list[dict],
+    organization: Any = None,
+    workspace: Any = None,
+) -> None:
+    """Create ports using FE-provided IDs. A ``ref_port_id`` resolves only in
+    a version the caller's organization and workspace may reference."""
+    versions = reference_versions(
+        getattr(organization, "id", None), getattr(workspace, "id", None)
+    )
     for pd in ports_data:
         Port(
             id=pd["id"],
@@ -860,7 +900,9 @@ def _create_ports_from_fe_array(node: Node, ports_data: list[dict]) -> None:
             display_name=pd["display_name"],
             direction=pd["direction"],
             data_schema=pd.get("data_schema", {}),
-            ref_port_id=pd.get("ref_port_id"),
+            ref_port=_resolve_ref_port(
+                node, pd.get("ref_port_id"), pd["direction"], versions
+            ),
         ).save(skip_validation=True)
 
 
@@ -951,10 +993,7 @@ def _validate_subgraph_fe_ports(
     for pd in ports_data:
         ref_port_id = pd.get("ref_port_id")
         if ref_port_id and ref_port_id not in exposed_port_ids:
-            raise ValidationError(
-                f"ref_port_id '{ref_port_id}' does not match any exposed "
-                f"port in the referenced graph version."
-            )
+            raise ValidationError(f"Referenced port '{ref_port_id}' not found")
 
 
 def _create_subgraph_input_ports_from_mappings(
@@ -1150,7 +1189,12 @@ def _update_subgraph_input_mappings(
     _create_edges_from_input_mappings(node, input_mappings)
 
 
-def _replace_output_ports(node: Node, ports_data: list[dict]) -> None:
+def _replace_output_ports(
+    node: Node,
+    ports_data: list[dict],
+    organization: Any = None,
+    workspace: Any = None,
+) -> None:
     """
     Replace ONLY output ports on a node, preserving input ports.
 
@@ -1195,7 +1239,7 @@ def _replace_output_ports(node: Node, ports_data: list[dict]) -> None:
 
     # Step 4: Create new output ports from FE-provided data
     # Note: Frontend should only send output ports in this array
-    _create_ports_from_fe_array(node, ports_data)
+    _create_ports_from_fe_array(node, ports_data, organization, workspace)
 
 
 def _extract_variables(

@@ -1065,6 +1065,8 @@ class TestMultiOrgSwitching:
     def test_unmapped_org_level_grants_no_default_workspace_membership(
         self, owner, org_beta, default_ws
     ):
+        """Only an organization Admin or Owner creates the default workspace;
+        a member with an unmapped level gets no workspace and no seat."""
         OrganizationMembership.no_workspace_objects.create(
             user=owner,
             organization=org_beta,
@@ -1082,10 +1084,10 @@ class TestMultiOrgSwitching:
         )
 
         assert resp.status_code == status.HTTP_200_OK
-        workspace = defaults.get()
-        assert resp.json()["result"]["workspace"]["id"] == str(workspace.id)
+        assert "workspace" not in resp.json()["result"]
+        assert not defaults.exists()
         assert not WorkspaceMembership.no_workspace_objects.filter(
-            user=owner, workspace=workspace
+            user=owner, workspace__organization=org_beta
         ).exists()
 
     def test_switch_to_unauthorized_org_denied(self, multi_user, default_ws):

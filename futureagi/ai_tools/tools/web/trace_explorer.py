@@ -215,9 +215,11 @@ class TraceExplorerTool(BaseTool):
                 return ToolResult(
                     content="\n".join(lines), data={"span_id": full_span.get("id")}
                 )
-            except Exception as e:
-                logger.warning(f"Failed to fetch span detail for {params.query}: {e}")
-                return ToolResult.error(f"Failed to fetch span detail: {e}")
+            except Exception as exc:  # noqa: BLE001 - Return a fixed tool error.
+                logger.warning(
+                    "explorer_span_detail_unavailable", error_type=type(exc).__name__
+                )
+                return ToolResult.error("Failed to fetch span detail.")
 
         # Filter action — works on loaded spans
         if params.action == "filter_spans":
@@ -579,8 +581,10 @@ class TraceExplorerTool(BaseTool):
                 full_span = _fetch_full_span(target["id"])
                 if full_span:
                     target = full_span
-            except Exception as e:
-                logger.warning(f"Failed to fetch full span {target.get('id')}: {e}")
+            except Exception as exc:  # noqa: BLE001 - Use the loaded span summary.
+                logger.warning(
+                    "explorer_span_summary_used", error_type=type(exc).__name__
+                )
 
         lines = [f"## Span Detail: {target.get('name', '?')}\n"]
         for key, val in target.items():
@@ -837,9 +841,11 @@ class TraceExplorerTool(BaseTool):
                 content="\n".join(lines),
                 data={"span_count": len(spans), "trace_id": trace_id},
             )
-        except Exception as e:
-            logger.warning(f"_list_trace_spans failed for {trace_id}: {e}")
-            return ToolResult.error(f"Failed to fetch spans for trace: {e}")
+        except Exception as exc:  # noqa: BLE001 - Return a fixed tool error.
+            logger.warning(
+                "explorer_trace_spans_unavailable", error_type=type(exc).__name__
+            )
+            return ToolResult.error("Failed to fetch spans for this trace.")
 
     def _format_span_summary(self, s):
         """Format a single span as a summary line with ID for drill-down."""
@@ -1025,10 +1031,21 @@ def _fetch_full_span(span_id: str) -> dict | None:
     Org scoping is mandatory — if no org is in context (e.g. background worker
     without the workspace middleware), the call refuses rather than running
     an unscoped query against an LLM-supplied span_id.
+
+    The span is served as its whole trace is: the trace is decided by every
+    physical row of it, with one evidence read of its key, where the span
+    names a call or a simulation mark or the organization has any
+    simulation call; a withheld trace serves the span with no URL at all. A
+    read or lookup that fails serves no span.
     """
     try:
+        from model_hub.utils.eval_playground_span_context import (
+            TRACE_SPAN_EVIDENCE_WALL_MS,
+        )
         from tfc.middleware.workspace_context import get_current_organization
         from tracer.models.project import Project
+        from tracer.services import simulation_recordings as recordings
+        from tracer.services.clickhouse.read_budget import ReadDeadline
         from tracer.services.clickhouse.v2 import get_reader
 
         org = get_current_organization()
@@ -1063,6 +1080,30 @@ def _fetch_full_span(span_id: str) -> dict | None:
         # to_django_dict() already does that mapping; we read out the
         # subset this function exposes.
         full = CHSpanReader.to_django_dict(span)
+        # The recording gate of the span's trace, before any field is read
+        # out: the span's own links, and every physical row of its trace.
+        key = recordings.trace_evidence_key(span.project_id, span.trace_id)
+        attributes = full["span_attributes"]
+        metadata = full["metadata"]
+        memo: dict = {}
+        evidence: recordings.TraceEvidence | None = None
+        if recordings.spans_may_link_a_call(org, [(attributes, metadata)], memo):
+            evidence = recordings.read_trace_evidence(
+                [key],
+                execute=recordings.evidence_execute,
+                deadline=ReadDeadline.start(TRACE_SPAN_EVIDENCE_WALL_MS),
+                memo=memo,
+            )
+        gate = recordings.TracePageRecordingGate(
+            org,
+            [attributes],
+            [key],
+            span_metadata=[metadata],
+            span_resources=[span.resource_attrs],
+            evidence=evidence,
+            memo=memo,
+        )
+        full = gate.payload(full, attributes, key)
         result = {
             "id": full["id"],
             "trace_id": full["trace"],
@@ -1087,6 +1128,6 @@ def _fetch_full_span(span_id: str) -> dict | None:
             "span_attributes": full["span_attributes"] or {},
         }
         return result
-    except Exception as e:
-        logger.warning(f"_fetch_full_span failed for {span_id}: {e}")
+    except Exception as exc:  # noqa: BLE001 - no span is served on any failure
+        logger.warning("explorer_full_span_unavailable", error_type=type(exc).__name__)
         return None

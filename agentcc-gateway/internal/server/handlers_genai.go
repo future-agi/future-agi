@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
+	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
@@ -41,9 +42,12 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 	rc.Model = model
 	// Retain provider-qualified routing identity, but send only the model name
 	// upstream on the native Google API (e.g. vertex_ai/gemini-3.8-flash).
-	if prefix := r.URL.Query().Get("provider"); prefix != "" {
-		rc.Model = prefix + "/" + model
+	providerParam := r.URL.Query().Get("provider")
+	if providerParam != "" {
+		rc.Model = providerParam + "/" + model
 	}
+	// The name as the caller wrote it, before any configured rename.
+	callerModel := rc.Model
 	rc.RequestHeaders = cloneRequestHeaders(r)
 
 	switch action {
@@ -102,7 +106,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 	// body is refused, for every action, before it is read for anything else,
 	// before the model is looked up, and before anything is sent.
 	if err := genaifmt.CheckUniqueKeys(body); err != nil {
-		genaifmt.WriteAPIError(w, genaiBodyRefusal(err))
+		genaifmt.WriteAPIError(w, jsonBodyRefusal(err))
 		return
 	}
 
@@ -134,9 +138,27 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 	h.applyOrgModelDatabaseOverrides(orgCfg, rc)
 	h.applyOrgModelMapOverrides(orgCfg, rc)
 
+	// Same alias resolution and access-group check as the other model routes,
+	// before any provider is resolved.
+	requestedModel := rc.Model
+	if !h.enforceGenAIAccessGroups(w, r, rc) {
+		return
+	}
+	if rc.Model != requestedModel {
+		// An alias was resolved: the provider must get the model it names.
+		model = providers.ResolveModelName(rc.Model)
+	}
+
 	provider, upstreamModel, err := h.resolveProviderWithOrgFallback(ctx, rc, orgID, orgCfg, rc.Model)
 	if err != nil {
 		writeGenAIErrorFromError(w, err)
+		return
+	}
+	if !h.genAIQualifiedNameAllowed(rc, callerModel, providerParam) {
+		keyGroups := splitCSV(rc.Metadata["key_access_groups"])
+		genaifmt.WriteAPIError(w, models.ErrForbidden(fmt.Sprintf(
+			"Model %q is not available for this API key. %s",
+			providers.ResolveModelName(rc.Model), h.accessGroupChecker.DescribeAllowed(keyGroups))))
 		return
 	}
 	if upstreamModel != rc.Model {
@@ -239,6 +261,79 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 	case "streamGenerateContent":
 		h.handleGenAIStreamViaCanonical(ctx, w, rc, provider, translator, canonicalReq)
 	}
+}
+
+// enforceGenAIAccessGroups resolves a model alias in the key's access groups
+// and checks the resolved model against them. On denial it writes a GenAI-format
+// 403 and returns false. A key with no groups, or a gateway with no groups
+// configured, is not restricted.
+func (h *Handlers) enforceGenAIAccessGroups(w http.ResponseWriter, r *http.Request, rc *models.RequestContext) bool {
+	if middleware.IsLicenseAuthorized(r.Context()) && rc.Metadata["key_access_groups"] == "" {
+		rc.Metadata["key_access_groups"] = "internal"
+		rc.Metadata["key_type"] = "internal"
+	}
+
+	keyGroups := splitCSV(rc.Metadata["key_access_groups"])
+	if h.accessGroupChecker.IsEnabled() && len(keyGroups) > 0 {
+		resolved := h.accessGroupChecker.ResolveAlias(rc.Model, keyGroups)
+		if resolved != rc.Model {
+			rc.RequestedModel = rc.Model
+			rc.SetMetadata("model_alias", rc.Model)
+			rc.Model = resolved
+		}
+		matchedGroup, allowed := h.accessGroupChecker.Check(rc.Model, keyGroups)
+		if !allowed {
+			desc := h.accessGroupChecker.DescribeAllowed(keyGroups)
+			genaifmt.WriteAPIError(w, models.ErrForbidden(
+				fmt.Sprintf("Model %q is not available for this API key. %s", rc.Model, desc)))
+			return false
+		}
+		if matchedGroup != "" {
+			rc.SetMetadata("access_group_matched", matchedGroup)
+		}
+	}
+	rc.Flags.AccessGroupModel = rc.Model
+	return true
+}
+
+// genAIQualifiedNameAllowed checks, for a key with access groups, a
+// provider-qualified name the caller wrote (a "prefix/model" path or
+// ?provider=) once its provider is resolved. The group check saw the whole
+// name; the provider gets the model part. That is what was checked only when
+// the name is configured as written or its one prefix is the provider it
+// resolved to, so anything else is turned away:
+//   - a ?provider= value with a '/', which would let the checked name and the
+//     model sent differ by more than the provider;
+//   - a prefix that chose no provider (it fell back to the default one), and
+//     a name with more than one '/', unless configured as written.
+//
+// Configured means the gateway's own configuration as loaded: a provider's
+// model list or model_map, the organization's model map and provider model
+// lists, or a routing target. Nothing the caller sends, metadata included,
+// counts. Names renamed by configuration (an alias, an organization
+// override) are not the caller's and are not checked again.
+func (h *Handlers) genAIQualifiedNameAllowed(rc *models.RequestContext, callerModel, providerParam string) bool {
+	keyGroups := splitCSV(rc.Metadata["key_access_groups"])
+	if !h.accessGroupChecker.IsEnabled() || len(keyGroups) == 0 {
+		return true
+	}
+	if strings.Contains(providerParam, "/") {
+		return false
+	}
+	prefix, rest, qualified := strings.Cut(callerModel, "/")
+	if !qualified || rc.Model != callerModel {
+		return true
+	}
+	if len(h.registry.ProvidersFor(rc.Model)) > 0 {
+		return true
+	}
+	if _, ok := rc.OrgModelMap[rc.Model]; ok {
+		return true
+	}
+	if router := h.registry.Router(); router != nil && router.Snapshot(rc.Model).Len() > 0 {
+		return true
+	}
+	return !strings.Contains(rest, "/") && strings.EqualFold(prefix, rc.Provider)
 }
 
 // ─── Native pass-through helpers ─────────────────────────────────────────────
@@ -356,16 +451,13 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 		holder = &lastEventHolder{}
 	}
 
-	// fail ends a stream that stopped early, telling the client why unless
-	// the client is the one that left.
-	fail := func(err error) {
+	reportError := func(err error) {
 		if holder != nil {
 			writeAndFlush(w, flusher, holder.flush(nil))
 		}
 		if apiErr := streamEndError(ctx, err); apiErr != nil {
 			writeGenAIStreamError(w, flusher, rc, apiErr)
 		}
-		finalize(ctx.Err() != nil)
 	}
 
 	// Relay the stream one event at a time, each as it arrived, so a failure
@@ -378,11 +470,15 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 			// The event the error cut off is not forwarded: run into the error
 			// chunk, it would hide that chunk from the client's parser.
 			slog.Warn("error reading genai stream", "request_id", rc.RequestID, "error", readErr)
-			fail(readErr)
-			return
+			reportError(readErr)
+			break
 		}
-		if apiErr := genaiStreamError(ev.Raw); apiErr != nil {
-			rc.AddError(apiErr)
+		if apiErr := nativeStreamError(ev.Name, ev.Data()); apiErr != nil {
+			reportError(apiErr)
+			if readErr == nil {
+				collectRemainingUsage(ctx, events, usage.Write)
+			}
+			break
 		}
 		out := ev.Raw
 		if holder != nil {
@@ -397,18 +493,19 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 			}
 			flusher.Flush()
 		}
-		switch {
-		case readErr == io.EOF:
+		if readErr == io.EOF {
 			finalize(false)
 			if holder != nil {
 				writeAndFlush(w, flusher, holder.flush(streamMetadata(rc)))
 			}
 			return
-		case ctx.Err() != nil:
-			fail(ctx.Err())
-			return
+		}
+		if ctx.Err() != nil {
+			reportError(ctx.Err())
+			break
 		}
 	}
+	finalize(ctx.Err() != nil)
 }
 
 // writeAndFlush sends bytes a stream has already committed to, if there are
@@ -821,11 +918,12 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 	}
 }
 
-// genaiBodyRefusal is the 400 for a body genaifmt.CheckUniqueKeys refuses. Only
-// a repeated key's own text is passed on: it names the key's path and never a
-// value. Every other refusal gets a fixed message. Built by the gateway's body
-// refusal constructor, so a release boundary keeps the message as written.
-func genaiBodyRefusal(err error) *models.APIError {
+// jsonBodyRefusal is the 400 for a body genaifmt.CheckUniqueKeys refuses, on
+// the GenAI and the Anthropic Messages routes alike. Only a repeated key's own
+// text is passed on: it names the key's path and never a value. Every other
+// refusal gets a fixed message. Built by the gateway's body refusal
+// constructor, so a release boundary keeps the message as written.
+func jsonBodyRefusal(err error) *models.APIError {
 	switch {
 	case errors.Is(err, genaifmt.ErrRepeatedKey):
 		return models.ErrJSONBodyRefusal("repeated_json_key", err.Error())
