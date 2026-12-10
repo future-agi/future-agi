@@ -100,6 +100,15 @@ def _rechecked(
                 chunk = next(source)
             except StopIteration:
                 return
+            # A slow read may have outlasted the access: check again before
+            # the chunk goes out.
+            if time.monotonic() - checked_at >= interval:
+                if not still_allowed():
+                    logger.info("stream_access_ended")
+                    if ended is not None:
+                        yield ended
+                    return
+                checked_at = time.monotonic()
             yield chunk
     finally:
         close = getattr(source, "close", None)
@@ -138,6 +147,15 @@ async def arecheck_access(
                 chunk = await anext(source)
             except StopAsyncIteration:
                 return
+            # A slow read may have outlasted the access: check again before
+            # the chunk goes out.
+            if time.monotonic() - checked_at >= interval:
+                if not await check():
+                    logger.info("stream_access_ended")
+                    if ended is not None:
+                        yield ended
+                    return
+                checked_at = time.monotonic()
             yield chunk
     finally:
         close = getattr(source, "aclose", None)

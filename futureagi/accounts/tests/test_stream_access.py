@@ -3,6 +3,7 @@
 The clock is a stand-in; memberships are real rows.
 """
 
+import asyncio
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -18,8 +19,9 @@ from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.stream_access import (
     DEFAULT_RECHECK_SECONDS,
     IncrementalStreamingHttpResponse,
-    recheck_access,
+    arecheck_access,
     astream_while_member,
+    recheck_access,
     request_access_is_current,
     stream_while_member,
 )
@@ -148,6 +150,70 @@ def test_the_interval_comes_from_settings(clock, settings):
     clock.advance(30 - DEFAULT_RECHECK_SECONDS)
     assert next(chunks) == "c"
     assert checks == [1030.0]
+
+
+class SlowSource(Source):
+    """A source whose second read takes longer than the check interval."""
+
+    def __init__(self, chunks, clock):
+        super().__init__(chunks)
+        self.clock = clock
+
+    def __next__(self):
+        if self.reads == 1:
+            self.clock.advance(DEFAULT_RECHECK_SECONDS)
+        return super().__next__()
+
+
+@pytest.mark.parametrize("ended", [None, "# incomplete\n"])
+def test_a_chunk_read_after_access_ended_is_not_sent(clock, ended):
+    checks = []
+    source = SlowSource(["a", "b", "c"], clock)
+    chunks = recheck_access(
+        source, recorded(clock, checks, {"value": False}), ended=ended
+    )
+    assert next(chunks) == "a"
+    assert list(chunks) == ([] if ended is None else [ended])
+    assert checks == [1010.0]
+    assert source.reads == 2
+    assert source.closed
+
+
+def test_a_slow_read_is_sent_while_access_holds(clock):
+    checks = []
+    source = SlowSource(["a", "b"], clock)
+    chunks = recheck_access(source, recorded(clock, checks, {"value": True}))
+    assert list(chunks) == ["a", "b"]
+    assert checks == [1010.0]
+
+
+def test_an_async_chunk_read_after_access_ended_is_not_sent(clock):
+    async def collect(ended):
+        reads = []
+        closed = []
+
+        async def source():
+            try:
+                for chunk in ["a", "b", "c"]:
+                    if reads:
+                        clock.advance(DEFAULT_RECHECK_SECONDS)
+                    reads.append(chunk)
+                    yield chunk
+            finally:
+                closed.append(True)
+
+        sent = [
+            chunk
+            async for chunk in arecheck_access(source(), lambda: False, ended=ended)
+        ]
+        return sent, reads, closed
+
+    sent, reads, closed = asyncio.run(collect("# incomplete\n"))
+    assert sent == ["a", "# incomplete\n"]
+    assert reads == ["a", "b"]
+    assert closed == [True]
+    sent, _, _ = asyncio.run(collect(None))
+    assert sent == ["a"]
 
 
 @pytest.fixture
