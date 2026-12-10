@@ -116,6 +116,11 @@ _RULE_TO_REGISTRY = {
     "data-leakage-prevention": "data-leakage-prevention",
 }
 
+
+def _registry_name(name: str) -> str:
+    return _RULE_TO_REGISTRY.get(name, name)
+
+
 # External guardrail rules that need a "provider" key in their config
 # for the gateway's dynamic factory to recognize them.
 _RULE_PROVIDER_DEFAULTS = {
@@ -519,7 +524,7 @@ def _transform_guardrails(
         mapped_groups: dict[str, list[Any]] = {}
         mapped_spellings: dict[str, list[str]] = {}
         for name, cfg in raw_checks.items():
-            registry_name = _RULE_TO_REGISTRY.get(name, name)
+            registry_name = _registry_name(name)
             mapped_spellings.setdefault(registry_name, []).append(name)
             # Strip internal metadata keys before forwarding to gateway
             clean_cfg = (
