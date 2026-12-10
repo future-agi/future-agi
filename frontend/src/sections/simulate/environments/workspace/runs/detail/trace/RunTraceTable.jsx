@@ -586,8 +586,9 @@ export default function RunTraceTable({
     isLoading || error || Object.keys(serverFilters).length
       ? null
       : pageIds.length > 0;
-  // The header reads the run from this table's response on this tab, so a
-  // failed calls request is its failed load too.
+  // Unless a filter narrows its counts, the header reads the run from this
+  // table's response on this tab, so a failed calls request is its failed
+  // load too.
   useEffect(() => {
     onLoadErrorChange?.(error ?? null);
   }, [error, onLoadErrorChange]);

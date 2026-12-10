@@ -350,3 +350,87 @@ def test_a_released_case_leaves_no_reason_of_its_own_in_the_held_back_list():
         "late": "Validation did not finish this case; validate again."
     }
     assert "reason_by_key" not in both["held_back"]
+
+
+def test_run_gate_refuses_worker_only_scenario_and_accepts_task_plus_worker(
+    user, workspace, storage
+):
+    from simulate.models import HarnessEnvironmentVersion, HarnessSuiteMember
+    from simulate.services.hosted_harness import refuse_ungradable_scenarios
+
+    environment = _environment(user, workspace, storage, "gate-worker-only")
+    _suite(environment, _ten())
+    HarnessEnvironmentVersion._base_manager.filter(
+        id=environment.environment_version_id
+    ).update(
+        documents={
+            "sub_goals": [
+                {"name": "refunded", "subject": "task"},
+                {"name": "w_check", "subject": "worker:refund"},
+            ]
+        }
+    )
+    HarnessSuiteMember.no_workspace_objects.filter(
+        suite_version=environment.suite_version, scenario_key=LOOKUP_KEYS[0]
+    ).update(
+        content={
+            "name": LOOKUP_KEYS[0],
+            "sub_goals": [{"name": "w_check", "subject": "worker:refund"}],
+        }
+    )
+    HarnessSuiteMember.no_workspace_objects.filter(
+        suite_version=environment.suite_version, scenario_key=LOOKUP_KEYS[1]
+    ).update(
+        content={
+            "name": LOOKUP_KEYS[1],
+            "sub_goals": [
+                {"name": "refunded", "subject": "task"},
+                {"name": "w_check", "subject": "worker:refund"},
+            ],
+        }
+    )
+
+    with pytest.raises(HostedHarnessError) as refused:
+        _run(environment, [LOOKUP_KEYS[0]], key="gate-worker-refused")
+
+    assert (refused.value.code, refused.value.status_code) == (
+        "scenario_ungradable",
+        422,
+    )
+    assert LOOKUP_KEYS[0] in refused.value.message
+    assert "worker sub-goals" in refused.value.message
+
+    run = _run(environment, [LOOKUP_KEYS[1]], key="gate-worker-mixed")
+    assert run.id is not None
+
+    env_sub_goals = [
+        {"name": "refunded", "subject": "task"},
+        {"name": "w_check", "subject": "worker:refund"},
+    ]
+    # 3 selected, 1 worker-only -> message names only the worker-only key.
+    with pytest.raises(HostedHarnessError) as three_selected:
+        refuse_ungradable_scenarios(
+            [
+                ("ok-1", [{"name": "refunded", "subject": "task"}]),
+                ("refund-2", [{"name": "w_check", "subject": "worker:refund"}]),
+                ("ok-2", [{"name": "refunded", "subject": "task"}]),
+            ],
+            env_sub_goals,
+        )
+    assert "refund-2" in three_selected.value.message
+    assert "ok-1" not in three_selected.value.message
+    assert "ok-2" not in three_selected.value.message
+
+    # Worker-only `a` + unknown sub-goal `b` -> both named and both reasons reported.
+    with pytest.raises(HostedHarnessError) as both:
+        refuse_ungradable_scenarios(
+            [
+                ("a", [{"name": "w_check", "subject": "worker:refund"}]),
+                ("b", [{"name": "unknown_goal", "subject": "task"}]),
+            ],
+            env_sub_goals,
+        )
+    assert "a" in both.value.message
+    assert "b" in both.value.message
+    assert "worker sub-goals" in both.value.message
+    assert "no sub-goal of this environment version" in both.value.message

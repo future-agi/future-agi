@@ -218,3 +218,32 @@ def test_a_trial_s_unverified_checks_are_looked_up_by_its_case_never_by_its_exec
 
     assert asked == ["live-manager-negotiates-discount"]
     assert projected_call.call_metadata["harness_outcome_status"] == "no_score"
+
+
+@pytest.mark.parametrize(
+    ("detail", "expected"),
+    [
+        (
+            "KeyError: 'refund_amount'",
+            "This scenario can't be graded: KeyError: 'refund_amount'. Fix the scenario's sub-goals.",
+        ),
+        (
+            "   ",
+            "This scenario can't be graded. Fix the scenario's sub-goals.",
+        ),
+    ],
+)
+def test_check_broken_receipt_normalizes_domain_to_grading_and_sets_copy(
+    projected_call, detail, expected
+):
+    message = _apply_ungraded_receipt(
+        projected_call,
+        {"domain": "simulator", "code": "check_broken", "message": detail},
+    )
+
+    assert message == expected
+    assert projected_call.call_metadata["harness_grading_status"] == "failed"
+    assert (
+        projected_call.call_metadata["hosted_harness_receipt"]["failure"]["domain"]
+        == "grading"
+    )

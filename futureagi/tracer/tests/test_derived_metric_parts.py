@@ -58,9 +58,9 @@ RESULT_COLUMNS = (
 )
 
 
-def rows_as_dicts(client, sql, params):
+def rows_as_dicts(client, sql, params, *, settings=QUERY_SETTINGS):
     rows, columns = client.execute(
-        sql, params, with_column_types=True, settings=QUERY_SETTINGS
+        sql, params, with_column_types=True, settings=settings
     )
     return [dict(zip([c[0] for c in columns], row, strict=True)) for row in rows]
 

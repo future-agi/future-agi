@@ -7,7 +7,11 @@ import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { TotalCellRenderer } from "./CustomCells";
 import { fCurrency } from "src/utils/format-number";
 import axiosInstance, { endpoints } from "../../../utils/axios";
-import { getMonthAndYear, usageDefaultColDef } from "./common";
+import {
+  getMonthAndYear,
+  usageDefaultColDef,
+  workspaceEvalSummaryConfig,
+} from "./common";
 import { useQuery } from "@tanstack/react-query";
 import _ from "lodash";
 
@@ -42,12 +46,10 @@ export default function NoWorkspaceUsageTable({
         try {
           if (!selectedMonth || !workspaceId) return;
           const endpoint = `${endpoints.settings.workspaceUsage}`;
-          const res = await axiosInstance(endpoint, {
-            params: {
-              ...getMonthAndYear(selectedMonth),
-              workspace_id: workspaceId,
-            },
-          });
+          const res = await axiosInstance(
+            endpoint,
+            workspaceEvalSummaryConfig(workspaceId, selectedMonth),
+          );
           const response = res?.data;
 
           params.success({
