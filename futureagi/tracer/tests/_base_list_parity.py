@@ -157,15 +157,22 @@ def assert_sql_and_parameters_equal(actual, expected):
     Its lexer preserves exact token values; this is not split/join, SQL rendering,
     alias folding or an optimizer. Parameter type/value equality remains exact.
     """
+    _assert_parameters_equal(actual[1], expected[1])
+    actual_tokens = _significant_tokens(actual[0])
+    assert actual_tokens == _significant_tokens(expected[0]), "SQL token drift"
+
+
+def _significant_tokens(sql):
     from sqlparse import lexer, tokens
 
-    def significant(sql):
-        return tuple(
-            (kind, value)
-            for kind, value in lexer.tokenize(sql)
-            if kind not in tokens.Whitespace
-        )
+    return tuple(
+        (kind, value)
+        for kind, value in lexer.tokenize(sql)
+        if kind not in tokens.Whitespace
+    )
 
+
+def _assert_parameters_equal(actual, expected):
     def parameter_types(value):
         if isinstance(value, dict):
             return (
@@ -176,10 +183,50 @@ def assert_sql_and_parameters_equal(actual, expected):
             return (type(value), tuple(parameter_types(item) for item in value))
         return type(value)
 
-    assert actual[1] == expected[1] and parameter_types(actual[1]) == parameter_types(
-        expected[1]
-    ), "SQL parameter drift"
-    assert significant(actual[0]) == significant(expected[0]), "SQL token drift"
+    if actual != expected or parameter_types(actual) != parameter_types(expected):
+        raise AssertionError("SQL parameter drift")
+
+
+def _session_resource_mark_fragments():
+    """The five token runs the session resource-mark flag adds to the hydration.
+
+    They are the flag's own aggregate, its projection, its clause in the
+    has-attributes test, its per-session array and that array's outer column.
+    """
+    from tracer.services.simulation_recordings import recording_resource_path_sql
+
+    array = "groupArrayIf(session_resource_mark, has_span_attributes)"
+    return (
+        f"max({recording_resource_path_sql()}) AS root_resource_mark,",
+        "root_resource_mark AS session_resource_mark,",
+        "OR root_resource_mark != 0",
+        f", {array} AS session_resource_mark_list",
+        ", root_page.session_resource_mark_list AS session_resource_mark_list",
+    )
+
+
+def assert_sql_equal_without_session_resource_mark(actual, expected):
+    """Compare current page hydration SQL to a baseline that has no flag.
+
+    The session page hydration gained one flag per root (the resource-mark
+    columns). The baseline predates it, so exactly the five token runs of
+    ``_session_resource_mark_fragments`` are removed from ``actual``, each of
+    which must be present exactly once; everything else, including every
+    parameter, is compared exactly as ``assert_sql_and_parameters_equal`` does.
+    ``expected`` is never edited, so a flag-free baseline stays flag-free.
+    """
+    _assert_parameters_equal(actual[1], expected[1])
+    remaining = _significant_tokens(actual[0])
+    for fragment in _session_resource_mark_fragments():
+        run = _significant_tokens(fragment)
+        starts = [
+            index
+            for index in range(len(remaining) - len(run) + 1)
+            if remaining[index : index + len(run)] == run
+        ]
+        assert len(starts) == 1, f"flag fragment not found exactly once: {fragment}"
+        remaining = remaining[: starts[0]] + remaining[starts[0] + len(run) :]
+    assert remaining == _significant_tokens(expected[0]), "SQL token drift"
 
 
 def baseline_statements(builder_type):

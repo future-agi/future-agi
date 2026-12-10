@@ -61,6 +61,11 @@ def _session_builder(cls):
 # --- span list content read ---
 
 
+def _select_list(query: str) -> str:
+    """The outermost select list of a content query."""
+    return query.split("FROM (", 1)[0]
+
+
 @pytest.mark.unit
 def test_span_content_read_returns_the_resource_mark_flag():
     query, _ = SpanListQueryBuilderV2(
@@ -73,11 +78,18 @@ def test_span_content_read_returns_the_resource_mark_flag():
         annotation_label_ids=[],
     ).build_content_query(["span-1"])
 
-    # One flag per span, from the shared resource-path test.
-    assert f"{recording_resource_path_sql()} AS has_resource_mark" in query
-    # The resource attributes themselves are never selected.
+    select_list = _select_list(query)
+    # One flag per span, from the shared resource-path test, computed in the
+    # outermost select over the latest-version winner's resource column.
+    assert f"{recording_resource_path_sql()} AS has_resource_mark" in select_list
+    # The resource attributes themselves are never selected or served: with the
+    # flag test taken out, the outermost select list names no resource column.
+    # The latest-version subquery below it does alias the column, so the flag
+    # can read it, but that alias is not part of what the read returns.
+    without_flag = select_list.replace(recording_resource_path_sql(), "")
+    assert "resource_attrs" not in without_flag
     assert "toJSONString(resource_attrs)" not in query
-    assert "AS resource_attrs" not in query
+    assert "AS resource_attrs" not in select_list
 
 
 @pytest.mark.unit
