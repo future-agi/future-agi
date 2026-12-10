@@ -303,3 +303,31 @@ def test_message_render_propagates_character_limit() -> None:
     context = {"word": "abcdefgh"}
     with pytest.raises(run_prompt.PromptRenderLimitError):
         run_prompt.process_text_with_media("{{ word }}!", {}, context, 0, None)
+
+
+# Each JSON cell parses to one short item but prints its longer stored text.
+STORED_JSON_TEXT = {
+    "padded": '{"a": 1}' + " " * 20,
+    "long-float": '{"a": 1.' + "0" * 20 + "}",
+    "repaired": "{a: 1} with a sentence after it",
+}
+
+
+@pytest.mark.parametrize("raw", STORED_JSON_TEXT.values(), ids=STORED_JSON_TEXT)
+@pytest.mark.parametrize(
+    "template",
+    [
+        pytest.param("{{ [cell] | join }}", id="join"),
+        pytest.param("{{ cell ~ '' }}", id="concatenated"),
+        pytest.param("{{ rows | join(attribute='c') }}", id="join-attribute"),
+    ],
+)
+def test_json_cell_counts_its_stored_text(raw: str, template: str) -> None:
+    cell = run_prompt.JsonStr({"a": 1}, raw)
+    with pytest.raises(run_prompt.PromptRenderLimitError):
+        run_prompt.render_template(template, {"cell": cell, "rows": [{"c": cell}]})
+
+
+def test_short_json_cell_renders_its_stored_text() -> None:
+    cell = run_prompt.JsonStr({"a": 1}, '{"a":1}')
+    assert run_prompt.render_template("{{ cell ~ '' }}", {"cell": cell}) == '{"a":1}'

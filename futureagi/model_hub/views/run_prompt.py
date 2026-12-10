@@ -669,7 +669,8 @@ def _text_size(value: Any) -> int:
 def _measured_size(value: Any) -> int:
     """Text size of a value, counting the items of containers recursively.
 
-    A string counts its length. A number counts its digits. A container counts
+    A string counts its length. A number counts its digits. A JSON cell counts
+    the text it was stored with, which is what it prints. A container counts
     its leaves, each at least one, so a container of empty containers still
     grows with its element count. Measuring stops as soon as the total passes
     the render limit, so the measure itself stays bounded. Any other object
@@ -695,6 +696,10 @@ def _measured_size(value: Any) -> int:
                 stack.extend((child, False) for child in item)
             elif not top:
                 total += 1
+        elif isinstance(item, JsonStr):
+            # A JSON cell is printed as the text it was stored with.
+            size = _text_size(item._raw)
+            total += size if top else max(1, size)
         elif isinstance(item, dict):
             if item:
                 for key, child in item.items():
