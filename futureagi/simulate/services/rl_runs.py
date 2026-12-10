@@ -355,11 +355,36 @@ def forget_ended_policy_keys() -> int:
             policy_secret__in=stored_names,
         ).values_list("policy_secret", flat=True)
     )
-    deleted, _ = stored.filter(name__in=ended_jobs + ended_evals).delete()
-    if ended_evals:
-        RlEvaluation.no_workspace_objects.filter(policy_secret__in=ended_evals).update(
-            policy_secret=""
+    # A hosted-agent auto held-out reuses the run's policy secret, so keep it while any
+    # live evaluation or non-terminal job still references it.
+    live_eval_secrets = set(
+        RlEvaluation.no_workspace_objects.filter(
+            state__in=(RlEvaluation.State.PENDING, RlEvaluation.State.RUNNING),
+            policy_secret__in=stored_names,
+        ).values_list("policy_secret", flat=True)
+    )
+    live_job_secrets = set(
+        HostedHarnessJob.no_workspace_objects.exclude(
+            state__in=TERMINAL_JOB_STATES,
         )
+        .filter(
+            split=TaskSplit.TRAIN,
+            payload__metadata__policy_endpoint__secret__in=stored_names,
+        )
+        .values_list("payload__metadata__policy_endpoint__secret", flat=True)
+    )
+    in_use = live_eval_secrets | live_job_secrets
+    to_delete = [
+        name for name in set(ended_jobs + ended_evals) if name not in in_use
+    ]
+    if not to_delete:
+        return 0
+    deleted, _ = stored.filter(name__in=to_delete).delete()
+    ended_eval_to_clear = [name for name in ended_evals if name not in in_use]
+    if ended_eval_to_clear:
+        RlEvaluation.no_workspace_objects.filter(
+            policy_secret__in=ended_eval_to_clear
+        ).update(policy_secret="")
     return deleted
 
 

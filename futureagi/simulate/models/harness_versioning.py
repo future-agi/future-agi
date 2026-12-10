@@ -383,6 +383,10 @@ class HarnessLockedVersion(BaseModel):
         related_name="+",
     )
     comparable_with_ready = models.BooleanField(null=True, blank=True)
+    # Scenarios a built sandbox reported it cannot serve (key -> why), paired with the bundle key
+    # that produced it so a bundle change invalidates the cached/stored list.
+    unserved_scenarios = models.JSONField(default=dict, blank=True)
+    unserved_bundle_key = models.CharField(max_length=255, blank=True, default="")
 
     class Meta:
         db_table = "simulate_harness_locked_version"

@@ -1,0 +1,464 @@
+"""Targeted unit tests for PR #2: complete attempt record, episode log, unserved persistence,
+hosted-agent auto held-out, and credits lookup."""
+
+from __future__ import annotations
+
+import json
+import uuid
+from decimal import Decimal
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+from django.core.cache import cache
+from django.utils import timezone
+
+from simulate.models import (
+    HarnessEnvironmentRelease,
+    HarnessSuiteRelease,
+    HostedHarnessAttempt,
+    HostedHarnessJob,
+    HostedHarnessScenario,
+    HostedHarnessSecret,
+    RlEvaluation,
+    RlSession,
+)
+from simulate.services import rl_built, rl_credits, rl_runs, rl_sessions
+from simulate.services.hosted_harness import project_terminal_job_onto_run
+from simulate.tests.test_rl_front_door import BASE, ENV, _call, _content, _create, _open
+from simulate.tests.test_rl_front_door import provider as _provider_fixture
+from simulate.tests.test_rl_path_b import chat_agent as _chat_agent_fixture
+from simulate.tests.test_rl_path_b import started as _started_fixture
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+provider = _provider_fixture
+chat_agent = _chat_agent_fixture
+started = _started_fixture
+
+
+@pytest.fixture(autouse=True)
+def _enable_versioning(settings):
+    settings.HARNESS_VERSIONING_ENABLED = True
+
+
+class _FakeStorage:
+    def __init__(self, *, fail: bool = False):
+        self.fail = fail
+        self.objects: dict[tuple[str, str], bytes] = {}
+
+    def bucket_exists(self, bucket_name: str) -> bool:
+        return True
+
+    def make_bucket(self, bucket_name: str) -> None:
+        return None
+
+    def put_object(
+        self,
+        *,
+        bucket_name: str,
+        object_name: str,
+        data,
+        length: int,
+        content_type: str = "",
+    ) -> None:
+        if self.fail:
+            raise OSError("storage unavailable")
+        self.objects[(bucket_name, object_name)] = data.read(length)
+
+
+def test_prompt_stored_once_as_first_message(trainer, lock, provider):
+    sid = _open(trainer)
+    assert _create(trainer, sid, {"split": "train", "index": 0}).status_code == 200
+
+    first = _call(trainer, "get", "/prompt", sid)
+    assert first.status_code == 200
+    assert _content(first)
+    session = RlSession.no_workspace_objects.get(id=sid)
+    assert session.first_message == "Hi, my order is late."
+
+    # A second /prompt call does not overwrite the stored first_message.
+    RlSession.no_workspace_objects.filter(id=sid).update(
+        first_message="Original opening message"
+    )
+    second = _call(trainer, "get", "/prompt", sid)
+    assert second.status_code == 200
+    assert _content(second)
+    session.refresh_from_db()
+    assert session.first_message == "Original opening message"
+
+
+def test_speech_tool_resolved_when_environment_has_say(organization):
+    env_release = HarnessEnvironmentRelease.no_workspace_objects.create(
+        organization=organization,
+        digest=f"sha256:{'a' * 64}",
+        name="env-with-say",
+        object_key="releases/env-with-say.tar.gz",
+        manifest={"name": "env-with-say", "tools": {}},
+        tools=[{"name": "say", "description": "domain say"}],
+    )
+    suite_release = HarnessSuiteRelease.no_workspace_objects.create(
+        organization=organization,
+        digest=f"sha256:{'b' * 64}",
+        name="suite-with-say",
+        environment=env_release,
+        object_key="releases/suite-with-say.tar.gz",
+        manifest={"name": "suite-with-say"},
+        splits={"s1": "train"},
+    )
+    playable = rl_sessions.Playable.of_release(suite_release)
+    assert rl_sessions._speech_tool_for(playable) == "say_"
+
+    env_release.manifest = {"name": "env-with-say", "tools": {"speech_tool": "say__"}}
+    env_release.save(update_fields=["manifest"])
+    assert rl_sessions._speech_tool_for(playable) == "say__"
+
+
+def test_speech_output_20000_and_200kb_budget_with_moves_truncated(
+    trainer, lock, provider
+):
+    sid = _open(trainer)
+    assert _create(trainer, sid, {"split": "train", "index": 0}).status_code == 200
+    RlSession.no_workspace_objects.filter(id=sid).update(speech_tool="say")
+
+    def _sse_answer(text: str) -> bytes:
+        payload = {
+            "ok": True,
+            "output": {
+                "blocks": [{"type": "text", "text": text}],
+                "finished": False,
+                "reward": None,
+                "metadata": None,
+            },
+        }
+        return f"event: task_id\ndata: t1\n\nevent: end\ndata: {json.dumps(payload)}\n\n".encode()
+
+    long_speech = "a" * 20500
+    rl_sessions.record_call(
+        sid,
+        json.dumps({"name": "say", "input": {"message": "hi"}}).encode(),
+        _sse_answer(long_speech),
+    )
+    rl_sessions.record_call(
+        sid,
+        json.dumps({"name": "lookup_order", "input": {}}).encode(),
+        _sse_answer("b" * 3000),
+    )
+    session = RlSession.no_workspace_objects.get(id=sid)
+    assert len(session.moves[0]["output"]) == 20001  # 20000 + ellipsis
+    assert len(session.moves[1]["output"]) == 2001  # 2000 + ellipsis
+    assert session.moves_truncated is False
+
+    # Push stored output past 200 KB (204800 bytes): next speech move is cut to 2000.
+    for _ in range(10):
+        rl_sessions.record_call(
+            sid,
+            json.dumps({"name": "say", "input": {"message": "next"}}).encode(),
+            _sse_answer("c" * 20000),
+        )
+    session.refresh_from_db()
+    assert session.moves_truncated is True
+    assert len(session.moves[-1]["output"]) == 2001
+
+
+def test_episode_log_and_sub_goal_reasons_fetched_on_commit_not_relayed(
+    trainer, lock, provider, monkeypatch
+):
+    storage = _FakeStorage()
+    monkeypatch.setattr("tfc.utils.storage_client.get_storage_client", lambda: storage)
+    monkeypatch.setattr("tfc.utils.storage_client.ensure_bucket", lambda *a, **kw: None)
+
+    enqueued: list[str] = []
+    monkeypatch.setattr(
+        "simulate.tasks.rl_sessions.fetch_rl_episode_log.apply_async",
+        lambda args=None, **kw: enqueued.append(args[0]),
+    )
+
+    sid = _open(trainer)
+    assert _create(trainer, sid, {"split": "train", "index": 0}).status_code == 200
+
+    # Trainer cannot reach episode_log via EpisodeRelayView.
+    assert _call(trainer, "get", "/episode_log", sid).status_code == 404
+
+    # Terminal /call answer has no sub_goal_reasons and enqueues the on-commit log task.
+    end_resp = _call(
+        trainer, "post", "/call", sid, {"name": "end_conversation", "input": {}}
+    )
+    end_bytes = _content(end_resp)
+    assert b"sub_goal_reasons" not in end_bytes
+    assert enqueued == [sid]
+
+    # Mock sandbox GET /episode_log returning rows (>256 KB) and sub_goal_reasons.
+    big_rows = [{"at": "2026-12-10T00:00:00Z", "text": "x" * 1024} for _ in range(300)]
+    mock_resp = MagicMock(status_code=200)
+    mock_resp.json.return_value = {
+        "rows": big_rows,
+        "sub_goal_reasons": {"rule_1": "Missed confirmation"},
+    }
+    monkeypatch.setattr(rl_sessions.requests, "get", lambda *a, **kw: mock_resp)
+
+    assert rl_sessions.fetch_episode_log(sid) is True
+    session = RlSession.no_workspace_objects.get(id=sid)
+    assert session.log_key == f"rl-logs/{session.organization_id}/{session.id}.jsonl"
+    assert session.log_truncated is True
+    assert session.grading["observations"]["sub_goal_reasons"] == {
+        "rule_1": "Missed confirmation"
+    }
+    stored_bytes = next(iter(storage.objects.values()))
+    assert len(stored_bytes) <= 256 * 1024
+
+    # Test-split sessions never store sub_goal_reasons.
+    test_sid = _open(trainer)
+    RlSession.no_workspace_objects.filter(id=test_sid).update(
+        provider_ref=session.provider_ref,
+        sandbox_session_id="sbx-test",
+        split="test",
+        state=RlSession.State.CLOSED,
+    )
+    assert rl_sessions.fetch_episode_log(test_sid) is True
+    test_session = RlSession.no_workspace_objects.get(id=test_sid)
+    assert "sub_goal_reasons" not in ((test_session.grading or {}).get("observations") or {})
+
+    # Ready-made catalogue sessions (locked_version is None) fail closed for sub_goal_reasons.
+    ready_sid = _open(trainer)
+    RlSession.no_workspace_objects.filter(id=ready_sid).update(
+        locked_version=None,
+        provider_ref=session.provider_ref,
+        sandbox_session_id="sbx-ready",
+        split="train",
+        state=RlSession.State.CLOSED,
+    )
+    assert rl_sessions.fetch_episode_log(ready_sid) is True
+    ready_session = RlSession.no_workspace_objects.get(id=ready_sid)
+    assert "sub_goal_reasons" not in (
+        (ready_session.grading or {}).get("observations") or {}
+    )
+
+
+def test_delete_sandbox_fetches_log_first_and_still_deletes_on_failure(
+    trainer, lock, provider, monkeypatch
+):
+    sid = _open(trainer)
+    assert _create(trainer, sid, {"split": "train", "index": 0}).status_code == 200
+    rl_sessions.close_session(RlSession.no_workspace_objects.get(id=sid))
+
+    calls: list[str] = []
+
+    def _failing_fetch(session_id):
+        calls.append(str(session_id))
+        raise RuntimeError("sandbox unreachable")
+
+    monkeypatch.setattr(rl_sessions, "fetch_episode_log", _failing_fetch)
+    assert rl_sessions._delete_sandbox(sid) is True
+    assert calls == [sid]
+    session = RlSession.no_workspace_objects.get(id=sid)
+    assert session.sandbox_deleted_at is not None
+
+
+def test_remember_unserved_persists_on_lock_and_checks_bundle_key(
+    chat_agent, monkeypatch
+):
+    monkeypatch.setattr(rl_built, "_bundle_key", lambda _lock: "bundle-v1")
+    cache.clear()
+    rl_built.remember_unserved(chat_agent, {"sc-1": "local_tool"})
+
+    chat_agent.refresh_from_db()
+    assert chat_agent.unserved_scenarios == {"sc-1": "local_tool"}
+    assert chat_agent.unserved_bundle_key == "bundle-v1"
+    assert rl_built.unserved_known(chat_agent) is True
+
+    # Cache miss still reads from the persisted lock field for the same bundle.
+    cache.clear()
+    assert rl_built.unserved(chat_agent) == {"sc-1": "local_tool"}
+    assert rl_built.unserved_known(chat_agent) is True
+
+    # Bundle change invalidates the stored list.
+    monkeypatch.setattr(rl_built, "_bundle_key", lambda _lock: "bundle-v2")
+    assert rl_built.unserved(chat_agent) == {}
+    assert rl_built.unserved_known(chat_agent) is False
+
+
+def test_terminal_hosted_run_starts_auto_evaluation_and_key_survives_sweep(
+    trainer, chat_agent, started, settings, monkeypatch
+):
+    settings.RL_TEST_EVALUATION_HOSTED_AGENT = True
+    settings.RL_TEST_EVALUATIONS_PER_DAY = 5
+
+    response = trainer.post(
+        f"{BASE}/runs",
+        json.dumps(
+            {
+                "env_name": ENV,
+                "trials": 1,
+                "policy": {
+                    "base_url": "https://policy.example.com/v1",
+                    "api_key": "sk-live-secret",
+                },
+            }
+        ),
+        content_type="application/json",
+    )
+    assert response.status_code == 201, response.content
+    run_id = response.json()["run_id"]
+    run = HostedHarnessJob.no_workspace_objects.get(id=run_id)
+    secret_name = run.payload["metadata"]["policy_endpoint"]["secret"]
+    started.clear()
+
+    run.state = HostedHarnessJob.State.COMPLETED
+    run.terminal_at = timezone.now()
+    run.save(update_fields=["state", "terminal_at"])
+    project_terminal_job_onto_run(run, timezone.now())
+
+    eval_row = RlEvaluation.no_workspace_objects.get(
+        organization=run.organization, idempotency_key=f"rl-auto-eval:{run.id}"
+    )
+    assert eval_row.mode == RlEvaluation.Mode.HOSTED_AGENT
+    assert eval_row.checkpoint_id == f"run-{str(run.id)[:8]}"
+    assert eval_row.policy_secret == secret_name
+    assert str(eval_row.api_key_id) == run.payload["metadata"]["rl_api_key_id"]
+    assert eval_row.state == RlEvaluation.State.RUNNING
+    assert len(started) == 1
+
+    # Policy key survives the sweep while the auto evaluation is live.
+    assert rl_runs.forget_ended_policy_keys() == 0
+    assert HostedHarnessSecret.no_workspace_objects.filter(name=secret_name).exists()
+
+    # Once the evaluation and its test run finish, the sweep deletes the key.
+    eval_row.run.state = HostedHarnessJob.State.COMPLETED
+    eval_row.run.terminal_at = timezone.now()
+    eval_row.run.save(update_fields=["state", "terminal_at"])
+    eval_row.state = RlEvaluation.State.COMPLETED
+    eval_row.ended_at = timezone.now()
+    eval_row.save(update_fields=["state", "ended_at"])
+    assert rl_runs.forget_ended_policy_keys() == 1
+    assert not HostedHarnessSecret.no_workspace_objects.filter(name=secret_name).exists()
+
+
+def test_terminal_hosted_run_records_daily_cap_message(
+    trainer, chat_agent, started, settings
+):
+    settings.RL_TEST_EVALUATION_HOSTED_AGENT = True
+    settings.RL_TEST_EVALUATIONS_PER_DAY = 1
+
+    RlEvaluation.no_workspace_objects.create(
+        organization=chat_agent.environment.organization,
+        workspace=chat_agent.environment.workspace,
+        mode=RlEvaluation.Mode.HOSTED_AGENT,
+        checkpoint_id="prior-ckpt",
+        env_name=ENV,
+        locked_version=chat_agent,
+        target_key=f"lock:{chat_agent.id}",
+        policy_base_url="https://policy.example.com/v1",
+        trials=1,
+        test_tasks=1,
+        total=1,
+        request_digest="d" * 64,
+        state=RlEvaluation.State.COMPLETED,
+        started_at=timezone.now(),
+        graded=1,
+    )
+
+    response = trainer.post(
+        f"{BASE}/runs",
+        json.dumps(
+            {
+                "env_name": ENV,
+                "trials": 1,
+                "policy": {
+                    "base_url": "https://policy.example.com/v1",
+                    "api_key": "sk-cap-secret",
+                },
+            }
+        ),
+        content_type="application/json",
+    )
+    assert response.status_code == 201
+    run = HostedHarnessJob.no_workspace_objects.get(id=response.json()["run_id"])
+    run.state = HostedHarnessJob.State.COMPLETED
+    run.terminal_at = timezone.now()
+    run.save(update_fields=["state", "terminal_at"])
+    project_terminal_job_onto_run(run, timezone.now())
+
+    run.refresh_from_db()
+    assert (
+        run.payload["metadata"]["auto_held_out_error"]
+        == "held-out not started: daily limit reached"
+    )
+
+
+def test_credits_lookup_helper_for_sessions_executions_and_oss(
+    organization, lock, monkeypatch
+):
+    from ee.usage.models.usage import UsageEventLog
+
+    now = timezone.now()
+    session = RlSession.no_workspace_objects.create(
+        organization=organization,
+        locked_version=lock,
+        sandbox_token="tok",
+        last_seen_at=now,
+        expires_at=now,
+    )
+    no_row_session = RlSession.no_workspace_objects.create(
+        organization=organization,
+        locked_version=lock,
+        sandbox_token="tok2",
+        last_seen_at=now,
+        expires_at=now,
+    )
+    UsageEventLog.objects.create(
+        event_id=rl_sessions._usage_event_id(session),
+        organization=organization,
+        event_type="text_call",
+        dimension="ai_credits",
+        amount_raw=Decimal("12.500000"),
+        amount_display=Decimal("12.500000"),
+        period="2026-12",
+        timestamp=now,
+    )
+
+    monkeypatch.setattr(rl_credits, "is_oss", lambda: False)
+    by_session = rl_credits.session_credits([session, no_row_session])
+    assert by_session[session.id] == Decimal("12.500000")
+    assert by_session[no_row_session.id] is None
+    assert rl_credits.format_credits(by_session[session.id]) == "12.500000"
+    total, partial = rl_credits.sum_credits(by_session.values())
+    assert total == Decimal("12.500000")
+    assert partial is True
+
+    # Hosted execution credits lookup.
+    job = lock.environment
+    scenario = HostedHarnessScenario.no_workspace_objects.filter(job=job).first()
+    attempt = HostedHarnessAttempt.no_workspace_objects.create(
+        job=job,
+        attempt_number=99,
+        expires_at=now,
+        usage_report={
+            "records": [
+                {"id": "rec-1", "scenario_key": scenario.scenario_key, "amount": 2}
+            ]
+        },
+    )
+    execution = SimpleNamespace(
+        id=uuid.uuid4(),
+        job_id=job.id,
+        source_scenario=scenario,
+        execution_key=scenario.scenario_key,
+    )
+    UsageEventLog.objects.create(
+        event_id=uuid.uuid5(attempt.id, "rec-1"),
+        organization=organization,
+        event_type="text_call",
+        dimension="ai_credits",
+        amount_raw=Decimal("3.250000"),
+        amount_display=Decimal("3.250000"),
+        period="2026-12",
+        timestamp=now,
+    )
+    by_exec = rl_credits.hosted_execution_credits([execution])
+    assert by_exec[execution.id] == Decimal("3.250000")
+
+    # OSS mode always returns None.
+    monkeypatch.setattr(rl_credits, "is_oss", lambda: True)
+    oss_by_session = rl_credits.session_credits([session])
+    assert oss_by_session[session.id] is None

@@ -202,24 +202,50 @@ def serve_secrets(lock: HarnessLockedVersion) -> dict[str, dict[str, str]]:
     }
 
 
-def _unserved_key(lock: HarnessLockedVersion) -> str:
-    """One sandbox's answer holds for the lock and the sealed bundle the agent runs for it:
-    another agent's bundle can serve the same lock after an agent move."""
+def _bundle_key(lock: HarnessLockedVersion) -> str:
+    """The sealed bundle key the agent runs for ``lock``; empty when no runtime is attached."""
     runtime = _agent_runtime(lock.environment)
-    bundle = (
+    return (
         ""
         if runtime is None
         else assembly.bundle_key(runtime, lock.environment_version, lock.suite_version)
     )
-    return f"{_UNSERVED_CACHE}{lock.id}:{bundle}"
+
+
+def _unserved_key(lock: HarnessLockedVersion) -> str:
+    """One sandbox's answer holds for the lock and the sealed bundle the agent runs for it:
+    another agent's bundle can serve the same lock after an agent move."""
+    return f"{_UNSERVED_CACHE}{lock.id}:{_bundle_key(lock)}"
 
 
 def remember_unserved(lock: HarnessLockedVersion, unserved: Mapping[str, str]) -> None:
     """Keep which of the lock's scenarios a sandbox said it cannot serve, each with why."""
-    cache.set(_unserved_key(lock), dict(unserved), _UNSERVED_SECONDS)
+    bundle = _bundle_key(lock)
+    payload = dict(unserved)
+    cache.set(f"{_UNSERVED_CACHE}{lock.id}:{bundle}", payload, _UNSERVED_SECONDS)
+    HarnessLockedVersion.no_workspace_objects.filter(id=lock.id).update(
+        unserved_scenarios=payload,
+        unserved_bundle_key=bundle,
+    )
+    lock.unserved_scenarios = payload
+    lock.unserved_bundle_key = bundle
 
 
 def unserved(lock: HarnessLockedVersion) -> Mapping[str, str]:
     """The scenarios a sandbox of this lock and bundle said it cannot serve, with why; empty
     until a first sandbox has served it."""
-    return cache.get(_unserved_key(lock)) or {}
+    bundle = _bundle_key(lock)
+    cached = cache.get(f"{_UNSERVED_CACHE}{lock.id}:{bundle}")
+    if cached is not None:
+        return cached
+    if bundle and lock.unserved_bundle_key == bundle:
+        return dict(lock.unserved_scenarios or {})
+    return {}
+
+
+def unserved_known(lock: HarnessLockedVersion) -> bool:
+    """Whether a sandbox has already reported unserved scenarios for the current bundle."""
+    bundle = _bundle_key(lock)
+    if cache.get(f"{_UNSERVED_CACHE}{lock.id}:{bundle}") is not None:
+        return True
+    return bool(bundle and lock.unserved_bundle_key == bundle)

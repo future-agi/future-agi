@@ -97,6 +97,14 @@ class RlSession(BaseModel):
     grading = models.JSONField(null=True, blank=True)
     # Each move as the trainer saw it: tool, arguments, ok, error and reason, output (cut short).
     moves = models.JSONField(default=list, blank=True)
+    moves_truncated = models.BooleanField(default=False)
+    # The release's speech tool name ("say", or "say_" if the environment already has "say").
+    speech_tool = models.CharField(max_length=64, blank=True, default="")
+    # The customer's opening message from /prompt, kept once per session.
+    first_message = models.TextField(blank=True, default="")
+    # Object storage key for the episode's sandbox log (JSONL), and whether it hit the 256 KB cap.
+    log_key = models.CharField(max_length=512, blank=True, default="")
+    log_truncated = models.BooleanField(default=False)
     # Why a session that never finished stopped: closed, expired, key_revoked, unlocked,
     # sandbox_lost, boot_failed.
     cancel_reason = models.CharField(max_length=32, blank=True, default="")

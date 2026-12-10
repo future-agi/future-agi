@@ -455,6 +455,15 @@ def _launch_hosted(
     )
     from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
+    key_id = (
+        rl_runs._key_id(request)
+        if request is not None
+        else (str(evaluation.api_key_id) if evaluation.api_key_id else None)
+    )
+    callback_base = (
+        getattr(settings, "HARNESS_PUBLIC_BASE_URL", "")
+        or (request.build_absolute_uri("/") if request is not None else "")
+    ).rstrip("/")
     run = None
     try:
         run, _ = create_selected_harness_run(
@@ -473,7 +482,7 @@ def _launch_hosted(
                     "base_url": evaluation.policy_base_url,
                     "secret": evaluation.policy_secret,
                 },
-                "rl_api_key_id": rl_runs._key_id(request),
+                "rl_api_key_id": key_id,
                 "rl_test_eval": str(evaluation.id),
             },
             apply_policy=True,
@@ -482,10 +491,7 @@ def _launch_hosted(
         try:
             start_hosted_harness_gateway_workflow(
                 str(run.id),
-                (
-                    getattr(settings, "HARNESS_PUBLIC_BASE_URL", "")
-                    or request.build_absolute_uri("/")
-                ).rstrip("/"),
+                callback_base,
                 retry["max_infrastructure_attempts"],
                 retry["initial_backoff_seconds"],
                 retry["max_backoff_seconds"],
@@ -504,6 +510,156 @@ def _launch_hosted(
     evaluation.state = RlEvaluation.State.RUNNING
     evaluation.started_at = timezone.now()
     evaluation.save(update_fields=["run", "state", "started_at"])
+
+
+def _record_auto_held_out_error(run: HostedHarnessJob, message: str) -> None:
+    payload = dict(run.payload or {})
+    metadata = dict(payload.get("metadata") or {})
+    metadata["auto_held_out_error"] = message
+    payload["metadata"] = metadata
+    HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(payload=payload)
+
+
+def start_hosted_auto_evaluation(run: HostedHarnessJob) -> RlEvaluation | None:
+    """Start a blind ``hosted_agent`` evaluation when a hosted-agent train run reaches a
+    terminal state, reusing the run's policy key and recording the run's starting API key."""
+    if not settings.RL_TEST_EVALUATION_HOSTED_AGENT:
+        return None
+    metadata = (run.payload or {}).get("metadata") or {}
+    endpoint = metadata.get("policy_endpoint")
+    if run.split != TaskSplit.TRAIN or not isinstance(endpoint, Mapping):
+        return None
+    base_url = str(endpoint.get("base_url") or "").strip()
+    secret_name = str(endpoint.get("secret") or "").strip()
+    if not base_url or not secret_name:
+        return None
+
+    from simulate.services.hosted_harness import (
+        RL_KEY_REVOKED_CANCEL_REASON,
+        RL_UNLOCKED_CANCEL_REASON,
+    )
+
+    if run.cancel_reason in (RL_KEY_REVOKED_CANCEL_REASON, RL_UNLOCKED_CANCEL_REASON):
+        return None
+    lock = run.locked_version
+    if lock is None or lock.unlocked_at is not None:
+        return None
+    environment = lock.environment
+    try:
+        rl_runs._require_eligible(environment)
+    except HostedHarnessError:
+        return None
+    test_keys = sorted(locked_version_splits(lock.id).test_keys)
+    if not test_keys:
+        return None
+
+    from accounts.models.user import OrgApiKey
+    from simulate.services.harness_agent_versions import advisory_xact_lock
+
+    key_id = metadata.get("rl_api_key_id")
+    api_key = None
+    if key_id:
+        api_key = OrgApiKey.no_workspace_objects.filter(
+            id=key_id,
+            organization=environment.organization,
+            enabled=True,
+            deleted=False,
+        ).first()
+        if api_key is None:
+            return None
+
+    source_secret = HostedHarnessSecret.no_workspace_objects.filter(
+        organization=environment.organization, name=secret_name
+    ).first()
+    if source_secret is None:
+        return None
+
+    checkpoint_id = (
+        str(metadata.get("checkpoint") or "").strip() or f"run-{str(run.id)[:8]}"
+    )[:128]
+    trials = max(1, int(metadata.get("trials") or 1))
+    limit = int(settings.HARNESS_MAX_EXECUTIONS_PER_RUN)
+    if len(test_keys) * trials > limit:
+        if len(test_keys) > limit:
+            return None
+        trials = max(1, limit // len(test_keys))
+
+    idempotency_key = f"rl-auto-eval:{run.id}"
+    target_key = f"lock:{lock.id}"
+    env_name = environment_name(environment)
+    release = {
+        "environment": {
+            "name": env_name,
+            "digest": lock.environment_version.hash,
+        },
+        "suite": {"name": lock.label, "digest": lock.suite_version.hash},
+    }
+    digest = _digest(
+        {
+            "mode": HOSTED_AGENT,
+            "checkpoint_id": checkpoint_id,
+            "trials": trials,
+            "policy": {"base_url": base_url},
+        },
+        target_key,
+        getattr(environment.workspace, "id", None),
+    )
+
+    with transaction.atomic():
+        advisory_xact_lock(f"rl-test-eval-org:{environment.organization_id}")
+        existing = RlEvaluation.no_workspace_objects.filter(
+            organization=environment.organization, idempotency_key=idempotency_key
+        ).first()
+        if existing is not None:
+            return existing
+        try:
+            _require_caps(environment.organization, target_key)
+        except HostedHarnessError as exc:
+            message = (
+                "held-out not started: daily limit reached"
+                if exc.code == "evaluation_daily_cap"
+                else exc.message
+            )
+            _record_auto_held_out_error(run, message)
+            logger.info(
+                "rl_hosted_auto_eval_skipped_cap",
+                run_id=str(run.id),
+                code=exc.code,
+            )
+            return None
+        evaluation = RlEvaluation.no_workspace_objects.create(
+            organization=environment.organization,
+            workspace=environment.workspace,
+            mode=HOSTED_AGENT,
+            checkpoint_id=checkpoint_id,
+            env_name=env_name,
+            locked_version=lock,
+            target_key=target_key,
+            api_key=api_key,
+            policy_base_url=base_url,
+            policy_model="",
+            policy_secret=secret_name,
+            agent_prompt="",
+            trials=trials,
+            test_tasks=len(test_keys),
+            total=len(test_keys) * trials,
+            idempotency_key=idempotency_key,
+            request_digest=digest,
+            release=release,
+        )
+
+    def _launch() -> None:
+        try:
+            _launch_hosted(None, evaluation, lock)
+        except Exception:  # noqa: BLE001 - _launch_hosted already marks FAILED on error
+            logger.exception(
+                "rl_hosted_auto_eval_launch_failed",
+                run_id=str(run.id),
+                evaluation_id=str(evaluation.id),
+            )
+
+    transaction.on_commit(_launch)
+    return evaluation
 
 
 @dataclass
@@ -838,4 +994,5 @@ __all__ = [
     "evaluation_of",
     "evaluation_view",
     "start_evaluation",
+    "start_hosted_auto_evaluation",
 ]
