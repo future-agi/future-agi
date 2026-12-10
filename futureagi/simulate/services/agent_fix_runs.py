@@ -33,6 +33,7 @@ from simulate.pydantic_schemas.agent_fix import (
 from simulate.selectors.agent_fix import (
     FINISHED_RUN_STATES,
     SplitHistory,
+    candidate_display_number,
     carried_held_back_keys,
     default_max_minutes,
     environment_split_history,
@@ -1047,7 +1048,7 @@ def _not_outside_the_epoch(
 ) -> HostedHarnessError:
     """The refusal for a candidate that is not its Epoch's winner, in words that say where
     the candidate is: still being checked, passed but not picked, or refused."""
-    named = f"This version is Candidate {candidate.attempt} of Epoch {number}"
+    named = f"This version is Candidate {candidate_display_number(candidate)} of Epoch {number}"
     ships = ships_only_with_a_reason(candidate)
     # An Epoch that ended before checking relabels the pending candidates its report
     # never named REJECTED, with no verdict: unchecked as much as one still pending. In
