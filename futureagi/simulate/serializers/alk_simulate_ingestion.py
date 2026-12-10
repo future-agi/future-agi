@@ -100,6 +100,15 @@ class ALKSimulateResultSerializer(serializers.Serializer):
             return value
         return value
 
+    def validate_call_metadata(self, value):
+        # The service merges this with .items(); reject non-objects up front
+        # instead of failing later with a 500.
+        if value is None:
+            return value
+        if not isinstance(value, dict):
+            raise serializers.ValidationError("call_metadata must be a JSON object")
+        return value
+
 
 class ALKSimulateResultOutcomeSerializer(serializers.Serializer):
     call_execution_id = serializers.UUIDField()
