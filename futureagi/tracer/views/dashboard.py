@@ -49,6 +49,7 @@ from tracer.serializers.dashboard import (
     DashboardSampleOptInSerializer,
     DashboardSerializer,
     DashboardWidgetSerializer,
+    stored_dashboard_query_for_read,
 )
 from tracer.serializers.filters import FILTER_ITEM_ALLOWED_KEYS
 from tracer.services.annotation_label_source import (
@@ -178,6 +179,7 @@ from tracer.services.exact_aggregation_cache import (
     GROUPED_FILTER_DASHBOARD_NAMESPACE,
     ORDERED_DASHBOARD_NAMESPACE,
     SOURCE_SCOPED_DASHBOARD_NAMESPACE,
+    exact_refresh_workers_ready,
     read_or_schedule_exact_snapshot,
 )
 from tracer.services.postgres_read_policy import application_postgres_reads
@@ -6557,7 +6559,7 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             )
             if _dashboard_snapshot_is_renderable(rollup_payload):
                 return self._gm.success_response(rollup_payload)
-            if refresh:
+            if refresh and exact_refresh_workers_ready(namespace):
                 return _schedule_heavy_dashboard_read()
 
         # One HTTP request (or explicit background refresh) owns one wall
@@ -6953,7 +6955,7 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                     "Widget has no query configuration or metrics defined."
                 )
             query_config = {
-                **widget.query_config,
+                **stored_dashboard_query_for_read(widget.query_config),
                 "allow_sampled": False,
             }
 

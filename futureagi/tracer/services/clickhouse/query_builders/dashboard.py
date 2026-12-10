@@ -963,6 +963,10 @@ class DashboardQueryBuilder:
                 item["canonical_filter"]
                 for item in self.global_filters + per_metric_filters
                 if isinstance(item.get("canonical_filter"), dict)
+                and (
+                    not self._is_presence_filter(item)
+                    or self._trace_presence_filter_name(item)
+                )
             ),
         )
 

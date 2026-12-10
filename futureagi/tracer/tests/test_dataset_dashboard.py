@@ -990,10 +990,11 @@ class TestDatasetQueryValidation:
 
     @pytest.mark.django_db
     def test_filtered_dataset_snapshot_keys_include_source_semantics(
-        self, workspace, dataset_read
+        self, workspace, dataset_read, settings
     ):
         from tracer.tasks.exact_aggregation import _load_exact_payload
 
+        settings.DASHBOARD_V1_REFRESH_WORKERS_READY = True
         data = self._query_config()
         item = self._filter(column_id="cell_status", col_type="SYSTEM_METRIC")
         data["metrics"][0]["filters"] = [{**item, "source": "simulation"}]

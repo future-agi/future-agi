@@ -1,4 +1,5 @@
 import json
+from copy import deepcopy
 
 from django.conf import settings
 from django.core.serializers.json import DjangoJSONEncoder
@@ -373,6 +374,23 @@ class DashboardBreakdownSerializer(StrictInputSerializer):
         return attrs
 
 
+def stored_dashboard_query_for_read(config):
+    """A null metric filter source in storage inherits the workflow."""
+    if not isinstance(config, dict) or not isinstance(config.get("metrics"), list):
+        return config
+    restored = deepcopy(config)
+    for metric in restored["metrics"]:
+        if not isinstance(metric, dict) or not isinstance(metric.get("filters"), list):
+            continue
+        for item in metric["filters"]:
+            if not isinstance(item, dict):
+                continue
+            for selection in (item, item.get("canonical_filter")):
+                if isinstance(selection, dict) and selection.get("source") is None:
+                    selection.pop("source", None)
+    return restored
+
+
 class DashboardWidgetSerializer(serializers.ModelSerializer):
     class Meta:
         model = DashboardWidget
@@ -407,6 +425,12 @@ class DashboardWidgetSerializer(serializers.ModelSerializer):
                 ),
             },
         }
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if "query_config" in data:
+            data["query_config"] = stored_dashboard_query_for_read(data["query_config"])
+        return data
 
     def validate_width(self, value):
         if value < 1 or value > 12:
