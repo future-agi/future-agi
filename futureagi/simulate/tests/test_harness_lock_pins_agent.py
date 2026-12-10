@@ -5,7 +5,7 @@ import json
 
 import pytest
 from django.db import migrations
-from django.db.models import ProtectedError
+from django.db.models import RestrictedError
 
 from simulate.models import (
     AgentVersion,
@@ -437,12 +437,41 @@ def test_serve_secrets_uses_pinned_agent_aliases_when_alias_sets_disjoint(
     }
 
 
-def test_deleting_locked_agent_version_is_protected(env_with_two_agents):
+def test_deleting_locked_agent_version_is_restricted(env_with_two_agents):
     env = env_with_two_agents["environment"]
     user = env_with_two_agents["user"]
     agent_a = env_with_two_agents["agent_a"]
 
     _lock_env(env, user)
 
-    with pytest.raises(ProtectedError):
+    with pytest.raises(RestrictedError):
         AgentVersion._base_manager.filter(id=agent_a.id).delete()
+
+
+def test_deleting_environment_with_pinned_lock_cascades(env_with_two_agents):
+    env = env_with_two_agents["environment"]
+    user = env_with_two_agents["user"]
+
+    lock = _lock_env(env, user)
+
+    HostedHarnessJob._base_manager.filter(environment=env).delete()
+    HostedHarnessJob._base_manager.filter(id=env.id).delete()
+
+    assert not HarnessLockedVersion._base_manager.filter(id=lock.id).exists()
+
+
+def test_deleting_organization_with_pinned_lock_cascades(env_with_two_agents):
+    from accounts.models import AuditLog, Organization
+
+    env = env_with_two_agents["environment"]
+    user = env_with_two_agents["user"]
+    org_id = env.organization_id
+
+    lock = _lock_env(env, user)
+
+    Organization.objects.filter(id=org_id).delete()
+    # Signal handlers may emit an audit-log row referencing the deleted org;
+    # clear it so deferred FK constraint checks at test teardown pass.
+    AuditLog._base_manager.filter(organization_id=org_id).delete()
+
+    assert not HarnessLockedVersion._base_manager.filter(id=lock.id).exists()
