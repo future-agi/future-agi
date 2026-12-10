@@ -145,8 +145,8 @@ def connector_is_trusted(connector, admins: set[str] | None = None) -> bool:
     edit, an OAuth callback's or a running discovery's tool list, a previous
     release's pod), makes it untrusted until an Admin or Owner approves the
     new content; so does the approver's demotion. An approval comes from the
-    approve endpoint, or from an Admin or Owner's own create or edit through
-    the API (ee.falcon_ai.views_connectors).
+    approve endpoint, or from an Admin or Owner's own signed-in create or edit
+    through the API, never from a discovery (ee.falcon_ai.views_connectors).
 
     ``admins``: ids already known to be active Admins or Owners of the
     organization, so a list of connectors needs one membership query.
@@ -267,25 +267,21 @@ def read_only_connector_tools(organization, workspace=None) -> list[tuple]:
 
     ``organization`` is an Organization or its id. The scope is
     ``connectors_in_scope``, the same as ``load_mcp_tools``. A tool counts only
-    when its server marks it readOnlyHint: true, always, so callers that read
-    stored content (agent evals and the eval orchestrator) can never reach a
-    connector write. While the review gate is on
-    (``ee.falcon_ai.memory_access.review_gate_on``), a tool counts only when
-    an Admin or Owner's approval also covers its connector as it is now
-    (``connector_is_trusted``); with it off, unapproved connectors' read-only
-    tools count too, as before approvals existed.
+    when an Admin or Owner's approval covers its connector as it is now
+    (``connector_is_trusted``) and its server marks it readOnlyHint: true, the
+    same rule a Falcon chat applies whatever the review gate says. Callers
+    that read stored content (agent evals and the eval orchestrator) therefore
+    never call a tool of an unapproved connector, whatever it declares, nor a
+    connector write.
 
     Without a workspace nothing is returned: these callers run for one
     workspace and must never see another workspace's connectors.
     """
-    from ee.falcon_ai.memory_access import review_gate_on
-
     if not workspace:
         return []
-    approved_only = review_gate_on()
     found = []
     for connector in connectors_in_scope(organization, workspace):
-        if approved_only and not connector_is_trusted(connector):
+        if not connector_is_trusted(connector):
             continue
         for tool_schema in _enabled_tool_schemas(connector):
             if connector_tool_is_read_only(tool_schema):
@@ -296,24 +292,13 @@ def read_only_connector_tools(organization, workspace=None) -> list[tuple]:
 def read_only_connector_tool_wrappers(organization, workspace=None) -> list:
     """``read_only_connector_tools`` as agent tools, for agent evals.
 
-    Every wrapper honors its tool's readOnlyHint, since only read-only tools
-    are listed. Whether its connector is approved still decides whether its
-    definition counts as stored content (``MCPToolWrapper.trusted``).
+    Only approved connectors' tools are listed, so each wrapper is trusted and
+    honors its tool's readOnlyHint, as in a chat.
     """
     tools = []
-    trusted: dict = {}
     for connector, tool_schema in read_only_connector_tools(organization, workspace):
-        if connector.id not in trusted:
-            trusted[connector.id] = connector_is_trusted(connector)
         try:
-            tools.append(
-                MCPToolWrapper(
-                    connector,
-                    tool_schema,
-                    trusted=trusted[connector.id],
-                    honor_read_only_hint=True,
-                )
-            )
+            tools.append(MCPToolWrapper(connector, tool_schema, trusted=True))
         except Exception as e:
             logger.warning(
                 "Failed to wrap MCP tool %s from %s: %s",
@@ -345,25 +330,17 @@ class MCPToolWrapper(BaseTool):
     # chose (see ee.falcon_ai.tool_guard). Set per instance from ``trusted``.
     description_is_stored_content: bool = True
 
-    def __init__(
-        self,
-        connector,
-        tool_schema: dict,
-        trusted: bool = False,
-        honor_read_only_hint: bool | None = None,
-    ):
+    def __init__(self, connector, tool_schema: dict, trusted: bool = False):
         """``trusted``: an Admin or Owner's approval covers the connector as it
         is (``connector_is_trusted``). The loaders resolve it once per
         connector; it defaults to False so a wrapper built without it trusts
-        nothing the connector's server says. ``honor_read_only_hint``
-        defaults to ``trusted``; the agent-eval list sets it, as it offers
-        only read-only tools (``read_only_connector_tool_wrappers``)."""
+        nothing the connector's server says. A trusted wrapper keeps the
+        content hash it was built from and checks it again at every call
+        (``_get_connector_for_call``)."""
         self._connector = connector
         self._tool_schema = tool_schema
         self.trusted = bool(trusted)
-        honor_hint = (
-            self.trusted if honor_read_only_hint is None else bool(honor_read_only_hint)
-        )
+        self._loaded_hash = connector_content_hash(connector) if self.trusted else ""
 
         # Set instance attributes (override class-level)
         tool_name = tool_schema.get("name", "unknown")
@@ -378,11 +355,10 @@ class MCPToolWrapper(BaseTool):
         # A connector returns content from an outside system, so it is treated
         # as data. Its tools count as changing data unless the server marks
         # them read-only, and that mark counts only while an Admin or Owner's
-        # approval covers the connector (or for the agent-eval list, which
-        # holds read-only tools only). For any other connector every tool
-        # counts as a change. Without an approval its own names and
-        # descriptions count as stored content.
-        self.is_read_only = honor_hint and connector_tool_is_read_only(tool_schema)
+        # approval covers the connector. For any other connector every tool
+        # counts as a change and its own names and descriptions count as
+        # stored content.
+        self.is_read_only = self.trusted and connector_tool_is_read_only(tool_schema)
         self.description_is_stored_content = not self.trusted
 
         # Build input model from MCP tool's inputSchema
@@ -403,13 +379,31 @@ class MCPToolWrapper(BaseTool):
         return schema
 
     def _get_connector_for_call(self):
-        """Resolve against current settings, not the reply's tool snapshot."""
+        """Resolve against current settings, not the reply's tool snapshot.
+
+        A trusted wrapper (read-only mark honored, definition not stored
+        content) was built from the connector as an approval covered it when
+        the reply loaded its tools. It runs only while the connector still has
+        that content and is still trusted; a connector re-pointed, rediscovered
+        or edited since, or whose approver lost the role, is not called.
+        """
         from ee.falcon_ai.models import MCPConnector
 
         try:
             connector = MCPConnector.objects.get(id=self._connector.id)
         except MCPConnector.DoesNotExist:
             return None, f"Connector '{self._connector.name}' no longer exists"
+
+        if self.trusted and (
+            connector_content_hash(connector) != self._loaded_hash
+            or not connector_is_trusted(connector)
+        ):
+            logger.info("falcon_connector_changed_mid_reply connector=%s", connector.id)
+            return None, (
+                f"Connector '{self._connector.name}' changed after this reply "
+                f"loaded its tools, so '{self._remote_tool_name}' was not run. "
+                "An organization Admin or Owner needs to approve it again."
+            )
 
         if (
             connector.is_active

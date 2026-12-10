@@ -247,11 +247,11 @@ def gather_available_resources(
                           same connectors the caller's Falcon turn loads
                           (ee.falcon_ai.mcp_tools.connectors_in_scope).
 
-    Only read-only tools are listed (and, while the review gate is on, only
-    those of approved connectors; ee.falcon_ai.mcp_tools.
-    read_only_connector_tools): the orchestrator reads the judged span, trace,
-    session or row, and content from stored records is treated as data, so
-    nothing it reads may lead to a connector write.
+    Only read-only tools of approved connectors are listed, whatever the
+    review gate says (ee.falcon_ai.mcp_tools.read_only_connector_tools): the
+    orchestrator reads the judged span, trace, session or row, and content
+    from stored records is treated as data, so nothing it reads may lead to a
+    connector write.
 
     Returns:
         {

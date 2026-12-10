@@ -276,8 +276,8 @@ class EvaluateWithAgentTool(BaseTool):
         "Supports both numeric scoring (0.0–1.0) and categorical labels (e.g. Passed/Failed)."
     )
     category = "evaluations"
-    # Read-only because the nested orchestrator can call only read-only
-    # connector tools (ee.falcon_ai.mcp_tools.read_only_connector_tools).
+    # Read-only because the nested orchestrator can call only read-only tools
+    # of approved connectors (ee.falcon_ai.mcp_tools.read_only_connector_tools).
     is_read_only = True
     # The explanation quotes the span, trace, session or row it judged.
     returns_stored_content = True

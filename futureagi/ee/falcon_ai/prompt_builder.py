@@ -177,17 +177,19 @@ class PromptBuilder:
         """What holds changes in every turn of a chat (ee.falcon_ai.tool_guard).
 
         Unapproved workspace memory and connectors, and a summary built from
-        stored records, are named only while the review gate is on.
+        stored records, are named only while the review gate is on. With it
+        off, an unapproved connector's tools are not offered at all
+        (ee.falcon_ai.agent), so there is no such connector to name.
         """
         from ee.falcon_ai.memory_access import review_gate_on
 
         if not review_gate_on():
             return "a skill members can edit is active"
         return (
-            "workspace memory an Admin has not approved is loaded, a connector "
-            "whose current content no Admin has approved is connected, a skill "
-            "members can edit is active, or the summary of earlier turns was "
-            "built from turns that read stored records"
+            "workspace memory an Admin has not approved is loaded, tools of a "
+            "connector whose current content no Admin has approved are offered, "
+            "a skill members can edit is active, or the summary of earlier "
+            "turns was built from turns that read stored records"
         )
 
     @staticmethod

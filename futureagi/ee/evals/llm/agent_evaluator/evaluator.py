@@ -2348,9 +2348,9 @@ class AgentEvaluator:
                         ).first()
                     # The prompt carries the judged span or row, and content
                     # from stored records is treated as data, so evals get only
-                    # read-only connector tools, of approved connectors while
-                    # the review gate is on (the same helper the eval
-                    # orchestrator uses).
+                    # read-only tools of approved connectors, whatever the
+                    # review gate says (the same helper the eval orchestrator
+                    # uses).
                     requested_ids = {str(cid) for cid in connector_ids}
                     offered = {t.name for t in eval_tools}
                     for mcp_tool in read_only_connector_tool_wrappers(org, ws):

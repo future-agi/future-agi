@@ -111,9 +111,10 @@ class AgentLoop:
         # Set by _load_memories when a loaded memory is not trusted. It makes
         # what the assistant writes unclean whatever the review gate says.
         self.untrusted_memory_loaded = False
-        # A tool of a connector no current approval covers is offered: its
-        # names and descriptions are in front of the model. Same effect as an
-        # untrusted memory: unclean writes always, the hold with the gate on.
+        # A tool of a connector no current approval covers is offered, which
+        # happens only with the review gate on (off, such tools are left out
+        # of the turn): its names and descriptions are in front of the model,
+        # so what the assistant writes is unclean and the turn is held.
         self.untrusted_connector_offered = False
         # A summary recorded as built from stored content holds this turn
         # (review gate on): the held message then names it.
@@ -350,18 +351,31 @@ class AgentLoop:
                         self.tools.append(mt)
                         seen.add(mt.name)
 
+        # A connector whose current content no Admin approved brings tool
+        # names and descriptions that members or its server chose. With the
+        # review gate off its tools are not offered at all, from whichever
+        # list they came: that text never reaches the model, a call by name is
+        # refused as not offered, and nothing is held or made unclean because
+        # of it. With the gate on they are offered and hold changes (below).
+        if not review_gate_on():
+            self.tools = [
+                t
+                for t in self.tools
+                if getattr(t, "description_is_stored_content", False) is not True
+            ]
+
         # Two-tier tool system (like Claude Code):
         # Tier 1: Always-loaded tools — sent to API in every request
         # Tier 2: Deferred tools — only names in system prompt, loaded via tool_search
         total_tools_available = len(self.tools)
         self._all_tools = list(self.tools)  # Keep full list for tool_search
 
-        # Tools of a connector whose current content no Admin approved bring
-        # names and descriptions that members or the server chose. They are
-        # content from stored records: what the assistant writes is unclean,
-        # and with the review gate on the turn starts with tools that change
-        # data held, in every turn while it is offered. (What a connector tool
-        # returns arms the hold when it runs, whatever the gate says.)
+        # Only with the review gate on can a tool of a connector whose current
+        # content no Admin approved still be here. Its names and descriptions
+        # are content from stored records: what the assistant writes is
+        # unclean, and the turn starts with tools that change data held, in
+        # every turn while it is offered. (What a connector tool returns arms
+        # the hold when it runs, whatever the gate says.)
         self.untrusted_connector_offered = offers_stored_content(self._all_tools)
         if self.untrusted_connector_offered and review_gate_on():
             self.stored_content_read = True

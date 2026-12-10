@@ -7,31 +7,36 @@ falcon_ai_mcpconnector, one on falcon_ai_message and two on
 falcon_ai_conversation. Two data steps update existing memory and connector
 rows; no row is removed.
 
-- Existing memories are marked for review (needs_review=True) unless their
+- Existing memories are marked for review (needs_review=True) unless a
+  person typed them (source "user", saved through the memory API) and their
   writer (created_by, the last account that saved them) is, when this runs,
   an active account with an active Admin or Owner membership of the memory's
   organization. Those are recorded as one clean write by that account, with
-  the hash of their current text, so they stay trusted. A memory whose
-  writer is unknown (no created_by, which is what a deleted account leaves),
-  inactive, or no longer an active member of the organization stays marked.
-  An organization Admin or Owner can approve marked memories (see
+  the hash of their current text, so they stay trusted. A memory the
+  assistant saved (source "agent" or "init", possibly from content it had
+  read), or whose writer is unknown (no created_by, which is what a deleted account
+  leaves), inactive, or no longer an active member of the organization stays
+  marked. An organization Admin or Owner can approve marked memories (see
   ee.falcon_ai.memory_access). Whether a marked memory holds changes in a
   Falcon chat depends on settings.FALCON_MEMORY_REVIEW_GATE.
-- (Separate step: record_connector_approvals.) An existing connector is
-  recorded as approved only when its creator is, when this runs, an active
-  account with an active Admin or Owner membership of the connector's
-  organization, and so is its last editor if one is recorded. Its approval
-  is then the hash of its current content, computed by the runtime's own
-  ee.falcon_ai.mcp_tools.connector_content_hash (imported, not copied, so
-  the two cannot differ), with the last editor (or else the creator) as the
-  approver and now as the time. Every other connector gets no approval and
-  is untrusted until an Admin or Owner approves its current content
-  (ee.falcon_ai.mcp_tools.connector_is_trusted).
-
-  The review flag of an earlier draft of this change (needs_admin_review)
-  was never released, so no existing row can carry it; and last_edited_by
-  is added by this migration, so on a released database it is always empty
-  here. Both conditions are checked anyway.
+- (Separate step: record_connector_approvals.) An existing connector that is
+  not deleted is recorded as approved only when all of these hold, when this
+  runs:
+  - its creator is an active account with an active Admin or Owner
+    membership of the connector's organization;
+  - its last editor, if one is recorded, is too (last_edited_by is added by
+    this migration, so on a released database none is recorded);
+  - nothing changed it after it was added: its updated_at and
+    last_discovery_at are both no later than created_at plus
+    UNCHANGED_AFTER_CREATE (see there for why).
+  Its approval is then the hash of its current content, computed by the
+  runtime's own ee.falcon_ai.mcp_tools.connector_content_hash (imported, not
+  copied, so the two cannot differ), with the last editor (or else the
+  creator) as the approver and now as the time. Every other connector gets no
+  approval and waits on the review list (mcp-connectors/review/) for an Admin
+  or Owner to approve its current content. The review flag of an earlier,
+  unreleased draft (needs_admin_review) is checked too, though no existing
+  row can carry it.
 - Existing messages get stored_content=False; their attachments still count
   through ``files``.
 - Existing conversations get clean_summary_sha256="" and
@@ -51,12 +56,24 @@ trusted.
 """
 
 import hashlib
+from datetime import timedelta
 
 import django.db.models.deletion
 from django.conf import settings
 from django.db import migrations, models
 
 BATCH_SIZE = 500
+
+# The connector step approves a connector only if nothing changed it after it
+# was added. Before this release edits were not recorded (last_edited_by is
+# new here), so any later write may be someone else's edit, a re-pointed
+# server or a tool list the server chose later, none of which an Admin
+# reviewed. An edit moves updated_at and a discovery moves last_discovery_at
+# (checked too, in case a write left updated_at as it was), so both must fall
+# within this window after created_at. The window is long enough to add a
+# connector and run its first discovery straight after; anything later
+# counts as a change, also a save that changed no content.
+UNCHANGED_AFTER_CREATE = timedelta(seconds=120)
 
 
 def _admin_pairs(membership_model, pairs):
@@ -79,15 +96,18 @@ def _admin_pairs(membership_model, pairs):
 
 
 def record_memory_writers(apps, schema_editor):
-    """Keep memories written by an active Admin or Owner trusted.
+    """Keep memories an active Admin or Owner typed (source "user") trusted.
 
-    Every other existing memory keeps needs_review=True from the column's
-    default. Rows that already have a value hash are left alone.
+    Every other existing memory, the assistant's ("agent", "init") included,
+    keeps needs_review=True from the column's default. Rows that already have
+    a value hash are left alone.
     """
     memory_model = apps.get_model("falcon_ai", "FalconMemory")
     membership_model = apps.get_model("accounts", "OrganizationMembership")
     rows = (
-        memory_model._base_manager.filter(value_sha256="", created_by__isnull=False)
+        memory_model._base_manager.filter(
+            value_sha256="", created_by__isnull=False, source="user"
+        )
         .only("pk", "organization_id", "created_by_id", "value")
         .order_by("pk")
     )
@@ -121,12 +141,25 @@ def record_memory_writers(apps, schema_editor):
             )
 
 
-def record_connector_approvals(apps, schema_editor):
-    """Keep connectors added (and, if recorded, last edited) by an active
-    Admin or Owner trusted, at the hash of their current content.
+def _unchanged_since_added(connector):
+    """Whether every recorded write to ``connector`` landed within
+    UNCHANGED_AFTER_CREATE of its creation."""
+    created = connector.created_at
+    updated = connector.updated_at
+    if created is None or updated is None:
+        return False
+    limit = created + UNCHANGED_AFTER_CREATE
+    discovered = getattr(connector, "last_discovery_at", None)
+    return updated <= limit and (discovered is None or discovered <= limit)
 
-    Every other connector keeps approved_hash="" and is untrusted. Rows that
-    already have an approval, and deleted rows, are left alone.
+
+def record_connector_approvals(apps, schema_editor):
+    """Approve connectors an active Admin or Owner added that nothing changed
+    since, at the hash of their current content.
+
+    A recorded last editor must be an active Admin or Owner too. Every other
+    connector keeps approved_hash="" and is untrusted. Rows that already have
+    an approval, and deleted rows, are left alone.
     """
     from django.utils import timezone
 
@@ -162,6 +195,8 @@ def record_connector_approvals(apps, schema_editor):
                 continue
             editor = connector.last_edited_by_id
             if editor is not None and (org, str(editor)) not in admins:
+                continue
+            if not _unchanged_since_added(connector):
                 continue
             # A review flag from an earlier, unreleased draft, if present.
             if getattr(connector, "needs_admin_review", False) is True:

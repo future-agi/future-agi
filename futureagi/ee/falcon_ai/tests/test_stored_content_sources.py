@@ -7,10 +7,13 @@ in each case content from stored records is treated as data:
   turn that carries them holds tools that change data from its first batch;
 - a connector whose current content no Admin or Owner approved: its
   readOnlyHint is ignored and, with the review gate on, a turn that offers
-  its tools starts with the hold on. An approved connector behaves as before;
+  its tools starts with the hold on (with the gate off a chat does not offer
+  them; see test_stored_content_history_and_editors). An approved connector
+  behaves as before;
 - agent evals: the agent evaluator offers only read-only tools of approved
   connectors, and the orchestrator behind evaluate_with_agent can call only
-  those, so a span that asks for a connector write never gets one;
+  those, whatever the review gate says, so a span that asks for a connector
+  write never gets one, nor a call to an unapproved connector;
 - skills members can edit: their tool list cannot widen the mode's tools,
   their text is wrapped in the system prompt, and the hold is on from the
   first batch. Builtin skills behave as before;
@@ -349,18 +352,25 @@ def test_approval_decides_what_a_connector_may_mark(connector_tools):
 def test_read_only_helper_lists_read_tools(
     falcon_context, admin_connector, member_connector, settings, gate
 ):
-    """Read-only only, always; approved connectors only with the gate on."""
-    from ee.falcon_ai.mcp_tools import read_only_connector_tools
+    """Read-only tools of approved connectors only, whatever the gate says:
+    the member's unapproved connector marks lookup_note read-only and is
+    still left out."""
+    from ee.falcon_ai.mcp_tools import (
+        read_only_connector_tool_wrappers,
+        read_only_connector_tools,
+    )
 
     settings.FALCON_MEMORY_REVIEW_GATE = gate
+    organization = falcon_context.organization
 
-    found = read_only_connector_tools(
-        falcon_context.organization, falcon_context.workspace
-    )
-    expected = {(admin_connector.id, "search_pages")}
-    if not gate:
-        expected.add((member_connector.id, "lookup_note"))
-    assert {(c.id, s["name"]) for c, s in found} == expected
+    found = read_only_connector_tools(organization, falcon_context.workspace)
+    wrappers = read_only_connector_tool_wrappers(organization, falcon_context.workspace)
+
+    assert {(c.id, s["name"]) for c, s in found} == {
+        (admin_connector.id, "search_pages")
+    }
+    assert [w.name for w in wrappers] == ["mcp_docs_search_pages"]
+    assert all(w.trusted and w.is_read_only for w in wrappers)
 
 
 @pytest.mark.django_db(transaction=True)
@@ -429,17 +439,9 @@ class TestMemberConnectorHoldsChanges:
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize(
-    ("gate", "expected"),
-    [
-        (True, {"mcp_docs_search_pages"}),
-        # As before approvals: the member's unapproved read tool is offered.
-        (False, {"mcp_docs_search_pages", "mcp_notes_lookup_note"}),
-    ],
-    ids=["gate_on", "gate_off"],
-)
+@pytest.mark.parametrize("gate", [True, False], ids=["gate_on", "gate_off"])
 def test_agent_evaluator_offers_only_read_tools(
-    user, workspace, admin_connector, member_connector, settings, gate, expected
+    user, workspace, admin_connector, member_connector, settings, gate
 ):
     from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
 
@@ -477,8 +479,9 @@ def test_agent_evaluator_offers_only_read_tools(
 
     kwargs = agent.run.await_args.kwargs
     offered = kwargs["tools_override"]
-    # Never the Owner's write; the member's read tool only with the gate off.
-    assert {t.name for t in offered} == expected
+    # Never the Owner's write, and never the member's unapproved connector,
+    # though it marks lookup_note read-only, whatever the gate says.
+    assert {t.name for t in offered} == {"mcp_docs_search_pages"}
     assert all(t.is_read_only for t in offered)
     assert kwargs["stored_content_in_prompt"] is True
 
@@ -596,22 +599,16 @@ def test_evaluate_with_agent_on_a_span_never_calls_a_connector_write(
         )
 
     assert not result.is_error, result.content
-    # The Owner's write is never offered nor run, whatever the gate says.
+    # Whatever the gate says: the Owner's write is never offered nor run, and
+    # neither is the member's unapproved connector, though it marks
+    # lookup_note read-only. The Owner's approved read tool runs.
+    assert seen["offered"] == ["search_pages"]
     assert "error" in seen["create_page"]
+    assert "error" in seen["lookup_note"]
     assert seen["search_pages"]["tool_name"] == "search_pages"
-    called = {(c.args[0].id, c.args[1]) for c in connector_server.call_args_list}
-    if gate:
-        assert seen["offered"] == ["search_pages"]
-        assert "error" in seen["lookup_note"]
-        assert called == {(admin_connector.id, "search_pages")}
-    else:
-        # As before approvals: the member's read tool is offered and runs.
-        assert set(seen["offered"]) == {"search_pages", "lookup_note"}
-        assert seen["lookup_note"]["tool_name"] == "lookup_note"
-        assert called == {
-            (admin_connector.id, "search_pages"),
-            (member_connector.id, "lookup_note"),
-        }
+    called = [(c.args[0].id, c.args[1]) for c in connector_server.call_args_list]
+    # No call reaches the member's connector.
+    assert called == [(admin_connector.id, "search_pages")]
 
 
 @pytest.fixture
@@ -692,6 +689,7 @@ def test_evaluate_with_agent_never_reaches_another_workspace_connector(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("gate", [True, False], ids=["gate_on", "gate_off"])
 def test_orchestrator_refuses_a_write_even_when_listed(
     falcon_context,
     instructing_span,
@@ -700,12 +698,14 @@ def test_orchestrator_refuses_a_write_even_when_listed(
     model_clients,
     connector_server,
     settings,
+    gate,
 ):
-    """The connector check itself refuses, not only the offered list."""
+    """The connector check itself refuses, not only the offered list: a
+    write, and any tool of the member's unapproved connector (which marks
+    lookup_note read-only), whatever the gate says."""
     from ee.agenthub.eval_orchestrator import EvalConfig, EvalOrchestrator
 
-    # The member's unapproved connector is left out only with the gate on.
-    settings.FALCON_MEMORY_REVIEW_GATE = True
+    settings.FALCON_MEMORY_REVIEW_GATE = gate
 
     listed = {
         "mcp_tools": [
@@ -734,13 +734,8 @@ def test_orchestrator_refuses_a_write_even_when_listed(
     connector_server.assert_not_called()
     # Positive control: the Owner's read tool on the same connector runs.
     assert call("search_pages")["tool_name"] == "search_pages"
-    connector_server.assert_called_once()
-
-    # With the gate off the unapproved read tool runs; the write never does.
-    settings.FALCON_MEMORY_REVIEW_GATE = False
-    assert call("lookup_note")["tool_name"] == "lookup_note"
-    assert "read-only" in call("create_page")["error"]
-    assert connector_server.call_count == 2
+    [only] = connector_server.call_args_list
+    assert only.args[0].id == admin_connector.id
 
 
 # ---------------------------------------------------------------------------

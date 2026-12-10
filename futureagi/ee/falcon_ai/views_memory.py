@@ -4,6 +4,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.permissions import RefuseOrgApiKeyReview
 from ee.falcon_ai.memory_access import (
     MEMORY_APPROVE_DENIED,
     MemoryChanged,
@@ -87,8 +88,11 @@ class MemoryListView(APIView):
 
         data = serializer.validated_data
 
-        # A person typed this text, so the input is clean; the write still
-        # marks the memory for review unless that person is an Admin or Owner.
+        # From a person's own sign-in, a person typed this text, so the input
+        # is clean; the write still marks the memory for review unless that
+        # person is an Admin or Owner. Text sent with an API key (the system
+        # key included) may come from anywhere, so it is not clean and always
+        # marks the memory: a key cannot vouch for memory.
         memory, created = save_memory_text(
             workspace=workspace,
             organization=organization,
@@ -96,7 +100,7 @@ class MemoryListView(APIView):
             key=data["key"],
             value=data["value"],
             source="user",
-            clean_input=True,
+            clean_input=getattr(request, "org_api_key", None) is None,
         )
 
         result_serializer = FalconMemorySerializer(memory)
@@ -152,10 +156,11 @@ class MemoryReviewListView(APIView):
     tracked writes, an unclean write, or an approval or writer that is no
     longer an active Admin or Owner), newest first, at most
     ``REVIEW_LIST_LIMIT``. Each carries ``version``, the hash an approval
-    must send to ``approve/`` or ``approve-all/``.
+    must send to ``approve/`` or ``approve-all/``. Only from a person's own
+    sign-in: an API key is refused.
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RefuseOrgApiKeyReview]
 
     REVIEW_LIST_LIMIT = 500
 
@@ -194,10 +199,10 @@ class MemoryApproveAllView(APIView):
     version is approved, also one approved before (the approval then records
     this approver and time); one whose text changed, or that is outside the
     workspace, is skipped. Nothing else is approved, and each approval is
-    logged.
+    logged. Only from a person's own sign-in: an API key is refused.
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RefuseOrgApiKeyReview]
 
     @swagger_auto_schema(
         request_body=FalconMemoryApproveAllSerializer,
@@ -248,10 +253,11 @@ class MemoryApproveView(APIView):
     needs_review and always records this approver and time, so the memory is
     trusted while the approver stays an Admin or Owner and nobody below
     Admin, or from unclean input, writes to it again (see
-    ee.falcon_ai.memory_access).
+    ee.falcon_ai.memory_access). Only from a person's own sign-in: an API key
+    is refused.
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RefuseOrgApiKeyReview]
 
     @swagger_auto_schema(
         request_body=FalconMemoryApproveSerializer,

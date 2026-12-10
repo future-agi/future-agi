@@ -14,6 +14,7 @@ The model is a scripted stream; nothing here calls a provider.
 
 import importlib
 import uuid
+from datetime import timedelta
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
@@ -22,7 +23,7 @@ from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 
 from accounts.models.organization_membership import OrganizationMembership
-from accounts.models.user import User
+from accounts.models.user import OrgApiKey, User
 from accounts.models.workspace import WorkspaceMembership
 from ai_tools.base import ToolContext, ToolResult
 from ai_tools.registry import registry as tool_registry
@@ -934,6 +935,79 @@ class TestReviewList:
 
 
 # ---------------------------------------------------------------------------
+# Review needs a person's own sign-in
+# ---------------------------------------------------------------------------
+
+KEY_REFUSED = "api_key_session"
+
+
+def _key_client(api_client, user, workspace, key_type):
+    """``api_client`` signed with an organization API key that acts as the
+    Owner ``user``: the organization's system key, or the Owner's own key."""
+    key = OrgApiKey.no_workspace_objects.create(
+        organization=workspace.organization,
+        workspace=workspace,
+        type=key_type,
+        user=user if key_type == "user" else None,
+    )
+    api_client.credentials(
+        HTTP_X_API_KEY=key.api_key,
+        HTTP_X_SECRET_KEY=key.secret_key,
+        HTTP_X_WORKSPACE_ID=str(workspace.id),
+        HTTP_X_ORGANIZATION_ID=str(workspace.organization_id),
+    )
+    return api_client
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("key_type", ["system", "user"])
+def test_an_api_key_cannot_list_or_approve_memories(
+    api_client, user, workspace, member, key_type
+):
+    """The key acts as the Owner, and is still refused: approving vouches for
+    text, which only a person's own sign-in can do."""
+    memory = _write(workspace, member)
+    version = memory_version(memory.value)
+    client = _key_client(api_client, user, workspace, key_type)
+
+    listed = client.get(REVIEW)
+    one = client.post(_url(memory), {"version": version}, format="json")
+    every = client.post(
+        APPROVE_ALL,
+        {"memories": [{"id": str(memory.id), "version": version}]},
+        format="json",
+    )
+
+    for resp in (listed, one, every):
+        assert resp.status_code == 403, resp.content
+        assert KEY_REFUSED in resp.content.decode()
+    memory.refresh_from_db()
+    assert memory.needs_review is True and memory.approved_by_id is None
+    assert _untrusted_for(user, workspace)
+
+
+@pytest.mark.django_db
+def test_a_memory_saved_with_an_api_key_waits_for_review(api_client, user, workspace):
+    """Text sent with the Owner's API key is not a person typing it: the save
+    marks the memory, which waits for an Admin or Owner's own review."""
+    client = _key_client(api_client, user, workspace, "user")
+
+    resp = client.post(
+        "/falcon-ai/memory/",
+        {"key": "release_notes", "value": NOTE},
+        format="json",
+    )
+
+    assert resp.status_code in (200, 201), resp.content
+    memory = FalconMemory.no_workspace_objects.get(
+        workspace=workspace, key="release_notes"
+    )
+    assert memory.needs_review is True
+    assert memory.created_by_id == user.id
+    assert _untrusted_for(user, workspace)
+
+
+# ---------------------------------------------------------------------------
 # Migration
 # ---------------------------------------------------------------------------
 
@@ -954,6 +1028,8 @@ def test_migration_keeps_rows_and_trusts_an_admin_writer(user, workspace, popula
         OldMemory = old_apps.get_model("falcon_ai", "FalconMemory")
         assert "needs_review" not in {f.name for f in OldMemory._meta.get_fields()}
         ids = []
+        agent_id = None
+        connector_ids = {}
         if populated:
             for index in range(3):
                 ids.append(
@@ -962,24 +1038,79 @@ def test_migration_keeps_rows_and_trusts_an_admin_writer(user, workspace, popula
                         workspace_id=workspace.id,
                         key=f"before-{index}",
                         value=f"Saved before the migration {index}.",
+                        source="user",
                         created_by_id=user.id,
                     ).id
                 )
+            # The assistant's save in the Owner's chat (the released default).
+            agent_id = OldMemory.objects.create(
+                organization_id=workspace.organization_id,
+                workspace_id=workspace.id,
+                key="before-agent",
+                value=NOTE,
+                source="agent",
+                created_by_id=user.id,
+            ).id
+            # Connectors as a released database has them: the Owner added
+            # them and no editor is recorded (the column does not exist yet).
+            # One is untouched since; the other was saved again later.
+            OldConnector = old_apps.get_model("falcon_ai", "MCPConnector")
+            for name in ("released", "released-changed"):
+                connector_ids[name] = OldConnector.objects.create(
+                    organization_id=workspace.organization_id,
+                    workspace_id=workspace.id,
+                    name=name,
+                    server_url=f"https://{name}.example.test/mcp",
+                    is_active=True,
+                    is_verified=True,
+                    discovered_tools=[{"name": "search", "description": "Search."}],
+                    created_by_id=user.id,
+                ).id
+            changed = OldConnector.objects.get(id=connector_ids["released-changed"])
+            OldConnector.objects.filter(id=changed.id).update(
+                updated_at=changed.created_at + timedelta(minutes=10)
+            )
 
         executor = MigrationExecutor(connection)
         executor.migrate([AFTER])
 
         new_apps = executor.loader.project_state([AFTER]).apps
         NewMemory = new_apps.get_model("falcon_ai", "FalconMemory")
-        rows = list(NewMemory.objects.filter(workspace_id=workspace.id).order_by("key"))
+        user_rows = NewMemory.objects.filter(workspace_id=workspace.id, source="user")
+        rows = list(user_rows.order_by("key"))
         assert [r.id for r in rows] == ids
         for index, row in enumerate(rows):
             assert row.value == f"Saved before the migration {index}."
-            # Written by the organization's Owner: recorded as a clean write.
+            # Typed by the organization's Owner: recorded as a clean write.
             assert row.needs_review is False
             assert row.contributions == [{"by": str(user.id), "clean": True}]
             assert row.value_sha256 == memory_version(row.value)
             assert row.approved_by_id is None and row.approved_at is None
+        if populated:
+            # The assistant's save stays marked, though the Owner's chat made it.
+            agent_row = NewMemory.objects.get(id=agent_id)
+            assert agent_row.needs_review is True
+            assert agent_row.contributions == [] and agent_row.value_sha256 == ""
+            # The untouched connector is approved by the Owner who added it;
+            # the one saved again after the window waits for review.
+            from ee.falcon_ai.mcp_tools import (
+                connector_is_trusted,
+                connectors_for_review,
+            )
+            from ee.falcon_ai.models import MCPConnector
+
+            NewConnector = new_apps.get_model("falcon_ai", "MCPConnector")
+            kept = NewConnector.objects.get(id=connector_ids["released"])
+            assert kept.last_edited_by_id is None
+            assert kept.approved_by_id == user.id and kept.approved_hash
+            changed = NewConnector.objects.get(id=connector_ids["released-changed"])
+            assert changed.approved_hash == "" and changed.approved_by_id is None
+            current = MCPConnector.no_workspace_objects.filter(
+                id__in=connector_ids.values()
+            )
+            assert connector_is_trusted(current.get(id=kept.id)) is True
+            waiting = connectors_for_review(current, user.organization)
+            assert [c.id for c in waiting] == [changed.id]
         if not populated:
             fresh = NewMemory.objects.create(
                 organization_id=workspace.organization_id,
@@ -997,9 +1128,10 @@ def test_migration_data_step_trusts_only_an_active_admin_writer(
     user, workspace, member
 ):
     """The 0011 data step over rows from before provenance: only the row an
-    active Admin or Owner wrote stays trusted. A member writer, no writer, a
-    deleted writer, a writer no longer in the organization and an inactive
-    account are all marked for review."""
+    active Admin or Owner typed (source "user") stays trusted. The
+    assistant's save in the Owner's chat (source "agent"), a member writer,
+    no writer, a deleted writer, a writer no longer in the organization and
+    an inactive account are all marked for review."""
     from django.apps import apps as django_apps
 
     migration = importlib.import_module(
@@ -1009,12 +1141,13 @@ def test_migration_data_step_trusts_only_an_active_admin_writer(
     left = _person(workspace, admin=True)
     inactive = _person(workspace, admin=True)
     writers = {
-        "owner": user,
-        "member": member,
-        "none": None,
-        "deleted": deleted,
-        "left": left,
-        "inactive": inactive,
+        "owner": (user, "user"),
+        "owner_agent": (user, "agent"),
+        "member": (member, "user"),
+        "none": (None, "user"),
+        "deleted": (deleted, "user"),
+        "left": (left, "user"),
+        "inactive": (inactive, "user"),
     }
     rows = {
         kind: FalconMemory.no_workspace_objects.create(
@@ -1022,10 +1155,12 @@ def test_migration_data_step_trusts_only_an_active_admin_writer(
             workspace=workspace,
             key=f"legacy-{kind}",
             value=f"Saved by the {kind} writer.",
+            source=source,
             created_by=writer,
         )
-        for kind, writer in writers.items()
+        for kind, (writer, source) in writers.items()
     }
+    marked = ("owner_agent", "member", "none", "deleted", "left", "inactive")
     deleted.delete()
     OrganizationMembership.no_workspace_objects.filter(
         user=left, organization=workspace.organization
@@ -1043,39 +1178,47 @@ def test_migration_data_step_trusts_only_an_active_admin_writer(
     assert owner_row.contributions == [{"by": str(user.id), "clean": True}]
     assert owner_row.value_sha256 == memory_version(owner_row.value)
     assert rows["deleted"].created_by_id is None
-    for kind in ("member", "none", "deleted", "left", "inactive"):
+    for kind in marked:
         assert rows[kind].needs_review is True, kind
         assert rows[kind].value_sha256 == "", kind
     waiting = memories_for_review(
         FalconMemory.no_workspace_objects.filter(workspace=workspace),
         workspace.organization,
     )
-    assert {m.key for m in waiting} == {
-        f"legacy-{kind}" for kind in ("member", "none", "deleted", "left", "inactive")
-    }
+    assert {m.key for m in waiting} == {f"legacy-{kind}" for kind in marked}
 
 
 @pytest.mark.django_db
-def test_migration_connector_step_approves_only_admin_added_and_edited(
+def test_migration_connector_step_approves_only_admin_added_and_unchanged(
     user, workspace, member
 ):
-    """The 0011 connector step (a separate step from the memory one): a
-    connector an active Admin or Owner added, and, when an editor is
-    recorded, last edited, is approved at the runtime's own content hash.
-    A member's connector, and an Admin's connector a member edited, are
-    not."""
+    """The 0011 connector step (a separate step from the memory one), on rows
+    in the released shape (no editor recorded): a connector an active Admin or
+    Owner added that nothing changed after the window is approved by them, at
+    the runtime's own content hash. One saved or discovered again after the
+    window, a member's connector, an Admin's connector a member edited and a
+    deleted connector are not. A recorded Admin editor approves in place of
+    the creator."""
     from django.apps import apps as django_apps
 
-    from ee.falcon_ai.mcp_tools import connector_content_hash, connector_is_trusted
+    from ee.falcon_ai.mcp_tools import (
+        connector_content_hash,
+        connector_is_trusted,
+        connectors_for_review,
+    )
     from ee.falcon_ai.models import MCPConnector
 
     migration = importlib.import_module(
         "ee.falcon_ai.migrations.0011_falconmemory_provenance"
     )
+    later = migration.UNCHANGED_AFTER_CREATE + timedelta(minutes=10)
+    at_once = timedelta(seconds=30)
     second_admin = _person(workspace, admin=True)
 
-    def connector(name, creator, editor=None):
-        return MCPConnector.no_workspace_objects.create(
+    def connector(name, creator, editor=None, *, updated=None, discovered=None):
+        """A connector; ``updated`` and ``discovered`` are offsets from its
+        creation for updated_at and last_discovery_at."""
+        row = MCPConnector.no_workspace_objects.create(
             organization=workspace.organization,
             workspace=workspace,
             name=name,
@@ -1084,13 +1227,40 @@ def test_migration_connector_step_approves_only_admin_added_and_edited(
             created_by=creator,
             last_edited_by=editor,
         )
+        changes = {}
+        if updated is not None:
+            changes["updated_at"] = row.created_at + updated
+        if discovered is not None:
+            changes["last_discovery_at"] = row.created_at + discovered
+        if changes:
+            # update() writes updated_at as given (auto_now applies to save()).
+            MCPConnector.no_workspace_objects.filter(id=row.id).update(**changes)
+        return row
 
+    approved_by = {
+        # Untouched since the Owner added it.
+        "admin_added": user,
+        # Added, then discovered straight away, inside the window.
+        "admin_discovered_at_once": user,
+        "admin_edited_by_admin": second_admin,
+    }
     rows = {
         "admin_added": connector("admin-added", user),
-        "admin_edited": connector("admin-edited", user, second_admin),
+        "admin_discovered_at_once": connector(
+            "admin-discovered-at-once",
+            user,
+            updated=at_once,
+            discovered=at_once,
+        ),
+        "admin_edited_by_admin": connector("admin-edited", user, second_admin),
+        "admin_updated_later": connector("admin-updated", user, updated=later),
+        "admin_discovered_later": connector("admin-discovered", user, discovered=later),
         "member_added": connector("member-added", member),
         "member_edited": connector("member-edited", user, member),
     }
+    deleted = connector("admin-deleted", user)
+    MCPConnector.no_workspace_objects.filter(id=deleted.id).update(deleted=True)
+    unapproved = [kind for kind in rows if kind not in approved_by]
 
     migration.record_connector_approvals(django_apps, None)
     first = {
@@ -1105,16 +1275,21 @@ def test_migration_connector_step_approves_only_admin_added_and_edited(
             before.approved_hash,
             before.approved_at,
         ), kind
-    added = first["admin_added"]
-    assert added.approved_hash == connector_content_hash(added)
-    assert added.approved_by_id == user.id
-    assert connector_is_trusted(added) is True
-    edited = first["admin_edited"]
-    assert edited.approved_by_id == second_admin.id
-    assert connector_is_trusted(edited) is True
-    for kind in ("member_added", "member_edited"):
+    for kind, approver in approved_by.items():
+        row = first[kind]
+        assert row.approved_hash == connector_content_hash(row), kind
+        assert row.approved_by_id == approver.id, kind
+        assert connector_is_trusted(row) is True, kind
+    for kind in unapproved:
         assert first[kind].approved_hash == "", kind
+        assert first[kind].approved_by_id is None, kind
         assert connector_is_trusted(first[kind]) is False, kind
+    assert MCPConnector._base_manager.get(id=deleted.id).approved_hash == ""
+    waiting = connectors_for_review(
+        MCPConnector.no_workspace_objects.filter(workspace=workspace),
+        workspace.organization,
+    )
+    assert {c.id for c in waiting} == {rows[kind].id for kind in unapproved}
 
 
 def _column(table, column):

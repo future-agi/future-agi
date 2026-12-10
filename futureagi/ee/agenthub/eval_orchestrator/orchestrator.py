@@ -1113,11 +1113,12 @@ class EvalOrchestrator:
 
             org_id = self._resolve_organization_id()
             # Find the connector that has this tool. Only read-only tools of
-            # connectors the caller's workspace may use (approved by an Admin
-            # or Owner, while the review gate is on) are callable here (the same
-            # scope as the Falcon turn that called evaluate_with_agent): this
-            # loop reads the judged record, and content from stored records is
-            # treated as data, so it must never lead to a connector write.
+            # connectors the caller's workspace may use and an Admin or Owner
+            # approved, whatever the review gate says, are callable here (the
+            # same scope as the Falcon turn that called evaluate_with_agent):
+            # this loop reads the judged record, and content from stored
+            # records is treated as data, so it must never lead to a
+            # connector write.
             connector = next(
                 (
                     c

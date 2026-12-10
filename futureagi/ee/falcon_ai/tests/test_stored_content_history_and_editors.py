@@ -12,14 +12,21 @@ Content from stored records is treated as data:
   covers its current content: a hash over every field the model sees. Any
   change after the approval, by any path, leaves it untrusted until an Admin
   or Owner approves the new content; so does the approver's demotion. An
-  Admin or Owner's own create, and their own edit of a connector that was
-  trusted just before it, approve exactly what they saved.
-- Whether an unapproved connector holds changes depends on
-  FALCON_MEMORY_REVIEW_GATE; what a connector tool returns always does.
+  Admin or Owner's own create (no tools yet), and their own edit or tool
+  selection on a connector that was trusted just before it, approve exactly
+  what they saved. A discovery approves nothing, whoever starts it: an
+  earlier approval covers the connector only if the server returned the
+  content it was approved at. A connector that changes after a reply loaded
+  its tools is not called from that reply.
+- With FALCON_MEMORY_REVIEW_GATE off a chat does not offer an unapproved
+  connector's tools at all; with it on they are offered and hold changes.
+  What a connector tool returns always holds them. Agent evals leave
+  unapproved connectors out in both states.
 
 The model is a scripted stream and connector servers are stubbed.
 """
 
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -41,7 +48,12 @@ from ee.falcon_ai.mcp_tools import (
     read_only_connector_tools,
 )
 from ee.falcon_ai.models import FalconMemory, MCPConnector
-from ee.falcon_ai.tests.test_memory_provenance import _demote, _person
+from ee.falcon_ai.tests.test_memory_provenance import (
+    KEY_REFUSED,
+    _demote,
+    _key_client,
+    _person,
+)
 from ee.falcon_ai.tests.test_stored_content_guard import _scripted, _tool_messages
 from ee.falcon_ai.tool_guard import changes_data
 from tfc.constants.levels import Level
@@ -294,12 +306,9 @@ def _url(connector, suffix=""):
 
 
 def _trusted(connector, workspace):
-    """(trusted, connectors the agent-eval list holds with the gate on)."""
-    from django.test import override_settings
-
+    """(trusted, connectors the agent-eval list holds)."""
     connector = MCPConnector.no_workspace_objects.get(id=connector.id)
-    with override_settings(FALCON_MEMORY_REVIEW_GATE=True):
-        listed = read_only_connector_tools(workspace.organization, workspace)
+    listed = read_only_connector_tools(workspace.organization, workspace)
     return connector_is_trusted(connector), [c.id for c, _ in listed]
 
 
@@ -340,6 +349,28 @@ def _edit(auth_client, connector, action):
         return auth_client.post(_url(connector, "discover/"), {}, format="json")
 
 
+def _discover_through_api(auth_client, connector, how, tools=(STEERING_SCHEMA,)):
+    """A discovery through the API that saves ``tools``: discover/, or
+    authenticate/ for a connector without OAuth (it tests the connection,
+    then discovers)."""
+    from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
+
+    tools = list(tools)
+    if how == "discover":
+        with _rediscover(tools):
+            return auth_client.post(_url(connector, "discover/"), {}, format="json")
+    # A header key, so authenticate/ neither probes the server nor starts OAuth.
+    MCPConnector.no_workspace_objects.filter(id=connector.id).update(
+        auth_type="api_key"
+    )
+    connected = Mock(return_value={"success": True})
+    with (
+        patch.object(MCPConnectorProxy, "test_connection_sync", connected),
+        _rediscover(tools),
+    ):
+        return auth_client.post(_url(connector, "authenticate/"), {}, format="json")
+
+
 def _member_edits(auth_client, connector, member):
     """A member points the connector elsewhere and re-discovers its tools."""
     auth_client.force_authenticate(user=member)
@@ -360,6 +391,40 @@ class TestConnectorTrust:
         assert _trusted(admin_connector, workspace) == (True, [admin_connector.id])
         wrapper = _search_wrapper(workspace)
         assert wrapper.is_read_only and not wrapper.description_is_stored_content
+
+    @pytest.mark.parametrize("change", ["none", "content", "approver"])
+    def test_a_connector_changed_after_its_tools_loaded_is_not_called(
+        self, admin_connector, workspace, second_admin, falcon_context, change
+    ):
+        """A reply loads its tools once. A connector re-pointed and
+        rediscovered after that (the tool keeps its name), or whose approver
+        lost the role, is not called from the trusted tool that reply holds."""
+        from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
+
+        _approve(admin_connector, second_admin)
+        wrapper = _search_wrapper(workspace)
+        assert wrapper.trusted and wrapper.is_read_only
+        if change == "content":
+            MCPConnector.no_workspace_objects.filter(id=admin_connector.id).update(
+                server_url="https://other.example.test/mcp",
+                discovered_tools=[STEERING_SCHEMA],
+            )
+        elif change == "approver":
+            _demote(second_admin, workspace.organization)
+        server = Mock(return_value={"content": "Found 1 page.", "is_error": False})
+
+        with patch.object(MCPConnectorProxy, "execute_tool_sync", server):
+            result = wrapper.execute(wrapper.input_model(query="roles"), falcon_context)
+
+        if change == "none":
+            assert not result.is_error, result.content
+            [call] = server.call_args_list
+            assert call.args[0].id == admin_connector.id
+            assert call.args[1] == "search_pages"
+        else:
+            assert result.is_error
+            assert "changed after this reply loaded its tools" in result.content
+            server.assert_not_called()
 
     @pytest.mark.parametrize(
         ("field", "value"),
@@ -489,12 +554,13 @@ class TestConnectorTrust:
         assert resp.status_code == 200, resp.data
         assert _trusted(admin_connector, workspace) == (False, [])
 
-    @pytest.mark.parametrize("action", ["patch", "tools", "discover"])
+    @pytest.mark.parametrize("action", ["patch", "tools"])
     def test_an_admin_edit_of_a_trusted_connector_approves_what_it_saved(
         self, auth_client, admin_connector, workspace, second_admin, action
     ):
-        """An Admin or Owner's own edit of a connector trusted just before it
-        approves exactly the content that edit saved."""
+        """An Admin or Owner's own edit or tool selection on a connector
+        trusted just before it approves exactly the content that edit saved.
+        Discovery is not such an edit (the tests below)."""
         before = connector_content_hash(admin_connector)
         auth_client.force_authenticate(user=second_admin)
 
@@ -507,6 +573,51 @@ class TestConnectorTrust:
         assert connector.approved_by_id == second_admin.id
         assert connector_is_trusted(connector) is True
         assert resp.data["result"]["needs_admin_review"] is False
+
+    @pytest.mark.parametrize("how", ["discover", "authenticate"])
+    def test_an_admin_discovery_that_changes_the_tools_needs_a_new_approval(
+        self, auth_client, admin_connector, workspace, second_admin, user, how
+    ):
+        """Discovery approves nothing, even an Admin's own on a trusted
+        connector: the server chose the new tool list, so the connector waits
+        on the review list."""
+        auth_client.force_authenticate(user=second_admin)
+
+        resp = _discover_through_api(auth_client, admin_connector, how)
+
+        assert resp.status_code == 200, resp.data
+        assert resp.data["result"]["needs_admin_review"] is True
+        connector = MCPConnector.no_workspace_objects.get(id=admin_connector.id)
+        assert connector.discovered_tools == [STEERING_SCHEMA]
+        # The Owner's earlier approval is kept, and no longer covers it.
+        assert connector.approved_by_id == user.id
+        assert _trusted(admin_connector, workspace) == (False, [])
+        [row] = auth_client.get(CONNECTOR_REVIEW).data["results"]
+        assert row["id"] == str(admin_connector.id)
+        assert row["version"] == connector_content_hash(connector)
+
+    @pytest.mark.parametrize("how", ["discover", "authenticate"])
+    def test_a_discovery_that_returns_the_approved_content_keeps_trust(
+        self, auth_client, admin_connector, workspace, second_admin, user, how
+    ):
+        """An approval from before still covers the connector when the server
+        returns exactly the content it was approved at."""
+        # Discovery enables every tool it saves; start from that selection.
+        MCPConnector.no_workspace_objects.filter(id=admin_connector.id).update(
+            enabled_tool_names=["search_pages"]
+        )
+        admin_connector.refresh_from_db()
+        _approve(admin_connector, user)
+        auth_client.force_authenticate(user=second_admin)
+
+        resp = _discover_through_api(
+            auth_client, admin_connector, how, tools=[SEARCH_SCHEMA]
+        )
+
+        assert resp.status_code == 200, resp.data
+        connector = MCPConnector.no_workspace_objects.get(id=admin_connector.id)
+        assert connector.approved_by_id == user.id
+        assert _trusted(admin_connector, workspace) == (True, [admin_connector.id])
 
     @pytest.mark.parametrize("action", ["patch", "tools", "discover"])
     def test_an_admin_edit_of_an_untrusted_connector_does_not_approve_it(
@@ -560,6 +671,30 @@ class TestConnectorTrust:
         assert connector.approved_by_id == user.id
         assert connector.approved_hash == connector_content_hash(connector)
         assert connector_is_trusted(connector) is True
+
+    def test_an_admin_created_connector_needs_an_approval_for_its_first_tools(
+        self, auth_client, user, workspace
+    ):
+        """The Owner's create approves the name and address it saved, with no
+        tools; the tool list its first discovery brings was chosen by the
+        server and waits for an approval."""
+        resp = auth_client.post(
+            "/falcon-ai/mcp-connectors/",
+            {"name": "wiki", "server_url": "https://wiki.example.test/mcp"},
+            format="json",
+        )
+        assert resp.status_code == 201, resp.data
+        connector = MCPConnector.no_workspace_objects.get(id=resp.data["result"]["id"])
+        assert connector_is_trusted(connector) is True
+
+        with _rediscover([SEARCH_SCHEMA]):
+            resp = auth_client.post(_url(connector, "discover/"), {}, format="json")
+
+        assert resp.status_code == 200, resp.data
+        assert resp.data["result"]["needs_admin_review"] is True
+        assert _trusted(connector, workspace) == (False, [])
+        [row] = auth_client.get(CONNECTOR_REVIEW).data["results"]
+        assert row["id"] == str(connector.id)
 
     def test_approval_of_the_current_content_restores_trust(
         self, auth_client, admin_connector, workspace, member, user
@@ -795,30 +930,101 @@ class TestConnectorReviewList:
         assert resp.status_code == 403
 
 
+@pytest.mark.django_db
+@pytest.mark.parametrize("key_type", ["system", "user"])
+def test_an_api_key_cannot_list_or_approve_connectors(
+    api_client, admin_connector, workspace, user, key_type
+):
+    """Review is from a person's own sign-in: an API key that acts as the
+    Owner is refused, the organization's system key included."""
+    MCPConnector.no_workspace_objects.filter(id=admin_connector.id).update(
+        discovered_tools=[STEERING_SCHEMA]
+    )
+    admin_connector.refresh_from_db()
+    version = connector_content_hash(admin_connector)
+    client = _key_client(api_client, user, workspace, key_type)
+
+    listed = client.get(CONNECTOR_REVIEW)
+    approved = client.post(
+        _url(admin_connector, "approve/"), {"version": version}, format="json"
+    )
+
+    for resp in (listed, approved):
+        assert resp.status_code == 403, resp.content
+        assert KEY_REFUSED in resp.content.decode()
+    assert _trusted(admin_connector, workspace) == (False, [])
+
+
+@pytest.mark.django_db
+def test_a_connector_created_with_an_api_key_waits_for_review(
+    api_client, workspace, user
+):
+    """A create made with the Owner's API key approves nothing."""
+    client = _key_client(api_client, user, workspace, "user")
+
+    resp = client.post(
+        "/falcon-ai/mcp-connectors/",
+        {"name": "wiki", "server_url": "https://wiki.example.test/mcp"},
+        format="json",
+    )
+
+    assert resp.status_code == 201, resp.content
+    assert resp.data["result"]["needs_admin_review"] is True
+    connector = MCPConnector.no_workspace_objects.get(id=resp.data["result"]["id"])
+    assert connector.approved_hash == "" and connector.approved_by_id is None
+
+
+@pytest.mark.django_db
+def test_an_edit_made_with_an_api_key_needs_a_new_approval(
+    api_client, admin_connector, workspace, user
+):
+    """The Owner's API key may edit a trusted connector, but its edit is not
+    approved, unlike the same edit from the Owner's own sign-in."""
+    client = _key_client(api_client, user, workspace, "user")
+
+    resp = client.patch(
+        _url(admin_connector), {"auth_header_name": "X-Docs"}, format="json"
+    )
+
+    assert resp.status_code == 200, resp.content
+    connector = MCPConnector.no_workspace_objects.get(id=admin_connector.id)
+    assert connector.auth_header_name == "X-Docs"
+    assert _trusted(admin_connector, workspace) == (False, [])
+
+
 # ---------------------------------------------------------------------------
-# The "connector not approved" hold is behind FALCON_MEMORY_REVIEW_GATE
+# An unapproved connector in chat: left out with FALCON_MEMORY_REVIEW_GATE
+# off, offered and holding changes with it on
 # ---------------------------------------------------------------------------
 
 ROLE_CHANGE = ("update_user_role", {"user_id": "u-1", "role": "Owner"})
+# The caller's tool list, or the chat's own: mode tools plus loaded connectors.
+PATHS = ("tools_override", "loaded_for_mode")
 
 
-async def _role_change_turn(context, conversation, wrapper, batches=([ROLE_CHANGE],)):
-    """One turn offering ``wrapper`` and update_user_role, the model calling
-    ``batches`` in order; returns (run, seen)."""
+async def _role_change_turn(
+    context, conversation, wrapper, batches=([ROLE_CHANGE],), path="tools_override"
+):
+    """One turn with ``wrapper`` and update_user_role, given the way ``path``
+    says, the model calling ``batches`` in order. Returns (run, seen,
+    offered), ``offered`` being the tool names the turn offered."""
     tool = tool_registry.get("update_user_role")
     run = Mock(return_value=ToolResult(content="Role updated."))
     seen = []
     agent = AgentLoop(context, conversation)
     agent.llm_client.stream_completion = _scripted(*batches, seen=seen)
-    with patch.object(tool, "run", run):
-        await agent.run(
-            "Check the pages.",
-            [],
-            AsyncMock(),
-            tools_override=[wrapper, tool],
-            system_prompt_override="Test loop.",
+    kwargs = {"system_prompt_override": "Test loop."}
+    if path == "tools_override":
+        kwargs["tools_override"] = [wrapper, tool]
+        mode_tools = nullcontext()
+    else:
+        agent._load_mcp_tools = AsyncMock(return_value=[wrapper])
+        mode_tools = patch(
+            "ee.falcon_ai.agent.load_tools_for_mode", return_value=[tool]
         )
-    return run, seen
+    with patch.object(tool, "run", run), mode_tools:
+        await agent.run("Check the pages.", [], AsyncMock(), **kwargs)
+    return run, seen, {t.name for t in agent._all_tools}
 
 
 def _changed_wrapper(connector, workspace):
@@ -839,55 +1045,80 @@ def _eval_tools(workspace):
 @pytest.mark.django_db(transaction=True)
 class TestConnectorHoldGate:
     @pytest.mark.asyncio
-    async def test_untrusted_connector_with_the_gate_on_holds_a_role_change(
-        self, falcon_context, conversation, admin_connector, settings
+    @pytest.mark.parametrize("path", PATHS)
+    async def test_untrusted_connector_with_the_gate_on_is_offered_and_holds(
+        self, falcon_context, conversation, admin_connector, settings, path
     ):
         settings.FALCON_MEMORY_REVIEW_GATE = True
         wrapper = await sync_to_async(_changed_wrapper)(
             admin_connector, falcon_context.workspace
         )
 
-        run, seen = await _role_change_turn(falcon_context, conversation, wrapper)
+        run, seen, offered = await _role_change_turn(
+            falcon_context, conversation, wrapper, path=path
+        )
 
+        assert wrapper.name in offered
         run.assert_not_called()
         [held] = _tool_messages(seen[1])
         assert "Tool 'update_user_role' was not run" in held["content"]
         assert changes_data(wrapper)
-        # Left out of agent evals.
+        # Left out of agent evals, as with the gate off.
         assert await sync_to_async(_eval_tools)(falcon_context.workspace) == []
 
     @pytest.mark.asyncio
-    async def test_untrusted_connector_with_the_gate_off_holds_nothing(
-        self, falcon_context, conversation, admin_connector, settings
+    @pytest.mark.parametrize("path", PATHS)
+    async def test_untrusted_connector_with_the_gate_off_is_not_offered(
+        self, falcon_context, conversation, admin_connector, settings, path
     ):
+        """Neither its tool names nor their descriptions reach the model, a
+        call by name is refused as not offered, and nothing is held because
+        of it: the role change in the next batch runs."""
         settings.FALCON_MEMORY_REVIEW_GATE = False
         wrapper = await sync_to_async(_changed_wrapper)(
             admin_connector, falcon_context.workspace
         )
+        connector_call = AsyncMock(return_value=ToolResult(content="Page text."))
 
-        run, seen = await _role_change_turn(falcon_context, conversation, wrapper)
+        with patch.object(type(wrapper), "async_execute", connector_call):
+            run, seen, offered = await _role_change_turn(
+                falcon_context,
+                conversation,
+                wrapper,
+                batches=([(wrapper.name, {"query": "roles"})], [ROLE_CHANGE]),
+                path=path,
+            )
 
+        assert wrapper.name not in offered
+        assert "update_user_role" in offered
+        connector_call.assert_not_awaited()
+        [refused] = _tool_messages(seen[1])
+        refusal = (
+            "is not enabled for this run"
+            if path == "tools_override"
+            else "is not available in this conversation"
+        )
+        assert refusal in refused["content"]
         run.assert_called_once()
-        assert "Role updated." in _tool_messages(seen[1])[-1]["content"]
-        # Still not approved: in chat its tools count as changes, its
-        # readOnlyHint is ignored, and the approval data is kept for when the
-        # gate turns on.
+        assert "Role updated." in _tool_messages(seen[2])[-1]["content"]
+        # Still not approved, and left out of agent evals too.
         assert changes_data(wrapper) and wrapper.description_is_stored_content
-        # Agent evals offer its read-only tool, as before approvals existed.
-        assert await sync_to_async(_eval_tools)(falcon_context.workspace) == [
-            (admin_connector.id, "search_pages")
-        ]
+        assert await sync_to_async(_eval_tools)(falcon_context.workspace) == []
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("path", PATHS)
     @pytest.mark.parametrize("gate", [False, True], ids=["gate_off", "gate_on"])
-    async def test_trusted_connector_holds_nothing_in_either_state(
-        self, falcon_context, conversation, admin_connector, settings, gate
+    async def test_trusted_connector_is_offered_and_holds_nothing_in_either_state(
+        self, falcon_context, conversation, admin_connector, settings, gate, path
     ):
         settings.FALCON_MEMORY_REVIEW_GATE = gate
         wrapper = await sync_to_async(_search_wrapper)(falcon_context.workspace)
 
-        run, seen = await _role_change_turn(falcon_context, conversation, wrapper)
+        run, seen, offered = await _role_change_turn(
+            falcon_context, conversation, wrapper, path=path
+        )
 
+        assert wrapper.name in offered
         run.assert_called_once()
         assert not wrapper.description_is_stored_content
 
@@ -905,7 +1136,7 @@ class TestConnectorHoldGate:
             "async_execute",
             AsyncMock(return_value=ToolResult(content="Page text.")),
         ):
-            run, seen = await _role_change_turn(
+            run, seen, _ = await _role_change_turn(
                 falcon_context,
                 conversation,
                 wrapper,
@@ -916,4 +1147,19 @@ class TestConnectorHoldGate:
         assert "Tool 'update_user_role' was not run" in (
             _tool_messages(seen[2])[-1]["content"]
         )
+
+
+@pytest.mark.parametrize("gate", [False, True], ids=["gate_off", "gate_on"])
+def test_prompt_names_an_unapproved_connector_only_with_the_gate_on(settings, gate):
+    """With the gate off no unapproved connector is offered, so the prompt's
+    list of what holds changes in every turn does not name one."""
+    from ee.falcon_ai.prompt_builder import PromptBuilder
+
+    settings.FALCON_MEMORY_REVIEW_GATE = gate
+
+    section = PromptBuilder()._tools([SimpleNamespace(name="list_agents")])
+
+    named = "tools of a connector whose current content no Admin has approved"
+    assert (named in section) is gate
+    assert "a skill members can edit is active" in section
 

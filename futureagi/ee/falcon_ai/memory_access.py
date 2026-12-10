@@ -412,13 +412,17 @@ def review_gate_on() -> bool:
     """Whether review status arms the turn hold.
 
     ``settings.FALCON_MEMORY_REVIEW_GATE``, read at each call; the only place
-    it is read. On, a loaded memory not trusted for the reader, and an
-    offered tool of a connector no current approval covers, start the turn
-    with tools that change data held. Off, neither does (as before review
-    existed): they still make what the assistant writes in that turn unclean,
-    every memory save still records its provenance, and connector approvals
-    and content hashes are still recorded, so turning it on needs no
-    backfill. Stored content a tool returns holds changes whatever it says.
+    it is read. On, a loaded memory not trusted for the reader, an offered
+    tool of a connector no current approval covers, and a compacted summary
+    built from stored content, start the turn with tools that change data
+    held. Off, the memory and the summary hold nothing (as before review
+    existed) but still make what the assistant writes in that turn unclean,
+    and a Falcon chat does not offer an unapproved connector's tools at all
+    (ee.falcon_ai.agent). Every memory save still records its provenance, and
+    connector approvals and content hashes are still recorded, so turning it
+    on needs no backfill. Stored content a tool returns holds changes
+    whatever it says, and agent evals leave unapproved connectors out
+    whatever it says.
     """
     from django.conf import settings
 

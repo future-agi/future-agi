@@ -15,6 +15,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models.workspace import WorkspaceMembership
+from accounts.permissions import RefuseOrgApiKeyReview
 from agentcc.services.credential_manager import encrypt_token
 from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
 from ee.falcon_ai.mcp_tools import (
@@ -154,16 +155,30 @@ def _record_editor(connector, user):
     connector.save(update_fields=[*fields, "updated_at"])
 
 
-# An Admin or Owner's own API action approves the content it saves:
-# - create by an active Admin or Owner: the connector starts trusted;
-# - PATCH, tool selection, or a discovery the Admin started from the API
-#   (discover, or authenticate without OAuth): only when the connector was
-#   trusted immediately before the action, so an incidental Admin edit never
+# An Admin or Owner's own API action approves the content it saves, and only
+# content the Admin sent:
+# - create by an active Admin or Owner: the connector starts trusted, with
+#   no tools yet; the tool list its first discovery brings needs an approval;
+# - PATCH and tool selection: only when the connector was trusted
+#   immediately before the action, so an incidental Admin edit never
 #   approves content someone else wrote that nobody reviewed, and only for
 #   exactly the content this request saved (a concurrent write leaves it
 #   untrusted).
-# OAuth-callback rediscovery, a discovery this request did not start, and
-# any write by someone below Admin never approve.
+# Discovery approves nothing, whoever starts it (discover, authenticate
+# without OAuth, the OAuth callback): the server chose the tool list. An
+# existing approval still covers the connector only if the server returned
+# exactly the content it was approved at; otherwise the connector waits on
+# the review list for an explicit approve. Writes below Admin, and anything
+# done with an API key, never approve.
+
+
+def _signed_in_admin(request, organization):
+    """Whether the requester is an active Admin or Owner of ``organization``
+    acting from their own sign-in. A call made with an API key (the
+    organization's system key included) never approves."""
+    if getattr(request, "org_api_key", None) is not None:
+        return False
+    return is_active_admin(request.user, organization)
 
 
 def _record_admin_approval(connector, user):
@@ -178,26 +193,23 @@ def _record_admin_approval(connector, user):
     return ["approved_hash", "approved_by", "approved_at"]
 
 
-def _keep_admin_approval(connector, user, trusted_before):
-    """After an Admin or Owner's own save of a connector that was trusted just
-    before it, approve exactly the content that save wrote (``connector`` as
-    this request holds it).
+def _keep_admin_approval(connector, request, trusted_before):
+    """After an Admin or Owner's own tool selection on a connector that was
+    trusted just before it, approve exactly the content that save wrote
+    (``connector`` as this request holds it).
 
-    Tool selection and authenticate call it in the transaction of their save,
-    so the row lock that save took is still held. Discover cannot (the save
-    runs in the proxy, and holding a transaction over the call to the server
-    is not acceptable), so there the approval reads the row again under a
-    lock. Either way the row is approved only if its content still has the
-    hash of what this request wrote; after a concurrent write it stays
-    untrusted until an Admin or Owner approves it.
+    Called in the transaction of the save, so the row lock that save took is
+    still held. The row is approved only if its content still has the hash of
+    what this request wrote; after a concurrent write it stays untrusted until
+    an Admin or Owner approves it.
     """
-    if not trusted_before or not is_active_admin(user, connector.organization):
+    if not trusted_before or not _signed_in_admin(request, connector.organization):
         return
     try:
         approved = approve_connector_content(
             connector_id=connector.id,
             content_hash=connector_content_hash(connector),
-            user=user,
+            user=request.user,
         )
     except ConnectorVersionChanged:
         logger.info(
@@ -339,9 +351,9 @@ class MCPConnectorListView(APIView):
                     auth_header_value=encrypt_token(data.get("auth_header_value", "")),
                     created_by=request.user,
                 )
-                if is_active_admin(request.user, organization):
+                if _signed_in_admin(request, organization):
                     # An Admin or Owner's own connector starts trusted, at the
-                    # content saved here.
+                    # content saved here (no tools yet).
                     _record_admin_approval(connector, request.user)
                 connector.save(force_insert=True)
         except IntegrityError:
@@ -452,9 +464,7 @@ class MCPConnectorDetailView(APIView):
 
             if update_fields:
                 edited = _mark_edit(connector, request.user)
-                if trusted_before and is_active_admin(
-                    request.user, connector.organization
-                ):
+                if trusted_before and _signed_in_admin(request, connector.organization):
                     # The row is locked: this save writes exactly the content
                     # approved here.
                     edited += _record_admin_approval(connector, request.user)
@@ -514,8 +524,9 @@ class MCPConnectorDiscoverView(APIView):
         if not _can_manage_connector(request, connector):
             return _gm.forbidden_response(CONNECTOR_MANAGE_DENIED)
 
-        trusted_before = connector_is_trusted(connector)
-        # Discovery replaces the tool list and its descriptions.
+        # Discovery replaces the tool list and its descriptions. It approves
+        # nothing: an approval from before still covers the connector only if
+        # the server returned exactly the content it was approved at.
         _record_editor(connector, request.user)
         proxy = MCPConnectorProxy()
         result = proxy.discover_tools_sync(connector)
@@ -523,10 +534,6 @@ class MCPConnectorDiscoverView(APIView):
             return _connector_changed_response()
 
         if result["success"]:
-            # ``connector`` holds what the discovery saved. The save ran in the
-            # proxy without holding a transaction across the server call, so
-            # the approval re-reads the row under a lock and compares hashes.
-            _keep_admin_approval(connector, request.user, trusted_before)
             connector.refresh_from_db()
             serializer = MCPConnectorDetailSerializer(connector)
             return Response(
@@ -606,7 +613,6 @@ class MCPConnectorAuthenticateView(APIView):
         # Every save below is skipped if the connector is pointed at another
         # server while a call to this one runs.
         loaded_target = (connector.server_url, connector.transport)
-        trusted_before = connector_is_trusted(connector)
 
         # Authenticating can change the auth type, starts the OAuth flow whose
         # callback stores this user's tokens (the callback itself has no
@@ -686,14 +692,12 @@ class MCPConnectorAuthenticateView(APIView):
             if discover_result.get("error") == CONNECTOR_CHANGED:
                 return _connector_changed_response()
             if discover_result.get("success"):
+                # Approves nothing, as discover does (the server chose it).
                 connector.discovered_tools = discover_result.get("tools", [])
-                with transaction.atomic():
-                    if not connector.save_if_target_unchanged(
-                        loaded_target, ["discovered_tools"]
-                    ):
-                        return _connector_changed_response()
-                    # The row lock this save took is held until commit.
-                    _keep_admin_approval(connector, request.user, trusted_before)
+                if not connector.save_if_target_unchanged(
+                    loaded_target, ["discovered_tools"]
+                ):
+                    return _connector_changed_response()
         else:
             connector.is_verified = False
             connector.last_error = test_result.get("error", "Connection failed")
@@ -762,7 +766,7 @@ class MCPConnectorToolsView(APIView):
             ):
                 return _connector_changed_response()
             # The row lock this save took is held until commit.
-            _keep_admin_approval(connector, request.user, trusted_before)
+            _keep_admin_approval(connector, request, trusted_before)
 
         result_serializer = MCPConnectorDetailSerializer(connector)
         return Response({"status": True, "result": result_serializer.data})
@@ -778,7 +782,8 @@ class MCPConnectorReviewListView(APIView):
     content that ``approve/`` must receive, and the tools it would offer.
     """
 
-    permission_classes = [IsAuthenticated]
+    # Only from a person's own sign-in: an API key is refused.
+    permission_classes = [IsAuthenticated, RefuseOrgApiKeyReview]
 
     REVIEW_LIST_LIMIT = 500
 
@@ -817,10 +822,11 @@ class MCPConnectorApproveView(APIView):
     the answer is 409 and nothing changes. The approval always records the
     requester and the time, also for content approved before. The connector
     is then trusted while its content keeps that hash and the approver stays
-    an Admin or Owner.
+    an Admin or Owner. Only from a person's own sign-in: an API key is
+    refused.
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RefuseOrgApiKeyReview]
 
     @swagger_auto_schema(
         request_body=MCPConnectorApproveSerializer,

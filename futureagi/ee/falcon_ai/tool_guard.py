@@ -27,12 +27,13 @@ end users of the customer's own application. These rules follow:
    or Owner's approval covers the connector's current content (a hash over
    every field the model sees) and its server marks the tool readOnlyHint.
    For any other connector every tool counts as a change, and the tool names
-   and descriptions it brings are themselves content from stored records:
-   while the review gate is on, a turn that offers them starts with the
-   hold already on, and agent evals leave them out (see
-   ``ee.falcon_ai.mcp_tools``). Whatever the gate says, what a connector
-   tool returns is stored content (rule 1), and evals get read-only
-   connector tools only.
+   and descriptions it brings are themselves content from stored records.
+   With the review gate off a Falcon chat does not offer them at all; with
+   it on, a turn that offers them starts with the hold already on (see
+   ``ee.falcon_ai.agent``). Agent evals and the eval orchestrator leave them
+   out whatever the gate says, and get only read-only tools of approved
+   connectors (see ``ee.falcon_ai.mcp_tools``). What a connector tool
+   returns is always stored content (rule 1).
 5. Skills other than the platform's builtin ones and workspace memories are
    rows members can write. Their text goes into the system prompt wrapped the
    same way. A turn with such a skill active starts with the hold on, and the
