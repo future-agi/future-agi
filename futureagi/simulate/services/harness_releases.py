@@ -2723,10 +2723,12 @@ def _sample_rows(output: Any) -> list[list[Any]]:
 
 
 def numeric_sample_cell_dropped(stored: Any, projected: Any) -> bool:
-    """Whether a projection replaced a stored numeric sample cell with null.
+    """Whether a projection nulled a cell only an unmarked cache could mislead.
 
-    A cache written without the REAL marker prices a large REAL as an integer, so
-    a projection can drop a number the sealed world still holds.
+    A cache written without the REAL marker holds a large REAL as an integer in
+    the marked range, which the projection prices as 17 bytes and may null
+    though the sealed world's REAL fits. A marked cache stores such a cell as a
+    float, so a null there is the budget's answer and needs no reload.
     """
     for before, after in zip(stored or [], projected or [], strict=False):
         old_tables, new_tables = _sample_rows(before), _sample_rows(after)
@@ -2737,8 +2739,9 @@ def numeric_sample_cell_dropped(stored: Any, projected: Any) -> bool:
                 for old, new in zip(old_row, new_row, strict=False):
                     if (
                         new is None
-                        and isinstance(old, (int, float))
+                        and isinstance(old, int)
                         and not isinstance(old, bool)
+                        and 10**16 <= abs(old) < 10**19
                     ):
                         return True
     return False

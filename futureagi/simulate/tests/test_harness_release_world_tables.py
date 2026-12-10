@@ -411,6 +411,44 @@ def test_cached_read_reloads_a_real_that_an_unmarked_cache_would_null(
 
 
 @pytest.mark.django_db
+def test_marked_cache_with_a_number_that_cannot_fit_never_reloads(
+    user, workspace, tmp_path, monkeypatch
+):
+    path = tmp_path / "world.sqlite"
+    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
+        connection.execute("CREATE TABLE numbers (n)")
+        connection.execute("INSERT INTO numbers VALUES (1e16)")
+    job = _completed_composition(user, workspace, path.read_bytes(), monkeypatch)
+    request = SimpleNamespace(organization=job.organization, workspace=job.workspace)
+    provider = HostedHarnessProvider()
+
+    def read_sample():
+        response = provider.retrieve(request, job.pk)
+        assert response.status_code == 200
+        (table,) = response.data["stage_outputs"][1]["data"]["tables"]
+        return table["sample"]
+
+    assert read_sample() == [[1e16]]
+    job.refresh_from_db(fields=["stage_outputs"])
+    stored = job.stage_outputs[1]["data"]["tables"][0]["sample"]
+    assert isinstance(stored[0][0], float)  # the cache carries the REAL marker
+
+    # Now the budget leaves under 5 bytes, so the REAL token cannot fit.
+    monkeypatch.setattr(harness_releases, "_WORLD_SAMPLE_BYTES", 8)
+    reloads = []
+    composition = harness_releases.composition_stage_outputs
+
+    def counted(*args, **kwargs):
+        reloads.append(args)
+        return composition(*args, **kwargs)
+
+    monkeypatch.setattr(harness_releases, "composition_stage_outputs", counted)
+    assert read_sample() == [[None]]
+    assert read_sample() == [[None]]
+    assert reloads == []
+
+
+@pytest.mark.django_db
 def test_composition_caches_readable_cells_beside_undecodable_text(
     user, workspace, tmp_path, monkeypatch
 ):
