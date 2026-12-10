@@ -1522,6 +1522,120 @@ def test_a_public_plaintext_livekit_url_is_unchanged_while_tokens_are_off():
     resolve.assert_not_called()
 
 
+def _connect_resolver(*addresses):
+    """A PrivateAddressResolver whose lookups return ``addresses``."""
+    resolver = voice_call_tokens.PrivateAddressResolver()
+    resolver._resolver = MagicMock(
+        resolve=AsyncMock(
+            return_value=[
+                {"hostname": "lk", "host": address, "port": 7880}
+                for address in addresses
+            ]
+        ),
+        close=AsyncMock(),
+    )
+    return resolver
+
+
+@pytest.mark.parametrize("addresses", [["172.18.0.5"], ["127.0.0.1", "::1"]])
+def test_the_connect_time_lookup_passes_private_addresses(addresses):
+    resolver = _connect_resolver(*addresses)
+
+    results = asyncio.run(resolver.resolve("livekit", 7880))
+
+    assert [result["host"] for result in results] == addresses
+
+
+@pytest.mark.parametrize(
+    "addresses", [["8.8.8.8"], ["10.0.0.8", "8.8.8.8"], [], ["not-an-address"]]
+)
+def test_the_connect_time_lookup_refuses_anything_but_private_addresses(addresses):
+    # The name may resolve differently than when the URL was checked: the
+    # connection refuses what it would actually connect to.
+    resolver = _connect_resolver(*addresses)
+
+    with pytest.raises(InsecureDispatchUrlError) as caught:
+        asyncio.run(resolver.resolve("lk.example.com", 7880))
+
+    assert "lk.example.com" not in str(caught.value)
+
+
+def test_a_plaintext_livekit_client_connects_through_the_private_resolver():
+    _skip_without_voice()
+    from ee.voice.services.livekit.service import _PrivateAddressLiveKitAPI
+
+    service = _livekit_service()
+
+    async def connector_resolver():
+        lkapi = service._create_api()
+        try:
+            assert isinstance(lkapi, _PrivateAddressLiveKitAPI)
+            return lkapi._owned_session.connector._resolver
+        finally:
+            await lkapi.aclose()
+            assert lkapi._owned_session.closed
+
+    resolver = asyncio.run(connector_resolver())
+
+    assert isinstance(resolver, voice_call_tokens.PrivateAddressResolver)
+
+
+def test_a_dispatch_whose_host_resolves_public_at_connect_is_never_sent():
+    # The URL passed its check, but the name resolves to a public address when
+    # the client connects: the request carrying the token never goes out.
+    _skip_without_voice()
+    from livekit.api import CreateAgentDispatchRequest
+
+    service = _livekit_service()
+    service.config = dataclasses.replace(
+        service.config, url="ws://livekit.internal:7880"
+    )
+    lookup = _connect_resolver("8.8.8.8")._resolver
+    sent = []
+
+    async def dispatch():
+        lkapi = service._create_api()
+        lkapi._owned_session.connector._resolver._resolver = lookup
+        try:
+            await lkapi.agent_dispatch.create_dispatch(
+                CreateAgentDispatchRequest(
+                    agent_name="agent", room="room", metadata="call-token"
+                )
+            )
+            sent.append(True)
+        finally:
+            await lkapi.aclose()
+
+    with pytest.raises(InsecureDispatchUrlError) as caught:
+        asyncio.run(dispatch())
+
+    assert sent == []
+    lookup.resolve.assert_awaited()
+    assert "livekit.internal" not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("url", "token_key"),
+    [("wss://lk.example.com", TOKEN_KEY), ("ws://localhost:7880", "")],
+)
+def test_a_tls_or_token_free_livekit_client_is_the_plain_client(url, token_key):
+    _skip_without_voice()
+    from ee.voice.services.livekit.service import _PrivateAddressLiveKitAPI
+
+    service = _livekit_service()
+    service.config = dataclasses.replace(service.config, url=url)
+
+    async def create():
+        lkapi = service._create_api()
+        await lkapi.aclose()
+        return lkapi
+
+    with override_settings(VOICE_CALL_TOKEN_KEY=token_key):
+        lkapi = asyncio.run(create())
+
+    assert not isinstance(lkapi, _PrivateAddressLiveKitAPI)
+
+
 @pytest.mark.parametrize(
     ("voice_settings", "seconds"),
     [

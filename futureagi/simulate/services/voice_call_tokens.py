@@ -12,8 +12,12 @@ from __future__ import annotations
 import ipaddress
 import socket
 import time
+from collections.abc import Iterable
 from typing import Any, NamedTuple
 from urllib.parse import urlparse
+
+from aiohttp import ThreadedResolver
+from aiohttp.abc import AbstractResolver, ResolveResult
 
 from django.conf import settings
 from django.core import signing
@@ -85,17 +89,61 @@ def assert_dispatch_url_safe(url: str) -> None:
         infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
     except (OSError, UnicodeError) as exc:
         raise InsecureDispatchUrlError("livekit host does not resolve") from exc
-    if not infos:
-        raise InsecureDispatchUrlError("livekit host does not resolve")
-    for info in infos:
+    assert_private_addresses(str(info[4][0]) for info in infos)
+
+
+def is_plaintext_url(url: str) -> bool:
+    """Whether ``url`` uses ws or http, which carry a token in clear text."""
+    try:
+        return urlparse(url or "").scheme.lower() in ("http", "ws")
+    except ValueError:
+        return False
+
+
+def assert_private_addresses(addresses: Iterable[str]) -> None:
+    """Raise ``InsecureDispatchUrlError`` unless there is at least one address
+    and every one is loopback or private.
+
+    Plaintext dispatch checks the addresses before the request, and checks the
+    addresses it connects to again (``PrivateAddressResolver``), so a name that
+    resolves differently the second time is still refused.
+    """
+    seen = False
+    for raw in addresses:
+        seen = True
         try:
-            address = ipaddress.ip_address(str(info[4][0]).split("%", 1)[0])
+            address = ipaddress.ip_address(raw.split("%", 1)[0])
         except ValueError as exc:
             raise InsecureDispatchUrlError("livekit host does not resolve") from exc
         if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
             address = address.ipv4_mapped
         if address.is_global:
             raise InsecureDispatchUrlError("plaintext livekit url to a public address")
+    if not seen:
+        raise InsecureDispatchUrlError("livekit host does not resolve")
+
+
+class PrivateAddressResolver(AbstractResolver):
+    """aiohttp's threaded resolver that refuses any public address, for a
+    plaintext LiveKit connection that may carry a call token. The addresses it
+    returns are the ones the connection uses."""
+
+    def __init__(self) -> None:
+        # Created on first use: the threaded resolver binds the running loop.
+        self._resolver: AbstractResolver | None = None
+
+    async def resolve(
+        self, host: str, port: int = 0, family: socket.AddressFamily = socket.AF_INET
+    ) -> list[ResolveResult]:
+        if self._resolver is None:
+            self._resolver = ThreadedResolver()
+        results = await self._resolver.resolve(host, port, family)
+        assert_private_addresses(result["host"] for result in results)
+        return results
+
+    async def close(self) -> None:
+        if self._resolver is not None:
+            await self._resolver.close()
 
 
 def _now() -> int:

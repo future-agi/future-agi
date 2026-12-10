@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Iterable
 
+import aiohttp
 import structlog
 from livekit.api import (  # type: ignore[attr-defined]
     CreateAgentDispatchRequest,
@@ -71,6 +72,29 @@ async def _call_organization_id(call_id: str) -> str:
     if org_id is None:
         raise CallExecution.DoesNotExist(f"CallExecution {call_id} not found")
     return str(org_id)
+
+
+class _PrivateAddressLiveKitAPI(LiveKitAPI):
+    """A LiveKit client whose connections resolve through
+    ``PrivateAddressResolver``. It owns its session and closes it."""
+
+    def __init__(self, *, url: str, api_key: str, api_secret: str) -> None:
+        from simulate.services.voice_call_tokens import PrivateAddressResolver
+
+        session = aiohttp.ClientSession(
+            timeout=aiohttp.ClientTimeout(total=10),
+            connector=aiohttp.TCPConnector(resolver=PrivateAddressResolver()),
+        )
+        super().__init__(
+            url=url, api_key=api_key, api_secret=api_secret, session=session
+        )
+        self._owned_session = session
+
+    async def aclose(self) -> None:
+        try:
+            await super().aclose()
+        finally:
+            await self._owned_session.close()
 
 
 async def _dispatch_call_token(
@@ -142,7 +166,23 @@ class LivekitService(VoiceServiceBlueprint):
         return True
 
     def _create_api(self) -> LiveKitAPI:
-        """Create a fresh LiveKitAPI client."""
+        """Create a fresh LiveKitAPI client.
+
+        While per-call tokens are on, a plaintext URL gets a client that
+        connects only to private or loopback addresses, checked on the
+        addresses it actually connects to.
+        """
+        from simulate.services.voice_call_tokens import (
+            call_tokens_enabled,
+            is_plaintext_url,
+        )
+
+        if call_tokens_enabled() and is_plaintext_url(self.config.http_url):
+            return _PrivateAddressLiveKitAPI(
+                url=self.config.http_url,
+                api_key=self.config.api_key,
+                api_secret=self.config.api_secret,
+            )
         return LiveKitAPI(
             url=self.config.http_url,
             api_key=self.config.api_key,
