@@ -4012,16 +4012,39 @@ def _authoring_egress_domains(
 
 
 def _package_install_egress_domains() -> list[str]:
-    """The Python package index hosts a code agent's build installs from."""
-    return list(
-        dict.fromkeys(
-            getattr(
-                settings,
-                "ALK_HOSTED_PACKAGE_EGRESS_DOMAINS",
-                ["pypi.org", "files.pythonhosted.org"],
-            )
+    """The Python package index hosts a code agent's build installs from.
+
+    The override setting is a list or tuple of concrete public hostnames. A value of
+    any other type, a wildcard, and a private or reserved host are not used; with
+    nothing valid left the defaults apply.
+    """
+    defaults = ["pypi.org", "files.pythonhosted.org"]
+    configured = getattr(settings, "ALK_HOSTED_PACKAGE_EGRESS_DOMAINS", None)
+    if configured is None:
+        return defaults
+    if not isinstance(configured, (list, tuple)):
+        structlog_logger.warning(
+            "package_egress_override_ignored", dropped=1, reason="invalid_type"
         )
-    )
+        return defaults
+    valid: list[str] = []
+    dropped = 0
+    for entry in configured:
+        host = entry.strip().lower().rstrip(".") if isinstance(entry, str) else ""
+        if not host or "*" in host:
+            dropped += 1
+            continue
+        try:
+            _validate_egress_host(host)
+        except HostedHarnessError:
+            dropped += 1
+            continue
+        valid.append(host)
+    if dropped:
+        structlog_logger.warning(
+            "package_egress_override_entries_dropped", dropped=dropped
+        )
+    return list(dict.fromkeys(valid)) or defaults
 
 
 def _with_certify_egress(
@@ -4941,6 +4964,21 @@ class HostedHarnessGateway:
         _validate_resolved_egress_domains(
             allowed_domains, max_domains=self.client.max_egress_domains
         )
+        # E2B can combine domain and CIDR rules, which keeps LiveKit/WebRTC UDP media bounded.
+        # Daytona deliberately ignores CIDRs to preserve its established domain-only behavior.
+        unrestricted = bool(getattr(settings, "ALK_HOSTED_EGRESS_UNRESTRICTED", False))
+        # The run's own install needs come before the observability export, which may drop
+        # its collector host past the cap. An unrestricted provider ignores the allow list,
+        # so it takes neither the package hosts nor their cap. A failure is recorded at the
+        # launch stage below.
+        install_egress_error: HostedHarnessError | None = None
+        if installs_agent_packages and not certify and not unrestricted:
+            try:
+                allowed_domains = _with_package_install_egress(
+                    allowed_domains, max_domains=self.client.max_egress_domains
+                )
+            except HostedHarnessError as exc:
+                install_egress_error = exc
         # Decided before the attempt is registered or a sandbox exists, and applied in one
         # step below, so a failure anywhere in it leaves the secrets, the egress list and
         # the document exactly as they were.
@@ -5066,9 +5104,6 @@ class HostedHarnessGateway:
         ttl_seconds = _execution_ttl_seconds(
             attempt.job.payload["runtime"], self.client.name
         )
-        # E2B can combine domain and CIDR rules, which keeps LiveKit/WebRTC UDP media bounded.
-        # Daytona deliberately ignores CIDRs to preserve its established domain-only behavior.
-        unrestricted = bool(getattr(settings, "ALK_HOSTED_EGRESS_UNRESTRICTED", False))
         allowed_cidrs = _webrtc_egress_cidrs(payload, secrets_map)
         sandbox = None
         try:
@@ -5078,15 +5113,13 @@ class HostedHarnessGateway:
                 raise assembly_error
             if seed_error is not None:
                 raise seed_error
+            if install_egress_error is not None:
+                raise install_egress_error
             if certify:
                 allowed_domains = _with_certify_egress(
                     allowed_domains,
                     simulator_env,
                     max_domains=self.client.max_egress_domains,
-                )
-            elif installs_agent_packages:
-                allowed_domains = _with_package_install_egress(
-                    allowed_domains, max_domains=self.client.max_egress_domains
                 )
             if not unrestricted:
                 agent_allowed_domains = allowed_domains - simulator_only_hosts
