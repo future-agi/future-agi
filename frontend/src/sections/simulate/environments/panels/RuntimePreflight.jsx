@@ -13,24 +13,13 @@ import {
   connectorLabel,
   humanizeId,
 } from "src/sections/agent-playground/connect/frameworkLabels";
-
-const PURPOSE_LABELS = {
-  target_provider: "Key for the agent's provider",
-  simulator_provider: "Key for the simulator",
-  api_key: "API key",
-};
+import { missingRequiredNames, requirementDetail } from "./preflightCopy";
 
 const STATUS_LABELS = {
   configured: "Provided",
   missing: "Missing",
   optional: "Optional",
 };
-
-const isId = (value) => /^[a-z0-9]+(?:_[a-z0-9]+)*$/.test(String(value ?? ""));
-
-const purposeLabel = (purpose) =>
-  PURPOSE_LABELS[purpose] ||
-  (isId(purpose) ? humanizeId(purpose) : purpose || "");
 
 const requirementStatusLabel = (status) =>
   STATUS_LABELS[status] || humanizeId(status);
@@ -127,11 +116,20 @@ export default function RuntimePreflight({
     failedProbes.every((probe) => probe.retryable) &&
     !choices.length &&
     !requirements.some((item) => item.status === "missing");
+  const missingNames = missingRequiredNames(result);
+  const onlyMissing =
+    !ready &&
+    !!credentials &&
+    missingNames.length > 0 &&
+    !failedProbes.length &&
+    !choices.length;
   const headline = ready
     ? "Ready to build"
     : onlyUnreached
       ? "Couldn't finish the credential check, try again"
-      : "Credentials need attention";
+      : onlyMissing
+        ? `Add ${missingNames.length} required key${missingNames.length === 1 ? "" : "s"} to continue`
+        : "Credentials need attention";
 
   return (
     <Box
@@ -173,7 +171,7 @@ export default function RuntimePreflight({
               fontWeight: 500,
               color: ready
                 ? "status.success.fg"
-                : onlyUnreached
+                : onlyUnreached || onlyMissing
                   ? "status.warning.fg"
                   : "status.danger.fg",
             }}
@@ -208,7 +206,7 @@ export default function RuntimePreflight({
                 {item.environment_name}
               </Typography>
               <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
-                {purposeLabel(item.purpose)}
+                {requirementDetail(item)}
                 {item.kind === "file" ? " · Credential file" : ""}
               </Typography>
             </Box>
@@ -217,7 +215,7 @@ export default function RuntimePreflight({
                 typography: "s3",
                 color:
                   item.status === "missing"
-                    ? "status.danger.fg"
+                    ? "status.warning.fg"
                     : "status.success.fg",
               }}
             >

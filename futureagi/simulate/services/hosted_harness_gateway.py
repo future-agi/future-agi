@@ -80,6 +80,7 @@ from simulate.services.harness_credential_probes import (
     ANTHROPIC_BASE_ALIASES,
     GEMINI_BASE_ALIASES,
     OPENAI_BASE_ALIASES,
+    VALIDATED_API_KEYS,
     configured_base,
     number_spelled_host,
 )
@@ -2154,7 +2155,8 @@ _API_KEY_READS = (
     ),
 )
 # Any other nullable Python read (``environ.get``, ``getenv``) is often a dead fallback, so
-# its key is listed as optional: asked for, never required.
+# its key is listed as optional: asked for, never required. A key the platform validates is
+# required however it is read.
 _OPTIONAL_API_KEY_READS = (
     re.compile(r"""\b(?:environ\.get|getenv)\s*\(\s*["']""" + _API_KEY + r"""["']"""),
 )
@@ -2270,6 +2272,7 @@ def detect_source_api_key_reads(
                 optional.update(read.findall(code))
     except (tarfile.TarError, OSError, EOFError):
         return [], []
+    required |= optional & VALIDATED_API_KEYS
     return sorted(required), sorted(optional - required)
 
 

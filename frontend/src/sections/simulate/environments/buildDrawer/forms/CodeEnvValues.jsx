@@ -1,6 +1,7 @@
 import PropTypes from "prop-types";
 import { useRef, useState } from "react";
 import {
+  Alert,
   Box,
   Button,
   IconButton,
@@ -13,6 +14,7 @@ import { parseDotEnv } from "src/pages/dashboard/harness/dotenv";
 import { T12 } from "../drawerStyles";
 import DrawerEnvValues from "./DrawerEnvValues";
 import { HintLine, MONO } from "./formBits";
+import { ENV_ACTION_LABELS, envValuesNote } from "../../panels/preflightCopy";
 
 const KEY_W = 210;
 const MAX_FILE = 5 * 1024 * 1024;
@@ -170,7 +172,7 @@ export default function CodeEnvValues({
           startIcon={<Iconify icon="solar:clipboard-text-linear" width={12} />}
           sx={shortcutSx}
         >
-          Paste .env
+          {ENV_ACTION_LABELS.paste}
         </Button>
         <Button
           variant="outlined"
@@ -179,7 +181,7 @@ export default function CodeEnvValues({
           startIcon={<Iconify icon="solar:upload-linear" width={12} />}
           sx={shortcutSx}
         >
-          Upload .env
+          {ENV_ACTION_LABELS.upload}
         </Button>
         <input
           ref={envFileRef}
@@ -271,6 +273,18 @@ export default function CodeEnvValues({
           {note.text}
         </Typography>
       )}
+
+      <Alert
+        severity="info"
+        role="note"
+        data-testid="env-scan-note"
+        sx={{ ...T12, mb: 1 }}
+      >
+        {envValuesNote({
+          found: baseNames.length > 0,
+          withCredentialFile: Boolean(onSecretFiles),
+        })}
+      </Alert>
 
       {rows.length > 0 && (
         <Box
@@ -472,7 +486,7 @@ export default function CodeEnvValues({
           onClick={addName}
           startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
         >
-          Add a value
+          {ENV_ACTION_LABELS.add}
         </Button>
       </Stack>
 

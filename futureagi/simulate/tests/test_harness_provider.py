@@ -1782,15 +1782,17 @@ def test_preflight_fails_on_an_api_key_the_code_reads_but_was_not_given(settings
     requirements = {
         item["environment_name"]: item
         for item in response.data["credentials"]["requirements"]
-        if item["purpose"] == "API key the agent's code reads"
+        if item["required"]
     }
     assert {name: item["status"] for name, item in requirements.items()} == {
         "ANTHROPIC_API_KEY": "missing",
     }
-    assert all(item["required"] for item in requirements.values())
+    assert requirements["ANTHROPIC_API_KEY"]["purpose"] == (
+        "Anthropic key for the agent's LLM"
+    )
 
 
-def test_a_key_read_only_through_getenv_is_listed_as_optional(settings):
+def test_a_validated_key_read_only_through_getenv_is_still_required(settings):
     settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
     settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
 
@@ -1798,18 +1800,24 @@ def test_a_key_read_only_through_getenv_is_listed_as_optional(settings):
         {}, [], optional_api_keys=["OPENAI_API_KEY", "WEATHER_API_KEY"]
     )
 
-    assert by_id["credentials_present"]["status"] == "passed"
+    assert by_id["credentials_present"]["status"] == "failed"
+    assert by_id["credentials_present"]["missing"] == ["OPENAI_API_KEY"]
     requirements = [
         item
         for item in response.data["credentials"]["requirements"]
-        if item["purpose"] == "API key the agent's code reads"
+        if item["required"]
     ]
     assert requirements == [
         {
             "environment_name": "OPENAI_API_KEY",
-            "purpose": "API key the agent's code reads",
-            "required": False,
-            "status": "optional",
+            "provider": "OpenAI",
+            "purpose": "OpenAI key for the agent's LLM",
+            "required": True,
+            "status": "missing",
+            "message": (
+                "OpenAI key for the agent's LLM is missing."
+                " Add it to connect and build."
+            ),
         }
     ]
 
@@ -1847,10 +1855,18 @@ def test_a_voice_provider_key_keeps_its_own_rule(settings):
     response, by_id = _preflight_with_api_keys({}, ["VAPI_API_KEY"])
 
     assert by_id["credentials_present"]["status"] == "passed"
-    assert not [
+    assert [
         item
         for item in response.data["credentials"]["requirements"]
-        if item["purpose"] == "API key the agent's code reads"
+        if item["environment_name"] == "VAPI_API_KEY"
+    ] == [
+        {
+            "environment_name": "VAPI_API_KEY",
+            "provider": "Vapi",
+            "purpose": "Vapi credentials to reach the agent",
+            "required": False,
+            "status": "optional",
+        }
     ]
 
 
@@ -1882,12 +1898,14 @@ def test_preflight_enforces_llm_scan_required_envs_and_strips_reserved():
     by_name = {
         item["environment_name"]: item
         for item in readiness["report"]["requirements"]
-        if item["purpose"] == "API key the agent's code reads"
+        if item["required"]
     }
     assert sorted(by_name) == ["OPENAI_API_KEY", "SLACK_BOT_TOKEN", "SUPPORT_DB_URL"]
     assert by_name["OPENAI_API_KEY"]["status"] == "configured"
-    assert by_name["OPENAI_API_KEY"]["required"] is True
+    assert by_name["OPENAI_API_KEY"]["purpose"] == "OpenAI key for the agent's LLM"
     assert by_name["SUPPORT_DB_URL"]["status"] == "missing"
+    assert by_name["SUPPORT_DB_URL"]["purpose"] == "API key the agent's code reads"
+    assert "provider" not in by_name["SUPPORT_DB_URL"]
     assert by_name["SLACK_BOT_TOKEN"]["status"] == "missing"
     for forbidden in (
         "FI_API_KEY",
@@ -2856,3 +2874,87 @@ def test_sandbox_preflight_answers_every_declared_field():
     assert declared <= set(body)
     assert body["rejected"] == []
     assert body["credential_files"] == ["GOOGLE_APPLICATION_CREDENTIALS"]
+
+
+def test_readiness_names_the_provider_and_purpose_of_each_key():
+    from simulate.services.harness_provider import _connector_credential_readiness
+
+    readiness = _connector_credential_readiness(
+        {
+            "source": {"kind": "github", "repository": "acme/agent"},
+            "agent": {"connector": "livekit", "config": {}, "secret_refs": {}},
+        },
+        source_api_keys=["OPENAI_API_KEY", "DEEPGRAM_API_KEY", "WEATHER_API_KEY"],
+        optional_source_api_keys=[
+            "AGENTCC_API_KEY",
+            "CARTESIA_API_KEY",
+            "ELEVEN_API_KEY",
+        ],
+        scan_required_envs=["ANTHROPIC_API_KEY", "GEMINI_API_KEY", "CRM_TOKEN"],
+    )
+
+    labels = {
+        item["environment_name"]: (item.get("provider"), item["purpose"])
+        for item in readiness["report"]["requirements"]
+    }
+    assert labels == {
+        "LIVEKIT_URL": ("LiveKit", "LiveKit credentials to reach the agent"),
+        "LIVEKIT_API_KEY": ("LiveKit", "LiveKit credentials to reach the agent"),
+        "LIVEKIT_API_SECRET": ("LiveKit", "LiveKit credentials to reach the agent"),
+        "AGENTCC_API_KEY": (
+            "Agent Command Center",
+            "Agent Command Center key for the agent's LLM",
+        ),
+        "ANTHROPIC_API_KEY": ("Anthropic", "Anthropic key for the agent's LLM"),
+        "CARTESIA_API_KEY": ("Cartesia", "Cartesia key for text-to-speech"),
+        "CRM_TOKEN": (None, "API key the agent's code reads"),
+        "DEEPGRAM_API_KEY": ("Deepgram", "Deepgram key for speech-to-text"),
+        "ELEVEN_API_KEY": ("ElevenLabs", "ElevenLabs key for text-to-speech"),
+        "GEMINI_API_KEY": ("Gemini", "Gemini key for the agent's LLM"),
+        "OPENAI_API_KEY": ("OpenAI", "OpenAI key for the agent's LLM"),
+    }
+    assert all(item["required"] for item in readiness["report"]["requirements"])
+    assert sorted(readiness["missing"]) == sorted(labels)
+    messages = {
+        item["environment_name"]: item["message"]
+        for item in readiness["report"]["requirements"]
+    }
+    assert messages["DEEPGRAM_API_KEY"] == (
+        "Deepgram key for speech-to-text is missing. Add it to connect and build."
+    )
+    assert messages["LIVEKIT_URL"] == (
+        "LiveKit credentials to reach the agent are missing."
+        " Add them to connect and build."
+    )
+    assert messages["CRM_TOKEN"] == (
+        "CRM_TOKEN is missing. Add it to connect and build."
+    )
+
+
+def test_a_provided_key_carries_no_missing_message():
+    from simulate.services.harness_provider import _connector_credential_readiness
+
+    readiness = _connector_credential_readiness(
+        {
+            "source": {
+                "kind": "github",
+                "repository": "acme/agent",
+                "environment_values": {"OPENAI_API_KEY": "sk-test"},
+            },
+            "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        },
+        source_api_keys=["OPENAI_API_KEY"],
+    )
+
+    [row] = [
+        item
+        for item in readiness["report"]["requirements"]
+        if item["environment_name"] == "OPENAI_API_KEY"
+    ]
+    assert row == {
+        "environment_name": "OPENAI_API_KEY",
+        "provider": "OpenAI",
+        "purpose": "OpenAI key for the agent's LLM",
+        "required": True,
+        "status": "configured",
+    }

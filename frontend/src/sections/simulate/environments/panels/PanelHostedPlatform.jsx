@@ -25,6 +25,7 @@ import { livekitUrlErrorOf } from "../components/livekitUrl";
 import ScenarioCount from "./ScenarioCount";
 import { DEFAULT_SCENARIOS, isValidScenarioCount } from "./scenarioCountRules";
 import RuntimePreflight from "./RuntimePreflight";
+import { missingKeysHint, missingRequiredNames } from "./preflightCopy";
 import { CreditExhaustionBanner } from "src/components/CreditExhaustionBanner";
 import ParallelismField from "./ParallelismField";
 import { isParallelismOverLimit } from "../parallelism.constants";
@@ -506,7 +507,7 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
         label={build.sources?.selection ? "Review sources" : "Build environment"}
         disabled={!canEdit || !build.readyToSubmit || build.sources?.blocked || !isValidScenarioCount(scenarioCount)}
         busy={build.committing}
-        hint={!canEdit ? WORKSPACE_COPY.viewer.create : build.status === "done" ? "Resolve the failed preflight checks above to continue" : "Run preflight to check your setup before building"}
+        hint={!canEdit ? WORKSPACE_COPY.viewer.create : build.status === "done" ? missingKeysHint(missingRequiredNames(build.result)) || "Resolve the failed preflight checks above to continue" : "Run preflight to check your setup before building"}
         onClick={build.commitBuild}
         sticky={!!platformByType}
       />

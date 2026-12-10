@@ -1554,7 +1554,9 @@ def test_source_scan_lists_the_api_keys_the_code_reads():
                 "    return os.environ.get('TOGETHER_API_KEY')\n"
             ),
             "settings.py": (
-                'from os import environ\ngroq = environ.get("GROQ_API_KEY", "")\n'
+                "from os import environ\n"
+                'groq = environ.get("GROQ_API_KEY", "")\n'
+                'tts = environ.get("ELEVENLABS_API_KEY") or ""\n'
             ),
             "server.ts": (
                 "// const claude = process.env.ANTHROPIC_API_KEY;\n"
@@ -1574,6 +1576,7 @@ def test_source_scan_lists_the_api_keys_the_code_reads():
     assert names == [
         "CARTESIA_API_KEY",
         "DEEPGRAM_API_KEY",
+        "ELEVENLABS_API_KEY",
         "FI_API_KEY",
         "OPENAI_API_KEY",
     ]
@@ -1604,6 +1607,9 @@ def test_source_scan_requires_a_nullable_read_passed_straight_to_a_key_argument(
                 'self.api_key = os.getenv("PERPLEXITY_API_KEY")\n'
                 'key = os.getenv("MISTRAL_API_KEY")\n'
                 'together = Together(api_key=os.environ["TOGETHER_API_KEY"])\n'
+                'gemini = Gemini(api_key=os.environ.get("GEMINI_API_KEY", "x"))\n'
+                'stt = os.getenv("DEEPGRAM_API_KEY") or settings.stt_key\n'
+                'tts = os.getenv("ELEVEN_API_KEY")\n'
             )
         }
     )
@@ -1612,6 +1618,9 @@ def test_source_scan_requires_a_nullable_read_passed_straight_to_a_key_argument(
         [
             "ANTHROPIC_API_KEY",
             "COHERE_API_KEY",
+            "DEEPGRAM_API_KEY",
+            "ELEVEN_API_KEY",
+            "GEMINI_API_KEY",
             "HF_API_KEY",
             "OPENAI_API_KEY",
             "TOGETHER_API_KEY",
@@ -1664,7 +1673,7 @@ def test_livekit_preflight_reads_vertex_from_code_not_comments(llm, adc):
 
     assert connectors == ["livekit"]
     assert required_files == adc
-    assert detect_source_api_keys(archive) == []
+    assert detect_source_api_keys(archive) == ["GEMINI_API_KEY"]
 
 
 def test_source_scan_requires_adc_for_google_auth_default_and_uncommented_env():

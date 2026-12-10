@@ -30,6 +30,13 @@ import {
   isParallelismOverLimit,
 } from "../../parallelism.constants";
 import ParallelismLimitError from "../../panels/ParallelismLimitError";
+import {
+  DISABLED_FALLBACK,
+  missingKeysHint,
+  missingRequiredNames,
+  requirementDetail,
+} from "../../panels/preflightCopy";
+import DisabledReason from "../../components/DisabledReason";
 import { sampleAgentFor, useConnectMode } from "../connectNewAgent";
 import BuildSourceFields from "./shared/BuildSourceFields";
 import RefusedValuesForm from "./RefusedValuesForm";
@@ -568,8 +575,9 @@ function checksOf(result) {
     .map((r) => ({
       key: `req:${r.environment_name}:${r.purpose}`,
       label: r.environment_name,
-      detail: `${r.purpose}${r.kind === "file" ? " · Credential file" : ""}`,
+      detail: `${requirementDetail(r)}${r.kind === "file" ? " · Credential file" : ""}`,
       ok: r.status !== "missing" && !rejected.has(r.environment_name),
+      missing: r.status === "missing",
       word:
         r.status === "missing" ? "Missing" : presentWord(r.environment_name),
     }));
@@ -651,13 +659,20 @@ export function PreflightRow({
   const failed = checks.filter((c) => !c.ok).length;
   const ready = build.readyToSubmit;
   const credentials = build.result?.credentials;
+  const missingOnly =
+    !failedToRun &&
+    !ready &&
+    failed > 0 &&
+    checks.every((c) => c.ok || c.missing);
   const title = failedToRun
     ? "Preflight couldn't run"
     : ready
       ? readyTitle
-      : failed
-        ? `Needs attention: ${failed} of ${checks.length} check${checks.length === 1 ? "" : "s"} failed`
-        : "Needs attention";
+      : missingOnly
+        ? `Add ${failed} required key${failed === 1 ? "" : "s"} to continue`
+        : failed
+          ? `Needs attention: ${failed} of ${checks.length} check${checks.length === 1 ? "" : "s"} failed`
+          : "Needs attention";
   const summary = failedToRun
     ? errorMessage(build.error)
     : credentials
@@ -682,7 +697,11 @@ export function PreflightRow({
           }
           width={16}
           sx={{
-            color: ready ? BUILD_TONES.green : "error.main",
+            color: ready
+              ? BUILD_TONES.green
+              : missingOnly
+                ? "warning.main"
+                : "error.main",
             flexShrink: 0,
           }}
         />
@@ -739,7 +758,11 @@ export function PreflightRow({
               fontWeight: 600,
               pt: 0.25,
               flexShrink: 0,
-              color: c.ok ? BUILD_TONES.green : "error.main",
+              color: c.ok
+                ? BUILD_TONES.green
+                : c.missing
+                  ? "warning.main"
+                  : "error.main",
             }}
           >
             {c.word || (c.ok ? "Verified" : "Failed")}
@@ -905,11 +928,19 @@ export function FormCard({
             : !build.readyToSubmit
               ? build.valuesToFix?.length || build.agentValuesToFix?.length
                 ? "Update the values above to continue"
-                : build.status === "done" || build.status === "error"
-                  ? "Fix what preflight found, then run it again"
-                  : "Run preflight first"
+                : build.status === "done"
+                  ? missingKeysHint(missingRequiredNames(build.result)) ||
+                    "Fix what preflight found, then run it again"
+                  : build.status === "error"
+                    ? "Fix what preflight found, then run it again"
+                    : "Run preflight first"
               : null);
   const disabled = !canEdit || !!footerHint || build.sources?.blocked;
+  const disabledReason =
+    footerHint ||
+    (!canEdit
+      ? "You don't have permission to build environments"
+      : DISABLED_FALLBACK);
 
   return (
     <Box
@@ -1005,28 +1036,36 @@ export function FormCard({
             </Typography>
           )
         )}
-        <Button
-          size="medium"
-          variant="contained"
-          color="primary"
-          disabled={disabled || build.committing}
-          onClick={
-            sampleConnect
-              ? () =>
-                  sampleConnect.onConnected(
-                    sampleAgentFor(sampleConnect.item, sampleConnect.modality),
-                  )
-              : build.commitBuild
-          }
-          startIcon={<Iconify icon="solar:link-circle-linear" width={14} />}
-          sx={{ ...BTN_SX, flexShrink: 0 }}
+        <DisabledReason
+          disabled={disabled && !build.committing}
+          reason={disabledReason}
         >
-          {sampleConnect
-            ? "Connect agent"
-            : reviewingSources
-              ? "Review sources"
-              : "Connect and build environment"}
-        </Button>
+          <Button
+            size="medium"
+            variant="contained"
+            color="primary"
+            disabled={disabled || build.committing}
+            onClick={
+              sampleConnect
+                ? () =>
+                    sampleConnect.onConnected(
+                      sampleAgentFor(
+                        sampleConnect.item,
+                        sampleConnect.modality,
+                      ),
+                    )
+                : build.commitBuild
+            }
+            startIcon={<Iconify icon="solar:link-circle-linear" width={14} />}
+            sx={{ ...BTN_SX, flexShrink: 0 }}
+          >
+            {sampleConnect
+              ? "Connect agent"
+              : reviewingSources
+                ? "Review sources"
+                : "Connect and build environment"}
+          </Button>
+        </DisabledReason>
       </Stack>
     </Box>
   );

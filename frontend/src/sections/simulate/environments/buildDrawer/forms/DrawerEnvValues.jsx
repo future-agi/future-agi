@@ -13,6 +13,7 @@ import { useUploadSecretFile } from "src/api/simulate-environments/environments"
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { INPUT_SX, ROW_BOX_SX, T12 } from "../drawerStyles";
 import { Field, HintLine, MONO } from "./formBits";
+import { ENV_ACTION_LABELS } from "../../panels/preflightCopy";
 
 const MAX_FILE = 5 * 1024 * 1024;
 
@@ -106,7 +107,7 @@ export default function DrawerEnvValues({
               startIcon={<Iconify icon="solar:upload-linear" width={12} />}
               sx={shortcutSx}
             >
-              Upload .env
+              {ENV_ACTION_LABELS.upload}
             </Button>
             <input
               ref={envFileRef}
@@ -211,7 +212,7 @@ export default function DrawerEnvValues({
               startIcon={<Iconify icon="solar:upload-linear" width={12} />}
               sx={shortcutSx}
             >
-              Upload credential file
+              {ENV_ACTION_LABELS.credentialFile}
             </Button>
             <input
               ref={fileRef}

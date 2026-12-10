@@ -1273,6 +1273,30 @@ def _scenario_status(reg: HostedHarnessScenario) -> str | None:
     return receipt or "running"
 
 
+_CODE_READ_KEY_PURPOSE = "API key the agent's code reads"
+
+
+def _key_requirement(name, *, required, status):
+    from simulate.services.harness_credential_probes import CREDENTIAL_PURPOSES
+
+    provider, purpose, missing = CREDENTIAL_PURPOSES.get(
+        name,
+        (
+            None,
+            _CODE_READ_KEY_PURPOSE,
+            f"{name} is missing. Add it to connect and build.",
+        ),
+    )
+    return {
+        "environment_name": name,
+        **({"provider": provider} if provider else {}),
+        "purpose": purpose,
+        "required": required,
+        "status": status,
+        **({"message": missing} if status == "missing" else {}),
+    }
+
+
 def _connector_credential_readiness(
     payload,
     detected_connectors=(),
@@ -1309,21 +1333,17 @@ def _connector_credential_readiness(
         str(name).upper()
         for name in (payload["source"].get("environment_values") or {})
     }
-    from simulate.services.harness_credential_probes import PROVIDER_PROBES
+    from simulate.services.harness_credential_probes import VALIDATED_API_KEYS
 
     family_aliases = {
         alias for aliases in CONNECTOR_ALIASES.values() for alias in aliases
     }
-    verifiable = {
-        alias
-        for probe in PROVIDER_PROBES.values()
-        for alias in probe.aliases
-        if alias.endswith("_API_KEY")
-    } - family_aliases
+    verifiable = VALIDATED_API_KEYS - family_aliases
     # Static code reads stay bounded to verifiable provider keys (avoiding noise from
-    # heuristic regexes), while LLM-classified `scan_required_envs` from the completed
-    # agent scan are always required (probeable or not). Runner-reserved names are
-    # stripped from both so preflight never asks for platform-managed keys.
+    # heuristic regexes); a verifiable key is required however the code reads it. The
+    # LLM-classified `scan_required_envs` from the completed agent scan are always
+    # required (probeable or not). Runner-reserved names are stripped from both so
+    # preflight never asks for platform-managed keys.
     safe_source_keys = set(filter_user_environment_names(source_api_keys))
     safe_optional_keys = set(filter_user_environment_names(optional_source_api_keys))
     safe_scan_required = set(filter_user_environment_names(scan_required_envs))
@@ -1331,16 +1351,14 @@ def _connector_credential_readiness(
         []
         if remote
         else sorted(
-            ((safe_source_keys & verifiable) | (safe_scan_required - family_aliases))
+            (
+                ((safe_source_keys | safe_optional_keys) & verifiable)
+                | (safe_scan_required - family_aliases)
+            )
             - required_files
         )
     )
     api_missing = [name for name in api_keys if name not in provided]
-    optional_api_keys = (
-        []
-        if remote
-        else sorted((safe_optional_keys & verifiable) - required_files - set(api_keys))
-    )
     if connector == "auto":
         families = dict(CONNECTOR_ALIASES)
         # A complete family of any kind satisfies the run (see missing_provider_credentials),
@@ -1359,12 +1377,7 @@ def _connector_credential_readiness(
         return "missing" if name in required else "optional"
 
     requirements = [
-        {
-            "environment_name": alias,
-            "purpose": "target_provider",
-            "required": name in required,
-            "status": _status(name, alias),
-        }
+        _key_requirement(alias, required=name in required, status=_status(name, alias))
         for name, aliases in families.items()
         for alias in aliases
     ]
@@ -1381,22 +1394,12 @@ def _connector_credential_readiness(
         for alias in sorted(required_files)
     )
     requirements.extend(
-        {
-            "environment_name": name,
-            "purpose": "API key the agent's code reads",
-            "required": True,
-            "status": "missing" if name in api_missing else "configured",
-        }
+        _key_requirement(
+            name,
+            required=True,
+            status="missing" if name in api_missing else "configured",
+        )
         for name in api_keys
-    )
-    requirements.extend(
-        {
-            "environment_name": name,
-            "purpose": "API key the agent's code reads",
-            "required": False,
-            "status": "configured" if name in provided else "optional",
-        }
-        for name in optional_api_keys
     )
     choices = []
     if connector == "auto" and len(required) > 1:

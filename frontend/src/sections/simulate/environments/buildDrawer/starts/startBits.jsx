@@ -12,6 +12,8 @@ import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { copyToClipboard } from "src/utils/utils";
 import CopyField from "../../components/CopyField";
+import DisabledReason from "../../components/DisabledReason";
+import { DISABLED_FALLBACK } from "../../panels/preflightCopy";
 import { MONO } from "../forms/formBits";
 import {
   BTN_SX,
@@ -163,18 +165,20 @@ export function StartFooter({
       ) : (
         <Box />
       )}
-      <Button
-        size="medium"
-        variant="contained"
-        color="primary"
-        disabled={disabled}
-        onClick={onClick}
-        startIcon={<Iconify icon={icon} width={14} />}
-        endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={14} />}
-        sx={BTN_SX}
-      >
-        {label}
-      </Button>
+      <DisabledReason disabled={disabled} reason={hint || DISABLED_FALLBACK}>
+        <Button
+          size="medium"
+          variant="contained"
+          color="primary"
+          disabled={disabled}
+          onClick={onClick}
+          startIcon={<Iconify icon={icon} width={14} />}
+          endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={14} />}
+          sx={BTN_SX}
+        >
+          {label}
+        </Button>
+      </DisabledReason>
     </Stack>
   );
 }

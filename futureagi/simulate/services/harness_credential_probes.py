@@ -514,6 +514,45 @@ PROVIDER_PROBES: dict[str, ProviderProbe] = {
     ),
 }
 
+_ADD_IT = "is missing. Add it to connect and build."
+_ADD_THEM = "are missing. Add them to connect and build."
+_LLM_KEY = ("{} key for the agent's LLM", _ADD_IT)
+_TTS_KEY = ("{} key for text-to-speech", _ADD_IT)
+_TARGET_CREDENTIALS = ("{} credentials to reach the agent", _ADD_THEM)
+_PROBE_PURPOSES = {
+    "livekit": _TARGET_CREDENTIALS,
+    "vapi": _TARGET_CREDENTIALS,
+    "retell": _TARGET_CREDENTIALS,
+    "openai": _LLM_KEY,
+    "anthropic": _LLM_KEY,
+    "gemini": _LLM_KEY,
+    "agentcc": _LLM_KEY,
+    "deepgram": ("{} key for speech-to-text", _ADD_IT),
+    "cartesia": _TTS_KEY,
+    "elevenlabs": _TTS_KEY,
+}
+_ALTERNATE_KEY_NAMES = {"ELEVEN_API_KEY": "elevenlabs"}
+_KEY_PROBES = {
+    **{alias: name for name, spec in PROVIDER_PROBES.items() for alias in spec.aliases},
+    **_ALTERNATE_KEY_NAMES,
+}
+
+
+def _credential_purpose(name: str) -> tuple[str, str, str]:
+    label = PROVIDER_PROBES[name].label
+    purpose, missing = _PROBE_PURPOSES[name]
+    return label, purpose.format(label), f"{purpose.format(label)} {missing}"
+
+
+CREDENTIAL_PURPOSES: dict[str, tuple[str, str, str]] = {
+    alias: _credential_purpose(name)
+    for alias, name in _KEY_PROBES.items()
+    if name in _PROBE_PURPOSES
+}
+VALIDATED_API_KEYS = frozenset(
+    alias for alias in _KEY_PROBES if alias.endswith("_API_KEY")
+)
+
 
 def _request(
     method: str,

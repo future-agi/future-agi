@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, within } from "src/utils/test-utils";
 import CodeEnvValues from "../forms/CodeEnvValues";
+import { envValuesNote } from "../../panels/preflightCopy";
 
 const mockUploadSecretFile = vi.fn();
 
@@ -287,6 +288,25 @@ describe("CodeEnvValues", () => {
     expect(screen.queryByTestId("credential-file-error")).toBeNull();
     expect(screen.getByTestId("credential-file-row")).toHaveTextContent(
       "vertex.json",
+    );
+  });
+
+  it("says the keys were found in the code and how to add others", () => {
+    renderEnv({ onSecretFiles: vi.fn(), secretFiles: [] });
+
+    expect(screen.getByTestId("env-scan-note")).toHaveTextContent(
+      envValuesNote({ found: true, withCredentialFile: true }),
+    );
+    expect(screen.getByTestId("env-scan-note")).toHaveTextContent(
+      "We found these keys in your agent's code. If your agent needs other keys to run, add them with Paste .env, Upload .env, Upload credential file or Add a value.",
+    );
+  });
+
+  it("says no keys were found when the scan names none", () => {
+    renderEnv({ names: [], requiredNames: [] });
+
+    expect(screen.getByTestId("env-scan-note")).toHaveTextContent(
+      "We didn't find any keys in your agent's code. If your agent needs keys to run, add them with Paste .env, Upload .env or Add a value.",
     );
   });
 });

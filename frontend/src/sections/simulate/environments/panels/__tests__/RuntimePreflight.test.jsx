@@ -95,7 +95,8 @@ describe("RuntimePreflight", () => {
               },
               {
                 environment_name: "OPENAI_API_KEY",
-                purpose: "API key the agent's code reads",
+                provider: "OpenAI",
+                purpose: "OpenAI key for the agent's LLM",
                 required: true,
                 status: "configured",
               },
@@ -122,12 +123,60 @@ describe("RuntimePreflight", () => {
       screen.getByText("Key for the agent's provider"),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("API key the agent's code reads"),
+      screen.getByText("OpenAI key for the agent's LLM"),
     ).toBeInTheDocument();
     expect(screen.getByText("Warm cache")).toBeInTheDocument();
     expect(screen.getByText("Missing")).toBeInTheDocument();
     expect(screen.getAllByText("Provided")).toHaveLength(2);
     expect(screen.queryByText("target_provider")).toBeNull();
     expect(screen.queryByText("missing")).toBeNull();
+  });
+
+  it("names each missing key and what it is for, without a generic failure", () => {
+    render(
+      <RuntimePreflight
+        status="done"
+        result={{
+          ready_to_submit: false,
+          credentials: {
+            scanned_files: 2,
+            detected_connectors: [],
+            requirements: [
+              {
+                environment_name: "OPENAI_API_KEY",
+                provider: "OpenAI",
+                purpose: "OpenAI key for the agent's LLM",
+                required: true,
+                status: "missing",
+                message:
+                  "OpenAI key for the agent's LLM is missing. Add it to connect and build.",
+              },
+              {
+                environment_name: "DEEPGRAM_API_KEY",
+                provider: "Deepgram",
+                purpose: "Deepgram key for speech-to-text",
+                required: true,
+                status: "configured",
+              },
+            ],
+            credential_choices: [],
+            probe: [],
+          },
+        }}
+      />,
+    );
+
+    expect(
+      screen.getByText("Add 1 required key to continue"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "OpenAI key for the agent's LLM is missing. Add it to connect and build.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Deepgram key for speech-to-text"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Credentials need attention")).toBeNull();
   });
 });

@@ -4160,6 +4160,7 @@ def check_creation_credentials(
         scan["scanned_files"],
         scan["required_files"],
         scan["api_keys"],
+        scan["optional_api_keys"],
         scan_required_envs=_scan_required_env_names(
             organization, payload, workspace_id=workspace_id
         ),

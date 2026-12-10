@@ -14,6 +14,8 @@ import {
 } from "src/api/agents/agentConnect";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import RuntimePreflight from "src/sections/simulate/environments/panels/RuntimePreflight";
+import DisabledReason from "src/sections/simulate/environments/components/DisabledReason";
+import { DISABLED_FALLBACK } from "src/sections/simulate/environments/panels/preflightCopy";
 import { CONNECTED_AGENTS_PATH } from "../agentsTabs";
 import { AgentDetails, FoundAgents } from "./ConnectAgentSteps";
 import useSoleAgentPick from "./useSoleAgentPick";
@@ -551,24 +553,34 @@ export default function UploadConnectFlow({
             ? "Fix what preflight found, then run it again"
             : "Run preflight first"
           : "We read the agent once it's connected";
+    const connectBlocked = !name.trim() || projectMissing || !connectable;
+    const connectDisabled =
+      connectBlocked ||
+      !canConnect ||
+      connect.isPending ||
+      Boolean(projectConflict?.activePoller);
     action = (
-      <Button
-        variant="contained"
-        color="primary"
-        disabled={
-          !name.trim() ||
-          projectMissing ||
-          !connectable ||
-          !canConnect ||
-          connect.isPending ||
-          Boolean(projectConflict?.activePoller)
+      <DisabledReason
+        disabled={connectDisabled && !connect.isPending}
+        reason={
+          !canConnect
+            ? "You don't have permission to connect agents"
+            : connectBlocked
+              ? hint
+              : DISABLED_FALLBACK
         }
-        onClick={() => connectAgent(false)}
-        endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={14} />}
-        sx={ACTION_SX}
       >
-        Connect agent
-      </Button>
+        <Button
+          variant="contained"
+          color="primary"
+          disabled={connectDisabled}
+          onClick={() => connectAgent(false)}
+          endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={14} />}
+          sx={ACTION_SX}
+        >
+          Connect agent
+        </Button>
+      </DisabledReason>
     );
   }
 
