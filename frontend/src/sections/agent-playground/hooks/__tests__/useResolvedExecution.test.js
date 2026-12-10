@@ -290,6 +290,114 @@ describe("useResolvedExecution", () => {
   });
 
   // -----------------------------------------------------------------------
+  // Run status of a step two sub-agent levels down (resolvedRunStatus)
+  // -----------------------------------------------------------------------
+  // The p__i__g fixture above, with a status on each sub-agent's own run:
+  // `sg` is p's run and `sg-deep` is p__i's run. The walk reads these
+  // sub_graph statuses (useResolvedExecution.js:92-95), not the steps'
+  // node_execution, which stay "running" here.
+  //
+  // Of the four cases below, only (a) fails if the walk checked just the
+  // first level: (b), (c) and (d) expect what such a walk returns. Each of
+  // them guards a different regression, named in its comment.
+  const nested = (runStatus, outerStatus, innerStatus) => ({
+    status: runStatus,
+    nodes: [
+      {
+        id: "p",
+        type: "subgraph",
+        name: "Outer agent",
+        node_execution: { id: "ne-p", status: "running" },
+        sub_graph: {
+          id: "sg",
+          status: outerStatus,
+          nodes: [
+            {
+              id: "i",
+              type: "subgraph",
+              name: "Inner agent",
+              node_execution: { id: "ne-inner", status: "running" },
+              sub_graph: {
+                id: "sg-deep",
+                status: innerStatus,
+                nodes: [
+                  {
+                    id: "g",
+                    type: "atomic",
+                    name: "Grandchild",
+                    node_execution: { id: "ne-g", status: "running" },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      },
+    ],
+  });
+  const runStatusOf = (data) => run("p__i__g", data).resolvedRunStatus;
+
+  it("(a) gives the step the inner sub-agent's failure while the run and the outer sub-agent go on", () => {
+    // A walk that checked only the first level would see `sg` running and
+    // return the run's "running" (useResolvedExecution.js:97), so the step
+    // would keep polling. A "failed" run status stops it polling
+    // (NodeOutputDetail.test.jsx, "does not poll a RUNNING step row once the
+    // run is failed").
+    const data = nested("running", "running", "failed");
+    expect(run("p__i__g", data)).toMatchObject({
+      nodeExecutionId: "ne-g",
+      resolvedExecutionId: "sg-deep",
+      resolvedRunStatus: "failed",
+    });
+  });
+
+  it.each([["running"], [undefined], ["success"]])(
+    "(b) stops at the outer sub-agent's failure whatever the inner one reports (%s)",
+    (innerStatus) => {
+      // Fails on a walk that reads only the innermost sub-agent, or that
+      // walks on past the first finished level.
+      expect(runStatusOf(nested("running", "failed", innerStatus))).toBe(
+        "failed",
+      );
+    },
+  );
+
+  it.each([
+    ["running", "running"],
+    [undefined, undefined],
+    ["running", undefined],
+    [undefined, "running"],
+    ["PENDING", "running"],
+  ])(
+    "(c) keeps the run's running status while the sub-agents are live or report none (%s, %s)",
+    (outerStatus, innerStatus) => {
+      // Fails if a missing sub-agent status counted as finished: without the
+      // `ownerStatus &&` guard (useResolvedExecution.js:95) the walk would
+      // return undefined.
+      expect(runStatusOf(nested("running", outerStatus, innerStatus))).toBe(
+        "running",
+      );
+    },
+  );
+
+  it.each([
+    ["running", "running"],
+    ["running", "failed"],
+    ["failed", "running"],
+    [undefined, undefined],
+  ])(
+    "(d) returns a finished run's own status whatever the sub-agents report (%s, %s)",
+    (outerStatus, innerStatus) => {
+      // Fails if the walk also ran for a finished run (the early return at
+      // useResolvedExecution.js:88-89): ("running", "failed") and
+      // ("failed", "running") would then give "failed".
+      expect(runStatusOf(nested("success", outerStatus, innerStatus))).toBe(
+        "success",
+      );
+    },
+  );
+
+  // -----------------------------------------------------------------------
   // Memoization
   // -----------------------------------------------------------------------
   it("returns stable references when inputs do not change", () => {

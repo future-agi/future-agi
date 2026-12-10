@@ -67,6 +67,31 @@ describe("Changes tab", () => {
       await screen.findByText("<!-- fix-ready-archive-c2 -->"),
     ).toBeInTheDocument();
   });
+
+  it("shows a loading state and an error state with Retry when patch fetch fails", async () => {
+    const user = userEvent.setup();
+    const real = axios.get.getMockImplementation();
+    let fail = true;
+    axios.get.mockImplementation((url, config) =>
+      /\/patch\//.test(url) && fail
+        ? Promise.reject(new Error("network"))
+        : real(url, config),
+    );
+    try {
+      wrap(<FixChangesTab fix={byId("fix-ready-archive")} />);
+      expect(
+        screen.getByRole("progressbar", { name: "Loading the change" }),
+      ).toBeInTheDocument();
+      expect(
+        await screen.findByText("Could not load the change"),
+      ).toBeInTheDocument();
+      fail = false;
+      await user.click(screen.getByRole("button", { name: "Retry" }));
+      expect(await screen.findByText("instructions.md")).toBeInTheDocument();
+    } finally {
+      axios.get.mockImplementation(real);
+    }
+  });
 });
 
 describe("Cost tab", () => {

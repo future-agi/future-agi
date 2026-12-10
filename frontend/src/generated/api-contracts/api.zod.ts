@@ -9545,9 +9545,9 @@ export const ApiCapabilitiesListResponse = zod.object({
 });
 
 /**
- * Public deployment mode, host update status capability and, off Future AGI
-Cloud, the URLs SDKs send API calls and spans to (``sdk_urls``): the first
-run screen shows them before anyone has signed in.
+ * Public deployment mode, host update status capability and, off production
+Future AGI Cloud, the URLs SDKs send API calls and spans to (``sdk_urls``):
+the first run screen shows them before anyone has signed in.
  */
 export const apiDeploymentInfoListResponseStatusDefault = true;
 
@@ -9559,7 +9559,7 @@ export const ApiDeploymentInfoListResponse = zod.object({
     sdk_urls: zod.union([
       zod.object({
         api_url: zod.string().min(1),
-        traces_url: zod.string().min(1),
+        traces_url: zod.string(),
       }),
       zod.null(),
     ]),
@@ -55924,6 +55924,14 @@ export const SimulateAgentDefinitionsReadResponse = zod.object({
         .optional(),
     })
     .optional(),
+  tracing_setup: zod
+    .object({
+      entry: zod.union([zod.string().min(1), zod.null()]).optional(),
+      instrumentor_packages: zod.array(zod.string().min(1)).optional(),
+      github_write_access: zod.boolean().optional(),
+      github_app_configured: zod.boolean().optional(),
+    })
+    .optional(),
 });
 
 /**
@@ -66456,9 +66464,8 @@ export const SimulateApiAgentPromptOptimiserTrialTrialScenariosResponse =
   });
 
 /**
- * Accept a multipart audio upload and hand it to the shared voice
-storage helper (``upload_audio_to_s3``). Matches the pattern the
-LiveKit and Vapi voice services already use for their recordings.
+ * A request body above the file limit plus the multipart allowance returns 413.
+ * @summary Store one multipart recording from its temporary file.
  */
 export const SimulateApiAlkSimulateCallExecutionsRecordingUploadParams =
   zod.object({
@@ -77849,6 +77856,18 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
           .optional()
           .describe(
             "The run's Stop and how far it got confirmed; null for a run never stopped.",
+          ),
+        status_reason: zod
+          .enum([
+            "stopped",
+            "timed_out",
+            "usage_limit",
+            "platform_error",
+            "could_not_start",
+          ])
+          .optional()
+          .describe(
+            "Why a failed or cancelled run ended (stopped, timed_out, usage_limit, platform_error, could_not_start); null for live, completed, or unclassified runs.",
           ),
         selected_scenario_keys: zod
           .array(zod.string().min(1))
@@ -103642,6 +103661,12 @@ Query Parameters:
 - search: search string to filter run tests by name
 - limit: number of items per page (default: 10)
 - page: page number (default: 1)
+- simulation_type: filter by source type (RunTest.SourceTypes values:
+    'agent_definition' or 'prompt')
+- prompt_template_id: filter by prompt template ID (used when
+    simulation_type is 'prompt')
+- agent_type: filter by agent type ('voice' or 'text'); 'text' also
+    matches prompt simulations
 - summary: return the bounded list-card representation
  */
 export const simulateApiRunTestsListQuerySearchDefault = ``;
@@ -103658,6 +103683,10 @@ export const SimulateApiRunTestsListQueryParams = zod.object({
   simulation_type: zod
     .enum(["", "agent_definition", "prompt"])
     .default(simulateApiRunTestsListQuerySimulationTypeDefault),
+  agent_type: zod
+    .enum(["voice", "text"])
+    .optional()
+    .describe("Filter by agent type. Text includes prompt simulations."),
   prompt_template_id: zod.string().uuid().optional(),
   page: zod
     .number()
@@ -106432,6 +106461,8 @@ Query Parameters:
     'agent_definition' or 'prompt')
 - prompt_template_id: filter by prompt template ID (used when
     simulation_type is 'prompt')
+- agent_type: filter by agent type ('voice' or 'text'); 'text' also
+    matches prompt simulations
 - summary: return the bounded list-card representation
  */
 export const simulateRunTestsListQuerySearchDefault = ``;
@@ -106448,6 +106479,10 @@ export const SimulateRunTestsListQueryParams = zod.object({
   simulation_type: zod
     .enum(["", "agent_definition", "prompt"])
     .default(simulateRunTestsListQuerySimulationTypeDefault),
+  agent_type: zod
+    .enum(["voice", "text"])
+    .optional()
+    .describe("Filter by agent type. Text includes prompt simulations."),
   prompt_template_id: zod.string().uuid().optional(),
   page: zod
     .number()
@@ -108424,10 +108459,12 @@ export const SimulateRunTestsExecuteCreateResponse = zod.object({
 Query Parameters:
 - search: search string to filter test executions by status or scenario name
 - status: filter by execution status
+- ids: optional comma-separated list of up to 100 run ids to include
 - limit: number of items per page (default: 10)
 - page: page number (default: 1)
-- summary: when true, each item carries only id, status and the pinned
-  versions, without reading the calls; search does not apply
+- summary: when true, each item carries id, status, agent version, stop,
+  status reason and the pinned versions, without reading the calls; search
+  does not apply
  */
 export const SimulateRunTestsExecutionsListParams = zod.object({
   run_test_id: zod.string(),
@@ -108687,6 +108724,36 @@ export const SimulateRunTestsExecutionsListResponse = zod.object({
           .nullish()
           .describe(
             "Calls of a settled run that did not finish (the resume and billing rule), by reason; null while the run is live, for a run with none, and for a run without per-call allocations.",
+          ),
+        status_reason: zod
+          .enum([
+            "stopped",
+            "timed_out",
+            "usage_limit",
+            "platform_error",
+            "could_not_start",
+          ])
+          .optional()
+          .describe(
+            "Why a failed or cancelled run ended (stopped, timed_out, usage_limit, platform_error, could_not_start); null for live, completed, or unclassified runs.",
+          ),
+        run_number: zod
+          .number()
+          .optional()
+          .describe(
+            "1-based chronological ordinal of the run within its run test.",
+          ),
+        default_baseline: zod
+          .object({
+            id: zod.string().uuid().optional(),
+            run_number: zod.number().optional(),
+            graded_pass_rate: zod.number().optional(),
+            scenario_pass_rate: zod.number().optional(),
+            scenarios_flaky: zod.number().optional(),
+          })
+          .optional()
+          .describe(
+            "Earliest completed, scored run on the same environment and scenario version pin; null for unpinned runs or pins with no scored candidate.",
           ),
       }),
     )
@@ -115207,6 +115274,18 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
       .optional()
       .describe(
         "The run's Stop and how far it got confirmed; null for a run never stopped.",
+      ),
+    status_reason: zod
+      .enum([
+        "stopped",
+        "timed_out",
+        "usage_limit",
+        "platform_error",
+        "could_not_start",
+      ])
+      .optional()
+      .describe(
+        "Why a failed or cancelled run ended (stopped, timed_out, usage_limit, platform_error, could_not_start); null for live, completed, or unclassified runs.",
       ),
     selected_scenario_keys: zod
       .array(zod.string().min(1))

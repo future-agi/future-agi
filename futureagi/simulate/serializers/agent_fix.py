@@ -973,10 +973,16 @@ class AgentFixRunSerializer(serializers.ModelSerializer):
     )
     def get_check_runs(self, fix_run: AgentFixRun) -> list[dict[str, Any]]:
         """The base version's runs; each candidate lists its own."""
+        preloaded: dict[UUID, list[HostedHarnessJob]] | None = self.context.get(
+            "base_check_runs_by_run"
+        )
+        runs = (
+            preloaded[fix_run.id]
+            if preloaded is not None and fix_run.id in preloaded
+            else base_check_runs(fix_run)
+        )
         return list(
-            AgentFixCheckRunSerializer(
-                base_check_runs(fix_run), many=True, context=self.context
-            ).data
+            AgentFixCheckRunSerializer(runs, many=True, context=self.context).data
         )
 
     def to_representation(self, fix_run: AgentFixRun) -> dict:

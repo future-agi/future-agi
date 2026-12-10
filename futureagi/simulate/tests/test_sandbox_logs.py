@@ -2923,6 +2923,103 @@ class TestPR5700ReviewAndCIRegressions:
             assert "sk-proj-1234567890abcdefghijklmnop" not in step["id"]
             assert "[REDACTED]" in step["name"]
 
+    def test_epoch_logs_strip_internal_engine_footers_and_sandbox_paths(
+        self, organization, workspace, fake_storage
+    ):
+        env, _ = create_hosted_job(
+            organization,
+            _payload(),
+            idempotency_key=f"ep-clean-{uuid.uuid4().hex[:8]}",
+            workspace=workspace,
+        )
+        agent_def = AgentDefinition.objects.create(
+            agent_name="ep-clean-agent",
+            agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+            inbound=True,
+            organization=organization,
+            workspace=workspace,
+        )
+        version = AgentVersion.objects.create(
+            agent_definition=agent_def,
+            version_number=1,
+            commit_message="test",
+            organization=organization,
+            workspace=workspace,
+        )
+        fix_run = AgentFixRun.objects.create(
+            organization=organization,
+            workspace=workspace,
+            environment=env,
+            base_agent_version=version,
+            state=AgentFixRun.State.FAILED,
+            failure={
+                "code": "fix_engine_failed",
+                "message": "the engine hit an error it could not recover from",
+            },
+            started_at=timezone.now() - timedelta(minutes=2),
+            finished_at=timezone.now(),
+            request=FixRequest(
+                target_scenario_keys=["s1"],
+                failing_sub_goals=["g1"],
+                surfaces=[Surface.PROMPT],
+                budget_usd=5,
+                max_minutes=30,
+            ).model_dump(mode="json"),
+        )
+        diag_key = f"harness-diagnostics/{organization.id}/epoch/{fix_run.id}/attempt-1.json.gz"
+        _put_raw_diagnostics(
+            fake_storage,
+            diag_key,
+            {
+                "sandbox_id": "sbx-ep-clean",
+                "exit_code": 0,
+                "entrypoint_log": "\n".join(
+                    [
+                        "✓ Bind source (0s, $0.00 spent) agent-version/abc@HEAD",
+                        'Failed for infrastructure reasons: 179 of 180 scenario runs in "baseline" failed to run: the trial ended errored',
+                        "  spend $1.60 of $50: platform $1.596, baseline $0.000",
+                        "  receipts: 3 sealed, chain verifies, an edited copy is detected",
+                        "  record: /home/svc-control/agent-fix/home/runs/fix-launch-0/improvement.json",
+                        "improve.mjs exited (1) before the fix ended: 504",
+                        "A platform call failed; trying again on the next turn: POST report/ answered 504",
+                        "Reported the ending: failed",
+                        "Error reading /home/svc-control/agent-fix/tmp/work.txt",
+                    ]
+                ),
+                "process_logs": "",
+            },
+        )
+        fix_run.engine_notes = {
+            "_diagnostics": {
+                "object_key": diag_key,
+                "sandbox_id": "sbx-ep-clean",
+                "attempt": 1,
+                "exit_code": 0,
+                "cleaned_at": timezone.now().isoformat(),
+            }
+        }
+        fix_run.save(update_fields=["engine_notes", "updated_at"])
+
+        logs = build_epoch_sandbox_logs(fix_run)
+        assert logs["available"] is True
+        messages = [
+            entry["message"] for step in logs["steps"] for entry in step["entries"]
+        ]
+        joined = "\n".join(messages)
+        assert "✓ Bind source" in joined
+        assert '179 of 180 scenario runs in "baseline" failed to run' in joined
+        assert "reading [sandbox]" in joined
+        for leaked in (
+            "improvement.json",
+            "/home/svc-control/",
+            "Reported the ending:",
+            "spend $1.60 of $50",
+            "receipts: 3 sealed",
+            "improve.mjs exited",
+            "A platform call failed; trying again",
+        ):
+            assert leaked not in joined
+
     def test_epoch_logs_number_relaunched_candidates_sequentially(
         self, organization, workspace, fake_storage
     ):

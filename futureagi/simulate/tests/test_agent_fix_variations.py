@@ -4,6 +4,7 @@ version fails, and leaves the environment's suite, drafts and dataset as they we
 
 import json
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -245,20 +246,41 @@ class TestTheBuilderMessage:
         command = _command(fix_run)
 
         assert command.payload["from_platform"] is True
+        assert command.payload["land_on_turn_complete"] is True
         assert command.payload["_origin"] == "fix"
         assert command.payload["_fix_run_id"] == str(fix_run.id)
         assert f"1. {PARENT}: refunded" in command.content
         assert "<parent key>-var1, <parent key>-var2, <parent key>-var3" in (
             command.content
         )
+        assert "Write every variation in this turn" not in command.content
         # The builder's memory outlives its workspace: it must not answer from it.
-        assert "even if you remember writing variations before" in command.content
+        assert (
+            "even if you remember writing variations before: none of them is in this workspace"
+            in command.content
+        )
+        assert 'read_skill("write-variations")' in command.content
+        assert "load `write-scenarios` only if `write-variations` is unavailable" in (
+            command.content
+        )
+        assert "scenario_writer" in command.content
+        assert "setup.py" in command.content
+        assert "ready.py" in command.content
+        assert "do not call `save_changes`" in command.content
         # ALK refuses a scenario whose coverage and sub-goals both equal another's, so
         # a variation keeps the failure's levels and moves to a cell of its own.
         assert "coverage cell of its own" in command.content
         assert "interface, interaction or counterparty" in command.content
         assert "sub_goals, use_case, max_turns" in command.content
         assert "sub_goals, use_case, coverage" not in command.content
+        lines = command.content.splitlines()
+        header = lines.index(f"1. {PARENT}: refunded")
+        inlined = json.loads(lines[header + 1])
+        assert inlined == {
+            "name": NAMES[0],
+            "sub_goals": ["refunded"],
+            "instruction": f"call about {NAMES[0]}",
+        }
         assert fix_run.step == FixStep.VARIATIONS
         builder.assert_called_once()
         # Asked once, however often the step is looked at.
@@ -268,6 +290,220 @@ class TestTheBuilderMessage:
                 client_request_id=command.client_request_id
             ).count()
             == 1
+        )
+
+    def test_inlines_compact_parent_authoring_fields_without_reading_storage(
+        self, source_run, user
+    ):
+        rich_parent = {
+            "scenario_key": PARENT,
+            "name": "Refund Damaged Item",
+            "folder": f"scenarios/{PARENT}",
+            "use_case": "refunds",
+            "max_turns": 12,
+            "keywords": ["refund", "damaged"],
+            "sub_goals": ["refunded"],
+            "coverage": {"task": "refund", "interface": "phone"},
+            "persona": {"name": "Asha", "tone": "direct"},
+            "instruction": "Ask for a refund on damaged item ORD-42.",
+            "solution": [{"tool": "issue_refund"}],
+            "fixture": {"order_id": "ORD-42"},
+            "setup_code": "def setup(world):\n    world.add_order('ORD-42')\n",
+            "ready_code": "def ready(world):\n    return True\n",
+            "negative_controls": ["never refund without verifying order"],
+            "surface_task": {"kind": "voice"},
+            "actors": [{"role": "caller", "id": "asha"}],
+            "faults": [{"tool": "lookup_order", "mode": "timeout"}],
+            "starts_with": "caller",
+            "pre_run": [{"role": "user", "content": "hi"}],
+            "background_noise": False,
+            "call_direction": "inbound",
+            "caller_awareness": "aware",
+            "answered_by": "agent",
+            "voicemail_style": "none",
+            "limits": {"max_calls": 1},
+            "variables": {"currency": "USD"},
+            # Empty or non-authoring fields are omitted.
+            "empty_text": "",
+            "empty_list": [],
+            "empty_dict": {},
+            "empty_none": None,
+            "tests": "legacy test summary",
+            "unexpected_blob": "ignored",
+        }
+        suite_version = source_run.suite_version
+        suite_version.documents = {
+            **(suite_version.documents or {}),
+            "scenarios": [rich_parent],
+        }
+        suite_version.save(update_fields=["documents"])
+        fix_run = launch_fix_run(
+            source_run,
+            target_scenario_keys=[PARENT],
+            surfaces=[Surface.PROMPT],
+            locked_paths=[],
+            budget_usd=5.0,
+            max_minutes=30,
+            user=user,
+        )
+
+        with (
+            patch.object(
+                archives, "get_archive", side_effect=AssertionError("storage read")
+            ),
+            patch.object(
+                drafts, "piece_files", side_effect=AssertionError("storage read")
+            ),
+        ):
+            assert variations.advance(str(fix_run.id)) == VariationsStep.WRITING
+
+        lines = _command(fix_run).content.splitlines()
+        header = lines.index(f"1. {PARENT}: refunded")
+        inlined = json.loads(lines[header + 1])
+        assert inlined["instruction"] == rich_parent["instruction"]
+        assert inlined["persona"] == rich_parent["persona"]
+        assert inlined["sub_goals"] == ["refunded"]
+        assert inlined["solution"] == rich_parent["solution"]
+        assert inlined["setup_code"] == rich_parent["setup_code"]
+        assert inlined["ready_code"] == rich_parent["ready_code"]
+        assert inlined["negative_controls"] == rich_parent["negative_controls"]
+        assert inlined["background_noise"] is False
+        assert inlined["variables"] == {"currency": "USD"}
+        assert set(inlined) == {
+            "name",
+            "folder",
+            "use_case",
+            "max_turns",
+            "keywords",
+            "sub_goals",
+            "coverage",
+            "persona",
+            "instruction",
+            "solution",
+            "fixture",
+            "setup_code",
+            "ready_code",
+            "negative_controls",
+            "surface_task",
+            "actors",
+            "faults",
+            "starts_with",
+            "pre_run",
+            "background_noise",
+            "call_direction",
+            "caller_awareness",
+            "answered_by",
+            "voicemail_style",
+            "limits",
+            "variables",
+        }
+
+    def test_parent_documents_indexes_token_fallback_and_caps_oversized_blobs(
+        self, source_run, user
+    ):
+        real_instruction = "Verify order ORD-99 before issuing a refund."
+        real_setup = "def setup(world):\n    world.seed_orders(3)\n"
+        suite_version = source_run.suite_version
+        suite_version.documents = {
+            **(suite_version.documents or {}),
+            "scenarios": [
+                {
+                    "name": "Refund Case",
+                    "instruction": real_instruction,
+                    "setup_code": real_setup,
+                    "sub_goals": ["refunded"],
+                    "fixture": {
+                        "screenshot": "data:image/png;base64," + "A" * 25_000,
+                        "blob": "X" * 25_000,
+                    },
+                },
+                {
+                    "name": "Display Title",
+                    "folder": "scenarios/Folder-Only",
+                    "instruction": "Matched via folder slug.",
+                },
+            ],
+        }
+        suite_version.save(update_fields=["documents"])
+        fix_run = launch_fix_run(
+            source_run,
+            target_scenario_keys=[PARENT],
+            surfaces=[Surface.PROMPT],
+            locked_paths=[],
+            budget_usd=5.0,
+            max_minutes=30,
+            user=user,
+        )
+
+        docs = variations._parent_documents(fix_run)
+        assert "refund_case" in docs
+        assert "refund case" in docs
+        assert docs["folder_only"]["instruction"] == "Matched via folder slug."
+        assert docs["refund_case"]["instruction"] == real_instruction
+        assert docs["refund_case"]["setup_code"] == real_setup
+        assert "omitted base64 data URI" in docs["refund_case"]["fixture"]["screenshot"]
+        assert len(variations._parent_json(docs["refund_case"])) <= (
+            variations._MAX_PARENT_DOCUMENT_CHARS
+        )
+
+        message = variations._message({"refund-case": ["refunded"]}, documents=docs)
+        lines = message.splitlines()
+        header = lines.index("1. refund-case: refunded")
+        assert json.loads(lines[header + 1])["instruction"] == real_instruction
+
+        oversized_core = variations._compact_parent_document(
+            {
+                "name": "Huge",
+                "keywords": ["refund"],
+                "sub_goals": ["refunded"],
+                "ready_code": "R" * 400,
+                "setup_code": "B" * 400,
+                "instruction": "A" * 400,
+            },
+            max_chars=650,
+        )
+        assert oversized_core["name"] == "Huge"
+        assert oversized_core["keywords"] == ["refund"]
+        assert oversized_core["sub_goals"] == ["refunded"]
+        assert "omitted:" in oversized_core["ready_code"]
+        assert "omitted:" in oversized_core["setup_code"]
+        assert oversized_core["instruction"].startswith("A" * 100)
+        assert len(variations._parent_json(oversized_core)) <= 650
+
+    def test_falls_back_cleanly_when_suite_version_or_documents_lacks_parent(
+        self, source_run, user
+    ):
+        suite_version = source_run.suite_version
+        suite_version.documents = {
+            "scenarios": [{"scenario_key": "other-case", "instruction": "other"}]
+        }
+        suite_version.save(update_fields=["documents"])
+        fix_run = launch_fix_run(
+            source_run,
+            target_scenario_keys=[PARENT],
+            surfaces=[Surface.PROMPT],
+            locked_paths=[],
+            budget_usd=5.0,
+            max_minutes=30,
+            user=user,
+        )
+
+        assert variations.advance(str(fix_run.id)) == VariationsStep.WRITING
+        content = _command(fix_run).content
+        assert content.endswith(
+            f"Parents (key: the sub-goals that did not hold):\n1. {PARENT}: refunded"
+        )
+        assert "other-case" not in content
+
+        assert variations._parent_documents(SimpleNamespace(source_run=None)) == {}
+        assert (
+            variations._parent_documents(
+                SimpleNamespace(source_run=SimpleNamespace(suite_version=None))
+            )
+            == {}
+        )
+        assert variations._message({PARENT: ["refunded"]}, documents={}).endswith(
+            f"Parents (key: the sub-goals that did not hold):\n1. {PARENT}: refunded"
         )
 
     def test_a_builder_turn_that_failed_ends_the_fix_with_its_reason(self, fix_run):

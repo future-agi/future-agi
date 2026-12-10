@@ -415,6 +415,9 @@ class InviteCreateAPIView(APIView):
                             "invited_by": user,
                         },
                     )
+                    if not created:
+                        # Re-invite: the new email gets a full validity period.
+                        invite.refresh_expiration()
                     invite_id = invite.id
 
                     self._dual_write_legacy(
@@ -1311,30 +1314,23 @@ class MemberRemoveAPIView(APIView):
                 target_membership.is_active = False
                 target_membership.save(update_fields=["is_active"])
 
-                # Soft-deactivate workspace memberships linked via org_membership FK
-                WorkspaceMembership.objects.filter(
-                    organization_membership=target_membership,
+                # Removal covers the member's seats in this organization,
+                # including legacy seats without an organization_membership FK.
+                WorkspaceMembership.no_workspace_objects.filter(
+                    user_id=target_membership.user_id,
+                    workspace__organization=organization,
                     is_active=True,
                 ).update(is_active=False)
-
-                # Also deactivate ws memberships not linked via org_membership FK
-                # (covers legacy rows where organization_membership was never set)
-                if target_user:
-                    WorkspaceMembership.objects.filter(
-                        user=target_user,
-                        workspace__organization=organization,
-                        is_active=True,
-                    ).update(is_active=False)
 
                 # Removal ends any invite still open for this person here, so
                 # a later invite starts fresh and brings a removed member back.
                 pending_invites.update(status=InviteStatus.CANCELLED)
 
             if target_user:
-                # Invalidate session cache
                 from accounts.views.workspace_management import clear_user_redis_cache
 
-                clear_user_redis_cache(target_user.id)
+                # A cache refill must see the committed membership changes.
+                transaction.on_commit(lambda: clear_user_redis_cache(target_user.id))
 
         # Audit log (inline, since delete signals won't fire for soft-deactivate)
         log_audit(
