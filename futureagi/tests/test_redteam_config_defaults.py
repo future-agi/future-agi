@@ -206,7 +206,7 @@ class TestComposeAndClickHouseHardening:
 
 
 class TestSettingsSecurityDefaults:
-    def test_valid_production_config_boots_with_json_redis_serializer(self):
+    def test_valid_production_config_boots_with_signed_safe_redis_serializer(self):
         res = _load_prod_settings(
             "s.CACHES['default']['OPTIONS'].get('SERIALIZER')",
             **_VALID_PROD_ENV,
@@ -214,8 +214,47 @@ class TestSettingsSecurityDefaults:
         assert res.returncode == 0, res.stderr
         assert (
             res.stdout.splitlines()[-1]
-            == "django_redis.serializers.json.JSONSerializer"
+            == "tfc.utils.redis_serializer.SignedSafeCacheSerializer"
         )
+
+    def test_signed_safe_redis_serializer_json_fastpath_and_forged_pickle_rejected(self):
+        import pickle
+        from datetime import datetime, timezone
+        from decimal import Decimal
+        from uuid import uuid4
+
+        from tfc.utils.redis_serializer import SignedSafeCacheSerializer
+
+        ser = SignedSafeCacheSerializer({})
+
+        # Pure JSON values use the JSON fast path (no pickle ever written)
+        raw_json = ser.dumps({"k": [1, True, "ok", None]})
+        assert raw_json.startswith(b"v2:json:")
+        assert ser.loads(raw_json) == {"k": [1, True, "ok", None]}
+
+        # Legacy Python/Django objects round-trip with exact types under HMAC tag
+        uid = uuid4()
+        now = datetime(2026, 12, 10, 6, 40, tzinfo=timezone.utc)
+        obj = {"id": uid, "ts": now, "amt": Decimal("12.34"), "tags": ("a", "b")}
+        raw_hmac = ser.dumps(obj)
+        assert raw_hmac.startswith(b"v2:hmac:")
+        assert ser.loads(raw_hmac) == obj
+
+        # Forged unsigned raw pickle MUST be rejected without invoking __reduce__
+        executed = []
+
+        class _Boom:
+            def __reduce__(self):
+                return (executed.append, ("pwned",))
+
+        forged = pickle.dumps(_Boom())
+        assert ser.loads(forged) is None
+        assert executed == []
+
+        # Tampered HMAC tag MUST also be rejected without invoking __reduce__
+        tampered = b"v2:hmac:" + (b"0" * 64) + b":" + forged
+        assert ser.loads(tampered) is None
+        assert executed == []
 
     @pytest.mark.parametrize("env_type", ["local", "production", "staging"])
     @pytest.mark.parametrize(
