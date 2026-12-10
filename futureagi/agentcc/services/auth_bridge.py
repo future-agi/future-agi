@@ -224,12 +224,16 @@ def revoke_key(api_key):
     """
     Revoke an API key on the Go gateway and mark it locally as revoked.
 
-    Django is always marked REVOKED (security-first). If the gateway is
-    unreachable, ``gateway_failed`` is returned as True so the caller
+    Django is marked REVOKED first, so a sync pull that runs while the
+    gateway call is in flight never sees the key as active. If the gateway
+    is unreachable, ``gateway_failed`` is returned as True so the caller
     can surface a warning to the user.
 
     Returns (AgentccAPIKey, gateway_failed: bool).
     """
+    api_key.status = AgentccAPIKey.REVOKED
+    api_key.save(update_fields=["status", "updated_at"])
+
     gateway_failed = False
     try:
         client = get_gateway_client()
@@ -241,8 +245,6 @@ def revoke_key(api_key):
         )
         gateway_failed = True
 
-    api_key.status = AgentccAPIKey.REVOKED
-    api_key.save(update_fields=["status", "updated_at"])
     return api_key, gateway_failed
 
 

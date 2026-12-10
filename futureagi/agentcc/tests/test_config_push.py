@@ -125,7 +125,7 @@ class TestTransformGuardrailsProviderDefaults:
             ("lasso-guard", "lasso"),
             ("crowdstrike-aidr", "crowdstrike"),
             ("zscaler-guard", "zscaler"),
-            ("tool-permissions", "tool_permissions"),
+            ("tool-permissions", "tool_permission"),
             ("mcp-security", "mcp_security"),
         ],
     )
