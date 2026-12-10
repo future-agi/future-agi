@@ -30,7 +30,8 @@ CORPUS_OUTPUTS = [
     None,
     *("pass", " PASS", "Passed", "fail", "FAILED ", "failed", "true", "False"),
     *("yes", "No", "success", "unsuccessful", "safe", " Unsafe ", "maybe", ""),
-    *("SAFE　", " unsafe ", "safe "),
+    # Spaces outside ASCII, spelt by code point so they stay visible.
+    *("SAFE" + chr(0x3000), chr(0x2028) + "unsafe" + chr(0x2000), "safe" + chr(0xA0)),
     "abc",
     True,
     False,
