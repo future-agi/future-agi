@@ -86,6 +86,9 @@ class ModelHandlerContext:
     thinking_budget: Optional[int] = None
     show_reasoning_process: Optional[bool] = None
 
+    # Whether api_key is the organization's key saved under AI Providers
+    uses_saved_provider_key: bool = False
+
     @classmethod
     def from_run_prompt(
         cls,
@@ -197,6 +200,10 @@ class HandlerResponse:
     # Response with thinking/reasoning content for value_info (old behavior)
     # When set, this is used in value_info["data"]["response"] instead of self.response
     data_response: Any = None
+
+    # The exception behind ``failure``, kept so the caller can tell a provider
+    # rejecting the key apart from other failures. Never part of value_info.
+    error: BaseException | None = field(default=None, repr=False, compare=False)
 
     @property
     def runtime(self) -> float:
@@ -335,6 +342,7 @@ class BaseModelHandler(ABC):
         start_time: float,
         metadata: Optional[Dict[str, Any]] = None,
         failure: Optional[str] = None,
+        error: BaseException | None = None,
     ) -> HandlerResponse:
         """
         Build a standardized HandlerResponse.
@@ -344,6 +352,7 @@ class BaseModelHandler(ABC):
             start_time: Request start time (from time.time())
             metadata: Optional metadata dict
             failure: Optional failure message
+            error: Optional exception behind ``failure``
 
         Returns:
             HandlerResponse instance
@@ -357,6 +366,7 @@ class BaseModelHandler(ABC):
             model=self.context.model,
             metadata=metadata or {},
             failure=failure,
+            error=error,
         )
 
     def _validate_response_not_empty(

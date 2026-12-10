@@ -38,8 +38,11 @@ import {
   fileDurations,
   checkStackImages,
   ghDownload,
+  ghDownloadAsync,
   ghJson,
   JOBS_PAGE_SIZE,
+  mapConcurrent,
+  RECEIPT_DOWNLOAD_CONCURRENCY,
   readRuntimeSkips,
   receiptArtifact,
   runAttempt,
@@ -798,6 +801,93 @@ test("a download cut short is fetched again until it matches its digest, in one 
       () =>
         ghDownload(["a/zip"], file, digest, {
           run: mismatch.run,
+          hash,
+          ...quiet(clock),
+        }),
+      new RegExp(`does not match ${digest}, after 14 tries in 300 s$`),
+    );
+    assert.equal(existsSync(file), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("mapConcurrent caps in-flight work, keeps result order, and waits for in-flight workers on error", async () => {
+  assert.ok(RECEIPT_DOWNLOAD_CONCURRENCY >= 2);
+  let active = 0;
+  let peak = 0;
+  const items = [10, 20, 30, 40, 50, 60, 70, 80];
+  const out = await mapConcurrent(items, 3, async (value, index) => {
+    active += 1;
+    peak = Math.max(peak, active);
+    await new Promise((resolve) => setTimeout(resolve, (items.length - index) * 2));
+    active -= 1;
+    return value * 2;
+  });
+  assert.equal(peak, 3);
+  assert.deepEqual(out, items.map((v) => v * 2));
+
+  // On failure: no new items are claimed after the error, and in-flight work
+  // finishes before mapConcurrent rejects so temp-dir cleanup cannot race.
+  const started = [];
+  let inflightFinished = false;
+  await assert.rejects(
+    () =>
+      mapConcurrent([0, 1, 2, 3, 4], 2, async (item) => {
+        started.push(item);
+        if (item === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 15));
+          inflightFinished = true;
+          return item;
+        }
+        if (item === 1) throw new Error("boom");
+        return item;
+      }),
+    /boom/,
+  );
+  assert.equal(inflightFinished, true);
+  assert.deepEqual(started, [0, 1]);
+  await assert.rejects(() => mapConcurrent([1], 0, async (x) => x), /positive integer/);
+});
+
+test("ghDownloadAsync retries transient failures and digest mismatches within one budget and cleans up on error", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "gh-download-async-"));
+  try {
+    const file = path.join(dir, "artifact.zip");
+    const whole = "whole async archive";
+    const sha = (data) => createHash("sha256").update(data).digest("hex");
+    const digest = `sha256:${sha(whole)}`;
+    const hash = async (target) => sha(readFileSync(target));
+    const asyncClock = () => {
+      const clock = fakeClock();
+      return {
+        ...clock,
+        sleep: async (ms) => {
+          clock.sleep(ms);
+        },
+      };
+    };
+    let clock = asyncClock();
+    const { run, calls } = fakeGh(
+      [1, "", CUT],
+      [0, "cut short", ""],
+      [0, whole, ""],
+    );
+    await ghDownloadAsync(["a/zip"], file, digest, {
+      run: async (...args) => run(...args),
+      hash,
+      ...quiet(clock),
+    });
+    assert.equal(readFileSync(file, "utf8"), whole);
+    assert.equal(calls.length, 3);
+    assert.deepEqual(clock.sleeps, [2000, 4000]);
+
+    clock = asyncClock();
+    const mismatch = fakeGh(...Array(14).fill([0, "bad bytes", ""]));
+    await assert.rejects(
+      () =>
+        ghDownloadAsync(["a/zip"], file, digest, {
+          run: async (...args) => mismatch.run(...args),
           hash,
           ...quiet(clock),
         }),
@@ -1685,8 +1775,9 @@ test("the jobs that retry GitHub reads have room for the retries", () => {
   // The receipts step: no retry pause after 540 s, one try in flight and
   // about 90 s of downloads, inside its own limit and then the job's.
   const receipts = jobs.report.steps.find(
-    (s) => s.run === "node scripts/shard-report.mjs receipts",
+    (s) => s.name === "Download verified shard and once-per-stack receipts",
   );
+  assert.match(receipts.run, /\bnode scripts\/shard-report\.mjs receipts\b/);
   assert.equal(receipts["timeout-minutes"], 13);
   assert.ok(
     API_RETRY_CUTOFF_SECONDS + API_ATTEMPT_TIMEOUT_SECONDS + 90 <= 13 * 60,
@@ -1870,7 +1961,6 @@ test("the E2E gate also requires the Skills receipts, or nothing needed to run",
   assert.deepEqual(receipts.needs, [
     "changes",
     "skill-packages",
-    "application-wheels",
     "skills",
     "campaign-executor",
     "skills-journeys",
@@ -1904,6 +1994,7 @@ test("the E2E gate also requires the Skills receipts, or nothing needed to run",
     const needs = Object.fromEntries(
       receipts.needs.map((id) => [id, { result: "success" }]),
     );
+    needs["skill-packages"].outputs = { application_result: "success" };
     needs.changes.outputs = { any: "true", journeys };
     Object.assign(needs, overrides);
     return (
@@ -1927,12 +2018,7 @@ test("the E2E gate also requires the Skills receipts, or nothing needed to run",
     false,
   );
   assert.equal(result({}, "[]"), false);
-  for (const id of [
-    "skill-packages",
-    "application-wheels",
-    "skills",
-    "campaign-executor",
-  ]) {
+  for (const id of ["skill-packages", "skills", "campaign-executor"]) {
     for (const outcome of ["failure", "skipped", "cancelled"]) {
       assert.equal(
         result({ [id]: { result: outcome } }, '["j3"]'),
@@ -1940,6 +2026,21 @@ test("the E2E gate also requires the Skills receipts, or nothing needed to run",
         `${id} ${outcome}`,
       );
     }
+  }
+  for (const outcome of ["failure", "skipped", "cancelled", ""]) {
+    assert.equal(
+      result(
+        {
+          "skill-packages": {
+            result: "success",
+            outputs: { application_result: outcome },
+          },
+        },
+        '["j3"]',
+      ),
+      false,
+      `skill-packages.outputs.application_result ${outcome}`,
+    );
   }
 });
 
@@ -2118,13 +2219,61 @@ test("the report job requires proof that the once-per-stack steps ran and passed
     "once-per-stack-${{ matrix.stack }}-attempt-${{ github.run_attempt }}",
   );
   assert.equal(upload.with["if-no-files-found"], "error");
+  // Report job uses sparse checkout of e2e/ only (no full monorepo checkout).
+  const checkout = jobs.report.steps.find((entry) =>
+    entry.uses?.startsWith("actions/checkout@"),
+  );
+  assert.equal(checkout.with["sparse-checkout"], "e2e");
   // A missing record fails the download; a record with a skip fails the check.
   const download = step(
     jobs.report,
     "Download verified shard and once-per-stack receipts",
   );
-  assert.equal(download.run, "node scripts/shard-report.mjs receipts");
+  assert.match(download.run, /\bnode scripts\/shard-report\.mjs receipts\b/);
+  assert.match(download.run, /\bnpx playwright test --list --reporter json\b/);
+  assert.match(download.run, /\bnpx playwright merge-reports --reporter html,json all-blob-reports\b/);
   assert.equal(download.if, undefined);
+  // Overlapped receipts + merge-reports + playwright --list must fail closed if
+  // ANY of the three commands exits non-zero.
+  const overlapDir = mkdtempSync(path.join(tmpdir(), "e2e-report-overlap-"));
+  try {
+    mkdirSync(path.join(overlapDir, "bin"));
+    writeFileSync(
+      path.join(overlapDir, "bin", "node"),
+      '#!/usr/bin/env bash\nexit "${FAKE_RECEIPTS_RC:-0}"\n',
+      { mode: 0o755 },
+    );
+    writeFileSync(
+      path.join(overlapDir, "bin", "npx"),
+      '#!/usr/bin/env bash\nif [[ "$*" == *"--list"* ]]; then exit "${FAKE_LIST_RC:-0}"; fi\nexit "${FAKE_MERGE_RC:-0}"\n',
+      { mode: 0o755 },
+    );
+    for (const [rcReceipts, rcMerge, rcList, expected] of [
+      [0, 0, 0, 0],
+      [7, 0, 0, 7],
+      [0, 8, 0, 8],
+      [0, 0, 9, 9],
+      [7, 0, 9, 7],
+    ]) {
+      const res = spawnSync("bash", ["-euo", "pipefail", "-c", download.run], {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PATH: `${path.join(overlapDir, "bin")}${path.delimiter}${process.env.PATH}`,
+          FAKE_RECEIPTS_RC: String(rcReceipts),
+          FAKE_MERGE_RC: String(rcMerge),
+          FAKE_LIST_RC: String(rcList),
+        },
+      });
+      assert.equal(
+        res.status,
+        expected,
+        `receipts=${rcReceipts} merge=${rcMerge} list=${rcList}: ${res.stderr}`,
+      );
+    }
+  } finally {
+    rmSync(overlapDir, { recursive: true, force: true });
+  }
   const check = step(
     jobs.report,
     "The flow catalog check and the SDK suites ran and passed",

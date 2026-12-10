@@ -7,6 +7,14 @@ import {
   waitFor,
 } from "src/utils/test-utils";
 
+vi.mock("../../sources/SourceReviewPanel", () => ({
+  default: ({ reviewId, acceptLabel }) => (
+    <div data-testid="source-review" data-review-id={reviewId}>
+      {acceptLabel}
+    </div>
+  ),
+}));
+
 const navigate = vi.fn();
 vi.mock("react-router-dom", async () => {
   const actual = await vi.importActual("react-router-dom");
@@ -77,6 +85,23 @@ beforeEach(() => {
 });
 
 describe("The copy's design", () => {
+  it("shows the existing source review before starting the copy's builder", () => {
+    const job = jobOf("queued", {
+      source_review: { id: "review-1", state: "ready" },
+    });
+    job.status.stage = "awaiting_source_review";
+    render(job);
+    expect(screen.getByText("Review the sources")).toBeInTheDocument();
+    expect(screen.getByTestId("source-review")).toHaveAttribute(
+      "data-review-id",
+      "review-1",
+    );
+    expect(
+      screen.getByText("Approve sources and customize copy"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Builder chat")).toBeNull();
+  });
+
   it("shows the change and where the copy comes from, beside the builder", () => {
     render(jobOf("running"));
 
@@ -200,14 +225,21 @@ describe("Validation progress and timeout recovery", () => {
   it("hides the previous validation status while a continued copy is queued", () => {
     const job = jobOf("queued");
     job.conversation = {
-      events: [{
-        kind: "authoring_activity",
-        sequence: 1,
-        payload: {
-          event_type: "design_validation_progress",
-          event: { phase: "postgres", completed: 30, total: 100, state: "failed" },
+      events: [
+        {
+          kind: "authoring_activity",
+          sequence: 1,
+          payload: {
+            event_type: "design_validation_progress",
+            event: {
+              phase: "postgres",
+              completed: 30,
+              total: 100,
+              state: "failed",
+            },
+          },
         },
-      }],
+      ],
     };
     render(job);
     expect(screen.queryByText("Validation stopped")).not.toBeInTheDocument();

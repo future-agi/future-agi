@@ -52,6 +52,9 @@ from tfc.utils.api_contracts import validated_request
 from tfc.utils.email import email_helper
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
+from tracer.services.derived_metrics.pg_response_hooks import (
+    cooperative_pg_response_writer,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -126,6 +129,7 @@ class WorkspaceManagementView(APIView):
                     "display_name": workspace.display_name,
                     "description": workspace.description,
                     "is_default": workspace.is_default,
+                    "allow_production_scenarios": workspace.allow_production_scenarios,
                     "member_count": member_count,
                     "created_at": workspace.created_at.strftime("%Y-%m-%d"),
                     "created_by": workspace.created_by.name,
@@ -153,22 +157,39 @@ class WorkspaceManagementView(APIView):
                 "Workspace detail POST is not supported; use /accounts/workspaces/ to create a workspace"
             )
 
-        user = request.user
         organization = resolve_org(request)
         if not organization:
             return self._gm.bad_request(
                 get_error_message("USER_ORGANIZATION_CONNECTION_ERROR")
             )
 
-        # Check permissions: only org-level OWNER/ADMIN can create workspaces
-        # Workspace admins cannot create new workspaces
-        org_role = resolve_org_role(user, organization)
-        has_org_permission = org_role and org_role in [
-            OrganizationRoles.OWNER,
-            OrganizationRoles.ADMIN,
-        ]
-
-        if not has_org_permission:
+        # Hold the creator's authority stable until all seats have been granted.
+        # Take the revision writer first, matching User.save's lock order.
+        with cooperative_pg_response_writer():
+            user = (
+                User.objects.select_for_update(no_key=True)
+                .filter(pk=request.user.pk, is_active=True)
+                .first()
+            )
+        if user is None:
+            return self._gm.forbidden_response(get_error_message("UNAUTHORIZED_ACCESS"))
+        memberships = OrganizationMembership.no_workspace_objects.filter(
+            user=user,
+            organization=organization,
+        ).select_for_update(no_key=True)
+        org_membership = memberships.first()
+        if org_membership is None:
+            # Order the legacy role check against the FK check on a first membership.
+            # Lock any membership that committed while we waited for the account.
+            User.objects.select_for_update().get(pk=user.pk)
+            org_membership = memberships.first()
+        if org_membership is None:
+            actor_level = user.get_membership_level(organization)
+        else:
+            actor_level = (
+                org_membership.level_or_legacy if org_membership.is_active else None
+            )
+        if actor_level is None or actor_level < Level.ADMIN:
             return self._gm.forbidden_response(get_error_message("UNAUTHORIZED_ACCESS"))
 
         workspace_name = request.validated_data.get("name")
@@ -226,6 +247,14 @@ class WorkspaceManagementView(APIView):
                 f"Invalid role. Must be either an organization-level role ({', '.join([r.value for r in organization_level_roles])}) or a workspace-level role ({', '.join([r.value for r in workspace_level_roles])})"
             )
 
+        invite_level = Level.STRING_TO_LEVEL.get(role)
+        if emails and (
+            invite_level is None or not can_invite_at_level(actor_level, invite_level)
+        ):
+            return self._gm.forbidden_response(
+                get_error_message("INVITE_LEVEL_FORBIDDEN"),
+            )
+
         try:
             if workspace_invite_has_deactivated_account(emails):
                 return self._gm.bad_request(get_error_message("CANNOT_INVITE_ADDRESS"))
@@ -240,9 +269,6 @@ class WorkspaceManagementView(APIView):
             )
 
             # Add creator as workspace admin
-            org_membership = OrganizationMembership.no_workspace_objects.filter(
-                user=user, organization=organization, is_active=True
-            ).first()
             create_workspace_membership(
                 workspace=workspace,
                 user=user,
@@ -273,12 +299,11 @@ class WorkspaceManagementView(APIView):
                                 user=member, organization=organization, is_active=True
                             ).first()
                         )
-                        ws_level = Level.STRING_TO_LEVEL.get(str(role))
                         create_workspace_membership(
                             workspace=workspace,
                             user=member,
                             role=role,
-                            level=ws_level,
+                            level=invite_level,
                             organization_membership=member_org_mem,
                             invited_by=user,
                         )
@@ -416,6 +441,7 @@ class WorkspaceManagementView(APIView):
                                 workspace=workspace,
                                 user=new_member,
                                 role=role,
+                                level=invite_level,
                                 invited_by=user,
                             )
 
@@ -533,6 +559,10 @@ class WorkspaceManagementView(APIView):
             workspace.display_name = request.validated_data["display_name"]
         if "description" in request.validated_data:
             workspace.description = request.validated_data["description"]
+        if "allow_production_scenarios" in request.validated_data:
+            workspace.allow_production_scenarios = request.validated_data[
+                "allow_production_scenarios"
+            ]
 
         workspace.save()
 
@@ -542,6 +572,7 @@ class WorkspaceManagementView(APIView):
                 "name": workspace.name,
                 "display_name": workspace.display_name,
                 "description": workspace.description,
+                "allow_production_scenarios": workspace.allow_production_scenarios,
             },
             "message": "Workspace updated successfully",
         }

@@ -483,6 +483,12 @@ class TestImportExportAnnotations:
         item = _add_item(auth_client, queue_id, row)
 
         user2 = _second_user(organization, workspace)
+        AnnotationQueueAnnotator.objects.create(
+            queue_id=queue_id,
+            user=user2,
+            role=AnnotatorRole.ANNOTATOR.value,
+            roles=[AnnotatorRole.ANNOTATOR.value],
+        )
         resp = auth_client.post(
             f"{QUEUE_URL}{queue_id}/items/{item.id}/annotations/import/",
             {
@@ -637,9 +643,6 @@ class TestImportExportAnnotations:
         other_resp = self._import_without_workspace(
             user, organization, queue_id, item, _payload(other_org_user)
         )
-        member_resp = self._import_without_workspace(
-            user, organization, queue_id, item, _payload(org_member)
-        )
 
         assert legacy_resp.status_code == status.HTTP_400_BAD_REQUEST
         assert other_resp.status_code == status.HTTP_400_BAD_REQUEST
@@ -650,6 +653,22 @@ class TestImportExportAnnotations:
             queue_item=item, annotator__in=[legacy, other_org_user]
         ).exists()
 
+        roleless_resp = self._import_without_workspace(
+            user, organization, queue_id, item, _payload(org_member)
+        )
+        assert roleless_resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Annotator is not a member of this queue." in str(roleless_resp.data)
+        assert not Score.no_workspace_objects.filter(queue_item=item).exists()
+
+        AnnotationQueueAnnotator.objects.create(
+            queue_id=queue_id,
+            user=org_member,
+            role=AnnotatorRole.ANNOTATOR.value,
+            roles=[AnnotatorRole.ANNOTATOR.value],
+        )
+        member_resp = self._import_without_workspace(
+            user, organization, queue_id, item, _payload(org_member)
+        )
         assert member_resp.status_code == status.HTTP_200_OK, member_resp.data
         score = Score.no_workspace_objects.get(
             queue_item=item, label=label, deleted=False
@@ -779,6 +798,8 @@ class TestImportExportAnnotations:
         item = _add_item(auth_client, queue_id, row)
 
         member = _second_user(organization, workspace)
+        item.assigned_to = member
+        item.save(update_fields=["assigned_to"])
         member_client = self._member_client(
             queue_id, member, AnnotatorRole.ANNOTATOR.value, workspace
         )
@@ -821,6 +842,12 @@ class TestImportExportAnnotations:
 
         manager = _second_user(organization, workspace)
         other_annotator = _second_user(organization, workspace)
+        AnnotationQueueAnnotator.objects.create(
+            queue_id=queue_id,
+            user=other_annotator,
+            role=AnnotatorRole.ANNOTATOR.value,
+            roles=[AnnotatorRole.ANNOTATOR.value],
+        )
         manager_client = self._member_client(
             queue_id, manager, AnnotatorRole.MANAGER.value, workspace
         )
@@ -853,6 +880,12 @@ class TestImportExportAnnotations:
 
         manager = _second_user(organization, workspace)
         other_annotator = _second_user(organization, workspace)
+        AnnotationQueueAnnotator.objects.create(
+            queue_id=queue_id,
+            user=other_annotator,
+            role=AnnotatorRole.ANNOTATOR.value,
+            roles=[AnnotatorRole.ANNOTATOR.value],
+        )
         manager_client = self._member_client(
             queue_id, manager, AnnotatorRole.MANAGER.value, workspace
         )

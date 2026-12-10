@@ -2990,8 +2990,15 @@ USE_CASE_MAPPING = {
 }
 
 
-def prepare_user_eval_config(validated_data, bypass=False):
-    """Function to prepare evaluation configuration."""
+def prepare_user_eval_config(
+    validated_data, bypass=False, *, organization=None, workspace=None
+):
+    """Function to prepare evaluation configuration.
+
+    A FUNCTION ``template_id`` resolves only among the system templates and
+    the templates of ``organization`` visible from ``workspace``; any other
+    id raises ``EvalTemplate.DoesNotExist``.
+    """
 
     processed_data = validated_data.copy()
 
@@ -3054,9 +3061,15 @@ def prepare_user_eval_config(validated_data, bypass=False):
         config["provider"] = model_manager.get_provider(model)
 
     elif template_type == EvalTemplateType.FUNCTION.value:
-        template = EvalTemplate.no_workspace_objects.filter(
-            id=validated_data.get("template_id"), deleted=False
-        ).first()
+        template = None
+        if validated_data.get("template_id") is not None:
+            from simulate.services.eval_config_edit import visible_eval_template_query
+
+            template = EvalTemplate.no_workspace_objects.get(
+                visible_eval_template_query(organization, workspace),
+                id=validated_data.get("template_id"),
+                deleted=False,
+            )
         if template:
             configuration = template.config.copy()
             configuration["function_eval"] = True

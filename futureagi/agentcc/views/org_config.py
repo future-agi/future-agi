@@ -5,6 +5,7 @@ from django.db import transaction
 from django.db.models import Max
 from django.http import Http404
 from django.utils import timezone
+from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
@@ -37,6 +38,11 @@ from tfc.utils.general_methods import GeneralMethods
 logger = structlog.get_logger(__name__)
 
 _GATEWAY_SYNC_WARNING = GATEWAY_SYNC_WARNING
+_MAX_ACTIVE_VERSION_RELOCKS = 3
+
+
+class _ActiveVersionConflictError(Exception):
+    """The active version kept changing during the save."""
 
 
 class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
@@ -118,11 +124,14 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     transaction.get_connection().alias
                 ).filter(organization=org, deleted=False)
                 candidates = versions.filter(is_active=True)
-                active = candidates.select_for_update().first()
                 # At READ COMMITTED a lock wait can skip the now-inactive row
                 # without seeing its replacement until the next statement.
-                while active is None and candidates.exists():
+                for _ in range(1 + _MAX_ACTIVE_VERSION_RELOCKS):
                     active = candidates.select_for_update().first()
+                    if active is not None or not candidates.exists():
+                        break
+                else:
+                    raise _ActiveVersionConflictError
                 previous = active.guardrails if active else {}
                 prepare_guardrail_eval_ids(
                     futureagi_checks(previous),
@@ -216,6 +225,11 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             raise
         except MissingEvalId as e:
             return self._gm.bad_request(e.detail)
+        except _ActiveVersionConflictError:
+            return self._gm.custom_error_response(
+                status.HTTP_409_CONFLICT,
+                "The active config version changed during the save. Please retry.",
+            )
         except Exception as e:
             logger.exception("org_config_create_error", error=str(e))
             return self._gm.bad_request(str(e))
