@@ -295,7 +295,7 @@ def test_v2_eval_builder_does_not_inherit_hourly_queries(output_type):
         (
             PASS_FAIL,
             "(sum(bool_pass) * 100.0)\n"
-            "                / greatest(sum(bool_pass) + sum(bool_fail), 1) AS value",
+            "                / nullIf(sum(bool_pass) + sum(bool_fail), 0) AS value",
         ),
     ],
 )
