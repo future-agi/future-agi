@@ -1450,8 +1450,9 @@ class OutsideTest(unittest.TestCase):
 
 
 class PinPlaceTest(unittest.TestCase):
-    """The pins above run on a pull request that only adds a migration or a
-    receiver: Backend CI's plan job runs every futureagi/.ci/test_*.py."""
+    """The pins above run on every pull request (including a migration or a
+    receiver alone): Backend CI's policy-self-test job runs every
+    futureagi/.ci/test_*.py and gates Backend Tests Pass."""
 
     def test_backend_ci_runs_these_tests_on_every_code_change(self):
         text = (ROOT / ".github/workflows/backend-ci.yml").read_text()
@@ -1460,16 +1461,13 @@ class PinPlaceTest(unittest.TestCase):
         # No path filter: every pull request starts the workflow.
         self.assertNotIn("paths", pr)
         jobs = text.split("\njobs:\n", 1)[1]
-        plan = jobs[jobs.index("\n  plan:\n") : jobs.index("\n  test:\n")]
-        # !cancelled(): queue-pool (runner choice only) is usually skipped.
-        # A draft pull request's run skips plan; marking it ready runs it.
-        self.assertIn(
-            "    if: ${{ !cancelled() && needs.changes.result == 'success'"
-            " && needs.changes.outputs.backend == 'true'"
-            " && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}\n",
-            plan,
-        )
-        step = plan.split(
+        policy = jobs[
+            jobs.index("\n  policy-self-test:\n") : jobs.index("\n  changes:\n")
+        ]
+        # Unconditional on every non-cancelled run (in parallel with plan so
+        # it does not block the 45 test shards), and required by backend-tests.
+        self.assertIn("    if: ${{ !cancelled() }}\n", policy)
+        step = policy.split(
             "      - name: Test CI asset verification and failure paths\n", 1
         )[1].split("\n      - ", 1)[0]
         self.assertNotIn("if:", step)
@@ -1477,6 +1475,8 @@ class PinPlaceTest(unittest.TestCase):
             "run: python3 -I -m unittest discover -s futureagi/.ci -p 'test_*.py' -v",
             step,
         )
+        gate = jobs[jobs.index("\n  backend-tests:\n") :]
+        self.assertIn('.["policy-self-test"].result == "success"', gate)
 
     def test_a_migration_or_a_receiver_alone_runs_the_backend_suite(self):
         scope = runpy.run_path(str(ROOT / ".github/scripts/ci_scope.py"))
