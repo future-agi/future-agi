@@ -73,12 +73,18 @@ def resolve_key_workspace(api_key, *, organization=None):
     if org is None:
         return None
     from accounts.models.workspace import Workspace
+    from accounts.services.default_workspace import get_or_create_default_workspace
 
-    return (
-        Workspace.no_workspace_objects.filter(organization=org)
-        .order_by("-is_active", "-is_default", "created_at")
-        .first()
-    )
+    default = Workspace.objects.filter(
+        organization=org, is_default=True, is_active=True
+    ).first()
+    if default is not None:
+        return default
+    created_by = getattr(api_key, "user", None) or getattr(api_key, "created_by", None)
+    if created_by is not None:
+        default, _ = get_or_create_default_workspace(org, created_by=created_by)
+        return default
+    return None
 
 
 def join_or_create_training_run(
