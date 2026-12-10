@@ -338,10 +338,12 @@ test('DASH-E2E-017: a saved custom-formula metric persists a correct value, rend
     const monitorId = await test.step('API: create the below-threshold monitor the product used to create', async () => {
       // Body copied from the retired DerivedMetricsView.jsx createMonitor
       // (git show ae6f536de6^), except alert_frequency (see ALERT_FREQUENCY_MINUTES).
+      // Create muted until the snapshot commits so a 10s check_alerts() tick does
+      // not stamp last_checked_at early and trigger the 5-min ALERT_FREQUENCY_MINUTES lockout.
       const created = await actor.api.post<Envelope<string>>(MONITORS, { organization: actor.organizationId,
         name: monitorName, project: projectId, metric_type: 'derived_metric', metric: metric.id,
         threshold_operator: 'less_than', threshold_type: 'static', critical_threshold_value: THRESHOLD,
-        alert_frequency: ALERT_FREQUENCY_MINUTES, is_mute: false, filters: {} });
+        alert_frequency: ALERT_FREQUENCY_MINUTES, is_mute: true, filters: {} });
       expect([created.status, typeof created.result]).toEqual([true, 'string']);
       const monitors = await probe.pg<{ id: string }>(
         `SELECT id::text AS id FROM tracer_useralertmonitor WHERE name = $1 AND metric_type = 'derived_metric'
@@ -375,6 +377,10 @@ test('DASH-E2E-017: a saved custom-formula metric persists a correct value, rend
     }, POLL.ASYNC_JOB).toBe('complete:');
     const run = await actor.api.get<Run>(`${RUNS}${snapshot.id}/`);
     expect(run.result_id).not.toBeNull();
+    const unmuted = await actor.api.post<Envelope<{ message: string }>>(`${MONITORS}bulk-mute/`, {
+      ids: [monitorId], is_mute: false,
+    });
+    expect(unmuted.status).toBe(true);
 
     await test.step('backendCheck 4: the snapshot froze the two conversations and committed the exact result', async () => {
       // derived_metric_inputs is an immutable MergeTree (028_derived_metrics.sql); no FINAL.
