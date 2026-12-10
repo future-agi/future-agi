@@ -175,6 +175,41 @@ def test_usage_bounds_each_call_by_its_own_reset(execution, scenario, clickhouse
     assert "%(reset_times)s" in read.query
 
 
+def test_usage_sends_a_long_run_s_resets_in_chunks_and_merges_the_reads(
+    clickhouse, monkeypatch
+):
+    limit = run_traces_v3._RESET_PAIRS_PER_READ
+    assert limit == 2500
+    resets = {f"call-{n}": START for n in range(limit + 100)}
+    monkeypatch.setattr(run_traces_v3, "call_resets", lambda execution: resets)
+
+    def execute_read(query, params=None, timeout_ms=None, settings=None):
+        clickhouse.calls.append(SimpleNamespace(query=query, params=params))
+        sent = set(params["reset_calls"])
+        # A call is bounded (1 span) only where its reset was sent; else it reads
+        # the whole run (5 spans).
+        every = [*resets, "never-reset"]
+        rows = [
+            (call, ["m"], 1 if call in sent else 5, 1, 0.5, 0, [], 0) for call in every
+        ]
+        return rows, [], 1.0
+
+    monkeypatch.setattr(clickhouse, "execute_read", execute_read)
+
+    usage = run_traces_v3.run_usage(SimpleNamespace())
+
+    assert len(clickhouse.calls) == 2
+    for read in clickhouse.calls:
+        # The leading pair matches no call.
+        assert len(read.params["reset_calls"]) - 1 <= limit
+        assert len(read.params["reset_times"]) == len(read.params["reset_calls"])
+    sent = [call for read in clickhouse.calls for call in read.params["reset_calls"]]
+    assert sorted(set(sent) - {""}) == sorted(resets)
+    assert set(usage) == {*resets, "never-reset"}
+    assert {call: usage[call].llm_spans for call in resets} == dict.fromkeys(resets, 1)
+    assert usage["never-reset"].llm_spans == 5
+
+
 def test_usage_of_an_execution_with_no_id_reads_without_resets(clickhouse):
     run_traces_v3.run_usage(SimpleNamespace())
 

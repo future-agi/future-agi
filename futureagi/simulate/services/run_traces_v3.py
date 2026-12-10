@@ -49,6 +49,8 @@ COST_KIND_KEY = "fi.cost.kind"
 _COST_TEXT_SPACE = " \\t\\n\\v\\f\\r"
 READ_TIMEOUT_MS = 2000
 MAX_TRACES = 200
+# Reset pairs per usage read; the size the span reader uses for ids in a query.
+_RESET_PAIRS_PER_READ = 2500
 TRACED_AGENT_KIND = "source"
 # The lower bound of a call that was never reset: before any span.
 _NEVER_RESET = datetime.fromtimestamp(0, UTC)
@@ -400,11 +402,25 @@ def run_usage(execution: TestExecution) -> dict[str, CallUsage] | None:
     source = run_traces_source(execution)
     if source is None:
         return None
-    rows, _columns, _elapsed_ms = get_clickhouse_client().execute_read(
-        run_usage_sql(),
-        {**_job_scope_params(source), **_reset_params(call_resets(execution))},
-        timeout_ms=READ_TIMEOUT_MS,
-    )
+    resets = call_resets(execution)
+    calls = list(resets)
+    rows = []
+    # The reset pairs go into the query text, so a long run's are sent in chunks to
+    # stay under the server's query size limit.
+    for start in range(0, max(len(calls), 1), _RESET_PAIRS_PER_READ):
+        chunk = {
+            call: resets[call] for call in calls[start : start + _RESET_PAIRS_PER_READ]
+        }
+        read, _columns, _elapsed_ms = get_clickhouse_client().execute_read(
+            run_usage_sql(),
+            {**_job_scope_params(source), **_reset_params(chunk)},
+            timeout_ms=READ_TIMEOUT_MS,
+        )
+        # A reset call is bound only by the chunk that holds its reset; in another
+        # chunk it reads unbounded. A call never reset reads the same in every chunk.
+        rows.extend(
+            row for row in read if str(row[0]) in chunk or str(row[0]) not in resets
+        )
     return {
         str(call_id): CallUsage(
             models=sorted(models),
