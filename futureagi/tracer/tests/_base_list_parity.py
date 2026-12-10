@@ -319,6 +319,7 @@ def native_source_schema(client):
         completion_tokens Int32 DEFAULT 0, attrs_string Map(String,String),
         attrs_number Map(String,Float64), attrs_bool Map(String,UInt8),
         attributes_extra String DEFAULT '{}',
+        resource_attrs JSON(max_dynamic_paths=512),
         created_at DateTime64(6,'UTC'), updated_at DateTime64(6,'UTC'),
         _version UInt64, is_deleted UInt8 DEFAULT 0,
         model String DEFAULT '', provider String DEFAULT '', status String DEFAULT '', latency_ms Int32 DEFAULT 0

@@ -900,14 +900,15 @@ def test_trace_header_with_no_link_and_no_evidence_row_is_strict(
 def test_trace_header_with_no_link_and_no_evidence_row_is_stored_without_calls(
     auth_client, observe_project, header_store
 ):
-    # The control of the test above: with no call in the organization nothing
-    # is read, and the header is served as stored.
+    # The control of the test above: with no call in the organization only the
+    # resource mark probe is sent, no trace is read, and the header is served
+    # as stored.
     _add_trace(observe_project, header_store, "no-rows", [])
 
     rows = header_rows(auth_client, observe_project)
 
     assert_served_as_stored(rows["no-rows"])
-    assert header_store.calls == []
+    assert header_store.statements() == ["resource_mark"]
 
 
 @pytest.mark.parametrize("place", LINK_PLACES)

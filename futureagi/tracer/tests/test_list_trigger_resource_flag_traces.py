@@ -6,13 +6,19 @@ simulation mark sits in its resource attributes names nothing in its own
 attributes or metadata. Each list content read therefore also returns one
 boolean column per row (``has_resource_mark``), and the page's evidence read
 starts when any row has it set.
+
+The views that serve those lists hand the flag from the content read to the
+page gate; the last tests drive each of them far enough to see that.
 """
 
 from types import SimpleNamespace
 
 import pytest
+from django.test import override_settings
 
+import tracer.tests.test_bounded_trace_filter_reads as list_views
 from tracer.services import simulation_recordings
+from tracer.services.clickhouse.query_service import QueryResult
 from tracer.services.clickhouse.v2.query_builders.trace_list import (
     TraceListQueryBuilderV2,
 )
@@ -44,11 +50,17 @@ def _select_list(query: str) -> str:
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
-    "builder_cls", [TraceListQueryBuilderV2, VoiceCallListQueryBuilderV2]
+    "builder_cls,content_ids",
+    [
+        # The trace list names the traces of the page; the voice list names the
+        # root spans of the page, which its builder checks against the identities.
+        (TraceListQueryBuilderV2, ["trace-1"]),
+        (VoiceCallListQueryBuilderV2, ["root-1"]),
+    ],
 )
-def test_content_read_returns_the_resource_mark_flag_last(builder_cls):
+def test_content_read_returns_the_resource_mark_flag_last(builder_cls, content_ids):
     query, _ = builder_cls(project_id=PROJECT_ID).build_content_query(
-        ["trace-1"], root_identities=[ROOT_IDENTITY]
+        content_ids, root_identities=[ROOT_IDENTITY]
     )
 
     # One flag column, from the shared resource-path test, over every stored
@@ -173,3 +185,96 @@ def test_any_row_with_the_flag_starts_the_read_for_the_page(gate_env):
     )
 
     assert gate_env.reads == [[TRACE_KEY, (PROJECT_ID, "trace-2")]]
+
+
+# --- the views hand the flag of a row to the page gate ---
+
+
+@pytest.fixture
+def evidence_refused(gate_env, monkeypatch):
+    """``gate_env`` with an evidence read that is recorded and then fails.
+
+    A list view then ends at its recording gate with the page unavailable, so
+    these tests need no more of the page than the content read that carries
+    the flag. Without the read the view goes on past the gate, and the
+    recorded reads stay empty.
+    """
+
+    def refuse(keys, **kwargs):
+        gate_env.reads.append(list(keys))
+        raise simulation_recordings.TraceEvidenceUnavailable("stand-in")
+
+    monkeypatch.setattr(simulation_recordings, "read_trace_evidence", refuse)
+    return gate_env
+
+
+@pytest.mark.unit
+@override_settings(CLICKHOUSE_V2={"QUERY_TYPES_V2_ONLY": "TRACE_LIST"})
+@pytest.mark.parametrize("surface", ["traces_of_session", "project_version"])
+def test_trace_list_view_hands_the_flag_of_a_row_to_the_evidence_read(
+    evidence_refused, monkeypatch, surface
+):
+    """A trace whose only mark is its resource flag, in an organization with no
+    call, starts the page's evidence read on both trace list views: the flag is
+    merged from the content read onto the page row, and handed to the gate."""
+    content = list_views._trace_list_content
+
+    def flagged_content(query, params=None, **kwargs):
+        result = content(query, params, **kwargs)
+        for row in result.data:
+            row["has_resource_mark"] = 1
+        return result
+
+    monkeypatch.setattr(list_views, "_trace_list_content", flagged_content)
+
+    response = list_views._trace_list_page(surface)
+
+    assert evidence_refused.reads == [[(PROJECT_ID, "trace-gated")]]
+    # The read found no verdict, so no row is served.
+    assert response[0] == "error"
+    assert response[1][0] == 503
+
+
+@pytest.mark.unit
+def test_voice_list_view_hands_the_flag_of_a_row_to_the_evidence_read(
+    evidence_refused,
+):
+    """A call whose only mark is its resource flag, in an organization with no
+    call, starts the page's evidence read on the voice list view: the flag is
+    kept from the content read with the call's attributes, and handed to the
+    gate."""
+    page_rows = list_views._voice_hydration_rows(1)
+    by_span_id = {row["span_id"]: row for row in page_rows}
+
+    def hydrate(_query, params, **_kwargs):
+        rows = [
+            list_views._voice_root_row(
+                {
+                    "project_id": PROJECT_ID,
+                    "trace_id": by_span_id[identity[2]]["trace_id"],
+                    "span_id": identity[2],
+                    "start_time": by_span_id[identity[2]]["start_time"],
+                    "span_attributes": "{}",
+                    "attrs_string": {},
+                    "attrs_number": {},
+                    "attrs_bool": {},
+                    "provider": "vapi",
+                    "has_resource_mark": 1,
+                }
+            )
+            for identity in params["content_root_identities"]
+        ]
+        return QueryResult(
+            data=rows,
+            row_count=len(rows),
+            backend_used="clickhouse",
+            query_time_ms=1.0,
+        )
+
+    response, _analytics, _process_raw_logs = list_views._run_voice_hydration_case(
+        page_rows, hydrate
+    )
+
+    assert evidence_refused.reads == [[(PROJECT_ID, page_rows[0]["trace_id"])]]
+    assert response[0] == "error"
+    assert response[1][0] == 503
