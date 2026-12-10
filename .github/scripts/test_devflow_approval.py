@@ -77,6 +77,7 @@ class Case:
         self.edits = None  # None: every review unedited
         self.permissions = {"author": "write", "rev": "write"}
         self.scan = []
+        self.backmerge = None  # backmerge_facts()'s dict
         # For main(): the files listing, {(path, sha): text}, and the pull
         # request as later reads see it (the write-time re-read).
         self.files = []
@@ -87,7 +88,10 @@ class Case:
         return self.edits if self.edits is not None else {r["id"]: [] for r in self.reviews}
 
     def decide(self, tight=False):
-        return da.decide(self.pr, self.reviews, self.events, self.edit_map(), self.permissions, APPROVER, tight, self.scan)
+        return da.decide(
+            self.pr, self.reviews, self.events, self.edit_map(), self.permissions, APPROVER, tight, self.scan,
+            backmerge=self.backmerge,
+        )
 
 
 def run_main(case, mode="devflow", extra=(), author_permission="write", trusted=None):
@@ -366,6 +370,257 @@ class TierContractTests(unittest.TestCase):
     def test_a_scan_hit_alone_needs_a_human(self):
         result = self.case(scan=["x changes a lockfile"]).decide()
         self.assertEqual((result["action"], result["votes"]["scan"]), ("needs-human", "high"))
+
+
+TAG_COMMIT = "d" * 40
+DEV_COMMIT = "e" * 40
+BLOB = "1" * 40
+
+
+def backmerge_case(**facts):
+    """A release back-merge of v1.67.0 that passes every check. It has no
+    reviewer and no verdict, so only the back-merge path can approve it."""
+    case = Case()
+    case.pr["user"] = {"login": da.RELEASE_BOT_LOGIN, "type": "Bot"}
+    case.pr["head"]["ref"] = "chore/backmerge-main-v1670"
+    case.pr["labels"] = []
+    case.reviews, case.events, case.permissions = [], [], {}
+    case.backmerge = {
+        "parents": [DEV_COMMIT, TAG_COMMIT],
+        "tags": [{"tag": "v1.67.0", "commit": TAG_COMMIT}],
+        "parent1_on_dev": True,
+        "train_json": {"v1.67.0": json.dumps({"release": "1.67.0"})},
+        "changed": [
+            {"path": "futureagi/a.py", "status": "modified", "previous_path": None, "head_blob": BLOB, "parent2_blob": BLOB}
+        ],
+        "truncated": False,
+    }
+    case.backmerge.update(facts)
+    return case
+
+
+def moved(previous_blob, head_blob=BLOB, parent2_blob=BLOB):
+    return {
+        "path": "futureagi/new.py",
+        "status": "renamed",
+        "previous_path": "futureagi/old.py",
+        "head_blob": head_blob,
+        "parent2_blob": parent2_blob,
+        "parent2_previous_blob": previous_blob,
+    }
+
+
+class BackmergeTests(unittest.TestCase):
+    def check(self, case, action, reason=None, tight=False):
+        result = case.decide(tight)
+        self.assertEqual(result["action"], action, result)
+        if reason:
+            self.assertEqual(len(result["reasons"]), 1, result)
+            self.assertIn(reason, result["reasons"][0], result)
+        return result
+
+    def test_a_checked_back_merge_approves_low_with_its_own_body(self):
+        result = self.check(backmerge_case(), "approve")
+        self.assertEqual((result["tier"], result["body"], result["head"]), ("low", da.BACKMERGE_APPROVAL_BODY, HEAD))
+        self.assertEqual(result["reasons"], ["release back-merge checked mechanically against v1.67.0"])
+        self.assertEqual(result["withdraw"], [])
+
+    def test_the_back_merge_body_is_not_a_rule_body(self):
+        self.assertNotIn(da.BACKMERGE_APPROVAL_BODY, da.RULE_BODIES)
+
+    def test_a_path_removed_on_both_sides_and_an_untouched_changelog_pass(self):
+        gone = {"path": "futureagi/gone.py", "status": "removed", "previous_path": None, "head_blob": None, "parent2_blob": None}
+        self.check(backmerge_case(changed=[gone]), "approve")
+
+    def test_check_1_the_head_needs_exactly_two_parents(self):
+        for parents in ([DEV_COMMIT], [DEV_COMMIT, TAG_COMMIT, OLD], []):
+            with self.subTest(parents=parents):
+                case = backmerge_case(parents=parents)
+                result = case.decide()
+                self.assertEqual(result["action"], "needs-human")
+                self.assertTrue(any(f"parents: the head commit has {len(parents)} parents" in r for r in result["reasons"]), result)
+
+    def test_check_2_no_release_bot_tag_for_the_branch_refuses(self):
+        for tags in ([], [{"tag": "v1.68.0", "commit": TAG_COMMIT}]):
+            with self.subTest(tags=tags):
+                case = backmerge_case(tags=tags)
+                self.check(case, "needs-human", "tag: 0 release-bot tags match 1670, not exactly 1")
+
+    def test_check_2_two_tags_with_the_same_digits_refuse_and_are_named(self):
+        tags = [{"tag": "v1.67.0", "commit": TAG_COMMIT}, {"tag": "v16.7.0", "commit": TAG_COMMIT}]
+        result = self.check(backmerge_case(tags=tags), "needs-human", "tag: 2 release-bot tags match 1670, not exactly 1")
+        self.assertIn("v1.67.0, v16.7.0", result["reasons"][0])
+
+    def test_check_3_parent_2_must_be_the_tags_commit(self):
+        case = backmerge_case(parents=[DEV_COMMIT, OLD])
+        self.check(case, "needs-human", f"parent 2: {OLD} is not the commit of v1.67.0")
+
+    def test_check_4_parent_1_must_be_on_dev(self):
+        self.check(backmerge_case(parent1_on_dev=False), "needs-human", f"parent 1: {DEV_COMMIT} is not on dev")
+
+    def test_check_5_train_json_must_name_the_release(self):
+        for name, text, reason in [
+            ("missing", None, "train.json: release/train.json is missing at v1.67.0"),
+            ("not json", "{", "does not parse as JSON"),
+            ("a list", "[]", "is not a JSON object"),
+            ("a string", '"1.67.0"', "is not a JSON object"),
+            ("no release", "{}", "release is None at v1.67.0, not '1.67.0'"),
+            ("another release", json.dumps({"release": "1.66.0"}), "release is '1.66.0' at v1.67.0, not '1.67.0'"),
+            ("the tag form", json.dumps({"release": "v1.67.0"}), "release is 'v1.67.0' at v1.67.0, not '1.67.0'"),
+        ]:
+            with self.subTest(name=name):
+                self.check(backmerge_case(train_json={"v1.67.0": text}), "needs-human", reason)
+        self.check(backmerge_case(train_json={}), "needs-human", "is missing at v1.67.0")
+
+    def test_check_6_changelog_must_keep_dev_side(self):
+        for item in (
+            {"path": "CHANGELOG.md", "status": "modified", "previous_path": None, "head_blob": BLOB, "parent2_blob": BLOB},
+            {"path": "CHANGELOG.md", "status": "removed", "previous_path": None, "head_blob": None, "parent2_blob": None},
+            {**moved(None), "path": "docs/log.md", "previous_path": "CHANGELOG.md"},
+        ):
+            with self.subTest(item=item):
+                case = backmerge_case(changed=[item])
+                result = case.decide()
+                self.assertEqual(result["action"], "needs-human")
+                self.assertTrue(any(r.startswith("CHANGELOG.md: changes between parent 1") for r in result["reasons"]), result)
+
+    def test_check_7_a_changed_path_must_equal_parent_2(self):
+        for name, blobs in [
+            ("another blob", (BLOB, "2" * 40)),
+            ("removed in the head only", (None, BLOB)),
+            ("added in the head only", (BLOB, None)),
+        ]:
+            with self.subTest(name=name):
+                item = {"path": "futureagi/a.py", "status": "modified", "previous_path": None}
+                item.update(head_blob=blobs[0], parent2_blob=blobs[1])
+                self.check(backmerge_case(changed=[item]), "needs-human", "changed paths: futureagi/a.py differs from parent 2")
+
+    def test_check_7_a_truncated_list_refuses(self):
+        self.check(backmerge_case(truncated=True), "needs-human", "changed paths: the list of changed files may be incomplete")
+
+    def test_a_rename_passes_when_parent_2_has_only_the_new_path(self):
+        self.check(backmerge_case(changed=[moved(None)]), "approve")
+
+    def test_a_rename_refuses_when_parent_2_still_has_the_previous_path(self):
+        case = backmerge_case(changed=[moved(BLOB)])
+        self.check(case, "needs-human", "changed paths: parent 2 still has futureagi/old.py, renamed to futureagi/new.py")
+
+    def test_a_rename_refuses_when_the_new_path_differs_or_the_old_read_is_missing(self):
+        self.check(backmerge_case(changed=[moved(None, parent2_blob="2" * 40)]), "needs-human", "futureagi/new.py differs from parent 2")
+        item = moved(None)
+        del item["parent2_previous_blob"]
+        self.check(backmerge_case(changed=[item]), "needs-human", "parent 2's futureagi/old.py was not read")
+
+    def test_missing_facts_need_a_human(self):
+        case = backmerge_case()
+        case.backmerge = None
+        result = self.check(case, "needs-human", "back-merge facts could not be read")
+        self.assertEqual(result["tier"], "high")
+
+    def test_a_scan_hit_needs_a_human_even_when_every_check_passes(self):
+        case = backmerge_case()
+        case.scan = [".github/workflows/x.yml needs a person"]
+        result = self.check(case, "needs-human", "scan: .github/workflows/x.yml needs a person")
+        self.assertEqual(result["tier"], "high")
+
+    def test_a_scan_hit_adds_to_the_failed_checks(self):
+        case = backmerge_case(parent1_on_dev=False)
+        case.scan = ["x changes a lockfile"]
+        result = case.decide()
+        self.assertEqual(len(result["reasons"]), 2, result)
+        self.assertEqual(result["reasons"][-1], "scan: x changes a lockfile")
+
+    def test_tight_mode_makes_a_checked_back_merge_train(self):
+        result = self.check(backmerge_case(), "train", tight=True)
+        self.assertEqual(result["tier"], "medium")
+        self.assertNotIn("body", result)
+        self.assertTrue(any("APPROVAL_MODE_TIGHT" in r for r in result["reasons"]), result)
+
+    def test_tight_mode_never_hides_a_failed_check(self):
+        self.check(backmerge_case(parent1_on_dev=False), "needs-human", tight=True)
+
+    def test_existing_checks_win_over_the_back_merge_path(self):
+        for change, action, reason in [
+            (lambda pr: pr.update(draft=True), "wait", "draft"),
+            (lambda pr: pr["labels"].append({"name": "train:hold"}), "wait", "train:hold"),
+            (lambda pr: pr["labels"].append({"name": "needs-human"}), "wait", "needs-human"),
+            (lambda pr: pr["base"].update(ref="main"), "wait", "base is not dev"),
+            (lambda pr: pr.update(state="closed"), "skip", "not open"),
+            (lambda pr: pr["head"].update(repo={"full_name": "fork/repo"}), "skip", "from a fork"),
+        ]:
+            with self.subTest(reason=reason):
+                case = backmerge_case()
+                change(case.pr)
+                result = case.decide()
+                self.assertEqual(result["action"], action, result)
+                self.assertEqual(len(result["reasons"]), 1, result)
+                self.assertIn(reason, result["reasons"][0])
+
+    def test_the_trigger_needs_the_release_bot_the_branch_the_repository_and_dev(self):
+        self.assertTrue(da.is_backmerge(backmerge_case().pr))
+        for name, change in [
+            ("a person", lambda pr: pr.update(user={"login": "author", "type": "User"})),
+            ("the bot login as a User", lambda pr: pr.update(user={"login": da.RELEASE_BOT_LOGIN, "type": "User"})),
+            ("another bot", lambda pr: pr.update(user={"login": "other-app[bot]", "type": "Bot"})),
+            ("another branch", lambda pr: pr["head"].update(ref="chore/backmerge-main-vx")),
+            ("a longer branch", lambda pr: pr["head"].update(ref="chore/backmerge-main-v1670-x")),
+            ("a prefixed branch", lambda pr: pr["head"].update(ref="x/chore/backmerge-main-v1670")),
+            ("a non-ASCII digit", lambda pr: pr["head"].update(ref="chore/backmerge-main-v١٢")),
+            ("a fork", lambda pr: pr["head"].update(repo={"full_name": "fork/repo"})),
+            ("no head repo", lambda pr: pr["head"].update(repo=None)),
+            ("another base", lambda pr: pr["base"].update(ref="main")),
+        ]:
+            with self.subTest(name=name):
+                case = backmerge_case()
+                change(case.pr)
+                self.assertFalse(da.is_backmerge(case.pr))
+
+    def test_the_branch_name_with_a_non_bot_author_takes_the_review_path(self):
+        for user in ({"login": "author", "type": "User"}, {"login": da.RELEASE_BOT_LOGIN, "type": "User"}):
+            with self.subTest(user=user):
+                case = backmerge_case()
+                case.pr["user"] = user
+                result = case.decide()
+                self.assertEqual(result["action"], "wait", result)
+                self.assertEqual(result["reasons"], [f"no reviewer requested by {APPROVER}"])
+
+    def test_the_bot_with_another_branch_takes_the_review_path(self):
+        case = backmerge_case()
+        case.pr["head"]["ref"] = "chore/backmerge-main-vx"
+        result = case.decide()
+        self.assertEqual((result["action"], result["reasons"]), ("wait", [f"no reviewer requested by {APPROVER}"]))
+
+    def test_the_helpers_read_tags_by_their_dotless_form(self):
+        self.assertEqual(da.dotless("v1.67.0"), "1670")
+        self.assertEqual(da.dotless("v16.7.0"), "1670")
+        self.assertEqual(da.dotless("v1.6.70"), "1670")
+        for tag in ("1.67.0", "v1.67", "v1.67.0-rc1", "v1.67.0\n", "v١.0.0", "", None):
+            with self.subTest(tag=tag):
+                self.assertIsNone(da.dotless(tag))
+
+    def test_act_approves_with_the_result_body_when_it_has_one(self):
+        for body, expected in [(da.BACKMERGE_APPROVAL_BODY, da.BACKMERGE_APPROVAL_BODY), (None, "a passing low-tier devflow agent review")]:
+            with self.subTest(body=body):
+                case, calls = backmerge_case(), []
+                result = {"action": "approve", "reasons": [], "head": HEAD, "withdraw": [], "tier": "low"}
+                if body:
+                    result["body"] = body
+
+                def fake(*args, stdin=None):
+                    calls.append(args)
+                    return json.dumps(case.pr)
+
+                real_gh, da.gh = da.gh, fake
+                da.print = lambda *a, **k: None
+                try:
+                    da.act(REPO, 1, case.pr, [], result, APPROVER)
+                finally:
+                    da.gh = real_gh
+                    del da.print
+                posted = [c[-1] for c in calls if "event=APPROVE" in c]
+                self.assertEqual(len(posted), 1)
+                self.assertIn(expected, posted[0])
+                self.assertTrue(posted[0].startswith("body="))
 
 
 def scan(*files, base=None, head=None):

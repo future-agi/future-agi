@@ -22,6 +22,12 @@ scan):
   own approval job judge a rollup; this never touches it, so it never
   withdraws the approver App's rollup approval.
 
+A release back-merge (see is_backmerge: authored by the release bot, from a
+chore/backmerge-main-v* branch of this repository, into dev) has no reviewer
+verdict. It is approved (low) when backmerge_problems() finds the head is dev
+merged with the release tag and nothing else, and the scan is clean; any
+problem is needs-human, and tight mode makes it train.
+
 Every result but approve withdraws the approver's live approvals, except the
 admin rule's on a qualifying author's pull request (see withdrawable); wait and
 needs-human also remove devflow:train. Before each approval or label it adds,
@@ -71,6 +77,19 @@ TRUSTED_APPROVAL_BODY = (
     "The change still lands only through its branch's required checks."
 )
 RULE_BODIES = (ADMIN_APPROVAL_BODY, TRUSTED_APPROVAL_BODY)
+# A release back-merge: the release bot merges a release tag back into dev. It
+# is identified by its author, never by a label, and the branch name only
+# narrows it. Its approval is the approver App's own, so it is withdrawn like
+# any devflow approval and is not in RULE_BODIES.
+RELEASE_BOT_LOGIN = "futureagi-release-bot[bot]"  # REST user.login, with [bot]
+BACKMERGE_HEAD = re.compile(r"chore/backmerge-main-v([0-9]+)")  # fullmatch
+RELEASE_TAG = re.compile(r"v([0-9]+)\.([0-9]+)\.([0-9]+)")  # fullmatch, ASCII digits only
+TRAIN_JSON = "release/train.json"
+CHANGELOG = "CHANGELOG.md"
+BACKMERGE_APPROVAL_BODY = (
+    "Approved automatically: a release back-merge (dev merged with the release tag), checked mechanically. "
+    "The change still lands only through its branch's required checks."
+)
 BASE = "dev"
 MODES = ("devflow", "observe")
 TIERS = ("low", "medium", "high")  # ordinal
@@ -411,6 +430,118 @@ def labels_of(pr: dict) -> set:
     return {label.get("name") for label in pr.get("labels") or []}
 
 
+def is_backmerge(pr: dict) -> bool:
+    """True for a release back-merge: authored by the release bot (a Bot with
+    RELEASE_BOT_LOGIN), from a backmerge branch of this repository, into dev.
+    Only the author identifies it: a writer can name any branch, and the
+    branch name alone never selects this path."""
+    user = pr.get("user") or {}
+    head, base = pr.get("head") or {}, pr.get("base") or {}
+    head_repo = (head.get("repo") or {}).get("full_name")
+    return bool(
+        user.get("login") == RELEASE_BOT_LOGIN
+        and user.get("type") == "Bot"
+        and BACKMERGE_HEAD.fullmatch(head.get("ref") or "")
+        and head_repo
+        and head_repo == (base.get("repo") or {}).get("full_name")
+        and base.get("ref") == BASE
+    )
+
+
+def dotless(tag: str) -> Optional[str]:
+    """A release tag's digits joined without the "v" ("v1.67.0" is "1670"), or
+    None when the tag is not a release tag."""
+    match = RELEASE_TAG.fullmatch(tag or "")
+    return "".join(match.groups()) if match else None
+
+
+def backmerge_tags(pr: dict, facts: Optional[dict]) -> list:
+    """The release-bot tags whose dotless form is the branch's digits. The
+    branch carries no dots, so v1.67.0, v16.7.0 and v1.6.70 all match 1670."""
+    match = BACKMERGE_HEAD.fullmatch((pr.get("head") or {}).get("ref") or "")
+    if not match or not facts:
+        return []
+    return [t for t in facts.get("tags") or [] if dotless(t.get("tag")) == match.group(1)]
+
+
+def backmerge_problems(pr: dict, facts: Optional[dict]) -> list:
+    """One reason per failed check of a release back-merge, empty when all
+    pass. The merge must be dev (parent 1) plus the release tag (parent 2) and
+    nothing else, so every file the merge changes on dev must be the tag's own.
+
+    `facts` is backmerge_facts()'s dict, or None when it could not be read:
+    - parents: the head commit's parent shas, in order.
+    - tags: [{"tag", "commit"}] for the release tags with a GitHub Release by
+      the release bot whose dotless form is the branch's digits ("commit" is
+      the peeled commit sha, None when the tag does not point at a commit).
+    - parent1_on_dev: True when parent 1 is dev or one of its ancestors.
+    - train_json: {tag: text} of release/train.json at each of those tags'
+      commits, None for a missing file.
+    - changed: [{"path", "status", "previous_path", "head_blob",
+      "parent2_blob", "parent2_previous_blob"}] for the files that differ
+      between parent 1 and the head. A blob is a sha, None for no file there
+      (head_blob is None for a removed file). The last key is set for a rename.
+    - truncated: True when the changed list may be incomplete.
+    """
+    if facts is None:
+        return ["back-merge facts could not be read"]
+    match = BACKMERGE_HEAD.fullmatch((pr.get("head") or {}).get("ref") or "")
+    if not match:
+        return ["the head branch is not a back-merge branch"]
+    problems = []
+    parents = facts.get("parents") or []
+    if len(parents) != 2:
+        problems.append(f"parents: the head commit has {len(parents)} parents, not exactly 2")
+    tags = backmerge_tags(pr, facts)
+    tag = tags[0] if len(tags) == 1 else None
+    if not tag:
+        named = ", ".join(sorted(str(t.get("tag")) for t in tags))
+        problems.append(
+            f"tag: {len(tags)} release-bot tags match {match.group(1)}, not exactly 1"
+            + (f" ({named})" if tags else "")
+        )
+    if tag and len(parents) == 2 and parents[1] != tag.get("commit"):
+        problems.append(f"parent 2: {parents[1]} is not the commit of {tag['tag']} ({tag.get('commit')})")
+    if not facts.get("parent1_on_dev"):
+        problems.append(f"parent 1: {parents[0] if parents else 'none'} is not on {BASE}")
+    if tag:
+        # The tag's version, without its "v": train.json names the release by
+        # its bare version. The check reads the tag's own commit, not dev.
+        version = tag["tag"][1:]
+        text = (facts.get("train_json") or {}).get(tag["tag"])
+        try:
+            data = json.loads(text) if text is not None else None
+        except ValueError:
+            data = None
+            problems.append(f"train.json: {TRAIN_JSON} at {tag['tag']} does not parse as JSON")
+        else:
+            if text is None:
+                problems.append(f"train.json: {TRAIN_JSON} is missing at {tag['tag']}")
+            elif not isinstance(data, dict):
+                problems.append(f"train.json: {TRAIN_JSON} at {tag['tag']} is not a JSON object")
+            elif data.get("release") != version:
+                problems.append(
+                    f"train.json: release is {data.get('release')!r} at {tag['tag']}, not {version!r}"
+                )
+    changed = facts.get("changed") or []
+    if any(CHANGELOG in (item.get("path"), item.get("previous_path")) for item in changed):
+        problems.append("CHANGELOG.md: changes between parent 1 and the head; it keeps dev's side")
+    if facts.get("truncated"):
+        problems.append("changed paths: the list of changed files may be incomplete")
+    for item in changed:
+        path = item.get("path")
+        if path == CHANGELOG:
+            continue
+        if item.get("head_blob") != item.get("parent2_blob"):
+            problems.append(f"changed paths: {path} differs from parent 2")
+        if item.get("status") == "renamed":
+            if "parent2_previous_blob" not in item:
+                problems.append(f"changed paths: parent 2's {item.get('previous_path')} was not read")
+            elif item["parent2_previous_blob"] is not None:
+                problems.append(f"changed paths: parent 2 still has {item.get('previous_path')}, renamed to {path}")
+    return problems
+
+
 def decide(
     pr: dict,
     reviews: list,
@@ -421,10 +552,17 @@ def decide(
     tight: bool = False,
     scan: Sequence[str] = (),
     trusted: frozenset = frozenset(),
+    backmerge: Optional[dict] = None,
 ) -> dict:
     """Return {"action": "skip"|"wait"|"needs-human"|"train"|"approve", "reasons": [...], "head": sha,
     "withdraw": [review ids]}. `withdraw` is what act() dismisses: empty on
     approve and skip, else withdrawable()'s ids.
+
+    A release back-merge (is_backmerge) never reaches the reviewer gate: after
+    the open, fork, rollup, draft, base and label checks it is decided by
+    backmerge_problems() on `backmerge` (backmerge_facts()'s dict, None when
+    unread) and the scan alone. Any problem is needs-human (high); else tight
+    mode makes it train (medium), else it approves (low) with its own "body".
 
     `events` are the issue events (review requests); `assigner` is the bot
     login whose requests assign the reviewer. `edits` maps a review id
@@ -462,6 +600,28 @@ def decide(
     for label in (STOP_LABEL, HOLD_LABEL):
         if label in labels_of(pr):
             return out("wait", f"has {label}: a person decides")
+
+    if is_backmerge(pr):
+        # The scan stays on: a back-merge that touches policy files still
+        # needs a person, whatever the tag holds.
+        problems = backmerge_problems(pr, backmerge)
+        if scan:
+            problems.append("scan: " + "; ".join(scan))
+        if problems:
+            return {**out("needs-human", *problems), "tier": "high"}
+        tag = backmerge_tags(pr, backmerge)[0]["tag"]
+        checked = f"release back-merge checked mechanically against {tag}"
+        if tight:
+            return {
+                **out(
+                    "train",
+                    checked,
+                    "APPROVAL_MODE_TIGHT is 1: the lowest tier is medium",
+                    "medium: the train waits for an approval on the head by a person with write access",
+                ),
+                "tier": "medium",
+            }
+        return {**out("approve", checked), "tier": "low", "body": BACKMERGE_APPROVAL_BODY}
 
     reviewer = assigned_login(events, assigner)
     if not reviewer:
@@ -645,6 +805,84 @@ def scan_pr(repo: str, number: int, pr: dict) -> list:
     return risk_scan(files, read)
 
 
+def tag_commit(repo: str, tag: str) -> Optional[str]:
+    """The commit a tag points at: the ref's object, peeled through annotated
+    tag objects. None when it ends at anything but a commit."""
+    obj = json.loads(gh("api", f"repos/{repo}/git/ref/tags/{urllib.parse.quote(tag)}"))["object"]
+    for _ in range(5):  # a tag of a tag is legal; a long chain is not a release
+        if obj["type"] != "tag":
+            break
+        obj = json.loads(gh("api", f"repos/{repo}/git/tags/{obj['sha']}"))["object"]
+    return obj["sha"] if obj["type"] == "commit" else None
+
+
+def blob_at(repo: str, path: str, ref: str) -> Optional[str]:
+    """The blob sha of a path at a commit, from the contents metadata (never
+    the content); None when it is absent there (404). A directory has no blob,
+    so it reads as "tree" and never equals one."""
+    try:
+        data = json.loads(gh("api", f"repos/{repo}/contents/{urllib.parse.quote(path)}?ref={ref}"))
+    except subprocess.CalledProcessError as err:
+        if "HTTP 404" in (err.stderr or ""):
+            return None
+        raise
+    return data.get("sha") if isinstance(data, dict) else "tree"
+
+
+def backmerge_facts(repo: str, pr: dict) -> dict:
+    """The facts backmerge_problems() checks (its docstring has the shape),
+    read live through the API. A gh failure raises: a fact that cannot be read
+    is never a pass. Only the tags whose dotless form is the branch's digits
+    are resolved: no other tag can change the answer.
+
+    A draft release has no tag yet, so it is skipped. The changed-file list is
+    one compare call, which returns at most 300 files: that many counts as
+    truncated."""
+    head = pr["head"]["sha"]
+    digits = BACKMERGE_HEAD.fullmatch(pr["head"]["ref"]).group(1)
+    commit = json.loads(gh("api", f"repos/{repo}/commits/{head}"))
+    parents = [p["sha"] for p in commit.get("parents") or []]
+    tags = []
+    for release in gh_list(f"repos/{repo}/releases?per_page=100"):
+        tag = release.get("tag_name") or ""
+        if (
+            not release.get("draft")
+            and (release.get("author") or {}).get("login") == RELEASE_BOT_LOGIN
+            and dotless(tag) == digits
+        ):
+            tags.append({"tag": tag, "commit": tag_commit(repo, tag)})
+    on_dev = bool(parents) and gh(
+        "api", f"repos/{repo}/compare/{parents[0]}...{BASE}", "--jq", ".status"
+    ).strip() in ("identical", "ahead")
+    train_json = {t["tag"]: read_file(repo, TRAIN_JSON, t["commit"]) for t in tags if t["commit"]}
+    changed, truncated = [], False
+    if parents:
+        files = json.loads(gh("api", f"repos/{repo}/compare/{parents[0]}...{head}", "--jq", ".files"))
+        truncated = len(files) >= 300
+        parent2 = parents[1] if len(parents) > 1 else None
+        for item in files:
+            status, previous = item.get("status"), item.get("previous_filename")
+            entry = {
+                "path": item["filename"],
+                "status": status,
+                "previous_path": previous,
+                # A removed file's listed sha is its old blob; the head has none.
+                "head_blob": None if status == "removed" else item.get("sha"),
+                "parent2_blob": blob_at(repo, item["filename"], parent2) if parent2 else None,
+            }
+            if status == "renamed" and previous:
+                entry["parent2_previous_blob"] = blob_at(repo, previous, parent2) if parent2 else None
+            changed.append(entry)
+    return {
+        "parents": parents,
+        "tags": tags,
+        "parent1_on_dev": on_dev,
+        "train_json": train_json,
+        "changed": changed,
+        "truncated": truncated,
+    }
+
+
 def sweep_numbers(repo: str, approver: str) -> list:
     """Open pull requests the sweep re-decides: into dev with devflow:reviewed
     or devflow:train, and any with a live approval by the approver (a retarget
@@ -729,7 +967,7 @@ def act(repo: str, number: int, pr: dict, reviews: list, result: dict, approver:
         if not on_head:
             if blocked():
                 return
-            body = (
+            body = result.get("body") or (
                 "Approved automatically: a passing low-tier devflow agent review on this commit. "
                 "The change still lands only through the dev merge queue and its required checks."
             )
@@ -759,7 +997,10 @@ def process(
     edits = review_edits(repo, number)
     logins = {(pr.get("user") or {}).get("login"), assigned_login(events, approver)} - {None}
     permissions = {lower(login): permission(repo, login) for login in logins}
-    result = decide(pr, reviews, events, edits, permissions, approver, tight, scan_pr(repo, number, pr), trusted)
+    backmerge = backmerge_facts(repo, pr) if is_backmerge(pr) else None
+    result = decide(
+        pr, reviews, events, edits, permissions, approver, tight, scan_pr(repo, number, pr), trusted, backmerge=backmerge
+    )
     print(json.dumps({"pr": number, **result}, indent=2))
     write_summary(result, number, observe)
     if not (observe or dry_run):
