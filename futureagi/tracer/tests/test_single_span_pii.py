@@ -18,6 +18,7 @@ from tracer.utils import pii_scrubber
 from tracer.utils.create_otel_span import (
     create_single_otel_span,
     scrub_pii_in_otel_spans,
+    scrub_pii_in_span_fields,
 )
 
 SINGLE_SPAN_INGEST = "/tracer/observation-span/create_otel_span/"
@@ -456,3 +457,238 @@ def test_a_scrub_failure_stores_no_span_of_the_request(
     assert log.warning.call_args.args == ("pii_scrub_span_rejected",)
     log.exception.assert_not_called()
     assert EMAIL not in json.dumps(response.json())
+
+
+def _fields():
+    return {
+        "input": {"text": f"Contact {EMAIL}"},
+        "output": f"Reply to {EMAIL}",
+        "status_message": f"Failed for {EMAIL}",
+        "metadata": {"contact": EMAIL},
+        "model_parameters": None,
+        "span_events": [_event(f"Failed for {EMAIL}")],
+    }
+
+
+def test_serializer_fields_of_a_redacting_project_are_tokens(engines):
+    project = mock.Mock(metadata={"pii_redaction_enabled": True})
+
+    scrubbed = scrub_pii_in_span_fields(project, _fields())
+
+    assert EMAIL not in json.dumps(scrubbed)
+    assert scrubbed["input"] == {"text": f"Contact {TOKEN}"}
+    assert scrubbed["output"] == f"Reply to {TOKEN}"
+    assert scrubbed["metadata"] == {"contact": TOKEN}
+    assert scrubbed["span_events"] == [_event(f"Failed for {TOKEN}")]
+    assert "model_parameters" not in scrubbed
+
+
+@pytest.mark.parametrize("metadata", [None, {}, {"pii_redaction_enabled": False}])
+def test_serializer_fields_of_other_projects_are_not_replaced(engines, metadata):
+    scrubbed = scrub_pii_in_span_fields(mock.Mock(metadata=metadata), _fields())
+
+    engines.assert_not_called()
+    assert scrubbed == {}
+
+
+def test_serializer_fields_are_refused_when_engines_are_unavailable():
+    project = mock.Mock(metadata={"pii_redaction_enabled": True})
+
+    with (
+        mock.patch.object(pii_scrubber, "_ensure_engines", return_value=False),
+        pytest.raises(pii_scrubber.PIIScrubError),
+    ):
+        scrub_pii_in_span_fields(project, _fields())
+
+
+@pytest.mark.django_db
+def test_single_span_create_endpoint_stores_redacted_content(
+    auth_client, organization, workspace, engines
+):
+    project = _project(organization, workspace, redaction=True)
+    trace = Trace.objects.create(project=project, name="t")
+    payload = {
+        "id": uuid.uuid4().hex,
+        "project": str(project.id),
+        "trace": str(trace.id),
+        "name": "root",
+        "observation_type": "chain",
+        "start_time": "2024-01-01T00:00:00Z",
+        "end_time": "2024-01-01T00:00:01Z",
+        "input": {"text": f"Contact {EMAIL}"},
+        "output": {"text": f"Reply to {EMAIL}"},
+        "span_events": [_event(f"Failed for {EMAIL}")],
+    }
+
+    response = auth_client.post("/tracer/observation-span/", payload, format="json")
+
+    assert response.status_code == status.HTTP_201_CREATED
+    span = ObservationSpan.objects.get(id=payload["id"])
+    stored = json.dumps([span.input, span.output, span.span_events], default=str)
+    assert EMAIL not in stored
+    assert TOKEN in stored
+
+
+def _create_payload(project, events):
+    trace = Trace.objects.create(project=project, name="t")
+    return {
+        "id": uuid.uuid4().hex,
+        "project": str(project.id),
+        "trace": str(trace.id),
+        "name": "root",
+        "observation_type": "chain",
+        "start_time": "2024-01-01T00:00:00Z",
+        "end_time": "2024-01-01T00:00:01Z",
+        "input": {"text": "hello"},
+        "output": {"text": "world"},
+        "span_events": events,
+    }
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "events",
+    [*_UNREADABLE_EVENTS, [f"Failed for {EMAIL}"], [[f"Failed for {EMAIL}"]]],
+)
+def test_single_span_create_refuses_unreadable_events_of_a_redacting_project(
+    auth_client, organization, workspace, engines, events
+):
+    project = _project(organization, workspace, redaction=True)
+    payload = _create_payload(project, events)
+
+    response = auth_client.post("/tracer/observation-span/", payload, format="json")
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert EMAIL not in json.dumps(response.json())
+    assert not ObservationSpan.objects.filter(id=payload["id"]).exists()
+
+
+_FAKE = "person@example.invalid"
+
+# Shapes the scrubber does not rewrite: data outside attribute values.
+_DATA_OUTSIDE_VALUES = [
+    [{"name": "exception", "message": _FAKE}],
+    [{"attributes": {}, "body": {"text": _FAKE}}],
+    [{"name": "exception", "attributes": {_FAKE: "x"}}],
+    [{"name": {"x": _FAKE}, "attributes": {}}],
+    [{"name": "Failed for " + _FAKE, "attributes": {}}],
+    [{"name": "exception", "timestamp": _FAKE, "attributes": {}}],
+    [{"name": "exception", "time_unix_nano": "12ab", "attributes": {}}],
+]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("events", _DATA_OUTSIDE_VALUES)
+def test_single_span_create_refuses_data_outside_event_attribute_values(
+    auth_client, organization, workspace, engines, events
+):
+    project = _project(organization, workspace, redaction=True)
+    payload = _create_payload(project, events)
+
+    response = auth_client.post("/tracer/observation-span/", payload, format="json")
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert _FAKE not in json.dumps(response.json())
+    assert not ObservationSpan.objects.filter(id=payload["id"]).exists()
+
+
+@pytest.mark.django_db
+def test_single_span_create_accepts_plain_string_event_times(
+    auth_client, organization, workspace, engines
+):
+    project = _project(organization, workspace, redaction=True)
+    events = [
+        {
+            "name": "exception",
+            "timestamp": "2026-12-10T10:00:00Z",
+            "time_unix_nano": "1733824800000000000",
+            "attributes": {},
+        }
+    ]
+    payload = _create_payload(project, events)
+
+    response = auth_client.post("/tracer/observation-span/", payload, format="json")
+
+    assert response.status_code == status.HTTP_201_CREATED
+    assert ObservationSpan.objects.filter(id=payload["id"]).exists()
+
+
+@pytest.mark.django_db
+def test_single_span_create_redacts_an_allowed_event_value(
+    auth_client, organization, workspace, engines
+):
+    project = _project(organization, workspace, redaction=True)
+    payload = _create_payload(project, [_event(f"Failed for {_FAKE}")])
+
+    response = auth_client.post("/tracer/observation-span/", payload, format="json")
+
+    assert response.status_code == status.HTTP_201_CREATED
+    span = ObservationSpan.objects.get(id=payload["id"])
+    stored = json.dumps(span.span_events, default=str)
+    assert _FAKE not in stored
+    assert TOKEN in stored
+
+
+@pytest.mark.django_db
+def test_single_span_create_keeps_extra_event_keys_without_redaction(
+    auth_client, organization, workspace, engines
+):
+    project = _project(organization, workspace, redaction=False)
+    events = [{"name": "exception", "message": "plain text"}]
+    payload = _create_payload(project, events)
+
+    response = auth_client.post("/tracer/observation-span/", payload, format="json")
+
+    assert response.status_code == status.HTTP_201_CREATED
+    span = ObservationSpan.objects.get(id=payload["id"])
+    assert span.span_events == events
+
+
+@pytest.mark.django_db
+def test_single_span_create_stores_a_well_formed_event_list_scrubbed(
+    auth_client, organization, workspace, engines
+):
+    project = _project(organization, workspace, redaction=True)
+    payload = _create_payload(
+        project, [_event(f"Failed for {EMAIL}"), {"name": "bare"}]
+    )
+
+    response = auth_client.post("/tracer/observation-span/", payload, format="json")
+
+    assert response.status_code == status.HTTP_201_CREATED
+    span = ObservationSpan.objects.get(id=payload["id"])
+    stored = json.dumps(span.span_events, default=str)
+    assert EMAIL not in stored
+    assert TOKEN in stored
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("events", _UNREADABLE_EVENTS)
+def test_single_span_create_accepts_any_events_when_redaction_is_off(
+    auth_client, organization, workspace, engines, events
+):
+    project = _project(organization, workspace, redaction=False)
+    payload = _create_payload(project, events)
+
+    response = auth_client.post("/tracer/observation-span/", payload, format="json")
+
+    # Whatever the serializer accepted before is still accepted, unchanged.
+    assert response.status_code != status.HTTP_500_INTERNAL_SERVER_ERROR
+    engines.assert_not_called()
+    if response.status_code == status.HTTP_201_CREATED:
+        span = ObservationSpan.objects.get(id=payload["id"])
+        assert span.span_events == events
+
+
+@pytest.mark.django_db
+def test_single_span_create_answers_500_when_the_engine_is_unavailable(
+    auth_client, organization, workspace
+):
+    project = _project(organization, workspace, redaction=True)
+    payload = _create_payload(project, [_event("hello")])
+
+    with mock.patch.object(pii_scrubber, "_ensure_engines", return_value=False):
+        response = auth_client.post("/tracer/observation-span/", payload, format="json")
+
+    assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+    assert not ObservationSpan.objects.filter(id=payload["id"]).exists()

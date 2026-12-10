@@ -104,8 +104,8 @@ class TestWebhookMonitorAPI:
         assert copied.webhook_url == "https://example.com/webhook"
 
     @pytest.mark.requires_ee
-    def test_get_monitor_returns_webhook_url(self, auth_client, user_alert_monitor):
-        """GET details should include webhook_url in response."""
+    def test_get_monitor_hides_webhook_url(self, auth_client, user_alert_monitor):
+        """GET details reports webhook_configured, not the saved URL."""
         user_alert_monitor.webhook_url = "https://example.com/webhook"
         user_alert_monitor.save(update_fields=["webhook_url"])
 
@@ -114,7 +114,72 @@ class TestWebhookMonitorAPI:
         )
         assert response.status_code == status.HTTP_200_OK
         result = get_result(response)
-        assert result["webhook_url"] == "https://example.com/webhook"
+        assert "webhook_url" not in result
+        assert result["webhook_configured"] is True
+
+    @pytest.mark.requires_ee
+    def test_name_only_update_after_masked_read_keeps_urls(
+        self, auth_client, user_alert_monitor
+    ):
+        """A read hides the URLs; saving only the name must not drop them."""
+        user_alert_monitor.webhook_url = "https://example.com/webhook"
+        user_alert_monitor.slack_webhook_url = "https://hooks.slack.com/stored"
+        user_alert_monitor.save(update_fields=["webhook_url", "slack_webhook_url"])
+        url = f"/tracer/user-alerts/{user_alert_monitor.id}/"
+
+        read = get_result(auth_client.get(f"{url}details/"))
+        assert "webhook_url" not in read
+        assert "slack_webhook_url" not in read
+        response = auth_client.patch(url, {"name": "Renamed alert"}, format="json")
+
+        assert response.status_code == status.HTTP_200_OK
+        user_alert_monitor.refresh_from_db()
+        assert user_alert_monitor.name == "Renamed alert"
+        assert user_alert_monitor.webhook_url == "https://example.com/webhook"
+        assert user_alert_monitor.slack_webhook_url == "https://hooks.slack.com/stored"
+
+    @pytest.mark.requires_ee
+    def test_update_with_a_new_url_replaces_the_stored_one(
+        self, auth_client, user_alert_monitor
+    ):
+        user_alert_monitor.webhook_url = "https://example.com/webhook"
+        user_alert_monitor.slack_webhook_url = "https://hooks.slack.com/stored"
+        user_alert_monitor.save(update_fields=["webhook_url", "slack_webhook_url"])
+
+        response = auth_client.patch(
+            f"/tracer/user-alerts/{user_alert_monitor.id}/",
+            {
+                "webhook_url": "https://example.com/replaced",
+                "slack_webhook_url": "https://hooks.slack.com/replaced",
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        user_alert_monitor.refresh_from_db()
+        assert user_alert_monitor.webhook_url == "https://example.com/replaced"
+        slack = user_alert_monitor.slack_webhook_url
+        assert slack == "https://hooks.slack.com/replaced"
+        assert "example.com/replaced" not in str(response.json())
+
+    @pytest.mark.requires_ee
+    def test_only_an_explicit_empty_value_clears_a_stored_url(
+        self, auth_client, user_alert_monitor
+    ):
+        """Today the rule is: omitted keeps, an explicit empty value clears."""
+        user_alert_monitor.webhook_url = "https://example.com/webhook"
+        user_alert_monitor.save(update_fields=["webhook_url"])
+        url = f"/tracer/user-alerts/{user_alert_monitor.id}/"
+
+        auth_client.patch(url, {"name": "Still set"}, format="json")
+        user_alert_monitor.refresh_from_db()
+        assert user_alert_monitor.webhook_url == "https://example.com/webhook"
+
+        response = auth_client.patch(url, {"webhook_url": ""}, format="json")
+
+        assert response.status_code == status.HTTP_200_OK
+        user_alert_monitor.refresh_from_db()
+        assert not user_alert_monitor.webhook_url
 
 
 # ── Unit Tests: _send_webhook_notification ─────────────────────────────

@@ -162,8 +162,8 @@ describe("saved alert config hydration", () => {
     expect(values.notification).toEqual({
       method: "webhook",
       emails: [],
-      slack: { webhookUrl: "", notes: "" },
-      webhook: { url },
+      slack: { webhookUrl: "", notes: "", configured: false },
+      webhook: { url, configured: false },
     });
   });
 
@@ -194,8 +194,9 @@ describe("saved alert config hydration", () => {
       slack: {
         webhookUrl: savedAlert.slack_webhook_url,
         notes: savedAlert.slack_notes,
+        configured: false,
       },
-      webhook: { url: "" },
+      webhook: { url: "", configured: false },
     });
 
     expect(values.alert_frequency).not.toBe(
@@ -273,6 +274,10 @@ describe("saved alert config hydration", () => {
     );
     expect(values.notification.method).toBe("email");
     expect(values.notification.emails).toEqual([]);
-    expect(values.notification.slack).toEqual({ webhookUrl: "", notes: "" });
+    expect(values.notification.slack).toEqual({
+      webhookUrl: "",
+      notes: "",
+      configured: false,
+    });
   });
 });

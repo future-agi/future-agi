@@ -102,7 +102,25 @@ class UserAlertMonitorListResponseSerializer(serializers.Serializer):
     result = UserAlertMonitorListResultSerializer()
 
 
-class UserAlertMonitorSerializer(serializers.ModelSerializer):
+WEBHOOK_URL_FIELDS = ("webhook_url", "slack_webhook_url")
+
+
+class HideWebhookUrlsMixin:
+    """Accept the webhook URLs on write; never return them.
+
+    A read shows ``webhook_configured`` and ``slack_webhook_configured``
+    instead, so alert configuration stays readable without the saved URLs.
+    """
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)  # type: ignore[misc]
+        for name in WEBHOOK_URL_FIELDS:
+            if name in data:
+                data[name.replace("_url", "_configured")] = bool(data.pop(name))
+        return data
+
+
+class UserAlertMonitorSerializer(HideWebhookUrlsMixin, serializers.ModelSerializer):
     project = serializers.PrimaryKeyRelatedField(
         queryset=Project.objects.filter(trace_type="observe"), required=True
     )
@@ -637,7 +655,9 @@ class UserAlertMonitorMetricOptionsResponseSerializer(serializers.Serializer):
     result = UserAlertMonitorMetricOptionSerializer(many=True, read_only=True)
 
 
-class UserAlertMonitorDetailSerializer(serializers.ModelSerializer):
+class UserAlertMonitorDetailSerializer(
+    HideWebhookUrlsMixin, serializers.ModelSerializer
+):
     metric_name = serializers.SerializerMethodField()
     created_by = UserSerializer(read_only=True)
 

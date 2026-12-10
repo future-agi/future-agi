@@ -7,6 +7,7 @@ the row via PeerDB CDC after the PG transaction commits. There is no
 CH-write path by design; CHSpanReader cannot be applied here.
 """
 
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -151,6 +152,117 @@ def scrub_pii_in_otel_spans(
             _scrub_adapter_content(view)
     for span, view in zip(span_dicts, views, strict=True):
         _write_back(span, view)
+
+
+# Serializer fields of a single span that hold content the caller sent.
+_SINGLE_SPAN_CONTENT_FIELDS = (
+    "input",
+    "output",
+    "status_message",
+    "metadata",
+    "model_parameters",
+)
+
+
+class UnreadableSpanEventsError(ValueError):
+    """Span events of a redacting project that the scrubber cannot read."""
+
+
+# The only keys an event of a redacting project may carry: the scrubber reads
+# values under ``attributes`` alone.
+_EVENT_KEYS = frozenset(
+    {"name", "timestamp", "time_unix_nano", "dropped_attributes_count", "attributes"}
+)
+_EVENT_SCALAR_KEYS = ("name", "timestamp", "time_unix_nano")
+
+
+def _unreadable() -> UnreadableSpanEventsError:
+    return UnreadableSpanEventsError("span_events is not readable")
+
+
+def _is_plain_time(value: str) -> bool:
+    """True for a string of ASCII digits or an ISO timestamp."""
+    if value.isascii() and value.isdigit():
+        return True
+    try:
+        datetime.fromisoformat(value[:-1] + "+00:00" if value.endswith("Z") else value)
+    except ValueError:
+        return False
+    return True
+
+
+def _require_readable_event(event: Any) -> None:
+    if not isinstance(event, dict) or not set(event) <= _EVENT_KEYS:
+        raise _unreadable()
+    for key in _EVENT_SCALAR_KEYS:
+        value = event.get(key)
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, str | int | float):
+            raise _unreadable()
+        if not isinstance(value, str):
+            continue
+        if key == "name":
+            # A name the scrubber would change carries the data itself.
+            if scrub_pii_in_value(value, strict=True) != value:
+                raise _unreadable()
+        elif not _is_plain_time(value):
+            raise _unreadable()
+    dropped = event.get("dropped_attributes_count")
+    if dropped is not None and (
+        isinstance(dropped, bool) or not isinstance(dropped, int)
+    ):
+        raise _unreadable()
+    attributes = event.get("attributes")
+    if attributes is None:
+        return
+    if not isinstance(attributes, dict):
+        raise _unreadable()
+    for name in attributes:
+        # A name the scrubber would change carries the data itself.
+        if not isinstance(name, str) or scrub_pii_in_value(name, strict=True) != name:
+            raise _unreadable()
+
+
+def _require_readable_span_events(events: Any) -> None:
+    """Raise unless events are absent or a list of readable events.
+
+    An event has only the keys in ``_EVENT_KEYS``, scalar name and times, an
+    integer dropped count, and attributes that are an object whose names the
+    scrubber leaves unchanged.
+    """
+    if events is None:
+        return
+    if not isinstance(events, list):
+        raise _unreadable()
+    for event in events:
+        _require_readable_event(event)
+
+
+def scrub_pii_in_span_fields(project: Any, fields: dict) -> dict:
+    """The redacted values of the content fields of one validated span.
+
+    Returns only the fields that were replaced, to be saved over the validated
+    data; nothing is returned for a project without PII redaction. Raises
+    ``PIIScrubError`` when redaction is on and the span cannot be scrubbed, so
+    the caller stores nothing.
+    """
+    metadata = getattr(project, "metadata", None) or {}
+    if not isinstance(metadata, dict) or not metadata.get(
+        "pii_redaction_enabled", False
+    ):
+        return {}
+    _require_readable_span_events(fields.get("span_events"))
+    # The batch scrubber raises when the redaction engines are unavailable.
+    view = {"project_name": "redacting", "events": fields.get("span_events")}
+    scrub_pii_in_span_batch([view], {"redacting": True})
+    scrubbed: dict = {}
+    if isinstance(fields.get("span_events"), list):
+        scrubbed["span_events"] = view["events"]
+    for name in _SINGLE_SPAN_CONTENT_FIELDS:
+        if fields.get(name) is not None:
+            scrubbed[name] = scrub_pii_in_value(fields[name], strict=True)
+    return scrubbed
 
 
 def _trace_by_id(trace_id) -> Trace | None:

@@ -22,6 +22,7 @@ import {
   isSpanAttrFilterValid,
   notificationPayload,
   allowStoredNoEmails,
+  allowStoredWebhooks,
 } from "../common";
 import { FormSearchSelectFieldControl } from "src/components/FromSearchSelectField";
 import AlertFilterBar from "./AlertFilterBar";
@@ -71,23 +72,20 @@ export default function AlertSettingsForm({
   const queryClient = useQueryClient();
   const observeId = selectedProject || alertRuleDetails?.project || null;
 
-  const buildFormValues = useCallback(
-    () =>
-      allowStoredNoEmails(
-        getDefaultAlertConfigValues({
-          ...(openSheetView && alertRuleDetails),
-          name: openSheetView
-            ? duplicateAlertName || alertRuleDetails?.name || ""
-            : "",
-          ...(alertType &&
-            !openSheetView && {
-              metricType: alertType,
-            }),
+  const buildFormValues = useCallback(() => {
+    const isUpdate = Boolean(openSheetView && !duplicateAlertName);
+    const values = getDefaultAlertConfigValues({
+      ...(openSheetView && alertRuleDetails),
+      name: openSheetView
+        ? duplicateAlertName || alertRuleDetails?.name || ""
+        : "",
+      ...(alertType &&
+        !openSheetView && {
+          metricType: alertType,
         }),
-        Boolean(openSheetView && !duplicateAlertName),
-      ),
-    [openSheetView, alertRuleDetails, duplicateAlertName, alertType],
-  );
+    });
+    return allowStoredWebhooks(allowStoredNoEmails(values, isUpdate), isUpdate);
+  }, [openSheetView, alertRuleDetails, duplicateAlertName, alertType]);
 
   const {
     control,
@@ -130,6 +128,9 @@ export default function AlertSettingsForm({
   const metric = watch("metric");
 
   const selectedNotificationMethod = watch("notification.method");
+  // A saved alert's URLs are never read back; an empty field keeps them.
+  const slackUrlSaved = Boolean(watch("notification.slack.configured"));
+  const webhookUrlSaved = Boolean(watch("notification.webhook.configured"));
   const thresholdType = watch("threshold_type");
 
   useEffect(() => {
@@ -1138,8 +1139,12 @@ export default function AlertSettingsForm({
                 >
                   <FormTextFieldV2
                     control={control}
-                    required
-                    placeholder="Enter webhook URL"
+                    required={!slackUrlSaved}
+                    placeholder={
+                      slackUrlSaved
+                        ? "A webhook URL is saved. Enter a new one to replace it."
+                        : "Enter webhook URL"
+                    }
                     fieldName="notification.slack.webhookUrl"
                     label="Webhook URL"
                     size="small"
@@ -1168,8 +1173,12 @@ export default function AlertSettingsForm({
                 >
                   <FormTextFieldV2
                     control={control}
-                    required
-                    placeholder="Enter webhook URL (e.g. https://example.com/webhook)"
+                    required={!webhookUrlSaved}
+                    placeholder={
+                      webhookUrlSaved
+                        ? "A webhook URL is saved. Enter a new one to replace it."
+                        : "Enter webhook URL (e.g. https://example.com/webhook)"
+                    }
                     fieldName="notification.webhook.url"
                     label="Webhook URL"
                     size="small"

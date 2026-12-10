@@ -72,15 +72,19 @@ export const AlertConfigValidationSchema = z
         // Set by allowStoredNoEmails for an edit of an alert stored without
         // recipients.
         keepNoEmails: z.boolean().optional(),
+        // configured: the alert being edited has a saved URL, which a read
+        // never returns. Leaving the field empty keeps it.
         slack: z
           .object({
             webhookUrl: z.string().optional(),
             notes: z.string().optional(),
+            configured: z.boolean().optional(),
           })
           .optional(),
         webhook: z
           .object({
             url: z.string().optional(),
+            configured: z.boolean().optional(),
           })
           .optional(),
       })
@@ -97,11 +101,13 @@ export const AlertConfigValidationSchema = z
 
         if (notif.method === "slack") {
           if (!notif.slack || !notif.slack.webhookUrl) {
-            ctx.addIssue({
-              path: ["slack", "webhookUrl"],
-              code: "custom",
-              message: "Webhook URL is required",
-            });
+            if (!notif.slack?.configured) {
+              ctx.addIssue({
+                path: ["slack", "webhookUrl"],
+                code: "custom",
+                message: "Webhook URL is required",
+              });
+            }
           } else {
             const urlPattern = /^(https?:\/\/)[^\s/$.?#].[^\s]*$/i;
             if (!urlPattern.test(notif.slack.webhookUrl)) {
@@ -116,11 +122,13 @@ export const AlertConfigValidationSchema = z
 
         if (notif.method === "webhook") {
           if (!notif.webhook || !notif.webhook.url) {
-            ctx.addIssue({
-              path: ["webhook", "url"],
-              code: "custom",
-              message: "Webhook URL is required",
-            });
+            if (!notif.webhook?.configured) {
+              ctx.addIssue({
+                path: ["webhook", "url"],
+                code: "custom",
+                message: "Webhook URL is required",
+              });
+            }
           } else {
             const urlPattern = /^(https?:\/\/)[^\s/$.?#].[^\s]*$/i;
             if (!urlPattern.test(notif.webhook.url)) {
@@ -340,6 +348,19 @@ export function getDefaultAlertConfigValues(existingConfig = {}) {
     "slackWebhookUrl",
     "slack_webhook_url",
   );
+  // A read of a saved alert says whether a URL is set, never the URL itself.
+  const webhookConfigured = Boolean(
+    readAlertField(existingConfig, "webhookConfigured", "webhook_configured"),
+  );
+  const slackWebhookConfigured = Boolean(
+    readAlertField(
+      existingConfig,
+      "slackWebhookConfigured",
+      "slack_webhook_configured",
+    ),
+  );
+  const hasWebhook = Boolean(webhookUrl) || webhookConfigured;
+  const hasSlack = Boolean(slackWebhookUrl) || slackWebhookConfigured;
   const notificationEmails = readAlertField(
     existingConfig,
     "notificationEmails",
@@ -404,15 +425,17 @@ export function getDefaultAlertConfigValues(existingConfig = {}) {
       scaleDefaults.warning,
     ),
     notification: {
-      method: webhookUrl ? "webhook" : slackWebhookUrl ? "slack" : "email",
+      method: hasWebhook ? "webhook" : hasSlack ? "slack" : "email",
       emails: notificationEmails || [],
       slack: {
         webhookUrl: slackWebhookUrl || "",
         notes:
           readAlertField(existingConfig, "slackNotes", "slack_notes") || "",
+        configured: slackWebhookConfigured,
       },
       webhook: {
         url: webhookUrl || "",
+        configured: webhookConfigured,
       },
     },
   };
