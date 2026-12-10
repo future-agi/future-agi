@@ -174,7 +174,7 @@ export const ATTRIBUTION = {
   },
 };
 
-export const success =(data, extra = {}) => ({ data, isPending: false, isError: false, isSuccess: true, fetchStatus: 'idle', error: null, refetch: () => Promise.resolve(), ...extra });
+export const success = (data, extra = {}) => ({ data, isPending: false, isError: false, isSuccess: true, fetchStatus: 'idle', error: null, refetch: () => Promise.resolve(), ...extra });
 export const pending = () => ({ data: undefined, isPending: true, isError: false, isSuccess: false, fetchStatus: 'fetching', error: null, refetch: () => Promise.resolve() });
 export const failure = (code, status = 503) => ({ data: undefined, isPending: false, isError: true, isSuccess: false, fetchStatus: 'idle', error: { response: { status, data: { code } } }, refetch: () => Promise.resolve() });
 

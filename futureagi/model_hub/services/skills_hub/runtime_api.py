@@ -1846,11 +1846,15 @@ def _multi_skill_attribution(
     ):
         # Dropping such a trace would make it read as single-skill; reject.
         raise SkillsHubError(
-            "runtime_read_too_large", "Too many contexts for this read.", status=503
+            "runtime_read_too_large",
+            "The traces in this comparison cannot be attributed.",
+            status=503,
         )
     if members:
+        # The builder's project check is against the comparison's authorized
+        # projects, not against the members it is about to read.
         builder = SkillRuntimeQueryBuilder(
-            project_ids=sorted({project for project, _ in members}),
+            project_ids=sorted(set(before.projects) | set(after.projects)),
             start=min(before.start, after.start),
             end=max(before.end, after.end),
         )
