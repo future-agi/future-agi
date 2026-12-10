@@ -355,8 +355,13 @@ def _system_value_expression(metric_name: str) -> tuple[str, str]:
         value = resolved_id_expr("latest_spans.raw_value", "filter_value_session_remap")
         return value, join
     if metric_name == "tag":
+        # A saved tag is a string or a ``{"name", "color"}`` object; suggest
+        # the name either way, never the colour.
         return (
-            "arrayJoin(JSONExtract(latest_spans.raw_value, 'Array(String)'))",
+            "arrayJoin(arrayFilter(tag_name -> tag_name != '', arrayMap("
+            "tag_item -> if(toString(JSONType(tag_item)) = 'Object', "
+            "JSONExtractString(tag_item, 'name'), JSONExtractString(tag_item)), "
+            "JSONExtractArrayRaw(latest_spans.raw_value))))",
             "",
         )
     if metric_name == "prompt_name":

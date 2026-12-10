@@ -190,6 +190,17 @@ def test_saved_tags_replace_ingested_and_removed_tags_drop_out(analytics, projec
     assert _suggestions(analytics, project) == ()
 
 
+def test_suggestions_offer_the_name_of_an_object_tag(analytics, project):
+    span_id, trace_id = uuid4().hex[:16], str(uuid4())
+    _seed_span(analytics.client, project, span_id)
+    _seed_trace(analytics.client, project, trace_id)
+
+    _save(project, "span", span_id, [{"name": "styled", "color": "#ff0000"}])
+    _save(project, "trace", trace_id, ["plain", {"name": "styled"}])
+
+    assert _suggestions(analytics, project) == ("plain", "styled")
+
+
 def test_a_tag_stays_while_another_entity_still_carries_it(analytics, project):
     first, second = uuid4().hex[:16], uuid4().hex[:16]
     _seed_span(analytics.client, project, first, tags=["shared"])
