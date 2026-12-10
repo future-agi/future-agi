@@ -74,10 +74,89 @@ def test_span_content_read_returns_the_resource_mark_flag():
     ).build_content_query(["span-1"])
 
     # One flag per span, from the shared resource-path test.
-    assert f"{recording_resource_path_sql()} AS has_resource_mark" in query
+    assert f"max({recording_resource_path_sql()})" in query
+    assert "AS has_resource_mark" in query
     # The resource attributes themselves are never selected.
     assert "toJSONString(resource_attrs)" not in query
     assert "AS resource_attrs" not in query
+
+
+def _content_query(identities=None):
+    return SpanListQueryBuilderV2(
+        project_id=PROJECT_ID,
+        page_number=0,
+        page_size=50,
+        filters=[],
+        sort_params=[],
+        eval_config_ids=[],
+        annotation_label_ids=[],
+    ).build_content_query(["span-1"], span_identities=identities)
+
+
+@pytest.mark.unit
+def test_span_content_flag_is_computed_over_every_stored_version():
+    query, params = _content_query()
+
+    # The path test runs once, in a grouped read over all stored rows of each
+    # identity, never on the latest-version row that the content columns use.
+    assert query.count(recording_resource_path_sql()) == 1
+    assert re.search(
+        r"IN \(\s*SELECT project_id, observation_type, service_name, trace_id, id"
+        r"\s+FROM spans\s+PREWHERE .*?GROUP BY project_id, observation_type, "
+        r"service_name, trace_id, id\s+HAVING max\(",
+        query,
+        re.DOTALL,
+    )
+    # The latest-version tuple does not carry the resource attributes.
+    winner = re.search(r"argMax\(tuple\((.*?)\), _version\)", query, re.DOTALL)
+    assert winner is not None
+    assert "resource_attrs" not in winner.group(1)
+    # The grouped read is bounded by the same page spans as the content rows
+    # and sends no extra parameters.
+    assert query.count("%(candidate_span_ids)s") == 2
+    assert params["candidate_span_ids"] == ("span-1",)
+
+
+@pytest.mark.unit
+def test_span_content_flag_read_keeps_the_candidate_identity_scope():
+    identity = (PROJECT_ID, "trace-1", "span-1", START, "llm", "svc")
+    query, params = _content_query([identity])
+
+    assert query.count("%(candidate_span_identities)s") == 2
+    assert query.count("%(candidate_span_primary_prefixes)s") == 2
+    assert "candidate_span_identities" in params
+
+
+@pytest.mark.unit
+def test_span_content_flag_is_the_last_selected_column():
+    query, _ = _content_query()
+    selected = query.split("FROM (", 1)[0]
+
+    assert selected.rstrip().endswith("AS has_resource_mark")
+
+
+@pytest.mark.unit
+def test_span_content_flag_stays_last_with_trajectory_columns(monkeypatch):
+    from tracer.services.clickhouse.v2 import trajectory_hydration
+
+    monkeypatch.setattr(
+        trajectory_hydration, "is_trajectory_store_read_enabled", lambda: True
+    )
+    query, _ = SpanListQueryBuilderV2(
+        project_id=PROJECT_ID,
+        page_number=0,
+        page_size=50,
+        filters=[],
+        sort_params=[],
+        eval_config_ids=[],
+        annotation_label_ids=[],
+    ).build_content_query(["span-1"], include_trajectory=True)
+    selected = query.split("FROM (", 1)[0]
+
+    # The trajectory pointer columns are selected, and the flag still ends the
+    # select list.
+    assert trajectory_hydration.TRAJECTORY_SPAN_COLUMNS[0] in selected
+    assert selected.rstrip().endswith("AS has_resource_mark")
 
 
 @pytest.mark.unit
