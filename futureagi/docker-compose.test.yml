@@ -5,9 +5,33 @@
 
 services:
   test-db:
-    image: postgres:16-alpine
+    # Pinned to the multi-arch index: Backend CI's saved database dump is
+    # keyed on this image's ID (.github/actions/backend-test-packages/database/key.sh).
+    # Under the floating tag, a Docker Hub rebuild changed the ID mid-day, and
+    # shards refused the dump the plan handed them and migrated from zero.
+    image: postgres:16-alpine@sha256:a0aa83bb6b608d6d3471e79745b6be0fd25f09d1ae6a2ad87bb4b0074816ffbf
     # The metrics pinned-reader tests PREPARE their guard transaction.
-    command: ["postgres", "-c", "max_prepared_transactions=16"]
+    # The data is thrown away with the container, so nothing waits for disk:
+    # a transactional test's teardown TRUNCATEs every table, and Postgres 16
+    # fsyncs each rebuilt index.
+    command:
+      - postgres
+      - -c
+      - max_prepared_transactions=16
+      - -c
+      - fsync=off
+      - -c
+      - synchronous_commit=off
+      - -c
+      - full_page_writes=off
+      - -c
+      - checkpoint_timeout=1h
+      - -c
+      - max_wal_size=2GB
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - maintenance_work_mem=128MB
     environment:
       POSTGRES_USER: test_user
       POSTGRES_PASSWORD: test_password

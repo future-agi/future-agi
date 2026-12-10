@@ -66,6 +66,20 @@ func TestReadForCallerKeepsAShortBody(t *testing.T) {
 	}
 }
 
+func TestReadForCallerPreservesDiagnosticEncoding(t *testing.T) {
+	const value = `sample&scope/field`
+	const encoded = "sample\\u0026scope/field"
+	AddConfigSecrets(value)
+
+	const prefix = `{"path":"parts\/v1%2FInfo","message":"rejected `
+	const suffix = `","hint":"check &amp; retry"}`
+	body := prefix + value + " or " + encoded + suffix
+	want := prefix + redacted + " or " + redacted + suffix
+	if got := ReadForCaller(strings.NewReader(body), len(body)); got != want {
+		t.Error("expected both registered spellings to be replaced and diagnostic fields to be preserved byte for byte")
+	}
+}
+
 // A failed request's error keeps its cause for errors.Is, while its text and
 // what it unwraps to leave out the credentials in the request URL.
 func TestRedactURLErrorOmitsURLCredentials(t *testing.T) {

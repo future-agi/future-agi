@@ -178,6 +178,18 @@ def _request_organization(request):
     return getattr(request, "organization", None) or request.user.organization
 
 
+ENVIRONMENT_OWNED_SCENARIO_MESSAGE = (
+    "This scenario belongs to an RL environment and cannot be changed from Simulate."
+)
+
+
+def _environment_owned(scenario) -> bool:
+    """True when a live RL environment registration points at the scenario."""
+    return bool(
+        scenario.hosted_registrations.filter(deleted=False, job__deleted=False).exists()
+    )
+
+
 def _request_workspace(request):
     return getattr(request, "workspace", None) or getattr(
         request.user, "workspace", None
@@ -337,7 +349,14 @@ class ScenariosListView(APIView):
 
         try:
             # Get all unique dataset IDs from the filtered scenarios
-            scenarios = Scenarios.objects.filter(id__in=scenario_ids, deleted=False)
+            # Same scope as the list branch: caller's organization, with the
+            # workspace scope applied by the default manager.
+            user_organization = _request_organization(request)
+            scenarios = Scenarios.objects.filter(
+                id__in=scenario_ids,
+                organization=user_organization,
+                deleted=False,
+            )
 
             return Response(
                 ScenarioMultiDatasetResponseSerializer(
@@ -758,6 +777,7 @@ class DeleteScenarioView(APIView):
         operation_description="Soft-deletes a scenario by setting deleted=True.",
         responses={
             200: ScenarioDeleteResponseSerializer,
+            400: ScenarioErrorResponseSerializer,
             404: ScenarioErrorResponseSerializer,
             500: ScenarioErrorResponseSerializer,
         },
@@ -774,6 +794,9 @@ class DeleteScenarioView(APIView):
                 organization=_request_organization(request),
                 deleted=False,
             )
+
+            if _environment_owned(scenario):
+                return self._gm.bad_request(ENVIRONMENT_OWNED_SCENARIO_MESSAGE)
 
             with transaction.atomic():
                 scenario.delete()
@@ -833,6 +856,9 @@ class EditScenarioView(APIView):
                 organization=_request_organization(request),
                 deleted=False,
             )
+
+            if _environment_owned(scenario):
+                return self.gm.bad_request(ENVIRONMENT_OWNED_SCENARIO_MESSAGE)
 
             validated_data = request.validated_data
 

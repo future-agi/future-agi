@@ -3,6 +3,8 @@ package gemini
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -14,17 +16,89 @@ import (
 // Drops (non-fatal omissions) are returned as a string slice — the caller
 // logs them into rc.Metadata["translation_drops"].
 func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequest, []string, error) {
+	view, drops, err := inspectionRequest(body)
+	if err != nil {
+		return nil, nil, err // never translate a partial request
+	}
+	return view, drops, nil
+}
+
+// NativeInspectionRequest is the inspection view of a body that is forwarded as
+// sent. Nothing in it is converted for another provider: each declared function
+// keeps its name, description and parameter schema as written, so a valid
+// native field the conversion does not list cannot refuse the request. An error
+// means the body is malformed and must not be dispatched.
+func NativeInspectionRequest(body []byte) (*models.ChatCompletionRequest, error) {
+	var req geminiRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		return nil, fmt.Errorf("gemini inbound: failed to parse request: %w", err)
+	}
+	view, _, err := req.canonicalInput()
+	if err != nil {
+		return nil, err
+	}
+	decls, _, err := req.functionDeclarations()
+	if err != nil {
+		return nil, err
+	}
+	for _, fn := range decls {
+		params, _, err := fn.rawParameters()
+		if err != nil {
+			return nil, fmt.Errorf("gemini inbound: parameters for %q: %w", fn.Name, err)
+		}
+		if params != nil {
+			var schema map[string]json.RawMessage
+			if json.Unmarshal(params, &schema) != nil || schema == nil {
+				return nil, fmt.Errorf("gemini inbound: parameters for %q must be a schema object", fn.Name)
+			}
+		}
+		view.Tools = append(view.Tools, models.Tool{
+			Type: "function",
+			Function: models.ToolFunction{
+				Name:        fn.Name,
+				Description: fn.Description,
+				Parameters:  params,
+			},
+		})
+	}
+	return view, nil
+}
+
+func inspectionRequest(body []byte) (*models.ChatCompletionRequest, []string, error) {
 	var req geminiRequest
 	if err := json.Unmarshal(body, &req); err != nil {
 		return nil, nil, fmt.Errorf("gemini inbound: failed to parse request: %w", err)
 	}
+	view, drops, err := req.canonicalInput()
+	if err != nil {
+		return nil, nil, err
+	}
+	toolDrops, err := req.appendCanonicalTools(view)
+	drops = append(drops, toolDrops...)
+	if len(req.SafetySettings) > 0 {
+		drops = append(drops, "safety_settings_unsupported")
+	}
+	if req.CachedContent != "" {
+		drops = append(drops, "cached_content_unsupported")
+	}
+	return view, drops, err
+}
 
+func (req *geminiRequest) canonicalInput() (*models.ChatCompletionRequest, []string, error) {
 	var drops []string
 	out := &models.ChatCompletionRequest{}
 
+	system, err := req.systemInstruction()
+	if err != nil {
+		return nil, nil, err
+	}
+	if err = req.foldProtoParts(); err != nil {
+		return nil, nil, err
+	}
+
 	// ── 1. systemInstruction → role:"system" at index 0 ──────────────────────
-	if req.SystemInstruction != nil {
-		text := flattenPartsText(req.SystemInstruction.Parts)
+	if system != nil {
+		text := flattenPartsText(system.Parts)
 		if text != "" {
 			textBytes, _ := json.Marshal(text)
 			out.Messages = append(out.Messages, models.Message{
@@ -103,32 +177,96 @@ func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequ
 		}
 	}
 
-	// ── 5. tools[] ───────────────────────────────────────────────────────────
-	for _, toolDecl := range req.Tools {
-		for _, fn := range toolDecl.FunctionDeclarations {
-			out.Tools = append(out.Tools, models.Tool{
-				Type: "function",
-				Function: models.ToolFunction{
-					Name:        fn.Name,
-					Description: fn.Description,
-					Parameters:  fn.Parameters,
-				},
-			})
+	return out, drops, nil
+}
+
+// functionDeclarations reads the declared functions out of tools[], with a
+// drop for each entry Gemini runs itself.
+func (req *geminiRequest) functionDeclarations() ([]geminiFuncDecl, []string, error) {
+	var decls []geminiFuncDecl
+	var drops []string
+	for _, entry := range req.Tools {
+		var raw json.RawMessage
+		for _, key := range slices.Sorted(maps.Keys(entry)) {
+			switch {
+			case key == "functionDeclarations" || key == "function_declarations":
+				if raw != nil {
+					return nil, nil, fmt.Errorf("gemini inbound: duplicate functionDeclarations")
+				}
+				raw = entry[key]
+			case models.IsBuiltinCapability(key):
+				drops = append(drops, models.CanonicalCapability(key)+"_unsupported")
+			default:
+				// Drop names become HTTP headers: never echo an unknown key.
+				drops = append(drops, "server_tool_unsupported")
+			}
 		}
+		if raw == nil {
+			continue
+		}
+		var entryDecls []geminiFuncDecl
+		if err := json.Unmarshal(raw, &entryDecls); err != nil {
+			return nil, nil, fmt.Errorf("gemini inbound: invalid function declarations: %w", err)
+		}
+		decls = append(decls, entryDecls...)
+	}
+	return decls, drops, nil
+}
+
+func (req *geminiRequest) appendCanonicalTools(out *models.ChatCompletionRequest) ([]string, error) {
+	// ── 5. tools[] ───────────────────────────────────────────────────────────
+	decls, drops, err := req.functionDeclarations()
+	if err != nil {
+		return nil, err
+	}
+	for _, fn := range decls {
+		params, err := fn.canonicalParameters()
+		if err != nil {
+			return nil, fmt.Errorf("gemini inbound: parameters for %q: %w", fn.Name, err)
+		}
+		out.Tools = append(out.Tools, models.Tool{
+			Type: "function",
+			Function: models.ToolFunction{
+				Name:        fn.Name,
+				Description: fn.Description,
+				Parameters:  params,
+			},
+		})
 	}
 
 	// ── 6. toolConfig → tool_choice ──────────────────────────────────────────
 	// Keep allowedFunctionNames as a restriction, not a translation drop. Every
 	// provider can then either enforce the canonical subset or refuse it.
-	if req.ToolConfig != nil && req.ToolConfig.FunctionCallingConfig != nil {
-		fc := req.ToolConfig.FunctionCallingConfig
+	fc, err := req.functionCallingConfig()
+	if err != nil {
+		return nil, err
+	}
+	if fc != nil {
 		switch fc.Mode {
 		case "NONE":
 			out.ToolChoice = json.RawMessage(`"none"`)
-		case "ANY", "AUTO", "MODE_UNSPECIFIED", "":
+		case "ANY", "AUTO", "VALIDATED", "MODE_UNSPECIFIED", "":
 			mode := "auto"
 			if fc.Mode == "ANY" {
 				mode = "required"
+			}
+			// VALIDATED is AUTO with every function schema enforced.
+			if fc.Mode == "VALIDATED" {
+				strict := true
+				for i := range out.Tools {
+					fn := &out.Tools[i].Function
+					if len(fn.Parameters) == 0 {
+						// Gemini omits parameters for zero-argument functions. A
+						// strict destination needs a schema that admits only {}.
+						fn.Parameters = json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`)
+					} else {
+						var schema map[string]json.RawMessage
+						if json.Unmarshal(fn.Parameters, &schema) != nil || len(schema) == 0 {
+							return nil, fmt.Errorf("gemini inbound: VALIDATED function %q needs a nonempty parameter schema", fn.Name)
+						}
+					}
+					fn.Strict = &strict
+				}
 			}
 			if len(fc.AllowedFunctionNames) == 0 {
 				out.ToolChoice, _ = json.Marshal(mode)
@@ -144,27 +282,17 @@ func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequ
 			})
 			choice, err := models.ParseAllowedToolsChoice(out.ToolChoice)
 			if err != nil {
-				return nil, nil, fmt.Errorf("gemini inbound: %w", err)
+				return nil, fmt.Errorf("gemini inbound: %w", err)
 			}
 			if _, err := choice.Filter(out.Tools); err != nil {
-				return nil, nil, fmt.Errorf("gemini inbound: %w", err)
+				return nil, fmt.Errorf("gemini inbound: %w", err)
 			}
 		default:
-			return nil, nil, fmt.Errorf("gemini inbound: unsupported function calling mode %q", fc.Mode)
+			return nil, fmt.Errorf("gemini inbound: unsupported function calling mode %q", fc.Mode)
 		}
 	}
 
-	// ── 7. safetySettings → drop ─────────────────────────────────────────────
-	if len(req.SafetySettings) > 0 {
-		drops = append(drops, "safety_settings_unsupported")
-	}
-
-	// ── 8. cachedContent → drop ──────────────────────────────────────────────
-	if req.CachedContent != "" {
-		drops = append(drops, "cached_content_unsupported")
-	}
-
-	return out, drops, nil
+	return drops, nil
 }
 
 // translateContent converts a single Gemini content object into one or more

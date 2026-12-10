@@ -7,6 +7,14 @@ import {
   waitFor,
 } from "src/utils/test-utils";
 
+vi.mock("../../sources/SourceReviewPanel", () => ({
+  default: ({ reviewId, acceptLabel }) => (
+    <div data-testid="source-review" data-review-id={reviewId}>
+      {acceptLabel}
+    </div>
+  ),
+}));
+
 const navigate = vi.fn();
 vi.mock("react-router-dom", async () => {
   const actual = await vi.importActual("react-router-dom");
@@ -77,6 +85,23 @@ beforeEach(() => {
 });
 
 describe("The copy's design", () => {
+  it("shows the existing source review before starting the copy's builder", () => {
+    const job = jobOf("queued", {
+      source_review: { id: "review-1", state: "ready" },
+    });
+    job.status.stage = "awaiting_source_review";
+    render(job);
+    expect(screen.getByText("Review the sources")).toBeInTheDocument();
+    expect(screen.getByTestId("source-review")).toHaveAttribute(
+      "data-review-id",
+      "review-1",
+    );
+    expect(
+      screen.getByText("Approve sources and customize copy"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Builder chat")).toBeNull();
+  });
+
   it("shows the change and where the copy comes from, beside the builder", () => {
     render(jobOf("running"));
 
@@ -103,6 +128,30 @@ describe("The copy's design", () => {
   it("shows the job's own ending once it has one", () => {
     render(jobOf("failed"), { ...CHAT, waiting: true });
     expect(screen.queryByText("Needs input")).toBeNull();
+  });
+
+  it("stops saying nothing is saved once the design is approved in the chat", () => {
+    const question = {
+      kind: "question",
+      message_id: "q-1",
+      payload: {
+        design_proposal: { dependencies: [] },
+        options: [{ id: "approve", label: "Build this" }],
+      },
+    };
+    render({
+      ...jobOf("provisioning"),
+      conversation: {
+        messages: [
+          question,
+          { role: "user", reply_to: "q-1", content: "Build this" },
+        ],
+      },
+    });
+    expect(screen.queryByText(/Nothing is saved until you approve/)).toBeNull();
+    expect(
+      screen.getByText(/Approved\. The copy is building/),
+    ).toBeInTheDocument();
   });
 
   it("opens the finished copy to use with an agent", () => {
@@ -194,4 +243,107 @@ describe("The copy's design", () => {
 
     expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
   });
+});
+
+describe("Validation progress and timeout recovery", () => {
+  it("hides the previous validation status while a continued copy is queued", () => {
+    const job = jobOf("queued");
+    job.conversation = {
+      events: [
+        {
+          kind: "authoring_activity",
+          sequence: 1,
+          payload: {
+            event_type: "design_validation_progress",
+            event: {
+              phase: "postgres",
+              completed: 30,
+              total: 100,
+              state: "failed",
+            },
+          },
+        },
+      ],
+    };
+    render(job);
+    expect(screen.queryByText("Validation stopped")).not.toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+  });
+
+  it("shows real counts without claiming the copy is ready", () => {
+    const job = jobOf("provisioning");
+    job.conversation = {
+      events: [
+        {
+          kind: "authoring_activity",
+          sequence: 4,
+          payload: {
+            event_type: "design_validation_progress",
+            event: {
+              phase: "postgres",
+              completed: 36,
+              total: 100,
+              state: "running",
+            },
+          },
+        },
+      ],
+    };
+    render(job);
+    expect(screen.getByText(/36 of 100 scenarios checked/)).toBeInTheDocument();
+    expect(screen.getByRole("progressbar")).toHaveAttribute(
+      "aria-valuenow",
+      "36",
+    );
+    expect(screen.queryByText(/Your copy is ready/)).not.toBeInTheDocument();
+  });
+
+  it("offers Continue only when the server confirms a recoverable checkpoint", async () => {
+    render(
+      jobOf(
+        "failed",
+        { customization_can_continue: true },
+        { message: "Timed out" },
+      ),
+    );
+    expect(
+      screen.getByText(/Continue restores your last saved design/),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await waitFor(() =>
+      expect(continueHarnessCustomization).toHaveBeenCalledWith("copy-job"),
+    );
+  });
+
+  it("does not offer Continue for a failed build without a checkpoint", () => {
+    render(jobOf("failed", {}, { message: "Timed out" }));
+    expect(
+      screen.queryByRole("button", { name: "Continue" }),
+    ).not.toBeInTheDocument();
+  });
+});
+
+it("stops showing active validation when the turn fails before the job settles", () => {
+  const job = jobOf("provisioning");
+  job.conversation = {
+    events: [
+      {
+        kind: "authoring_activity",
+        sequence: 1,
+        payload: {
+          event_type: "design_validation_progress",
+          event: {
+            phase: "sqlite",
+            completed: 20,
+            total: 100,
+            state: "running",
+          },
+        },
+      },
+      { kind: "turn_completed", sequence: 2, payload: { outcome: "failed" } },
+    ],
+  };
+  render(job);
+  expect(screen.getByText("Validation stopped")).toBeInTheDocument();
+  expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
 });

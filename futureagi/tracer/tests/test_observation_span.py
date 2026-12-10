@@ -715,11 +715,16 @@ class TestObservationSpanBulkCreateAPI:
             "fi.external.skill_\x00read.name": "refund-policy",
             NATIVE_AVAILABILITY: [{"name": "refund-policy", "contact": email}],
         }
-        span_id = f"bulk_skill_pii_{uuid.uuid4().hex[:8]}"
+        # An id written as OTel writes one (16 hex digits with a letter) is kept
+        # as sent; the row's id is otherwise scanned with the analyzer.
+        span_id = uuid.uuid4().hex[:15] + "a"
+        analyzer = MagicMock()
+        analyzer.analyze.return_value = []
 
         # Stands in for Presidio: each email becomes its token.
         with (
             patch.object(pii_scrubber, "_ensure_engines", return_value=True),
+            patch.object(pii_scrubber, "_analyzer", analyzer),
             patch.object(
                 pii_scrubber,
                 "scrub_pii_in_string",

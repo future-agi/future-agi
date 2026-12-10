@@ -14,6 +14,8 @@ from typing import Any
 import structlog
 
 from tracer.utils.adapters.langfuse_skills import normalize_langfuse_skills
+from tracer.utils.attribute_text import text_attribute
+from tracer.utils.nonfinite_floats import sanitize_nonfinite_floats
 from tracer.utils.normalization import normalize_span
 from tracer.utils.skill_attributes import NATIVE_AVAILABILITY, drop_skill_read_markers
 
@@ -103,9 +105,10 @@ def first_not_none(*values: Any) -> Any:
     return None
 
 
-def guess_provider(model: str) -> str:
-    """Guess LLM provider from model name using MODEL_PROVIDER_MAP."""
-    model_lower = model.lower()
+def guess_provider(model: Any) -> str:
+    """Guess LLM provider from model name using MODEL_PROVIDER_MAP. A model name
+    that is not text (``text_attribute``) has no provider."""
+    model_lower = text_attribute(model).lower()
     for prefix, provider in MODEL_PROVIDER_MAP.items():
         if model_lower.startswith(prefix):
             return provider
@@ -127,6 +130,11 @@ def set_io_value(
     """
     Set input.value or output.value with appropriate MIME type.
 
+    A dict or list is written as JSON text with null for each float in it that
+    is not finite (``sanitize_nonfinite_floats``): ``json.dumps`` writes such a
+    float as a bare ``NaN`` or ``Infinity`` token, which is not JSON, so the
+    stored input or output would be that text instead of the object.
+
     Args:
         attributes: The attributes dict to modify.
         key: Either "input" or "output".
@@ -135,7 +143,9 @@ def set_io_value(
     if value is None:
         return
     if isinstance(value, (dict, list)):
-        attributes[f"{key}.value"] = json.dumps(value, default=str)
+        attributes[f"{key}.value"] = json.dumps(
+            sanitize_nonfinite_floats(value), default=str
+        )
         attributes[f"{key}.mime_type"] = "application/json"
     else:
         attributes[f"{key}.value"] = str(value)

@@ -3,6 +3,7 @@ import { registerHooks } from "node:module";
 import test from "node:test";
 import { test as playwrightTest } from "@playwright/test";
 import ts from "typescript";
+import { passwordRefusal } from "./password-rules.mjs";
 
 // The real provisioning.ts and ApiClient; only the HTTP context is faked.
 // lib modules import each other without an extension, and ApiClient uses
@@ -89,6 +90,35 @@ test("a signup that answers is sent once", async (t) => {
   assert.equal(stack.signupsSent().length, 1);
   assert.equal(actor.email, stack.signupsSent()[0].data.email);
   assert.deepEqual(entries, []);
+});
+
+test("a new account's password is one the backend accepts for its email", async (t) => {
+  annotations(t);
+  // "w0" is the worker actor's label in lib/fixtures.ts.
+  const stack = backend([response(200, { status: "success" })]);
+  const actor = await provisionActor(stack.context, "w0");
+  const [signup] = stack.signupsSent();
+  assert.equal(passwordRefusal(signup.data.password, signup.data.email), null);
+  assert.equal(actor.password, signup.data.password);
+
+  // An account the caller makes (lib/error-feed-fixtures.ts, through
+  // manage.py create_user) has its password checked the same way.
+  const made = [];
+  await provisionActor(backend([]).context, "w0", {
+    createAccount: async (account) => {
+      made.push(account);
+    },
+  });
+  assert.equal(made.length, 1);
+  assert.equal(passwordRefusal(made[0].password, made[0].email), null);
+});
+
+test("the check refuses a password built from the email", () => {
+  const runId = "mf3k2p9q-x7c2ab";
+  assert.equal(
+    passwordRefusal(`E2e-w0-${runId}`, `e2e-w0-${runId}@futureagi.com`),
+    "too similar to the email",
+  );
 });
 
 test("a reset without a response retries once, as a new identity", async (t) => {
