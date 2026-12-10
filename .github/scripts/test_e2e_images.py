@@ -36,7 +36,6 @@ BACKEND = {
 FRONTEND = {
     "context": "frontend",
     "dockerfile": "Dockerfile",
-    "args": {"VITE_INSIGHTS_HUB": "on"},
     "tags": ["futureagi/frontend:e2e-ci"],
     "output": [{"type": "docker"}],
 }
@@ -155,7 +154,7 @@ class ArtifactName(unittest.TestCase):
         base = e2e_images.artifact_name("frontend", FRONTEND)
         moved = {**FRONTEND, "tags": ["futureagi/frontend:9.9.9"], "cache-from": [], "output": [{"type": "cacheonly"}]}
         self.assertEqual(e2e_images.artifact_name("frontend", moved), base)
-        rebuilt = {**FRONTEND, "args": {"VITE_SKILL_TRACES": "on"}}
+        rebuilt = {**FRONTEND, "args": {"VITE_HOST_API": "http://localhost:28113"}}
         self.assertNotEqual(e2e_images.artifact_name("frontend", rebuilt), base)
         self.assertNotEqual(e2e_images.artifact_name("gateway", FRONTEND), base)
         self.assertRegex(base, r"^e2e-image-frontend-[0-9a-f]{16}$")
@@ -217,8 +216,8 @@ class Refusals(Harness):
     def test_a_leg_built_with_other_args_finds_no_image(self):
         self.donate("frontend", FRONTEND)
         self.fresh_leg()
-        skills = {**FRONTEND, "args": {"VITE_SKILL_TRACES": "on"}}
-        done = self.run_script("load", "frontend", plan={"frontend": skills})
+        custom = {**FRONTEND, "args": {"VITE_HOST_API": "http://localhost:28113"}}
+        done = self.run_script("load", "frontend", plan={"frontend": custom})
         self.assert_falls_back(done, "no artifact e2e-image-frontend-")
         self.assertEqual(self.store()["images"], {})
 

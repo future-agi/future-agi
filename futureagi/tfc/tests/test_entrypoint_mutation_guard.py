@@ -228,11 +228,9 @@ def test_entrypoint_mutation_free_setup_and_schedule_registration_are_guarded():
     )
     mutating_branch = startup_block.index("    else\n", mutation_free_branch)
     for mutation in (
+        "bootstrap_postgres",
         "create_cache_table",
         "run_migrations",
-        "seed_system_evals",
-        "seed_system_personas",
-        "seed_ready_environments",
     ):
         assert mutation not in startup_block[mutation_free_branch:mutating_branch]
         assert mutation in startup_block[mutating_branch:]
@@ -253,24 +251,117 @@ def test_entrypoint_guard_defaults_by_environment_without_loose_expansion():
 def test_entrypoint_exposes_one_shot_bootstrap_service():
     source = ENTRYPOINT.read_text()
 
-    assert '"backend"|"worker"|"beat"|"grpc"|"bootstrap")' in source
-    assert (
-        'if [ "$SERVICE_TYPE" = "backend" ] || [ "$SERVICE_TYPE" = "bootstrap" ]; then'
-        in source
-    )
+    assert '"backend"|"worker"|"beat"|"grpc")' in source
+    assert 'if [ "$SERVICE_TYPE" = "bootstrap" ]; then' in source
+    assert 'python manage.py bootstrap_postgres "${bootstrap_args[@]}"' in source
     assert (
         '"bootstrap")\n        echo "One-shot database bootstrap completed successfully"'
         in source
     )
-    assert "python manage.py seed_system_evals" in source
-    assert "python manage.py seed_system_personas" in source
-    assert "python manage.py seed_ready_environments --lock" in source
-    # Personas come after evals and before the advisory ready environments.
-    assert (
-        source.index("python manage.py seed_system_evals")
-        < source.index("python manage.py seed_system_personas")
-        < source.index("python manage.py seed_ready_environments")
+    # Single-process bootstrap runs wait, cache table, migrate, seeds, and
+    # optional checks/schedules inside one Django process, never ephemeral
+    # collectstatic or duplicate schedule registration.
+    block = source[
+        source.index("bootstrap_registered_schedules=false") : source.index(
+            "# Start the appropriate service"
+        )
+    ]
+    completed = subprocess.run(
+        ["bash"],
+        input=(
+            "set -e\n"
+            "FAST_STARTUP=false\n"
+            "NO_STARTUP_DB_MUTATIONS=false\n"
+            "SERVICE_TYPE=bootstrap\n"
+            "ENV_TYPE=local\n"
+            "DB_WAIT_TIMEOUT=45\n"
+            "REGISTER_TEMPORAL_SCHEDULES=true\n"
+            'wait_for_db() { echo "CALL:wait_for_db"; }\n'
+            'collect_static() { echo "CALL:collect_static"; }\n'
+            'validate_django() { echo "CALL:validate_django"; }\n'
+            'create_cache_table() { echo "CALL:create_cache_table"; }\n'
+            'run_migrations() { echo "CALL:run_migrations"; }\n'
+            'python() { echo "CALL:python $*"; }\n'
+            f"{block}\n"
+        ),
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
     )
+    assert completed.returncode == 0, completed.stderr
+    calls = [line for line in completed.stdout.splitlines() if line.startswith("CALL:")]
+    assert calls == [
+        "CALL:python manage.py bootstrap_postgres --wait-timeout 45 --with-temporal-schedules"
+    ]
+
+    # When REGISTER_TEMPORAL_SCHEDULES=false, no --with-temporal-schedules flag
+    # is passed and no follow-up register_temporal_schedules runs.
+    completed_no_sched = subprocess.run(
+        ["bash"],
+        input=(
+            "set -e\n"
+            "FAST_STARTUP=false\n"
+            "NO_STARTUP_DB_MUTATIONS=false\n"
+            "SERVICE_TYPE=bootstrap\n"
+            "ENV_TYPE=prod\n"
+            "DB_WAIT_TIMEOUT=60\n"
+            "REGISTER_TEMPORAL_SCHEDULES=false\n"
+            'wait_for_db() { echo "CALL:wait_for_db"; }\n'
+            'collect_static() { echo "CALL:collect_static"; }\n'
+            'validate_django() { echo "CALL:validate_django"; }\n'
+            'create_cache_table() { echo "CALL:create_cache_table"; }\n'
+            'run_migrations() { echo "CALL:run_migrations"; }\n'
+            'python() { echo "CALL:python $*"; }\n'
+            f"{block}\n"
+        ),
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+    assert completed_no_sched.returncode == 0, completed_no_sched.stderr
+    calls_no_sched = [
+        line
+        for line in completed_no_sched.stdout.splitlines()
+        if line.startswith("CALL:")
+    ]
+    assert calls_no_sched == [
+        "CALL:python manage.py bootstrap_postgres --wait-timeout 60 --validate-deploy"
+    ]
+
+    # When NO_STARTUP_DB_MUTATIONS=true and FAST_STARTUP=false, bootstrap
+    # still waits for the database without running any mutation command.
+    completed_guarded = subprocess.run(
+        ["bash"],
+        input=(
+            "set -e\n"
+            "FAST_STARTUP=false\n"
+            "NO_STARTUP_DB_MUTATIONS=true\n"
+            "SERVICE_TYPE=bootstrap\n"
+            "ENV_TYPE=local\n"
+            "DB_WAIT_TIMEOUT=30\n"
+            "REGISTER_TEMPORAL_SCHEDULES=true\n"
+            'wait_for_db() { echo "CALL:wait_for_db"; }\n'
+            'collect_static() { echo "CALL:collect_static"; }\n'
+            'validate_django() { echo "CALL:validate_django"; }\n'
+            'create_cache_table() { echo "CALL:create_cache_table"; }\n'
+            'run_migrations() { echo "CALL:run_migrations"; }\n'
+            'python() { echo "CALL:python $*"; }\n'
+            f"{block}\n"
+        ),
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+    assert completed_guarded.returncode == 0, completed_guarded.stderr
+    calls_guarded = [
+        line
+        for line in completed_guarded.stdout.splitlines()
+        if line.startswith("CALL:")
+    ]
+    assert calls_guarded == ["CALL:wait_for_db"]
 
 
 def test_entrypoint_mutation_free_backend_still_collects_static_assets():

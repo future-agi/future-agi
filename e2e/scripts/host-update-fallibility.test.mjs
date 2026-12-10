@@ -1317,13 +1317,13 @@ test("workflow opt-in is dispatch-only, validates before builds, follows the unc
   // lock-wheels: the run's verified URL-pinned wheels for the backend build.
   // queue-forks: a merge group's fork answer for the read-only cache login.
   // e2e-images: the images built once for the run (a leg builds without them);
-  // e2e-images-frontend-hub: the one frontend this leg runs.
+  // e2e-images-frontend: the single shared frontend image this leg runs.
   assert.deepEqual(workflow.jobs.e2e.needs, [
     "changes",
     "lock-wheels",
     "queue-forks",
     "e2e-images",
-    "e2e-images-frontend-hub",
+    "e2e-images-frontend",
   ]);
   const steps = workflow.jobs.e2e.steps;
   const normal = steps.findIndex((step) => step.name === "Run E2E suite");
@@ -1406,12 +1406,7 @@ test("workflow opt-in is dispatch-only, validates before builds, follows the unc
     contents: "read",
     packages: "read",
   });
-  for (const id of [
-    "e2e-images",
-    "e2e-images-frontend-hub",
-    "e2e-images-frontend-skills",
-    "e2e-images-frontend-feed",
-  ])
+  for (const id of ["e2e-images", "e2e-images-frontend"])
     assert.deepEqual(workflow.jobs[id].permissions, {
       contents: "read",
       packages: "read",
@@ -1455,9 +1450,7 @@ test("workflow opt-in is dispatch-only, validates before builds, follows the unc
       "changes",
       "e2e",
       "e2e-images",
-      "e2e-images-frontend-feed",
-      "e2e-images-frontend-hub",
-      "e2e-images-frontend-skills",
+      "e2e-images-frontend",
       "error-feed",
       "error-feed-db-control",
       "queue-forks",

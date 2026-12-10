@@ -6,6 +6,7 @@ import hashlib
 import importlib.util
 import io
 import itertools
+import json
 import pathlib
 import re
 import subprocess
@@ -505,9 +506,9 @@ class ImageWiringTest(unittest.TestCase):
         shard = self.e2e["e2e"]
         # queue-forks: the cache login's fork answer, not the wheels' path.
         # e2e-images: built with the same wheels (its backend entry places them);
-        # e2e-images-frontend-hub: the one frontend this leg runs.
+        # e2e-images-frontend: the single shared frontend this leg runs.
         self.assertIn(
-            "needs: [changes, lock-wheels, queue-forks, e2e-images, e2e-images-frontend-hub]",
+            "needs: [changes, lock-wheels, queue-forks, e2e-images, e2e-images-frontend]",
             " ".join(shard.split()).replace("[ ", "[").replace(", ]", "]"),
         )
         # Required only when the plan has a Distributed stack.
@@ -787,6 +788,228 @@ class BuiltTest(unittest.TestCase):
                 tags = [w["url"].rsplit("/", 1)[1] for w in entry.get("wheels", [])]
                 linux = [t for t in tags if "linux" in t and "x86_64" in t]
                 self.assertEqual(linux, [], f"{item.name} now has a Linux wheel")
+
+
+class SavedArtifactFallbackTest(unittest.TestCase):
+    REPO = "future-agi/future-agi"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = pathlib.Path(self.tmp.name)
+        self.lock = self.dir / "uv.lock"
+        self.lock.write_text(built_lock_text())
+        self.items = lock_wheels.locked_all(self.lock)
+        self.built_items = lock_wheels.built_all(self.lock)
+        self.key = lock_wheels.key(self.items, self.built_items)
+        self.built_wheel = lock_wheels.wheel_name(self.built_items[0])
+
+    def _zip_bytes(self, files: dict[str, bytes]) -> tuple[bytes, str]:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as archive:
+            for name, content in files.items():
+                archive.writestr(name, content)
+        raw = buf.getvalue()
+        return raw, "sha256:" + hashlib.sha256(raw).hexdigest()
+
+    def _trusted_payloads(
+        self,
+        raw: bytes,
+        digest: str,
+        *,
+        run_overrides=None,
+        job_overrides=None,
+        artifact_overrides=None,
+    ):
+        artifact = {
+            "id": 77,
+            "name": self.key,
+            "expired": False,
+            "size_in_bytes": len(raw),
+            "digest": digest,
+            "created_at": "2026-12-09T10:02:00Z",
+            "workflow_run": {
+                "id": 9001,
+                "repository_id": 123,
+                "head_repository_id": 123,
+                "head_branch": "dev",
+            },
+            **(artifact_overrides or {}),
+        }
+        run = {
+            "id": 9001,
+            "event": "push",
+            "head_branch": "dev",
+            "path": lock_wheels.WORKFLOW,
+            "repository": {"full_name": self.REPO},
+            "head_repository": {"full_name": self.REPO},
+            **(run_overrides or {}),
+        }
+        job = {
+            "id": 501,
+            "run_id": 9001,
+            "name": lock_wheels.PRODUCER_JOB,
+            "status": "completed",
+            "conclusion": "success",
+            "started_at": "2026-12-09T10:00:00Z",
+            "completed_at": "2026-12-09T10:03:00Z",
+            **(job_overrides or {}),
+        }
+        return artifact, run, job
+
+    def test_restores_verified_dev_push_artifact_on_cache_miss(self):
+        raw, digest = self._zip_bytes(
+            {
+                self.items[0].filename: WHEEL,
+                self.built_wheel: wheel_bytes(),
+            }
+        )
+        artifact, run, job = self._trusted_payloads(raw, digest)
+        root = f"repos/{self.REPO}/actions"
+        routes = {
+            f"{root}/artifacts?name={self.key}&per_page=100": json.dumps(
+                {"artifacts": [artifact]}
+            ).encode(),
+            f"{root}/runs/9001": json.dumps(run).encode(),
+            f"{root}/runs/9001/jobs?filter=latest&per_page=100&page=1": json.dumps(
+                {"total_count": 1, "jobs": [job]}
+            ).encode(),
+            f"{root}/artifacts/77/zip": raw,
+        }
+        cache = self.dir / "cache"
+        calls: list[str] = []
+
+        def fake_api(endpoint: str) -> bytes:
+            calls.append(endpoint)
+            return routes[endpoint]
+
+        restored = lock_wheels.restore_saved_artifact(
+            self.key,
+            self.items,
+            self.built_items,
+            cache,
+            api=fake_api,
+            environ={"GITHUB_REPOSITORY": self.REPO, "GH_TOKEN": "tok"},
+        )
+        self.assertEqual(
+            sorted(restored), sorted([self.items[0].filename, self.built_wheel])
+        )
+        self.assertEqual((cache / self.items[0].filename).read_bytes(), WHEEL)
+        self.assertTrue(
+            lock_wheels.built_ok(cache / self.built_wheel, self.built_items[0])
+        )
+        self.assertEqual(len(calls), 4)
+
+        # Second call sees complete cache and makes ZERO API calls.
+        calls.clear()
+        self.assertEqual(
+            lock_wheels.restore_saved_artifact(
+                self.key,
+                self.items,
+                self.built_items,
+                cache,
+                api=fake_api,
+                environ={"GITHUB_REPOSITORY": self.REPO, "GH_TOKEN": "tok"},
+            ),
+            [],
+        )
+        self.assertEqual(calls, [])
+
+    def test_rejects_untrusted_runs_and_tampered_archives(self):
+        raw, digest = self._zip_bytes(
+            {
+                self.items[0].filename: WHEEL,
+                self.built_wheel: wheel_bytes(),
+            }
+        )
+        base_art, base_run, base_job = self._trusted_payloads(raw, digest)
+        self.assertTrue(
+            lock_wheels.trusted_artifact_run(base_run, self.REPO, [base_job], base_art)
+        )
+        untrusted = [
+            ("pull_request event", {"event": "pull_request"}, {}, {}),
+            ("non-dev branch", {"head_branch": "feature"}, {}, {}),
+            ("wrong workflow", {"path": ".github/workflows/other.yml"}, {}, {}),
+            (
+                "fork head_repository",
+                {"head_repository": {"full_name": "fork/future-agi"}},
+                {},
+                {},
+            ),
+            ("failed plan job", {}, {"conclusion": "failure"}, {}),
+            (
+                "created before job start",
+                {},
+                {},
+                {"created_at": "2026-12-09T09:59:59Z"},
+            ),
+            ("created after job end", {}, {}, {"created_at": "2026-12-09T10:03:01Z"}),
+        ]
+        for label, r_over, j_over, a_over in untrusted:
+            with self.subTest(case=label):
+                art, run, job = self._trusted_payloads(
+                    raw,
+                    digest,
+                    run_overrides=r_over,
+                    job_overrides=j_over,
+                    artifact_overrides=a_over,
+                )
+                self.assertFalse(
+                    lock_wheels.trusted_artifact_run(run, self.REPO, [job], art)
+                )
+
+        # Tampered zip digest, wrong wheel hash, traversal name, or wrong built wheel all raise.
+        with self.assertRaises(lock_wheels.WheelError):
+            lock_wheels.unpack_saved_artifact(
+                raw, "sha256:" + "0" * 64, self.items, self.built_items, self.dir / "c1"
+            )
+        bad_wheel_raw, bad_wheel_digest = self._zip_bytes(
+            {self.items[0].filename: b"tampered", self.built_wheel: wheel_bytes()}
+        )
+        with self.assertRaises(lock_wheels.WheelError):
+            lock_wheels.unpack_saved_artifact(
+                bad_wheel_raw,
+                bad_wheel_digest,
+                self.items,
+                self.built_items,
+                self.dir / "c2",
+            )
+        traversal_raw, traversal_digest = self._zip_bytes(
+            {"../evil.whl": WHEEL, self.built_wheel: wheel_bytes()}
+        )
+        with self.assertRaises(lock_wheels.WheelError):
+            lock_wheels.unpack_saved_artifact(
+                traversal_raw,
+                traversal_digest,
+                self.items,
+                self.built_items,
+                self.dir / "c3",
+            )
+
+    def test_api_errors_fail_open_without_failing_plan(self):
+        cache = self.dir / "cache"
+
+        def boom(_endpoint: str) -> bytes:
+            raise subprocess.CalledProcessError(1, "gh api")
+
+        self.assertEqual(
+            lock_wheels.restore_saved_artifact(
+                self.key,
+                self.items,
+                self.built_items,
+                cache,
+                api=boom,
+                environ={"GITHUB_REPOSITORY": self.REPO, "GH_TOKEN": "tok"},
+            ),
+            [],
+        )
+
+    def test_plan_workflow_uses_readonly_merge_group_cache_and_dev_push_upload(self):
+        plan = jobs((ROOT / ".github/workflows/backend-ci.yml").read_text())["plan"]
+        self.assertIn("actions/cache/restore@", plan)
+        self.assertIn("github.event_name == 'merge_group'", plan)
+        self.assertIn("name: ${{ steps.lock-wheels.outputs.key }}", plan)
+        self.assertIn("GH_TOKEN: ${{ github.token }}", plan)
 
 
 if __name__ == "__main__":

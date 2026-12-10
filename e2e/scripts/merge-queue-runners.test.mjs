@@ -67,7 +67,6 @@ const MOVED = {
   "e2e-ci": [
     "changes",
     "skill-packages",
-    "application-wheels",
     "lock-wheels",
     "skills-receipts",
     "report",
@@ -96,11 +95,7 @@ const KEPT_HOSTED = {
     "Docker data-root relocation unverified on the 4-vCPU disk layout",
   "e2e-ci/e2e-images":
     "Docker data-root relocation unverified on the 4-vCPU disk layout",
-  "e2e-ci/e2e-images-frontend-hub":
-    "Docker data-root relocation unverified on the 4-vCPU disk layout",
-  "e2e-ci/e2e-images-frontend-skills":
-    "Docker data-root relocation unverified on the 4-vCPU disk layout",
-  "e2e-ci/e2e-images-frontend-feed":
+  "e2e-ci/e2e-images-frontend":
     "Docker data-root relocation unverified on the 4-vCPU disk layout",
   // A GCE shard's hosted rerun: the test job's own steps (its *ee_checkout too).
   "backend-ci/gce-rerun": "private package token",
@@ -128,7 +123,6 @@ const EXPLICIT_SUCCESS = {
   "e2e-ci": [
     "changes",
     "skill-packages",
-    "application-wheels",
     "lock-wheels",
     "campaign-executor",
     "skills-journeys",
@@ -163,15 +157,16 @@ const PRIVATE_CONFIG = "${{ runner.temp }}/ghcr-ro";
 // are optional: a leg that cannot load an image builds its own, so no
 // condition reads their results. IMAGES_JOB holds the images every leg loads
 // (the services and both backend variants) and its result tells a leg whether
-// the run built any; each frontend variant has a job of its own, so a leg
-// waits only for the frontend it runs.
+// the run built any; FRONTEND_IMAGE_JOB builds the single shared frontend image
+// so backend-only legs like error-feed-db-control do not wait for it.
 const IMAGES_JOB = "e2e-images";
+const FRONTEND_IMAGE_JOB = "e2e-images-frontend";
 // The image jobs each leg waits for, and no others.
 const LEG_IMAGE_JOBS = {
-  e2e: [IMAGES_JOB, "e2e-images-frontend-hub"],
-  skills: [IMAGES_JOB, "e2e-images-frontend-skills"],
-  "campaign-executor": [IMAGES_JOB, "e2e-images-frontend-skills"],
-  "error-feed": [IMAGES_JOB, "e2e-images-frontend-feed"],
+  e2e: [IMAGES_JOB, FRONTEND_IMAGE_JOB],
+  skills: [IMAGES_JOB, FRONTEND_IMAGE_JOB],
+  "campaign-executor": [IMAGES_JOB, FRONTEND_IMAGE_JOB],
+  "error-feed": [IMAGES_JOB, FRONTEND_IMAGE_JOB],
   "error-feed-db-control": [IMAGES_JOB],
 };
 const IMAGE_JOBS = new Set([
@@ -507,6 +502,9 @@ test("all eligible backend, E2E and Python types queue jobs use the selected poo
       "${{ !cancelled() && github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.BACKEND_QUEUE_RUNNER == 'blacksmith-overflow' }}",
     "backend-ci/timings":
       "${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/dev' }}",
+    // Log mode for coverage-based selection: pull requests only, never a merge group.
+    "backend-ci/impact-log":
+      "${{ !cancelled() && github.event_name == 'pull_request' && vars.BACKEND_IMPACT_MODE == 'log' && github.workflow == 'Backend CI' && github.base_ref == 'dev' && github.event.pull_request.head.repo.full_name == github.repository && needs.changes.outputs.backend == 'true' && (needs.test.result == 'success' || needs.test.result == 'failure') }}",
     // The GCE route (BACKEND_QUEUE_RUNNER gce or overflow, never a Blacksmith
     // value): the dispatcher, its read-only watchdog and the result reader
     // stay on hosted runners.
@@ -717,11 +715,8 @@ test("all eligible backend, E2E and Python types queue jobs use the selected poo
           followsRunsOn(step.with["cache-key-prefix"], "mq-bs-", "");
         }
         if (step.uses?.startsWith("astral-sh/setup-uv@")) {
-          // These E2E steps already skip this cache on either pool.
-          const neverCached = [
-            "e2e-ci/skill-packages",
-            "e2e-ci/application-wheels",
-          ].includes(key);
+          // This E2E job already skips this cache on either pool.
+          const neverCached = key === "e2e-ci/skill-packages";
           assert.equal(
             step.with?.["enable-cache"],
             neverCached ? false : `\${{ ${STEP_HOSTED} }}`,
@@ -930,20 +925,14 @@ test("a fork pull request and a merge group not proved fork-free never log in to
       id,
     );
     assert.doesNotMatch(String(job.if ?? ""), /e2e-images/, id);
-    // The frontend a leg waits for is the one it builds: its flag, or none.
-    for (const [jobId, flag, entry] of [
-      ["e2e-images-frontend-hub", "VITE_INSIGHTS_HUB", "insights_hub"],
-      ["e2e-images-frontend-skills", "VITE_SKILL_TRACES", "skill_traces"],
-    ])
-      if (LEG_IMAGE_JOBS[id]?.includes(jobId))
-        assert.equal(
-          [
-            job.env[flag],
-            workflow.jobs[jobId].strategy.matrix.include[0][entry],
-          ].filter((value) => value === "on").length,
-          2,
-          `${id}: ${jobId}`,
-        );
+    // The shared frontend job builds the single default frontend image with no
+    // build-time variant flags; runtime container env enables UI flags per leg.
+    if (id === FRONTEND_IMAGE_JOB) {
+      assert.deepEqual(job.strategy.matrix.include, [
+        { image: "frontend", target: "frontend" },
+      ]);
+      assert.deepEqual(Object.keys(job.env ?? {}), ["E2E_STACK"]);
+    }
     if (!handedOver(id)) {
       assert.deepEqual(job.steps, workflow.jobs[IMAGES_JOB].steps, id);
       assert.deepEqual(job.env, workflow.jobs[IMAGES_JOB].env, id);

@@ -6,7 +6,7 @@ GET /simulate/call-executions/<uuid:call_execution_id>/session-comparison/
 """
 
 import uuid
-from contextlib import contextmanager
+from collections.abc import Iterator
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -17,6 +17,8 @@ from rest_framework import status
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 import simulate.models.test_execution as test_execution_models
+from accounts.models import Organization
+from accounts.models.workspace import Workspace
 from model_hub.models.ai_model import AIModel
 from model_hub.models.choices import DatasetSourceChoices
 from model_hub.models.develop_dataset import Dataset, Row
@@ -24,11 +26,15 @@ from simulate.models import AgentDefinition, CallExecution, Scenarios
 from simulate.models.chat_message import ChatMessageModel
 from simulate.models.run_test import RunTest
 from simulate.models.simulator_agent import SimulatorAgent
+from simulate.utils.session_comparison import resolve_session_project_id
 from simulate.views.session_comparison_chat_sim import SessionComparisonChatSimView
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
+from tracer.models.replay_session import ReplaySession, ReplayType
 from tracer.models.trace import Trace
-from tracer.models.trace_session import TraceSession
+from tracer.models.trace_session import TraceSession, TraceSessionOverlay
 
 # ============================================================================
 # Fixtures (minimal graph to satisfy view + session_comparison utils)
@@ -130,8 +136,13 @@ def tracer_project(db, organization, workspace, user):
 
 
 @pytest.fixture
-def trace_session(db, tracer_project):
-    return TraceSession.objects.create(project=tracer_project)
+def session_id() -> str:
+    return str(uuid.uuid4())
+
+
+@pytest.fixture
+def trace_session(db, tracer_project, session_id):
+    return TraceSession.objects.create(id=uuid.UUID(session_id), project=tracer_project)
 
 
 @pytest.fixture
@@ -175,12 +186,12 @@ def observation_spans(db, tracer_project, base_trace):
 
 
 @pytest.fixture
-def dataset_row(db, dataset, trace_session):
+def dataset_row(db, dataset, session_id):
     # View expects Row.metadata["session_id"].
     return Row.objects.create(
         dataset=dataset,
         order=0,
-        metadata={"session_id": str(trace_session.id)},
+        metadata={"session_id": session_id},
     )
 
 
@@ -230,6 +241,26 @@ def assistant_chat_message(db, completed_text_call_execution, organization, work
     )
 
 
+@pytest.fixture
+def session_reader(session_id: str) -> Iterator[MagicMock]:
+    with patch("tracer.services.clickhouse.v2.get_reader") as get_reader:
+        reader = get_reader.return_value.__enter__.return_value
+        end = timezone.now()
+        reader.aggregate_by_session_ids.return_value = {
+            session_id: {
+                "start_time": end - timedelta(seconds=10),
+                "end_time": end,
+                "tokens": 100,
+                "traces_count": 1,
+                "span_count": 2,
+                "cost": 0.0,
+            }
+        }
+        reader.remap_groups.return_value = {}
+        reader.count_with_filters.return_value = 2
+        yield reader
+
+
 # ============================================================================
 # Integration tests (DB + endpoint wiring)
 # ============================================================================
@@ -247,37 +278,28 @@ class TestSessionComparisonChatSimAPI:
         observation_spans,
         assistant_chat_message,
         trace_session,
+        session_reader,
     ):
-        # Mock CH reader — session metrics now come from ClickHouse, not PG.
-        start = timezone.now() - timedelta(seconds=10)
-        end = timezone.now()
-        mock_reader = MagicMock()
-        mock_reader.aggregate_by_session_ids.return_value = {
-            str(trace_session.id): {
-                "start_time": start,
-                "end_time": end,
-                "tokens": 100,
-                "traces_count": 1,
-                "span_count": 2,
-                "cost": 0.0,
-            }
-        }
-        mock_reader.count_with_filters.return_value = 2
-
-        @contextmanager
-        def fake_get_reader():
-            yield mock_reader
-
-        with patch("tracer.services.clickhouse.v2.get_reader", fake_get_reader):
-            response = auth_client.get(
-                f"/simulate/call-executions/{completed_text_call_execution.id}/session-comparison/"
-            )
+        call_id = completed_text_call_execution.pk
+        url = f"/simulate/call-executions/{call_id}/session-comparison/"
+        response = auth_client.get(url)
 
         assert response.status_code == status.HTTP_200_OK
         data = response.json()
         assert data["status"] is True
         assert "comparison_metrics" in data["result"]
         assert "comparison_transcripts" in data["result"]
+        session_id = str(trace_session.id)
+        project_id = str(trace_session.project_id)
+        session_reader.aggregate_by_session_ids.assert_called_once_with(
+            [session_id],
+            project_id=project_id,
+        )
+        session_reader.count_with_filters.assert_called_once_with(
+            session_id=session_id,
+            observation_type="tool",
+            project_id=project_id,
+        )
 
         metrics = data["result"]["comparison_metrics"]
         assert isinstance(metrics, list)
@@ -289,6 +311,341 @@ class TestSessionComparisonChatSimAPI:
         assert "comparison_call_transcripts" in transcripts
         assert isinstance(transcripts["base_session_transcripts"], list)
         assert isinstance(transcripts["comparison_call_transcripts"], list)
+
+    @pytest.mark.parametrize(
+        "binding",
+        ["trace", "replay", "all_sessions", "scenario_only"],
+    )
+    def test_success_without_session_row(
+        self,
+        auth_client,
+        completed_text_call_execution,
+        tracer_project,
+        run_test,
+        session_id,
+        session_reader,
+        binding,
+    ):
+        assert not TraceSession.all_objects.filter(pk=session_id).exists()
+        other_project = Project.objects.create(
+            name="Second comparison project",
+            organization=Organization.objects.create(name="Second organization"),
+            model_type=tracer_project.model_type,
+            trace_type=tracer_project.trace_type,
+        )
+        Trace.objects.create(
+            project=other_project,
+            session_id=session_id,
+            input="question",
+            output="no",
+        )
+        if binding == "trace":
+            Trace.objects.create(
+                project=tracer_project,
+                session_id=session_id,
+                input="hi",
+                output="yes",
+            )
+            expected_messages = [["hi"], ["yes"]]
+        else:
+            ReplaySession.objects.create(
+                project=tracer_project,
+                run_test=None if binding == "scenario_only" else run_test,
+                scenario_id=completed_text_call_execution.scenario_id,
+                replay_type=ReplayType.SESSION,
+                ids=[] if binding == "all_sessions" else [session_id],
+                select_all=binding == "all_sessions",
+            )
+            expected_messages = []
+
+        call_id = completed_text_call_execution.pk
+        url = f"/simulate/call-executions/{call_id}/session-comparison/"
+        response = auth_client.get(url)
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        metrics = result["comparison_metrics"]
+        tokens = next(m for m in metrics if m["metric"] == "tokens")
+        assert tokens["change"] == -50
+        baseline = result["comparison_transcripts"]["base_session_transcripts"]
+        assert [message["messages"] for message in baseline] == expected_messages
+        project_id = str(tracer_project.pk)
+        session_reader.aggregate_by_session_ids.assert_called_once_with(
+            [session_id],
+            project_id=project_id,
+        )
+        session_reader.count_with_filters.assert_called_once_with(
+            session_id=session_id,
+            observation_type="tool",
+            project_id=project_id,
+        )
+
+    @pytest.mark.parametrize("binding", ["trace", "replay"])
+    def test_session_overlay_deletion_closes_baseline_reads(
+        self,
+        auth_client,
+        completed_text_call_execution,
+        tracer_project,
+        session_id,
+        session_reader,
+        binding,
+    ):
+        assert not TraceSession.all_objects.filter(pk=session_id).exists()
+        if binding == "trace":
+            Trace.objects.create(project=tracer_project, session_id=session_id)
+        else:
+            ReplaySession.objects.create(
+                project=tracer_project,
+                scenario=completed_text_call_execution.scenario,
+                replay_type=ReplayType.SESSION,
+                ids=[session_id],
+            )
+        overlay = TraceSessionOverlay.objects.create(
+            trace_session_id=session_id,
+            project_id=tracer_project.pk,
+            bookmarked=True,
+        )
+        call_id = completed_text_call_execution.pk
+        url = f"/simulate/call-executions/{call_id}/session-comparison/"
+        assert auth_client.get(url).status_code == status.HTTP_200_OK
+        session_reader.aggregate_by_session_ids.assert_called_once_with(
+            [session_id],
+            project_id=str(tracer_project.pk),
+        )
+
+        overlay.delete()
+        with patch("tracer.services.clickhouse.v2.get_reader") as get_reader:
+            response = auth_client.get(url)
+
+        assert response.json()["status"] is False
+        get_reader.assert_not_called()
+
+    def test_call_keeps_its_source_project_after_replay_regeneration(
+        self,
+        auth_client,
+        completed_text_call_execution,
+        tracer_project,
+        session_id,
+        session_reader,
+    ):
+        scenario = completed_text_call_execution.scenario
+        scenario.metadata = {
+            "created_from": "replay_session",
+            "project_id": str(tracer_project.pk),
+        }
+        scenario.save(update_fields=["metadata"])
+        replay = ReplaySession.objects.create(
+            project=tracer_project,
+            scenario=scenario,
+            replay_type=ReplayType.SESSION,
+            ids=[session_id],
+        )
+        replay.scenario = Scenarios.objects.create(
+            name="Second replay scenario",
+            source="Session Replay",
+            organization=scenario.organization,
+            workspace=scenario.workspace,
+            metadata=scenario.metadata,
+        )
+        replay.save(update_fields=["scenario"])
+        other_project = Project.objects.create(
+            name="Second comparison project",
+            organization=scenario.organization,
+            workspace=scenario.workspace,
+            model_type=tracer_project.model_type,
+            trace_type=tracer_project.trace_type,
+        )
+        for project in (tracer_project, other_project):
+            Trace.objects.create(project=project, session_id=session_id)
+
+        call_id = completed_text_call_execution.pk
+        url = f"/simulate/call-executions/{call_id}/session-comparison/"
+        assert auth_client.get(url).status_code == status.HTTP_200_OK
+        session_reader.aggregate_by_session_ids.assert_called_once_with(
+            [session_id],
+            project_id=str(tracer_project.pk),
+        )
+
+        tracer_project.delete()
+        with patch("tracer.services.clickhouse.v2.get_reader") as get_reader:
+            response = auth_client.get(url)
+
+        assert response.json()["status"] is False
+        get_reader.assert_not_called()
+
+    def test_select_all_replay_applies_only_to_its_scenario(
+        self,
+        auth_client,
+        completed_text_call_execution,
+        run_test,
+        tracer_project,
+        session_id,
+        session_reader,
+    ):
+        assert not TraceSession.all_objects.filter(pk=session_id).exists()
+        other_scenario = Scenarios.objects.create(
+            name="Replay scenario",
+            source="test",
+            organization=run_test.organization,
+            workspace=run_test.workspace,
+        )
+        run_test.scenarios.add(other_scenario)
+        replay_project = Project.objects.create(
+            name="Replay project",
+            organization=run_test.organization,
+            workspace=run_test.workspace,
+            model_type=tracer_project.model_type,
+            trace_type=tracer_project.trace_type,
+        )
+        ReplaySession.objects.create(
+            project=replay_project,
+            scenario=other_scenario,
+            run_test=run_test,
+            replay_type=ReplayType.SESSION,
+            select_all=True,
+        )
+        Trace.objects.create(
+            project=tracer_project,
+            session_id=session_id,
+            input="question",
+            output="answer",
+        )
+
+        call_id = completed_text_call_execution.pk
+        url = f"/simulate/call-executions/{call_id}/session-comparison/"
+        response = auth_client.get(url)
+
+        assert response.status_code == status.HTTP_200_OK
+        transcripts = response.json()["result"]["comparison_transcripts"]
+        baseline = transcripts["base_session_transcripts"]
+        assert [item["messages"] for item in baseline] == [["question"], ["answer"]]
+        project_id = str(tracer_project.pk)
+        session_reader.aggregate_by_session_ids.assert_called_once_with(
+            [session_id],
+            project_id=project_id,
+        )
+        session_reader.count_with_filters.assert_called_once_with(
+            session_id=session_id,
+            observation_type="tool",
+            project_id=project_id,
+        )
+
+    @pytest.mark.parametrize(
+        "binding",
+        [
+            "foreign_replay",
+            "deleted_replay_project",
+            "reassigned_deleted_project",
+            "ambiguous_traces",
+        ],
+    )
+    def test_metrics_require_one_authorized_project(
+        self,
+        auth_client,
+        completed_text_call_execution,
+        tracer_project,
+        session_id,
+        run_test,
+        binding,
+    ):
+        org = tracer_project.organization
+        if binding == "foreign_replay":
+            org = Organization.objects.create(name="Second organization")
+        second_project = Project.objects.create(
+            name="Second comparison project",
+            organization=org,
+            model_type=tracer_project.model_type,
+            trace_type=tracer_project.trace_type,
+        )
+        Trace.objects.create(project=tracer_project, session_id=session_id)
+        Trace.objects.create(project=second_project, session_id=session_id)
+        if binding != "ambiguous_traces":
+            replay = ReplaySession.objects.create(
+                project=second_project,
+                run_test=run_test,
+                scenario_id=completed_text_call_execution.scenario_id,
+                replay_type=ReplayType.SESSION,
+                ids=[session_id],
+            )
+            if binding == "reassigned_deleted_project":
+                next_run = RunTest.objects.create(
+                    name="Second replay run",
+                    organization=org,
+                    workspace=run_test.workspace,
+                    agent_definition=run_test.agent_definition,
+                )
+                next_run.scenarios.add(completed_text_call_execution.scenario)
+                replay.run_test = next_run
+                replay.save(update_fields=["run_test"])
+            if binding in {"deleted_replay_project", "reassigned_deleted_project"}:
+                second_project.delete()
+
+        call_id = completed_text_call_execution.pk
+        url = f"/simulate/call-executions/{call_id}/session-comparison/"
+        with patch("tracer.services.clickhouse.v2.get_reader") as get_reader:
+            response = auth_client.get(url)
+
+        assert response.json()["status"] is False
+        get_reader.assert_not_called()
+
+    @pytest.mark.parametrize("binding", ["replay", "trace"])
+    def test_baseline_requires_workspace_access(
+        self,
+        auth_client,
+        completed_text_call_execution,
+        tracer_project,
+        run_test,
+        session_id,
+        session_reader,
+        user,
+        binding,
+    ):
+        org = run_test.organization
+        membership = user.get_membership(org)
+        membership.role = OrganizationRoles.MEMBER
+        membership.level = Level.MEMBER
+        membership.save(update_fields=["role", "level"])
+        other_workspace = Workspace.objects.create(
+            name="Second workspace",
+            created_by=user,
+            organization=org,
+        )
+        assert user.can_access_workspace(run_test.workspace)
+        assert not user.can_access_workspace(other_workspace)
+        other_project = Project.objects.create(
+            name="Second comparison project",
+            organization=org,
+            workspace=other_workspace,
+            model_type=tracer_project.model_type,
+            trace_type=tracer_project.trace_type,
+        )
+        session_uuid = uuid.UUID(session_id)
+        Trace.objects.create(project=other_project, session_id=session_uuid)
+        if binding == "replay":
+            ReplaySession.objects.create(
+                project=other_project,
+                scenario=completed_text_call_execution.scenario,
+                run_test=run_test,
+                replay_type=ReplayType.SESSION,
+                ids=[session_id],
+            )
+            Trace.objects.create(project=tracer_project, session_id=session_uuid)
+
+        call_id = completed_text_call_execution.pk
+        url = f"/simulate/call-executions/{call_id}/session-comparison/"
+        with patch("tracer.services.clickhouse.v2.get_reader") as get_reader:
+            response = auth_client.get(url)
+
+        assert response.json()["status"] is False
+        get_reader.assert_not_called()
+
+        other_project.workspace = run_test.workspace
+        other_project.save(update_fields=["workspace"])
+        assert auth_client.get(url).status_code == status.HTTP_200_OK
+        session_reader.aggregate_by_session_ids.assert_called_once_with(
+            [session_id],
+            project_id=str(other_project.pk),
+        )
 
     def test_unauthenticated(self, api_client, completed_text_call_execution):
         response = api_client.get(
@@ -362,6 +719,212 @@ class TestSessionComparisonChatSimAPI:
         assert data["result"] == "No session ID found for comparison"
 
 
+@pytest.mark.integration
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "case",
+    [
+        "missing_org",
+        "other_org",
+        "missing_session",
+        "invalid_session",
+        "source_project_missing",
+    ],
+)
+def test_session_metrics_require_a_session_in_scope(
+    trace_session, scenario, organization, workspace, user, case
+):
+    session_id = str(trace_session.id)
+    if case == "missing_org":
+        organization = None
+    elif case == "other_org":
+        organization = Organization.objects.create(name="Second organization")
+    elif case == "invalid_session":
+        session_id = "not-a-session-uuid"
+    elif case == "source_project_missing":
+        # A replay scenario without a recorded source project has no project.
+        scenario.metadata = {"created_from": "replay_session"}
+        scenario.save(update_fields=["metadata"])
+    else:
+        session_id = str(uuid.uuid4())
+
+    with (
+        patch("tracer.services.clickhouse.v2.get_reader") as reader,
+        pytest.raises(ValueError, match="Session not found in organization scope"),
+    ):
+        resolve_session_project_id(
+            session_id,
+            organization=organization,
+            workspace=workspace,
+            user=user,
+            scenario_id=scenario.pk,
+        )
+    reader.assert_not_called()
+
+
+# ============================================================================
+# Session project without a workspace (organization-wide callers)
+# ============================================================================
+
+SCOPE_ERROR = "Session not found in organization scope"
+
+
+def _set_organization_role(user, organization, role, level):
+    membership = user.get_membership(organization)
+    membership.role = role
+    membership.level = level
+    membership.save(update_fields=["role", "level"])
+
+
+def _assert_out_of_scope(session_id, **scope):
+    with (
+        patch("tracer.services.clickhouse.v2.get_reader") as reader,
+        pytest.raises(ValueError, match=SCOPE_ERROR) as excinfo,
+    ):
+        resolve_session_project_id(session_id, **scope)
+    assert str(excinfo.value) == SCOPE_ERROR
+    reader.assert_not_called()
+
+
+def _compare_without_workspace(call_execution, session_id, organization, user):
+    """Call the comparison view with a request that names no workspace."""
+    request = APIRequestFactory().get(
+        f"/simulate/call-executions/{call_execution.pk}/session-comparison/"
+    )
+    request.organization = organization
+    force_authenticate(request, user=user)
+    with patch(
+        "simulate.views.session_comparison_chat_sim.resolve_session_project_id",
+        wraps=resolve_session_project_id,
+    ) as resolve:
+        response = SessionComparisonChatSimView.as_view()(
+            request, call_execution_id=call_execution.pk
+        )
+    resolve.assert_called_once_with(
+        session_id,
+        organization=organization,
+        workspace=None,
+        user=user,
+        scenario_id=call_execution.scenario_id,
+    )
+    return response
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("role", "level"),
+    [
+        pytest.param(OrganizationRoles.ADMIN, Level.ADMIN, id="admin"),
+        pytest.param(OrganizationRoles.OWNER, Level.OWNER, id="owner"),
+    ],
+)
+def test_session_project_without_workspace_for_organization_admins(
+    trace_session, tracer_project, scenario, organization, workspace, user, role, level
+):
+    _set_organization_role(user, organization, role, level)
+    assert user.can_access_organization(organization)
+    assert user.has_global_workspace_access(organization)
+
+    project_id = resolve_session_project_id(
+        str(trace_session.id),
+        organization=organization,
+        workspace=None,
+        user=user,
+        scenario_id=scenario.pk,
+    )
+
+    assert project_id == str(tracer_project.pk)
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_session_project_without_workspace_refuses_organization_member(
+    trace_session, tracer_project, scenario, organization, workspace, user
+):
+    _set_organization_role(user, organization, OrganizationRoles.MEMBER, Level.MEMBER)
+    assert user.can_access_organization(organization)
+    assert not user.has_global_workspace_access(organization)
+    session_id = str(trace_session.id)
+    scope = {"organization": organization, "user": user, "scenario_id": scenario.pk}
+
+    # The member reads the session through a workspace it belongs to.
+    project_id = resolve_session_project_id(session_id, workspace=workspace, **scope)
+    assert project_id == str(tracer_project.pk)
+
+    _assert_out_of_scope(session_id, workspace=None, **scope)
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_comparison_without_workspace_reads_no_session_data_for_member(
+    completed_text_call_execution,
+    trace_session,
+    tracer_project,
+    organization,
+    workspace,
+    user,
+    session_reader,
+):
+    session_id = str(trace_session.id)
+    call_execution = completed_text_call_execution
+
+    _set_organization_role(user, organization, OrganizationRoles.OWNER, Level.OWNER)
+    response = _compare_without_workspace(
+        call_execution, session_id, organization, user
+    )
+    assert response.status_code == status.HTTP_200_OK
+    assert response.data["status"] is True
+    session_reader.aggregate_by_session_ids.assert_called_once_with(
+        [session_id],
+        project_id=str(tracer_project.pk),
+    )
+
+    _set_organization_role(user, organization, OrganizationRoles.MEMBER, Level.MEMBER)
+    with (
+        patch("tracer.services.clickhouse.v2.get_reader") as get_reader,
+        patch(
+            "simulate.views.session_comparison_chat_sim.fetch_comparison_transcripts"
+        ) as transcripts,
+    ):
+        response = _compare_without_workspace(
+            call_execution, session_id, organization, user
+        )
+
+    assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+    assert response.data["status"] is False
+    get_reader.assert_not_called()
+    transcripts.assert_not_called()
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        pytest.param("is_active", False, id="inactive_workspace"),
+        pytest.param("deleted", True, id="deleted_workspace"),
+    ],
+)
+def test_session_project_requires_an_active_workspace(
+    trace_session, tracer_project, scenario, organization, workspace, user, field, value
+):
+    _set_organization_role(user, organization, OrganizationRoles.OWNER, Level.OWNER)
+    session_id = str(trace_session.id)
+    scope = {"organization": organization, "user": user, "scenario_id": scenario.pk}
+    for named in (workspace, None):
+        project_id = resolve_session_project_id(session_id, workspace=named, **scope)
+        assert project_id == str(tracer_project.pk)
+
+    setattr(workspace, field, value)
+    workspace.save(update_fields=[field])
+
+    # The workspace itself is refused when named.
+    _assert_out_of_scope(session_id, workspace=workspace, **scope)
+    # Without a workspace, its projects are out of scope.
+    _assert_out_of_scope(session_id, workspace=None, **scope)
+
+
 # ============================================================================
 # View-level unit tests (mock dependencies, focus on branching)
 # ============================================================================
@@ -369,9 +932,11 @@ class TestSessionComparisonChatSimAPI:
 
 @pytest.mark.unit
 class TestSessionComparisonChatSimViewUnit:
-    def test_get_success_calls_comparison_helpers(self, user):
+    def test_get_success_calls_comparison_helpers(self, user, workspace):
         factory = APIRequestFactory()
         request = factory.get("/simulate/call-executions/x/session-comparison/")
+        request.workspace = workspace
+        request.organization = workspace.organization
         force_authenticate(request, user=user)
 
         call_exec_id = uuid.uuid4()
@@ -382,6 +947,7 @@ class TestSessionComparisonChatSimViewUnit:
             simulation_call_type=CallExecution.SimulationCallType.TEXT,
             status=CallExecution.CallStatus.COMPLETED,
             row_id=row_id,
+            scenario_id=uuid.uuid4(),
         )
         fake_row = SimpleNamespace(metadata={"session_id": "session-123"})
 
@@ -389,6 +955,9 @@ class TestSessionComparisonChatSimViewUnit:
             patch(
                 "simulate.views.session_comparison_chat_sim.get_object_or_404"
             ) as mock_get_obj,
+            patch(
+                "simulate.views.session_comparison_chat_sim.resolve_session_project_id"
+            ) as mock_project,
             patch(
                 "simulate.views.session_comparison_chat_sim.fetch_comparison_metrics"
             ) as mock_metrics,
@@ -412,8 +981,20 @@ class TestSessionComparisonChatSimViewUnit:
         assert data["status"] is True
         assert "comparison_metrics" in data["result"]
         assert "comparison_transcripts" in data["result"]
-        mock_metrics.assert_called_once_with(fake_call_exec, "session-123")
-        mock_transcripts.assert_called_once_with(fake_call_exec, "session-123")
+        mock_project.assert_called_once_with(
+            "session-123",
+            organization=workspace.organization,
+            workspace=workspace,
+            user=user,
+            scenario_id=fake_call_exec.scenario_id,
+        )
+        project_id = mock_project.return_value
+        mock_metrics.assert_called_once_with(
+            fake_call_exec, "session-123", project_id=project_id
+        )
+        mock_transcripts.assert_called_once_with(
+            fake_call_exec, "session-123", project_id=project_id
+        )
 
     def test_get_voice_execution_returns_recordings(self, user):
         """Voice call executions are supported and include comparison_recordings."""

@@ -199,6 +199,7 @@ class SpeechAPIHandler(BaseModelHandler):
                 response=None,
                 start_time=start_time,
                 failure=str(e),
+                error=e,
             )
 
     async def execute_async(self, streaming: bool = False) -> HandlerResponse:
@@ -279,6 +280,7 @@ class SpeechAPIHandler(BaseModelHandler):
                 response=None,
                 start_time=start_time,
                 failure=str(e),
+                error=e,
             )
 
     def _fallback_to_completion_sync(self, start_time: float) -> HandlerResponse:

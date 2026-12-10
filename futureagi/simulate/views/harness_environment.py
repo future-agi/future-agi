@@ -1,7 +1,6 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
-from django.conf import settings
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status, viewsets
@@ -66,7 +65,11 @@ from simulate.selectors.held_back import (
     verify_result,
     verify_run,
 )
-from simulate.selectors.runs import user_environment_runs, user_executions
+from simulate.selectors.runs import (
+    comparable_executions,
+    user_environment_runs,
+    user_executions,
+)
 from simulate.serializers.compare_runs import (
     HarnessCompareRunsQuerySerializer,
     HarnessCompareRunsSerializer,
@@ -193,6 +196,8 @@ from simulate.serializers.harness_environment import (
     HarnessScenarioValidateSerializer,
     HarnessScenarioValidationQuerySerializer,
     HarnessScenarioValidationStatusSerializer,
+    HarnessSecretCompareResponseSerializer,
+    HarnessSecretCompareSerializer,
     HarnessSourceAcceptPendingSerializer,
     HarnessSourceAcceptResponseSerializer,
     HarnessSourceAcceptSerializer,
@@ -239,7 +244,6 @@ from simulate.services import (
     harness_actors,
     harness_file_roles,
 )
-from simulate.services.agent_fix_agents import with_epoch_pickable
 from simulate.services.agent_fix_issue import import_epoch_blocker, run_import_epoch
 from simulate.services.evidence_drafts import start_drafting, stop_batches
 from simulate.services.evidence_import import (
@@ -283,8 +287,13 @@ from simulate.services.harness_verify import (
     start_verify,
 )
 from simulate.services.harness_versioning import read as version_reads
-from simulate.services.hosted_harness import HostedHarnessError, VersionPicks
+from simulate.services.hosted_harness import (
+    HostedHarnessError,
+    VersionPicks,
+    max_executions_per_run,
+)
 from simulate.services.sandbox_logs import build_job_sandbox_logs
+from simulate.throttles import HarnessSecretCompareThrottle
 from simulate.views.harness_starting_records import HarnessStartingRecordsMixin
 from simulate.views.sandbox_logs import (
     filters_from_request,
@@ -601,6 +610,30 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
     def _not_found(self):
         return Response(
             {"detail": "Environment not found"}, status=status.HTTP_404_NOT_FOUND
+        )
+
+    @viewer_denied("compare secrets")
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="secrets/compare",
+        throttle_classes=[HarnessSecretCompareThrottle],
+    )
+    @validated_request(
+        request_serializer=HarnessSecretCompareSerializer,
+        responses={200: HarnessSecretCompareResponseSerializer},
+        reject_unknown_fields=True,
+    )
+    def secret_compare(self, request, pk=None):
+        from simulate.services.harness_agent_versions import compare_credentials
+
+        environment = self._job(request, pk)
+        if environment is None:
+            return self._not_found()
+        return Response(
+            compare_credentials(
+                environment=environment, secret_values=request.validated_data["values"]
+            ).statuses
         )
 
     @validated_request(responses={200: HarnessVersionsSerializer})
@@ -3087,9 +3120,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 **plan,
                 "trials": query["trials"],
                 "calls": len(selected) * query["trials"],
-                "max_executions": int(
-                    getattr(settings, "HARNESS_MAX_EXECUTIONS_PER_RUN", 200)
-                ),
+                "max_executions": max_executions_per_run(),
             }
         )
 
@@ -3122,7 +3153,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         found = (
             {
                 one.id: one
-                for one in user_executions()
+                for one in comparable_executions()
                 .filter(id__in=wanted, run_test_id=job.run_test_id)
                 .select_related(
                     "run_test",
@@ -3130,6 +3161,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                     "agent_version",
                     "run_test__agent_version",
                     "hosted_harness_job",
+                    "hosted_harness_job__fix_run__source_run",
                 )
             }
             if job.run_test_id
@@ -3206,26 +3238,45 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             )
         query = request.validated_query_data
         scoped = self._scoped_jobs(request, designs=True)
-        jobs = with_epoch_pickable(
-            filter_for_list(
-                with_version_contract(annotate_for_list(scoped)),
-                search=query.get("search"),
-                status=query.get("status"),
-                agent_type=query.get("agent_type"),
-            )
+        # Filter and paginate on lightweight ids first so COUNT(*) and page slicing
+        # avoid joins, subqueries and JSONB detoasting on non-page rows.
+        filtered = filter_for_list(
+            scoped,
+            search=query.get("search"),
+            status=query.get("status"),
+            agent_type=query.get("agent_type"),
         )
         agent_definition_id = query.get("agent_definition_id")
         if agent_definition_id is not None:
             # The agent's own environments, as its count has them: a build not yet linked to a
             # test is the agent's through the version it was made from.
-            jobs = jobs.filter(owned_by(agent_definition_id))
+            filtered = filtered.filter(owned_by(agent_definition_id))
         project_id = query.get("project_id")
         if project_id is not None:
             # Environments of the agents whose production traffic is the project.
-            jobs = jobs.filter(owned_by_any(linked_agent_ids(project_id)))
+            filtered = filtered.filter(owned_by_any(linked_agent_ids(project_id)))
         paginator = self.pagination_class()
-        page = paginator.paginate_queryset(jobs, request, view=self)
-        response = paginator.get_paginated_response(environment_rows(page or []))
+        page_id_qs: Any = filtered.order_by("-created_at").values_list("id", flat=True)
+        page_ids: list[UUID] = list(
+            paginator.paginate_queryset(page_id_qs, request, view=self) or []
+        )
+        if page_ids:
+            hydrated_by_id = {
+                job.id: job
+                for job in with_version_contract(
+                    annotate_for_list(
+                        HostedHarnessJob.no_workspace_objects.filter(id__in=page_ids)
+                    )
+                )
+            }
+            page = [
+                hydrated_by_id[job_id]
+                for job_id in page_ids
+                if job_id in hydrated_by_id
+            ]
+        else:
+            page = []
+        response = paginator.get_paginated_response(environment_rows(page))
         response.data["status_counts"] = status_counts(scoped)
         return response
 
@@ -3637,7 +3688,12 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                         status=status.HTTP_400_BAD_REQUEST,
                     )
                 require_recording_if_mapped(wanted, mapping, job.artifact_level)
-                counts = queue_eval_for_finished_calls(execution, eval_config)
+                counts = queue_eval_for_finished_calls(
+                    execution,
+                    eval_config,
+                    keep_replaced=True,
+                    replaced_by=request.user,
+                )
         except EvalSelectionFull as full:
             return Response({"detail": str(full)}, status=status.HTTP_409_CONFLICT)
         except EvalSelectionRefused as refused:
@@ -3760,6 +3816,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 eval_config_ids,
                 harness_run=harness_run,
                 enable_tool_evaluation=enable_tool_evaluation,
+                replaced_by=request.user,
                 artifact_level=job.artifact_level,
             )
         except RegradeEvalNotFound:

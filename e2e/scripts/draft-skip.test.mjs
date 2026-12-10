@@ -204,6 +204,8 @@ const WORKFLOWS = {
       // The GCE shard run exists for merge groups only; its results and reruns wait on it.
       "gce-result": ["gce", "needs.gce.result == 'success'"],
       "gce-rerun": ["gce", "needs.gce.result == 'success'"],
+      // Log only (BACKEND_IMPACT_MODE=log): it reads the shards' results.
+      "impact-log": ["test", "needs.test.result == 'success'"],
     },
     elsewhere: {
       timings: "github.event_name == 'push'",
@@ -219,7 +221,6 @@ const WORKFLOWS = {
     gate: ["e2e-tests", "E2E Tests Pass"],
     heavy: [
       "skill-packages",
-      "application-wheels",
       "lock-wheels",
       "e2e",
       "skills",
@@ -242,12 +243,7 @@ const WORKFLOWS = {
       "queue-forks": "github.event_name == 'merge_group'",
       // A pull request's legs read the shared layer cache and build their own.
       ...Object.fromEntries(
-        [
-          "e2e-images",
-          "e2e-images-frontend-hub",
-          "e2e-images-frontend-skills",
-          "e2e-images-frontend-feed",
-        ].map((id) => [
+        ["e2e-images", "e2e-images-frontend"].map((id) => [
           id,
           `contains(fromJSON('["merge_group","push","schedule","workflow_dispatch"]'), github.event_name)`,
         ]),
