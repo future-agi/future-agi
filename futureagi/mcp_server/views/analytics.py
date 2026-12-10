@@ -21,7 +21,6 @@ from mcp_server.serializers.contracts import (
 from mcp_server.session_manager import active_session_filter
 from tfc.utils.api_errors import build_error_envelope
 
-
 DEFAULT_DAYS = 7
 MAX_DAYS = 3650
 
