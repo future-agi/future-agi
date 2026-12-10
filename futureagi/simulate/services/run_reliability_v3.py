@@ -517,6 +517,7 @@ def build_reliability(
     conclusive = [row for row in rows if row["evaluated"]]
     # pass^k reads the run's configured k, so one scenario that lost a trial
     # does not hide it for the rest; at k = 1 it is pass^1 again.
+    k: int | None
     if trials:
         k = trials
     else:
