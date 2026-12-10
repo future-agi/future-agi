@@ -314,6 +314,8 @@ export interface HarnessEnvironmentSeedOptions {
   mustPassKeys?: string[];
   /** Opt-in: use_case (Goal group) name per scenario key or "@n" index; omitted scenarios stay ungrouped. */
   useCases?: Record<string, string>;
+  /** Opt-in: catalog eval names the build suggests, read back as the detail's evaluations.suggested. */
+  suggestedEvals?: string[];
 }
 
 export function buildHarnessEnvironmentSeedOptions(
@@ -351,6 +353,7 @@ export function buildHarnessEnvironmentSeedOptions(
     editable_scenarios: opts.editableScenarios ?? false,
     must_pass_keys: opts.mustPassKeys ?? null,
     use_cases: opts.useCases ?? null,
+    suggested_evals: opts.suggestedEvals ?? null,
   };
 }
 
