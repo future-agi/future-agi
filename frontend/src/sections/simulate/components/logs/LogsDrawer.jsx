@@ -18,6 +18,8 @@ export default function LogsDrawer({
   onDownload = null,
   onLoadMore = null,
   loadingMore = false,
+  onRetry = null,
+  retrying = false,
 }) {
   if (!open) return null;
 
@@ -59,6 +61,8 @@ export default function LogsDrawer({
             onDownload={onDownload}
             onLoadMore={onLoadMore}
             loadingMore={loadingMore}
+            onRetry={onRetry}
+            retrying={retrying}
           />
         </Box>
       </Stack>
@@ -79,4 +83,6 @@ LogsDrawer.propTypes = {
   onDownload: PropTypes.func,
   onLoadMore: PropTypes.func,
   loadingMore: PropTypes.bool,
+  onRetry: PropTypes.func,
+  retrying: PropTypes.bool,
 };
