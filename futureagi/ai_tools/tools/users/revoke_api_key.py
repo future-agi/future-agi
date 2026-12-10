@@ -21,6 +21,7 @@ class RevokeApiKeyTool(BaseTool):
         "Requires Owner or Admin permissions."
     )
     category = "users"
+    is_read_only = False
     input_model = RevokeApiKeyInput
 
     def execute(self, params: RevokeApiKeyInput, context: ToolContext) -> ToolResult:

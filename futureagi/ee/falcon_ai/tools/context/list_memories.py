@@ -8,6 +8,7 @@ class ListMemoriesTool(BaseTool):
     name = "list_memories"
     description = "List all saved workspace memories."
     category = "context"
+    is_read_only = True
     input_model = EmptyInput
 
     def execute(self, params: EmptyInput, context: ToolContext) -> ToolResult:

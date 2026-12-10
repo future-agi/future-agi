@@ -8,15 +8,23 @@ from ee.falcon_ai.views import (
     StreamStatusView,
 )
 from ee.falcon_ai.views_connectors import (
+    MCPConnectorApproveView,
     MCPConnectorAuthenticateView,
     MCPConnectorDetailView,
     MCPConnectorDiscoverView,
     MCPConnectorListView,
     MCPConnectorOAuthCallbackView,
+    MCPConnectorReviewListView,
     MCPConnectorTestView,
     MCPConnectorToolsView,
 )
-from ee.falcon_ai.views_memory import MemoryDeleteView, MemoryListView
+from ee.falcon_ai.views_memory import (
+    MemoryApproveAllView,
+    MemoryApproveView,
+    MemoryDeleteView,
+    MemoryListView,
+    MemoryReviewListView,
+)
 from ee.falcon_ai.views_quick_analysis import QuickAnalysisView
 from ee.falcon_ai.views_skills import SkillDetailView, SkillListView
 
@@ -50,13 +58,33 @@ urlpatterns = [
     # Memory
     path("memory/", MemoryListView.as_view(), name="falcon-memory"),
     path(
+        "memory/review/",
+        MemoryReviewListView.as_view(),
+        name="falcon-memory-review",
+    ),
+    path(
+        "memory/approve-all/",
+        MemoryApproveAllView.as_view(),
+        name="falcon-memory-approve-all",
+    ),
+    path(
         "memory/<uuid:memory_id>/",
         MemoryDeleteView.as_view(),
         name="falcon-memory-delete",
     ),
+    path(
+        "memory/<uuid:memory_id>/approve/",
+        MemoryApproveView.as_view(),
+        name="falcon-memory-approve",
+    ),
     # MCP Connectors
     path(
         "mcp-connectors/", MCPConnectorListView.as_view(), name="falcon-mcp-connectors"
+    ),
+    path(
+        "mcp-connectors/review/",
+        MCPConnectorReviewListView.as_view(),
+        name="falcon-mcp-connector-review",
     ),
     path(
         "mcp-connectors/<uuid:connector_id>/",
@@ -82,6 +110,11 @@ urlpatterns = [
         "mcp-connectors/<uuid:connector_id>/authenticate/",
         MCPConnectorAuthenticateView.as_view(),
         name="falcon-mcp-connector-authenticate",
+    ),
+    path(
+        "mcp-connectors/<uuid:connector_id>/approve/",
+        MCPConnectorApproveView.as_view(),
+        name="falcon-mcp-connector-approve",
     ),
     path(
         "mcp-connectors/<uuid:connector_id>/oauth/callback/",

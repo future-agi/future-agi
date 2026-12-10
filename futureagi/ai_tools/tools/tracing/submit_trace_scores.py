@@ -78,6 +78,11 @@ class SubmitTraceScoresTool(BaseTool):
         "This finalizes the analysis and triggers error clustering."
     )
     category = "error_feed"
+    # Saves the analysis on a trace in the caller's project and queues error
+    # clustering for that project; nothing leaves the workspace. It follows
+    # read_trace_span in the same turn in the analyze-trace-errors skill.
+    is_read_only = False
+    allowed_after_stored_content = True
     input_model = SubmitTraceScoresInput
 
     def execute(

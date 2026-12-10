@@ -1108,31 +1108,34 @@ class EvalOrchestrator:
             }
 
         try:
-            from ee.falcon_ai.models import MCPConnector
             from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
+            from ee.falcon_ai.mcp_tools import read_only_connector_tools
 
             org_id = self._resolve_organization_id()
-            # Find the connector that has this tool
-            connectors = MCPConnector.objects.filter(
-                organization_id=org_id,
-                is_active=True,
-                is_verified=True,
+            # Find the connector that has this tool. Only read-only tools of
+            # connectors the caller's workspace may use (approved by an Admin
+            # or Owner, while the review gate is on) are callable here (the same
+            # scope as the Falcon turn that called evaluate_with_agent): this
+            # loop reads the judged record, and content from stored records is
+            # treated as data, so it must never lead to a connector write.
+            connector = next(
+                (
+                    c
+                    for c, tool_schema in read_only_connector_tools(
+                        org_id, self.eval_config.workspace
+                    )
+                    if tool_schema.get("name", "") == tool_name
+                ),
+                None,
             )
-            connector = None
-            for c in connectors:
-                discovered = c.discovered_tools or []
-                enabled = c.enabled_tool_names or []
-                for tool_schema in discovered:
-                    name = tool_schema.get("name", "")
-                    if name == tool_name:
-                        if not enabled or name in enabled:
-                            connector = c
-                            break
-                if connector:
-                    break
 
             if not connector:
-                return {"error": f"No connector found with tool '{tool_name}'"}
+                return {
+                    "error": (
+                        f"MCP tool '{tool_name}' is not available. Only read-only "
+                        "connector tools can be called during an evaluation."
+                    )
+                }
 
             proxy = MCPConnectorProxy()
             result = proxy.execute_tool_sync(connector, tool_name, params)

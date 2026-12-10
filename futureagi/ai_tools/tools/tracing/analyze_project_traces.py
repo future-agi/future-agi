@@ -30,6 +30,10 @@ class AnalyzeProjectTracesTool(BaseTool):
     name = "analyze_project_traces"
     description = "Background multi-trace analysis is currently unavailable."
     category = "error_feed"
+    # Would start a background analysis run across the project; it refuses
+    # every request for now. Held after stored content until that run is
+    # reviewed again.
+    is_read_only = False
     input_model = AnalyzeProjectTracesInput
 
     def execute(

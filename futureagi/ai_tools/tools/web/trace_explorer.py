@@ -121,6 +121,8 @@ class TraceExplorerTool(BaseTool):
         "- Row: keys → get query='<column_name>'"
     )
     category = "web"  # Same category as web_search so it loads together
+    is_read_only = True
+    returns_stored_content = True
     input_model = TraceExploreInput
 
     def execute(self, params: TraceExploreInput, context: ToolContext) -> ToolResult:

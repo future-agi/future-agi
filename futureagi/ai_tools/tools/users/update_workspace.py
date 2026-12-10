@@ -25,6 +25,7 @@ class UpdateWorkspaceTool(BaseTool):
         "Requires Owner or Admin permissions."
     )
     category = "users"
+    is_read_only = False
     input_model = UpdateWorkspaceInput
 
     def execute(self, params: UpdateWorkspaceInput, context: ToolContext) -> ToolResult:

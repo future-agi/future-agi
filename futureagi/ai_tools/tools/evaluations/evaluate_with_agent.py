@@ -276,6 +276,11 @@ class EvaluateWithAgentTool(BaseTool):
         "Supports both numeric scoring (0.0–1.0) and categorical labels (e.g. Passed/Failed)."
     )
     category = "evaluations"
+    # Read-only because the nested orchestrator can call only read-only
+    # connector tools (ee.falcon_ai.mcp_tools.read_only_connector_tools).
+    is_read_only = True
+    # The explanation quotes the span, trace, session or row it judged.
+    returns_stored_content = True
     input_model = EvaluateWithAgentInput
 
     _VALID_SCOPES = {"span", "trace", "session", "dataset_row", "cell"}
@@ -341,11 +346,15 @@ class EvaluateWithAgentTool(BaseTool):
         # whether it finished or failed part way.
         usage: list[dict] = []
         try:
-            # Gather external resources (KB, feedback examples, MCP tools)
+            # Gather external resources (KB, feedback examples, MCP tools).
+            # Only read-only tools of connectors this workspace may use are
+            # offered (while the review gate is on, only approved connectors'),
+            # which is what lets this tool count as read-only.
             available_resources = gather_available_resources(
                 organization_id=str(context.organization_id),
                 eval_template_id=params.eval_template_id,
                 kb_id=params.kb_id,
+                workspace=context.workspace,
             )
 
             # Build a lightweight input summary for the Scout pre-pass

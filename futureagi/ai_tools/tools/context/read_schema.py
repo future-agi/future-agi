@@ -27,6 +27,7 @@ class ReadSchemaTool(BaseTool):
         "Use this to understand what data you can query."
     )
     category = "context"
+    is_read_only = True
     input_model = ReadSchemaInput
 
     def execute(self, params: ReadSchemaInput, context: ToolContext) -> ToolResult:

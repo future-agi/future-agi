@@ -310,14 +310,35 @@ def load_tools_for_mode(mode, active_skill=None):
             tools.append(tool)
             seen.add(name)
 
-    # Skill-specific tools
+    # Skill-specific tools. Names not in the registry are ignored. A builtin
+    # skill shipped with the platform may add the tools it declares; any other
+    # skill is a row members can edit, so its list may only name tools this
+    # mode already offers and cannot widen the turn's tool set.
     if active_skill and hasattr(active_skill, "tool_names"):
+        from ee.falcon_ai.tool_guard import skill_is_platform_authored
+
+        platform_skill = skill_is_platform_authored(active_skill)
         skill_tool_names = active_skill.tool_names or []
+        if not isinstance(skill_tool_names, (list, tuple)):
+            skill_tool_names = []
+        ignored = []
         for name in skill_tool_names:
-            tool = tool_registry.get(name)
-            if tool and name not in seen:
-                tools.append(tool)
-                seen.add(name)
+            tool = tool_registry.get(name) if isinstance(name, str) else None
+            if tool is None:
+                ignored.append(name)
+            elif name not in seen:
+                if platform_skill:
+                    tools.append(tool)
+                    seen.add(name)
+                else:
+                    ignored.append(name)
+        if ignored:
+            logger.info(
+                "skill_tool_names_ignored",
+                skill=getattr(active_skill, "slug", None),
+                mode=mode,
+                ignored=[str(n)[:100] for n in ignored[:20]],
+            )
 
     # Cap tool count to avoid exceeding LLM context limits
     MAX_TOOLS = 300

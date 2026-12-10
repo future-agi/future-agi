@@ -63,6 +63,8 @@ class KBSearchTool(BaseTool):
         "PDFs, or other knowledge sources."
     )
     category = "web"
+    is_read_only = True
+    returns_stored_content = True
     input_model = KBSearchInput
 
     def execute(self, params: KBSearchInput, context: ToolContext) -> ToolResult:

@@ -29,6 +29,7 @@ class GetUserPermissionsTool(BaseTool):
         "and current workspace if not specified."
     )
     category = "users"
+    is_read_only = True
     input_model = GetUserPermissionsInput
 
     def execute(

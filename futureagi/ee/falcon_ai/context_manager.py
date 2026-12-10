@@ -15,8 +15,15 @@ Flow:
 import structlog
 from channels.db import database_sync_to_async
 
-from ee.agenthub.untrusted_content import data_block, neutralize
+from ee.agenthub.untrusted_content import data_block
 from ee.falcon_ai.saved_key_masking import mask_history
+from ee.falcon_ai.tool_guard import (
+    history_has_stored_content,
+    neutralize_stored,
+    summary_is_clean,
+    summary_read_stored_content,
+    text_sha256,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -74,17 +81,21 @@ class ContextManager:
 
     REPLAY_LABEL = "earlier_answer_with_stored_records"
 
+    # Both frames neutralize with tool_guard.neutralize_stored: besides the
+    # markers themselves, escaped forms of them (⟧, &#x27e7;, %E2%9F%A7)
+    # and look-alike brackets cannot close or open a block either.
+
     @classmethod
     def _frame_replayed(cls, text):
         """Enclose earlier assistant text that followed tool reads as data."""
-        return data_block(cls.REPLAY_LABEL, neutralize(text))
+        return data_block(cls.REPLAY_LABEL, neutralize_stored(text))
 
     SUMMARY_LABEL = "earlier_conversation_summary"
 
     @classmethod
     def _frame_summary(cls, text):
         """Enclose a stored compaction summary as recorded data."""
-        return data_block(cls.SUMMARY_LABEL, neutralize(text))
+        return data_block(cls.SUMMARY_LABEL, neutralize_stored(text))
 
     # ── Truncation helpers ──
 
@@ -101,9 +112,15 @@ class ContextManager:
             text = text[: cls.MAX_TOOL_SUMMARY_CHARS].rstrip() + "..."
         return text
 
-    def truncate_result(self, result_text):
-        """Truncate large tool results while keeping head + tail."""
-        if len(result_text) <= self.MAX_RESULT_CHARS:
+    def truncate_result(self, result_text, max_chars=None):
+        """Truncate large tool results while keeping head + tail.
+
+        Results that carry content from stored records are not cut here: the
+        agent loop fits them with ``tool_guard.wrap_stored_content``, which
+        cuts at a record or line boundary inside the block.
+        """
+        limit = self.MAX_RESULT_CHARS if max_chars is None else max_chars
+        if len(result_text) <= limit:
             return result_text
         head = result_text[:1500]
         tail = result_text[-300:]
@@ -166,11 +183,22 @@ class ContextManager:
                     else f"[Used: {'; '.join(tool_names)}]"
                 )
                 compacted_old.append(
-                    {"role": role, "content": self._frame_replayed(summary)}
+                    {
+                        "role": role,
+                        "content": self._frame_replayed(summary),
+                        # Kept for AgentLoop.run: the entry is still replayed.
+                        "stored_content": history_has_stored_content([msg], ""),
+                    }
                 )
             elif content:
                 # Truncate old messages more aggressively
-                compacted_old.append({"role": role, "content": content[:1000]})
+                compacted_old.append(
+                    {
+                        "role": role,
+                        "content": content[:1000],
+                        "stored_content": history_has_stored_content([msg], ""),
+                    }
+                )
 
         return compacted_old + recent
 
@@ -216,6 +244,20 @@ class ContextManager:
         old_messages = history_messages[: -self.KEEP_RECENT_MESSAGES]
         recent_messages = history_messages[-self.KEEP_RECENT_MESSAGES :]
         conversation_text = self._build_compaction_text(conversation, old_messages)
+        # What the summarized span read decides what the summary records:
+        # - clean (clean_summary_sha256): the previous summary was clean and
+        #   no summarized turn read content from stored records;
+        # - stored (stored_summary_sha256): the previous summary was recorded
+        #   as stored, or a summarized turn read such content (a stored-content
+        #   tool's saved summary included, and marked memory while the review
+        #   gate was on, through Message.stored_content). While the review
+        #   gate is on it holds changes in every later turn (AgentLoop.run);
+        #   it is recorded either way.
+        # A summary over clean turns and a previous summary of unknown origin
+        # is neither: not clean, and it holds nothing.
+        span_read_stored = history_has_stored_content(old_messages, "")
+        sources_clean = summary_is_clean(conversation) and not span_read_stored
+        sources_stored = span_read_stored or summary_read_stored_content(conversation)
 
         try:
             summary = await llm_client.generate_summary(
@@ -226,6 +268,12 @@ class ContextManager:
 
             # Update conversation in memory
             conversation.context_summary = summary
+            conversation.clean_summary_sha256 = (
+                text_sha256(summary) if sources_clean else ""
+            )
+            conversation.stored_summary_sha256 = (
+                text_sha256(summary) if sources_stored else ""
+            )
             recent_tokens = self.estimate_messages_tokens(recent_messages)
             summary_tokens = self._estimate_tokens(summary)
             new_total = recent_tokens + summary_tokens
@@ -233,11 +281,21 @@ class ContextManager:
 
             if pending_updates is None:
                 await database_sync_to_async(self._save_compaction)(
-                    conversation.id, summary, new_total
+                    conversation.id,
+                    summary,
+                    new_total,
+                    conversation.clean_summary_sha256,
+                    conversation.stored_summary_sha256,
                 )
             else:
                 # The socket commits these together with the checked answer.
-                pending_updates.update(context_summary=summary, total_tokens=new_total)
+                # The hashes go with the summary they describe.
+                pending_updates.update(
+                    context_summary=summary,
+                    total_tokens=new_total,
+                    clean_summary_sha256=conversation.clean_summary_sha256,
+                    stored_summary_sha256=conversation.stored_summary_sha256,
+                )
 
             logger.info(
                 "context_compaction_complete",
@@ -258,20 +316,31 @@ class ContextManager:
         return conversation, history_messages
 
     @staticmethod
-    def _save_compaction(conversation_id, summary, total_tokens):
+    def _save_compaction(
+        conversation_id, summary, total_tokens, clean_sha256="", stored_sha256=""
+    ):
         """Sync DB update — called via database_sync_to_async."""
         from ee.falcon_ai.models import Conversation
 
         Conversation.objects.filter(id=conversation_id).update(
             context_summary=summary,
             total_tokens=total_tokens,
+            clean_summary_sha256=clean_sha256,
+            stored_summary_sha256=stored_sha256,
         )
 
     def _build_compaction_text(self, conversation, old_messages):
-        """Build the text to send to the summarization LLM."""
+        """Build the text to send to the summarization LLM.
+
+        The previous summary, and each assistant message with tool calls (its
+        text and the saved tool call summaries), go in as recorded data
+        (``_frame_summary`` / ``_frame_replayed``).
+        """
         parts = []
 
-        # Include any previous summary as context
+        # Include any previous summary as context. It can restate content from
+        # stored records read in the turns it replaced, so it is framed as
+        # recorded data, as in prepare_messages.
         if conversation.context_summary:
             previous = self._frame_summary(conversation.context_summary)
             parts.append(f"Previous summary:\n{previous}")
@@ -283,6 +352,9 @@ class ContextManager:
 
             if not content and not tool_calls:
                 continue
+
+            # Message text is cut to 2000 characters before tool info is added.
+            content = (content or "")[:2000]
 
             # Append compact tool call info to assistant messages
             if role == "assistant" and tool_calls:
@@ -302,7 +374,7 @@ class ContextManager:
                     parts.append(f"[{role}]: {self._frame_replayed(content[:2000])}")
                     continue
 
-            parts.append(f"[{role}]: {content[:2000]}")
+            parts.append(f"[{role}]: {content}")
 
         return "\n\n".join(parts)
 
@@ -366,7 +438,13 @@ class ContextManager:
         return system_msgs + middle + [user_msg]
 
     def _enrich_history(self, history):
-        """Embed tool call summaries into assistant messages for context."""
+        """Embed tool call summaries into assistant messages for context.
+
+        Each earlier tool call is replayed as its name and its bounded saved
+        summary (``format_tool_summary``), never its full result. An assistant
+        message with tool calls is replayed as recorded data
+        (``_frame_replayed``).
+        """
         enriched = []
         for msg in mask_history(history):
             role = msg.get("role", "")

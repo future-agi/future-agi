@@ -1,7 +1,7 @@
 import uuid
 
 import structlog
-from django.db import models, transaction
+from django.db import models
 from django.utils import timezone
 
 from tfc.utils.base_model import BaseModel
@@ -119,6 +119,25 @@ class Conversation(BaseModel):
     )
     # Context compaction — LLM-generated summary of older conversation turns
     context_summary = models.TextField(blank=True, default="")
+    # SHA-256 of context_summary when compaction built it only from turns
+    # that read no content from stored records (and from a clean previous
+    # summary). Any other summary, including one from before this field or
+    # from a previous release, counts as built from stored content
+    # (ee.falcon_ai.tool_guard.summary_is_clean).
+    clean_summary_sha256 = models.CharField(
+        max_length=64, blank=True, default="", db_default=""
+    )
+    # SHA-256 of context_summary when compaction recorded that the turns it
+    # summarized (or the previous summary) read content from stored records.
+    # Recorded whatever settings.FALCON_MEMORY_REVIEW_GATE says; while it
+    # matches and the gate is on, every turn of the chat starts with tools
+    # that change data held (ee.falcon_ai.tool_guard.
+    # summary_read_stored_content). A summary with neither hash (from before
+    # these fields, or written by a previous release) holds nothing but is
+    # not clean either.
+    stored_summary_sha256 = models.CharField(
+        max_length=64, blank=True, default="", db_default=""
+    )
     # Approximate total tokens used in this conversation (updated after each turn)
     total_tokens = models.PositiveIntegerField(default=0)
 
@@ -158,6 +177,18 @@ class Message(BaseModel):
     output_tokens = models.PositiveIntegerField(default=0)
     model_used = models.CharField(max_length=100, blank=True, default="")
     latency_ms = models.PositiveIntegerField(default=0)
+    # The turn brought content from stored records into the chat: an attached
+    # file or image, a fetched web page (user message), or anything that held
+    # changes in the turn, such as a skill members can edit, a member's
+    # connector, unapproved memory (with the review gate on), a stored-content
+    # tool result, or earlier messages in its context that carried such
+    # content (assistant message). While the message is replayed, text the
+    # assistant writes is not clean input; compaction reads it too, so a
+    # summary built from such a turn is not clean and holds changes
+    # (ee.falcon_ai.tool_guard.history_has_stored_content, summary_is_clean
+    # and summary_read_stored_content). Rows from before it existed are False;
+    # their attachments still count through ``files``.
+    stored_content = models.BooleanField(default=False, db_default=False)
 
     class Meta:
         ordering = ["created_at"]
@@ -251,33 +282,44 @@ class FalconMemory(BaseModel):
         related_name="falcon_memories",
     )
 
+    # Provenance (see ee.falcon_ai.memory_access). Memory text reaches every
+    # later chat in the workspace, so a memory counts as trusted only while
+    # every contribution came from an active organization Admin or Owner, or
+    # from the user whose chat loads it.
+    #
+    # needs_review: set by any write from a member below Admin, and by any
+    # assistant write in a turn that held changes or had other untrusted
+    # input. A write by an active Admin or Owner from clean input clears it,
+    # and so does an Admin or Owner approving the memory. Migration 0011 left
+    # it set on rows from before this field whose writer was not an active
+    # Admin or Owner, and rows a previous release inserts during a rollout or
+    # after a rollback get True (database default). It holds changes in Falcon
+    # chats only while settings.FALCON_MEMORY_REVIEW_GATE is on.
+    needs_review = models.BooleanField(default=True, db_default=True)
+    # One entry per write since the last approval or trusted write:
+    # {"by": user id or None, "clean": False when the text came from an
+    # assistant turn with untrusted input}.
+    contributions = models.JSONField(default=list, db_default=[], blank=True)
+    # SHA-256 of ``value`` as of the last write through
+    # memory_access.save_memory_text or the last approval. A memory is trusted
+    # only while it matches the current value, so text changed by anything
+    # else (a previous release's pod, a direct update) is not trusted, and an
+    # approval covers only the text the approver saw.
+    value_sha256 = models.CharField(
+        max_length=64, blank=True, default="", db_default=""
+    )
+    approved_by = models.ForeignKey(
+        "accounts.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="approved_falcon_memories",
+    )
+    approved_at = models.DateTimeField(null=True, blank=True)
+
     class Meta:
         ordering = ["-created_at"]
         unique_together = [("workspace", "key")]
-
-    @classmethod
-    @transaction.atomic
-    def save_value(cls, *, organization, workspace, key, value, source, user):
-        fields = {"value": value, "created_by": user, "source": source}
-        memory, created = cls.all_objects.select_for_update().get_or_create(
-            organization=organization, workspace=workspace, key=key, defaults=fields
-        )
-        if created:
-            return memory, True
-
-        if memory.deleted:
-            # Free the unique key without reusing the deleted memory's public ID.
-            memory.key = f"deleted-{uuid.uuid4().hex}"
-            memory.save(update_fields=["key"])
-            replacement = cls.all_objects.create(
-                organization=organization, workspace=workspace, key=key, **fields
-            )
-            return replacement, True
-
-        for field, new_value in fields.items():
-            setattr(memory, field, new_value)
-        memory.save(update_fields=[*fields, "updated_at"])
-        return memory, False
 
     def __str__(self):
         return f"{self.key}: {self.value[:50]}"
@@ -357,6 +399,38 @@ class MCPConnector(BaseModel):
         null=True,
         blank=True,
     )
+    # Who last changed the connector's URL, auth, headers or tool list (every
+    # edit path in ee.falcon_ai.views_connectors sets it). Audit only: trust
+    # follows the approval below.
+    last_edited_by = models.ForeignKey(
+        "accounts.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="edited_falcon_mcp_connectors",
+    )
+    # The content an Admin or Owner approved: SHA-256 over every field the
+    # model sees through this connector (mcp_tools.connector_content_hash).
+    # The connector is trusted only while its current content still has this
+    # hash and approved_by is an active Admin or Owner of its organization
+    # (mcp_tools.connector_is_trusted). Any change by any path (a member's
+    # edit, a rediscovery, a previous release's pod) changes the hash, so the
+    # connector is untrusted until an Admin or Owner approves it again: with
+    # the approve endpoint, or by their own create, or their own edit of a
+    # connector that was trusted just before (ee.falcon_ai.views_connectors).
+    # An untrusted connector holds changes in chats only while
+    # settings.FALCON_MEMORY_REVIEW_GATE is on.
+    approved_hash = models.CharField(
+        max_length=64, blank=True, default="", db_default=""
+    )
+    approved_by = models.ForeignKey(
+        "accounts.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="approved_falcon_mcp_connectors",
+    )
+    approved_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ["-created_at"]

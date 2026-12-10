@@ -26,6 +26,7 @@ class GetUserTool(BaseTool):
         "organization memberships, workspace memberships, active status, and creation date."
     )
     category = "users"
+    is_read_only = True
     input_model = GetUserInput
 
     def execute(self, params: GetUserInput, context: ToolContext) -> ToolResult:

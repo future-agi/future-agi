@@ -65,6 +65,7 @@ class SearchTool(BaseTool):
         "Returns results grouped by entity type."
     )
     category = "context"
+    is_read_only = True
     input_model = SearchInput
 
     def execute(self, params: SearchInput, context: ToolContext) -> ToolResult:

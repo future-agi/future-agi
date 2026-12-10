@@ -59,6 +59,11 @@ class ToolContext:
     background_execution_scope: BackgroundExecutionScope | None = field(
         default=None, kw_only=True
     )
+    # Set by the Falcon agent loop for one tool call: True only when the turn
+    # held no changes and had no untrusted input, so text the assistant
+    # writes (workspace memory) can be trusted. Any other caller leaves it
+    # False.
+    assistant_input_trusted: bool = field(default=False, kw_only=True)
 
     def require_foreground_execution(self) -> None:
         # An assignment (even without its captured credential) is not an
@@ -189,6 +194,29 @@ class BaseTool(ABC):
     description: str
     category: str
     input_model: ClassVar[type[PydanticBaseModel]] = EmptyInput
+
+    # How the Falcon agent loop treats this tool.
+    #
+    # is_read_only: the tool changes nothing. Tools that do not say so are
+    #   treated as changing data, so a tool that forgets the flag is held back
+    #   rather than let through.
+    # returns_stored_content: the result may carry text from stored records
+    #   (span and trace input/output, dataset rows, documents, knowledge-base
+    #   chunks, web pages, names and notes written by members). Content from
+    #   stored records is treated as data: the loop wraps it in a delimited
+    #   block, and once such a result has entered a turn, tools that change
+    #   data are refused for the rest of that turn. Every tool counts as
+    #   returning it unless its name is on ``ai_tools.content_free.
+    #   CONTENT_FREE_TOOLS``; only tools on that list set this to False.
+    # allowed_after_stored_content: a tool that is not read-only but may still
+    #   run after stored content was read, because it only creates or updates
+    #   data inside the caller's own workspace (datasets, experiments, trace
+    #   findings) or its only side effect is part of reading (opening a
+    #   draft). Never set it on a tool that touches users, members, roles,
+    #   keys, memory, alerts, integrations or anything outside the workspace.
+    is_read_only: bool = False
+    returns_stored_content: bool = True
+    allowed_after_stored_content: bool = False
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)

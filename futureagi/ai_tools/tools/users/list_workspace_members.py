@@ -31,6 +31,7 @@ class ListWorkspaceMembersTool(BaseTool):
         "workspace role, and when they joined. Defaults to the current workspace."
     )
     category = "users"
+    is_read_only = True
     input_model = ListWorkspaceMembersInput
 
     def execute(

@@ -184,6 +184,7 @@ class InviteUsersTool(BaseTool):
         "users to the specified workspaces. Requires admin permissions."
     )
     category = "users"
+    is_read_only = False
     input_model = InviteUsersInput
 
     def execute(self, params: InviteUsersInput, context: ToolContext) -> ToolResult:

@@ -30,6 +30,7 @@ class ListApiKeysTool(BaseTool):
         "type, associated workspace, creation date, and enabled status."
     )
     category = "users"
+    is_read_only = True
     input_model = ListApiKeysInput
 
     def execute(self, params: ListApiKeysInput, context: ToolContext) -> ToolResult:

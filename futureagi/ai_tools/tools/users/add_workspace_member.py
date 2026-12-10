@@ -29,6 +29,7 @@ class AddWorkspaceMemberTool(BaseTool):
         "If the user is already a member, their role is updated. Requires admin permissions."
     )
     category = "users"
+    is_read_only = False
     input_model = AddWorkspaceMemberInput
 
     def execute(
