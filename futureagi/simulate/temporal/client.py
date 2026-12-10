@@ -629,6 +629,7 @@ async def _start_hosted_harness_gateway_workflow_async(
     max_backoff_seconds: float,
     allow_completed_replay: bool = True,
 ) -> str:
+    from django.conf import settings
     from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 
     from simulate.temporal.types.hosted_harness_gateway import (
@@ -639,6 +640,14 @@ async def _start_hosted_harness_gateway_workflow_async(
     )
     from tfc.temporal.common.client import get_client
 
+    launch_queue = (
+        getattr(settings, "SIMULATION_RUNNER_LAUNCH_TASK_QUEUE", QUEUE_RUNNER)
+        or QUEUE_RUNNER
+    )
+    poll_queue = (
+        getattr(settings, "SIMULATION_RUNNER_POLL_TASK_QUEUE", QUEUE_RUNNER)
+        or QUEUE_RUNNER
+    )
     client = await get_client()
     workflow_id = f"hosted-harness-{job_id}"
     await client.start_workflow(
@@ -649,9 +658,11 @@ async def _start_hosted_harness_gateway_workflow_async(
             max_infrastructure_attempts=max_infrastructure_attempts,
             initial_backoff_seconds=initial_backoff_seconds,
             max_backoff_seconds=max_backoff_seconds,
+            launch_task_queue=launch_queue,
+            poll_task_queue=poll_queue,
         ),
         id=workflow_id,
-        task_queue=QUEUE_RUNNER,
+        task_queue=poll_queue,
         id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE
         if allow_completed_replay
         else WorkflowIDReusePolicy.REJECT_DUPLICATE,

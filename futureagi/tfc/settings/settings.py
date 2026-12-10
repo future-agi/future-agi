@@ -999,6 +999,28 @@ HOSTED_RUNNER_LEASED_ROOM_MAX_WALLCLOCK_SECONDS = _admission_env_int(
     "HOSTED_RUNNER_LEASED_ROOM_MAX_WALLCLOCK_SECONDS", 4 * 60 * 60
 )
 
+
+def _validated_queue_setting(name: str, value: str, allowed: set[str]) -> str:
+    normalized = value.strip()
+    if normalized not in allowed:
+        raise ValueError(f"{name} must be one of {sorted(allowed)}, got {value!r}")
+    return normalized
+
+
+SIMULATION_RUNNER_LAUNCH_TASK_QUEUE = _validated_queue_setting(
+    "SIMULATION_RUNNER_LAUNCH_TASK_QUEUE",
+    os.getenv("SIMULATION_RUNNER_LAUNCH_TASK_QUEUE", "simulation_runner"),
+    {"simulation_runner", "simulation_runner_launch"},
+)
+SIMULATION_RUNNER_POLL_TASK_QUEUE = _validated_queue_setting(
+    "SIMULATION_RUNNER_POLL_TASK_QUEUE",
+    os.getenv("SIMULATION_RUNNER_POLL_TASK_QUEUE", "simulation_runner"),
+    {"simulation_runner", "simulation_runner_poll"},
+)
+TEMPORAL_METRICS_PROMETHEUS_BIND_ADDRESS = os.getenv(
+    "TEMPORAL_METRICS_PROMETHEUS_BIND_ADDRESS", ""
+).strip()
+
 # Structured logging configuration with django-structlog
 # This provides:
 # - JSON output in production, colored console in development

@@ -461,3 +461,320 @@ def test_the_launch_activity_returns_wait_seconds_for_sibling_certification(
         )
 
     assert output == HostedHarnessLaunchOutput(attempt_id=None, wait_seconds=5.0)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_launch_activity_heartbeats_while_blocking_launch_runs(organization, workspace):
+    import dataclasses
+    import threading
+
+    from temporalio.testing import ActivityEnvironment
+
+    job = _job(organization, workspace)
+    started = threading.Event()
+    release = threading.Event()
+    heartbeats: list[tuple] = []
+
+    class BlockingGateway:
+        def launch(self, job, *, endpoint_base_url, cancel_event=None):
+            started.set()
+            release.wait(timeout=5)
+            return type("Attempt", (), {"id": uuid.uuid4()})()
+
+    env = ActivityEnvironment()
+    env.info = dataclasses.replace(env.info, heartbeat_timeout=timedelta(seconds=0.4))
+
+    def _on_heartbeat(*details):
+        heartbeats.append(details)
+        if len(heartbeats) >= 3:
+            release.set()
+
+    env.on_heartbeat = _on_heartbeat
+
+    async def _run():
+        with patch(
+            "simulate.services.hosted_harness_gateway.HostedHarnessGateway",
+            BlockingGateway,
+        ):
+            return await env.run(
+                activities.launch_hosted_harness_job,
+                _launch_input(str(job.id)),
+            )
+
+    output = asyncio.run(_run())
+    assert output.attempt_id
+    assert started.is_set()
+    assert len(heartbeats) >= 3
+
+
+@pytest.mark.django_db(transaction=True)
+def test_launch_activity_cancellation_propagates_through_sync_to_async(
+    organization, workspace
+):
+    import threading
+
+    from temporalio.testing import ActivityEnvironment
+
+    from simulate.services.hosted_harness_gateway import _LaunchCancelled
+
+    job = _job(organization, workspace)
+    in_launch = threading.Event()
+    saw_cancel = threading.Event()
+
+    class BlockingGateway:
+        def launch(self, job, *, endpoint_base_url, cancel_event=None):
+            assert cancel_event is not None
+            in_launch.set()
+            if cancel_event.wait(timeout=5):
+                saw_cancel.set()
+                raise _LaunchCancelled()
+            return type("Attempt", (), {"id": uuid.uuid4()})()
+
+    env = ActivityEnvironment()
+
+    async def _run():
+        with patch(
+            "simulate.services.hosted_harness_gateway.HostedHarnessGateway",
+            BlockingGateway,
+        ):
+            task = asyncio.create_task(
+                env.run(
+                    activities.launch_hosted_harness_job,
+                    _launch_input(str(job.id)),
+                )
+            )
+            while not in_launch.is_set():
+                await asyncio.sleep(0.01)
+            env.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, timeout=5)
+
+    asyncio.run(_run())
+    assert saw_cancel.is_set()
+    job.refresh_from_db()
+    assert job.state == HostedHarnessJob.State.RECEIVED
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("cancel_stage", ["after_create", "before_exec"])
+def test_launch_cancellation_deletes_sandbox_without_poisoning_job(
+    organization, workspace, monkeypatch, cancel_stage
+):
+    import threading
+
+    from simulate.services.harness_capacity import SandboxCapacity
+    from simulate.services.hosted_harness import create_hosted_job
+    from simulate.services.hosted_harness_gateway import (
+        HostedHarnessGateway,
+        _LaunchCancelled,
+    )
+    from simulate.tests.test_hosted_harness_gateway import _Daytona, _payload
+
+    job, _ = create_hosted_job(
+        organization,
+        _payload(),
+        idempotency_key=f"cancel-launch-{cancel_stage}",
+        workspace=workspace,
+    )
+    client = _Daytona()
+    cancel_event = threading.Event()
+    exec_called = []
+
+    orig_create = client.create
+
+    def _create_and_maybe_cancel(*args, **kwargs):
+        sandbox = orig_create(*args, **kwargs)
+        if cancel_stage == "after_create":
+            cancel_event.set()
+        return sandbox
+
+    orig_upload = client.sandbox.fs.upload_file
+
+    def _upload_and_maybe_cancel(content, path):
+        orig_upload(content, path)
+        if cancel_stage == "before_exec":
+            cancel_event.set()
+
+    orig_exec = client.sandbox.process.execute_session_command
+
+    def _track_exec(*args, **kwargs):
+        exec_called.append((args, kwargs))
+        return orig_exec(*args, **kwargs)
+
+    client.create = _create_and_maybe_cancel
+    client.sandbox.fs.upload_file = _upload_and_maybe_cancel
+    client.sandbox.process.execute_session_command = _track_exec
+
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = "sha256:" + "a" * 64
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway.HostedSourceAcquirer.acquire",
+        lambda _self, _job: (b"archive", "a" * 40),
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._platform_simulator_material",
+        lambda: {
+            "ALK_HARNESS": "vertex-gemini",
+            "ALK_HARNESS_MODEL": "gemini-3.7-flash",
+        },
+    )
+    selected_capacity = SandboxCapacity("selected", 2, 4_096, 10, 1)
+    with (
+        patch(
+            "simulate.services.harness_capacity.configured_capacity",
+            return_value=selected_capacity,
+        ),
+        patch(
+            "simulate.services.harness_versioning.assembly.release_certify_claim_best_effort"
+        ) as release_claim,
+        pytest.raises(_LaunchCancelled),
+    ):
+        gateway.launch(
+            job,
+            endpoint_base_url="https://platform.example.com",
+            cancel_event=cancel_event,
+        )
+
+    release_claim.assert_not_called()
+    assert client.deleted is True
+    assert exec_called == []
+    job.refresh_from_db()
+    assert job.state not in {
+        HostedHarnessJob.State.FAILED,
+        HostedHarnessJob.State.RETRY_WAIT,
+    }
+
+
+@pytest.mark.django_db
+def test_launch_cancellation_before_acquire_does_not_release_certify_claim(
+    organization, workspace, monkeypatch
+):
+    import threading
+
+    from simulate.services.hosted_harness import create_hosted_job
+    from simulate.services.hosted_harness_gateway import (
+        HostedHarnessGateway,
+        _LaunchCancelled,
+    )
+    from simulate.tests.test_hosted_harness_gateway import _Daytona, _payload
+
+    job, _ = create_hosted_job(
+        organization,
+        _payload(),
+        idempotency_key="cancel-launch-before-acquire",
+        workspace=workspace,
+    )
+    cancel_event = threading.Event()
+    cancel_event.set()
+    acquire_called = []
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway.HostedSourceAcquirer.acquire",
+        lambda _self, _job: acquire_called.append(_job.id) or (b"archive", "a" * 40),
+    )
+
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = _Daytona()
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = "sha256:" + "a" * 64
+
+    with (
+        patch(
+            "simulate.services.harness_versioning.assembly.release_certify_claim_best_effort"
+        ) as release_claim,
+        pytest.raises(_LaunchCancelled),
+    ):
+        gateway.launch(
+            job,
+            endpoint_base_url="https://platform.example.com",
+            cancel_event=cancel_event,
+        )
+
+    release_claim.assert_not_called()
+    assert acquire_called == []
+
+
+@pytest.mark.django_db
+def test_worker_death_mid_launch_retries_cleanly_without_orphaning_or_duplicating(
+    organization, workspace, monkeypatch
+):
+    from simulate.models import HostedHarnessAttempt
+    from simulate.services.harness_capacity import SandboxCapacity
+    from simulate.services.hosted_harness import create_hosted_job, register_attempt
+    from simulate.services.hosted_harness_gateway import HostedHarnessGateway
+    from simulate.tests.test_hosted_harness_gateway import _Daytona, _payload
+
+    # Case 1: worker died after recording provider_ref while still PROVISIONING.
+    job1, _ = create_hosted_job(
+        organization,
+        _payload(),
+        idempotency_key="worker-death-provisioning",
+        workspace=workspace,
+    )
+    first_attempt = register_attempt(
+        job1.id,
+        endpoint_base_url="https://platform.example.com",
+        provider_ref="orphan-sandbox-1",
+        snapshot_name="alk-hosted-v1",
+    ).attempt
+    first_attempt.state = HostedHarnessAttempt.State.PROVISIONING
+    first_attempt.save(update_fields=["state", "updated_at"])
+
+    client = _Daytona()
+    deleted_refs: list[str] = []
+    orig_get = client.get
+    orig_delete = client.delete
+
+    def _track_get(sandbox_id, **kwargs):
+        sandbox = orig_get(sandbox_id, **kwargs)
+        sandbox.id = sandbox_id
+        return sandbox
+
+    def _track_delete(sandbox_or_id, **kwargs):
+        ref = getattr(sandbox_or_id, "id", str(sandbox_or_id))
+        deleted_refs.append(ref)
+        return orig_delete(sandbox_or_id, **kwargs)
+
+    client.get = _track_get
+    client.delete = _track_delete
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = "sha256:" + "c" * 64
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway.HostedSourceAcquirer.acquire",
+        lambda _self, _job: (b"archive", "a" * 40),
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._platform_simulator_material",
+        lambda: {
+            "ALK_HARNESS": "vertex-gemini",
+            "ALK_HARNESS_MODEL": "gemini-3.7-flash",
+        },
+    )
+    selected_capacity = SandboxCapacity("selected", 2, 4_096, 10, 1)
+    with patch(
+        "simulate.services.harness_capacity.configured_capacity",
+        return_value=selected_capacity,
+    ):
+        second_attempt = gateway.launch(
+            job1, endpoint_base_url="https://platform.example.com"
+        )
+
+    assert second_attempt.id != first_attempt.id
+    assert second_attempt.attempt_number == 2
+    assert "orphan-sandbox-1" in deleted_refs
+
+    # Case 2: worker died after RUNNING transition before returning to Temporal.
+    create_calls = []
+    orig_create = client.create
+
+    def _track_create(spec):
+        create_calls.append(spec)
+        return orig_create(spec)
+
+    client.create = _track_create
+    adopted = gateway.launch(job1, endpoint_base_url="https://platform.example.com")
+    assert adopted.id == second_attempt.id
+    assert create_calls == []

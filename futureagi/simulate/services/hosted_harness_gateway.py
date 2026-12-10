@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import threading
 import time
 import tokenize
 import uuid
@@ -337,9 +338,48 @@ _SEED_DIFFERS = frozenset(
 # agent-learning-kit caches it; a rebuild onto a version reads that version's.
 _PROVIDER_PROFILE_PATH = "/work/provider-import-profile.json"
 _PROVIDER_POLL_TIMEOUT_SECONDS = 15
-_DIAGNOSTICS_POLL_INTERVAL_SECONDS = 15
+_DIAGNOSTICS_POLL_INTERVAL_SECONDS = 10
 _PROGRESS_FILE_TIMEOUT_SECONDS = 5
 _PROVIDER_UNREACHABLE_GRACE_SECONDS = 180
+
+
+class _LaunchCancelled(Exception):
+    """Raised at safe launch checkpoints when Temporal cancels the launch activity."""
+
+
+def _raise_if_cancelled(cancel_event: threading.Event | None) -> None:
+    if cancel_event is not None and cancel_event.is_set():
+        raise _LaunchCancelled()
+
+
+def _store_entrypoint_command_id(
+    attempt: HostedHarnessAttempt, command_id: str
+) -> None:
+    if not command_id:
+        return
+    with transaction.atomic():
+        locked = HostedHarnessAttempt.no_workspace_objects.select_for_update().get(
+            id=attempt.id
+        )
+        runtime = dict(locked.sandbox_runtime or {})
+        runtime["entrypoint_command_id"] = command_id
+        locked.sandbox_runtime = runtime
+        locked.save(update_fields=["sandbox_runtime", "updated_at"])
+    attempt.sandbox_runtime = locked.sandbox_runtime
+
+
+def _entrypoint_command_id(attempt: HostedHarnessAttempt, sandbox: Any) -> str:
+    cached = (attempt.sandbox_runtime or {}).get("entrypoint_command_id")
+    if isinstance(cached, str) and cached.strip():
+        return cached.strip()
+    return (
+        sandbox.fs.download_file(
+            _ENTRYPOINT_COMMAND_ID_FILE, _PROVIDER_POLL_TIMEOUT_SECONDS
+        )
+        .decode()
+        .strip()
+    )
+
 
 _ENDED_JOB_STATES = frozenset(
     {
@@ -4881,20 +4921,32 @@ class HostedHarnessGateway:
                     pass
 
     def launch(
-        self, job: HostedHarnessJob, *, endpoint_base_url: str
+        self,
+        job: HostedHarnessJob,
+        *,
+        endpoint_base_url: str,
+        cancel_event: threading.Event | None = None,
     ) -> HostedHarnessAttempt:
         from simulate.services.harness_versioning import assembly as bundle_cache
 
         try:
-            return self._launch(job, endpoint_base_url=endpoint_base_url)
-        except bundle_cache.CertifyWaitRequired:
+            return self._launch(
+                job,
+                endpoint_base_url=endpoint_base_url,
+                cancel_event=cancel_event,
+            )
+        except (bundle_cache.CertifyWaitRequired, _LaunchCancelled):
             raise
         except Exception:
             bundle_cache.release_certify_claim_best_effort(job)
             raise
 
     def _launch(
-        self, job: HostedHarnessJob, *, endpoint_base_url: str
+        self,
+        job: HostedHarnessJob,
+        *,
+        endpoint_base_url: str,
+        cancel_event: threading.Event | None = None,
     ) -> HostedHarnessAttempt:
         from simulate.services.harness_versioning import assembly as bundle_cache
         from simulate.services.harness_versioning.validation import (
@@ -4939,6 +4991,7 @@ class HostedHarnessGateway:
             # Certified meanwhile, by a run or another validation: nothing to launch.
             return self._complete_without_sandbox(job, endpoint_base_url)
         reviewed = reviewed_builds.launch_material(job)
+        _raise_if_cancelled(cancel_event)
         if not provided_bundle and not reviewed:
             certify_wait = bundle_cache.peek_certify_wait(job)
             if certify_wait is not None:
@@ -5451,9 +5504,11 @@ class HostedHarnessGateway:
                 unrestricted_egress=unrestricted,
                 runtime_name=selected_snapshot,
             )
+            _raise_if_cancelled(cancel_event)
             sandbox = self.client.create(
                 launch_spec, timeout=self.client.create_timeout_seconds
             )
+            _raise_if_cancelled(cancel_event)
             if not self._record_created_sandbox(attempt, sandbox):
                 # A Stop landed (or the job settled) while the sandbox was created.
                 bundle_cache.release_certify_claim_best_effort(job)
@@ -5883,8 +5938,9 @@ class HostedHarnessGateway:
                 # the attempt before the command exists, so that a poll decides it when
                 # this launch does not.
                 _hold_chat(attempt, _seed_hold_end(), dispatch_to=endpoint_base_url)
-            # The last point a Stop can keep the guest from starting at all.
+            # The last point a Stop or activity cancellation can keep the guest from starting.
             ensure_launch_not_stopped(attempt)
+            _raise_if_cancelled(cancel_event)
             require_isolation = bool(
                 getattr(settings, "RL_SESSION_REQUIRE_ISOLATION", False)
             ) and any(step.harness for step in steps)
@@ -5910,6 +5966,7 @@ class HostedHarnessGateway:
             sandbox.fs.upload_file(
                 str(command.cmd_id).encode(), _ENTRYPOINT_COMMAND_ID_FILE
             )
+            _store_entrypoint_command_id(attempt, str(command.cmd_id))
             # The bound runs from here, once the command is in and its id kept, so a
             # slow submission does not use it up; the hold ends the margin past it and
             # is written with RUNNING, so a poll never sees RUNNING with the hold kept
@@ -5975,6 +6032,20 @@ class HostedHarnessGateway:
             # started: the launch ends as one stopped during creation does.
             bundle_cache.release_certify_claim_best_effort(job)
             return self._end_stopped_launch(attempt, sandbox)
+        except _LaunchCancelled:
+            # Activity cancelled (e.g. heartbeat timeout): delete any local sandbox
+            # handle without mutating job or attempt state so retry attempt #2 stays clean.
+            if sandbox is not None:
+                try:
+                    self.client.delete(sandbox, timeout=120, wait=True)
+                except Exception:  # noqa: BLE001 - best-effort cleanup on cancellation
+                    logger.warning(
+                        "could not delete cancelled launch sandbox attempt=%s",
+                        attempt.id,
+                        exc_info=True,
+                    )
+            forget_attempt_redaction_values(attempt.id)
+            raise
         except Exception as exc:
             bundle_cache.release_certify_claim_best_effort(job)
             provider_status_code = getattr(exc, "status_code", None)
@@ -6879,40 +6950,45 @@ class HostedHarnessGateway:
             str(attempt.provider_ref),
             request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS,
         )
-        command_id = (
-            sandbox.fs.download_file(
-                _ENTRYPOINT_COMMAND_ID_FILE, _PROVIDER_POLL_TIMEOUT_SECONDS
-            )
-            .decode()
-            .strip()
-        )
+        command_id = _entrypoint_command_id(attempt, sandbox)
         command = sandbox.process.get_session_command(
             _ENTRYPOINT_SESSION,
             command_id,
             request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS,
         )
-        self._sync_offline_control(attempt, sandbox)
+        offline_changed = self._sync_offline_control(attempt, sandbox)
         # Probe the primary command before best-effort progress enrichment. If the provider
         # toolbox is unavailable, fail this poll promptly instead of multiplying the outage by
         # every optional artifact read below. Reconciliation applies a short grace period and
         # then replaces the unhealthy sandbox using the normal infrastructure retry budget.
-        self._sync_authoring_progress(attempt, sandbox)
+        authoring_changed = self._sync_authoring_progress(attempt, sandbox)
+        final = command.exit_code is not None
+        diagnostics_throttled = bool(
+            not final
+            and attempt.diagnostics_captured_at
+            and (timezone.now() - attempt.diagnostics_captured_at).total_seconds()
+            < _DIAGNOSTICS_POLL_INTERVAL_SECONDS
+        )
         observation: dict[str, Any] = {
             "exit_code": command.exit_code,
             "status": getattr(command, "status", None),
             "logs": "",
             "process_logs": "",
+            "changed": bool(offline_changed or authoring_changed),
+            "diagnostics_throttled": diagnostics_throttled,
         }
         capture = self._capture_diagnostics(
             attempt,
             sandbox,
             command_id=command_id,
             command=command,
-            final=command.exit_code is not None,
+            final=final,
         )
         if capture is not None:
             observation["logs"] = capture.entrypoint_log[-GUEST_LOG_CHARS:]
             observation["process_logs"] = capture.process_logs[-16000:]
+            if capture.changed:
+                observation["changed"] = True
         if command.exit_code == 78:
             observation["failure_cause"] = self._guest_failure_cause(attempt, sandbox)
         if command.exit_code:
@@ -6955,7 +7031,7 @@ class HostedHarnessGateway:
         return body.get("cause") if isinstance(body, dict) else None
 
     @staticmethod
-    def _sync_offline_control(attempt: HostedHarnessAttempt, sandbox) -> None:
+    def _sync_offline_control(attempt: HostedHarnessAttempt, sandbox) -> bool:
         """Serve control requests through the provider filesystem when HTTPS is blocked.
 
         Scenario registration is required before calls can begin, so terminal artifact recovery
@@ -6969,12 +7045,13 @@ class HostedHarnessGateway:
             timeout=_PROGRESS_FILE_TIMEOUT_SECONDS,
         )
         if listing.exit_code:
-            return
+            return False
         from simulate.services.hosted_harness import (
             begin_scenarios,
             provision_scenarios,
         )
 
+        handled = False
         for request_path in str(listing.result or "").splitlines():
             request_path = request_path.strip()
             if not request_path:
@@ -7041,6 +7118,8 @@ class HostedHarnessGateway:
                 json.dumps(response, separators=(",", ":")).encode("utf-8"),
                 response_path,
             )
+            handled = True
+        return handled
 
     def adjust(
         self, job: HostedHarnessJob, request: dict[str, Any]
@@ -7178,12 +7257,31 @@ class HostedHarnessGateway:
         return locked
 
     @staticmethod
-    def _sync_authoring_progress(attempt: HostedHarnessAttempt, sandbox) -> None:
+    def _sync_authoring_progress(attempt: HostedHarnessAttempt, sandbox) -> bool:
         """Expose safe in-sandbox authoring outputs while the unified command is running."""
+        from simulate.services.harness_versioning import assembly as bundle_cache
+
         job = HostedHarnessJob.no_workspace_objects.get(id=attempt.job_id)
         if reviewed_builds.sourced(job):
             # Snapshot-backed builds publish the suite only after the complete bundle is verified.
-            return
+            return False
+
+        metadata = (job.payload or {}).get("metadata") or {}
+        if (
+            metadata.get("simulation_only")
+            and job.environment_id is not None
+            and not bundle_cache.wants_fill(job, attempt.attempt_number)
+            and not bundle_cache.certifies_here(job)
+            and not metadata.get("provided_bundle")
+            and not metadata.get("scenario_extend")
+        ):
+            changed = _read_harness_usage(attempt, sandbox)
+            if metadata.get("adjustments"):
+                changed = (
+                    HostedHarnessGateway._sync_adjustment_progress(job, sandbox)
+                    or changed
+                )
+            return changed
 
         def _json(path: str):
             try:
@@ -7255,7 +7353,7 @@ class HostedHarnessGateway:
                 "hosted_build_approved_design_ignored", job_id=str(job.id), **receipt
             )
             fail_ignored_design(attempt, {**receipt, **_recorded_build_start(attempt)})
-            return
+            return True
         environment = _json("/work/authoring/environment.json")
         # The current hosted authoring pipeline writes the deterministic environment compiler
         # output under ``environment-bundle``.  Keep reading the legacy flat artifact for cached
@@ -7290,13 +7388,15 @@ class HostedHarnessGateway:
         procedural_coverage = _json(
             "/work/authoring/generic-harness/procedural-coverage.json"
         )
-        _read_harness_usage(attempt, sandbox)
+        changed = _read_harness_usage(attempt, sandbox)
         metadata = (job.payload or {}).get("metadata") or {}
         if not metadata.get("simulation_only"):
-            _record_harness_spend(
-                job, attempt.attempt_number, cli=cli_spend, builder=builder_spend
+            changed = (
+                _record_harness_spend(
+                    job, attempt.attempt_number, cli=cli_spend, builder=builder_spend
+                )
+                or changed
             )
-        from simulate.services.harness_versioning import assembly as bundle_cache
         from simulate.services.harness_versioning.archives import (
             AUTHORING_KEY_ROOTS,
             own_key,
@@ -7315,6 +7415,7 @@ class HostedHarnessGateway:
             ):
                 bundle_cache.fill_bundle(job, attempt, sandbox, bundle)
                 job.refresh_from_db(fields=["payload"])
+                changed = True
             else:
                 bundle_cache.renew_certify_claim(job)
         authoring_complete = (
@@ -7391,6 +7492,7 @@ class HostedHarnessGateway:
                     _note_frozen_evidence(job, evidence)
                 job.refresh_from_db()
                 store_build_contract(job, archive=body)
+                changed = True
             except Exception:  # noqa: BLE001 - retry on the next poll; do not abort calls
                 logger.exception(
                     "could not freeze unified authoring snapshot job=%s attempt=%s",
@@ -7453,9 +7555,13 @@ class HostedHarnessGateway:
             else:
                 stage = "generating_scenarios"
         stage = _running_authoring_stage() or stage
-        HostedHarnessGateway._sync_adjustment_progress(job, sandbox)
+        changed = (
+            HostedHarnessGateway._sync_adjustment_progress(job, sandbox) or changed
+        )
         if not outputs:
-            return
+            return changed
+        previous_stage = job.current_stage
+        previous_outputs = job.stage_outputs
         # Once the guest event channel advances into runtime stages it is authoritative.
         if job.current_stage in {
             "queued",
@@ -7473,8 +7579,6 @@ class HostedHarnessGateway:
         # scenarios.json.  ``freeze_authoring_archive`` has already materialized
         # that snapshot, so a later heartbeat must enrich the visible stages
         # instead of deleting stages whose source file is not present here.
-        previous_stage = job.current_stage
-        previous_outputs = job.stage_outputs
         merged = {
             item.get("kind"): item
             for item in (job.stage_outputs or [])
@@ -7485,24 +7589,29 @@ class HostedHarnessGateway:
         job.stage_outputs = sorted(
             merged.values(), key=lambda item: order.get(item.get("kind"), 99)
         )
-        update_fields = ["current_stage", "stage_outputs", "updated_at"]
         # This runs on every poll tick and re-reads the same files, so the common
-        # case is that nothing moved. Only a real change counts as the
-        # environment being updated; otherwise the list would report a fresh
-        # timestamp every fifteen seconds for a run sitting still.
+        # case is that nothing moved. Skip the DB save when nothing changed.
         if job.current_stage != previous_stage or job.stage_outputs != previous_outputs:
             job.content_updated_at = timezone.now()
-            update_fields.append("content_updated_at")
-        job.save(update_fields=update_fields)
+            job.save(
+                update_fields=[
+                    "current_stage",
+                    "stage_outputs",
+                    "content_updated_at",
+                    "updated_at",
+                ]
+            )
+            changed = True
+        return changed
 
     @staticmethod
-    def _sync_adjustment_progress(job: HostedHarnessJob, sandbox) -> None:
+    def _sync_adjustment_progress(job: HostedHarnessJob, sandbox) -> bool:
         try:
             raw = sandbox.fs.download_file(
                 _ADJUSTMENT_STATUS_PATH, _PROGRESS_FILE_TIMEOUT_SECONDS
             ).decode("utf-8")
         except Exception:  # noqa: BLE001 - status file does not exist before first boundary
-            return
+            return False
         statuses: dict[str, dict[str, Any]] = {}
         for line in raw.splitlines():
             try:
@@ -7512,7 +7621,7 @@ class HostedHarnessGateway:
             if isinstance(value, dict) and value.get("adjustment_id"):
                 statuses[str(value["adjustment_id"])] = value
         if not statuses:
-            return
+            return False
         # Merge into the locked row's list: an adjustment appended meanwhile must survive.
         with transaction.atomic():
             locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
@@ -7526,13 +7635,14 @@ class HostedHarnessGateway:
                 for item in adjustments
             ]
             if merged == adjustments:
-                return
+                return False
             metadata["adjustments"] = merged
             payload["metadata"] = metadata
             locked.payload = payload
             locked.save(update_fields=["payload", "updated_at"])
         job.payload = locked.payload
         job.updated_at = locked.updated_at
+        return True
 
     def _recover_offline_delivery(
         self, attempt: HostedHarnessAttempt, *, within: float | None = None
@@ -8138,13 +8248,7 @@ class HostedHarnessGateway:
                 str(attempt.provider_ref),
                 request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS,
             )
-            command_id = (
-                sandbox.fs.download_file(
-                    _ENTRYPOINT_COMMAND_ID_FILE, _PROVIDER_POLL_TIMEOUT_SECONDS
-                )
-                .decode()
-                .strip()
-            )
+            command_id = _entrypoint_command_id(attempt, sandbox)
         except Exception:  # noqa: BLE001 - asked again on the next poll until the limit
             self._end_seed_wait_unseen(attempt, job)
             return
@@ -8203,10 +8307,26 @@ class HostedHarnessGateway:
     def reconcile_completed(
         self, attempt: HostedHarnessAttempt
     ) -> HostedHarnessJob | None:
+        return self.reconcile_completed_poll(attempt)[0]
+
+    def reconcile_completed_poll(
+        self, attempt: HostedHarnessAttempt
+    ) -> tuple[HostedHarnessJob | None, bool]:
+        poll_active = [True]
+        result = self._reconcile_completed(attempt, poll_active)
+        return result, poll_active[0]
+
+    def _reconcile_completed(
+        self, attempt: HostedHarnessAttempt, poll_active: list[bool]
+    ) -> HostedHarnessJob | None:
         from simulate.services.harness_versioning.validation import (
             CHECK_TIMED_OUT,
             certify_only,
+            check_deadline,
             overdue,
+        )
+        from simulate.temporal.constants import (
+            HOSTED_HARNESS_POLL_DEADLINE_ACTIVE_WINDOW_SECONDS,
         )
 
         # A launch can fail before the provider returns a sandbox id. That path has already
@@ -8380,8 +8500,27 @@ class HostedHarnessGateway:
         if exit_code is None and (design_ignored(attempt) or build_lost(attempt)):
             return self._delete_and_record(attempt)
         if exit_code is None:
-            attempt.heartbeat_at = timezone.now()
+            now = timezone.now()
+            attempt.heartbeat_at = now
             attempt.save(update_fields=["heartbeat_at", "updated_at"])
+            deadlines = [
+                d for d in (job.deadline_at, attempt.expires_at) if d is not None
+            ]
+            if certify_only(job):
+                deadlines.append(check_deadline(job))
+            nearest_deadline = min(deadlines) if deadlines else None
+            near_deadline = (
+                nearest_deadline is not None
+                and (nearest_deadline - now).total_seconds()
+                <= HOSTED_HARNESS_POLL_DEADLINE_ACTIVE_WINDOW_SECONDS
+            )
+            poll_active[0] = bool(
+                observation.get("changed")
+                or observation.get("diagnostics_throttled")
+                or _pending_dispatch(attempt) is not None
+                or near_deadline
+                or job.state != HostedHarnessJob.State.RUNNING
+            )
             return None
         from simulate.services.harness_designs import design_of
 
@@ -9991,7 +10130,7 @@ def refusal_failure(observation: Mapping[str, Any]) -> dict[str, Any] | None:
     return {**serializer.validated_data, "retryable": retryable, "details": details}
 
 
-def _read_harness_usage(attempt: HostedHarnessAttempt, sandbox) -> None:
+def _read_harness_usage(attempt: HostedHarnessAttempt, sandbox) -> bool:
     """Recover the structured ALK journal during polling and before teardown."""
     from simulate.serializers.harness_usage import HarnessUsageRequestSerializer
     from simulate.services.harness_usage import (
@@ -9999,6 +10138,7 @@ def _read_harness_usage(attempt: HostedHarnessAttempt, sandbox) -> None:
         record_sandbox_runtime,
     )
 
+    # Elapsed-seconds runtime ticks are not guest activity and must not suppress poll backoff.
     record_sandbox_runtime(attempt)
 
     try:
@@ -10008,13 +10148,16 @@ def _read_harness_usage(attempt: HostedHarnessAttempt, sandbox) -> None:
     except Exception:
         # Early failures and older snapshots have no usage journal.
         logger.debug("usage journal unavailable attempt=%s", attempt.id, exc_info=True)
-        return
+        return False
+    previous_usage = attempt.usage_report
     try:
         serializer = HarnessUsageRequestSerializer(data=json.loads(body))
         serializer.is_valid(raise_exception=True)
         record_harness_usage(attempt, serializer.validated_data, emit=False)
     except Exception:
         logger.exception("could not recover usage journal attempt=%s", attempt.id)
+        return False
+    return attempt.usage_report != previous_usage
 
 
 def _read_harness_spend(attempt: HostedHarnessAttempt, sandbox) -> None:
@@ -10124,7 +10267,7 @@ def _record_harness_spend(
     *,
     cli: Any = None,
     builder: Any = None,
-) -> None:
+) -> bool:
     """Keep the harness's own cost on the job, per attempt, and total across attempts.
 
     Per attempt because a retry's ledger starts at zero, so attempts are summed rather than
@@ -10139,7 +10282,7 @@ def _record_harness_spend(
         if (snapshot := _ledger_snapshot(ledger)) is not None
     }
     if not fresh:
-        return
+        return False
     key = str(int(attempt_number or 1))
     # Re-read under the lock so a refusal or another attempt's entry written meanwhile is kept.
     with transaction.atomic():
@@ -10164,13 +10307,13 @@ def _record_harness_spend(
                 sources[name] = snapshot
         spend = _combined_spend(sources.get("cli"), sources.get("builder"))
         if spend is None:
-            return
+            return False
         total = float(spend.get("total_usd") or 0.0)
         if not isinstance(held, dict):
             # Recorded before the ledgers were kept apart: only a combined figure to beat.
             try:
                 if float(mine.get("total_usd") or 0.0) > total:
-                    return
+                    return False
             except (TypeError, ValueError):
                 pass
         attempts[key] = {
@@ -10179,7 +10322,7 @@ def _record_harness_spend(
             "stages": spend.get("stages") or [],
             "sources": sources,
         }
-        metadata["harness_spend"] = {
+        updated_spend = {
             "total_usd": round(
                 sum(float(one.get("total_usd") or 0.0) for one in attempts.values()),
                 6,
@@ -10189,11 +10332,15 @@ def _record_harness_spend(
             ),
             "attempts": attempts,
         }
+        if recorded == updated_spend:
+            return False
+        metadata["harness_spend"] = updated_spend
         payload["metadata"] = metadata
         locked.payload = payload
         locked.save(update_fields=["payload", "updated_at"])
     job.payload = locked.payload
     job.updated_at = locked.updated_at
+    return True
 
 
 def all_actors(actors_file: Any) -> dict[str, Any] | None:

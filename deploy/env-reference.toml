@@ -1065,6 +1065,18 @@ Distributed's `backend` read them too.
     text = "Send eligible simulation runs to the runner."
 
     [[part.section.row]]
+    keys = ["SIMULATION_RUNNER_LAUNCH_TASK_QUEUE"]
+    default = "`simulation_runner`"
+    setups = ["D", "H"]
+    text = "Task queue for hosted harness sandbox launches (`simulation_runner` or `simulation_runner_launch`). Keep default until dedicated launch workers are running."
+
+    [[part.section.row]]
+    keys = ["SIMULATION_RUNNER_POLL_TASK_QUEUE"]
+    default = "`simulation_runner`"
+    setups = ["D", "H"]
+    text = "Task queue for hosted harness gateway workflows and attempt polls (`simulation_runner` or `simulation_runner_poll`). Keep default until dedicated poll workers are running."
+
+    [[part.section.row]]
     keys = ["HOSTED_RUNNER_VOICE_ENABLED"]
     default = "`false`"
     setups = ["D", "H"]
@@ -1883,6 +1895,12 @@ sandbox port, and its `ml` and `sandbox` profiles publish none either.
     default = "`50`, `50`"
     setups = ["D", "H"]
     text = "Slots of the all-queues `worker`. Standalone ignores these (see `FI_APP_TEMPORAL_*`)."
+
+    [[part.section.row]]
+    keys = ["TEMPORAL_METRICS_PROMETHEUS_BIND_ADDRESS"]
+    default = "empty (disabled)"
+    setups = ["D", "H"]
+    text = "Host and port (for example `0.0.0.0:9091`) for Temporal SDK worker Prometheus `/metrics` scraping, including per-queue schedule-to-start latency histograms."
 
     [[part.section.row]]
     keys = ["TEMPORAL_DEFAULT_MAX_ACTIVITIES", "TEMPORAL_DEFAULT_MAX_WORKFLOWS"]

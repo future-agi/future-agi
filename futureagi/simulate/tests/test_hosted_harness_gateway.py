@@ -11439,3 +11439,383 @@ def test_sync_authoring_progress_provenance_download_count_per_job_kind(organiza
     assert [
         p for p in web_fs_present.downloaded if URL_GYM_PROVENANCE_FILENAME in p
     ] == [URL_GYM_PROVENANCE_SANDBOX_PATH]
+
+
+@pytest.mark.django_db
+def test_unchanged_diagnostics_skips_s3_and_db_write_while_preserving_sha256_and_final_write(
+    organization, monkeypatch
+):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from simulate.services.hosted_harness_diagnostics import poll_sandbox_diagnostics
+
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="diag-skip-unchanged"
+    )
+    attempt = register_attempt(
+        job.id,
+        endpoint_base_url="https://platform.example.com",
+        provider_ref="sandbox-diag-1",
+        snapshot_name="alk-hosted-v1",
+    ).attempt
+    attempt.sandbox_runtime = {
+        "started_at": timezone.now().isoformat(),
+        "seconds": 12.0,
+    }
+    attempt.save(update_fields=["sandbox_runtime", "updated_at"])
+
+    client = _Daytona()
+    client.sandbox.process.entrypoint_output = "step 1 started"
+    client.sandbox.process.process_output = "worker ready"
+
+    uploads = []
+    fail_next = [False]
+
+    class _Storage:
+        def put_object(self, **kwargs):
+            if fail_next[0]:
+                raise RuntimeError("s3 unavailable")
+            uploads.append(kwargs["data"].read())
+
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_diagnostics.get_storage_client",
+        lambda: _Storage(),
+    )
+
+    first = poll_sandbox_diagnostics(
+        attempt,
+        client.sandbox,
+        session_id="entrypoint",
+        command_id="cmd-1",
+        final=False,
+    )
+    assert first.changed is True
+    assert len(uploads) == 1
+    attempt.refresh_from_db()
+    first_sha = attempt.diagnostics_sha256
+    assert attempt.sandbox_runtime["seconds"] == 12.0
+    assert "diagnostics_content_sha256" in attempt.sandbox_runtime
+
+    with CaptureQueriesContext(connection) as queries:
+        second = poll_sandbox_diagnostics(
+            attempt,
+            client.sandbox,
+            session_id="entrypoint",
+            command_id="cmd-1",
+            final=False,
+        )
+    assert second.changed is False
+    assert len(uploads) == 1
+    attempt.refresh_from_db()
+    assert attempt.diagnostics_sha256 == first_sha
+    assert not [
+        q["sql"] for q in queries if q["sql"].lstrip().upper().startswith("UPDATE")
+    ]
+
+    # S3 failure records storage:* error, returns changed=False, and retries on next poll.
+    client.sandbox.process.entrypoint_output = "step 2 running"
+    fail_next[0] = True
+    failed = poll_sandbox_diagnostics(
+        attempt,
+        client.sandbox,
+        session_id="entrypoint",
+        command_id="cmd-1",
+        final=False,
+    )
+    assert failed.changed is False
+    attempt.refresh_from_db()
+    assert attempt.diagnostics_error.startswith("storage:")
+    assert len(uploads) == 1
+
+    fail_next[0] = False
+    recovered = poll_sandbox_diagnostics(
+        attempt,
+        client.sandbox,
+        session_id="entrypoint",
+        command_id="cmd-1",
+        final=False,
+    )
+    assert recovered.changed is True
+    assert len(uploads) == 2
+    attempt.refresh_from_db()
+    assert attempt.diagnostics_error == ""
+    assert attempt.diagnostics_sha256 != first_sha
+
+    # Final capture always writes even when logs are unchanged.
+    final = poll_sandbox_diagnostics(
+        attempt, client.sandbox, session_id="entrypoint", command_id="cmd-1", final=True
+    )
+    assert final.changed is True
+    assert len(uploads) == 3
+    attempt.refresh_from_db()
+    assert attempt.diagnostics_final is True
+
+
+@pytest.mark.django_db
+def test_cached_entrypoint_command_id_skips_download_in_inspect_and_seed_dispatch(
+    organization, monkeypatch
+):
+    from simulate.services.hosted_harness_gateway import (
+        _ENTRYPOINT_COMMAND_ID_FILE,
+        _entrypoint_command_id,
+    )
+
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="cached-cmd-id"
+    )
+    attempt = register_attempt(
+        job.id,
+        endpoint_base_url="https://platform.example.com",
+        provider_ref="sandbox-cmd-1",
+        snapshot_name="alk-hosted-v1",
+    ).attempt
+    attempt.sandbox_runtime = {"entrypoint_command_id": "cached-cmd-42"}
+    attempt.save(update_fields=["sandbox_runtime", "updated_at"])
+
+    client = _Daytona()
+    downloaded_paths = []
+    orig_download = client.sandbox.fs.download_file
+
+    def _track_download(path, timeout=30):
+        downloaded_paths.append(path)
+        return orig_download(path, timeout)
+
+    client.sandbox.fs.download_file = _track_download
+    assert _entrypoint_command_id(attempt, client.sandbox) == "cached-cmd-42"
+    assert _ENTRYPOINT_COMMAND_ID_FILE not in downloaded_paths
+
+    # Fallback works when legacy attempts lack the cached key.
+    attempt.sandbox_runtime = {}
+    attempt.save(update_fields=["sandbox_runtime", "updated_at"])
+    assert _entrypoint_command_id(attempt, client.sandbox) == "command-1"
+    assert _ENTRYPOINT_COMMAND_ID_FILE in downloaded_paths
+
+
+@pytest.mark.django_db
+def test_pure_simulation_only_skips_authoring_probes_and_preserves_adjustments_and_miss_fill(
+    organization, workspace, monkeypatch
+):
+    from simulate.services.hosted_harness_gateway import (
+        _ADJUSTMENT_STATUS_PATH,
+        _read_harness_usage,
+    )
+
+    env_job, _ = create_hosted_job(
+        organization,
+        _payload(),
+        idempotency_key="prebuilt-env-parent",
+        workspace=workspace,
+    )
+    payload = _payload()
+    payload["metadata"] = {"simulation_only": True}
+    job, _ = create_hosted_job(
+        organization,
+        payload,
+        idempotency_key="pure-sim-only-skip",
+        workspace=workspace,
+    )
+    job.environment = env_job
+    job.save(update_fields=["environment", "updated_at"])
+    attempt = register_attempt(
+        job.id,
+        endpoint_base_url="https://platform.example.com",
+        provider_ref="sandbox-sim-1",
+        snapshot_name="alk-hosted-v1",
+    ).attempt
+
+    client = _Daytona()
+    downloaded_paths = []
+
+    def _track_download(path, timeout=30):
+        downloaded_paths.append(path)
+        raise FileNotFoundError(path)
+
+    client.sandbox.fs.download_file = _track_download
+    changed = HostedHarnessGateway._sync_authoring_progress(attempt, client.sandbox)
+    assert changed is False
+    assert downloaded_paths == ["/work/usage.json"]
+
+    # When adjustments are present, _sync_adjustment_progress still runs.
+    job.payload["metadata"]["adjustments"] = [{"id": "adj-1", "kind": "prompt"}]
+    job.save(update_fields=["payload", "updated_at"])
+    downloaded_paths.clear()
+    HostedHarnessGateway._sync_authoring_progress(attempt, client.sandbox)
+    assert _ADJUSTMENT_STATUS_PATH in downloaded_paths
+
+    # When bundle_cache.wants_fill is True (assembly miss), authoring probes are NOT skipped.
+    job.payload["metadata"].pop("adjustments", None)
+    job.save(update_fields=["payload", "updated_at"])
+    monkeypatch.setattr(
+        "simulate.services.harness_versioning.assembly.wants_fill",
+        lambda _job, _attempt_number: True,
+    )
+    downloaded_paths.clear()
+    HostedHarnessGateway._sync_authoring_progress(attempt, client.sandbox)
+    assert "/work/authoring/harness-events.jsonl" in downloaded_paths
+    monkeypatch.undo()
+
+    # _read_harness_usage ignores record_sandbox_runtime ticks when usage.json is unchanged.
+    attempt.sandbox_runtime = {
+        "started_at": timezone.now().isoformat(),
+        "seconds": 5.0,
+    }
+    attempt.save(update_fields=["sandbox_runtime", "updated_at"])
+    usage_json = json.dumps(
+        {
+            "operation": "report",
+            "schema_version": "futureagi.harness-usage.v1",
+            "records": [
+                {
+                    "id": str(uuid.uuid4()),
+                    "action": "text_call",
+                    "scenario_key": "scenario-1",
+                    "amount": 50,
+                    "occurred_at": timezone.now().isoformat(),
+                    "funding": "platform",
+                }
+            ],
+        }
+    ).encode("utf-8")
+    client.sandbox.fs.download_file = lambda path, timeout=30: (
+        usage_json
+        if path == "/work/usage.json"
+        else (_ for _ in ()).throw(FileNotFoundError(path))
+    )
+    assert _read_harness_usage(attempt, client.sandbox) is True
+    assert _read_harness_usage(attempt, client.sandbox) is False
+
+
+@pytest.mark.django_db(transaction=True)
+def test_quiet_poll_activity_signal_deadlines_throttle_and_zero_job_writes(
+    organization, monkeypatch
+):
+    import asyncio
+
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from simulate.services.hosted_harness_gateway import (
+        _record_harness_spend,
+    )
+    from simulate.temporal.activities import hosted_harness_gateway as gw_activities
+    from simulate.temporal.types.hosted_harness_gateway import HostedHarnessAttemptInput
+
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="quiet-poll-signal"
+    )
+    attempt = register_attempt(
+        job.id,
+        endpoint_base_url="https://platform.example.com",
+        provider_ref="sandbox-quiet-1",
+        snapshot_name="alk-hosted-v1",
+    ).attempt
+    job.refresh_from_db()
+    job.state = HostedHarnessJob.State.RUNNING
+    job.current_stage = "generating_scenarios"
+    job.save(update_fields=["state", "current_stage", "updated_at"])
+    attempt.state = HostedHarnessAttempt.State.RUNNING
+    attempt.event_watermark = 7
+    attempt.sandbox_runtime = {
+        "started_at": timezone.now().isoformat(),
+        "seconds": 10.0,
+        "entrypoint_command_id": "cmd-quiet-1",
+    }
+    attempt.save(
+        update_fields=["state", "event_watermark", "sandbox_runtime", "updated_at"]
+    )
+
+    client = _Daytona()
+    client.sandbox.process.entrypoint_output = "steady"
+    client.sandbox.process.process_output = "steady"
+
+    uploads = []
+
+    class _Storage:
+        def put_object(self, **kwargs):
+            uploads.append(kwargs["data"].read())
+
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_diagnostics.get_storage_client",
+        lambda: _Storage(),
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway.PlatformSecretResolver.resolve",
+        lambda _self, _job: {},
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway.resolve_platform_simulator_secrets",
+        lambda: {},
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway.get_sandbox_provider",
+        lambda: client,
+    )
+
+    # First poll captures diagnostics -> active=True.
+    first_out = asyncio.run(
+        gw_activities.poll_hosted_harness_attempt(
+            HostedHarnessAttemptInput(attempt_id=str(attempt.id))
+        )
+    )
+    assert first_out.done is False
+    assert first_out.active is True
+    assert first_out.event_watermark == 7
+    assert len(uploads) == 1
+
+    # Immediate second poll (within throttle window) -> throttled capture stays active=True.
+    throttled_out = asyncio.run(
+        gw_activities.poll_hosted_harness_attempt(
+            HostedHarnessAttemptInput(attempt_id=str(attempt.id))
+        )
+    )
+    assert throttled_out.active is True
+
+    # Move diagnostics_captured_at past throttle window -> unchanged logs -> active=False, 0 job UPDATEs, 0 S3 PUTs.
+    attempt.refresh_from_db()
+    attempt.diagnostics_captured_at = timezone.now() - timedelta(seconds=30)
+    attempt.save(update_fields=["diagnostics_captured_at", "updated_at"])
+
+    with CaptureQueriesContext(connection) as queries:
+        quiet_out = asyncio.run(
+            gw_activities.poll_hosted_harness_attempt(
+                HostedHarnessAttemptInput(attempt_id=str(attempt.id))
+            )
+        )
+    assert quiet_out.done is False
+    assert quiet_out.active is False
+    assert quiet_out.event_watermark == 7
+    assert len(uploads) == 1
+    job_updates = [
+        q["sql"]
+        for q in queries
+        if q["sql"].lstrip().upper().startswith('UPDATE "SIMULATE_HOSTEDHARNESSJOB"')
+    ]
+    assert job_updates == []
+
+    # Unchanged _record_harness_spend skips DB UPDATE.
+    spend_cli = {"total_usd": 0.25, "unpriced_turns": 0, "stages": []}
+    assert _record_harness_spend(job, attempt.attempt_number, cli=spend_cli) is True
+    with CaptureQueriesContext(connection) as spend_queries:
+        assert (
+            _record_harness_spend(job, attempt.attempt_number, cli=spend_cli) is False
+        )
+    assert not [
+        q["sql"]
+        for q in spend_queries
+        if q["sql"].lstrip().upper().startswith("UPDATE")
+    ]
+
+    # Approaching job deadline_at (<= 120s) forces active=True even when quiet.
+    job.refresh_from_db()
+    job.deadline_at = timezone.now() + timedelta(seconds=60)
+    job.save(update_fields=["deadline_at", "updated_at"])
+    attempt.refresh_from_db()
+    attempt.diagnostics_captured_at = timezone.now() - timedelta(seconds=30)
+    attempt.save(update_fields=["diagnostics_captured_at", "updated_at"])
+    deadline_out = asyncio.run(
+        gw_activities.poll_hosted_harness_attempt(
+            HostedHarnessAttemptInput(attempt_id=str(attempt.id))
+        )
+    )
+    assert deadline_out.active is True
