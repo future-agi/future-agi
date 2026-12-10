@@ -128,6 +128,12 @@ VERSION_SNAPSHOT_FIELDS: tuple[SnapshotField, ...] = (
     SnapshotField("multi_choice"),
 )
 
+_NULLABLE_SNAPSHOT_FIELDS: frozenset[str] = frozenset(
+    snap.name
+    for snap in VERSION_SNAPSHOT_FIELDS
+    if getattr(EvalTemplate._meta.get_field(snap.name), "null", False)
+)
+
 
 def apply_version_to_template(template, version) -> list[str]:
     """Copy a version's snapshot fields onto the live EvalTemplate.
@@ -135,18 +141,26 @@ def apply_version_to_template(template, version) -> list[str]:
     Shared by SetDefaultVersionView (activating a version),
     RestoreVersionView (after creating a mirror version), and
     ``template_as_of_version`` (on an unsaveable copy). ``config`` and
-    ``criteria`` are always overwritten; ``model`` is restored only when
-    non-empty; each ``VERSION_SNAPSHOT_FIELDS`` entry is restored only
-    when non-NULL on the version row. Returns the list of changed field
-    names for ``template.save(update_fields=...)``.
+    ``criteria`` are always overwritten. When ``build_from_version_enabled()``
+    is true, empty ``model`` (``""``) and ``None`` on nullable
+    ``VERSION_SNAPSHOT_FIELDS`` columns overwrite the template as the
+    version's own values, while non-nullable snapshot columns
+    (``error_localizer_enabled``, ``eval_tags``) continue skipping ``None``.
+    When ``build_from_version_enabled()`` is false, empty ``model`` and
+    ``None`` snapshot fields keep the template's current values. Returns the
+    list of changed field names for ``template.save(update_fields=...)``.
     """
+    from evaluations.engine.version_switch import build_from_version_enabled
+
+    empty_counts_as_own = build_from_version_enabled()
+
     fields_to_update = ["config", "criteria", "updated_at"]
     template.config = getattr(version, "config_snapshot", None) or {}
     template.criteria = getattr(version, "criteria", None) or ""
 
     version_model = getattr(version, "model", None)
-    if version_model:
-        template.model = version_model
+    if version_model or empty_counts_as_own:
+        template.model = version_model or ""
         fields_to_update.append("model")
 
     # Realign eval_type column with restored config so detail view (column)
@@ -172,8 +186,9 @@ def apply_version_to_template(template, version) -> list[str]:
     for snap in VERSION_SNAPSHOT_FIELDS:
         value = getattr(version, snap.name, None)
         if value is None:
-            continue
-        if snap.transform is not None:
+            if not (empty_counts_as_own and snap.name in _NULLABLE_SNAPSHOT_FIELDS):
+                continue
+        elif snap.transform is not None:
             value = snap.transform(value)
         setattr(template, snap.name, value)
         fields_to_update.append(snap.name)

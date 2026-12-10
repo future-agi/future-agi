@@ -134,7 +134,7 @@ class EvalTemplate(ModelBaseModel):
     eval_id = models.IntegerField(default=0)
     criteria = models.CharField(max_length=100000, blank=True, default="", null=True)
     choices = models.JSONField(default=list, blank=True, null=True)
-    multi_choice = models.BooleanField(default=False, null=True)
+    multi_choice = models.BooleanField(default=False, null=True, blank=True)
     model = models.CharField(max_length=255, null=True, blank=True)
     visible_ui = models.BooleanField(default=True)
     proxy_agi = models.BooleanField(default=True)

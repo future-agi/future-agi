@@ -1,4 +1,6 @@
 import pytest
+from django.db import transaction
+from django.test import override_settings
 
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.develop_dataset import Dataset
@@ -10,9 +12,19 @@ from model_hub.models.evals_metric import (
 
 pytestmark = pytest.mark.django_db
 
+SETTING_NAME = "EVAL_BUILD_FROM_VERSION_ENABLED"
+
 
 def _set_default_url(template_id, version_id):
     return f"/model-hub/eval-templates/{template_id}/versions/{version_id}/set-default/"
+
+
+def _restore_url(template_id, version_id):
+    return f"/model-hub/eval-templates/{template_id}/versions/{version_id}/restore/"
+
+
+def _detail_url(template_id):
+    return f"/model-hub/eval-templates/{template_id}/detail/"
 
 
 @pytest.fixture
@@ -503,3 +515,456 @@ def test_a_composite_as_of_any_version_is_its_row(
         as_of.save()
     with pytest.raises(TemplateCopyNotSaveable):
         as_of.delete()
+
+
+def test_nullable_snapshot_fields_allow_blank_on_eval_template():
+    from model_hub.services.eval_template_as_of import VERSION_SNAPSHOT_FIELDS
+
+    for snap in VERSION_SNAPSHOT_FIELDS:
+        field = EvalTemplate._meta.get_field(snap.name)
+        if field.null:
+            assert field.blank is True, (
+                f"EvalTemplate.{snap.name} is nullable and must allow blank=True"
+            )
+
+
+@pytest.mark.parametrize(
+    ("field_name", "row_value", "empty_version_value"),
+    [
+        ("model", "turing_large", ""),
+        ("output_type_normalized", "pass_fail", None),
+        ("pass_threshold", 0.75, None),
+        ("choice_scores", {"Yes": 1.0, "No": 0.0}, None),
+        ("choices", ["Yes", "No"], None),
+        ("multi_choice", True, None),
+    ],
+)
+def test_empty_fields_count_as_versions_own_when_switch_on(
+    auth_client,
+    organization,
+    workspace,
+    user,
+    field_name,
+    row_value,
+    empty_version_value,
+):
+    from model_hub.services.eval_template_as_of import (
+        counts_as_differing,
+        differing_graded_fields,
+        template_as_of_version,
+    )
+
+    shared_config = {"output": "Pass/Fail"}
+    shared_criteria = "Check {{response}}"
+    row_kwargs = {
+        "name": f"empty-own-{field_name}",
+        "organization": organization,
+        "workspace": workspace,
+        "owner": OwnerChoices.USER.value,
+        "config": dict(shared_config),
+        "criteria": shared_criteria,
+        "model": "turing_flash",
+        "output_type_normalized": "percentage",
+        "pass_threshold": 0.5,
+        "choice_scores": {"A": 1.0},
+        "choices": ["A"],
+        "multi_choice": False,
+        "visible_ui": True,
+    }
+    row_kwargs[field_name] = row_value
+    row = EvalTemplate.no_workspace_objects.create(**row_kwargs)
+
+    version_kwargs = {
+        "eval_template": row,
+        "config_snapshot": dict(shared_config),
+        "criteria": shared_criteria,
+        "model": row.model,
+        "output_type_normalized": row.output_type_normalized,
+        "pass_threshold": row.pass_threshold,
+        "choice_scores": row.choice_scores,
+        "choices": row.choices,
+        "multi_choice": row.multi_choice,
+        "user": user,
+        "organization": organization,
+        "workspace": workspace,
+        "make_default": True,
+    }
+    version_kwargs[field_name] = empty_version_value
+    version = EvalTemplateVersion.objects.create_version(**version_kwargs)
+
+    with override_settings(**{SETTING_NAME: 1}):
+        as_of = template_as_of_version(row, version)
+        assert getattr(as_of, field_name) == empty_version_value
+
+        diffs = differing_graded_fields(row, version)
+        assert field_name in diffs
+        assert counts_as_differing(diffs) is True
+
+        resp = auth_client.get(_detail_url(row.id))
+        assert resp.status_code == 200, resp.data
+        assert resp.data["result"]["has_unsaved_changes"] is True
+
+
+def test_set_default_clears_empty_version_fields_when_switch_on(
+    auth_client, organization, workspace, user
+):
+    from model_hub.services.eval_template_as_of import differing_graded_fields
+
+    shared_config = {"output": "Pass/Fail"}
+    shared_criteria = "Check {{response}}"
+    row = EvalTemplate.no_workspace_objects.create(
+        name="set-default-clears-empty",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        config=dict(shared_config),
+        criteria=shared_criteria,
+        model="turing_large",
+        output_type_normalized="deterministic",
+        pass_threshold=0.75,
+        choice_scores={"Yes": 1.0, "No": 0.0},
+        choices=["Yes", "No"],
+        multi_choice=True,
+        visible_ui=True,
+    )
+    v1 = EvalTemplateVersion.objects.create_version(
+        eval_template=row,
+        config_snapshot=dict(shared_config),
+        criteria=shared_criteria,
+        model="",
+        output_type_normalized=None,
+        pass_threshold=None,
+        choice_scores=None,
+        choices=None,
+        multi_choice=None,
+        user=user,
+        organization=organization,
+        workspace=workspace,
+        make_default=False,
+    )
+    EvalTemplateVersion.objects.create_version(
+        eval_template=row,
+        config_snapshot=dict(shared_config),
+        criteria=shared_criteria,
+        model=row.model,
+        output_type_normalized=row.output_type_normalized,
+        pass_threshold=row.pass_threshold,
+        choice_scores=row.choice_scores,
+        choices=row.choices,
+        multi_choice=row.multi_choice,
+        user=user,
+        organization=organization,
+        workspace=workspace,
+        make_default=True,
+    )
+
+    with override_settings(**{SETTING_NAME: 1}):
+        resp = auth_client.put(_set_default_url(row.id, v1.id), {}, format="json")
+        assert resp.status_code == 200, resp.data
+
+        row.refresh_from_db()
+        assert row.model == ""
+        assert row.output_type_normalized is None
+        assert row.pass_threshold is None
+        assert row.choice_scores is None
+        assert row.choices is None
+        assert row.multi_choice is None
+        assert differing_graded_fields(row, v1) == []
+
+        detail_resp = auth_client.get(_detail_url(row.id))
+        assert detail_resp.status_code == 200, detail_resp.data
+        assert detail_resp.data["result"]["has_unsaved_changes"] is False
+
+
+def test_restore_clears_empty_version_fields_when_switch_on(
+    auth_client, organization, workspace, user
+):
+    from model_hub.services.eval_template_as_of import differing_graded_fields
+
+    shared_config = {"output": "Pass/Fail"}
+    shared_criteria = "Check {{response}}"
+    row = EvalTemplate.no_workspace_objects.create(
+        name="restore-clears-empty",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        config=dict(shared_config),
+        criteria=shared_criteria,
+        model="turing_large",
+        output_type_normalized="deterministic",
+        pass_threshold=0.75,
+        choice_scores={"Yes": 1.0, "No": 0.0},
+        choices=["Yes", "No"],
+        multi_choice=True,
+        visible_ui=True,
+    )
+    v1 = EvalTemplateVersion.objects.create_version(
+        eval_template=row,
+        config_snapshot=dict(shared_config),
+        criteria=shared_criteria,
+        model="",
+        output_type_normalized=None,
+        pass_threshold=None,
+        choice_scores=None,
+        choices=None,
+        multi_choice=None,
+        user=user,
+        organization=organization,
+        workspace=workspace,
+        make_default=False,
+    )
+    EvalTemplateVersion.objects.create_version(
+        eval_template=row,
+        config_snapshot=dict(shared_config),
+        criteria=shared_criteria,
+        model=row.model,
+        output_type_normalized=row.output_type_normalized,
+        pass_threshold=row.pass_threshold,
+        choice_scores=row.choice_scores,
+        choices=row.choices,
+        multi_choice=row.multi_choice,
+        user=user,
+        organization=organization,
+        workspace=workspace,
+        make_default=True,
+    )
+
+    with override_settings(**{SETTING_NAME: 1}):
+        resp = auth_client.post(_restore_url(row.id, v1.id), {}, format="json")
+        assert resp.status_code == 200, resp.data
+
+        v3 = EvalTemplateVersion.objects.get(id=resp.data["result"]["id"])
+        assert v3.model == ""
+        assert v3.output_type_normalized is None
+        assert v3.pass_threshold is None
+        assert v3.choice_scores is None
+        assert v3.choices is None
+        assert v3.multi_choice is None
+
+        row.refresh_from_db()
+        assert row.model == ""
+        assert row.output_type_normalized is None
+        assert row.pass_threshold is None
+        assert row.choice_scores is None
+        assert row.choices is None
+        assert row.multi_choice is None
+        assert differing_graded_fields(row, v3) == []
+
+        detail_resp = auth_client.get(_detail_url(row.id))
+        assert detail_resp.status_code == 200, detail_resp.data
+        assert detail_resp.data["result"]["has_unsaved_changes"] is False
+
+
+def test_column_only_draft_diff_over_empty_version_triggers_unsaved_and_version_save_when_switch_on(
+    auth_client, organization, workspace, user
+):
+    from model_hub.views.separate_evals import _maybe_save_update_version
+
+    shared_config = {"output": "Pass/Fail"}
+    shared_criteria = "Check {{response}}"
+    row = EvalTemplate.no_workspace_objects.create(
+        name="col-only-draft-diff",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        config=dict(shared_config),
+        criteria=shared_criteria,
+        model="turing_large",
+        visible_ui=True,
+    )
+    EvalTemplate.all_objects.filter(pk=row.pk).update(
+        output_type_normalized=None,
+        multi_choice=None,
+        pass_threshold=None,
+        choice_scores=None,
+        choices=None,
+        model="",
+    )
+    row.refresh_from_db()
+
+    EvalTemplateVersion.objects.create_version(
+        eval_template=row,
+        config_snapshot=dict(shared_config),
+        criteria=shared_criteria,
+        model="",
+        output_type_normalized=None,
+        pass_threshold=None,
+        choice_scores=None,
+        choices=None,
+        multi_choice=None,
+        user=user,
+        organization=organization,
+        workspace=workspace,
+        make_default=True,
+    )
+
+    EvalTemplate.all_objects.filter(pk=row.pk).update(
+        output_type_normalized="pass_fail",
+        multi_choice=True,
+    )
+    row.refresh_from_db()
+
+    with override_settings(**{SETTING_NAME: 1}):
+        detail_resp = auth_client.get(_detail_url(row.id))
+        assert detail_resp.status_code == 200, detail_resp.data
+        assert detail_resp.data["result"]["has_unsaved_changes"] is True
+
+        with transaction.atomic():
+            v2 = _maybe_save_update_version(
+                row,
+                user=user,
+                request_touches_graded_input=True,
+                publish=False,
+                is_draft=False,
+            )
+
+    assert v2 is not None
+    assert v2.version_number == 2
+    assert v2.is_default is True
+    assert v2.output_type_normalized == "pass_fail"
+    assert v2.multi_choice is True
+
+
+def test_alignment_and_drift_tools_on_legacy_hole_when_switch_on(
+    organization, workspace, user
+):
+    from model_hub.services.eval_version_alignment_pass import (
+        ALIGNMENT_PASS_SOURCE,
+        run_alignment_pass,
+    )
+    from model_hub.services.eval_version_drift_report import build_report
+
+    shared_config = {"output": "score"}
+    shared_criteria = "Check {{response}}"
+    row = EvalTemplate.no_workspace_objects.create(
+        name="legacy-hole-switch-on",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        config=dict(shared_config),
+        criteria=shared_criteria,
+        model="turing_large",
+        output_type_normalized="percentage",
+        pass_threshold=0.8,
+        choice_scores=None,
+        choices=[],
+        multi_choice=False,
+        visible_ui=True,
+    )
+    v_pinned = EvalTemplateVersion.objects.create_version(
+        eval_template=row,
+        config_snapshot=dict(shared_config),
+        criteria=shared_criteria,
+        model="turing_large",
+        output_type_normalized="percentage",
+        pass_threshold=None,
+        choice_scores=None,
+        choices=[],
+        multi_choice=False,
+        user=user,
+        organization=organization,
+        workspace=workspace,
+        make_default=False,
+    )
+    v_default = EvalTemplateVersion.objects.create_version(
+        eval_template=row,
+        config_snapshot=dict(shared_config),
+        criteria=shared_criteria,
+        model="turing_large",
+        output_type_normalized="percentage",
+        pass_threshold=None,
+        choice_scores=None,
+        choices=[],
+        multi_choice=False,
+        user=user,
+        organization=organization,
+        workspace=workspace,
+        make_default=True,
+    )
+    uem = _make_uem(organization, workspace, row)
+    uem.pinned_version = v_pinned
+    uem.save(update_fields=["pinned_version"])
+
+    with override_settings(**{SETTING_NAME: 1}):
+        report = build_report()
+        sec1_items = [
+            item
+            for item in report["templates_differing_from_default"]["items"]
+            if item["template_id"] == str(row.id)
+        ]
+        assert len(sec1_items) == 1
+        assert "pass_threshold" in sec1_items[0]["fields"]
+
+        sec6_items = [
+            item
+            for item in report["pins_that_differ_from_the_row"]["items"]
+            if item["version_id"] == str(v_pinned.id)
+        ]
+        assert len(sec6_items) == 1
+        assert "pass_threshold" in sec6_items[0]["fields"]
+
+        pass_result = run_alignment_pass(write=True, template_id=str(row.id))
+
+    assert pass_result["templates_aligned"]["count"] == 1
+    new_default = EvalTemplateVersion.objects.get_default(row)
+    assert new_default is not None
+    assert new_default.id != v_default.id
+    assert new_default.created_source == ALIGNMENT_PASS_SOURCE
+    assert new_default.previous_default_version_id == v_default.id
+    assert new_default.pass_threshold == 0.8
+
+    v_default.refresh_from_db()
+    v_pinned.refresh_from_db()
+    assert v_default.pass_threshold == 0.8
+    assert v_pinned.pass_threshold == 0.8
+
+
+def test_empty_on_both_row_and_version_produces_zero_diff_when_switch_on(
+    auth_client, organization, workspace, user
+):
+    from model_hub.services.eval_template_as_of import (
+        counts_as_differing,
+        differing_graded_fields,
+    )
+
+    shared_config = {"output": "Pass/Fail"}
+    shared_criteria = "Check {{response}}"
+    row = EvalTemplate.no_workspace_objects.create(
+        name="both-empty-zero-diff",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        config=dict(shared_config),
+        criteria=shared_criteria,
+        model="",
+        output_type_normalized=None,
+        pass_threshold=None,
+        choice_scores=None,
+        choices=None,
+        multi_choice=None,
+        visible_ui=True,
+    )
+    v1 = EvalTemplateVersion.objects.create_version(
+        eval_template=row,
+        config_snapshot=dict(shared_config),
+        criteria=shared_criteria,
+        model="",
+        output_type_normalized=None,
+        pass_threshold=None,
+        choice_scores=None,
+        choices=None,
+        multi_choice=None,
+        user=user,
+        organization=organization,
+        workspace=workspace,
+        make_default=True,
+    )
+
+    with override_settings(**{SETTING_NAME: 1}):
+        diffs = differing_graded_fields(row, v1)
+        assert diffs == []
+        assert counts_as_differing(diffs) is False
+
+        resp = auth_client.get(_detail_url(row.id))
+        assert resp.status_code == 200, resp.data
+        assert resp.data["result"]["has_unsaved_changes"] is False
