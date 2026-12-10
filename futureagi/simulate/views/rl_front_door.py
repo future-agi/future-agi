@@ -370,7 +370,9 @@ class DeleteView(_OrsView):
                     rl_sessions.fetch_episode_log(session.id)
                 except Exception:  # noqa: BLE001 - a failed log fetch never blocks episode release
                     logger.warning(
-                        "rl_episode_log_pre_delete_failed", session_id=str(session.id)
+                        "rl_episode_log_pre_delete_failed",
+                        session_id=str(session.id),
+                        exc_info=True,
                     )
             status, content, content_type = rl_sessions.relay_buffered(
                 session, "POST", "delete", b""

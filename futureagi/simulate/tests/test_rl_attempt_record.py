@@ -817,3 +817,40 @@ def test_delete_view_returns_200_when_put_object_raises_server_error(
     assert res.status_code == 200
     session.refresh_from_db()
     assert session.log_key == ""
+
+
+def test_delete_view_returns_200_when_fetch_episode_log_raises_value_error(
+    lock, organization, workspace, trainer, monkeypatch
+):
+    """DeleteView.post must still return 200 if fetch_episode_log raises."""
+    now = timezone.now()
+    session = RlSession.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        locked_version=lock,
+        state=RlSession.State.READY,
+        provider_ref="sbx-val-err",
+        sandbox_session_id="sbx-sess-val-err",
+        task="s1",
+        split="train",
+        last_seen_at=now,
+        expires_at=now + timedelta(hours=1),
+    )
+
+    def _raise_value_error(_session_id):
+        raise ValueError("unexpected log fetch error")
+
+    monkeypatch.setattr(rl_sessions, "fetch_episode_log", _raise_value_error)
+    monkeypatch.setattr(
+        rl_sessions,
+        "relay_buffered",
+        lambda *args, **kwargs: (200, b"{}", "application/json"),
+    )
+
+    res = trainer.post(
+        "/simulate/api/rl/v1/delete",
+        HTTP_X_SESSION_ID=str(session.id),
+    )
+    assert res.status_code == 200
+    session.refresh_from_db()
+    assert session.log_key == ""
