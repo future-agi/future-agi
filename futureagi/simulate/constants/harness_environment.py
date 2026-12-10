@@ -16,6 +16,7 @@ ADAPTATION_APPROVAL_PREFIX = "Use this binding for "
 # The answers that workbench takes as yes (`_YES`); any other keeps the binding open.
 ADAPTATION_APPROVALS = frozenset({"yes", "y", "true", "approve", "approved", "ok"})
 STATUS_BUILDING = "building"
+STATUS_NEEDS_INPUT = "needs_input"
 STATUS_RUNNING = "running"
 STATUS_COMPLETED = "completed"
 STATUS_FAILED = "failed"

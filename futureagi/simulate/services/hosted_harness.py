@@ -5371,6 +5371,7 @@ def record_cleanup(
     retry_pending: bool = False,
     details: dict[str, Any] | None = None,
 ) -> HostedHarnessJob:
+    from simulate.services.harness_build_checkpoint import build_parked
     from simulate.services.harness_releases import (
         adaptation_settled,
         customization_settled,
@@ -5437,11 +5438,12 @@ def record_cleanup(
         )
         if attempt.attempt_number < job.current_attempt_number:
             return job
-        # An adaptation, copy, or benchmark worker job is settled from its own result, not by its sandbox's end.
+        # An adaptation, copy, benchmark worker, or parked build job is settled from its own result, not by its sandbox's end.
         if (
             adaptation_settled(job)
             or customization_settled(job)
             or benchmark_job_settled(job)
+            or (build_parked(job) and job.cancel_requested_at is None)
         ):
             if hidden := finish_deferred_delete(job):
                 job.save(update_fields=[*hidden, "updated_at"])

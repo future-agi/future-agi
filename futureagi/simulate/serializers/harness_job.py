@@ -1622,11 +1622,14 @@ class HarnessJobStatusSerializer(serializers.Serializer):
         required=False,
     )
     failure = serializers.JSONField(allow_null=True)
+    failure_summary = serializers.JSONField(allow_null=True, required=False)
+    input_request = serializers.JSONField(allow_null=True, required=False)
+    checkpoint = serializers.JSONField(allow_null=True, required=False)
     retry_from = serializers.ChoiceField(
-        choices=("start", "checks"),
+        choices=("start", "world", "scenarios", "validation", "checks"),
         allow_null=True,
         required=False,
-        help_text="Where trying a stopped build again starts; null when it cannot be tried again.",
+        help_text="Where trying or resuming a stopped build starts; null when it cannot be resumed.",
     )
 
 

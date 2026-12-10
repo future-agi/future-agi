@@ -1075,12 +1075,32 @@ def _retry_from(job: HostedHarnessJob) -> str | None:
     return resume_point(job) if retryable(job) else None
 
 
+def _public_build_checkpoint(job: HostedHarnessJob) -> dict[str, Any] | None:
+    from simulate.services.harness_build_checkpoint import build_checkpoint_of
+
+    cp = build_checkpoint_of(job)
+    if not cp:
+        return None
+    return {
+        "resume_stage": cp.get("resume_stage"),
+        "failed_stage": cp.get("failed_stage"),
+        "completed_stages": list(cp.get("completed_stages") or []),
+        "saved_at": cp.get("saved_at"),
+        "rounds": int(cp.get("rounds") or 0),
+        "reason": cp.get("reason"),
+    }
+
+
 def serialize_job(
     job: HostedHarnessJob,
     *,
     events_after: int | None = None,
     turn_totals: dict[uuid.UUID, float] | None = None,
 ) -> dict[str, Any]:
+    from simulate.services.harness_build_checkpoint import (
+        build_input_request_of,
+        diagnose_build_failure,
+    )
     from simulate.services.harness_cancel import cancel_status
     from simulate.services.harness_designs import design_phase
     from simulate.services.harness_usage import harness_consumption
@@ -1290,6 +1310,9 @@ def serialize_job(
             "cancel_confirmed_by": job.cancel_confirmed_by or None,
             "cancel_status": cancel_status(job),
             "failure": job.failure,
+            "failure_summary": diagnose_build_failure(job.failure),
+            "input_request": build_input_request_of(job),
+            "checkpoint": _public_build_checkpoint(job),
             "retry_from": _retry_from(job),
         },
         "events": events,

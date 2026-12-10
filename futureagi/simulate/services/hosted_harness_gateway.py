@@ -553,13 +553,27 @@ def _ask_harness_to_build(
     *,
     wake_on_commit: bool = False,
     expected_revision: str | None = None,
+    resume_stage: str | None = None,
 ) -> None:
     """Put the build request into the environment's conversation; its harness does
     the build. ``expected_revision`` is the environment revision read before the
     caller's locks."""
     from simulate.services.hosted_harness_conversation import send_to_harness
 
-    content = f"Build the test environment for this agent, with {job.scenario_count} scenarios."
+    if resume_stage == "world":
+        content = (
+            f"Resume building the test environment for this agent from the world stage, "
+            f"with {job.scenario_count} scenarios. Keep the existing contract.json on disk "
+            "and continue from where the previous attempt stopped."
+        )
+    elif resume_stage == "scenarios":
+        content = (
+            f"Resume building the test environment for this agent from the scenarios stage, "
+            f"with {job.scenario_count} scenarios. Keep the existing contract and world on disk "
+            "and continue generating scenarios from where the previous attempt stopped."
+        )
+    else:
+        content = f"Build the test environment for this agent, with {job.scenario_count} scenarios."
     if focus := (job.payload.get("metadata") or {}).get("test_focus"):
         content += f"\nRequested testing focus:\n{focus}"
     send_to_harness(
@@ -4668,11 +4682,51 @@ class HostedHarnessGateway:
         benchmark_job = benchmark_launch_for(job)
         # What is staged in the sandbox: a job carries one of these at most.
         staged = release or adaptation or design or customization or benchmark_job
+        from simulate.services.harness_build_checkpoint import (
+            BUILD_RESUME_KEY,
+            BUILD_USER_INPUTS_KEY,
+            USER_INPUTS_SANDBOX_PATH,
+            build_checkpoint_of,
+            load_build_checkpoint,
+            normalize_resume_point,
+        )
+
+        build_checkpoint_archive: bytes | None = None
+        build_resume_stage = "checks" if authoring_archive is not None else "start"
+        if (
+            authoring_archive is None
+            and job.environment_id is None
+            and staged is None
+            and not reviewed
+            and not validation
+            and not provided_bundle
+        ):
+            raw_metadata = (job.payload or {}).get("metadata") or {}
+            resume_meta = (
+                raw_metadata.get(BUILD_RESUME_KEY)
+                if isinstance(raw_metadata.get(BUILD_RESUME_KEY), dict)
+                else {}
+            )
+            checkpoint_meta = build_checkpoint_of(job) or {}
+            requested_resume = resume_meta.get("resume_stage") or checkpoint_meta.get(
+                "resume_stage"
+            )
+            candidate_stage = normalize_resume_point(requested_resume)
+            if candidate_stage in ("world", "scenarios", "validation") and checkpoint_meta.get(
+                "object_key"
+            ):
+                build_checkpoint_archive = load_build_checkpoint(
+                    job, resume_stage=candidate_stage
+                )
+                if build_checkpoint_archive is not None:
+                    build_resume_stage = candidate_stage
         payload = dict(job.payload)
         if authoring_archive is not None:
             # Resolve cached authoring created before connector resolution shipped as well as
             # newly-authored jobs. This must happen before network policy and job.json are built.
             payload = resolve_authored_connector(payload, authoring_archive)
+        elif build_checkpoint_archive is not None:
+            payload = resolve_authored_connector(payload, build_checkpoint_archive)
         simulator_env = _platform_simulator_material()
         if release is not None:
             # The manifest froze these at submission; a run never uses later settings.
@@ -4695,6 +4749,7 @@ class HostedHarnessGateway:
         seed_error: HostedHarnessError | None = None
         if (
             authoring_archive is None
+            and build_checkpoint_archive is None
             and customization is None
             and benchmark_job is None
             and not (payload.get("metadata") or {}).get("simulation_only")
@@ -5177,6 +5232,26 @@ class HostedHarnessGateway:
                 sandbox.fs.upload_file(adjustment_body, _ADJUSTMENTS_PATH)
             if authoring_archive is not None:
                 sandbox.fs.upload_file(authoring_archive, "/work/authoring.tar.gz")
+            elif build_checkpoint_archive is not None:
+                sandbox.fs.upload_file(
+                    build_checkpoint_archive, "/work/authoring.tar.gz"
+                )
+            build_user_inputs = (dispatch_payload.get("metadata") or {}).get(
+                BUILD_USER_INPUTS_KEY
+            )
+            user_inputs_uploaded = False
+            if isinstance(build_user_inputs, dict) and (
+                build_user_inputs.get("answers")
+                or build_user_inputs.get("configured_env_names")
+                or build_user_inputs.get("configured_file_names")
+            ):
+                sandbox.fs.upload_file(
+                    json.dumps(
+                        build_user_inputs, sort_keys=True, separators=(",", ":")
+                    ).encode("utf-8"),
+                    USER_INPUTS_SANDBOX_PATH,
+                )
+                user_inputs_uploaded = True
             agent_document = (
                 bundle_cache.stored_agent_document(job.agent_version_id)
                 if validation
@@ -5219,7 +5294,8 @@ class HostedHarnessGateway:
                 f"{_SIMULATOR_SECRETS_PATH} "
                 + (authoring_secrets_path if authoring_target_secrets else "")
                 + (f" {bundle_cache.CERTIFY_JOB_PATH}" if certify else "")
-                + (f" {_SEED_CONTRACT_PATH}" if seed_contract is not None else ""),
+                + (f" {_SEED_CONTRACT_PATH}" if seed_contract is not None else "")
+                + (f" {USER_INPUTS_SANDBOX_PATH}" if user_inputs_uploaded else ""),
                 timeout=120,
             )
             if prepared.exit_code:
@@ -5258,6 +5334,13 @@ class HostedHarnessGateway:
             )
             if overlay is not None:
                 authoring_exports["PYTHONPATH"] = "/work/alk-src"
+            if getattr(settings, "ALK_BUILD_INTERACTIVE_INPUT", False):
+                authoring_exports["ALK_BUILD_INTERACTIVE_INPUT"] = "1"
+            user_inputs_args = (
+                f"--user-inputs {USER_INPUTS_SANDBOX_PATH} "
+                if user_inputs_uploaded
+                else ""
+            )
             provider_profile_args = (
                 f"--target-secrets {authoring_secrets_path} "
                 "--provider-profile-cache /work/provider-import-profile.json "
@@ -5271,10 +5354,15 @@ class HostedHarnessGateway:
             simulation_only = bool(
                 (dispatch_payload.get("metadata") or {}).get("simulation_only")
             )
-            # A fresh build is the conversation's harness's work; this command waits for it.
-            # Release, adaptation, design and copy jobs author nothing, so they never ask it to build.
+            # A fresh build (or one resumed at world/scenarios) is the conversation's harness's
+            # work; this command waits for it. A build resumed directly at validation skips the
+            # authoring harness and runs runtime validation/certification directly.
             harness_builds = (
                 authoring_archive is None
+                and not (
+                    build_checkpoint_archive is not None
+                    and build_resume_stage == "validation"
+                )
                 and not simulation_only
                 and not provided_bundle
                 and release is None
@@ -5432,26 +5520,61 @@ class HostedHarnessGateway:
                 ):
                     steps.append(solvability)
             else:
-                steps = [
-                    SandboxCommandStep(
-                        "if [ ! -f /work/authoring/contract.json ]; then "
-                        "python -m fi.alk.harness.hosted_authoring_entrypoint "
-                        f"{reviewed_builds.controller_args(job)} --source /work/source --output /work/authoring "
-                        + (
-                            "--await-harness "
-                            if harness_builds
-                            else f"--adjustments {_ADJUSTMENTS_PATH} "
+                if (
+                    build_checkpoint_archive is not None
+                    and build_resume_stage == "validation"
+                ):
+                    steps = [
+                        SandboxCommandStep(
+                            "python -m fi.alk.harness.hosted_authoring_entrypoint "
+                            f"{reviewed_builds.controller_args(job)} --source /work/source --output /work/authoring "
+                            "--resume-stage validation "
+                            + user_inputs_args
+                            + provider_profile_args,
+                            harness=True,
                         )
-                        + provider_profile_args
-                        + (
-                            f"--seed-contract {_SEED_CONTRACT_PATH} "
-                            if seed_contract is not None
-                            else ""
+                    ]
+                elif (
+                    build_checkpoint_archive is not None
+                    and build_resume_stage in ("world", "scenarios")
+                ):
+                    steps = [
+                        SandboxCommandStep(
+                            "python -m fi.alk.harness.hosted_authoring_entrypoint "
+                            f"{reviewed_builds.controller_args(job)} --source /work/source --output /work/authoring "
+                            + (
+                                "--await-harness "
+                                if harness_builds
+                                else f"--adjustments {_ADJUSTMENTS_PATH} "
+                            )
+                            + f"--resume-stage {build_resume_stage} "
+                            + user_inputs_args
+                            + provider_profile_args,
+                            harness=True,
                         )
-                        + "; fi",
-                        harness=True,
-                    )
-                ]
+                    ]
+                else:
+                    steps = [
+                        SandboxCommandStep(
+                            "if [ ! -f /work/authoring/contract.json ]; then "
+                            "python -m fi.alk.harness.hosted_authoring_entrypoint "
+                            f"{reviewed_builds.controller_args(job)} --source /work/source --output /work/authoring "
+                            + (
+                                "--await-harness "
+                                if harness_builds
+                                else f"--adjustments {_ADJUSTMENTS_PATH} "
+                            )
+                            + user_inputs_args
+                            + provider_profile_args
+                            + (
+                                f"--seed-contract {_SEED_CONTRACT_PATH} "
+                                if seed_contract is not None
+                                else ""
+                            )
+                            + "; fi",
+                            harness=True,
+                        )
+                    ]
                 if extend_command:
                     steps.append(SandboxCommandStep(extend_command))
                 steps.extend(bundle_steps)
@@ -5554,7 +5677,16 @@ class HostedHarnessGateway:
             if harness_builds:
                 # A build from an approved design was asked for above, once decided.
                 if not seeded_build:
-                    _ask_harness_to_build(job, attempt, endpoint_base_url)
+                    _ask_harness_to_build(
+                        job,
+                        attempt,
+                        endpoint_base_url,
+                        resume_stage=(
+                            build_resume_stage
+                            if build_checkpoint_archive is not None
+                            else None
+                        ),
+                    )
             elif (
                 adaptation is not None
                 and (adaptation_of(job) or {}).get("mode") != "run"
@@ -7459,6 +7591,38 @@ class HostedHarnessGateway:
                 ),
                 False,
             )
+        from simulate.constants.hosted_harness import USER_CANCELED
+
+        # On user-initiated stop of a first build, capture any completed steps before killing
+        # the sandbox so a subsequent retry can resume from where it stopped.
+        if (
+            reason == USER_CANCELED
+            and job.environment_id is None
+            and not ((job.payload or {}).get("metadata") or {}).get(
+                "authoring_object_key"
+            )
+        ):
+            try:
+                from simulate.services.harness_build_checkpoint import (
+                    pack_sandbox_checkpoint,
+                    save_partial_failure_checkpoint,
+                )
+
+                checkpoint_bytes = pack_sandbox_checkpoint(sandbox, attempt)
+                if checkpoint_bytes is not None:
+                    save_partial_failure_checkpoint(
+                        job,
+                        checkpoint_bytes,
+                        failed_stage=job.current_stage,
+                        attempt_number=attempt.attempt_number,
+                        reason="canceled",
+                    )
+            except Exception:
+                logger.warning(
+                    "hosted cancel partial checkpoint failed attempt=%s",
+                    attempt.id,
+                    exc_info=True,
+                )
         try:
             try:
                 sandbox.fs.upload_file(
@@ -7987,6 +8151,21 @@ class HostedHarnessGateway:
         if exit_code == 0 and certify_only(job):
             # A validation's guest certifies and exits; it never sends a terminal event.
             return self._finish_certify_only(attempt)
+        # Missing user input during a first build (exit 79 or structured marker written by
+        # authoring, bundle compiler, or preflight): checkpoint /work/authoring and park the
+        # build so the user can supply and validate inputs and resume from the stopped step.
+        if (
+            job.environment_id is None
+            and not certify_only(job)
+            and not reviewed_builds.sourced(job)
+            and adaptation_of(job) is None
+            and design_of(job) is None
+            and customization_of(job) is None
+            and benchmark_job_of(job) is None
+        ):
+            parked_job = self._try_park_build_for_input(attempt, exit_code)
+            if parked_job is not None:
+                return parked_job
         if exit_code in {0, 4} and (
             not attempt.terminal_event_received or not attempt.manifest_acked
         ):
@@ -8201,7 +8380,145 @@ class HostedHarnessGateway:
                     "updated_at",
                 ]
             )
-        return self._delete_and_record(attempt, retry_pending=retry_pending)
+        if (
+            not retry_pending
+            and job.environment_id is None
+            and attempt.terminal_stage == "failed"
+            and not ((job.payload or {}).get("metadata") or {}).get(
+                "authoring_object_key"
+            )
+            and not certify_only(job)
+            and not reviewed_builds.sourced(job)
+            and adaptation_of(job) is None
+            and design_of(job) is None
+            and customization_of(job) is None
+            and benchmark_job_of(job) is None
+        ):
+            self._capture_partial_failure_checkpoint(attempt)
+        settled = self._delete_and_record(attempt, retry_pending=retry_pending)
+        if (
+            settled is not None
+            and settled.state == HostedHarnessJob.State.COMPLETED
+            and settled.environment_id is None
+        ):
+            try:
+                from simulate.services.harness_build_checkpoint import (
+                    build_checkpoint_of,
+                    delete_build_checkpoint,
+                )
+
+                if build_checkpoint_of(settled) is not None:
+                    delete_build_checkpoint(settled, clear_metadata=True)
+            except Exception:
+                logger.warning(
+                    "build_checkpoint_cleanup_failed job=%s",
+                    settled.id,
+                    exc_info=True,
+                )
+        return settled
+
+    def _try_park_build_for_input(
+        self, attempt: HostedHarnessAttempt, exit_code: int
+    ) -> HostedHarnessJob | None:
+        """Detect a missing-input stop, snapshot ``/work/authoring``, park the build, and
+        tear down the sandbox cleanly."""
+        from simulate.services.harness_build_checkpoint import (
+            EXIT_NEEDS_INPUT,
+            pack_sandbox_checkpoint,
+            park_build_for_input,
+            read_input_needed,
+        )
+
+        failure_code = str((attempt.terminal_failure or {}).get("code") or "")
+        should_probe = (
+            exit_code == EXIT_NEEDS_INPUT
+            or (exit_code in (1, 78) and not attempt.terminal_event_received)
+            or (
+                attempt.terminal_stage == "failed"
+                and failure_code
+                in ("target_runtime_configuration_missing", "secret_missing")
+            )
+        )
+        if not should_probe or not attempt.provider_ref:
+            return None
+        try:
+            sandbox = self.client.get(
+                str(attempt.provider_ref),
+                request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS,
+            )
+        except Exception:
+            logger.warning(
+                "build_input_needed_sandbox_get_failed attempt=%s",
+                attempt.id,
+                exc_info=True,
+            )
+            return None
+        input_request = read_input_needed(sandbox)
+        if input_request is None:
+            return None
+        checkpoint_bytes = pack_sandbox_checkpoint(sandbox, attempt)
+        parked = park_build_for_input(
+            attempt.job,
+            checkpoint_bytes,
+            input_request,
+            attempt_number=attempt.attempt_number,
+        )
+        attempt.terminal_stage = "failed"
+        attempt.terminal_reason = (
+            "build_input_rounds_exceeded"
+            if parked.state == HostedHarnessJob.State.FAILED
+            else "needs_input"
+        )
+        attempt.terminal_failure = (
+            parked.failure if parked.state == HostedHarnessJob.State.FAILED else None
+        )
+        attempt.save(
+            update_fields=[
+                "terminal_stage",
+                "terminal_reason",
+                "terminal_failure",
+                "updated_at",
+            ]
+        )
+        return self._delete_and_record(attempt, retry_pending=False)
+
+    def _capture_partial_failure_checkpoint(
+        self, attempt: HostedHarnessAttempt
+    ) -> None:
+        """Best-effort checkpoint of completed authoring steps on a non-input build failure."""
+        from simulate.services.harness_build_checkpoint import (
+            pack_sandbox_checkpoint,
+            save_partial_failure_checkpoint,
+        )
+
+        if not attempt.provider_ref:
+            return
+        try:
+            sandbox = self.client.get(
+                str(attempt.provider_ref),
+                request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS,
+            )
+            checkpoint_bytes = pack_sandbox_checkpoint(sandbox, attempt)
+            if checkpoint_bytes is None:
+                return
+            failed_stage = str(
+                (attempt.terminal_failure or {}).get("stage")
+                or attempt.job.current_stage
+                or "failed"
+            )
+            save_partial_failure_checkpoint(
+                attempt.job,
+                checkpoint_bytes,
+                failed_stage=failed_stage,
+                attempt_number=attempt.attempt_number,
+                reason="failed",
+            )
+        except Exception:
+            logger.warning(
+                "build_partial_failure_checkpoint_failed attempt=%s",
+                attempt.id,
+                exc_info=True,
+            )
 
     def _finish_adaptation(self, attempt: HostedHarnessAttempt) -> HostedHarnessJob:
         """Settle an adaptation whose process exited 0 or 2 from what it left in its output

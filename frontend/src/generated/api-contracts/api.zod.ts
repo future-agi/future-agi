@@ -68001,6 +68001,7 @@ export const SimulateApiHarnessEnvironmentsListQueryParams = zod.object({
     .enum([
       "reading",
       "awaiting_approval",
+      "needs_input",
       "building",
       "running",
       "completed",
@@ -68012,6 +68013,8 @@ export const SimulateApiHarnessEnvironmentsListQueryParams = zod.object({
 
 export const simulateApiHarnessEnvironmentsListResponseResultsItemLastRunPassRateMin = 0;
 export const simulateApiHarnessEnvironmentsListResponseResultsItemLastRunPassRateMax = 100;
+
+export const simulateApiHarnessEnvironmentsListResponseStatusCountsNeedsInputDefault = 0;
 
 export const SimulateApiHarnessEnvironmentsListResponse = zod.object({
   count: zod.number(),
@@ -68032,6 +68035,7 @@ export const SimulateApiHarnessEnvironmentsListResponse = zod.object({
         "building",
         "designing",
         "awaiting_approval",
+        "needs_input",
         "running",
         "completed",
         "failed",
@@ -68206,6 +68210,11 @@ export const SimulateApiHarnessEnvironmentsListResponse = zod.object({
   status_counts: zod.object({
     reading: zod.number(),
     awaiting_approval: zod.number(),
+    needs_input: zod
+      .number()
+      .default(
+        simulateApiHarnessEnvironmentsListResponseStatusCountsNeedsInputDefault,
+      ),
     building: zod.number(),
     running: zod.number(),
     completed: zod.number(),
@@ -68693,6 +68702,7 @@ export const SimulateApiHarnessEnvironmentsReadResponse = zod.object({
       "building",
       "designing",
       "awaiting_approval",
+      "needs_input",
       "running",
       "completed",
       "failed",
@@ -69707,6 +69717,7 @@ export const SimulateApiHarnessEnvironmentsPartialUpdateResponse = zod.object({
       "building",
       "designing",
       "awaiting_approval",
+      "needs_input",
       "running",
       "completed",
       "failed",
@@ -75152,13 +75163,59 @@ export const SimulateApiHarnessEnvironmentsAgentPolicyResponse = zod.object({
 });
 
 /**
- * Start a stopped build again from its approved design. A build that already froze its world and scenarios resumes at the release checks.
+ * Validate supplied missing inputs (including live credential probes), create a new AgentVersion when agent credentials or config change, and resume a paused or stopped build from the exact stopped stage.
+ */
+export const SimulateApiHarnessEnvironmentsBuildResumeParams = zod.object({
+  id: zod.string(),
+});
+
+export const simulateApiHarnessEnvironmentsBuildResumeBodySecretValuesDefault =
+  {};
+export const simulateApiHarnessEnvironmentsBuildResumeBodyEnvValuesDefault = {};
+export const simulateApiHarnessEnvironmentsBuildResumeBodySecretFilesDefault =
+  {};
+export const simulateApiHarnessEnvironmentsBuildResumeBodyAgentConfigDefault =
+  {};
+export const simulateApiHarnessEnvironmentsBuildResumeBodyAnswersDefault = {};
+export const simulateApiHarnessEnvironmentsBuildResumeBodyStartOverDefault =
+  false;
+
+export const SimulateApiHarnessEnvironmentsBuildResumeBody = zod.object({
+  secret_values: zod
+    .record(zod.string(), zod.string())
+    .default(simulateApiHarnessEnvironmentsBuildResumeBodySecretValuesDefault),
+  env_values: zod
+    .record(zod.string(), zod.string())
+    .default(simulateApiHarnessEnvironmentsBuildResumeBodyEnvValuesDefault),
+  secret_files: zod
+    .record(zod.string(), zod.object({}).passthrough())
+    .default(simulateApiHarnessEnvironmentsBuildResumeBodySecretFilesDefault),
+  agent_config: zod
+    .record(zod.string(), zod.object({}).passthrough())
+    .default(simulateApiHarnessEnvironmentsBuildResumeBodyAgentConfigDefault),
+  answers: zod
+    .record(zod.string(), zod.string())
+    .default(simulateApiHarnessEnvironmentsBuildResumeBodyAnswersDefault),
+  start_over: zod
+    .boolean()
+    .default(simulateApiHarnessEnvironmentsBuildResumeBodyStartOverDefault),
+});
+
+/**
+ * Start a stopped build again from the last completed step (or from the beginning when start_over=true). A build with a saved checkpoint resumes at world, scenarios, validation, or checks rather than restarting from step 1.
  */
 export const SimulateApiHarnessEnvironmentsBuildRetryParams = zod.object({
   id: zod.string(),
 });
 
-export const SimulateApiHarnessEnvironmentsBuildRetryBody = zod.object({});
+export const simulateApiHarnessEnvironmentsBuildRetryBodyStartOverDefault =
+  false;
+
+export const SimulateApiHarnessEnvironmentsBuildRetryBody = zod.object({
+  start_over: zod
+    .boolean()
+    .default(simulateApiHarnessEnvironmentsBuildRetryBodyStartOverDefault),
+});
 
 /**
  * The run readiness of an agent, environment and suite pairing, computed now,
@@ -81669,6 +81726,7 @@ export const SimulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationRespo
         "building",
         "designing",
         "awaiting_approval",
+        "needs_input",
         "running",
         "completed",
         "failed",
@@ -82926,6 +82984,7 @@ export const SimulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponse =
         "building",
         "designing",
         "awaiting_approval",
+        "needs_input",
         "running",
         "completed",
         "failed",
@@ -95305,11 +95364,14 @@ export const SimulateApiHarnessJobsListResponseItem = zod.object({
       .enum(["requested", "confirmed", "unconfirmed", "cleanup_failed"])
       .optional(),
     failure: zod.object({}).passthrough(),
+    failure_summary: zod.object({}).passthrough().optional(),
+    input_request: zod.object({}).passthrough().optional(),
+    checkpoint: zod.object({}).passthrough().optional(),
     retry_from: zod
-      .enum(["start", "checks"])
+      .enum(["start", "world", "scenarios", "validation", "checks"])
       .optional()
       .describe(
-        "Where trying a stopped build again starts; null when it cannot be tried again.",
+        "Where trying or resuming a stopped build starts; null when it cannot be resumed.",
       ),
   }),
   events: zod.array(
@@ -96733,11 +96795,14 @@ export const SimulateApiHarnessJobsReadResponse = zod.object({
       .enum(["requested", "confirmed", "unconfirmed", "cleanup_failed"])
       .optional(),
     failure: zod.object({}).passthrough(),
+    failure_summary: zod.object({}).passthrough().optional(),
+    input_request: zod.object({}).passthrough().optional(),
+    checkpoint: zod.object({}).passthrough().optional(),
     retry_from: zod
-      .enum(["start", "checks"])
+      .enum(["start", "world", "scenarios", "validation", "checks"])
       .optional()
       .describe(
-        "Where trying a stopped build again starts; null when it cannot be tried again.",
+        "Where trying or resuming a stopped build starts; null when it cannot be resumed.",
       ),
   }),
   events: zod.array(
@@ -97153,11 +97218,14 @@ export const SimulateApiHarnessJobsCancelResponse = zod.object({
       .enum(["requested", "confirmed", "unconfirmed", "cleanup_failed"])
       .optional(),
     failure: zod.object({}).passthrough(),
+    failure_summary: zod.object({}).passthrough().optional(),
+    input_request: zod.object({}).passthrough().optional(),
+    checkpoint: zod.object({}).passthrough().optional(),
     retry_from: zod
-      .enum(["start", "checks"])
+      .enum(["start", "world", "scenarios", "validation", "checks"])
       .optional()
       .describe(
-        "Where trying a stopped build again starts; null when it cannot be tried again.",
+        "Where trying or resuming a stopped build starts; null when it cannot be resumed.",
       ),
   }),
   events: zod.array(
