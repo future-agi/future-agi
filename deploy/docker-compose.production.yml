@@ -11,6 +11,8 @@ x-production-backend-env: &production-backend-env
   NO_STARTUP_DB_MUTATIONS: "true"
   FI_SKIP_CH25_MIGRATION: "1"
   SECRET_KEY: ${SECRET_KEY:?must be set for production}
+  ID_TOKEN_SECRET: ${ID_TOKEN_SECRET:-}
+  FI_REQUIRE_ID_TOKEN_SECRET: ${FI_REQUIRE_ID_TOKEN_SECRET:-false}
   AGENTCC_INTERNAL_API_KEY: ${AGENTCC_INTERNAL_API_KEY:?must be set for production}
   AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:?must be set for production}
   PG_PASSWORD: ${PG_PASSWORD:?must be set for production}
@@ -22,6 +24,8 @@ services:
   fi-collector:
     image: futureagi/fi-collector:${FI_COLLECTOR_VERSION:?set the reviewed collector release for production}
     build: !reset null
+    environment:
+      ID_TOKEN_SECRET: ${ID_TOKEN_SECRET:-}
 
   # Hosted schema/mirror changes require an explicit, separately qualified
   # deployment. Never inherit the local fresh-install --apply commands.

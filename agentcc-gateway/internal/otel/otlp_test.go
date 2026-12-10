@@ -809,3 +809,30 @@ func TestOTLPExporterDropsSingleOversizedSpan(t *testing.T) {
 	}
 	_ = e.Shutdown()
 }
+
+func TestOTLPExporterFlushIntervalOption(t *testing.T) {
+	c := newCollector(t, nil)
+	e, err := NewOTLPExporter(OTLPOptions{
+		Endpoint:      c.URL,
+		ServiceName:   "svc",
+		FlushInterval: 25 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("NewOTLPExporter: %v", err)
+	}
+	defer func() { _ = e.Shutdown() }()
+	if e.flushInterval != 25*time.Millisecond {
+		t.Fatalf("flushInterval = %v, want 25ms", e.flushInterval)
+	}
+	if err := e.Export([]*Span{{TraceID: "0123456789abcdef0123456789abcdef", SpanID: "0123456789abcdef", Name: "fast-flush"}}); err != nil {
+		t.Fatalf("Export: %v", err)
+	}
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		if c.requestCount() >= 1 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("expected ticker flush within 500ms, got %d requests", c.requestCount())
+}

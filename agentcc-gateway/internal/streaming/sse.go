@@ -100,10 +100,10 @@ type Event struct {
 }
 
 // Data is the event's data: lines, joined by newlines. It is read from Raw on
-// demand, since a relay looks inside only the few events it acts on.
+// demand, since a relay looks inside only the few events it acts on. It is
+// nil when there is no data field, and non-nil for an empty data field.
 func (e Event) Data() []byte {
 	var data []byte
-	hasData := false
 	for raw := e.Raw[e.bomBytes:]; len(raw) > 0; {
 		field := raw
 		if i := bytes.IndexAny(raw, "\r\n"); i >= 0 {
@@ -115,14 +115,16 @@ func (e Event) Data() []byte {
 		} else {
 			raw = nil
 		}
-		if !bytes.HasPrefix(field, []byte("data:")) {
+		name, value, _ := bytes.Cut(field, []byte(":"))
+		if !bytes.Equal(name, []byte("data")) {
 			continue
 		}
-		if hasData {
+		if data == nil {
+			data = []byte{}
+		} else {
 			data = append(data, '\n')
 		}
-		data = append(data, fieldValue(field, "data:")...)
-		hasData = true
+		data = append(data, bytes.TrimPrefix(value, []byte(" "))...)
 	}
 	return data
 }
