@@ -12,9 +12,10 @@ from contextlib import ExitStack, nullcontext
 from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
+import httpx
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
@@ -2159,10 +2160,11 @@ class TestOldEngineTemplate:
             _check(attempt, label="baseline-r1").id
         )
 
+    @pytest.mark.django_db(transaction=True)
     def test_a_model_call_is_refused_without_reaching_the_gateway(
         self, api_client, attempt
     ):
-        with patch("simulate.services.agent_fix_models.httpx.post") as gateway:
+        with patch.object(httpx.AsyncClient, "post", new_callable=AsyncMock) as gateway:
             response = _engine(
                 api_client,
                 "post",

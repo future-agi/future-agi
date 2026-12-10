@@ -26,6 +26,7 @@ from simulate.selectors.agent_fix import (
 from simulate.services.agent_fix_runs import (
     close_fix_run,
     schedule_org_queue_changed,
+    stop_if_budget_exhausted,
 )
 from simulate.services.hosted_harness import HostedHarnessError, hash_secret
 from simulate.services.hosted_harness_diagnostics import (
@@ -384,6 +385,8 @@ def _look(fix_run_id: str, command_id: str) -> Observation:
     settled = _settled(fix_run)
     if settled is not None:
         return settled
+    if stop_if_budget_exhausted(fix_run):
+        return Observation.ENDED
     now = timezone.now()
     if now >= fix_deadline(fix_run):
         close_fix_run(
@@ -610,6 +613,8 @@ def claim(fix_run_id: str) -> Observation | None:
             if promoted:
                 schedule_epoch_update(fix_run, event="state_changed")
                 schedule_org_queue_changed(fix_run.organization_id)
+    if stop_if_budget_exhausted(fix_run):
+        return Observation.ENDED
     attempts = settings.AGENT_FIX_MAX_SANDBOX_ATTEMPTS
     if held_back:
         if timezone.now() < queue_deadline(fix_run):

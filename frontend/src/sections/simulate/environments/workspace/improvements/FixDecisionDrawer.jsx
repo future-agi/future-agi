@@ -6,6 +6,7 @@ import SideDrawer from "../../components/SideDrawer";
 import CheckLine from "./CheckLine";
 import FixStatusChip from "./FixStatusChip";
 import {
+  candidateNumber,
   checksLine,
   displayState,
   fixName,
@@ -113,7 +114,7 @@ export default function FixDecisionDrawer({ fix, open, onClose }) {
         </Typography>
         <Typography sx={{ typography: "s3", color: "text.subtitle", mb: 2 }}>
           {winner
-            ? `${fixName(fix)} · Candidate ${winner.attempt} kept`
+            ? `${fixName(fix)} · Candidate ${candidateNumber(winner, fix.candidates)} kept`
             : fixName(fix)}
         </Typography>
         <Box sx={{ ...table, p: 1.5, mb: 2 }}>
@@ -194,7 +195,7 @@ export default function FixDecisionDrawer({ fix, open, onClose }) {
                 >
                   <Typography
                     sx={{ typography: "s3", fontWeight: 600 }}
-                  >{`Candidate ${c.attempt}`}</Typography>
+                  >{`Candidate ${candidateNumber(c, fix.candidates)}`}</Typography>
                   <Typography sx={{ typography: "s3", ...num }}>
                     {c.verdict.target_pass_rate
                       ? `${pct(c.verdict.target_pass_rate[1])}%`
@@ -249,7 +250,7 @@ export default function FixDecisionDrawer({ fix, open, onClose }) {
                 >
                   <Typography
                     sx={{ typography: "s3", fontWeight: 600, mb: 0.5 }}
-                  >{`Candidate ${c.attempt}`}</Typography>
+                  >{`Candidate ${candidateNumber(c, fix.candidates)}`}</Typography>
                   {c.verdict.tiers?.length > 0 ? (
                     rejectionChecks(
                       c.verdict.tiers,

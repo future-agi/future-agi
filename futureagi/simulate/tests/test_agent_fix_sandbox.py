@@ -3,6 +3,7 @@
 import json
 import uuid
 from datetime import timedelta
+from decimal import Decimal
 from types import SimpleNamespace
 
 import httpx
@@ -14,7 +15,7 @@ from structlog.testing import capture_logs
 
 from accounts.models.organization import Organization
 from simulate.authentication import AgentFixEngineAuthentication
-from simulate.models import AgentFixRun
+from simulate.models import AgentFixRun, HostedHarnessJob
 from simulate.pydantic_schemas.agent_fix import FixRequest, Surface
 from simulate.selectors.agent_fix import is_retryable
 from simulate.services import agent_fix_sandbox
@@ -755,3 +756,87 @@ def test_an_engine_that_stopped_without_an_error_keeps_the_plain_message(
     assert fix_run.failure["message"] == (
         "the engine stopped 2 times before it finished"
     )
+
+
+@pytest.mark.parametrize("total", ["15.0000", "31.7937"])
+def test_budget_stops_an_active_baseline_and_revokes_its_engine(
+    fix_run, provider, monkeypatch, total
+):
+    fix_run.request = {**fix_run.request, "budget_usd": 15}
+    fix_run.save(update_fields=["request"])
+    launched = launch(str(fix_run.id))
+    credentials = rotate_credentials(fix_run.id)
+    checks = []
+    for cost in (Decimal(total) - 2, Decimal(0)):
+        check, _ = create_hosted_job(
+            fix_run.organization,
+            _payload(),
+            idempotency_key=str(uuid.uuid4()),
+            workspace=fix_run.workspace,
+        )
+        HostedHarnessJob.no_workspace_objects.filter(id=check.id).update(
+            fix_run=fix_run,
+            fix_cost_usd=cost,
+            state=HostedHarnessJob.State.RUNNING,
+        )
+        checks.append(check)
+    AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(spent_usd=Decimal(2))
+    canceled = []
+    monkeypatch.setattr(
+        "simulate.services.agent_fix_runs.cancel_hosted_harness_gateway_workflow",
+        canceled.append,
+    )
+
+    assert observe(str(fix_run.id), launched.command_id) == Observation.ENDED
+
+    fix_run.refresh_from_db()
+    assert fix_run.state == AgentFixRun.State.OUT_OF_BUDGET
+    assert fix_run.failure["code"] == "fix_budget_exhausted"
+    assert fix_run.token_hash == ""
+    assert provider.renewed == []
+    assert set(canceled) == {str(check.id) for check in checks}
+    for check in checks:
+        check.refresh_from_db()
+        assert check.cancel_requested_at is not None
+        assert check.state == HostedHarnessJob.State.CLEANING_UP
+    with pytest.raises(HostedHarnessError):
+        AgentFixEngineAuthentication().authenticate(
+            _engine_request(fix_run, credentials)
+        )
+    # Neither another monitor tick nor a stale retry restarts paid work.
+    assert observe(str(fix_run.id), launched.command_id) == Observation.ENDED
+    assert launch(str(fix_run.id)).observation == Observation.ENDED
+    assert len(provider.specs) == 1
+
+
+def test_budget_reservations_do_not_stop_running_work(fix_run, provider, settings):
+    settings.AGENT_FIX_WORST_CASE_USD_PER_EXECUTION = "0.05"
+    launched = launch(str(fix_run.id))
+    check, _ = create_hosted_job(
+        fix_run.organization,
+        _payload(),
+        idempotency_key=str(uuid.uuid4()),
+        workspace=fix_run.workspace,
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=check.id).update(
+        fix_run=fix_run,
+        scenario_count=100,
+        fix_cost_usd=None,
+        state=HostedHarnessJob.State.RUNNING,
+    )
+    # The whole $5 limit is reserved, but no usage has been billed yet.
+    assert observe(str(fix_run.id), launched.command_id) == Observation.RUNNING
+    AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(
+        spent_usd=Decimal("4.9999")
+    )
+    assert observe(str(fix_run.id), launched.command_id) == Observation.RUNNING
+    fix_run.refresh_from_db()
+    assert fix_run.state == AgentFixRun.State.RUNNING
+
+
+def test_budget_exhaustion_prevents_relaunching_a_lost_engine(fix_run, provider):
+    _running(fix_run, spent_usd=Decimal("5.00"))
+    assert launch(str(fix_run.id)).observation == Observation.ENDED
+    fix_run.refresh_from_db()
+    assert fix_run.state == AgentFixRun.State.OUT_OF_BUDGET
+    assert provider.specs == []
