@@ -1012,6 +1012,9 @@ class TestRunListSummary:
         assert set(oldest) == {
             "id",
             "status",
+            "agent_version",
+            "stop",
+            "status_reason",
             "environment_version",
             "suite_version",
             "pinned_agent_version",
@@ -1021,6 +1024,9 @@ class TestRunListSummary:
         }
         assert oldest["status"] == "Completed"
         assert oldest["suite_version"]["id"] == str(first.suite_version_id)
+        assert oldest["status_reason"] is None
+        assert oldest["stop"] is None
+        assert oldest["agent_version"] == "v1"
 
 
 def test_edited_case_reads_changed_test(monkeypatch):
