@@ -155,7 +155,7 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             logger.error(
                 "api_key_destroy_error",
                 error_type=type(e).__name__,
-                sanitized_exception_traceback=sanitized_exception_traceback(e),
+                exception_traceback=sanitized_exception_traceback(e),
             )
             return self._gm.bad_request("The API key could not be deleted")
 
