@@ -18,6 +18,12 @@ import {
   compares what it sends with the recording.
 */
 
+// The recorded requests include the UI only observability toggle.
+vi.mock("../../uiOnlyFeatures", async (original) => ({
+  ...(await original()),
+  SHOW_UI_ONLY_FLOWS: true,
+}));
+
 vi.mock("react-router-dom", async () => {
   const actual = await vi.importActual("react-router-dom");
   return { ...actual, useNavigate: () => vi.fn() };

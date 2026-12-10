@@ -2,7 +2,7 @@ import PropTypes from "prop-types";
 import { alpha } from "@mui/material/styles";
 import { Box } from "@mui/material";
 import CustomTooltip from "src/components/tooltip";
-import { UI_ONLY_FEATURES } from "../uiOnlyFeatures";
+import { SHOW_UI_ONLY_FLOWS, UI_ONLY_FEATURES } from "../uiOnlyFeatures";
 
 export const UI_ONLY_TOOLTIP =
   "UI only: this flow isn't wired to the API yet. It runs on sample data and builds nothing.";
@@ -12,6 +12,7 @@ export const UI_ONLY_TOOLTIP =
 // backend needs to wire it; an entry's `note` replaces the sample-data line.
 export default function UiOnlyFlag({ feature, sx }) {
   const { ask, note = UI_ONLY_TOOLTIP } = UI_ONLY_FEATURES[feature] ?? {};
+  if (!SHOW_UI_ONLY_FLOWS) return null;
   return (
     <CustomTooltip
       show

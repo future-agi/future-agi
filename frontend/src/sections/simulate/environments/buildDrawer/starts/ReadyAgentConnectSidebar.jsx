@@ -9,6 +9,7 @@ import PlatformConnectFlow from "src/sections/agent-playground/connect/PlatformC
 import { AGENT_CONNECT_ITEMS } from "src/sections/agent-playground/connect/connectSources";
 import SideDrawer from "../../components/SideDrawer";
 import ConnectSection from "../ConnectSection";
+import { connectNoteFor } from "../buildDrawerCatalog";
 
 export const READY_CONNECT_PARAM = "connectReady";
 
@@ -118,6 +119,7 @@ export default function ReadyAgentConnectSidebar({
               <ConnectSection
                 head={false}
                 items={items}
+                channelNote={connectNoteFor(modality)}
                 onPick={(item) => changeSource(item.id)}
                 availabilityNote={
                   isPending

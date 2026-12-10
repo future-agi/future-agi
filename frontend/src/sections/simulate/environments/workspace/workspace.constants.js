@@ -1,6 +1,7 @@
 // Workspace shell copy and tab metadata, ported from the designer's
 // EnvironmentWorkspace.jsx and DerivedPanels.jsx. Strings live here rather than
 // inline so the shell, the build-page in-place swap and the tests share them.
+import { uiOnlyText } from "../uiOnlyText";
 
 // The workspace views. Each has its own id, so a deep link (?tab=contract)
 // opens it. The rail shows WORKSPACE_TAB_GROUPS below, and a group with more
@@ -101,7 +102,10 @@ export const WORKSPACE_COPY = {
   back: "All environments",
   designSaved:
     "Saved as v1. Nothing runs until you connect an agent and start a run.",
-  designChatFrozen: "UI only: replying to the builder isn't wired yet",
+  designChatFrozen: uiOnlyText(
+    "UI only: replying to the builder isn't wired yet",
+    "Replying to the builder isn't available yet",
+  ),
   live: "Ready",
   awaitingApprovalLabel: "Awaiting approval",
   awaitingApprovalTooltip:
@@ -202,8 +206,10 @@ export const WORKSPACE_COPY = {
       "This environment isn't linked to a run yet. Rebuild it to run simulations.",
     detailFailed: "This environment's details didn't load. Retry them first.",
     detailLoading: "Loading this environment's details",
-    design:
+    design: uiOnlyText(
       "UI only: runs start once this environment and its agent are on the server",
+      "Runs start once this environment and its agent are on the server",
+    ),
   },
   // The env-version pin: lists every version of the world, and makes
   // another one the default.

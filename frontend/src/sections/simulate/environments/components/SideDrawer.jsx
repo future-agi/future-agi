@@ -38,6 +38,7 @@ export default function SideDrawer({
   open,
   onClose,
   width = 480,
+  maxWidth = "96vw",
   keepMounted = false,
   hideClose = false,
   beside = false,
@@ -69,7 +70,7 @@ export default function SideDrawer({
       sx={{
         "&& .MuiDrawer-paper": {
           width,
-          maxWidth: "96vw",
+          maxWidth,
           height: "100vh",
           position: "fixed",
           zIndex: 9999,
@@ -129,6 +130,12 @@ SideDrawer.propTypes = {
   open: PropTypes.bool,
   onClose: PropTypes.func,
   width: PropTypes.oneOfType([
+    PropTypes.number,
+    PropTypes.string,
+    PropTypes.object,
+  ]),
+  // Caps the paper; a drawer that is full width on a phone passes { xs: "100vw", ... }.
+  maxWidth: PropTypes.oneOfType([
     PropTypes.number,
     PropTypes.string,
     PropTypes.object,
