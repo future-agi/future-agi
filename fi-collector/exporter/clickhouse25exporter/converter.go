@@ -534,8 +534,8 @@ func spanToRow(
 
 	// Cost — Django _convert_single_span parity: a user-supplied
 	// gen_ai.cost.*/llm.cost.* value (already promoted onto hot.Cost, even an
-	// explicit 0) wins; otherwise price from tokens (litellm table → per-org
-	// CustomAIModel via the injected Pricer). A sender's billed
+	// explicit 0) wins; otherwise price from tokens (per-org CustomAIModel,
+	// then the litellm table via the injected Pricer). A sender's billed
 	// gen_ai.usage.*_cost (OpenRouter Broadcast) counts as user-supplied when
 	// no gen_ai.cost.*/llm.cost.* key is present. Each span is priced on its
 	// own attributes only, so a root that carries no cost or usage keys adds
@@ -561,14 +561,18 @@ func spanToRow(
 			"gen_ai.usage.cache_read.input_tokens", "gen_ai.usage.cache_write.input_tokens",
 			"gen_ai.usage.output_tokens.reasoning", "gen_ai.usage.reasoning.output_tokens",
 		} {
-			if _, exists := attrsNum[key]; exists {
+			// A sender may report the count as a string; Split keeps it in
+			// attrsStr, so check both maps or it would be priced as uncached.
+			_, inNum := attrsNum[key]
+			if inNum || strings.TrimSpace(attrsStr[key]) != "" {
 				unknownDetailedCost = true
 				break
 			}
 		}
 	}
 	// estimated is earned by this conversion's own pricer result, never taken
-	// from an incoming fi.cost.kind.
+	// from an incoming fi.cost.kind: a span the pricer skipped (detailed usage)
+	// or could not price stays unknown whatever label the sender sent.
 	priced := false
 	if !nonAdditive && !hot.CostUserSet && !unknownDetailedCost && pricer != nil {
 		var c float64

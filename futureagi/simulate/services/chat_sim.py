@@ -50,6 +50,20 @@ from simulate.utils.websocket_notifications import notify_simulation_update
 
 logger = structlog.get_logger(__name__)
 
+# A call in one of these states has finished: a failed send never rewrites it.
+# Same set as TERMINAL_CALL_STATUSES in alk_simulate_ingestion, kept here so
+# this module does not import that one.
+_FINISHED_CALL_STATUSES = (
+    CallExecution.CallStatus.COMPLETED,
+    CallExecution.CallStatus.FAILED,
+    CallExecution.CallStatus.CANCELLED,
+    CallExecution.CallStatus.ANALYZING,
+)
+
+# Default for a write's own start: the call's ``started_at`` as the caller
+# read it (see send_message_to_chat and finalize_chat_execution).
+_START_AS_READ = object()
+
 
 class ChatStartClaimLost(Exception):
     """Another initiate took over this call's start claim."""
@@ -91,6 +105,55 @@ def _stopped_reason(error: BaseException) -> str:
         if isinstance(cause, ChatSendRefused):
             return cause.reason
     return CHAT_STOPPED
+
+
+def _write_call_fields(call_execution: CallExecution, fence, **fields) -> None:
+    """Write ``fields`` to the call. With a ``fence`` (the filter terms of the
+    row this initiate holds: its start, and the status and close the call was
+    claimed in), the write lands only while the row still matches it, and
+    ChatStartClaimLost is raised otherwise: another initiate took the claim,
+    or the call was cancelled or closed meanwhile. Without one, a plain save
+    of those fields."""
+    if fence is not None:
+        if not CallExecution.objects.filter(id=call_execution.id, **fence).update(
+            **fields
+        ):
+            raise ChatStartClaimLost()
+    for name, value in fields.items():
+        setattr(call_execution, name, value)
+    if fence is None:
+        call_execution.save(update_fields=list(fields))
+
+
+def _fail_unless_finished(
+    call_execution: CallExecution,
+    reason: str,
+    *,
+    started_at,
+    protected=_FINISHED_CALL_STATUSES,
+) -> None:
+    """Fail the call only while it still holds this attempt's own start
+    (``started_at``, the value the attempt's start wrote or the request read;
+    None matches a call with no start) and is not in one of the
+    ``protected`` statuses (by default every finished one). A call that
+    reached such a state (concurrently, or before this failure), or that
+    another attempt started meanwhile (a retry, or a new start after a
+    rerun), is never rewritten. The caller's copy follows only when the row
+    changed."""
+    failed_at = timezone.now()
+    marked_failed = (
+        CallExecution.objects.filter(id=call_execution.id, started_at=started_at)
+        .exclude(status__in=protected)
+        .update(
+            status=CallExecution.CallStatus.FAILED,
+            ended_reason=reason,
+            ended_at=failed_at,
+        )
+    )
+    if marked_failed:
+        call_execution.status = CallExecution.CallStatus.FAILED
+        call_execution.ended_reason = reason
+        call_execution.ended_at = failed_at
 
 
 def _get_chat_service(
@@ -246,12 +309,22 @@ def initiate_chat(
     call_execution: CallExecution,
     organization: Organization,
     workspace: Workspace,
+    claimed_at=None,
     *,
     prompt_usage: PromptChatUsage | None = None,
 ) -> list[ChatMessage] | None:
-    """Initiate a chat; a stale prompt attempt cannot install its session."""
+    """Initiate a chat; a stale prompt attempt or lost start claim cannot install its session."""
     attempt = prompt_usage or _prompt_chat_attempt(call_execution)
     prior_session_id = _metadata_session_id(call_execution.call_metadata or {})
+    fence = None
+    if claimed_at is not None:
+        # The row as claimed, or as this initiate's ONGOING left it. A cancel,
+        # an outside FAILED, or a sweep that closes the call breaks the fence.
+        fence = {
+            "started_at": claimed_at,
+            "status__in": [call_execution.status, CallExecution.CallStatus.ONGOING],
+            "completed_at": call_execution.completed_at,
+        }
     try:
         # Step 1 : Check if balance is there to initiate the chat. A chat never
         # reaches a voice provider, so it builds no voice services.
@@ -273,6 +346,10 @@ def initiate_chat(
                 attempt=attempt,
                 session_id=prior_session_id,
             )
+            if fence is not None:
+                # Only this write's own FAILED, for the failure write below.
+                fence = {**fence, "status__in": [CallExecution.CallStatus.FAILED]}
+
             raise ChatUsageRefused(
                 f"Insufficient balance for call {call_execution.id}: {balance_error}"
             )
@@ -387,6 +464,12 @@ def initiate_chat(
             current = CallExecution.all_objects.select_for_update().get(
                 pk=call_execution.pk
             )
+            if fence is not None and (
+                current.started_at != fence["started_at"]
+                or current.status not in fence["status__in"]
+                or current.completed_at != fence["completed_at"]
+            ):
+                raise ChatStartClaimLost()
             startable = (CallExecution.CallStatus.ONGOING,)
             if attempt is None:
                 # An SDK chat starts from PENDING; the prompt dispatcher has
@@ -422,6 +505,11 @@ def initiate_chat(
                 "started_at",
                 "simulation_call_type",
             ]
+            if fence is not None:
+                current.ended_reason = None
+                current.ended_at = None
+                update_fields.extend(["ended_reason", "ended_at"])
+                fence = {**fence, "started_at": current.started_at}
             if current.status != CallExecution.CallStatus.ONGOING:
                 current.status = CallExecution.CallStatus.ONGOING
                 update_fields.append("status")
@@ -449,13 +537,14 @@ def initiate_chat(
             setattr(call_execution, field, getattr(current, field))
         prior_session_id = chat_session_id
 
-        ##check if test execution is pending
-        if (
-            call_execution.test_execution.status
-            == TestExecution.ExecutionStatus.PENDING
-        ):
-            call_execution.test_execution.status = TestExecution.ExecutionStatus.RUNNING
-            call_execution.test_execution.save(update_fields=["status"])
+        # Start a run still PENDING. One UPDATE, so a run stopped since the
+        # request read it is never moved back to RUNNING.
+        run = call_execution.test_execution
+        if run.status == TestExecution.ExecutionStatus.PENDING:
+            if TestExecution.objects.filter(
+                id=run.id, status=TestExecution.ExecutionStatus.PENDING
+            ).update(status=TestExecution.ExecutionStatus.RUNNING):
+                run.status = TestExecution.ExecutionStatus.RUNNING
 
         # Notify frontend so the simulation runs grid shows the new execution
         notify_simulation_update(
@@ -524,6 +613,7 @@ def run_prompt_based_conversation(
     prompt_usage = prompt_usage or _prompt_chat_attempt(call_execution)
     session_id = _metadata_session_id(call_execution.call_metadata or {})
     reserved_turn = None
+    attempt_start = call_execution.started_at
     try:
         # Create the prompt-based agent adapter
         # Get variable values from scenario row data if available
@@ -650,6 +740,7 @@ def run_prompt_based_conversation(
                 store_sync=True,
                 prompt_usage=prompt_usage,
                 prompt_turn=turn,
+                started_at=attempt_start,
             )
             reserved_turn = None
 
@@ -661,7 +752,10 @@ def run_prompt_based_conversation(
                     call_execution_id=str(call_execution.id),
                     turn=turn,
                 )
-                return True
+                # Completed only when this attempt's chat-ended write landed:
+                # a call cancelled, closed or started again meanwhile keeps
+                # that outcome, and this attempt is not a completed one.
+                return bool(chat_result.get("chat_end_recorded"))
 
             # Get simulator's response for next turn.
             # output_message is List[ChatMessage] (Pydantic models) from
@@ -683,6 +777,18 @@ def run_prompt_based_conversation(
 
             # Refresh call execution status
             call_execution.refresh_from_db()
+            if call_execution.started_at != attempt_start:
+                # Another attempt (a retry of the run, after this one
+                # outran its time limit) started the call again. The
+                # reloaded row carries that attempt's chat session: stop
+                # before a send could post this attempt's turns into it.
+                logger.info(
+                    "prompt_based_conversation_taken_over",
+                    call_execution_id=str(call_execution.id),
+                    status=call_execution.status,
+                    turn=turn,
+                )
+                return False
             if call_execution.status != CallExecution.CallStatus.ONGOING:
                 logger.info(
                     "prompt_based_conversation_stopped",
@@ -705,7 +811,9 @@ def run_prompt_based_conversation(
             call_execution_id=str(call_execution.id),
             turns_completed=turn,
         )
-        return _finalize_prompt_conversation(call_execution, prompt_usage=prompt_usage)
+        return _finalize_prompt_conversation(
+            call_execution, prompt_usage=prompt_usage, started_at=attempt_start
+        )
 
     except (PromptChatUsagePersistenceError, PromptChatUsagePublishError):
         raise
@@ -1034,11 +1142,15 @@ def send_message_to_chat(
     prompt_usage: PromptChatUsage | None = None,
     prompt_turn: int | None = None,
     sdk_send_key: uuid.UUID | None = None,
+    started_at=_START_AS_READ,
 ):
     # Capture the attempt that owns this session before accessing the provider.
     delivery_usage = prompt_usage or _prompt_chat_attempt(call_execution)
     sdk_usage = delivery_usage if prompt_usage is None else None
     chat_session_id = _metadata_session_id(call_execution.call_metadata or {})
+    own_start = (
+        call_execution.started_at if started_at is _START_AS_READ else started_at
+    )
     try:
         # Lazy import to avoid circular dependency.
         from simulate.tasks.chat_sim import _chat_message_tokens, store_chat_messages
@@ -1347,7 +1459,10 @@ def send_message_to_chat(
 
 
 def finalize_chat_execution(
-    call_execution: CallExecution, *, prompt_usage: PromptChatUsage | None = None
+    call_execution: CallExecution,
+    started_at=_START_AS_READ,
+    *,
+    prompt_usage: PromptChatUsage | None = None,
 ) -> bool:
     """Finalize a chat that reached its turn limit or ended without endCall."""
     from simulate.tasks.chat_sim import resume_prompt_terminal
@@ -1379,7 +1494,12 @@ def finalize_chat_execution(
 
 
 def _finalize_prompt_conversation(
-    call_execution: CallExecution, *, prompt_usage: PromptChatUsage | None = None
+    call_execution: CallExecution,
+    started_at=_START_AS_READ,
+    *,
+    prompt_usage: PromptChatUsage | None = None,
 ) -> bool:
     """Finalize a prompt-based conversation that hit its turn limit or returned empty."""
-    return finalize_chat_execution(call_execution, prompt_usage=prompt_usage)
+    return finalize_chat_execution(
+        call_execution, started_at=started_at, prompt_usage=prompt_usage
+    )

@@ -4,6 +4,7 @@ import importlib
 import structlog
 from rest_framework.views import APIView
 
+from tfc.host_updates.permissions import supported_installation
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import (
     ApiTextErrorResponseSerializer,
@@ -12,6 +13,7 @@ from tfc.utils.api_serializers import (
 from tfc.utils.email import email_delivery_configured
 from tfc.utils.general_methods import GeneralMethods
 from tfc.views import deployment_mode
+from tracer.utils.sdk_urls import sdk_urls
 
 logger = structlog.get_logger(__name__)
 
@@ -96,9 +98,9 @@ class DeploymentInfoView(APIView):
     """Public deployment-mode probe used by the frontend to gate UI.
 
     Returns ``{"mode": "oss"|"ee"|"cloud", "total_spend_budgets_enforced":
-    bool, "budget_notices_delivered": bool}``. No auth — public config: the
-    two booleans describe the installed billing package, not any
-    organization's data.
+    bool, "budget_notices_delivered": bool, "host_update_status": bool,
+    "sdk_urls": dict|None}``. No auth — public config: the first-run screen
+    reads sdk_urls before anyone has signed in.
     """
 
     authentication_classes = []
@@ -113,4 +115,12 @@ class DeploymentInfoView(APIView):
     def get(self, request, *args, **kwargs):
         mode = deployment_mode.get_deployment_mode()
         gm = GeneralMethods(request)
-        return gm.success_response({"mode": mode, **budget_support()})
+        return gm.success_response(
+            {
+                "mode": mode,
+                **budget_support(),
+                "host_update_status": supported_installation() is not None,
+                # A Cloud mode never carries URLs, whatever the settings say.
+                "sdk_urls": None if mode == "cloud" else sdk_urls(),
+            }
+        )

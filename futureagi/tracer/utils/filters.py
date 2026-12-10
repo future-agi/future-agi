@@ -1037,22 +1037,18 @@ class FilterEngine:
         return combined_q, annotations
 
     @staticmethod
-    def get_sql_filter_conditions_for_system_metrics(filters, query, params):
+    def get_sql_filter_conditions_for_system_metrics(filters, query):
         """
         Converts filter conditions into SQL WHERE conditions for evaluation metrics.
 
-        Each value goes into ``params`` (appended in order) behind a ``%s``
+        Each value goes into ``params`` (returned alongside the query) behind a ``%s``
         placeholder, never into the SQL text. Unknown columns and operators
         add no condition.
-
-        :param filters: List of filter conditions in the expected format.
-        :param query: Base SQL query to which filter conditions should be applied.
-        :param params: The query's parameter list; values are appended to it.
-        :return: Modified SQL query with appended WHERE conditions.
         """
-
         if not filters:
             return query, []
+
+        params = []
 
         # Map filter operations to SQL syntax
         operator_map = {
@@ -1397,38 +1393,6 @@ class FilterEngine:
         if conditions:
             return " WHERE " + " AND ".join(conditions), params
         return None, []
-
-    @staticmethod
-    def get_sql_filter_conditions_for_eval_metrics(filters, query, params):
-        """WHERE conditions and a HAVING clause for eval metric filters.
-
-        Values go into ``params`` (WHERE values, appended in order) and into the
-        returned HAVING parameter list, behind ``%s`` placeholders, never into
-        the SQL text. A metric column id must be a UUID and a number filter's
-        values numbers; any other filter adds nothing.
-
-        Returns ``(query, having, having_params)``; ``having`` is ``None`` when
-        no HAVING clause applies.
-        """
-        conditions = []
-        having = None
-        having_params = []
-
-        number_operators = {
-            "greater_than": ">",
-            "less_than": "<",
-            "equals": "=",
-            "not_equals": "<>",
-        }
-
-        def _number(value):
-            if isinstance(value, bool):
-                return None
-            try:
-                number = float(value)
-            except (TypeError, ValueError):
-                return None
-            return number if number == number else None  # NaN is not a number
 
     @staticmethod
     def _numeric_filter_operands(filter_op, filter_value):

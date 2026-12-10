@@ -104,7 +104,7 @@ config:
   telemetry: true
   # -- [FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS] opt-in: `true` adds the emails and email domains of the owner, admin and staff/superuser accounts (`users[]` with `email` and `domain`) to the deployment telemetry registration. Off by default: the registration carries no emails, and with telemetry on and email sharing off an install that registered with them re-registers once without them.
   telemetryShareAdminEmails: false
-  # -- [RECAPTCHA_ENABLED] reCAPTCHA on sign-up, login and token refresh, for every Host but localhost. Needs `secrets.extra.RECAPTCHA_SECRET_KEY` (without it every such login is refused) and a frontend image built with VITE_GOOGLE_SITE_KEY (a build-time setting: the published image has none, so its logins fail).
+  # -- [RECAPTCHA_ENABLED] reCAPTCHA on sign-up, login and token refresh, for every Host but localhost. Needs `secrets.extra.RECAPTCHA_SECRET_KEY` (without it every such login is refused) and a frontend site key, VITE_GOOGLE_SITE_KEY, built into the image or set in the frontend container environment (the published image has none built in, so without one its logins fail).
   recaptcha: false
   # -- [OTEL_ENABLED] export the platform's own traces over OpenTelemetry (configure OTEL_* in `config.extraEnv`).
   otel: false

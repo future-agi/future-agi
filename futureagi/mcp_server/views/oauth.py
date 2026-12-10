@@ -6,11 +6,12 @@ import structlog
 from django.db import DatabaseError, transaction
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.authentication import decrypt_message
 from accounts.permissions import RequiresIndependentAuth
 from mcp_server.constants import TOOL_GROUPS
 from mcp_server.exceptions import RateLimitBackendUnavailableError
@@ -19,7 +20,7 @@ from mcp_server.models.oauth_client import MCPOAuthClient
 from mcp_server.models.oauth_code import MCPOAuthCode
 from mcp_server.models.tool_config import MCPToolGroupConfig
 from mcp_server.oauth_utils import (
-    decrypt_oauth_token,
+    SCOPED_REFRESH_TOKEN_TYPE,
     generate_authorization_code,
     generate_oauth_token,
     generate_refresh_token,
@@ -86,6 +87,18 @@ def _redirect_uri_is_usable(client, redirect_uri):
         logger.warning("mcp_oauth_redirect_uri_not_allowed", client_id=client.client_id)
         return False
     return True
+
+
+def _consent_redirect(redirect_uri, **params):
+    # The validated callback has no fragment. Append to its query verbatim so
+    # repeated keys, empty values and the client's encoding are preserved.
+    separator = "&" if "?" in redirect_uri else "?"
+    return Response(
+        {
+            "status": True,
+            "result": {"redirect_url": f"{redirect_uri}{separator}{urlencode(params)}"},
+        }
+    )
 
 
 def _oauth_validation_error_response(errors):
@@ -243,13 +256,7 @@ class MCPOAuthConsentView(APIView):
 
         # Denied
         if not approved:
-            params = urlencode({"error": "access_denied", "state": state})
-            return Response(
-                {
-                    "status": True,
-                    "result": {"redirect_url": f"{redirect_uri}?{params}"},
-                }
-            )
+            return _consent_redirect(redirect_uri, error="access_denied", state=state)
 
         # Approved — generate authorization code
         code_value = generate_authorization_code()
@@ -264,20 +271,13 @@ class MCPOAuthConsentView(APIView):
             state=state,
         )
 
-        params = urlencode({"code": code_value, "state": state})
         logger.info(
             "oauth_code_issued",
             client_id=client_id,
             user_id=str(user.id),
             scope=selected_groups,
         )
-
-        return Response(
-            {
-                "status": True,
-                "result": {"redirect_url": f"{redirect_uri}?{params}"},
-            }
-        )
+        return _consent_redirect(redirect_uri, code=code_value, state=state)
 
 
 class MCPOAuthTokenView(APIView):
@@ -507,6 +507,7 @@ class MCPOAuthTokenView(APIView):
             user_id=auth_code.user.id,
             org_id=auth_code.organization.id,
             client_id=client_id,
+            scope=auth_code.scope,
         )
 
         # Repeat all binding predicates on the write; never update by pk alone.
@@ -532,12 +533,9 @@ class MCPOAuthTokenView(APIView):
 
         clear_invalid_token_attempts(request)
 
-        # Set enabled tool groups from consent scope
-        config, _ = MCPToolGroupConfig.no_workspace_objects.get_or_create(
-            connection=connection,
-        )
-        config.enabled_groups = auth_code.scope
-        config.save(update_fields=["enabled_groups"])
+        # Initialize dashboard defaults if needed. Consent belongs to this grant,
+        # not to the connection shared with other clients.
+        MCPToolGroupConfig.no_workspace_objects.get_or_create(connection=connection)
 
         logger.info(
             "oauth_token_issued",
@@ -570,14 +568,32 @@ class MCPOAuthTokenView(APIView):
         if error_response is not None:
             return error_response
 
-        # Decrypt and validate refresh token
-        payload = decrypt_oauth_token(refresh_token)
-        if not payload or payload.get("type") != "mcp_refresh":
+        try:
+            payload = decrypt_message(refresh_token)
+        except AuthenticationFailed:
+            payload = {}
+
+        if payload.get("type") == "mcp_refresh":
+            # A retry with a server-issued, retired token is not a failed guess.
+            log_token_warning(
+                request,
+                "mcp_oauth_token_reauthorization_required",
+                reason="retired_refresh_token_type",
+            )
+            return Response(
+                {
+                    "error": "invalid_grant",
+                    "error_description": "Authorize again to renew this grant",
+                },
+                status=400,
+            )
+        if payload.get("type") != SCOPED_REFRESH_TOKEN_TYPE:
             return self._invalid_token_response(
                 request,
                 error="invalid_grant",
                 status=400,
                 reason="invalid_refresh_token",
+                error_description="Authorize again to renew this grant",
             )
 
         if payload.get("client_id") != client_id:
@@ -627,14 +643,17 @@ class MCPOAuthTokenView(APIView):
                 reason="refresh_account_inactive",
             )
 
+        # A malformed scope cannot be reconstructed from dashboard settings.
+        scope = payload.get("scope")
+        if not isinstance(scope, list) or not all(isinstance(s, str) for s in scope):
+            return self._invalid_token_response(
+                request,
+                error="invalid_grant",
+                status=400,
+                reason="refresh_grant_scope_missing",
+                error_description="Authorize again to renew this grant",
+            )
         clear_invalid_token_attempts(request)
-
-        # Get current scope from tool config
-        try:
-            config = connection.tool_config
-            scope = config.enabled_groups
-        except MCPToolGroupConfig.DoesNotExist:
-            scope = []
 
         # Generate new access token
         access_token, expires_at = generate_oauth_token(

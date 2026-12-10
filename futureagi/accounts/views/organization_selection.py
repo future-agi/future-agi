@@ -339,21 +339,22 @@ class SwitchOrganizationView(APIView):
                 )
                 # Ensure workspace membership
                 org_role = user.get_organization_role(organization)
-                ws_role = RoleMapping.get_workspace_role(org_role or "Member")
-                issue_membership(
-                    WorkspaceMembership.no_workspace_objects,
-                    "get_or_create",
-                    workspace=ws,
-                    user=user,
-                    defaults={
-                        "role": ws_role,
-                        "invited_by": user,
-                        "is_active": True,
-                        "organization_membership": resolve_org_membership(
-                            user, organization
-                        ),
-                    },
-                )
+                if org_role is not None:
+                    ws_role = RoleMapping.get_workspace_role(org_role)
+                    issue_membership(
+                        WorkspaceMembership.no_workspace_objects,
+                        "get_or_create",
+                        workspace=ws,
+                        user=user,
+                        defaults={
+                            "role": ws_role,
+                            "invited_by": user,
+                            "is_active": True,
+                            "organization_membership": resolve_org_membership(
+                                user, organization
+                            ),
+                        },
+                    )
                 return resolve_user_workspace(user, organization)
         except Exception as e:
             logger.error(f"Failed to create default workspace: {e}")

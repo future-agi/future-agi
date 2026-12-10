@@ -121,9 +121,11 @@ def _decrypt_secrets(encrypted_blob):
 
 
 class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
-    scope = _GlobalScopeField(required=False, help_text=_SCOPE_HELP)
-    applied_keys = serializers.JSONField(read_only=True, help_text=_APPLIED_HELP)
-    applied_projects = serializers.JSONField(read_only=True, help_text=_APPLIED_HELP)
+    scope = serializers.ChoiceField(
+        choices=AgentccGuardrailPolicy.SCOPE_CHOICES, required=False
+    )
+    applied_keys = serializers.JSONField(required=False)
+    applied_projects = serializers.JSONField(required=False)
 
     class Meta:
         model = AgentccGuardrailPolicy

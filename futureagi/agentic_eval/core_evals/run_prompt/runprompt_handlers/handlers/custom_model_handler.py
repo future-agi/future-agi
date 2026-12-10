@@ -242,6 +242,7 @@ class CustomModelHandler(BaseModelHandler):
             token_usage=token_usage,
             fallback_pricing=fallback_pricing,
             organization_id=self.context.organization_id,
+            custom_endpoint=True,
         )
 
         return estimated_prompt_tokens, estimated_completion_tokens, cost_dict

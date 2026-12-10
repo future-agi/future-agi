@@ -98,8 +98,8 @@ class AmendReceipt(TypedDict):
     scenario: str
     outcome: str
     why: str
-    code: NotRequired[str]
-    field: NotRequired[str | None]
+    code: str
+    field: str | None
     problems: NotRequired[list[FaultProblem]]
 
 
@@ -1150,6 +1150,12 @@ def serialize_job(
         job=job
     ).first()
     public_metadata = _metadata_for_read(job)
+    if public_metadata.get("customization"):
+        from simulate.services.harness_releases import recoverable_customization
+
+        public_metadata["customization_can_continue"] = recoverable_customization(
+            job, conversation
+        )
     consumption = harness_consumption(job, turn_totals=turn_totals)
     return {
         "job": {
@@ -2495,6 +2501,15 @@ class HostedHarnessProvider:
                 {"detail": "Idempotency-Key header is required"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        # The job stores the key as sent, so one too long to store is refused here
+        # rather than failing the insert as a scheduler outage.
+        key_limit = HostedHarnessJob._meta.get_field("idempotency_key").max_length
+        if key_limit is not None and len(idempotency_key) > key_limit:
+            detail = f"Idempotency-Key header must be at most {key_limit} characters"
+            return Response(
+                build_error_envelope(detail, status_code=400),
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         return self._submit(
             request, organization, request.validated_data, idempotency_key
         )
@@ -2710,6 +2725,7 @@ class HostedHarnessProvider:
         from simulate.services.harness_releases import (
             continue_customization,
             customization_of,
+            recoverable_customization,
             resuming_customization,
         )
         from simulate.services.harness_usage import require_harness_authoring
@@ -2729,7 +2745,10 @@ class HostedHarnessProvider:
             _public_base_url(request)
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
-        if job.state == HostedHarnessJob.State.PARKED:
+        resumable = (
+            job.state == HostedHarnessJob.State.PARKED or recoverable_customization(job)
+        )
+        if resumable:
             try:
                 require_harness_authoring(str(job.organization_id))
             except Exception as exc:
@@ -2738,7 +2757,7 @@ class HostedHarnessProvider:
                     return response
                 raise
         try:
-            if job.state == HostedHarnessJob.State.PARKED:
+            if resumable:
                 _refuse_while_workflow_exits(job)
             job, queued = continue_customization(job)
         except HostedHarnessError as exc:
@@ -4590,6 +4609,9 @@ class HostedHarnessProvider:
         labels = scenario_labels(job)
 
         from simulate.models.harness_quality_review import QualityReviewStatus
+        from simulate.selectors.evidence_import import (
+            scenario_provenance as evidence_scenario_provenance,
+        )
         from simulate.selectors.harness_named_suites import (
             latest_scenario_digests,
             page_named_suite_members,
@@ -4613,6 +4635,7 @@ class HostedHarnessProvider:
         page_keys = [one.scenario_key for one in page]
         tagged = tags_by_key(job, page_keys)
         citations = visible_citations(request, job, page)
+        origins = evidence_scenario_provenance(job, page_keys)
         is_environment = job.environment_id is None
         all_filtered_keys = (
             list(queryset.values_list("scenario_key", flat=True))
@@ -4697,6 +4720,7 @@ class HostedHarnessProvider:
                 **row,
                 "tags": tagged.get(one.scenario_key, []),
                 "source_citations": citations.get(one.scenario_key, []),
+                "evidence_origin": origins.get(one.scenario_key),
                 "recent_runs": recent_runs.get(one.scenario_key, []),
                 "provenance_source": scenario_provenance["provenance_source"],
                 "added_by": scenario_provenance["added_by"],
@@ -5064,6 +5088,8 @@ class HostedHarnessProvider:
                                     "scenario": name,
                                     "outcome": "refused",
                                     "why": f"{field} are what the checks are proved against, so they need a re-proof",
+                                    "code": "needs_rework",
+                                    "field": field,
                                 }
                             )
                             continue
@@ -5090,6 +5116,18 @@ class HostedHarnessProvider:
                             }
                         )
                         continue
+                    value_problem = _scenario_value_problem(field, change.get("value"))
+                    if value_problem:
+                        receipts.append(
+                            {
+                                "scenario": name,
+                                "outcome": "refused",
+                                "why": value_problem,
+                                "code": "edit_invalid",
+                                "field": field,
+                            }
+                        )
+                        continue
                     if field == "sources":
                         from simulate.services.harness_scenario_sources import (
                             source_problems,
@@ -5104,6 +5142,8 @@ class HostedHarnessProvider:
                                     "scenario": name,
                                     "outcome": "refused",
                                     "why": problems[0],
+                                    "code": "edit_invalid",
+                                    "field": field,
                                 }
                             )
                             continue
@@ -5116,6 +5156,8 @@ class HostedHarnessProvider:
                                 "scenario": name,
                                 "outcome": "refused",
                                 "why": "must_pass must be true or false",
+                                "code": "edit_invalid",
+                                "field": field,
                             }
                         )
                         continue
@@ -5133,6 +5175,8 @@ class HostedHarnessProvider:
                                     "scenario": name,
                                     "outcome": "refused",
                                     "why": problems[0],
+                                    "code": "edit_invalid",
+                                    "field": field,
                                 }
                             )
                             continue
@@ -6474,6 +6518,29 @@ def _same_field_value(document: dict[str, Any], field: str, value: Any) -> bool:
         return False
     held = json.dumps(document[field], sort_keys=True, default=str)
     return held == json.dumps(value, sort_keys=True, default=str)
+
+
+def _scenario_value_problem(field: str, value: Any) -> str | None:
+    """Why a scenario field cannot take this value, or None when it can.
+
+    Checked here because the harness's own scenario checks are not installed on the
+    web backend, and a document the runner cannot load must not be saved.
+    """
+    if field == "max_turns":
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            return "max_turns must be a whole number of at least 1"
+    elif field == "keywords":
+        if not isinstance(value, list) or not all(
+            isinstance(one, str) for one in value
+        ):
+            return "keywords must be a list of words"
+    elif field == "background_noise":
+        if not isinstance(value, bool | str):
+            return "background_noise must be a sound bed name, or on or off"
+    elif field == "tests":
+        if not isinstance(value, str) or not value.strip():
+            return "tests must say what the scenario checks"
+    return None
 
 
 def uncovered_levels(job: HostedHarnessJob) -> UncoveredLevels:

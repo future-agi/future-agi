@@ -5,10 +5,13 @@ can contain newlines and need not be UTF-8. Unknown inputs widen the plan.
 """
 
 import hashlib
+import io
 import json
 import os
 import re
 import subprocess
+import sys
+import zipfile
 from functools import cache
 from pathlib import Path
 
@@ -50,6 +53,10 @@ PIN_INPUTS = {
     b"futureagi/code-executor/requirements.sandbox.txt",
 }
 SUITES = ("backend", "metrics", "any", "collector", "ordinary_update")
+# The batch train's rollup branches. A rollup always runs its suite in full.
+ROLLUP_PREFIX = "chore/devflow-train-"
+# The artifact Backend CI's candidate-receipt job uploads on a green run.
+BACKEND_RECEIPT = "ci-candidate-backend-attempt-{}"
 # The paths for which a pull request runs Update CI's ordinary jobs. It is the
 # workflow's push path list (test_ci_scope.py keeps the two equal). Pull
 # requests start the workflow on dev's list, this list without the host-update
@@ -323,6 +330,107 @@ def changes(base, head):
     return set(data.split(b"\0")[:-1])
 
 
+def own_diff(start, head):
+    """sha256 of the pull request's own change, from its merge base to its head.
+
+    The raw tree diff names the mode and the whole blob before and after for
+    every path the pull request touches, so an equal hash means each of those
+    files is byte-identical on both sides, and the set of paths is the same.
+    """
+    return hashlib.sha256(
+        git("diff-tree", "-r", "-z", "--raw", "--full-index", "--no-renames", start, head)
+    ).hexdigest()
+
+
+def carry_source(previous, base, head, digest, metrics):
+    """The green run whose backend verdict this push keeps, else None.
+
+    Only when the new head is one merge of the previous head with a commit
+    of the base branch, and the pull request's own patch is byte-identical
+    to the one that run tested with the private package. The new candidate
+    then differs from the tested one only in files the pull request does
+    not touch, all from dev, and the merge queue tests those.
+    """
+    receipt = previous["receipt"]
+    before = previous["before"]
+    if not isinstance(receipt, dict):
+        return None
+    expected = {
+        "schema": 1,
+        "kind": "backend",
+        "scope": "internal",
+        "pr": previous["pr"],
+        "head_sha": before,
+        "base_ref": "dev",
+        "own_diff_sha256": digest,
+        "run_id": previous["run_id"],
+        "run_attempt": previous["run_attempt"],
+    }
+    if any(receipt.get(key) != value for key, value in expected.items()):
+        return None
+    # A run that skipped the Metrics legs cannot excuse a run that needs them.
+    # Today a pull request runs both or neither; #7543 lets it skip Metrics.
+    if metrics and receipt.get("metrics") is not True:
+        return None
+    parents = git("show", "-s", "--format=%P", head).decode().split()
+    if (
+        len(parents) != 2
+        or parents[0] != before
+        or subprocess.call(["git", "merge-base", "--is-ancestor", parents[1], base])
+        != 0
+    ):
+        return None
+    return previous["run_id"]
+
+
+def previous_receipt(api, repo, before):
+    """The receipt of the newest Backend CI pull request run on `before`.
+
+    None unless that run ended green in its latest attempt and recorded
+    exactly one receipt whose bytes match the artifact digest.
+    """
+    root = f"repos/{repo}/actions"
+    runs = json.loads(
+        api(
+            f"{root}/workflows/backend-ci.yml/runs"
+            f"?event=pull_request&head_sha={before}&per_page=20"
+        )
+    )["workflow_runs"]
+    run = max(
+        (r for r in runs if r["head_sha"] == before and r["event"] == "pull_request"),
+        key=lambda r: (r["created_at"], r["id"]),
+        default=None,
+    )
+    if run is None or (run["status"], run["conclusion"]) != ("completed", "success"):
+        return None
+    name = BACKEND_RECEIPT.format(int(run["run_attempt"]))
+    listing = json.loads(api(f"{root}/runs/{int(run['id'])}/artifacts?name={name}"))
+    found = [a for a in listing["artifacts"] if a["name"] == name and not a["expired"]]
+    if len(found) != 1:
+        return None
+    raw = api(f"{root}/artifacts/{int(found[0]['id'])}/zip")
+    if found[0]["digest"] != "sha256:" + hashlib.sha256(raw).hexdigest():
+        return None
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        if archive.namelist() != ["receipt.json"]:
+            return None
+        receipt = json.loads(archive.read("receipt.json"))
+    if not isinstance(receipt, dict):
+        return None
+    return {
+        "before": before,
+        "run_id": int(run["id"]),
+        "run_attempt": int(run["run_attempt"]),
+        "receipt": receipt,
+    }
+
+
+def gh_api(endpoint):
+    return subprocess.run(
+        ["gh", "api", endpoint], capture_output=True, check=True, timeout=20
+    ).stdout
+
+
 def landed_changes(landed, head):
     """A merge group's paths since the target branch's landed tip, or None.
 
@@ -345,20 +453,47 @@ def landed_changes(landed, head):
         return None
 
 
-def rehearsal_inputs(paths):
+def update_safety_declared(commit):
+    """Whether a migration at `commit` carries an UPDATE_SAFETY declaration.
+
+    scripts/check_update_safety.py (Backend CI's required update-safety job)
+    demands one for every migration that is a risk to an upgrade. A file it
+    cannot read counts as declared, so the rehearsal runs.
+    """
+
+    def declared(path):
+        try:
+            source = subprocess.check_output(
+                ["git", "cat-file", "blob", commit.encode() + b":" + path],
+                stderr=subprocess.DEVNULL,
+            )
+        except subprocess.CalledProcessError:
+            return True
+        # check_update_safety.py accepts a plain and an annotated assignment.
+        return re.search(rb"^UPDATE_SAFETY\s*[:=]", source, re.M) is not None
+
+    return declared
+
+
+def rehearsal_inputs(paths, declared=lambda path: True):
     """(tooling, built): what the two Real rehearsals take from the candidate.
 
     tooling is what both execute: bin/update with deploy/update, the
     acceptance driver and every module it imports from scripts/ (the manifest
     generator, the qualifier and its update_rehearsal_* modules;
     test_ci_scope.py walks those imports), the Compose files, and the action
-    and workflow that set the jobs up.
+    and workflow that set the jobs up. This file and
+    scripts/update-rehearsal-decision.sh are not: Update CI reads both from
+    the base, so a candidate's copy never runs in its own rehearsal.
 
-    built is what only latest-stable -> PR takes: it builds five images from
-    the candidate and boots the Standalone one on real data. The list is a
-    choice, not a derivation: the rest of the product source is in those
-    images too and waits for the nightly run, because a three-hour job on
-    every backend change is what this decision exists to avoid.
+    built is what only latest-stable -> PR takes from the update path: the
+    images it builds (Dockerfiles, ignore files, entrypoints), what the boot
+    installs, the chart it packages, and a migration that `declared` (an
+    UPDATE_SAFETY declaration) marks as a risk to an upgrade. The list is a
+    choice, not a derivation: other migrations, the settings, the locked
+    dependencies and the rest of the product source are in those images too
+    and wait for the push to dev and the nightly run, because a three-hour
+    job on every backend change is what this decision exists to avoid.
     """
     tooling = built = False
     for path in paths:
@@ -371,10 +506,8 @@ def rehearsal_inputs(paths):
                 b"scripts/check_update_safety.py",
                 b"scripts/rehearse_update_compatibility.py",
                 b"scripts/build_update_compatibility_proof.py",
-                b"scripts/update-rehearsal-decision.sh",
                 b"deploy/tests/test_update_e2e_automatic.py",
                 b".github/workflows/update-ci.yml",
-                b".github/scripts/ci_scope.py",
                 *UPDATER_SCHEMAS,
             }
             or re.fullmatch(rb"scripts/update_rehearsal_[^/]*\.py", path) is not None
@@ -388,10 +521,9 @@ def rehearsal_inputs(paths):
             is not None
         )
         built |= (
-            path == b"futureagi/uv.lock"
-            or path.startswith(b"futureagi/tfc/settings/")
-            or path.startswith(b"futureagi/")
+            path.startswith(b"futureagi/")
             and b"/migrations/" in path
+            and declared(path)
             or name.lower().startswith(b"dockerfile")
             or name.endswith((b".dockerignore", b"entrypoint.sh"))
             or path.startswith(BOOT_INPUTS)
@@ -411,6 +543,7 @@ def plan(
     landed=None,
     group_scope=False,
     backend_to_queue=False,
+    previous=None,
 ):
     sha(tested)
     if git("rev-parse", "HEAD").decode().strip() != tested:
@@ -419,6 +552,7 @@ def plan(
     candidate = event in ("merge_group", "pull_request")
     start = None
     paths = None
+    digest = None
     if candidate:
         sha(base)
         sha(head)
@@ -455,6 +589,11 @@ def plan(
                 )
             except (subprocess.CalledProcessError, ValueError):
                 pass
+            if event == "pull_request" and paths is not None:
+                try:
+                    digest = own_diff(start, head)
+                except subprocess.CalledProcessError:
+                    pass  # No hash: this run records none and carries none.
     proposed = paths is None or bool(paths - METADATA)
     active = mode == "qualified" and candidate
     # No metadata-only narrowing until a trusted repository variable opts in.
@@ -472,7 +611,30 @@ def plan(
     )
     if backend_left:
         flags["backend"] = flags["metrics"] = False
-    tooling, built = (True, True) if paths is None else rehearsal_inputs(paths)
+    # main() hands a receipt only to a pull request into dev from this
+    # repository: not a fork, not a rollup, no ci:full. A migration keeps the
+    # run: a dev merge can add a second latest migration to the same app,
+    # which only the plan job checks.
+    carried = None
+    if (
+        previous is not None
+        and backend_to_queue
+        and event == "pull_request"
+        and flags["backend"]
+        and digest is not None
+        and not any(b"/migrations/" in path for path in paths)
+    ):
+        try:
+            carried = carry_source(previous, base, head, digest, flags["metrics"])
+        except (subprocess.CalledProcessError, KeyError, TypeError, ValueError):
+            carried = None
+    if carried is not None:
+        flags["backend"] = flags["metrics"] = False
+    tooling, built = (
+        (True, True)
+        if paths is None
+        else rehearsal_inputs(paths, update_safety_declared(tested))
+    )
     # Group member labels are not available here. A group may carry a forced
     # Standalone proof even for metadata-only changes.
     flags["any"] |= event == "merge_group" or standalone
@@ -524,6 +686,10 @@ def plan(
         "proposed": proposed,
         "forced_standalone": standalone or event == "merge_group",
         "backend_left_to_queue": backend_left,
+        # The pull request's own patch, for the receipt; None when unknown.
+        "own_diff_sha256": digest,
+        # The run whose green backend verdict this push keeps, else None.
+        "backend_carried_from": carried,
         "flags": flags,
         "reason": (
             "full control"
@@ -557,7 +723,46 @@ def merge_queue_only_e2e(flags, event, base_ref, opt_in, standalone):
     return False
 
 
+def carry_candidate(env, backend_to_queue):
+    """The previous head's green receipt when this push may keep it, else None.
+
+    Only Backend CI's own run for a push to a pull request from this
+    repository into dev, not a rollup, without ci:full and with neither
+    switch set (BACKEND_FULL_ON_PULL_REQUESTS=on, BACKEND_CARRY=off). Only
+    a push (synchronize) payload names the previous head in BEFORE_SHA. It
+    reads nothing in any other case. A failed read runs the suite.
+    """
+    before = env.get("BEFORE_SHA", "")
+    if not (
+        backend_to_queue
+        and env.get("GITHUB_EVENT_NAME") == "pull_request"
+        and env.get("GITHUB_WORKFLOW") == "Backend CI"
+        and env.get("GITHUB_REPOSITORY")
+        and env.get("PR_HEAD_REPO") == env["GITHUB_REPOSITORY"]
+        and not env.get("GITHUB_HEAD_REF", ROLLUP_PREFIX).startswith(ROLLUP_PREFIX)
+        and env.get("BACKEND_CARRY") != "off"
+        and re.fullmatch(r"[1-9][0-9]*", env.get("PR_NUMBER", ""))
+        and re.fullmatch(r"[0-9a-f]{40}", before)
+        and before != "0" * 40
+    ):
+        return None
+    try:
+        found = previous_receipt(gh_api, env["GITHUB_REPOSITORY"], before)
+    except Exception as exc:  # noqa: BLE001 - an unread receipt runs the suite
+        sys.stderr.write(f"Backend carry: no receipt read ({type(exc).__name__})\n")
+        return None
+    return found and {**found, "pr": int(env["PR_NUMBER"])}
+
+
 def main():
+    # Only Backend CI (alone or called by Retarget proof) reads the ci:full
+    # label and says "false"; any other caller, or a failed label read,
+    # keeps the backend suite.
+    backend_to_queue = (
+        os.environ.get("GITHUB_BASE_REF") == "dev"
+        and os.environ.get("CI_FULL_LABEL") == "false"
+        and os.environ.get("BACKEND_FULL_ON_PULL_REQUESTS") != "on"
+    )
     p = plan(
         os.environ["GITHUB_EVENT_NAME"],
         os.environ["GITHUB_SHA"],
@@ -567,12 +772,8 @@ def main():
         os.environ.get("STANDALONE_LABEL") == "true",
         os.environ.get("LANDED_BASE_SHA", ""),
         group_scope=os.environ.get("MERGE_GROUP_SCOPE") == "on",
-        # Only Backend CI (alone or called by Retarget proof) reads the
-        # ci:full label and says "false"; any other caller, or a failed label
-        # read, keeps the backend suite.
-        backend_to_queue=os.environ.get("GITHUB_BASE_REF") == "dev"
-        and os.environ.get("CI_FULL_LABEL") == "false"
-        and os.environ.get("BACKEND_FULL_ON_PULL_REQUESTS") != "on",
+        backend_to_queue=backend_to_queue,
+        previous=carry_candidate(os.environ, backend_to_queue),
     )
     p["e2e_in_merge_queue_only"] = merge_queue_only_e2e(
         p["flags"],

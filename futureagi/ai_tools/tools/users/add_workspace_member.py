@@ -15,7 +15,11 @@ class AddWorkspaceMemberInput(PydanticBaseModel):
     user_id: UUID = Field(description="UUID of the user to add")
     role: str = Field(
         default="workspace_member",
-        description="Role to assign: workspace_admin, workspace_member, or workspace_viewer",
+        description=(
+            "Role to assign: workspace_admin, workspace_member, or "
+            "workspace_viewer. An organization role (Owner, Admin, Member, "
+            "Viewer) is stored as the matching workspace role."
+        ),
     )
 
 
@@ -39,7 +43,17 @@ class AddWorkspaceMemberTool(BaseTool):
             Workspace,
             WorkspaceMembership,
         )
+        from accounts.services.organization_access import (
+            is_organization_admin,
+            membership_level,
+        )
+        from accounts.services.workspace_membership import (
+            UnknownWorkspaceRole,
+            workspace_role_and_level,
+        )
         from accounts.utils import resolve_org_role
+        from tfc.constants.levels import Level
+        from tfc.permissions.utils import can_invite_at_level
 
         org = context.organization
         actor = context.user
@@ -55,6 +69,20 @@ class AddWorkspaceMemberTool(BaseTool):
             return ToolResult.error(
                 "You do not have permission to add workspace members. "
                 "Only Owner or Admin roles can add members to workspaces.",
+                error_code="PERMISSION_DENIED",
+            )
+
+        try:
+            role, level = workspace_role_and_level(params.role)
+        except UnknownWorkspaceRole as error:
+            return ToolResult.error(str(error), error_code="VALIDATION_ERROR")
+        # The requested role grants at most the actor's own organization level,
+        # as for invite_users, even though it is stored as a workspace role.
+        if not can_invite_at_level(
+            membership_level(actor, org), Level.STRING_TO_LEVEL[params.role]
+        ):
+            return ToolResult.error(
+                "You can't give someone a role above your own.",
                 error_code="PERMISSION_DENIED",
             )
 

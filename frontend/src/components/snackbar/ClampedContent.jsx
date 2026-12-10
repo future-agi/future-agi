@@ -1,5 +1,9 @@
-import React, { forwardRef, useLayoutEffect } from "react";
+import React, { forwardRef, useLayoutEffect, useState } from "react";
 import PropTypes from "prop-types";
+import {
+  AUTH_REPLAY_MASK_CLASS,
+  isMandatoryReplayBlockedPath,
+} from "src/utils/sessionReplayPolicy";
 import {
   EXIT_TRANSITION_MS,
   SNACKBAR_AUTO_HIDE_MS,
@@ -22,6 +26,11 @@ const ClampedContent = forwardRef(function ClampedContent(props, ref) {
     const t = setInterval(syncToastPlacement, PLACE_EVERY_MS);
     return () => clearInterval(t);
   }, []);
+  // Toasts render outside the page roots; on pages that session replay must
+  // not show, mask their text too. Decided once, when the toast appears.
+  const [maskInReplay] = useState(() =>
+    isMandatoryReplayBlockedPath(globalThis.window?.location?.pathname),
+  );
   const life =
     (Number.isFinite(autoHideDuration)
       ? autoHideDuration
@@ -30,7 +39,11 @@ const ClampedContent = forwardRef(function ClampedContent(props, ref) {
     <StyledNotistack
       ref={ref}
       {...rest}
-      className={[className, persist ? "fa-toast-persist" : null]
+      className={[
+        className,
+        persist ? "fa-toast-persist" : null,
+        maskInReplay ? AUTH_REPLAY_MASK_CLASS : null,
+      ]
         .filter(Boolean)
         .join(" ")}
       style={{ ...style, "--fa-toast-life": `${life / 1000}s` }}

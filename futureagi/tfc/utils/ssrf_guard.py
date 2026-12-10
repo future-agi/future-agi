@@ -30,7 +30,7 @@ import ssl
 import threading
 import time
 import urllib.request
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from http import HTTPStatus
 from typing import Any
@@ -113,6 +113,12 @@ def https_refusal_message(exc: BaseException) -> str | None:
     return None
 
 
+class BodyTooLarge(ValueError):
+    """The response body is over the caller's byte limit. A ValueError, so every
+    existing handler keeps working; callers can tell it from a failed
+    connection."""
+
+
 class IPClass(enum.Enum):
     """What an address is to a request made on someone else's say-so."""
 
@@ -127,16 +133,17 @@ class IPClass(enum.Enum):
 
 
 # Never reachable, beyond what ipaddress flags: "this network", broadcast,
-# and the metadata services outside link-local (Alibaba's inside CGNAT, AWS
-# IMDS and GCP's metadata server over IPv6 inside fc00::/7, Azure's
-# WireServer in public space): netguard's forbiddenNets.
+# and the metadata services outside link-local (Alibaba's inside CGNAT, AWS's
+# IPv6 instance services in fd00:ec2::/32 and the other cloud metadata
+# addresses inside fc00::/7, Azure's WireServer in public space): netguard's forbiddenNets.
 _NEVER_ALLOWED_NETWORKS = tuple(
     ipaddress.ip_network(n)
     for n in (
         "0.0.0.0/8",
         "255.255.255.255/32",
         "100.100.100.200/32",
-        "fd00:ec2::254/128",
+        "fd00:ec2::/32",
+        "fd00:c1::a9fe:a9fe/128",
         "fd20:ce::254/128",
         "168.63.129.16/32",
     )
@@ -290,6 +297,16 @@ def _reject_unsafe_ip(ip_str: str, host: str, allow_private: bool = False) -> No
     raise SsrfBlocked(f"URL host '{host}' resolves to a private/internal address.")
 
 
+def _validated_ips(host: str, ips: Iterable[str], allow_private: bool) -> list[str]:
+    """Return the entire answer only if every address is allowed."""
+    resolved_ips = sorted(set(ips))
+    if not resolved_ips:
+        raise HostNotResolved(f"Cannot resolve URL host '{host}'.")
+    for ip_str in resolved_ips:
+        _reject_unsafe_ip(ip_str, host, allow_private)
+    return resolved_ips
+
+
 def _resolve_pinned_ip(host: str, allow_private: bool = False) -> str:
     """Resolve `host` and validate every A/AAAA record. Returns one pinned IP.
     ``allow_private`` also lets private/LAN addresses through, never the others."""
@@ -297,26 +314,20 @@ def _resolve_pinned_ip(host: str, allow_private: bool = False) -> str:
         infos = socket.getaddrinfo(host, None)
     except socket.gaierror as e:
         raise HostNotResolved(f"Cannot resolve URL host '{host}': {e}") from None
-
-    resolved_ips = sorted({str(info[4][0]) for info in infos})
-    if not resolved_ips:
-        raise HostNotResolved(f"Cannot resolve URL host '{host}'.")
-
-    for ip_str in resolved_ips:
-        _reject_unsafe_ip(ip_str, host, allow_private)
-    return resolved_ips[0]
+    return _validated_ips(host, (str(info[4][0]) for info in infos), allow_private)[0]
 
 
 def assert_url_host_public(url: str, *, deadline: float | None = None) -> None:
     """Raise SsrfBlocked unless `url`'s host resolves entirely to public IPs.
 
-    A pre-flight guard for streaming/async callers that do their own fetch and
-    only need the reject, not safe_fetch's buffered body. Because the fetch
-    re-resolves at connect time this keeps a small DNS-rebinding TOCTOU gap that
-    safe_fetch closes — acceptable when the URL is provider-returned over
-    authenticated TLS (e.g. a recording URL inside a provider's API response).
-    `deadline` (a time.monotonic() value) bounds the lookup as safe_fetch's
-    does; past it, TimeoutError is raised. None keeps the unbounded lookup.
+    A pre-flight check only; it connects to nothing. The request itself goes
+    through safe_fetch or a tfc.utils.ssrf_httpx client, which check the
+    address again as they connect and connect to that same address, with no
+    proxy from the environment. A vendor client that opens its own connections
+    is the exception (see model_hub.utils.api_column_request
+    .check_client_address). `deadline` (a time.monotonic() value) bounds the
+    lookup as safe_fetch's does; past it, TimeoutError is raised. None keeps
+    the unbounded lookup.
     """
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https"):
@@ -722,7 +733,7 @@ def safe_fetch(
                         if truncate_at_max_bytes:
                             del buffer[max_bytes:]
                             break
-                        raise ValueError(f"URL body exceeds {max_bytes} byte limit.")
+                        raise BodyTooLarge(f"URL body exceeds {max_bytes} byte limit.")
                     if truncate_at_max_bytes and len(buffer) == max_bytes:
                         break
                 if (

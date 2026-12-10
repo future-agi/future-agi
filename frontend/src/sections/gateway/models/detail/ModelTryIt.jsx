@@ -96,6 +96,28 @@ function estimateCost(inTok, outTok, inputPerM, outputPerM) {
   return cost < 0.0001 ? "<$0.0001" : `$${cost.toFixed(4)}`;
 }
 
+export const SAMPLE_WEATHER_TOOL = {
+  type: "function",
+  function: {
+    name: "get_weather",
+    description: "Get the current weather in a given location.",
+    parameters: {
+      type: "object",
+      properties: {
+        location: {
+          type: "string",
+          description: "City and country, e.g. Tokyo, Japan",
+        },
+        unit: {
+          type: "string",
+          enum: ["celsius", "fahrenheit"],
+        },
+      },
+      required: ["location"],
+    },
+  },
+};
+
 async function streamModelResponse({
   gatewayId,
   modelId,
@@ -103,6 +125,7 @@ async function streamModelResponse({
   system,
   temperature,
   maxTokens,
+  toolsEnabled = false,
   stream = true,
   signal,
   onUpdate,
@@ -125,6 +148,9 @@ async function streamModelResponse({
       temperature,
       max_tokens: maxTokens,
     },
+    ...(toolsEnabled
+      ? { tools: [SAMPLE_WEATHER_TOOL], toolChoice: "auto" }
+      : {}),
   });
 
   const emit = (streaming, extra = {}) => {
@@ -703,7 +729,13 @@ export default function ModelTryIt({
       const playgroundOff = testsUnavailable(delegatedPlaygroundAvailable);
       if (playgroundOff) return;
       const useCompare =
-        overrideOpts.compareEnabled !== undefined ? overrideOpts.compareEnabled : current.compareEnabled;
+        overrideOpts.compareEnabled !== undefined
+          ? overrideOpts.compareEnabled
+          : current.compareEnabled;
+      const useTools =
+        overrideOpts.toolsEnabled !== undefined
+          ? overrideOpts.toolsEnabled
+          : current.toolsEnabled;
 
       const targets = [row.id, ...(useCompare && compareModel ? [compareModel.id] : [])];
 
@@ -719,6 +751,7 @@ export default function ModelTryIt({
             system: current.system,
             temperature: current.temperature,
             maxTokens: current.maxTokens,
+            toolsEnabled: useTools,
             signal: controllers[idx].signal,
             onUpdate: (runData) => {
               setState((prev) => ({
@@ -750,6 +783,7 @@ export default function ModelTryIt({
       current.prompt,
       current.system,
       current.temperature,
+      current.toolsEnabled,
       delegatedPlaygroundAvailable,
       gatewayId,
       row.id,

@@ -334,7 +334,10 @@ def test_public_and_worker_dispatch_latest_sql_and_exact_provenance(worker, grou
         )
 
 
-@pytest.mark.parametrize("old_tag", [None, "physical-latest-v1"])
+@pytest.mark.parametrize(
+    "old_tag",
+    [None, "physical-latest-v1", "physical-latest-complete-series-v2"],
+)
 def test_complete_series_cache_identity_cannot_reuse_or_mutate_old_snapshot(
     old_tag, monkeypatch
 ):

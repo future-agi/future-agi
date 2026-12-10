@@ -262,6 +262,7 @@ class WorkspaceSummarySerializer(serializers.Serializer):
     display_name = serializers.CharField(allow_blank=True)
     description = serializers.CharField(required=False, allow_blank=True)
     is_default = serializers.BooleanField(required=False)
+    allow_production_scenarios = serializers.BooleanField(required=False)
 
 
 class OrganizationSelectionItemSerializer(serializers.Serializer):
@@ -461,6 +462,7 @@ class WorkspaceUpdateRequestSerializer(serializers.Serializer):
     name = serializers.CharField(required=False, allow_blank=True)
     display_name = serializers.CharField(required=False, allow_blank=True)
     description = serializers.CharField(required=False, allow_blank=True)
+    allow_production_scenarios = serializers.BooleanField(required=False)
 
 
 class WorkspaceMembersRequestSerializer(serializers.Serializer):
@@ -1006,6 +1008,7 @@ class WorkspaceManagementItemSerializer(serializers.Serializer):
     display_name = serializers.CharField(allow_blank=True)
     description = serializers.CharField(allow_blank=True)
     is_default = serializers.BooleanField()
+    allow_production_scenarios = serializers.BooleanField()
     member_count = serializers.IntegerField()
     created_at = serializers.CharField()
     created_by = serializers.CharField(allow_blank=True, allow_null=True)

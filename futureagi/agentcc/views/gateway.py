@@ -64,6 +64,7 @@ from agentcc.serializers.contracts import (
     GatewayMCPGuardrailsUpdateRequestSerializer,
     GatewayMCPServerRemoveRequestSerializer,
     GatewayMCPServerUpdateRequestSerializer,
+    GatewayMCPServerUpdateResponseSerializer,
     GatewayMCPStatusResponseSerializer,
     GatewayMCPToolTestRequestSerializer,
     GatewayMCPToolTestResponseSerializer,
@@ -155,6 +156,12 @@ from agentcc.services.provider_public_projection import public_provider_models
 from agentcc.services.provider_url_auth import (
     provider_url_auth_values,
     public_provider_base_url,
+)
+from agentcc.serializers.provider_credential import (
+    aws_key_id_error,
+    credential_name_error,
+    credential_type_error,
+    masked_value_error,
 )
 from agentcc.services.provider_validation import ensure_provider_configuration
 from agentcc.services.routing_key_rules import with_rejection_param
@@ -508,6 +515,13 @@ def _normalize_budget_level_key(level):
 
 
 def _set_budget_level_config(budgets, level, budget_config):
+    """
+    Return budgets with one level set and enforcement switched on.
+
+    The gateway enforces an org's budgets only while budgets.enabled is true,
+    so setting a limit also turns enforcement on: the first limit an org sets
+    applies from then on, even when its budgets started out disabled.
+    """
     if not isinstance(budgets, dict):
         budgets = {}
     else:
@@ -517,6 +531,7 @@ def _set_budget_level_config(budgets, level, budget_config):
     if normalized_level != level:
         budgets.pop(level, None)
     budgets[normalized_level] = budget_config
+    budgets["enabled"] = True
     return budgets
 
 
@@ -1494,6 +1509,54 @@ class AgentccGatewayViewSet(GatewayAdminActionsMixin, ViewSet):
                 return self._gm.bad_request(
                     unsupported_credential_keys_message(provider_name, unsupported)
                 )
+            # The push sends each credential to the gateway as stored, and a
+            # value of another type fails the whole organization's push.
+            if reason := credential_type_error(new_cred_values):
+                return self._gm.bad_request(reason)
+            # A masked value from a read is not a key, in any field. It is
+            # matched as sent: an older mask can end in a space or line break
+            # that trimming takes away.
+            if reason := masked_value_error(new_cred_values):
+                return self._gm.bad_request(reason)
+            # The names create, PATCH and rotate allow. api_secret is taken
+            # out of config above, so it is never stored in plain text, but
+            # no gateway provider reads it, and the push would ignore it.
+            if reason := credential_name_error(new_cred_values):
+                return self._gm.bad_request(reason)
+            # A new access key id never pairs with the saved secret.
+            if reason := aws_key_id_error(new_cred_values):
+                return self._gm.bad_request(reason)
+            new_cred_values = {
+                k: v.strip() if isinstance(v, str) else v
+                for k, v in new_cred_values.items()
+            }
+            # Whether the provider is turned on, only when the request says
+            # so: a save that leaves it out keeps the saved state, so an edit
+            # cannot turn a provider that was turned off back on with its
+            # saved key. A new provider is turned on.
+            activation = [
+                provider_config.pop(name)
+                for name in ("is_active", "enabled")
+                if name in provider_config
+            ]
+            if any(not isinstance(value, bool) for value in activation):
+                return self._gm.bad_request("is_active must be true or false.")
+            if len(set(activation)) > 1:
+                return self._gm.bad_request("is_active and enabled must agree.")
+            sent_active = activation[0] if activation else None
+            # Unless correcting a rejected weight, the editor sends keep_weight
+            # so the save uses the current row, not a possibly stale read.
+            keep_weight = provider_config.pop("keep_weight", False)
+            if not isinstance(keep_weight, bool):
+                return self._gm.bad_request("keep_weight must be true or false.")
+            if keep_weight and "weight" in provider_config:
+                return self._gm.bad_request("Send a weight or keep_weight, not both.")
+            # An add says create_only: it creates the provider or nothing, so
+            # it never replaces a saved one and its key, a turned-off one that
+            # no provider list shows included.
+            create_only = provider_config.pop("create_only", False)
+            if not isinstance(create_only, bool):
+                return self._gm.bad_request("create_only must be true or false.")
 
             defaults = {
                 "base_url": provider_config.get("base_url", ""),
@@ -1558,6 +1621,11 @@ class AgentccGatewayViewSet(GatewayAdminActionsMixin, ViewSet):
                     cred = providers.select_for_update().get()
                 except AgentccProviderCredential.DoesNotExist:
                     cred = None
+                if create_only and cred is not None:
+                    return self._gm.bad_request(
+                        "A provider with this name already exists. "
+                        "Edit that provider instead."
+                    )
                 # Recheck against the row we will actually update, not the earlier read.
                 if errors := limit_errors(provider_config, cred):
                     return self._gm.bad_request(errors)
@@ -1570,6 +1638,15 @@ class AgentccGatewayViewSet(GatewayAdminActionsMixin, ViewSet):
                         )
                     except ValueError as e:
                         return self._gm.bad_request(str(e))
+                # keep_weight: the weight this locked row stores, as stored,
+                # so one set or removed since the dialog opened stays as that
+                # writer left it. One the push cannot read is kept too: the
+                # row check below then refuses the save, so an unrelated edit
+                # cannot put a provider the push leaves out back into routing.
+                if keep_weight and cred is not None:
+                    stored = cred.extra_config
+                    if isinstance(stored, dict) and "weight" in stored:
+                        defaults["extra_config"]["weight"] = stored["weight"]
 
                 # Omitted keys keep the stored credentials; an explicit empty
                 # key must still pass the same rules as a new provider.
@@ -1605,6 +1682,17 @@ class AgentccGatewayViewSet(GatewayAdminActionsMixin, ViewSet):
                     if cred is not None
                     else []
                 )
+                if sent_active is not None:
+                    defaults["is_active"] = sent_active
+                elif cred is not None:
+                    defaults["is_active"] = cred.is_active
+                else:
+                    defaults["is_active"] = True
+                # Likewise a display name the request leaves out stays as
+                # saved; the provider ID stands in only for a new provider.
+                if cred is not None and "display_name" not in provider_config:
+                    defaults["display_name"] = cred.display_name
+
                 # A saved credential that decrypts but holds a value that is not
                 # text ("not pushed: ... replace the credential") is replaced by
                 # a complete new credential; anything less is refused as before.
@@ -2792,6 +2880,8 @@ class AgentccGatewayViewSet(GatewayAdminActionsMixin, ViewSet):
 
     # --- MCP ---
 
+    # The gateway MCP registry belongs to the operator and contains startup
+    # servers only. A matching server ID does not establish tenant ownership.
     @swagger_auto_schema(
         responses={
             200: GatewayMCPStatusResponseSerializer,
@@ -2883,7 +2973,7 @@ class AgentccGatewayViewSet(GatewayAdminActionsMixin, ViewSet):
     @validated_request(
         request_serializer=GatewayMCPServerUpdateRequestSerializer,
         responses={
-            200: GatewayMutationResponseSerializer,
+            200: GatewayMCPServerUpdateResponseSerializer,
             **GATEWAY_BAD_REQUEST_RESPONSES,
         },
         reject_unknown_fields=True,
@@ -2934,7 +3024,9 @@ class AgentccGatewayViewSet(GatewayAdminActionsMixin, ViewSet):
                 "server": server_id,
                 "action": "updated",
                 "version": new_config.version,
+                "config_saved": True,
                 "gateway_synced": synced,
+                "connection_state": "not_attempted",
             }
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING

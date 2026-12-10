@@ -14,14 +14,17 @@ from mcp_server.generated_registry import (
 def test_committed_generated_registry_loads_all_tools():
     registry = GeneratedToolRegistry.from_manifest()
 
-    assert registry.count() == 115
+    assert registry.count() == 247
     for name in ("run_sql", "get_sql_result", "cancel_sql", "get_sql_catalog"):
         assert registry.get(name).group == "observability"
-    assert registry.get("list_datasets").group == "datasets"
-    assert registry.get("create_dataset_version").group == "datasets"
-    assert registry.get("get_dashboard").group == "dashboards"
-    assert registry.get("get_gateway_config").group == "gateway"
-    assert registry.get("compare_experiment_runs").group == "experiments"
+    for name, group in [
+        ("list_datasets", "datasets"),
+        ("get_dashboard", "dashboards"),
+        ("get_gateway_config", "gateway"),
+    ]:
+        tool = registry.get(name)
+        assert tool is not None
+        assert tool.group == group
     assert registry.get("missing") is None
 
 
@@ -76,6 +79,10 @@ def test_agents_group_matches_legacy_agents_category():
     assert {tool.name for tool in registry.list_by_groups(["simulation"])} == {
         "create_agent",
         "update_agent",
+        "archive_agent",
+        "list_integration_connections",
+        "list_source_repositories",
+        "list_source_branches",
         "scan_agent_source",
         "get_agent_scan",
         "connect_agent",

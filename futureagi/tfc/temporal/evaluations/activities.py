@@ -63,6 +63,12 @@ def _run_single_evaluation_sync(evaluation_id: str) -> dict:
         # and metering. Do not save the user: their legacy organization is unchanged.
         evaluation.user.organization = evaluation.organization
 
+        # Skip a run that is already settled (e.g. a retry after the result
+        # was saved). This is a read-then-act check, not an atomic claim.
+        if evaluation.status in (StatusChoices.COMPLETED, StatusChoices.FAILED):
+            settled, evaluation = evaluation.status, None  # nothing to save
+            return {"evaluation_id": evaluation_id, "status": settled}
+
         # Mark as processing
         evaluation.status = StatusChoices.PROCESSING
         evaluation.save(update_fields=["status"])
@@ -144,11 +150,27 @@ def _run_single_evaluation_sync(evaluation_id: str) -> dict:
                 "error": str(e),
             }
 
+        from evaluations.engine.refusals import (
+            INPUT_TOO_LARGE_NOT_SENT,
+            input_too_large_refusal,
+        )
         from sdk.utils.api_errors import evaluation_failure_reason
-        from tfc.ee_gates import jev_error_message
+        from tfc.ee_gates import describe_jev_error, jev_error_message
 
+        # The same typed code and text the sync response gives, so a poll can
+        # tell a refused input or a Jev failure from any other error.
+        refusal = input_too_large_refusal(e)
+        described = None if refusal is not None else describe_jev_error(e)
+        if refusal is not None:
+            code, message = INPUT_TOO_LARGE_NOT_SENT, str(refusal)
+        elif described:
+            code, message = described["code"], described["message"]
+        else:
+            code, message = None, str(e)
         evaluation.status = StatusChoices.FAILED
-        evaluation.error_message = jev_error_message(e) or str(e)
+        evaluation.error_message = message or jev_error_message(e) or str(e)
+        if code and isinstance(evaluation.metadata, (dict, type(None))):
+            evaluation.metadata = {**(evaluation.metadata or {}), "error_code": code}
         # A run that returned keeps the evaluator's own reason.
         if eval_result is None:
             evaluation.reason = evaluation_failure_reason(e)

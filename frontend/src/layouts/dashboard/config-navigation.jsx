@@ -561,11 +561,33 @@ const SettingsIcons = {
 // route uses the same list.
 const BILLING_ROLES = [ROLES.OWNER, ROLES.ADMIN, ROLES.WORKSPACE_ADMIN];
 
+function CurrentWorkspaceMark() {
+  return (
+    <Box
+      component="span"
+      sx={{
+        display: "inline-flex",
+        alignItems: "center",
+        px: 0.5,
+        py: 0.125,
+        borderRadius: 0.5,
+        bgcolor: "action.selected",
+        color: "text.primary",
+        typography: "s3",
+        fontWeight: "fontWeightMedium",
+        whiteSpace: "nowrap",
+      }}
+    >
+      Current
+    </Box>
+  );
+}
+
 export function useNavSettingsData() {
   const { user } = useAuthContext();
   const { isCloud } = useDeploymentMode();
   const { allowed: hostUpdatesAllowed } = useHostUpdateAccess();
-  const { currentWorkspaceRole } = useWorkspace();
+  const { currentWorkspaceId, currentWorkspaceRole } = useWorkspace();
   const pathname = usePathname();
   // Central billing also shows off cloud when the gateway's credit ledger
   // answers, which it never does while gateway credits are hidden
@@ -761,12 +783,17 @@ export function useNavSettingsData() {
           title: ws.display_name || ws.name,
           path: `/dashboard/settings/workspace/${ws.id}`,
           icon: SettingsIcons.Workspaces,
+          ...(currentWorkspaceId &&
+            String(ws.id) === String(currentWorkspaceId) && {
+              info: <CurrentWorkspaceMark />,
+            }),
         })),
       });
     }
 
     return result;
   }, [
+    currentWorkspaceId,
     effectiveRole,
     isOrgAdminPlus,
     isWsAdmin,

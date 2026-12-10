@@ -204,6 +204,7 @@ from model_hub.views.experiments import (
 )
 from model_hub.views.external_metrics import ExternalMetricsView
 from model_hub.views.http_endpoint_test import HttpEndpointTestView
+from model_hub.views.judge_agreement import JudgeAgreementView
 from model_hub.views.mcp_tool_test import McpToolCallView, McpToolListView
 from model_hub.views.kb import KnowledgeBaseViewSet
 from model_hub.views.leaderboards import (
@@ -406,6 +407,7 @@ urlpatterns = [
     path(
         "r4/mcp/call/", McpToolCallView.as_view(), name="r4-mcp-call"
     ),
+    path("skills/", include("model_hub.urls_skills_hub")),
     path("", include(router.urls)),
     path(
         "annotation-queues/<uuid:queue_id>/",
@@ -1302,6 +1304,11 @@ urlpatterns = [
         "eval-templates/<uuid:template_id>/feedback-list/",
         EvalFeedbackListView.as_view(),
         name="eval-template-feedback-list",
+    ),
+    path(
+        "eval-templates/<uuid:template_id>/judge-agreement/",
+        JudgeAgreementView.as_view(),
+        name="eval-template-judge-agreement",
     ),
     path(
         "eval-templates/<uuid:template_id>/composite/",

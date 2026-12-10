@@ -432,12 +432,9 @@ jobs:
           base-ref: ${{ env.EE_BASE_REF }}
           release-pointer: ${{ steps.release-pointer.outputs.pointer }}
 
+      # Restore-only: the yarn cache is saved by Frontend Develop on dev pushes.
       - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22.18"
-          cache: "yarn"
-          cache-dependency-path: frontend/yarn.lock
+        uses: ./.github/actions/setup-frontend-node
 
       - name: Install frontend dependencies
         run: yarn install --frozen-lockfile
@@ -757,12 +754,9 @@ jobs:
           base-ref: ${{ env.EE_BASE_REF }}
           release-pointer: ${{ steps.release-pointer.outputs.pointer }}
 
+      # Restore-only: the yarn cache is saved by Frontend Develop on dev pushes.
       - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22.18"
-          cache: "yarn"
-          cache-dependency-path: frontend/yarn.lock
+        uses: ./.github/actions/setup-frontend-node
 
       - name: Install frontend dependencies
         run: yarn install --frozen-lockfile

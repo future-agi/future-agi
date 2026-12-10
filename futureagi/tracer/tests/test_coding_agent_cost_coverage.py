@@ -67,8 +67,6 @@ def test_qualified_detailed_usage_on_catalog_model_is_estimated(key, expected):
     assert math.isclose(cost, expected, rel_tol=1e-12)
     assert attrs["fi.cost.kind"] == "estimated"
     price.assert_not_called()
-
-
 @pytest.mark.parametrize(
     "attrs, expected",
     [

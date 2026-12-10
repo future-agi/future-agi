@@ -1,3 +1,5 @@
+import os
+
 from django.db import DEFAULT_DB_ALIAS, migrations, models
 from django.utils import timezone
 
@@ -37,6 +39,14 @@ UPDATE_SAFETY = {
 
 
 def retire(apps, schema_editor):
+    if os.environ.get("ENFORCE_ORG_KEY_RETIREMENT", "").strip().lower() not in (
+        "1",
+        "true",
+        "yes",
+    ):
+        # Grace window: keep schema columns, but do not disable existing
+        # org-level system/mcp/ingest keys until ENFORCE_ORG_KEY_RETIREMENT=true.
+        return
     with executor_alias_scope(schema_editor):
         Key = apps.get_model("accounts", "OrgApiKey")
         rows = Key._base_manager.using((schema_editor.connection.alias if schema_editor is not None else DEFAULT_DB_ALIAS))

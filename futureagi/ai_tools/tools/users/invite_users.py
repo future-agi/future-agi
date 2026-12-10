@@ -1,6 +1,6 @@
 import logging
 import re
-from typing import List, Optional
+from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel as PydanticBaseModel
@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 
 
 class InviteUsersInput(PydanticBaseModel):
-    emails: List[str] = Field(description="List of email addresses to invite")
+    emails: list[str] = Field(description="List of email addresses to invite")
     role: str = Field(
         default="workspace_member",
         description=(
@@ -24,7 +24,7 @@ class InviteUsersInput(PydanticBaseModel):
             "Workspace-level: workspace_admin, workspace_member, workspace_viewer."
         ),
     )
-    workspace_ids: Optional[List[UUID]] = Field(
+    workspace_ids: list[UUID] | None = Field(
         default=None,
         description=(
             "List of workspace UUIDs to add users to. "
@@ -158,6 +158,19 @@ def _merged_workspace_access(pending_access, requested_access):
     return [{"workspace_id": ws_id, "level": level} for ws_id, level in merged.items()]
 
 
+def _seat_level(level):
+    """The level a workspace seat is written at for ``level``: that of the
+    workspace role the level reads as (``Level.to_ws_role``), from
+    ``workspace_role_and_level``. accept() writes the seat's role from its
+    level the same way, so the two match, and a seat never holds an
+    organization level, such as the Owner level an older seat with an Owner
+    role and no level reads as."""
+    from accounts.services.workspace_membership import workspace_role_and_level
+    from tfc.constants.levels import Level
+
+    return workspace_role_and_level(Level.to_ws_role(level))[1]
+
+
 @register_tool
 class InviteUsersTool(BaseTool):
     name = "invite_users"
@@ -188,13 +201,16 @@ class InviteUsersTool(BaseTool):
             is_organization_admin,
             membership_level,
         )
+        from accounts.services.workspace_membership import (
+            UnknownWorkspaceRole,
+            workspace_role_and_level,
+        )
         from accounts.utils import (
             generate_password,
             persist_pending_org_invite,
             send_invite_email,
         )
         from tfc.constants.levels import Level
-        from tfc.constants.roles import RoleMapping
         from tfc.permissions.utils import can_invite_at_level
         from tfc.utils.error_codes import get_error_message
 
@@ -251,6 +267,16 @@ class InviteUsersTool(BaseTool):
 
         inviter_level = membership_level(inviter, org)
         role = params.role
+        # A seat holds the workspace role and its level together, so the
+        # level read by access checks always matches the role shown. An
+        # organization role is held as the workspace role it maps to (Owner
+        # and Admin as workspace_admin, Member as workspace_member, Viewer as
+        # workspace_viewer), at that role's level. An unknown role is refused
+        # here, before any account, invite or membership is written.
+        try:
+            workspace_role, workspace_level = workspace_role_and_level(role)
+        except UnknownWorkspaceRole as error:
+            return ToolResult.error(str(error), error_code="VALIDATION_ERROR")
         is_org_role = role in [r.value for r in organization_level_roles]
         if is_org_role:
             org_level = Level.STRING_TO_LEVEL[role]
@@ -260,11 +286,9 @@ class InviteUsersTool(BaseTool):
                     "You can't invite someone with a role above your own.",
                     error_code="PERMISSION_DENIED",
                 )
-            workspace_role = RoleMapping.get_workspace_role(role)
         else:
             # The organization level used when the account has none yet.
             org_level = Level.MEMBER
-            workspace_role = role
 
         inviter_email = (inviter.email or "").lower().strip()
         results = []
@@ -487,11 +511,10 @@ class InviteUsersTool(BaseTool):
                             "you can grant. Change it on the Members page."
                         )
 
-                    requested_ws_level = Level.from_string(
-                        Level.normalize_ws_role(workspace_role)
-                    )
-                    workspace_access = [
-                        {"workspace_id": str(workspace.id), "level": requested_ws_level}
+                    # Each requested workspace at the requested role's level,
+                    # the one workspace_role_and_level gave with its role.
+                    workspace_access: list[dict[str, Any]] = [
+                        {"workspace_id": str(workspace.id), "level": workspace_level}
                         for workspace in workspaces
                     ]
 
@@ -514,7 +537,10 @@ class InviteUsersTool(BaseTool):
                     # higher of the invite's level and the current active
                     # seat's. This rule is the tool's own, applied here, not
                     # in accept(), which writes the invite's levels as given
-                    # for every other caller.
+                    # for every other caller. Each level is then the one its
+                    # workspace role holds (_seat_level), so every seat
+                    # accept() writes or brings back holds a role and level
+                    # that match.
                     seat_levels = {
                         str(seat.workspace_id): seat.level_or_legacy
                         for seat in seat_rows
@@ -523,9 +549,11 @@ class InviteUsersTool(BaseTool):
                     workspace_access = [
                         {
                             "workspace_id": entry["workspace_id"],
-                            "level": max(
-                                entry["level"],
-                                seat_levels.get(entry["workspace_id"]) or 0,
+                            "level": _seat_level(
+                                max(
+                                    entry["level"],
+                                    seat_levels.get(entry["workspace_id"]) or 0,
+                                )
                             ),
                         }
                         for entry in workspace_access

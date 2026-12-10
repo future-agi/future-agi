@@ -15,7 +15,9 @@ from simulate.serializers.response.call_execution import (
     CallExecutionErrorResponseSerializer,
     SessionComparisonResponseSerializer,
 )
+from simulate.utils.recording_visibility import call_recordings_kept
 from simulate.utils.session_comparison import (
+    fetch_baseline_trace_recordings,
     fetch_comparison_metrics,
     fetch_comparison_recordings,
     fetch_comparison_transcripts,
@@ -166,9 +168,19 @@ class SessionComparisonChatSimView(APIView):
                 comparison_transcripts = fetch_voice_trace_comparison_transcripts(
                     call_exec, baseline_id, _span=span
                 )
-                comparison_recordings = fetch_comparison_recordings(
-                    call_exec, baseline_id, _span=span
-                )
+                # The simulated call's own recordings are read and served only
+                # where its run keeps them; the baseline trace is not the run's.
+                if call_recordings_kept(call_exec):
+                    comparison_recordings = fetch_comparison_recordings(
+                        call_exec, baseline_id, _span=span
+                    )
+                else:
+                    comparison_recordings = {
+                        "baseline": fetch_baseline_trace_recordings(
+                            baseline_id, _span=span
+                        ),
+                        "simulated": {},
+                    }
             else:
                 result_metrics = fetch_comparison_metrics(
                     call_exec, baseline_id, project_id=project_id

@@ -4,7 +4,8 @@ import uuid
 from copy import deepcopy
 
 import structlog
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
+from django.db.models.sql import InsertQuery
 from django.utils import timezone
 
 from accounts.base_data import (
@@ -1109,10 +1110,66 @@ Include a brief note explaining how your answer connects to the context.
         raise
 
 
+def _demo_publication_table_ready():
+    """False only while an old install migrates through accounts.0020, before
+    accounts.0029 creates the publication outbox. accounts.0030 then queues
+    every demo trace created without a publication row."""
+    from django.db import connection
+
+    from accounts.models.demo_seed import DemoTracePublication
+
+    return DemoTracePublication._meta.db_table in connection.introspection.table_names()
+
+
+def _create_default_workspace(organization, user):
+    """Create the org's default workspace, tolerating pre-0037 schemas while an
+    old install migrates through accounts.0020 before newer columns exist."""
+    with connection.cursor() as cursor:
+        existing_columns = {
+            col.name
+            for col in connection.introspection.get_table_description(
+                cursor, Workspace._meta.db_table
+            )
+        }
+    fields = [
+        f for f in Workspace._meta.local_concrete_fields if f.column in existing_columns
+    ]
+    if len(fields) == len(Workspace._meta.local_concrete_fields):
+        return Workspace.objects.create(
+            name="Default Workspace",
+            organization=organization,
+            is_default=True,
+            is_active=True,
+            created_by=user,
+        )
+    now = timezone.now()
+    workspace = Workspace(
+        id=uuid.uuid4(),
+        name="Default Workspace",
+        display_name="Default Workspace",
+        description="",
+        organization=organization,
+        is_default=True,
+        is_active=True,
+        created_by=user,
+        created_at=now,
+        updated_at=now,
+        deleted=False,
+        deleted_at=None,
+    )
+    query = InsertQuery(Workspace)
+    query.insert_values(fields, [workspace])
+    query.get_compiler(using=Workspace.objects.db).execute_sql(returning_fields=None)
+    workspace._state.adding = False
+    workspace._state.db = Workspace.objects.db
+    return workspace
+
+
 @migration_database
 def create_demo_traces_and_spans(
     organization_id, user_id=None, *, using=None, publish=True
 ):
+    publish = publish and _demo_publication_table_ready()
     try:
         organization = Organization.objects.get(id=organization_id)
 
@@ -1170,8 +1227,38 @@ def create_demo_traces_and_spans(
         # 	},
         # ]
 
-        # Get the default workspace for the organization
-        default_workspace = get_or_create_default_workspace(organization, user.id)
+        # Get the default workspace for the organization. Project only pre-0020
+        # columns so historical migration callers (accounts.0020) never SELECT
+        # columns added by later Workspace migrations, while returning a cached
+        # Workspace instance so Project pre_save/post_save signals never trigger
+        # a lazy Workspace SELECT.
+        default_workspace = (
+            Workspace.objects.filter(
+                organization=organization, is_default=True, is_active=True
+            )
+            .only("id", "organization_id", "is_default", "is_active")
+            .first()
+        )
+        if default_workspace is None:
+            # Create default workspace if it doesn't exist
+            try:
+                default_workspace = _create_default_workspace(organization, user)
+                logger.info(
+                    f"Created default workspace for organization {organization_id}"
+                )
+            except IntegrityError as exc:
+                # Race condition - another process created it
+                default_workspace = (
+                    Workspace.objects.filter(
+                        organization=organization, is_default=True, is_active=True
+                    )
+                    .only("id", "organization_id", "is_default", "is_active")
+                    .first()
+                )
+                if default_workspace is None:
+                    raise RuntimeError(
+                        f"Failed to get/create default workspace for org {organization_id}"
+                    ) from exc
 
         for trace_type in ["experiment", "observe"]:
             project = Project.objects.create(

@@ -76,6 +76,11 @@ HOST_URL_PLATFORMS: frozenset[str] = frozenset(
     {IntegrationPlatform.LANGFUSE.value, IntegrationPlatform.POSTHOG.value}
 )
 
+# Organization-scoped platforms are shared across every workspace in the
+# organization (one live connection per organization, readable from every
+# workspace, managed by organization admins/owners).
+ORG_SCOPED_PLATFORMS: frozenset[str] = frozenset({IntegrationPlatform.GITHUB.value})
+
 
 class ConnectionStatus(models.TextChoices):
     ACTIVE = "active", "Active"

@@ -35,6 +35,7 @@ from simulate.services.harness_evals import (
 )
 from simulate.utils.owned_relations import owned_run_for_serialization
 from simulate.utils.snapshot_projection import scrub_snapshot_secrets
+from tfc.permissions.utils import cached_is_read_only_user
 from tracer.services.observability_switch import snapshot_as_shown
 
 logger = structlog.get_logger(__name__)

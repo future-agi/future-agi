@@ -5,6 +5,7 @@ import structlog
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
 from evaluations.run_settings import usage_record_settings
+from model_hub.utils.eval_usage_log_config import merge_under_server_fields
 from model_hub.views.eval_runner import EvaluationRunner
 from sdk.utils.helpers import (
     _emit_jev_usage,
@@ -61,10 +62,15 @@ def _log_and_deduct_cost_for_external_eval(
     emit_usage: bool = True,
     eval_template=None,
 ):
-    # The usage record holds the run settings, on a copy: the stored settings
-    # are left as they are.
-    log_config = usage_record_settings(config.config or {})
-    log_config["is_futureagi_eval"] = is_futureagi_eval
+    # The row's settings come from the SDK caller. They are copied without the
+    # run location keys (trace_id, project_id), which are written by the
+    # server; the keys built here are written over them, so a setting with the
+    # same name does not replace the value built here.
+    log_config = merge_under_server_fields(
+        {"is_futureagi_eval": is_futureagi_eval, "source": "tracer"},
+        usage_record_settings(config.config or {}),
+        server_only_keys=("dataset_id", "reference_id", "input_tokens", "mappings"),
+    )
 
     template_for_billing = (
         eval_template if eval_template is not None else config.eval_template

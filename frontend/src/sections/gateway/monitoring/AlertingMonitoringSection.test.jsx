@@ -22,6 +22,7 @@ vi.mock("ag-grid-react", () => import("../logs/__tests__/fakeAgGrid"));
 
 const mockUpdateMutate = vi.fn();
 let currentTab = "rules";
+let providerHealth = null;
 
 let config = {
   alerting: {
@@ -59,7 +60,7 @@ vi.mock("../context/useGatewayContext", () => ({
 
 vi.mock("../providers/hooks/useGatewayConfig", () => ({
   useGatewayConfig: () => ({ data: config, isLoading: false }),
-  useProviderHealth: () => ({ data: null }),
+  useProviderHealth: () => ({ data: providerHealth }),
   useUpdateConfig: () => ({
     mutate: mockUpdateMutate,
     isPending: false,
@@ -84,6 +85,25 @@ describe("AlertingMonitoringSection", () => {
   beforeEach(() => {
     mockOrgLevel = 8;
     mockUpdateMutate.mockClear();
+    providerHealth = null;
+  });
+
+  it("names each provider on the live metrics tab", () => {
+    currentTab = "metrics";
+    // A save without a display name stores the ID as one.
+    providerHealth = {
+      providers: [
+        { name: "groq", display_name: "groq", healthy: true },
+        { name: "my-proxy", display_name: "Team proxy", healthy: false },
+        { name: "my-gateway", display_name: "", healthy: true },
+      ],
+    };
+    render(<AlertingMonitoringSection />);
+
+    expect(screen.getByText("Groq")).toBeInTheDocument();
+    expect(screen.getByText("Team proxy")).toBeInTheDocument();
+    expect(screen.getByText("my-gateway")).toBeInTheDocument();
+    expect(screen.queryByText("groq")).toBeNull();
   });
 
   // Each Alerts tab has its own add button: Create rule on Rules, Add

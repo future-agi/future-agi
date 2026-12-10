@@ -32,7 +32,7 @@ function _buildBlocksFromLegacy(msg) {
   return blocks;
 }
 
-const useFalconStore = create((set, _get) => ({
+const useFalconStore = create((set, get) => ({
   // Sidebar state
   isSidebarOpen: false,
   openSidebar: () => set({ isSidebarOpen: true }),
@@ -90,18 +90,24 @@ const useFalconStore = create((set, _get) => ({
   // Chat state
   conversations: [],
   currentConversationId: null,
+  selectionToken: null,
   messages: [],
   isStreaming: false,
   streamingMessageId: null,
 
   // Conversation actions
   setConversations: (conversations) => set({ conversations }),
-  setCurrentConversation: (id) =>
+  setCurrentConversation: (id) => {
+    // Each opening owns its responses, even when the same chat is reopened.
+    const selectionToken = Symbol();
     set((s) => ({
       currentConversationId: id,
+      selectionToken,
       messages: [],
       conversationGeneration: s.conversationGeneration + 1,
-    })),
+    }));
+    return () => get().selectionToken === selectionToken;
+  },
 
   // Message actions
   setMessages: (messages) =>
@@ -237,6 +243,7 @@ const useFalconStore = create((set, _get) => ({
       isSidebarOpen: false,
       conversations: [],
       currentConversationId: null,
+      selectionToken: null,
       messages: [],
       isStreaming: false,
       streamingMessageId: null,

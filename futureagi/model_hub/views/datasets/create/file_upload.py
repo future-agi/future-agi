@@ -1097,7 +1097,6 @@ class CreateDatasetFromLocalFileView(CreateAPIView):
                 or workspace.organization_id != organization.id
             ):
                 return self._gm.bad_request("An active workspace is required.")
-
             # Enforce file size limit (aligned with UI: max 25 MB)
             try:
                 dataset_validators.validate_file_size(file)

@@ -16,6 +16,8 @@ Usage:
 import re
 from typing import TYPE_CHECKING
 
+from tfc.utils.path_redaction import redact_token_path
+
 if TYPE_CHECKING:
     from django.http import HttpRequest, HttpResponse
     from opentelemetry.trace import Span
@@ -70,8 +72,9 @@ def django_request_hook(span: "Span", request: "HttpRequest") -> None:
         # Keep values until the outer instrumentor ends this span, even after
         # the logging middleware resets its scope and these URLs are scrubbed.
         capture_span_values(span, request)
-        # Add request path as attribute (useful for filtering)
-        span.set_attribute("http.target", _exported_path(request))
+        # Add request path as attribute (useful for filtering). A link token in
+        # the path is shown as "[token]".
+        span.set_attribute("http.target", redact_token_path(_exported_path(request)))
         _redact_url_attributes(span)
 
         # Add query string if present (masked)
@@ -107,8 +110,8 @@ def django_response_hook(
         if view_name:
             # Update span name to be more descriptive
             method = request.method or "HTTP"
-            # Redact before truncation so no partial session value remains.
-            path = _exported_path(request)
+            # Redact before truncation so no partial session or token value remains.
+            path = redact_token_path(_exported_path(request))
 
             # Truncate long paths
             if len(path) > 50:

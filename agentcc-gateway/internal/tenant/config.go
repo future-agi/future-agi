@@ -174,6 +174,7 @@ type GuardrailCheck struct {
 	Action              string                 `json:"action,omitempty"` // "block", "warn", "mask", "log"
 	ConfidenceThreshold float64                `json:"confidence_threshold,omitempty"`
 	Config              map[string]interface{} `json:"config,omitempty"` // check-specific settings
+	ConfigurationError  string                 `json:"configuration_error,omitempty"`
 }
 
 // RoutingConfig holds per-org routing strategy settings. Its JSON form is

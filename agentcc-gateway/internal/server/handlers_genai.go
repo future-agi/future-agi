@@ -107,6 +107,13 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Refuse duplicate JSON keys, trailing data, or excessive nesting before
+	// anything reads or forwards the GenAI request body.
+	if err := genaifmt.CheckUniqueKeys(body); err != nil {
+		genaifmt.WriteAPIError(w, genaiBodyRefusal(err))
+		return
+	}
+
 	// Caller dimensions from the body's own non-spec fields. Read from the raw
 	// bytes: the native pass-through below never unmarshals this body.
 	applyCallerExtrasFromBody(rc, body, geminitrans.KnownRequestFields())
@@ -1007,6 +1014,20 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 			endGenAIStream(w, flusher, held, rc, holder, sentErr)
 			return
 		}
+	}
+}
+
+// genaiBodyRefusal is the 400 for a body genaifmt.CheckUniqueKeys refuses.
+func genaiBodyRefusal(err error) *models.APIError {
+	switch {
+	case errors.Is(err, genaifmt.ErrRepeatedKey):
+		return models.ErrJSONBodyRefusal("repeated_json_key", err.Error())
+	case errors.Is(err, genaifmt.ErrTrailingData):
+		return models.ErrJSONBodyRefusal("trailing_json_data", genaifmt.ErrTrailingData.Error())
+	case errors.Is(err, genaifmt.ErrNestedTooDeep):
+		return models.ErrJSONBodyRefusal("json_too_deep", genaifmt.ErrNestedTooDeep.Error())
+	default:
+		return models.ErrJSONBodyRefusal("malformed_json", genaifmt.ErrInvalidJSON.Error())
 	}
 }
 

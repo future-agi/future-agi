@@ -10,7 +10,6 @@ import requests
 import structlog
 from django.conf import settings
 from django.contrib.auth.password_validation import validate_password
-from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import close_old_connections, transaction
@@ -22,6 +21,7 @@ from rest_framework.exceptions import ValidationError as DRFValidationError
 from slack_sdk import WebhookClient
 
 from accounts.disposable_domains import DISPOSABLE_EMAIL_DOMAINS
+from accounts.invite_tokens import invite_token_generator
 from accounts.models.organization import Organization
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
@@ -45,6 +45,9 @@ from tfc.ee_loader import is_cloud_env
 from tfc.settings.settings import ssl
 from tfc.utils.email import email_helper
 from tfc.utils.parse_errors import parse_serialized_errors
+from tracer.services.derived_metrics.pg_response_hooks import (
+    cooperative_pg_response_writer,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -565,6 +568,29 @@ def create_owner_account(email, full_name, password, telemetry_source=None):
     return first_signup(signup_data, telemetry_source=telemetry_source)
 
 
+def workspace_invite_has_deactivated_account(emails: list[str]) -> bool:
+    """Check invitees under account locks held by the caller's write transaction."""
+    if not emails:
+        return False
+
+    # Match User.save's lock order. Both locks last until the invite transaction ends.
+    with cooperative_pg_response_writer():
+        accounts = (
+            User.objects.select_for_update(no_key=True)
+            .alias(email_lower=Lower("email"))
+            .filter(email_lower__in=[email.lower() for email in emails])
+            .order_by("pk")
+        )
+        for account in accounts:
+            if account.is_deactivated:
+                logger.info(
+                    "workspace_invite_refused_deactivated_account",
+                    user_id=str(account.id),
+                )
+                return True
+    return False
+
+
 def persist_pending_org_invite(
     organization,
     target_email,
@@ -672,7 +698,11 @@ def build_password_reset_link(uidb64, token):
 
 
 def send_invite_email(email, organization, inviter):
-    """Return an explicit delivery result, without exposing mail exception data."""
+    """Return an explicit delivery result, without exposing mail exception data.
+
+    Log lines name the account and organization by id, never the address.
+    """
+    existing = None
     try:
         org_name = organization.display_name or organization.name
         existing = User.objects.filter(email__iexact=email).first()
@@ -689,6 +719,12 @@ def send_invite_email(email, organization, inviter):
             template = "existing_user_invite.html"
             extra_context = {}
         else:
+            # No user record yet; email will be sent once the user signs up.
+            logger.info(
+                "invite_email_skipped_no_user",
+                user_id="unknown account",
+                organization_id=str(organization.id),
+            )
             return False
         email_helper(
             f"You are invited to join {org_name} - Future AGI",
@@ -700,8 +736,15 @@ def send_invite_email(email, organization, inviter):
             [email],
         )
         return True
-    except Exception:
-        logger.warning("invite_email_failed", organization_id=str(organization.id))
+    except Exception as e:  # noqa: BLE001 - mail send boundary; class only
+        # Mail errors often repeat the recipient address, so log the failure
+        # class only, without the exception text or traceback.
+        logger.warning(
+            "invite_email_failed",
+            user_id=str(existing.id) if existing else "unknown account",
+            organization_id=str(getattr(organization, "id", "")),
+            error_type=type(e).__name__,
+        )
         return False
 
 

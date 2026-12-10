@@ -122,6 +122,7 @@ class KeysAtRestMixin:
 
 
 class ApiKey(KeysAtRestMixin, BaseModel):
+    disable_auto_workspace_assignment = False
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
 
     organization = models.ForeignKey(

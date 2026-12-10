@@ -603,14 +603,16 @@ class APIKeyAuthentication(BaseAuthentication):
         except OrgApiKey.DoesNotExist as e:
             raise AuthenticationFailed("Invalid API key or secret key") from e
 
-    def _set_workspace_context(self, request, user):
-        """Set workspace context after successful authentication.
+    @staticmethod
+    def _bind_request_scope(request, *, organization, workspace):
+        request.organization = organization
+        request.workspace = workspace
+        # Response middleware receives the underlying Django request, not DRF's wrapper.
+        http_request = getattr(request, "_request", request)
+        http_request._authenticated_request_scope = (organization, workspace)
 
-        Stores context in three places:
-        1. ``request.workspace`` / ``request.organization`` — per-request, safe
-        2. Thread-local via ``set_workspace_context()`` — for model-layer code
-           (managers, signals, fields) that has no access to the request object.
-        """
+    def _set_workspace_context(self, request, user):
+        """Bind the authorized scope for views, response middleware and model code."""
         from tfc.middleware.workspace_context import set_workspace_context
         from tfc.utils.tenant_scope import (
             acts_in_organization,
@@ -638,8 +640,7 @@ class APIKeyAuthentication(BaseAuthentication):
                     method=request.method,
                 )
                 raise PermissionDenied(NO_ORGANIZATION_WRITE_DENIED)
-            request.workspace = None
-            request.organization = None
+            self._bind_request_scope(request, organization=None, workspace=None)
             set_workspace_context(
                 workspace=None, organization=None, user=user, require_workspace=True
             )
@@ -710,9 +711,9 @@ class APIKeyAuthentication(BaseAuthentication):
                 raise PermissionDenied("Write access denied to this workspace")
 
         # Per-request attributes (safe, no race condition)
-        request.workspace = workspace
-        request.organization = organization
-
+        self._bind_request_scope(
+            request, organization=organization, workspace=workspace
+        )
         # None means no accessible workspace, never an unscoped data query.
         # Organization-level operations remain available without a landing.
         set_workspace_context(

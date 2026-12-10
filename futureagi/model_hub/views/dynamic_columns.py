@@ -69,6 +69,22 @@ from model_hub.serializers.develop_dataset_contracts import (
 from model_hub.services import column_code
 from model_hub.services.selective_rerun import selected_rows, track_generation_inputs
 from model_hub.throttles import CodeColumnThrottle, PlatformFeatureLimited
+from model_hub.utils.api_column_request import (
+    VECTOR_DB_UNAVAILABLE_MESSAGE,
+    VECTOR_DB_URL_SUB_TYPES,
+    ApiColumnError,
+    api_config_error,
+    check_client_address,
+    check_weaviate_address,
+    conditional_api_config_error,
+    dataset_for_cell,
+    redirect_message,
+    resolve_secret_value,
+    response_text,
+    scoped_secrets,
+    send_api_request,
+    vector_db_config_error,
+)
 from model_hub.utils.json_path_resolver import parse_json_safely, resolve_json_path
 from model_hub.utils.model_endpoints import (
     refuse_platform_values,
@@ -231,7 +247,10 @@ class AddVectorDBColumnView(APIView):
     def _query_vector_db(
         self, text_input, config, organization_id, workspace_id=None, *, authority=None
     ):
-        """Query only after both credential references and the dataset are authorized."""
+        """Query only after both credential references and the dataset are authorized.
+        Qdrant and Weaviate columns are refused before any embedding or client call."""
+        if config.get("sub_type") in VECTOR_DB_URL_SUB_TYPES:
+            raise ValueError(VECTOR_DB_UNAVAILABLE_MESSAGE)
         live_authority(authority, organization_id, workspace_id)
         validate_vector_config(config, authority)
         # A saved config (column metadata, a conditional branch) can name a
@@ -2285,6 +2304,16 @@ class RerunOperationView(PlatformFeatureLimited, APIView):
             # any task is queued.
             if code_refusal_applies(operation_type, effective_metadata.get("config")):
                 return self._gm.bad_request(code_execution_disabled_message())
+            if operation_type == "vector_db":
+                # Stored columns can keep the provider in a nested config.
+                provider_config = (
+                    effective_metadata
+                    if effective_metadata.get("sub_type")
+                    else effective_metadata.get("vector_db_config")
+                )
+                provider_error = vector_db_config_error(provider_config)
+                if provider_error:
+                    return self._gm.bad_request(provider_error)
 
             config_error = self._rerun_config_error(operation_type, effective_metadata)
             if config_error:
@@ -2300,6 +2329,22 @@ class RerunOperationView(PlatformFeatureLimited, APIView):
             )
             if reference_error:
                 return self._gm.bad_request(reference_error)
+            if operation_type == "api_call":
+                api_error = api_config_error(
+                    self._api_call_config(effective_metadata), column.dataset
+                )
+                if api_error:
+                    return self._gm.bad_request(api_error)
+            if operation_type == "conditional":
+                api_error = conditional_api_config_error(
+                    effective_metadata.get("config"), column.dataset
+                )
+                if api_error:
+                    return self._gm.bad_request(api_error)
+            if operation_type == "vector_db" and _invalid_embedding_config(
+                effective_metadata.get("embedding_config")
+            ):
+                return self._gm.bad_request(HUB_MODEL_ID_MESSAGE)
 
             if column.status == StatusType.RUNNING.value:
                 return self._gm.bad_request("Wait for the current generation to finish")

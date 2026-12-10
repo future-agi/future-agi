@@ -29,8 +29,12 @@ from accounts.authentication import allows_no_workspace
 from accounts.key_scopes import SCOPE_OBSERVE_READ
 from accounts.models import OrgApiKey, User
 from accounts.models.workspace import WorkspaceMembership
+from accounts.permissions import (
+    RefusesWorkspaceBoundKey,
+    RequiresIndependentAuth,
+    RequiresPersonalKeySession,
+)
 from accounts.services.organization_access import is_organization_admin
-from accounts.permissions import RequiresIndependentAuth, RequiresPersonalKeySession
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     AccountsStringResultResponseSerializer,
@@ -144,6 +148,38 @@ class GetKeysView(APIView):
         },
     )
     def get(self, request, *args, **kwargs):
+        from accounts.api_key_policy import org_key_retirement_enforced
+
+        if not org_key_retirement_enforced():
+            organization = getattr(request, "organization", None) or getattr(
+                request.user, "organization", None
+            )
+            if organization is not None:
+                existing = (
+                    OrgApiKey.no_workspace_objects.filter(
+                        organization=organization,
+                        type="system",
+                        enabled=True,
+                        deleted=False,
+                        retired_at__isnull=True,
+                    )
+                    .order_by("created_at")
+                    .first()
+                )
+                if existing is not None:
+                    logger.warning(
+                        "deprecated_org_keys_endpoint_read",
+                        organization_id=str(organization.id),
+                    )
+                    return GeneralMethods().success_response(
+                        {
+                            "api_key": existing.api_key,
+                            "secret_key": existing.secret_key or "",
+                            "deprecated": True,
+                            "sunset_notice": ORG_KEYS_RETIRED_NEXT,
+                            "create_url": PERSONAL_KEY_CREATE_URL,
+                        }
+                    )
         # A refusal (policy, KEYS_ORG_RETIRED) that keeps the legacy body:
         # code org_keys_retired and create_url. No key and no credential.
         return refusal_response(
@@ -358,6 +394,25 @@ class SecretKeyAPIViewSet(ViewSet):
                 ).exists()
             ):
                 raise PermissionDenied("Active workspace membership is required.")
+        elif key_type == "rl_trainer" and environment_id:
+            # Bound to one environment: refused on every other one's RL routes.
+            from simulate.models import HostedHarnessJob
+            from simulate.services.harness_provider import (
+                request_organization,
+                scope_jobs,
+            )
+
+            environment = scope_jobs(
+                HostedHarnessJob.no_workspace_objects.filter(
+                    id=environment_id,
+                    organization=request_organization(request),
+                    environment__isnull=True,
+                ),
+                request,
+            ).first()
+            if environment is None:
+                return self._gm.not_found("Environment not found")
+            workspace = environment.workspace
         elif data.get("workspace_id"):
             membership = (
                 WorkspaceMembership.no_workspace_objects.select_related("workspace")
@@ -378,7 +433,7 @@ class SecretKeyAPIViewSet(ViewSet):
             return _key_name_taken()
         owner = (
             {"minted_by": request.user}
-            if key_type == "coding_agent"
+            if key_type in ("coding_agent", "rl_trainer")
             else {"user": request.user}
         )
         key = OrgApiKey.no_workspace_objects.create(

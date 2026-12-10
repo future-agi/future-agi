@@ -72,6 +72,9 @@ services:
       # - PGBOUNCER_READ_HOST=pgbouncer
       # - PGBOUNCER_READ_PORT=6432
       # - READ_REPLICA_OPT_IN=feature:org_config_bulk
+    # default: the data stores and Temporal. executor: code-executor, which
+    # only the API and the Temporal workers join.
+    networks: [default, executor]
     depends_on:
       pgbouncer:
         condition: service_started
@@ -137,13 +140,10 @@ services:
     restart: unless-stopped
 
   # Sandboxed code executor: nsjail-based isolation for eval code, not
-  # privileged. Executor init refuses to start unless it runs as uid 65534 with
-  # only the network-admin capability, so this matches the root compose file:
-  # read-only root, the repo's named seccomp and AppArmor profiles. Where
-  # AppArmor is on, the host must have loaded deploy/apparmor/fa-code-executor
-  # (INSTALLATION.md). Opt-outs: CODE_EXECUTOR_APPARMOR_PROFILE=
-  # fa-code-executor-relaxed (hosts that restrict user namespaces) or
-  # unconfined; CODE_EXECUTOR_SECCOMP_PROFILE=unconfined.
+  # privileged, loopback-only on the isolated executor network. Executor init
+  # refuses to start unless it runs as uid 65534 with only the network-admin
+  # capability, matching the root compose file: read-only root and the repo's
+  # named seccomp and AppArmor profiles.
   code-executor:
     platform: linux/amd64
     container_name: code-executor
@@ -151,7 +151,11 @@ services:
       context: ./code-executor
       dockerfile: Dockerfile
     ports:
-      - "8060:8060"
+      - "127.0.0.1:8060:8060"
+    networks: [executor]
+    extra_hosts:
+      - "host.docker.internal:127.0.0.1"
+      - "gateway.docker.internal:127.0.0.1"
     # Network administration is available only during policy initialization.
     cap_drop: [ALL]
     cap_add: [NET_ADMIN]
@@ -557,6 +561,8 @@ services:
       - TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS=${TEMPORAL_DEFAULT_MAX_WORKFLOWS:-100}
       - TEMPORAL_TARGET_MEMORY_USAGE=${TEMPORAL_TARGET_MEMORY_USAGE:-}
       - TEMPORAL_TARGET_CPU_USAGE=${TEMPORAL_TARGET_CPU_USAGE:-}
+    # Workers run code evals on code-executor (see backend).
+    networks: [default, executor]
     depends_on:
       temporal:
         condition: service_healthy
@@ -587,6 +593,8 @@ services:
       - TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS=${TEMPORAL_TASKS_L_MAX_WORKFLOWS:-50}
       - TEMPORAL_TARGET_MEMORY_USAGE=${TEMPORAL_TARGET_MEMORY_USAGE:-}
       - TEMPORAL_TARGET_CPU_USAGE=${TEMPORAL_TARGET_CPU_USAGE:-}
+    # Every per-queue worker can run code evals (see backend).
+    networks: [default, executor]
     depends_on:
       temporal:
         condition: service_healthy
@@ -617,6 +625,8 @@ services:
       - TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS=${TEMPORAL_TASKS_XL_MAX_WORKFLOWS:-20}
       - TEMPORAL_TARGET_MEMORY_USAGE=${TEMPORAL_TARGET_MEMORY_USAGE:-}
       - TEMPORAL_TARGET_CPU_USAGE=${TEMPORAL_TARGET_CPU_USAGE:-}
+    # Every per-queue worker can run code evals (see backend).
+    networks: [default, executor]
     depends_on:
       temporal:
         condition: service_healthy
@@ -647,6 +657,8 @@ services:
       - TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS=${TEMPORAL_TASKS_S_MAX_WORKFLOWS:-200}
       - TEMPORAL_TARGET_MEMORY_USAGE=${TEMPORAL_TARGET_MEMORY_USAGE:-}
       - TEMPORAL_TARGET_CPU_USAGE=${TEMPORAL_TARGET_CPU_USAGE:-}
+    # Every per-queue worker can run code evals (see backend).
+    networks: [default, executor]
     depends_on:
       temporal:
         condition: service_healthy
@@ -675,6 +687,8 @@ services:
       - FAST_STARTUP=${FAST_STARTUP:-true}
       - TEMPORAL_MAX_CONCURRENT_ACTIVITIES=${TEMPORAL_TRACE_MAX_ACTIVITIES:-100}
       - TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS=${TEMPORAL_TRACE_MAX_WORKFLOWS:-100}
+    # Every per-queue worker can run code evals (see backend).
+    networks: [default, executor]
     depends_on:
       temporal:
         condition: service_healthy
@@ -705,6 +719,8 @@ services:
       - FAST_STARTUP=${FAST_STARTUP:-true}
       - TEMPORAL_MAX_CONCURRENT_ACTIVITIES=${TEMPORAL_COMPASS_MAX_ACTIVITIES:-50}
       - TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS=${TEMPORAL_COMPASS_MAX_WORKFLOWS:-50}
+    # Every per-queue worker can run code evals (see backend).
+    networks: [default, executor]
     depends_on:
       temporal:
         condition: service_healthy
@@ -955,3 +971,6 @@ networks:
   default:
     name: futureagi-network
     driver: bridge
+  # code-executor's own network (<project name>_executor); only the backend
+  # and the Temporal workers join it besides the executor. See code-executor.
+  executor: {}

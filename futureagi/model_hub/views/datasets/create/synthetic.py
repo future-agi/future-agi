@@ -403,7 +403,6 @@ class UpdateSyntheticDatasetConfigView(APIView):
 
             if validated_data.get("generation_mode") == "append_synthetic":
                 return self._append_rows(request, dataset_id, validated_data)
-
             task_manager = SyntheticTaskManager()
 
             if validated_data.get("regenerate"):

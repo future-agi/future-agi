@@ -133,6 +133,16 @@ AWS_MARKETPLACE_TOKEN_FORM_PARAMS = [
     ),
 ]
 
+# Messages accounts.aws_marketplace_utils raises for the caller to read. Any
+# other exception text can carry tokens or addresses, so it gets fixed text.
+_SIGNUP_ERRORS = frozenset(
+    {
+        "Invalid or expired onboarding token",
+        "An account with this email already exists",
+        "This AWS Marketplace customer already has an account",
+    }
+)
+
 
 @swagger_auto_schema(
     method="post",
@@ -149,6 +159,7 @@ def aws_marketplace_verify_token(request):
     Verify AWS Marketplace token and redirect to appropriate frontend URL
     This endpoint accepts application/x-www-form-urlencoded.
     """
+    product_id: str | None = None
     try:
         content_type = request.content_type or ""
 
@@ -167,13 +178,17 @@ def aws_marketplace_verify_token(request):
             product_id = parsed_data.get("x-amzn-marketplace-product-id", [None])[0]
             agreement_id = parsed_data.get("x-amzn-marketplace-agreement-id", [None])[0]
 
-        except Exception:
+        except Exception as parse_error:
+            logger.warning(
+                "aws_marketplace_form_parse_failed",
+                error_type=type(parse_error).__name__,
+            )
             return _gm.bad_request("Invalid form data")
 
         if not registration_token:
             return _gm.bad_request("Missing AWS Marketplace registration token")
 
-        logger.info("AWS Marketplace token verification requested")
+        logger.info("aws_marketplace_verify_token_received", product_id=product_id)
 
         try:
             customer_identifier, customer_aws_account_id, product_code = (
@@ -209,7 +224,12 @@ def aws_marketplace_verify_token(request):
         response["Referrer-Policy"] = "no-referrer"
         return response
 
-    except Exception:
+    except Exception as e:
+        logger.error(
+            "aws_marketplace_verify_token_failed",
+            product_id=product_id,
+            error_type=type(e).__name__,
+        )
         return _gm.bad_request("Token verification failed")
 
 
@@ -296,8 +316,11 @@ def aws_marketplace_signup(request):
             return _gm.bad_request(SIGNUP_EMAIL_TAKEN_MESSAGE)
         if reason in SIGNUP_TERMINAL_REASONS:
             return _gm.bad_request(reason)
+        if reason in _SIGNUP_ERRORS:
+            return _gm.bad_request(f"Signup failed: {reason}")
         return _gm.bad_request("Signup failed")
-    except Exception:
+    except Exception as e:
+        logger.error("aws_marketplace_signup_failed", error_type=type(e).__name__)
         return _gm.bad_request("Signup failed")
 
 
@@ -325,13 +348,17 @@ def aws_marketplace_launch_software(request):
             body_str = request.body.decode("utf-8")
             parsed = urllib.parse.parse_qs(body_str)
             registration_token = parsed.get("x-amzn-marketplace-token", [None])[0]
-        except Exception:
+        except Exception as parse_error:
+            logger.warning(
+                "aws_marketplace_form_parse_failed",
+                error_type=type(parse_error).__name__,
+            )
             return _gm.bad_request("Invalid or expired AWS Marketplace token")
 
         if not registration_token:
             return _gm.bad_request("Missing AWS Marketplace registration token")
 
-        logger.info("AWS Marketplace launch software requested")
+        logger.info("aws_marketplace_launch_received")
 
         response_data, error_message = process_aws_launch_software(registration_token)
 
@@ -381,5 +408,6 @@ def aws_marketplace_launch_software(request):
         set_binder_cookie(response, code, binder)
         return response
 
-    except Exception:
+    except Exception as e:
+        logger.error("aws_marketplace_launch_failed", error_type=type(e).__name__)
         return _gm.bad_request("Launch failed")

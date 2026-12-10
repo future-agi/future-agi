@@ -88,16 +88,32 @@ def update_member_role(
     with issuance_entry(
         organizations=[organization.pk], people=[actor.pk, target_user_id]
     ):
+        # Lock order, as on every member-changing path: the account rows, then
+        # the target's pending invites (pk order), then the membership rows.
+        # Read the actor's status while holding the account locks for the edit.
+        active_by_id = _lock_accounts(organization, actor.pk, target_user_id)
+        if not active_by_id.get(actor.pk):
+            raise MemberRoleUpdateError("UNAUTHORIZED_ACCESS", status_code=403)
+        # The account can stay on for another organization: the actor must
+        # still be an active member of this one.
+        if not OrganizationMembership._base_manager.filter(
+            user_id=actor.pk, organization=organization, is_active=True, deleted=False
+        ).exists():
+            raise MemberRoleUpdateError("UNAUTHORIZED_ACCESS", status_code=403)
         checked_invite_levels = _lock_and_reread_target(
             organization=organization,
             target_user_id=target_user_id,
             target_membership=target_membership,
             lock_invites=org_level is not None,
         )
+
+        actor_membership = get_org_membership(actor, organization=organization)
+        actor_level = actor_membership.level_or_legacy if actor_membership else 0
         if org_level is not None:
             _apply_org_level_change(
                 organization=organization,
                 actor=actor,
+                actor_level=actor_level,
                 target_user_id=target_user_id,
                 target_membership=target_membership,
                 checked_invite_levels=checked_invite_levels,
@@ -117,14 +133,14 @@ def update_member_role(
                     target_user_id=target_user_id,
                     seat_changes=[(workspace_id, ws_level)],
                 )
-            _apply_ws_level_change(
+            old_level = _apply_ws_level_change(
                 actor=actor,
-                target_user_id=target_user_id,
+                actor_level=actor_level,
                 target_membership=target_membership,
                 workspace_id=workspace_id,
                 ws_level=ws_level,
-                changes=changes,
             )
+            changes["ws_level"] = {"old": old_level, "new": ws_level}
 
     return changes
 
@@ -392,6 +408,7 @@ def _apply_org_level_change(
     *,
     organization: Organization,
     actor: User,
+    actor_level: int,
     target_user_id: UUID,
     target_membership: OrganizationMembership,
     checked_invite_levels: dict[UUID, int],
@@ -402,8 +419,6 @@ def _apply_org_level_change(
     workspace_id: UUID | None,
     changes: dict[str, Any],
 ) -> None:
-    actor_membership = get_org_membership(actor)
-    actor_level = actor_membership.level_or_legacy if actor_membership else 0
     below_admin = actor_level < Level.ADMIN
 
     # Below org Admin, _check_sub_admin_level_change already refused a level
@@ -467,6 +482,7 @@ def _apply_org_level_change(
         _apply_workspace_access(
             organization=organization,
             actor=actor,
+            actor_level=actor_level,
             target_user_id=target_user_id,
             target_membership=target_membership,
             new_level=new_level,
@@ -600,22 +616,27 @@ def legacy_owner_accounts_q(organization: Organization) -> Q:
     )
 
 
-def lock_owner_accounts(organization: Organization, *also_user_ids) -> list:
+def _lock_accounts(organization: Organization, *user_ids: UUID) -> dict[UUID, bool]:
+    """Lock the named accounts and legacy Owners in pk order and read their status."""
+    return dict(
+        User.objects.select_for_update(no_key=True)
+        .filter(legacy_owner_accounts_q(organization) | Q(pk__in=user_ids))
+        .order_by("pk")
+        .values_list("pk", "is_active")
+    )
+
+
+def lock_owner_accounts(organization: Organization, *also_user_ids: UUID) -> list[UUID]:
     """Lock the legacy Owner accounts of ``organization`` together with the
     accounts in ``also_user_ids``, in one statement in id order, and return
     the legacy Owners' ids. Account rows are always locked before membership
     rows, so a caller takes this before ``_enforce_not_last_owner`` counts
     the membership rows."""
-    locked_ids = list(
-        User.objects.select_for_update(no_key=True)
-        .filter(legacy_owner_accounts_q(organization) | Q(pk__in=also_user_ids))
-        .order_by("pk")
-        .values_list("pk", flat=True)
-    )
+    active_by_id = _lock_accounts(organization, *also_user_ids)
     # Read again under the locks which of them are legacy Owners.
     return list(
         User.objects.filter(
-            legacy_owner_accounts_q(organization), pk__in=locked_ids
+            legacy_owner_accounts_q(organization), pk__in=active_by_id
         ).values_list("pk", flat=True)
     )
 
@@ -804,8 +825,7 @@ def _enforce_seat_rank(
 def _active_ws_membership_defaults(
     level: int, target_membership: OrganizationMembership, actor: User
 ) -> dict[str, Any]:
-    """``defaults`` for an ``update_or_create`` that grants/refreshes an active
-    workspace membership at ``level`` (un-soft-deletes if it was revoked)."""
+    """Fields for granting or restoring an active workspace membership at ``level``."""
     return {
         "level": level,
         "role": Level.to_ws_role(level),
@@ -840,6 +860,7 @@ def _apply_workspace_access(
     *,
     organization: Organization,
     actor: User,
+    actor_level: int,
     target_user_id: UUID,
     target_membership: OrganizationMembership,
     new_level: int,
@@ -861,14 +882,12 @@ def _apply_workspace_access(
         if grant_scope is not None and str(ws_id) not in grant_scope:
             continue
         if ws_id:
-            issue_membership(
-                WorkspaceMembership._base_manager,
-                "update_or_create",
+            _apply_ws_level_change(
+                actor=actor,
+                actor_level=actor_level,
+                target_membership=target_membership,
                 workspace_id=ws_id,
-                user_id=target_user_id,
-                defaults=_active_ws_membership_defaults(
-                    ws_level, target_membership, actor
-                ),
+                ws_level=ws_level,
             )
 
     if not workspace_access_provided:
@@ -931,7 +950,7 @@ def _revocable_workspace_ids(
     request's workspace, which would drop the other workspaces the actor
     administers.
     """
-    actor_membership = get_org_membership(actor)
+    actor_membership = get_org_membership(actor, organization=organization)
     actor_level = actor_membership.level_or_legacy if actor_membership else 0
     if actor_level >= Level.ADMIN:
         return None
@@ -947,28 +966,41 @@ def _revocable_workspace_ids(
 def _apply_ws_level_change(
     *,
     actor: User,
-    target_user_id: UUID,
+    actor_level: int,
     target_membership: OrganizationMembership,
     workspace_id: UUID,
     ws_level: int,
-    changes: dict[str, Any],
-) -> None:
-    # `_base_manager` (not `all_objects`, which still applies the current-workspace
-    # context filter): when the request context is workspace A but `workspace_id`
-    # is B, the scoped manager hides B's existing membership, so update_or_create
-    # would try to INSERT a duplicate (workspace, user) row and 500 on the unique
-    # constraint instead of updating it. Matches `_apply_workspace_access`.
-    existing_ws = WorkspaceMembership._base_manager.filter(
-        workspace_id=workspace_id,
-        user_id=target_user_id,
-    ).first()
-    old_ws = existing_ws.level_or_legacy if existing_ws else None
-
-    issue_membership(
-        WorkspaceMembership._base_manager,
-        "update_or_create",
-        workspace_id=workspace_id,
-        user_id=target_user_id,
-        defaults=_active_ws_membership_defaults(ws_level, target_membership, actor),
+) -> int | None:
+    """Set one seat's level in the role edit transaction and return its old level."""
+    defaults = _active_ws_membership_defaults(ws_level, target_membership, actor)
+    # Include deleted seats and seats outside the request's current workspace.
+    # Lock an existing seat first; if absent, issue via issue_membership.
+    seat = (
+        WorkspaceMembership._base_manager.select_for_update()
+        .filter(workspace_id=workspace_id, user_id=target_membership.user_id)
+        .first()
     )
-    changes["ws_level"] = {"old": old_ws, "new": ws_level}
+    if seat is None:
+        seat, created = issue_membership(
+            WorkspaceMembership._base_manager,
+            "get_or_create",
+            workspace_id=workspace_id,
+            user_id=target_membership.user_id,
+            defaults=defaults,
+        )
+        if created:
+            return None
+        seat = WorkspaceMembership._base_manager.select_for_update().get(pk=seat.pk)
+
+    old_level: int = seat.level_or_legacy
+    if (
+        actor_level < Level.ADMIN
+        and not seat.deleted
+        and old_level >= Level.WORKSPACE_ADMIN
+    ):
+        raise MemberRoleUpdateError("WS_ROLE_MODIFY_FORBIDDEN", status_code=403)
+
+    for field, value in defaults.items():
+        setattr(seat, field, value)
+    seat.save(update_fields=[*defaults, "updated_at"])
+    return old_level

@@ -93,6 +93,18 @@ func (s *Store) Get(orgID string) *OrgConfig {
 	return s.configCopyLocked(orgID)
 }
 
+// GetWithHash returns the org config, its content hash, and whether the org is
+// present in the store.
+func (s *Store) GetWithHash(orgID string) (*OrgConfig, [32]byte, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	sc, ok := s.configs[orgID]
+	if !ok || sc == nil || !sc.present {
+		return nil, [32]byte{}, false
+	}
+	return s.configCopyLocked(orgID), s.configHash[orgID], true
+}
+
 // Set upserts the org config for the given org ID.
 // Updates the config hash so MergeBulk detects no false change on next sync.
 func (s *Store) Set(orgID string, cfg *OrgConfig) error {
@@ -161,8 +173,10 @@ func (s *Store) LoadBulk(configs map[string]*OrgConfig) error {
 	defer s.mu.Unlock()
 	previous := s.configs
 	s.configs = make(map[string]*storedConfig, len(configs))
+	s.configHash = make(map[string][32]byte, len(configs))
 	for k, v := range configs {
 		s.configs[k] = &storedConfig{present: true, ordinary: v}
+		s.configHash[k] = hashConfig(v)
 	}
 	// LoadBulk replaces every config and deliberately fires no onChange, so
 	// nothing downstream would otherwise learn these redactors are stale.

@@ -13,6 +13,7 @@ import structlog
 
 # from ee.agenthub.feedback_agent_updated.utils import RAG
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
+from django.db import Error as DjangoDbError
 from django.db import close_old_connections, models, transaction
 from rest_framework.exceptions import APIException
 from rest_framework.generics import CreateAPIView
@@ -83,6 +84,7 @@ from model_hub.utils.eval_metadata import (
 )
 from model_hub.utils.eval_prompt_variables import sync_required_keys_from_prompt
 from model_hub.utils.eval_result_columns import infer_eval_result_column_data_type
+from model_hub.utils.eval_usage_log_config import merge_under_server_fields
 from model_hub.utils.evals import prepare_user_eval_config  # noqa: E402
 from model_hub.utils.evaluation_connections import evaluation_connection_budget
 from model_hub.utils.feedback_run_scope import (
@@ -1017,6 +1019,7 @@ class EvaluationRunner:
         feedback_workspace_id=_FEEDBACK_WORKSPACE_UNSET,
         update_metric_status=True,
         use_working_copy=False,
+        log_version_lookup_failure=True,
     ):
         if use_working_copy and version_number is not None:
             raise ValueError(
@@ -1066,6 +1069,7 @@ class EvaluationRunner:
         )
         self.version_number = version_number
         self.use_working_copy = bool(use_working_copy)
+        self.log_version_lookup_failure = log_version_lookup_failure
         self._resolved_version = None
         # Memoized effective config (template_config + snapshot overlay).
         # Populated on first _get_effective_eval_config() call and reused
@@ -1260,9 +1264,15 @@ class EvaluationRunner:
     @fence_http_evaluation_write
     def _initialize_eval_metric(self, *, update_status=True):
         """Load metric metadata; batch row runners leave status to their task."""
-        self.user_eval_metric = UserEvalMetric.objects.select_related(
-            "pinned_version",
-        ).get(id=self.user_eval_metric_id)
+        from evaluations.engine.version_switch import (
+            build_from_version_enabled,
+            resolve_version_for_tracking,
+        )
+
+        metric_qs = UserEvalMetric.objects.all()
+        if build_from_version_enabled():
+            metric_qs = metric_qs.select_related("pinned_version")
+        self.user_eval_metric = metric_qs.get(id=self.user_eval_metric_id)
         self.dataset = self.user_eval_metric.dataset
 
         if not self.organization_id and self.dataset:
@@ -1271,34 +1281,26 @@ class EvaluationRunner:
                 self.dataset.workspace.id if self.dataset.workspace else None
             )
 
-        if self.version_number is None:
-            # The resolved version (pinned wins, else template default) stamps
-            # run records and usage logs. Only a live pin also runs.
-            try:
-                self._resolved_version = EvalTemplateVersion.objects.resolve_for_metric(
+        if not self.use_working_copy and self.version_number is None:
+            # Resolve the version that will actually run (pinned wins, else
+            # template default) so run records and usage logs agree.
+            self._resolved_version = resolve_version_for_tracking(
+                lambda: EvalTemplateVersion.objects.resolve_for_metric(
                     self.user_eval_metric
-                )
-            except Exception:
-                logger.warning(
-                    "version_tracking_failed",
-                    path="eval_runner",
-                    user_eval_metric_id=str(self.user_eval_metric_id),
-                    exc_info=True,
-                )
-            # Only a live pin is sent to the engine as a version number. An
-            # unpinned metric, or one whose pinned version was deleted, runs
-            # the live template, not the template's default version.
-            pinned = self._resolved_version
-            if (
-                pinned is not None
-                and pinned.id == self.user_eval_metric.pinned_version_id
-                and not getattr(pinned, "deleted", False)
-            ):
-                self.version_number = pinned.version_number
+                ),
+                path="views.eval_runner.EvaluationRunner._initialize_eval_metric",
+                pinned=bool(self.user_eval_metric.pinned_version_id),
+                log_failure=self.log_version_lookup_failure,
+                metric_id=str(self.user_eval_metric_id),
+            )
+            if self._resolved_version:
+                self.version_number = self._resolved_version.version_number
 
         if update_status:
             self.user_eval_metric.status = StatusType.RUNNING.value
-            self.user_eval_metric.save(update_fields=["status"])
+            UserEvalMetric.objects.filter(id=self.user_eval_metric_id).update(
+                status=StatusType.RUNNING.value
+            )
 
     def _runs_version(self, version):
         """Whether ``version`` is the version this run runs.
@@ -1356,28 +1358,37 @@ class EvaluationRunner:
             return effective_config
 
         resolved_version = getattr(self, "_resolved_version", None)
-        if (
-            resolved_version is None
-            and getattr(self, "version_number", None) is not None
-            and getattr(self, "eval_template", None) is not None
-        ):
+        if resolved_version is None:
+            metric = getattr(self, "user_eval_metric", None)
             try:
-                resolved_version = EvalTemplateVersion.objects.filter(
-                    eval_template=self.eval_template,
-                    version_number=self.version_number,
-                    deleted=False,
-                ).first()
-                self._resolved_version = resolved_version
-            except Exception:
+                if (
+                    getattr(self, "version_number", None) is not None
+                    and getattr(self, "eval_template", None) is not None
+                ):
+                    resolved_version = EvalTemplateVersion.objects.filter(
+                        eval_template=self.eval_template,
+                        version_number=self.version_number,
+                        deleted=False,
+                    ).first()
+                    self._resolved_version = resolved_version
+                if resolved_version is None and metric:
+                    resolved_version = getattr(metric, "pinned_version", None)
+            except DjangoDbError:
+                # A pinned metric must not run without its pin.
+                pinned = bool(getattr(metric, "pinned_version_id", None))
                 logger.warning(
-                    "effective_config_version_resolution_failed",
+                    (
+                        "effective_config_pinned_version_unreadable"
+                        if pinned
+                        else "effective_config_version_resolution_failed"
+                    ),
                     path="eval_runner",
                     eval_template_id=str(getattr(self.eval_template, "id", "")),
-                    version_number=self.version_number,
+                    version_number=getattr(self, "version_number", None),
                     exc_info=True,
                 )
-        if resolved_version is None and getattr(self, "user_eval_metric", None):
-            resolved_version = getattr(self.user_eval_metric, "pinned_version", None)
+                if pinned:
+                    raise
 
         snapshot = getattr(resolved_version, "config_snapshot", None)
         if isinstance(snapshot, dict) and self._runs_version(resolved_version):
@@ -2176,25 +2187,40 @@ class EvaluationRunner:
                 row, mappings, config={"mapping": mappings}
             )
 
-        api_call_config = {
+        server_fields = {
             "reference_id": reference_id,
             "is_futureagi_eval": is_futureagi_eval,
             "input_tokens": int(input_token_count),
         }
+        # ``source_configs`` are set by the code that constructs the runner.
         if self.source_configs:
-            api_call_config.update(self.source_configs)
-        # Version stamp for the Usage tab. source_configs from the dataset
-        # paths already carry it (setdefault-safe); this covers callers that
-        # constructed the runner without one.
+            server_fields.update(self.source_configs)
+        # Version stamp for the Usage tab. A working-copy run records no
+        # version; otherwise the version this runner resolved is written over
+        # any version source_configs carried, so the record names the version
+        # that actually ran.
         if getattr(self, "use_working_copy", False):
-            api_call_config["working_copy"] = True
-            api_call_config["version_id"] = None
-            api_call_config["version_number"] = None
+            server_fields["working_copy"] = True
+            server_fields["version_id"] = None
+            server_fields["version_number"] = None
         elif self._resolved_version:
-            api_call_config["version_id"] = str(self._resolved_version.id)
-            api_call_config["version_number"] = self._resolved_version.version_number
-        # else:
-        api_call_config.update(config)
+            server_fields["version_id"] = str(self._resolved_version.id)
+            server_fields["version_number"] = self._resolved_version.version_number
+        # ``config`` is the metric's stored runtime config, or on a preview the
+        # config ``process_eval_for_single_row`` built (with the dataset_id of
+        # the row it runs on). Its keys are copied first, without the run
+        # location keys (trace_id, project_id); the keys built above are
+        # written over them, so a stored key with the same name does not
+        # replace the value built here. ``dataset_id`` and ``source`` are in
+        # the built keys only when ``source_configs`` has them; outside a
+        # preview, the stored config's own dataset_id and source are left
+        # out either way, so the record has the dataset_id and source the
+        # runner was built with, or none (readers then use the row's own
+        # source). The mappings below are also written after the stored keys.
+        server_only_keys = () if preview else ("dataset_id", "source")
+        api_call_config = merge_under_server_fields(
+            server_fields, config, server_only_keys=server_only_keys
+        )
         if preview:
             required_field = req_map.get("required_field")
             mapping = req_map.get("mapping")
@@ -4245,7 +4271,9 @@ class EvaluationRunner:
 
                 if not self.cancel_event:
                     self.user_eval_metric.status = StatusType.COMPLETED.value
-                    self.user_eval_metric.save(update_fields=["status"])
+                    UserEvalMetric.objects.filter(id=self.user_eval_metric_id).update(
+                        status=StatusType.COMPLETED.value
+                    )
                     logger.info(
                         f"Eval Metric Status Updated {self.user_eval_metric.id} ----------"
                     )
@@ -4380,7 +4408,9 @@ class EvaluationRunner:
                 if not usage_check.allowed:
                     with http_evaluation_write(self.source_configs.get("http_context")):
                         self.user_eval_metric.status = StatusType.FAILED.value
-                        self.user_eval_metric.save(update_fields=["status"])
+                        UserEvalMetric.objects.filter(id=self.user_eval_metric_id).update(
+                            status=StatusType.FAILED.value
+                        )
                         from model_hub.tasks.user_evaluation import (
                             _mark_cells_usage_limit_error,
                         )
@@ -4419,7 +4449,9 @@ class EvaluationRunner:
             if not self.cancel_event:
                 with http_evaluation_write(self.source_configs.get("http_context")):
                     self.user_eval_metric.status = StatusType.COMPLETED.value
-                    self.user_eval_metric.save(update_fields=["status"])
+                    UserEvalMetric.objects.filter(id=self.user_eval_metric_id).update(
+                        status=StatusType.COMPLETED.value
+                    )
                 logger.info(
                     f"Eval Metric Status Updated {self.user_eval_metric.id} ----------"
                 )
@@ -4428,7 +4460,9 @@ class EvaluationRunner:
             logger.exception("Exception in run_prompt")
             with http_evaluation_write(self.source_configs.get("http_context")):
                 self.user_eval_metric.status = StatusType.ERROR.value
-                self.user_eval_metric.save(update_fields=["status"])
+                UserEvalMetric.objects.filter(id=self.user_eval_metric_id).update(
+                    status=StatusType.ERROR.value
+                )
                 # Flip any still-running cells (+ their paired reason cells) to
                 # ERROR so the UI doesn't leave a loading skeleton behind when
                 # the runner crashes before per-row error handlers get a chance.
@@ -5298,7 +5332,15 @@ class CustomEvalTemplateCreateView(CreateAPIView):
             ):
                 return self._gm.bad_request(get_error_message("EVAL_NAME_EXISTS"))
 
-            validated_data = prepare_user_eval_config(validated_data, bypass=False)
+            try:
+                validated_data = prepare_user_eval_config(
+                    validated_data,
+                    False,
+                    organization=organization,
+                    workspace=getattr(request, "workspace", None),
+                )
+            except EvalTemplate.DoesNotExist:
+                return self._gm.not_found(get_error_message("MISSING_EVAL_TEMPLATE"))
             logger.debug(f"Prepared eval config: {validated_data}")
             eval_template = EvalTemplate.objects.create(
                 name=validated_data.get("name"),

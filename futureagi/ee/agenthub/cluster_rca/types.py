@@ -63,7 +63,18 @@ class ClusterAnalysisResult:
     synthesis: Optional[ClusterSynthesis] = None
     findings: list[ClusterFinding] = field(default_factory=list)
     turn_count: int = 0
-    terminated_reason: str = ""  # "synthesis_submitted" | "max_turns" | "error" | "stop"
+    terminated_reason: str = (
+        ""
+        # What the result carries, by exit: "synthesis_submitted" (the model
+        # concluded), "stopped" (an explicit user Stop, no synthesis),
+        # "synthesis_forced" (a loop exit it was salvaged from, by far the
+        # most common being a plain "stop"), "error", "workspace_unavailable"
+        # (the caller's workspace check refused a tool call or the forced
+        # synthesis; nothing is written and the bridge persists nothing). The
+        # exits "stop", "max_turns", "cost_ceiling" and "converged" become
+        # "synthesis_forced" when a synthesis was salvaged, and stay as they
+        # are when it was not; "error" stays "error" either way.
+    )
     error: Optional[str] = None
     cost_usd: float = 0.0
     # True only when the investigation itself ended on the model's own

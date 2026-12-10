@@ -27,6 +27,7 @@ from ee.falcon_ai.serializers_contracts import (
     StreamStatusResponseSerializer,
 )
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.base_viewset import reads_every_workspace, without_workspace
 from tfc.utils.general_methods import GeneralMethods
 import structlog
 
@@ -88,6 +89,8 @@ class StreamStatusView(APIView):
         }
         if workspace:
             filters["workspace"] = workspace
+        elif not reads_every_workspace(request):
+            return _gm.not_found("Conversation not found")
 
         try:
             Conversation.objects.get(**filters)
@@ -144,6 +147,8 @@ class ConversationListView(APIView):
         # Filter by workspace if available
         if workspace:
             conversations = conversations.filter(workspace=workspace)
+        else:
+            conversations = without_workspace(conversations, request)
 
         # Search by title
         search = request.query_params.get("search", "").strip()
@@ -231,6 +236,8 @@ class ConversationDetailView(APIView):
         }
         if workspace:
             filters["workspace"] = workspace
+        elif not reads_every_workspace(request):
+            return None, _gm.not_found("Conversation not found")
 
         try:
             conversation = Conversation.objects.get(**filters)
@@ -318,6 +325,8 @@ class MessageFeedbackView(APIView):
         }
         if workspace:
             filters["conversation__workspace"] = workspace
+        elif not reads_every_workspace(request):
+            return _gm.not_found("Message not found")
 
         try:
             message = Message.objects.select_related("conversation").get(**filters)

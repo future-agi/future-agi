@@ -66,8 +66,9 @@ export default function FalconAIFullPage() {
     initializedRef.current = true;
 
     if (urlConversationId) {
-      setCurrentConversation(urlConversationId);
-      const isCurrent = captureFalconRequest({ conversation: true });
+      const isSelectionCurrent = setCurrentConversation(urlConversationId);
+      const isRequestCurrent = captureFalconRequest({ conversation: true });
+      const isCurrent = () => isSelectionCurrent() && isRequestCurrent();
       getConversation(urlConversationId)
         .then((data) => {
           // A recovery or user navigation may have invalidated this load.

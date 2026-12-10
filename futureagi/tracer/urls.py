@@ -199,7 +199,10 @@ from tracer.views.trace_severity import (
 )
 from tracer.views.trace_skills import TraceSkillsView
 from tracer.views.why import (
+    WhyChangePointsView,
+    WhyCompareView,
     WhyEventsView,
+    WhySeriesView,
 )
 
 router = DefaultRouter()
@@ -236,6 +239,11 @@ router.register(
 )
 
 urlpatterns = [
+    path(
+        "trace/skill-projection/",
+        TraceSkillsView.as_view(),
+        name="trace-skill-projection",
+    ),
     path("", include("tracer.views.omega_agent_curves")),
     path("", include("tracer.views.omega_deployments")),
     path("", include("tracer.views.omega_agents")),
@@ -923,5 +931,13 @@ urlpatterns = [
         EvalTaskDatasetRunView.as_view(),
         name="eval-task-dataset-run",
     ),
+    path("why/events/", WhyEventsView.as_view(), name="why-events"),
+    path("why/series/", WhySeriesView.as_view(), name="why-series"),
+    path(
+        "why/change-points/",
+        WhyChangePointsView.as_view(),
+        name="why-change-points",
+    ),
+    path("why/compare/", WhyCompareView.as_view(), name="why-compare"),
     *router.urls,
 ]

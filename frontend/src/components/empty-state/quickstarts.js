@@ -216,3 +216,7 @@ print(response.choices[0].message.content)`,
   ],
   waiting: "Waiting for the first request…",
 };
+
+export const quickstartDataset = () => QUICKSTART_DATASET;
+export const quickstartEval = () => QUICKSTART_EVAL;
+export const quickstartPrompt = () => QUICKSTART_PROMPT;

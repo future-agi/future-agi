@@ -46,6 +46,10 @@ import {
   scrollSelectedRowIntoView,
   tabStopRowId,
 } from "./spanTreeKeyboard";
+import {
+  getSummaryRootSpanId,
+  resolveSpanUsageMetrics,
+} from "./traceUsageTotals";
 
 // Desktop trace roots wrap so a shared prefix does not hide the part of
 // the name that distinguishes the trace. Child rows stay on one line.
@@ -257,7 +261,7 @@ const SpanAnnotationChips = ({ items }) => (
             gap: "2px",
             px: 0.5,
             borderRadius: "4px",
-            fontSize: 10,
+            fontSize: 11,
             fontWeight: 600,
             lineHeight: "15px",
             whiteSpace: "nowrap",
@@ -307,6 +311,8 @@ const TreeNodeRow = ({
   keepRootInView,
   rowExtras,
   tabStopId,
+  summaryRootSpanId,
+  traceSummary,
 }) => {
   const span = getSpan(entry);
   const rowRef = useRef(null);
@@ -342,7 +348,13 @@ const TreeNodeRow = ({
   const type = resolveSpanKind(span) || span.observation_type || "unknown";
   const cfg = getTypeConfig(type);
   const latency = span.latency_ms ?? span.latency ?? 0;
-  const tokens = span.total_tokens ?? 0;
+  const { totalTokens: resolvedTokens, cost: resolvedCost } =
+    resolveSpanUsageMetrics(span, {
+      isRootSpan:
+        isRoot && Boolean(summaryRootSpanId) && span.id === summaryRootSpanId,
+      traceSummary,
+    });
+  const tokens = resolvedTokens ?? 0;
   const hasError = span.status === "ERROR";
   const errorCount = isRoot ? countErrors(entry) : hasError ? 1 : 0;
   // Additive (IT-R5 G4 S2): a caller may name the root (`Row T13 · try 3
@@ -564,7 +576,7 @@ const TreeNodeRow = ({
                   {formatTokenCount(tokens)}
                 </Typography>
               )}
-              {visibleMetrics?.cost && span.cost > 0 && (
+              {visibleMetrics?.cost && resolvedCost > 0 && (
                 <Typography
                   component="span"
                   sx={{
@@ -576,7 +588,7 @@ const TreeNodeRow = ({
                   }}
                 >
                   <Iconify icon="solar:dollar-minimalistic-linear" width={9} />
-                  {formatCost(span.cost)}
+                  {formatCost(resolvedCost)}
                 </Typography>
               )}
               <SpanMetricBadges entry={entry} visibleMetrics={visibleMetrics} />
@@ -877,6 +889,8 @@ TreeNodeRow.propTypes = {
   keepRootInView: PropTypes.bool,
   rowExtras: PropTypes.object,
   tabStopId: PropTypes.string,
+  summaryRootSpanId: PropTypes.string,
+  traceSummary: PropTypes.object,
 };
 
 // ---------------------------------------------------------------------------
@@ -900,6 +914,8 @@ const TraceTreeV2 = ({
   rowExtras,
   showTimingSpans: showTimingProp,
   onTimingVisibilityChange,
+  traceSummary = null,
+  summaryRootSpanId: summaryRootSpanIdProp,
 }) => {
   const [searchQuery, setSearchQuery] = useState("");
   const [showTimingLocal, setShowTimingLocal] = useState(false);
@@ -927,6 +943,11 @@ const TraceTreeV2 = ({
   );
 
   const rootLatency = useMemo(() => getRootLatency(spans), [spans]);
+  const derivedRootSpanId = useMemo(() => getSummaryRootSpanId(spans), [spans]);
+  const summaryRootSpanId =
+    summaryRootSpanIdProp !== undefined
+      ? summaryRootSpanIdProp
+      : derivedRootSpanId;
   const allIds = useMemo(
     () => (spans ? collectAllIds(spans) : new Set()),
     [spans],
@@ -1061,6 +1082,8 @@ const TraceTreeV2 = ({
             highlightSpanIds={highlightSpanIds}
             rowExtras={rowExtras}
             tabStopId={tabStopId}
+            summaryRootSpanId={summaryRootSpanId}
+            traceSummary={traceSummary}
           />
         ))}
       </Box>
@@ -1099,6 +1122,8 @@ TraceTreeV2.propTypes = {
   rowExtras: PropTypes.object,
   showTimingSpans: PropTypes.bool,
   onTimingVisibilityChange: PropTypes.func,
+  traceSummary: PropTypes.object,
+  summaryRootSpanId: PropTypes.string,
 };
 
 export default React.memo(TraceTreeV2);

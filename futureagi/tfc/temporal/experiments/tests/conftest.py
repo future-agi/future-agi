@@ -118,47 +118,6 @@ def _mock_process_row_sync(
 
 
 # =============================================================================
-# TransactionTestCase CASCADE fix (same as agent_playground tests)
-# =============================================================================
-
-
-@pytest.fixture(autouse=True, scope="session")
-def _patch_flush_to_cascade():
-    """Patch TransactionTestCase to use TRUNCATE ... CASCADE."""
-    from django.core.management import call_command
-    from django.db import connections
-    from django.test.testcases import TransactionTestCase
-
-    original = TransactionTestCase._fixture_teardown
-
-    def _fixture_teardown_with_cascade(self):
-        for db_name in self._databases_names(include_mirrors=False):
-            inhibit_post_migrate = self.available_apps is not None or (
-                self.serialized_rollback
-                and hasattr(connections[db_name], "_test_serialized_contents")
-            )
-            call_command(
-                "flush",
-                verbosity=0,
-                interactive=False,
-                database=db_name,
-                reset_sequences=False,
-                allow_cascade=True,
-                inhibit_post_migrate=inhibit_post_migrate,
-            )
-            if self.serialized_rollback and hasattr(
-                connections[db_name], "_test_serialized_contents"
-            ):
-                connections[db_name].creation.deserialize_db_from_string(
-                    connections[db_name]._test_serialized_contents
-                )
-
-    TransactionTestCase._fixture_teardown = _fixture_teardown_with_cascade
-    yield
-    TransactionTestCase._fixture_teardown = original
-
-
-# =============================================================================
 # Temporal Environment
 # =============================================================================
 

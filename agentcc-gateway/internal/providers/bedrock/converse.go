@@ -120,6 +120,8 @@ type converseToolSpec struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description,omitempty"`
 	InputSchema converseSchema `json:"inputSchema"`
+	// Strict is the Converse ToolSpecification's optional strict flag.
+	Strict      *bool          `json:"strict,omitempty"`
 }
 
 type converseSchema struct {
@@ -210,6 +212,7 @@ func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, 
 					Name:        t.Function.Name,
 					Description: t.Function.Description,
 					InputSchema: converseSchema{JSON: t.Function.Parameters},
+					Strict:      t.Function.Strict,
 				},
 			})
 		}

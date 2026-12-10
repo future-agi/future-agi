@@ -5,6 +5,7 @@ Called when org configs are created, activated, or deleted.
 
 import copy
 import math
+import sys
 import uuid
 
 import httpx
@@ -15,10 +16,14 @@ from django.db import transaction
 from django.utils import timezone
 from pydantic import ValidationError
 
-from agentcc.guardrail_config_validation import BUILTIN_CONFIG_ALIASES
+from agentcc.guardrail_config_validation import (
+    BUILTIN_CONFIG_ALIASES,
+    BUILTIN_CONFIG_NAMES,
+)
 from agentcc.contracts.gateway_admin import (
     AlertChannelConfig as GatewayAlertChannelConfig,
     GatewayAdminContractModel,
+    KeyGuardrailPolicy as GatewayKeyGuardrailPolicy,
 )
 from agentcc.contracts.gateway_admin import AlertRuleConfig as GatewayAlertRuleConfig
 from agentcc.contracts.gateway_admin import (
@@ -854,6 +859,67 @@ class ProviderPushRefused(Exception):
     def __init__(self, skipped):
         self.skipped = list(skipped)
         super().__init__("provider skipped")
+
+
+def _provider_raw(cred, decrypted):
+    """``(raw, unsupported)``: the provider config the push assembles for
+    ``cred``, before the contract reads it, and the credential names it has
+    no field for (``_normalize_provider_credentials``). ``decrypted`` is the
+    row's decrypted credentials."""
+    saved, unsupported = _normalize_provider_credentials(cred.provider_name, decrypted)
+    raw = {
+        **_normalize_provider_extra_config(cred.provider_name, cred.extra_config),
+        **_extra_config_secrets_for(cred.extra_config, saved),
+        **saved,
+        "base_url": cred.base_url,
+        "api_format": cred.api_format,
+        "models": cred.models_list,
+        "enabled": True,
+        "timeout": cred.default_timeout_seconds,
+        "max_concurrent": cred.max_concurrent,
+        "conn_pool_size": cred.conn_pool_size,
+    }
+    return raw, unsupported
+
+
+PROVIDER_LEFT_OUT_ERROR = (
+    "The gateway cannot accept this provider, so it would be left out of "
+    "every config sent to the gateway: {fields} holds a value of the wrong "
+    "type, text that is not valid UTF-8, or a number too large for the "
+    "gateway to read."
+)
+
+
+def provider_row_error(cred):
+    """A validation error for a row the push would leave out, or None."""
+    from integrations.services.credentials import CredentialManager
+
+    if not cred.is_active or cred.deleted:
+        return None
+    try:
+        decrypted: object = CredentialManager.decrypt(bytes(cred.encrypted_credentials))
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(decrypted, dict):
+        return None
+    raw, _unsupported = _provider_raw(cred, decrypted)
+    try:
+        _provider_entry(cred.provider_name, raw)
+    except ProviderConfigRefused as e:
+        if "weight" in e.fields:
+            limit = sys.float_info.max
+            return {
+                field: (
+                    f"Enter a finite number from -{limit} to {limit}, inclusive."
+                    if field == "weight"
+                    else PROVIDER_LEFT_OUT_ERROR.format(fields=field)
+                )
+                for field in e.fields
+            }
+        return PROVIDER_LEFT_OUT_ERROR.format(
+            fields=", ".join(e.fields) or "its config"
+        )
+    return None
 
 
 def _assemble_providers(org_id, skipped=None):
@@ -1882,6 +1948,279 @@ def _config_meta(config, pushed_at):
     return meta
 
 
+def _load_guardrail_policies(org_id):
+    from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+
+    return list(
+        AgentccGuardrailPolicy.no_workspace_objects.filter(
+            organization_id=org_id, deleted=False
+        )
+    )
+
+
+def _failed_key_check():
+    return {
+        "enabled": True,
+        "action": "block",
+        "confidence_threshold": 0.8,
+        "config": {},
+        "configuration_error": "invalid_config",
+    }
+
+
+def _key_policy_entry(policy, gateway_ids, checks):
+    return {
+        "id": str(policy.id),
+        "name": policy.name,
+        "mode": policy.mode,
+        "priority": policy.priority,
+        "key_ids": gateway_ids,
+        "checks": checks,
+    }
+
+
+def _wire_number(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def _wire_key_config(value: Any) -> bool:
+    pending: list[tuple[Any, bool]] = [(value, False)]
+    ancestors: set[int] = set()
+    while pending:
+        item, leaving = pending.pop()
+        if leaving:
+            ancestors.remove(id(item))
+        elif isinstance(item, (dict, list)):
+            if id(item) in ancestors:
+                return False
+            if isinstance(item, dict) and any(not isinstance(key, str) for key in item):
+                return False
+            ancestors.add(id(item))
+            pending.append((item, True))
+            children = item.values() if isinstance(item, dict) else item
+            pending.extend((child, False) for child in children)
+        elif item is None or isinstance(item, (str, bool)):
+            continue
+        elif not _wire_number(item):
+            return False
+    return True
+
+
+def _copy_key_config(cfg):
+    result: dict[str, Any] = {}
+    memo: dict[int, Any] = {id(cfg): result}
+    pending: list[tuple[Any, Any]] = [(cfg, result)]
+    while pending:
+        source, target = pending.pop()
+        items = source.items() if isinstance(source, dict) else enumerate(source)
+        for key, value in items:
+            if isinstance(value, (dict, list)):
+                if id(value) not in memo:
+                    memo[id(value)] = (
+                        {} if isinstance(value, dict) else [None] * len(value)
+                    )
+                    pending.append((value, memo[id(value)]))
+                target[key] = memo[id(value)]
+            else:
+                target[key] = value
+    return result
+
+
+def _project_key_check(check):
+    invalid = False
+    enabled = check.get("enabled", True)
+    if not isinstance(enabled, bool):
+        enabled, invalid = True, True
+    action = check.get("action", "block")
+    if not isinstance(action, str):
+        action, invalid = "block", True
+    threshold = check.get("threshold", check.get("confidence_threshold", 0.8))
+    if not _wire_number(threshold):
+        threshold, invalid = 0.8, True
+    cfg = check.get("config", {})
+    if not isinstance(cfg, dict) or not _wire_key_config(cfg):
+        cfg, invalid = {}, True
+    else:
+        cfg = _copy_key_config(cfg)
+    result = {
+        "enabled": enabled,
+        "action": action,
+        "confidence_threshold": threshold,
+        "config": cfg,
+    }
+    if invalid:
+        result["configuration_error"] = "invalid_config"
+    return result
+
+
+def _colliding_key_check(checks):
+    enabled = [check for check in checks if check["enabled"]]
+    actions = {check["action"] for check in enabled}
+    marker = _failed_key_check()
+    marker["enabled"] = bool(enabled)
+    marker["action"] = (
+        "block" if "block" in actions else "warn" if "warn" in actions else "log"
+    )
+    return marker
+
+
+def _build_key_policy(org_id, policy, gateway_ids):
+    checks = policy.checks if isinstance(policy.checks, list) else [None]
+    named = []
+    unusable = 0
+    for check in checks:
+        if (
+            not isinstance(check, dict)
+            or not isinstance(check.get("name"), str)
+            or not check["name"].strip()
+        ):
+            unusable += 1
+            continue
+        projected = _project_key_check(check)
+        projected["name"] = check["name"]
+        projected["_policy"] = str(policy.id)
+        named.append(projected)
+    _inject_guardrail_credentials(named, org_id)
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for projected in named:
+        name = projected.pop("name")
+        projected.pop("_policy")
+        registry_name = _RULE_TO_REGISTRY.get(name, name)
+        cfg = projected["config"]
+        if not _wire_key_config(cfg):
+            cfg = projected["config"] = {}
+            projected["configuration_error"] = "invalid_config"
+        else:
+            cfg = projected["config"] = _copy_key_config(cfg)
+        if name in _RULE_PROVIDER_DEFAULTS:
+            cfg.setdefault("provider", _RULE_PROVIDER_DEFAULTS[name])
+        if registry_name not in BUILTIN_CONFIG_NAMES:
+            try:
+                _normalize_eval_ids(cfg)
+            except (TypeError, ValueError, OverflowError, RecursionError):
+                projected["config"] = {}
+                projected["configuration_error"] = "invalid_config"
+        grouped.setdefault(registry_name, []).append(projected)
+    mapped = {
+        name: entries[0] if len(entries) == 1 else _colliding_key_check(entries)
+        for name, entries in grouped.items()
+    }
+    for index in range(unusable):
+        name = f"__invalid_config_{index}__"
+        while name in mapped:
+            name += "_"
+        mapped[name] = _failed_key_check()
+    _inject_fi_credentials(mapped, org_id)
+    entry = _key_policy_entry(policy, gateway_ids, mapped)
+    try:
+        GatewayKeyGuardrailPolicy.model_validate(entry)
+    except ValidationError:
+        raise ValueError("invalid selected policy envelope") from None
+    return entry
+
+
+def _build_key_policies(org_id, policies):
+    """Build live key-scoped policies; disabled checks remain disabled in the payload."""
+    from agentcc.models import AgentccAPIKey
+
+    policies = sorted(
+        (p for p in policies if p.is_active and p.scope == "key" and p.runs_on_gateway),
+        key=lambda p: (p.priority, p.name),
+    )
+    if not policies:
+        return []
+    keys = {
+        str(key.id): key.gateway_key_id
+        for key in AgentccAPIKey.no_workspace_objects.filter(
+            organization_id=org_id, deleted=False, status=AgentccAPIKey.ACTIVE
+        )
+        if key.gateway_key_id
+    }
+    result = []
+    for policy in policies:
+        gateway_ids = []
+        for raw_id in (
+            policy.applied_keys if isinstance(policy.applied_keys, list) else []
+        ):
+            try:
+                key_id = str(uuid.UUID(raw_id))
+            except (ValueError, AttributeError, TypeError):
+                continue
+            gateway_id = keys.get(key_id)
+            if gateway_id and gateway_id not in gateway_ids:
+                gateway_ids.append(gateway_id)
+        if not gateway_ids:
+            continue
+        try:
+            entry = _build_key_policy(org_id, policy, gateway_ids)
+        except (TypeError, ValueError, AttributeError):
+            logger.warning(
+                "guardrail_key_policy_invalid_config",
+                org_id=str(org_id),
+                policy_id=str(policy.id),
+            )
+            entry = _key_policy_entry(
+                policy, gateway_ids, {"__invalid_config__": _failed_key_check()}
+            )
+        result.append(entry)
+    return result
+
+
+@functools.lru_cache(maxsize=1)
+def _preflight_client():
+    return httpx.Client()
+
+
+def _serialize_org_payload(org_id, payload):
+    from rest_framework.renderers import JSONRenderer
+    from tfc.utils.general_methods import GeneralMethods
+
+    body = dump_stored_org_config(payload)
+    client_body = GatewayOrgConfig.model_validate(body).model_dump(
+        by_alias=True, exclude_none=True
+    )
+    _preflight_client().build_request(
+        "PUT", "http://gateway.invalid/", json=client_body
+    )
+    bulk = GeneralMethods().success_response({str(org_id): body}).data
+    bulk["unbuilt_org_ids"] = []
+    JSONRenderer().render(bulk)
+    return body
+
+
+def _transport_key_configs(org_id, payload, key_policies):
+    try:
+        return _serialize_org_payload(org_id, payload)
+    except (TypeError, ValueError, OverflowError, RecursionError):
+        pass
+    configs = [
+        (check, check["config"])
+        for policy in key_policies
+        for check in policy["checks"].values()
+    ]
+    for check, _ in configs:
+        check["config"] = {}
+    try:
+        _serialize_org_payload(org_id, payload)
+    except (TypeError, ValueError, OverflowError, RecursionError):
+        for check, cfg in configs:
+            check["config"] = cfg
+        raise
+    for check, cfg in configs:
+        check["config"] = cfg
+        try:
+            _serialize_org_payload(org_id, payload)
+        except (TypeError, ValueError, OverflowError, RecursionError):
+            check["config"] = {}
+            check["configuration_error"] = "invalid_config"
+    return _serialize_org_payload(org_id, payload)
+
+
 def _build_payload(
     org_id,
     config,
@@ -1912,9 +2251,16 @@ def _build_payload(
     providers = _assemble_providers(org_id, skipped)
     if skipped and refuse_skipped_providers:
         raise ProviderPushRefused(skipped)
+    policies = _load_guardrail_policies(org_id)
+    guardrails = _transform_guardrails(
+        config.guardrails, org_id=org_id, policies=policies
+    )
+    key_policies = _build_key_policies(org_id, policies)
+    if key_policies:
+        guardrails = {**(guardrails or {"checks": {}}), "key_policies": key_policies}
     payload = {
         "providers": providers,
-        "guardrails": _transform_guardrails(config.guardrails, org_id=org_id),
+        "guardrails": guardrails,
         "routing": _floored_rollout_estimate(config.routing),
         "cache": normalize_cache_config(config.cache),
         "rate_limiting": config.rate_limiting,
@@ -1953,7 +2299,10 @@ def _build_payload(
             payload["identity"] = _with_delegated_grants(
                 payload.get("identity"), delegated
             )
-    dumped = dump_stored_org_config(payload)
+    if key_policies:
+        dumped = _transport_key_configs(org_id, payload, key_policies)
+    else:
+        dumped = dump_stored_org_config(payload)
     if with_upstream_keys:
         # The gateway needs the real secrets; a save-time validation
         # (with_upstream_keys=False) never decrypts, leaving the `enc::`
@@ -2389,6 +2738,64 @@ def _ensure_managed_account(org_id):
         ensure_account_pushed(org)
     except Exception:
         logger.exception("managed_account_ensure_failed", org_id=str(org_id))
+
+
+def measure_org_payload(org_id):
+    """``(rendered size, None)`` for the org's payload, or ``(None, reason)``.
+
+    Built from the org's active config (an unsaved default when it has
+    none) and its provider rows as the database holds them now, inside the
+    caller's transaction, and rendered as the bulk sync renders it. Writes
+    nothing, sends nothing and never raises: a failure is its reason class.
+    """
+    try:
+        # Its own savepoint: a database error here rolls back to it, and the
+        # caller's transaction stays usable.
+        with transaction.atomic():
+            config = AgentccOrgConfig.no_workspace_objects.filter(
+                organization_id=org_id, is_active=True, deleted=False
+            ).first()
+            if config is None:
+                config = AgentccOrgConfig(organization_id=org_id)
+            body = _build_payload(str(org_id), config)
+        return len(rendered_org_payload(body, max_bytes=None)), None
+    except Exception as e:  # noqa: BLE001 - documented never to raise
+        reason = unbuilt_reason(e)
+        logger.info(
+            "org_payload_measure_failed",
+            org_id=str(org_id),
+            reason=reason,
+            **error_log_fields(e),
+        )
+        return None, reason
+
+
+ORG_PAYLOAD_GROWTH_ERROR = (
+    "This change would make the organization's gateway config larger than "
+    f"the {ORG_PAYLOAD_MAX_BYTES >> 20} MiB one organization may use, so it "
+    "is not saved. Remove models or other settings first."
+)
+
+
+def provider_change_error(before, after, *, key_only=False):
+    """``ORG_PAYLOAD_GROWTH_ERROR`` for a provider write, or ``None``."""
+    size, _ = after
+    if size is None or size <= ORG_PAYLOAD_MAX_BYTES:
+        return None
+    old_size, _ = before
+    if old_size is not None and size <= old_size:
+        return None
+    if key_only and old_size is not None and old_size > ORG_PAYLOAD_MAX_BYTES:
+        return None
+    return ORG_PAYLOAD_GROWTH_ERROR
+
+
+def provider_write_error(org_id, before, cred=None, *, key_only=False):
+    """Why a provider write cannot be kept, as a message or field errors, or ``None``."""
+    if cred is not None and not key_only and (reason := provider_row_error(cred)):
+        return reason
+    after = measure_org_payload(org_id)
+    return provider_change_error(before, after, key_only=key_only)
 
 
 def delete_org_config(org_id):

@@ -84,7 +84,12 @@ export default function NavList({ data, depth, slotProps }) {
                 fontWeight: active ? 600 : 500,
               }}
             >
-              <Box component="span" ref={titleRef} sx={TITLE_TEXT_SX}>
+              <Box
+                component="span"
+                ref={titleRef}
+                title={typeof data.title === "string" ? data.title : undefined}
+                sx={TITLE_TEXT_SX}
+              >
                 {data.title}
               </Box>
               {data?.labelText && (

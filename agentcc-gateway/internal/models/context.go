@@ -16,11 +16,17 @@ import (
 // A zero Threshold is left out: a refusal because a check cannot read what it
 // checks has no threshold, and none is shown for it.
 type GuardrailResult struct {
-	Name      string  `json:"name"`
-	Score     float64 `json:"score"`
-	Threshold float64 `json:"threshold,omitempty"`
-	Action    string  `json:"action"` // "block", "warn", or "log"
-	Message   string  `json:"message"`
+	Name        string  `json:"name"`
+	Score       float64 `json:"score"`
+	Threshold   float64 `json:"threshold,omitempty"`
+	Action      string  `json:"action"` // "block", "warn", or "log"
+	Message     string  `json:"message"`
+	PolicyID    string  `json:"policy_id,omitempty"`
+	PolicyName  string  `json:"policy_name,omitempty"`
+	PolicyScope string  `json:"policy_scope,omitempty"`
+	Mode        string  `json:"mode,omitempty"`
+	Outcome     string  `json:"outcome,omitempty"`
+	WouldAction string  `json:"would_action,omitempty"`
 }
 
 // ToolCallGuardResult is what the tool-call guardrail did to a response's tool
@@ -119,6 +125,44 @@ type RequestContext struct {
 	// model's upstream name, is never a booking name.
 	RoutedSent string
 
+	// RequestedModel retains the original routing key across access-group alias resolution.
+	RequestedModel string `json:"-"`
+
+	// TranslationDrops holds only the translator's own notes, separate from
+	// caller metadata and provider-attempt notes. Retries rebuild the combined
+	// notes from this baseline rather than accumulating stale provider drops.
+	TranslationDrops []string
+
+	// GuardrailRequest and GuardrailResponse carry the text of a request and
+	// its response, chat-shaped, on the routes that forward the client's own
+	// body: native /v1/messages, /v1/responses and native GenAI. There Request
+	// is nil, so that the cache key is not built from an empty carrier, and
+	// Response holds usage only. Guardrails read these; nothing else does.
+	GuardrailRequest  *ChatCompletionRequest
+	GuardrailResponse *ChatCompletionResponse
+
+	// SelectedGuardrailRequest is a complete, inspection-only view for selected
+	// key policies. It must not replace legacy org/static inspection views or the
+	// typed request forwarded to the provider (completions, embeddings, speech).
+	SelectedGuardrailRequest *ChatCompletionRequest `json:"-"`
+	// SelectedGuardrailResponse holds complete native output without expanding
+	// the legacy response used by org/static checks, accounting and observers.
+	SelectedGuardrailResponse *ChatCompletionResponse `json:"-"`
+
+	// Inspection is typed, request-local policy evidence, never caller metadata.
+	Inspection *InspectionState `json:"-"`
+
+	// GuardrailInspectionOnly marks a Request projection that is not the body
+	// forwarded by the selected route (native legacy completions). Keeping Request
+	// available to other plugins does not make its remediation wire-backed.
+	// Only selected checks use this marker; legacy checks retain their mutable
+	// working projection and remediation order.
+	GuardrailInspectionOnly bool
+	// Unsupported reasons describe route capabilities, never client content.
+	// Selected-key checks must not treat token IDs or binary output as empty text.
+	GuardrailInputUnsupported  string
+	GuardrailOutputUnsupported string
+
 	// ServedBy is the provider instance (a providers.Provider) that answered
 	// a chat request, recorded by the chat handlers when the attempt that
 	// served it succeeds. Provider is only its ID, which an org's instance
@@ -164,6 +208,13 @@ type RequestContext struct {
 	// decision).
 	PassThrough PassThroughRequest
 
+	// GuardrailSnapshot holds the org guardrail snapshots (config, org checks
+	// and key policies, under one revision per org) this request uses. The
+	// guardrails plugin sets it on first use so every stage of the request
+	// sees the same revision, even if a config reload publishes a newer one
+	// meanwhile.
+	GuardrailSnapshot any `json:"-"`
+
 	// Multimodal request/response pairs — only one pair is set per request.
 	EmbeddingRequest  *EmbeddingRequest
 	EmbeddingResponse *EmbeddingResponse
@@ -182,6 +233,15 @@ type RequestContext struct {
 	OCRResponse       *OCRResponse
 	DecisionRequest   *DecisionRequest
 	DecisionResponse  *DecisionResponse
+
+	// EmbeddingServedModel is the exact model the embedding adapter sent
+	// upstream, which can differ from EmbeddingRequest.Model (Cohere's drops a
+	// "provider/" prefix). Set by the handler when the call succeeds; "" when
+	// not recorded. It labels a stated-free target only, never prices one.
+	EmbeddingServedModel string
+	// EmbeddingPriceTable qualifies the wire model for provenance only. It
+	// does not change the price table used to charge the requested alias.
+	EmbeddingPriceTable string
 
 	// Per-org model map: model name → provider ID override.
 	OrgModelMap map[string]string
@@ -276,6 +336,7 @@ type RequestFlags struct {
 
 	CacheHit           bool
 	GuardrailTriggered bool
+	GuardrailMonitored bool
 	FallbackUsed       bool
 	Timeout            bool
 	ShortCircuited     bool
@@ -442,6 +503,16 @@ func (rc *RequestContext) Release() {
 	rc.ResolvedModel = ""
 	rc.RoutedModel = ""
 	rc.RoutedSent = ""
+	rc.RequestedModel = ""
+	rc.TranslationDrops = nil
+	rc.GuardrailRequest = nil
+	rc.GuardrailResponse = nil
+	rc.SelectedGuardrailRequest = nil
+	rc.SelectedGuardrailResponse = nil
+	rc.Inspection = nil
+	rc.GuardrailInspectionOnly = false
+	rc.GuardrailInputUnsupported = ""
+	rc.GuardrailOutputUnsupported = ""
 	rc.Provider = ""
 	rc.ServedBy = nil
 	rc.Request = nil
@@ -454,6 +525,8 @@ func (rc *RequestContext) Release() {
 	rc.PassThrough = nil
 	rc.EmbeddingRequest = nil
 	rc.EmbeddingResponse = nil
+	rc.EmbeddingServedModel = ""
+	rc.EmbeddingPriceTable = ""
 	rc.ImageRequest = nil
 	rc.ImageResponse = nil
 	rc.SpeechRequest = nil
@@ -474,6 +547,7 @@ func (rc *RequestContext) Release() {
 	rc.fallbackRoute = FallbackRoute{}
 	rc.GuardrailResults = rc.GuardrailResults[:0]
 	rc.WithheldUsage = nil
+	rc.GuardrailSnapshot = nil
 	rc.RequestHeaders = nil
 	rc.InternalService = nil
 	rc.CustomMetadataKeys = rc.CustomMetadataKeys[:0]

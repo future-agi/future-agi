@@ -28,6 +28,7 @@ from agent_playground.services.node_crud import (
     _default_prompt_data,
     _resolve_or_create_pt_ptv,
 )
+from agent_playground.utils.reference_locks import reference_versions
 
 logger = structlog.get_logger(__name__)
 
@@ -353,33 +354,16 @@ def _resolve_node_template(node_template_id: str | None) -> NodeTemplate | None:
         raise ValidationError(f"Node template '{node_template_id}' not found") from None
 
 
-def _accessible_graph_q(organization: Any, workspace: Any, graph_field: str) -> Q:
-    """Template graphs, and graphs of ``organization`` (in ``workspace`` when
-    one is given), as ``node_crud`` resolves a subgraph reference."""
-    organization_id = getattr(organization, "id", organization)
-    workspace_id = getattr(workspace, "id", workspace)
-    template = Q(**{f"{graph_field}__is_template": True})
-    accessible = template
-    if organization_id:
-        accessible |= Q(**{f"{graph_field}__organization_id": organization_id})
-    if workspace_id:
-        accessible &= template | Q(**{f"{graph_field}__workspace_id": workspace_id})
-    return accessible
-
-
 def _resolve_ref_graph_version(
-    ref_graph_version_id: str | None,
-    organization: Any = None,
-    workspace: Any = None,
+    owner, ref_graph_version_id: str | None
 ) -> GraphVersion | None:
-    """Fetch a GraphVersion by ID among graphs the caller can use, raising
-    ValidationError if not found."""
+    """Fetch a GraphVersion by ID, raising ValidationError if not found."""
     if not ref_graph_version_id:
         return None
     try:
-        return GraphVersion.no_workspace_objects.filter(
-            _accessible_graph_q(organization, workspace, "graph")
-        ).get(id=ref_graph_version_id)
+        return reference_versions(owner.organization_id, owner.workspace_id).get(
+            pk=ref_graph_version_id
+        )
     except GraphVersion.DoesNotExist:
         raise ValidationError(
             f"Referenced graph version '{ref_graph_version_id}' not found"
@@ -430,9 +414,7 @@ def create_node(
     if node_data.get("ref_graph_version_id"):
         organization, workspace = _reference_scope(version, organization, workspace)
     ref_graph_version = _resolve_ref_graph_version(
-        node_data.get("ref_graph_version_id"),
-        organization=organization,
-        workspace=workspace,
+        version.graph, node_data.get("ref_graph_version_id")
     )
 
     node = Node(
@@ -450,17 +432,16 @@ def create_node(
     return node
 
 
-def _resolve_ref_port(
-    ref_port_id: str | None, organization: Any = None, workspace: Any = None
-) -> Port | None:
-    """Fetch a Port by ID for ref_port among graphs the caller can use,
-    raising ValidationError if not found."""
+def _resolve_ref_port(node: Node, ref_port_id: str | None) -> Port | None:
+    """Fetch a Port by ID for ref_port, raising ValidationError if not found."""
     if not ref_port_id:
         return None
     try:
-        return Port.no_workspace_objects.filter(
-            _accessible_graph_q(organization, workspace, "node__graph_version__graph")
-        ).get(id=ref_port_id)
+        return Port.no_workspace_objects.using("default").get(
+            pk=ref_port_id,
+            node__graph_version_id=node.ref_graph_version_id,
+            node__deleted=False,
+        )
     except Port.DoesNotExist:
         raise ValidationError(f"Referenced port '{ref_port_id}' not found") from None
 
@@ -483,13 +464,7 @@ def create_port(
     Returns:
         The created Port instance.
     """
-    if port_data.get("ref_port_id"):
-        organization, workspace = _reference_scope(
-            node.graph_version, organization, workspace
-        )
-    ref_port = _resolve_ref_port(
-        port_data.get("ref_port_id"), organization=organization, workspace=workspace
-    )
+    ref_port = _resolve_ref_port(node, port_data.get("ref_port_id"))
 
     port = Port(
         node=node,

@@ -139,7 +139,7 @@ func (h *Handlers) SubmitVideo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if wire != "" {
-		rc.Metadata["video_wire"] = wire
+		rc.Metadata[models.MetadataVideoWire] = wire
 	}
 	if h.tenantStore != nil {
 		org := h.tenantStore.Get(rc.Metadata["org_id"])

@@ -624,6 +624,24 @@ def trace_ids_with_simulator_call_execution_id(trace_ids, *, project_id):
     }
 
 
+def _simulator_trace_ids(traces: list[dict], *, project_id: str | None = None) -> set[str]:
+    """Ids of the trace rows whose spans carry a simulator call execution id.
+
+    Looked up per project, from each row's own ``project_id`` (falling back to
+    the explicit ``project_id`` when rows omit it): the same trace id can exist
+    in another project, whose spans must not decide this row.
+    """
+    by_project: dict[str, list[str]] = {}
+    for t in traces:
+        pid = t.get("project_id") if t.get("project_id") is not None else project_id
+        if pid is not None:
+            by_project.setdefault(str(pid), []).append(str(t["id"]))
+    found: set[str] = set()
+    for pid, trace_ids in sorted(by_project.items()):
+        found |= trace_ids_with_simulator_call_execution_id(trace_ids, project_id=pid)
+    return found
+
+
 def _validate_replay_content(traces: list[dict]) -> None:
     for trace in traces:
         if all(trace[field] in (None, "", [], {}) for field in ("input", "output")):
@@ -651,9 +669,9 @@ def _get_transcripts_from_trace_query(
         return {}
     _validate_replay_content(traces)
 
-    project_id = _query_project_id(trace_query, project_id)
+    resolved_project_id = _query_project_id(trace_query, project_id)
     simulator_trace_ids = trace_ids_with_simulator_call_execution_id(
-        (str(t["id"]) for t in traces), project_id=project_id
+        (str(t["id"]) for t in traces), project_id=resolved_project_id
     )
 
     return {

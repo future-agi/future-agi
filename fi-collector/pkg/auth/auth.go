@@ -239,13 +239,19 @@ func (a *Authenticator) keyResolver() interface {
 	return a.pg
 }
 
-// InvalidateKey removes a hashed CacheKey after revocation or explicit
-// invalidation. In-flight key and project lookups cannot repopulate this entry;
-// the next request must authenticate again. It is also used by WatchRevocations.
+// InvalidateKey removes a hashed CacheKey or `apikey:<sha256(api_key)>` digest
+// after revocation or explicit invalidation. In-flight key and project lookups
+// cannot repopulate this entry; the next request must authenticate again.
+// It is also used by WatchRevocations.
 func (a *Authenticator) InvalidateKey(cacheKey string) {
-	if a != nil {
-		a.cache.invalidateKey(cacheKey)
+	if a == nil {
+		return
 	}
+	if strings.HasPrefix(cacheKey, revocationKeyPrefix) {
+		a.cache.invalidateAPIKeyDigest(strings.TrimPrefix(cacheKey, revocationKeyPrefix))
+		return
+	}
+	a.cache.invalidateKey(cacheKey)
 }
 
 // WatchRevocations evicts cache entries on two Redis channels: fi:auth:revoke
@@ -349,6 +355,9 @@ func (a *Authenticator) authenticateUncached(ctx context.Context, apiKey, secret
 		result, err := a.keyResolver().ValidateKey(sfCtx, apiKey, secretKey)
 		if err != nil {
 			return nil, err
+		}
+		if result != nil && result.apiKeyHash == "" {
+			result.apiKeyHash = APIKeyDigest(apiKey)
 		}
 		if result.Expired(time.Now()) {
 			return nil, ErrKeyExpired

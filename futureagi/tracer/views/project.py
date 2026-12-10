@@ -112,7 +112,6 @@ from tracer.utils.constants import (
     OBSERVE_CODEBLOCK,
     ORG_BASE_URL,
     ORG_KEYS,
-    ORG_SELF_HOSTED_URLS,
     PROTOTYPE_CODEBLOCK,
 )
 from tracer.utils.graphs_optimized import (
@@ -129,6 +128,7 @@ from tracer.utils.pii_settings import invalidate_pii_cache_on_commit
 from tracer.utils.project_tags import TAGS_TOO_DEEP_TO_STORE, tag_validation_error
 from tracer.utils.property_registry import validate_property_graph_namespace
 from rest_framework.exceptions import NotFound
+from tracer.utils.sdk_urls import sdk_url_lines, sdk_urls
 
 logger = structlog.get_logger(__name__)
 
@@ -1884,6 +1884,8 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             "collector_url_missing": (
                 not is_cloud_env(settings.CLOUD_DEPLOYMENT) and collector_url_missing()
             ),
+            # The same URLs as plain fields, for hints built in the frontend.
+            "sdk_urls": sdk_urls(),
         }
         return self._gm.success_response(response)
 

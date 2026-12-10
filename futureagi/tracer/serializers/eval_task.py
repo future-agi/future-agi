@@ -50,6 +50,9 @@ EVAL_TASK_LIST_DEFAULT_PAGE_SIZE = settings.EVAL_TASK_LIST_DEFAULT_PAGE_SIZE
 EVAL_TASK_LIST_WITH_PROJECT_DEFAULT_PAGE_SIZE = (
     settings.EVAL_TASK_LIST_WITH_PROJECT_DEFAULT_PAGE_SIZE
 )
+EVAL_TASK_USAGE_MAX_RANGE = timedelta(days=366)
+# A DST rollback can add two elapsed hours between the picker's local midnights.
+EVAL_TASK_USAGE_DST_ALLOWANCE = timedelta(hours=2)
 
 
 class PageSizeQuerySerializer(serializers.Serializer):
@@ -115,10 +118,11 @@ class EvalTaskUsageQuerySerializer(StrictInputSerializer):
             )
         if start_date is not None and end_date is not None and start_date >= end_date:
             raise serializers.ValidationError("start_date must be before end_date.")
+        max_elapsed = EVAL_TASK_USAGE_MAX_RANGE + EVAL_TASK_USAGE_DST_ALLOWANCE
         if (
             start_date is not None
             and end_date is not None
-            and end_date - start_date > timedelta(days=366)
+            and end_date - start_date > max_elapsed
         ):
             raise serializers.ValidationError(
                 "Evaluation usage date range cannot exceed 366 days."

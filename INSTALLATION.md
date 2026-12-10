@@ -1420,6 +1420,44 @@ Everything else (the request path, error codes, rate limits, the
 Console-origin listener, logs and shutdown):
 [services/omega-gateway/README.md](services/omega-gateway/README.md).
 
+### Embedded Console signer key (Enterprise / Omega Console)
+
+To let the embedded Console call models through AI Gateway (`POST /agentcc/console-run/authorizations/`), register the Omega Enterprise agent service's Ed25519 public key in Future AGI. Without a registered signer key, that endpoint returns `409 console_run_not_configured` (fail-closed by design).
+
+1. Generate an Ed25519 key pair on the Omega Enterprise agent service host (keep the private key secret; export the raw 32-byte public key as unpadded base64url, 43 characters):
+
+```bash
+python3 - <<'PY'
+import base64
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives import serialization
+
+priv = Ed25519PrivateKey.generate()
+pub = priv.public_key().public_bytes(
+    serialization.Encoding.Raw, serialization.PublicFormat.Raw
+)
+print("PUBLIC_KEY_B64URL=", base64.urlsafe_b64encode(pub).rstrip(b"=").decode())
+print(
+    priv.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode()
+)
+PY
+```
+
+2. Configure the Omega Enterprise agent service with the private key, deployment ID (e.g. `selfhost-1`), and key ID (e.g. `k1`), then register the matching public key on Future AGI:
+
+```bash
+docker compose exec app python futureagi/manage.py agentcc_console_run_signer_keys \
+  --add --deployment selfhost-1 --kid k1 \
+  --public-key="<PUBLIC_KEY_B64URL>" \
+  --operator "<your-name>"
+```
+
+Run `agentcc_console_run_signer_keys` with no flags to list active keys, or `--revoke --kid <kid> --operator <your-name>` to rotate or revoke a key (at most two active keys per deployment).
+
 ---
 
 ## Configuring LLM providers

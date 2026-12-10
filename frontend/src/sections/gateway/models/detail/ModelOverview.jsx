@@ -26,35 +26,40 @@ import { buildModelQuickstartSnippets, ProviderLogoBadge } from "./providerBrand
 
 const DASH = "—";
 
-function capabilityBadges(row) {
+export function capabilityBadges(row) {
   const m = row.model || {};
-  const list = [];
-  const caps = new Set(row.capabilities || []);
+  const caps = new Set(Array.isArray(row.capabilities) ? row.capabilities : []);
   const inputs = Array.isArray(m.input_modalities) ? m.input_modalities : [];
-  const params = Array.isArray(m.supported_parameters) ? m.supported_parameters : [];
-  const idLower = String(row.id || "").toLowerCase();
+  const params = Array.isArray(m.supported_parameters)
+    ? m.supported_parameters
+    : [];
 
-  if (caps.has("vision") || inputs.includes("image")) {
-    list.push({ label: "Vision", tone: "info" });
+  const list = [];
+  const seen = new Set();
+  const add = (key, label) => {
+    if (seen.has(key)) return;
+    seen.add(key);
+    list.push({ key, label });
+  };
+
+  CAPABILITIES.forEach((c) => {
+    if (caps.has(c.key)) add(c.key, c.label);
+  });
+
+  if (inputs.includes("image")) {
+    add("vision", "Vision");
   }
-  if (caps.has("tools") || params.includes("tools") || row.type === "chat") {
-    list.push({ label: "Tool Calling", tone: "primary" });
+  if (params.includes("tools")) {
+    add("tools", "Tool Calling");
   }
-  if (
-    caps.has("reasoning") ||
-    params.includes("reasoning") ||
-    idLower.includes("opus") ||
-    idLower.includes("sonnet") ||
-    idLower.includes("r1") ||
-    idLower.includes("o3") ||
-    idLower.includes("gpt-5") ||
-    idLower.includes("grok")
-  ) {
-    list.push({ label: "Reasoning", tone: "secondary" });
+  if (params.includes("reasoning")) {
+    add("reasoning", "Reasoning");
   }
-  list.push({ label: "Streaming", tone: "success" });
-  if (caps.has("structured_outputs") || params.includes("response_format") || row.type === "chat") {
-    list.push({ label: "JSON Mode", tone: "warning" });
+  if (params.includes("response_format")) {
+    add("structured_outputs", "JSON Mode");
+  }
+  if (params.includes("stream")) {
+    add("streaming", "Streaming");
   }
   return list;
 }
@@ -170,24 +175,22 @@ function HeroCard({ row, onTryInPlayground }) {
         )}
       </Box>
 
-      {/* Capability pills */}
-      <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75 }}>
-        {badges.map((b) => (
-          <Chip
-            key={b.label}
-            size="small"
-            label={b.label}
-            sx={(theme) => ({
-              fontWeight: 600,
-              fontSize: 11.5,
-              bgcolor: alpha(theme.palette[b.tone]?.main || theme.palette.primary.main, 0.12),
-              color: theme.palette[b.tone]?.main || theme.palette.primary.main,
-              border: "1px solid",
-              borderColor: alpha(theme.palette[b.tone]?.main || theme.palette.primary.main, 0.25),
-            })}
-          />
-        ))}
-      </Box>
+      {/* Capability pills (strictly from reported catalog capabilities) */}
+      {badges.length > 0 && (
+        <Box
+          data-testid="model-hero-capabilities"
+          sx={{ display: "flex", flexWrap: "wrap", gap: 0.75 }}
+        >
+          {badges.map((b) => (
+            <Chip
+              key={b.key || b.label}
+              size="small"
+              variant="outlined"
+              label={b.label}
+            />
+          ))}
+        </Box>
+      )}
 
       {/* 4 KPI Cards */}
       <Box
@@ -528,7 +531,7 @@ function Capabilities({ row }) {
         </Box>
       ) : (
         <Typography typography="s2" color="text.secondary">
-          Streaming chat completions, system instructions, and JSON responses supported.
+          This model reports no extra capabilities.
         </Typography>
       )}
       {params.length > 0 && (

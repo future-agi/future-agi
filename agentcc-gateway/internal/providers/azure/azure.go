@@ -320,7 +320,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			var chunk models.StreamChunk
 			if err := json.Unmarshal([]byte(data), &chunk); err != nil {
 				slog.Warn("failed to parse stream chunk",
-					"error", err, "data", data, "provider", p.id)
+					models.ErrorTypeAttr(err), "provider", p.id)
 				continue
 			}
 
@@ -367,6 +367,9 @@ func (p *Provider) ListModels(ctx context.Context) ([]models.ModelObject, error)
 
 	return result.Data, nil
 }
+
+// EmbeddingModelName identifies the deployment selected by the URL, not the body.
+func (p *Provider) EmbeddingModelName(model string) string { return resolveDeployment(model) }
 
 // CreateEmbedding sends an embedding request to Azure OpenAI.
 func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingRequest) (*models.EmbeddingResponse, error) {

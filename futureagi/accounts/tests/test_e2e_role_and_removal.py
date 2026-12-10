@@ -14,6 +14,7 @@ import threading
 import time
 import uuid
 from datetime import timedelta
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -3989,6 +3990,92 @@ def _invite_lands_after_the_locks(created, **invite_fields):
 
 @pytest.mark.integration
 @pytest.mark.api
+@pytest.mark.django_db
+@pytest.mark.parametrize("scope", ["organization", "workspace"])
+def test_role_edit_requires_an_active_actor_after_preflight(
+    auth_client, user, organization, workspace, scope, monkeypatch
+):
+    target = _make_user(organization, "viewer@example.invalid", "Viewer", Level.VIEWER)
+    seat = _add_ws_membership(target, workspace, organization, Level.WORKSPACE_VIEWER)
+    invite = _offer_invite(user, organization, workspace, target, Level.VIEWER)
+    invite_access = invite.workspace_access
+    payload: dict[str, str | int] = {"user_id": str(target.pk)}
+    if scope == "organization":
+        payload["org_level"] = Level.ADMIN
+    else:
+        payload.update(workspace_id=str(workspace.pk), ws_level=Level.WORKSPACE_MEMBER)
+
+    check = member_role_service._check_sub_admin_level_change
+
+    def check_then_deactivate(**kwargs: Any) -> None:
+        check(**kwargs)
+        actor_row = User.objects.get(pk=user.pk)
+        assert actor_row.deactivate_account(organization.pk)
+
+    monkeypatch.setattr(
+        member_role_service,
+        "_check_sub_admin_level_change",
+        check_then_deactivate,
+    )
+    response = auth_client.post(ORG_ROLE_URL, payload, format="json")
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.json()
+    assert User.objects.filter(pk=user.pk, is_active=False).exists()
+    target.refresh_from_db()
+    org_row = OrganizationMembership.objects.get(user=target, organization=organization)
+    assert target.organization_role == org_row.role == "Viewer"
+    assert org_row.level == Level.VIEWER
+    seat.refresh_from_db()
+    assert seat.is_active and not seat.deleted
+    assert seat.level == Level.WORKSPACE_VIEWER
+    invite.refresh_from_db()
+    assert invite.status == InviteStatus.PENDING
+    assert invite.level == Level.VIEWER
+    assert invite.workspace_access == invite_access
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+@pytest.mark.parametrize("scope", ["organization", "workspace"])
+def test_role_edit_requires_the_actor_to_stay_in_this_organization(
+    auth_client, user, organization, workspace, scope, monkeypatch
+):
+    target = _make_user(organization, "viewer@example.invalid", "Viewer", Level.VIEWER)
+    seat = _add_ws_membership(target, workspace, organization, Level.WORKSPACE_VIEWER)
+    payload: dict[str, str | int] = {"user_id": str(target.pk)}
+    if scope == "organization":
+        payload["org_level"] = Level.ADMIN
+    else:
+        payload.update(workspace_id=str(workspace.pk), ws_level=Level.WORKSPACE_MEMBER)
+
+    check = member_role_service._check_sub_admin_level_change
+
+    def check_then_leave_organization(**kwargs: Any) -> None:
+        check(**kwargs)
+        # Only this organization's membership goes off; the account stays on.
+        OrganizationMembership._base_manager.filter(
+            user=user, organization=organization
+        ).update(is_active=False)
+
+    monkeypatch.setattr(
+        member_role_service,
+        "_check_sub_admin_level_change",
+        check_then_leave_organization,
+    )
+    response = auth_client.post(ORG_ROLE_URL, payload, format="json")
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.json()
+    assert User.objects.filter(pk=user.pk, is_active=True).exists()
+    org_row = OrganizationMembership.objects.get(user=target, organization=organization)
+    assert org_row.level == Level.VIEWER
+    seat.refresh_from_db()
+    assert seat.is_active and not seat.deleted
+    assert seat.level == Level.WORKSPACE_VIEWER
+
+
+@pytest.mark.integration
+@pytest.mark.api
 class TestMemberRoleSubAdminRecheck:
     """Below org Admin, the org level the route writes back and the pending
     invites it rewrites are read again under row locks: a role change or an
@@ -3998,9 +4085,7 @@ class TestMemberRoleSubAdminRecheck:
     @pytest.fixture
     def actor(self, organization, workspace):
         """Org Member who is Workspace Admin of ``workspace``."""
-        actor = _make_user(
-            organization, "recheck-wsadmin@futureagi.com", "Member", Level.MEMBER
-        )
+        actor = _make_user(organization, "ws@example.invalid", "Member", Level.MEMBER)
         _add_ws_membership(actor, workspace, organization, Level.WORKSPACE_ADMIN)
         return actor
 
@@ -4008,7 +4093,10 @@ class TestMemberRoleSubAdminRecheck:
     def target(self, organization, workspace):
         """Org Viewer with a Workspace Viewer row in ``workspace``."""
         target = _make_user(
-            organization, "recheck-target@futureagi.com", "Viewer", Level.VIEWER
+            organization,
+            "target@example.invalid",
+            "Viewer",
+            Level.VIEWER,
         )
         _add_ws_membership(target, workspace, organization, Level.WORKSPACE_VIEWER)
         return target
@@ -4112,6 +4200,120 @@ class TestMemberRoleSubAdminRecheck:
         assert invite.level == Level.MEMBER
         assert invite.workspace_access == invite_access
 
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.parametrize(
+        ("write_shape", "stored_level", "active"),
+        [("workspace_access", Level.WORKSPACE_ADMIN, True), ("ws_level", None, False)],
+    )
+    def test_workspace_admin_seat_added_after_scan_keeps_its_role(
+        self, organization, workspace, actor, target, write_shape, stored_level, active
+    ):
+        second = Workspace.objects.create(
+            organization=organization,
+            name="Second workspace",
+            created_by=actor,
+        )
+        _add_ws_membership(actor, second, organization, Level.WORKSPACE_ADMIN)
+        access = [{"workspace_id": str(workspace.pk), "level": Level.WORKSPACE_MEMBER}]
+        payload = {
+            "user_id": str(target.pk),
+            "org_level": Level.VIEWER,
+            "workspace_access": access,
+        }
+        if write_shape == "workspace_access":
+            access.append(
+                {"workspace_id": str(second.pk), "level": Level.WORKSPACE_MEMBER},
+            )
+        else:
+            payload.update(workspace_id=str(second.pk), ws_level=Level.WORKSPACE_MEMBER)
+
+        check = member_role_service._check_sub_admin_level_change
+        admin_role = Level.to_ws_role(Level.WORKSPACE_ADMIN)
+
+        def check_then_add_seat(**kwargs: Any) -> None:
+            check(**kwargs)
+            WorkspaceMembership._base_manager.create(
+                user=target,
+                workspace=second,
+                role=admin_role,
+                level=stored_level,
+                is_active=active,
+            )
+
+        client = _make_client(actor, workspace)
+        with patch.object(
+            member_role_service,
+            "_check_sub_admin_level_change",
+            check_then_add_seat,
+        ):
+            resp = client.post(ORG_ROLE_URL, payload, format="json")
+
+        assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.json()
+        assert get_error_message("WS_ROLE_MODIFY_FORBIDDEN") in str(resp.json())
+        peer = self._ws_row(target, second)
+        assert peer.role == admin_role
+        assert peer.level == stored_level
+        assert peer.is_active == active
+        assert not peer.deleted
+        assert self._ws_row(target, workspace).level == Level.WORKSPACE_VIEWER
+
+    def test_org_admin_can_change_a_workspace_admin_seat(
+        self, organization, workspace, target
+    ):
+        admin = _make_user(organization, "admin@example.invalid", "Admin", Level.ADMIN)
+        seat = _add_ws_membership(
+            target,
+            workspace,
+            organization,
+            Level.WORKSPACE_ADMIN,
+        )
+
+        with CaptureQueriesContext(connection) as queries:
+            changes = member_role_service.update_member_role(
+                organization=organization,
+                actor=admin,
+                target_user_id=target.pk,
+                workspace_id=workspace.pk,
+                ws_level=Level.WORKSPACE_MEMBER,
+            )
+
+        locks = _own_row_locks(queries, WorkspaceMembership, "FOR UPDATE")
+        writes = _row_writes(queries, WorkspaceMembership)
+        assert locks and writes and locks[0] < writes[0]
+        seat.refresh_from_db()
+        assert seat.level == Level.WORKSPACE_MEMBER
+        assert seat.role == Level.to_ws_role(Level.WORKSPACE_MEMBER)
+        assert changes["ws_level"] == {
+            "old": Level.WORKSPACE_ADMIN,
+            "new": Level.WORKSPACE_MEMBER,
+        }
+
+    def test_workspace_admin_can_restore_a_deleted_seat_at_member_level(
+        self, organization, workspace, actor, target
+    ):
+        seat = _add_ws_membership(
+            target,
+            workspace,
+            organization,
+            Level.WORKSPACE_ADMIN,
+        )
+        seat.is_active = False
+        seat.delete()
+
+        member_role_service.update_member_role(
+            organization=organization,
+            actor=actor,
+            target_user_id=target.pk,
+            workspace_id=workspace.pk,
+            ws_level=Level.WORKSPACE_MEMBER,
+        )
+
+        seat.refresh_from_db()
+        assert seat.is_active and not seat.deleted
+        assert seat.deleted_at is None
+        assert seat.level == Level.WORKSPACE_MEMBER
+        assert seat.role == Level.to_ws_role(Level.WORKSPACE_MEMBER)
+
     def test_sub_admin_update_locks_the_invites_before_the_membership(
         self, user, organization, workspace, actor, target
     ):
@@ -4132,6 +4334,9 @@ class TestMemberRoleSubAdminRecheck:
         assert invite_locks, sql
         assert membership_locks, sql
         assert writes, sql
+        account_lock_sql = sql[account_locks[0]].replace("-", "")
+        assert actor.pk.hex in account_lock_sql, sql
+        assert target.pk.hex in account_lock_sql, sql
         assert pk_order in sql[invite_locks[0]], sql
         assert account_locks[0] < invite_locks[0] < membership_locks[0] < writes[0], sql
 

@@ -492,6 +492,40 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             )
         )
 
+    async def _close_if_workspace_unavailable(self):
+        """Close the socket with 4404 when its workspace can no longer be used.
+
+        Stops the socket's agent runs first. Returns whether it closed.
+        """
+        if await self._workspace_still_allowed():
+            return False
+        await self._stop_all_agent_runs()
+        await self.close(code=WORKSPACE_ACCESS_CLOSE_CODE)
+        return True
+
+    async def _close_for_unavailable_workspace_from_run(self):
+        """Close with 4404 from inside a run that has finished its reply.
+
+        The calling run is not cancelled: its result is already saved and
+        billed, and cancelling it would run the cancel path a second time.
+        Other runs on this socket are asked to stop.
+        """
+        current = asyncio.current_task()
+        for task in list(self._agent_runs):
+            if task is not current:
+                self._request_agent_cancel(task)
+        # The client may already be gone, since runs outlive a disconnect. A
+        # failed close must not reach the run's error path, which would mark
+        # the finished stream as an error.
+        try:
+            await self.close(code=WORKSPACE_ACCESS_CLOSE_CODE)
+        except Exception as exc:  # noqa: BLE001 - best-effort close; the client may be gone
+            logger.warning(
+                "falcon_ai_close_after_run_failed",
+                workspace_id=self.workspace_id,
+                error_type=type(exc).__name__,
+            )
+
     def _start_agent_run(self, coroutine):
         task = asyncio.create_task(coroutine)
         self._agent_task = task
@@ -613,6 +647,10 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             )
             return
 
+        # Same workspace check as a chat message, before the write.
+        if await self._close_if_workspace_unavailable():
+            return
+
         updated = await self._update_message_feedback(message_id, feedback)
         if updated:
             await self.send_json({"type": "feedback_updated", "message_id": message_id})
@@ -648,6 +686,10 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                     },
                 }
             )
+            return
+
+        # Same workspace check as a chat message, before the buffer is read.
+        if await self._close_if_workspace_unavailable():
             return
 
         stream_buffer = StreamBuffer(conversation_id)
@@ -763,8 +805,30 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             if file_context:
                 agent_message = f"{user_message_content}\n\n{file_context}"
 
-            # Create AgentLoop instance
-            agent = AgentLoop(tool_context=tool_context, conversation=conversation)
+            # Get conversation and history
+            conversation, history = await self._get_conversation_and_history(
+                conversation_id
+            )
+            if conversation is None:
+                await self.send_json(
+                    {
+                        "type": "error",
+                        "data": {
+                            "error": "Conversation not found",
+                            "conversation_id": conversation_id,
+                        },
+                    }
+                )
+                await database_sync_to_async(stream_buffer.set_status)("error")
+                return
+
+            # Create AgentLoop instance. Each tool call re-checks the socket's
+            # workspace: it can be deleted, or access lost, during a turn.
+            agent = AgentLoop(
+                tool_context=tool_context,
+                conversation=conversation,
+                workspace_check=self._workspace_still_allowed,
+            )
 
             # Pre-check usage before the LLM call
             usage_check = await database_sync_to_async(check_usage)(
@@ -846,6 +910,11 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
 
             # Mark stream as done in Redis (sets TTL for cleanup)
             await database_sync_to_async(stream_buffer.cleanup_after_done)()
+
+            # The workspace check refused a tool call, which ended the reply.
+            # Close with 4404, as for a chat message in that workspace.
+            if agent.workspace_ended is True:
+                await self._close_for_unavailable_workspace_from_run()
 
         except asyncio.CancelledError:
             # User clicked Stop — save partial response if any
@@ -1001,6 +1070,61 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         from accounts.services.workspace_landing import resolve_user_workspace
 
         return resolve_user_workspace(self.user, self.organization)
+
+    @database_sync_to_async
+    def _has_global_workspace_access(self) -> bool:
+        """Whether the user's organization role covers every workspace."""
+        user = self.user
+        if user is None or self.organization is None:
+            return False
+        has_access: bool = user.has_global_workspace_access(self.organization)
+        return has_access
+
+    @database_sync_to_async
+    def _workspace_still_allowed(self) -> bool:
+        """Whether the user can still use this socket's workspace.
+
+        The workspace is read again: the socket holds the row loaded at
+        connect, and deleting a workspace only marks it inactive. An
+        organization-wide role would still pass ``can_access_workspace`` on
+        that stale row, so a deleted workspace is refused here, as the REST
+        workspace resolver refuses it.
+        """
+        from accounts.models import Workspace
+
+        user = self.user
+        if user is None or self.organization is None:
+            return False
+        if self.workspace is None:
+            allowed: bool = user.has_global_workspace_access(self.organization)
+            return allowed
+        try:
+            live = Workspace.no_workspace_objects.filter(
+                id=self.workspace.id,
+                organization_id=self.organization.id,
+                is_active=True,
+            ).first()
+        except (ValueError, ValidationError):
+            return False
+        if live is None:
+            return False
+        allowed = user.can_access_workspace(live)
+        return allowed
+
+    def _conversation_filters(self, conversation_id):
+        """Lookup filters for a conversation this socket may use.
+
+        Same user and organization, and the socket's workspace when one was
+        resolved. Without one (an organization-wide role), any workspace.
+        """
+        filters = {
+            "id": conversation_id,
+            "user": self.user,
+            "organization": self.organization,
+        }
+        if self.workspace:
+            filters["workspace"] = self.workspace
+        return filters
 
     def _get_chat_conversation(self, conversation_id):
         """One scoped, live-authorized lookup for every socket chat operation."""

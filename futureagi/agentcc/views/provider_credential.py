@@ -1,3 +1,4 @@
+from http import HTTPStatus
 from json import loads
 
 import requests as http_requests
@@ -239,7 +240,12 @@ def _google_key_rejected(response):
 # Decider, a custom System One endpoint), and the gateway's alias for it.
 _SYSTEM_ONE_API_FORMATS = ("systemone", "typesafe")
 
+_DEEPGRAM_API_FORMAT = "deepgram"
+_DEEPGRAM_BASE_URL = "https://api.deepgram.com"
+
 _BLOCKED_CONNECTION_ERROR = "Connection to private address blocked"
+
+_RAW_KEY_NEEDS_BASE_URL = "base_url is required to fetch models with an api_key."
 
 # The listing errors whose text is shown: the URL checks' fixed messages,
 # which carry no part of the URL or key.
@@ -1175,6 +1181,32 @@ class AgentccProviderCredentialViewSet(
         else:
             http = http_requests
 
+        if api_format == _DEEPGRAM_API_FORMAT:
+            # Deepgram's /v1/models is public, so /v1/projects validates the key.
+            # 403 proves the key authenticated without project:read scope.
+            # Empty prefix mirrors the gateway joining /v1/listen and /v1/speak.
+            deepgram_base_url = base_url or _DEEPGRAM_BASE_URL
+            headers = {"Authorization": f"Token {api_key}"}
+            projects_response = http.get(
+                _join_api_endpoint(deepgram_base_url, "", "/v1/projects"),
+                headers=headers,
+                timeout=timeout,
+            )
+            if projects_response.status_code != HTTPStatus.FORBIDDEN:
+                projects_response.raise_for_status()
+            response = http.get(
+                _join_api_endpoint(deepgram_base_url, "", "/v1/models"),
+                headers=headers,
+                timeout=timeout,
+            )
+            response.raise_for_status()
+            catalogue = response.json()
+            transcription_models = {
+                entry["canonical_name"] for entry in catalogue["stt"] if entry["batch"]
+            }
+            speech_models = {entry["architecture"] for entry in catalogue["tts"]}
+            return sorted(transcription_models | speech_models)
+
         name = (provider_name or "").lower()
 
         if name == "anthropic" or api_format == "anthropic":
@@ -1278,7 +1310,7 @@ class AgentccProviderCredentialViewSet(
         # custom/self-hosted). For the openai format the version segment is the
         # provider's own, so discovery probes the URL the proxy will really use.
         # Every other format reaching here (a custom cohere row, bedrock with an
-        # api_key, deepgram, cartesia) is called without the stated prefix, so
+        # api_key, cartesia) is called without the stated prefix, so
         # it is listed at the default "/v1" whatever prefix the row states: a
         # change to that prefix needs no new key, and must not move the key.
         prefix = (

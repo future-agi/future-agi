@@ -15,7 +15,7 @@ from sockets.consumer import DataConsumer
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.project import Project
 from tracer.services.eval_quality import pg_raw_scored_sql
-from tracer.utils.filters import FilterEngine
+from tracer.utils.filters import FilterEngine, normalize_filter_item
 from tracer.utils.workspace_scope import project_for_member
 
 # from tracer.models.observation_span import ObservationSpan
@@ -347,6 +347,26 @@ class GraphDataConsumer(DataConsumer):
             }
         )
 
+    def _created_at_bounds(self):
+        """Return the caller's created_at predicates and the other filters.
+
+        The predicates are built once, by the same FilterEngine code as the
+        rest of the outer WHERE, as one SQL fragment on ``os.created_at`` with
+        its parameters. Every created_at filter keeps its own operator, so
+        strict and inclusive endpoints stay as sent. The fragment is empty
+        when no created_at filter was sent.
+        """
+        created_at, other_filters = [], []
+        for filter_item in self.filters or []:
+            if normalize_filter_item(filter_item)["column_id"] == "created_at":
+                created_at.append(filter_item)
+            else:
+                other_filters.append(filter_item)
+        sql, params = FilterEngine.get_sql_filter_conditions_for_system_metrics(
+            created_at, ""
+        )
+        return sql, params, other_filters
+
     async def send_evaluation_data(self):
         trunc_map = {
             "hour": "DATE_TRUNC('hour', os.created_at)",
@@ -354,14 +374,18 @@ class GraphDataConsumer(DataConsumer):
             "week": "DATE_TRUNC('week', os.created_at)",
             "month": "DATE_TRUNC('month', os.created_at)",
         }
+        # The CTEs read spans by project. The caller's created_at predicates
+        # are built once and added to each CTE and to the outer WHERE; the
+        # outer WHERE applied them before, so results do not change.
+        bound_sql, bound_params, other_filters = self._created_at_bounds()
         query = f"""
             WITH eval_configs AS (
             SELECT DISTINCT custom_eval_config_id
             FROM tracer_eval_logger
             WHERE observation_span_id IN (
                 SELECT id
-                FROM tracer_observation_span
-                WHERE project_id = %s
+                FROM tracer_observation_span os
+                WHERE project_id = %s{bound_sql}
             )
         ),
         eval_metrics AS (
@@ -379,8 +403,8 @@ class GraphDataConsumer(DataConsumer):
             FROM tracer_eval_logger
             WHERE observation_span_id IN (
                 SELECT id
-                FROM tracer_observation_span
-                WHERE project_id = %s
+                FROM tracer_observation_span os
+                WHERE project_id = %s{bound_sql}
             )
             AND (output_str IS NULL OR output_str != 'ERROR')
             AND {pg_raw_scored_sql("tracer_eval_logger")}
@@ -391,8 +415,8 @@ class GraphDataConsumer(DataConsumer):
             FROM tracer_eval_logger
             WHERE observation_span_id IN (
                 SELECT id
-                FROM tracer_observation_span
-                WHERE project_id = %s
+                FROM tracer_observation_span os
+                WHERE project_id = %s{bound_sql}
             )
             AND output_str_list IS NOT NULL
         ),
@@ -410,7 +434,7 @@ class GraphDataConsumer(DataConsumer):
             FROM tracer_eval_logger el
             JOIN tracer_observation_span os ON el.observation_span_id = os.id
             JOIN distinct_str_values dsv ON el.output_str_list @> jsonb_build_array(dsv.value)
-            WHERE os.project_id = %s
+            WHERE os.project_id = %s{bound_sql}
             AND {pg_raw_scored_sql("el")}
             GROUP BY el.observation_span_id, el.custom_eval_config_id, dsv.value
         ),
@@ -445,23 +469,27 @@ class GraphDataConsumer(DataConsumer):
         LEFT JOIN eval_metrics em ON os.id = em.observation_span_id
         LEFT JOIN str_list_scores sls ON os.id = sls.observation_span_id
         JOIN tracer_custom_eval_config tcec ON COALESCE(em.custom_eval_config_id, sls.custom_eval_config_id) = tcec.id
-        WHERE os.project_id = %s
+        WHERE os.project_id = %s{bound_sql}
         """
 
-        # Frame filter values go into params, never into the SQL text.
-        params = [self.project_id for _ in range(5)]
-        query = FilterEngine.get_sql_filter_conditions_for_system_metrics(
-            self.filters, query, params
+        query, system_params = (
+            FilterEngine.get_sql_filter_conditions_for_system_metrics(
+                other_filters, query
+            )
         )
-        query, having, having_params = (
+        query, eval_params, having, having_params = (
             FilterEngine.get_sql_filter_conditions_for_eval_metrics(
-                self.filters, query, params
+                other_filters, query
             )
         )
         query += f"""
         GROUP BY timestamp, config_id, tcec.name{", id_trace" if self.graph == "trace" else ""}{", id_span" if self.graph == "span" else ""}{";" if not having else " " + having}"""
-        params.extend(having_params)
 
+        # Parameters follow placeholder order in the SQL text: the project id
+        # and created_at values of each CTE and of the outer WHERE, then the
+        # other WHERE filter values, then HAVING values.
+        span_params = [self.project_id, *bound_params]
+        params = span_params * 5 + system_params + eval_params + having_params
         rows = await self.fetch_raw_data(query, params)
 
         if self.eval_id:

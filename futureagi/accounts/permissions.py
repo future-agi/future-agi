@@ -1,7 +1,7 @@
 """Authentication-strength permissions used by account-management endpoints."""
 
 from rest_framework.exceptions import PermissionDenied
-from rest_framework.permissions import BasePermission
+from rest_framework.permissions import SAFE_METHODS, BasePermission
 
 
 class RequiresIndependentAuth(BasePermission):
@@ -23,6 +23,25 @@ class RequiresPersonalKeySession(BasePermission):
         return True
 
 
+class RefusesWorkspaceBoundKey(BasePermission):
+    """The organization's own key is read only by organization-wide callers.
+
+    A workspace-bound API key acts only in its own workspace, so it may not read
+    the organization's system key. The system key itself, keys without a
+    workspace and signed-in sessions are not limited by this check.
+    """
+
+    message = "This API key can act only in its own workspace."
+
+    def has_permission(self, request, view):
+        org_api_key = getattr(request, "org_api_key", None)
+        return (
+            org_api_key is None
+            or org_api_key.workspace_id is None
+            or org_api_key.type == "system"
+        )
+
+
 class RequiresPersonalSignIn(BasePermission):
     """Manage a person's sign-in methods only from that person's own sign-in.
 
@@ -37,3 +56,30 @@ class RequiresPersonalSignIn(BasePermission):
         if getattr(request, "org_api_key", None) is not None:
             raise PermissionDenied(self.message, code="api_key_session")
         return True
+
+
+class RefuseOrgApiKeyChanges(BasePermission):
+    """Change members, invitations and roles only from a person's own sign-in.
+
+    An organization API key acts for a person without being that person's own
+    sign-in, so it may read these routes but not invite, change a role, remove,
+    reactivate, deactivate or delete anyone.
+    """
+
+    message = "Sign in to change members, invitations or roles"
+
+    def has_permission(self, request, view):
+        if request.method in SAFE_METHODS:
+            return True
+        refuse_org_api_key_change(request)
+        return True
+
+
+def refuse_org_api_key_change(request):
+    """Raise for a change to members, invitations or roles made with an API key.
+
+    For a view whose other changes stay open to keys, called on the branch that
+    changes members.
+    """
+    if getattr(request, "org_api_key", None) is not None:
+        raise PermissionDenied(RefuseOrgApiKeyChanges.message, code="api_key_session")

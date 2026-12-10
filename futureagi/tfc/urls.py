@@ -40,6 +40,7 @@ from tfc.utils.api_schema_access import APISchemaAccess
 from tfc.views.deployment import DeploymentInfoView
 from tfc.views.health import (
     AuthenticatedHealthView,
+    AuthStackHealthView,
     HealthCheckView,
     LangfuseCompatTracesView,
 )
@@ -110,6 +111,7 @@ urlpatterns = [
     path("agent-playground/", include("agent_playground.urls")),
     path("omega-hub/", include("omega_hub.urls")),
     path("omega-rollout/", include("omega_rollout.urls")),
+    path("workspace-config/", include("workspace_config.urls")),
     re_path(
         r"^swagger(?P<format>\.json|\.yaml)$",
         _cache_public_schema(schema_view.without_ui),
@@ -172,6 +174,7 @@ urlpatterns = [
     path("call-websocket/", CallWebsocketView.as_view(), name="call-websocket"),
     path("health/", HealthCheckView.as_view(), name="health-check"),
     path("readyz/", readiness, name="hosted-readiness"),
+    path("health/auth/", AuthStackHealthView.as_view(), name="health-auth"),
     path(
         "api/health/clickhouse/",
         ClickHouseHealthView.as_view(),

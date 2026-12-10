@@ -31,7 +31,9 @@ type ResolveResult struct {
 	// columnsMissing marks an ingest key read without the agent column, so
 	// routing cannot know its agent.
 	columnsMissing bool
-	mu             sync.RWMutex
+	// apiKeyHash is sha256(api_key) hex-encoded for `apikey:<sha256>` revocation eviction.
+	apiKeyHash string
+	mu         sync.RWMutex
 	Projects       map[string]string // project_name → project_id
 	// typedProjects maps project_name → trace_type → project_id for every
 	// live project a lookup found under the name, so a resource that names
@@ -409,7 +411,8 @@ type PGResolver struct {
 	write *pgxpool.Pool
 	// columns picks the key statement; nil behaves as "not checked yet", which
 	// reads keys without the agent column.
-	columns *routingColumns
+	columns  *routingColumns
+	verifier *SecretVerifier
 }
 
 // NewPGResolver opens read and write connection pools.
@@ -444,7 +447,11 @@ func NewPGResolver(ctx context.Context, cfg Config) (*PGResolver, error) {
 		}
 	}
 
-	return &PGResolver{read: readPool, write: writePool}, nil
+	return &PGResolver{
+		read:     readPool,
+		write:    writePool,
+		verifier: NewSecretVerifierFromEnv(nil),
+	}, nil
 }
 
 // ReadPool returns the read connection pool.
@@ -458,17 +465,14 @@ func (r *PGResolver) Close() {
 	r.read.Close()
 }
 
-const validateKeyQuery = `
+const validateKeyLegacyQuery = `
 		SELECT k.organization_id, k.workspace_id, k.user_id, k.type, k.enabled, k.expires_at
 		FROM accounts_orgapikey k
 		WHERE k.api_key = $1 AND k.secret_key = $2
 		  AND k.deleted = false
 		LIMIT 1`
 
-// validateKeyWithAgentQuery also reads the agent of a sandbox key. The join is
-// a left join so that a key whose agent row was deleted still validates and is
-// told apart from an invalid key.
-const validateKeyWithAgentQuery = `
+const validateKeyLegacyWithAgentQuery = `
 		SELECT k.organization_id, k.workspace_id, k.user_id, k.type, k.enabled, k.expires_at,
 		       k.simulation_agent_id, a.organization_id, a.deleted
 		FROM accounts_orgapikey k
@@ -478,17 +482,53 @@ const validateKeyWithAgentQuery = `
 		  AND k.deleted = false
 		LIMIT 1`
 
+// Sealed-secret queries look up by api_key only and verify secret_key_hash (or
+// legacy plaintext secret_key when secret_key_hash is empty) in constant time
+// in Go, while also honouring retired_at / retired_reason.
+const validateKeyQuery = `
+		SELECT k.organization_id, k.workspace_id, k.user_id, k.type, k.enabled, k.expires_at,
+		       COALESCE(k.secret_key, ''), COALESCE(k.secret_key_hash, ''), k.retired_at, COALESCE(k.retired_reason, '')
+		FROM accounts_orgapikey k
+		WHERE k.api_key = $1
+		  AND k.deleted = false
+		LIMIT 1`
+
+// validateKeyWithAgentQuery also reads the agent of a sandbox key. The join is
+// a left join so that a key whose agent row was deleted still validates and is
+// told apart from an invalid key.
+const validateKeyWithAgentQuery = `
+		SELECT k.organization_id, k.workspace_id, k.user_id, k.type, k.enabled, k.expires_at,
+		       COALESCE(k.secret_key, ''), COALESCE(k.secret_key_hash, ''), k.retired_at, COALESCE(k.retired_reason, ''),
+		       k.simulation_agent_id, a.organization_id, a.deleted
+		FROM accounts_orgapikey k
+		LEFT JOIN simulate_agent_definition a
+		  ON a.id = k.simulation_agent_id AND k.type = 'ingest'
+		WHERE k.api_key = $1
+		  AND k.deleted = false
+		LIMIT 1`
+
 // ValidateKey checks an API key pair and returns the associated org context.
-// Returns nil, nil for unknown/disabled keys and ErrKeyExpired for expired keys.
+// Returns nil, nil for unknown/disabled/retired keys and ErrKeyExpired for expired keys.
 // Do not filter enabled in SQL: auto-disabled expired keys retain their error.
 func (r *PGResolver) ValidateKey(ctx context.Context, apiKey, secretKey string) (*ResolveResult, error) {
 	withAgent := r.columns.state() == columnsPresent
-	res, err := r.validateKey(ctx, apiKey, secretKey, withAgent)
-	if withAgent && isUndefinedColumn(err) {
-		// A migration was rolled back since the last check: do not fail every
-		// uncached key until the next one.
-		r.columns.set(columnsMissing)
-		return r.validateKey(ctx, apiKey, secretKey, false)
+	res, err := r.validateKey(ctx, apiKey, secretKey, withAgent, true)
+	if isUndefinedColumn(err) {
+		// Rolling-upgrade fallback: either simulation_agent_id or sealed-secret
+		// columns are absent in an older schema. Try without agent first, then
+		// legacy plaintext SQL if secret_key_hash/retired_at are not migrated yet.
+		if withAgent {
+			res, err = r.validateKey(ctx, apiKey, secretKey, false, true)
+			if !isUndefinedColumn(err) {
+				r.columns.set(columnsMissing)
+				return res, err
+			}
+		}
+		res, err = r.validateKey(ctx, apiKey, secretKey, withAgent, false)
+		if withAgent && isUndefinedColumn(err) {
+			r.columns.set(columnsMissing)
+			return r.validateKey(ctx, apiKey, secretKey, false, false)
+		}
 	}
 	return res, err
 }
@@ -498,26 +538,54 @@ func isUndefinedColumn(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "42703"
 }
 
-func (r *PGResolver) validateKey(ctx context.Context, apiKey, secretKey string, withAgent bool) (*ResolveResult, error) {
+func (r *PGResolver) secretVerifier() *SecretVerifier {
+	if r != nil && r.verifier != nil {
+		return r.verifier
+	}
+	return NewSecretVerifierFromEnv(nil)
+}
+
+func (r *PGResolver) validateKey(ctx context.Context, apiKey, secretKey string, withAgent, sealedCols bool) (*ResolveResult, error) {
 	var orgID, keyType string
 	var workspaceID, userID *string
 	var agentID, agentOrgID *string
 	var agentDeleted *bool
 	var enabled bool
 	var expiresAt *time.Time
+	var storedPlain, storedHash, retiredReason string
+	var retiredAt *time.Time
 
 	var err error
-	if withAgent {
-		err = r.read.QueryRow(ctx, validateKeyWithAgentQuery, apiKey, secretKey).Scan(
+	switch {
+	case sealedCols && withAgent:
+		err = r.read.QueryRow(ctx, validateKeyWithAgentQuery, apiKey).Scan(
+			&orgID, &workspaceID, &userID, &keyType, &enabled, &expiresAt,
+			&storedPlain, &storedHash, &retiredAt, &retiredReason,
+			&agentID, &agentOrgID, &agentDeleted)
+	case sealedCols:
+		err = r.read.QueryRow(ctx, validateKeyQuery, apiKey).Scan(
+			&orgID, &workspaceID, &userID, &keyType, &enabled, &expiresAt,
+			&storedPlain, &storedHash, &retiredAt, &retiredReason)
+	case withAgent:
+		err = r.read.QueryRow(ctx, validateKeyLegacyWithAgentQuery, apiKey, secretKey).Scan(
 			&orgID, &workspaceID, &userID, &keyType, &enabled, &expiresAt, &agentID, &agentOrgID, &agentDeleted)
-	} else {
-		err = r.read.QueryRow(ctx, validateKeyQuery, apiKey, secretKey).Scan(&orgID, &workspaceID, &userID, &keyType, &enabled, &expiresAt)
+	default:
+		err = r.read.QueryRow(ctx, validateKeyLegacyQuery, apiKey, secretKey).Scan(
+			&orgID, &workspaceID, &userID, &keyType, &enabled, &expiresAt)
 	}
 	if err != nil {
 		if err == pgx.ErrNoRows {
 			return nil, nil // invalid key
 		}
 		return nil, fmt.Errorf("validate key: %w", err)
+	}
+	if sealedCols {
+		if !r.secretVerifier().Verify(storedHash, storedPlain, secretKey) {
+			return nil, nil // invalid secret
+		}
+		if retiredAt != nil || retiredReason != "" {
+			return nil, nil // retired key
+		}
 	}
 	// A coding agent's or RL trainer's key reads as an invalid key here, whichever
 	// statement read it.
@@ -544,7 +612,8 @@ func (r *PGResolver) validateKey(ctx context.Context, apiKey, secretKey string, 
 	}
 	res := &ResolveResult{
 		OrgID: orgID, WorkspaceID: effectiveWorkspace,
-		KeyType: keyType, ExpiresAt: expiresAt, Projects: make(map[string]string),
+		KeyType: keyType, ExpiresAt: expiresAt, apiKeyHash: APIKeyDigest(apiKey),
+		Projects: make(map[string]string),
 	}
 	if userID != nil {
 		res.UserID = *userID

@@ -14,6 +14,7 @@ import structlog
 from asgiref.sync import ThreadSensitiveContext, sync_to_async
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.db.models import Q
 from mcp.server import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
@@ -90,6 +91,10 @@ def _is_expired_key_refusal(exc) -> bool:
     return getattr(code, "value", code) == _API_KEY_EXPIRED_CODE
 
 
+class WorkspaceDenied(Exception):
+    """The key has no usable workspace for this request."""
+
+
 def _authenticate_and_set_context(
     api_key: str, secret_key: str, workspace_id: str | None = None
 ) -> MCPRequestContext | None:
@@ -125,26 +130,52 @@ def _authenticate_and_set_context(
     # A user who is no longer a member of the key's organization is refused
     # the same way, as the OAuth entry does.
     organization = org_api_key.organization
-    workspace = org_api_key.workspace
-    if (
-        workspace is None
-        and org_api_key.type == "user"
-        and user is not None
-        and live_membership(user.pk, organization.pk) is not None
-    ):
-        # A personal key with no workspace stays in the key's own organization and,
-        # on every call, uses a workspace its own active person can open now: the
-        # organization's default workspace, otherwise that person's own landing.
-        default = Workspace.no_workspace_objects.filter(
-            organization=organization, is_default=True, is_active=True
-        ).first()
-        if default is not None and user.can_access_workspace(default):
-            workspace = default
-        else:
-            workspace = resolve_user_workspace(user, organization)
-    if workspace is None:
+    if organization is None or user is None:
         logger.warning("mcp_auth_failed")
         return None
+    membership = live_membership(user.pk, organization.pk)
+    if membership is None:
+        logger.warning(
+            "mcp_auth_not_a_member",
+            key_type=org_api_key.type,
+            user_id=str(user.id),
+            org=str(organization),
+        )
+        return None
+
+    workspace = org_api_key.workspace
+    if workspace is not None:
+        if workspace.organization_id != organization.id or workspace.deleted:
+            raise WorkspaceDenied
+    else:
+        workspaces = Workspace.no_workspace_objects.filter(
+            organization=organization, is_active=True
+        )
+        if not user.has_global_workspace_access(organization):
+            workspaces = workspaces.filter(
+                Q(memberships__organization_membership=membership)
+                | Q(memberships__organization_membership__isnull=True),
+                memberships__user=user,
+                memberships__is_active=True,
+                memberships__deleted=False,
+            )
+        elif not workspace_id:
+            workspaces = workspaces.filter(is_default=True)
+
+        if workspace_id:
+            try:
+                workspace = workspaces.filter(pk=workspace_id).first()
+            except (ValueError, ValidationError):
+                workspace = None
+        else:
+            # Prefer the default when it is accessible; otherwise use the
+            # member's landing/first active workspace without creating one.
+            workspace = workspaces.order_by("-is_default", "created_at", "pk").first()
+            if workspace is None:
+                workspace = resolve_user_workspace(user, organization)
+        if workspace is None:
+            logger.warning("mcp_auth_workspace_denied", org=str(organization))
+            raise WorkspaceDenied
 
     return _bind_context(
         MCPRequestContext(

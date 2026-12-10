@@ -40,6 +40,7 @@ from tfc.logging.checkout import scrub_checkout_payload
 from tfc.logging.share_paths import redact_share_path, redact_share_payload
 from tfc.utils.client_ip import get_client_ip as resolve_client_ip
 from tfc.utils.client_ip import trusted_proxies_configured
+from tfc.utils.path_redaction import redact_token_path
 
 from .context import set_request_context, set_user_context
 
@@ -82,6 +83,9 @@ SENSITIVE_BODY_PATH_PREFIXES = (
     "/api/public/ingestion",
     # A single-span ingest request carries raw span content, before PII redaction.
     "/tracer/observation-span/create_otel_span/",
+    # An agent step's detail carries its raw port payloads and error message,
+    # and is polled while the step runs.
+    "/agent-playground/executions/*/nodes/",
 )
 
 
@@ -254,11 +258,12 @@ class OTelContextMiddleware:
             or str(uuid.uuid4())
         )
 
-        # Bind context to structlog (flows through all logs in this request)
+        # Bind context to structlog (flows through all logs in this request).
+        # Some link paths carry a token, logged as "[token]".
         structlog.contextvars.bind_contextvars(
             request_id=request_id,
             http_method=request.method,
-            http_path=_exported(request.path),
+            http_path=_exported(redact_token_path(request.path)),
             client_ip=self._get_client_ip(request),
         )
 
@@ -297,11 +302,17 @@ class OTelContextMiddleware:
     def _capture_request(self, span, request: HttpRequest) -> None:
         """Capture request details in span."""
         try:
-            # Route/path, with a checkout session or share bearer redacted
-            # (others unchanged), and the instrumentor's URL attributes too.
+            # Route/path, with a checkout session, share bearer, or link token
+            # redacted, and the instrumentor's URL attributes too.
             _redact_span_share_paths(span)
-            span.set_attribute("http.route", _exported(request.path))
-            span.set_attribute("http.url", _exported(request.build_absolute_uri()))
+            path = _exported(redact_token_path(request.path))
+            span.set_attribute("http.route", path)
+            # Without the query: it can hold a signed link token (unsubscribe
+            # links). The masked parameters are recorded just below.
+            url: str = _exported(
+                redact_token_path(request.build_absolute_uri(request.path))
+            )
+            span.set_attribute("http.url", url)
 
             # Query parameters (masked)
             if request.GET:
@@ -315,10 +326,11 @@ class OTelContextMiddleware:
             if headers:
                 span.set_attribute("http.request.headers", _safe_json(headers))
 
-            # Request body
+            # Request body; the route-relative path, so a deployment mounted
+            # under a script prefix is matched too.
             if (
                 self.capture_request_body
-                and not is_sensitive_body_path(request.path)
+                and not is_sensitive_body_path(request.path_info)
                 and request.body
             ):
                 self._capture_request_body(span, request)
@@ -381,11 +393,12 @@ class OTelContextMiddleware:
             self._capture_user_context(span, request)
 
             # Response body; a sensitive path's error can echo its request.
+            # Matched on the route-relative path, as for the request body.
             is_error = response.status_code >= 400
             should_capture = (
                 self.capture_response_body
                 or (is_error and self.capture_response_on_error)
-            ) and not is_sensitive_body_path(request.path)
+            ) and not is_sensitive_body_path(request.path_info)
 
             if should_capture and hasattr(response, "content"):
                 self._capture_response_body(span, response, is_error)

@@ -65,7 +65,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
     JSON.stringify(guardrailsConfig.tool_rate_limits),
   ]);
 
-  const connectedServers = useMemo(() => {
+  const configuredServers = useMemo(() => {
     const statusServers = mcpStatus?.servers || [];
     return statusServers.map((s) => getMCPServerId(s)).filter(Boolean);
   }, [mcpStatus]);
@@ -243,7 +243,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
           <Autocomplete
             multiple
             freeSolo
-            options={connectedServers}
+            options={configuredServers}
             value={form.allowedServers}
             onChange={(_, newValue) => {
               setForm((prev) => ({ ...prev, allowedServers: newValue }));
@@ -266,7 +266,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
               <TextField
                 {...params}
                 size="small"
-                placeholder="Type a server ID or select from connected..."
+                placeholder="Type or select a configured server ID"
               />
             )}
           />

@@ -558,7 +558,9 @@ class MCPFeaturesSerializer(serializers.Serializer):
 
 class GatewayMCPStatusResultSerializer(serializers.Serializer):
     features = MCPFeaturesSerializer()
-    enabled = serializers.BooleanField()
+    enabled = serializers.BooleanField(
+        help_text="The organization MCP configuration flag, not connection health."
+    )
     sessions = serializers.IntegerField()
     tools = serializers.IntegerField()
     resources = serializers.IntegerField()
@@ -723,6 +725,18 @@ class CapActivationConflictSerializer(CapPolicyRevisionConflictSerializer):
     )
 
 
+class GatewayMCPServerUpdateResultSerializer(GatewayMutationResultSerializer):
+    config_saved = serializers.BooleanField()
+    gateway_synced = serializers.BooleanField(
+        help_text="Configuration sync only; this does not confirm an MCP connection."
+    )
+    connection_state = serializers.ChoiceField(choices=("not_attempted",))
+
+
+class GatewayMCPServerUpdateResponseSerializer(GatewayMutationResponseSerializer):
+    result = GatewayMCPServerUpdateResultSerializer()
+
+
 class GatewayConfigPatchRequestSerializer(serializers.Serializer):
     """Child nulls delete keys; whole sections still require objects."""
 
@@ -863,7 +877,7 @@ class GatewayNamedConfigRequestSerializer(serializers.Serializer):
 
 
 class GatewayPlaygroundTestRequestSerializer(serializers.Serializer):
-    prompt = serializers.CharField()
+    prompt = serializers.CharField(trim_whitespace=False)
     model = serializers.CharField(required=False, allow_blank=True)
     system_prompt = serializers.CharField(required=False, allow_blank=True)
     # Sampling parameters, sent to the model only when given (else its defaults).
@@ -872,6 +886,10 @@ class GatewayPlaygroundTestRequestSerializer(serializers.Serializer):
         required=False, min_value=1, max_value=1_000_000
     )
     top_p = serializers.FloatField(required=False, min_value=0, max_value=1)
+    tools = serializers.ListField(
+        child=serializers.DictField(child=JsonValueField()), required=False
+    )
+    tool_choice = JsonValueField(required=False)
 
 
 _LEGACY_BUDGET_LEVEL_HELP = (

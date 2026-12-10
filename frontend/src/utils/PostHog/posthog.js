@@ -31,6 +31,20 @@ import {
   posthogBeforeSend,
   posthogMaskNetworkRequest,
 } from "src/sections/omega/embed/telemetry/sdk-guards";
+import {
+  AUTH_REPLAY_MASK_CLASS,
+  isSessionReplayBlockedPath,
+  SESSION_REPLAY_URL_BLOCKLIST,
+} from "src/utils/sessionReplayPolicy";
+import {
+  hasVisitedTokenReplayPath,
+  noteSentryReplayPath,
+} from "src/utils/saml-telemetry-urls";
+import {
+  clearOrganizationFlagsPending,
+  currentOrganizationGroup,
+  markOrganizationFlagsPending,
+} from "./organizationFlags";
 
 const posthogHost = POSTHOG_HOST || "https://us.i.posthog.com";
 
@@ -40,13 +54,21 @@ let initialized = false;
 let replayBlocked = false;
 
 export const syncPostHogReplay = (pathname) => {
+  // Once a one-time link page was shown, stay off until the next page load.
+  // The path is noted here too (repeat calls are harmless), before any early
+  // return, so the check does not depend on the caller's order.
+  noteSentryReplayPath(pathname);
   if (!initialized || !recordingEnabledByConfig()) return;
-  const blocked = isBlockedReplayPath(pathname);
+  const blocked =
+    isBlockedReplayPath(pathname) ||
+    isSessionReplayBlockedPath(pathname) ||
+    hasVisitedTokenReplayPath();
   if (blocked === replayBlocked) return;
 
-  // A recorder still loading on entry to /auth can start after stop. An active
-  // recorder can also copy the destination href during pushState, before the
-  // React effect calls stop. Both cases require the project replay URL blocklist.
+  // Start and stop need not line up with the recorder script loading or with
+  // pushState, so the masking in session_recording below is what keeps
+  // authentication pages out of replay. A URL blocklist only takes effect
+  // when it is set in the PostHog project's replay settings.
   try {
     if (blocked) posthog.stopSessionRecording();
     else posthog.startSessionRecording();
@@ -102,6 +124,7 @@ export const initPostHog = () => {
         recordHeaders: false,
         maskAllInputs: true,
         maskTextSelector: "*",
+        maskTextClass: AUTH_REPLAY_MASK_CLASS,
         // Keep DOM/attribute payloads inspectable by before_send. Installed
         // 1.360.2 otherwise gzips them first; unexpected opaque snapshots are
         // dropped by that hook. Request-level compression can still run later.
@@ -114,7 +137,7 @@ export const initPostHog = () => {
         // do not rely on them to suppress DOM capture. Initial credential URLs
         // and blocked auth routes are explicitly disabled below.
         urlBlocklist: [
-          ...(sessionReplayPolicy.SESSION_REPLAY_URL_BLOCKLIST || []),
+          ...(SESSION_REPLAY_URL_BLOCKLIST || []),
           ...POSTHOG_REPLAY_URL_BLOCKLIST,
         ],
         // Recorded network timings never include a server on this computer.

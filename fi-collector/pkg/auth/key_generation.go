@@ -49,6 +49,26 @@ func (c *cache) invalidateKey(key string) {
 	c.m.Delete(key)
 }
 
+// invalidateAPIKeyDigest evicts every cached entry whose apiKeyHash matches
+// sha256(api_key), and bumps every generation stripe so no in-flight lookup
+// for that api_key can publish a stale result.
+func (c *cache) invalidateAPIKeyDigest(digest string) {
+	if digest == "" {
+		return
+	}
+	for i := range c.generations {
+		c.generations[i].mu.Lock()
+		c.generations[i].epoch++
+		c.generations[i].mu.Unlock()
+	}
+	c.m.Range(func(k, val any) bool {
+		if e, ok := val.(*cacheEntry); ok && e.result != nil && e.result.apiKeyHash == digest {
+			c.m.Delete(k)
+		}
+		return true
+	})
+}
+
 // A negative warm refresh may evict only the generation it validated. A late
 // negative result must not remove a replacement authenticated after a remap.
 func (c *cache) invalidateGeneration(key string, epoch uint64) {

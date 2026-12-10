@@ -344,6 +344,10 @@ func main() {
 			os.Exit(1)
 		}
 		cachePlugin := cacheplugin.New(cacheBackend, cfg.Cache.DefaultTTL)
+		cachePlugin.SetTenantStore(tenantStore)
+		if guardrailPlugin != nil {
+			cachePlugin.SetKeyPolicySelection(guardrailPlugin)
+		}
 
 		if cfg.Cache.Semantic.Enabled {
 			semBackend, err := cache.NewSemanticBackend(cfg.Cache.Semantic)

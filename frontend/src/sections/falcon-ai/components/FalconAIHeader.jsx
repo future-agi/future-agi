@@ -145,8 +145,9 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
     // show in another chat, and Stop would cancel it there, so the chosen
     // chat starts with its message box usable.
     setStreaming(false);
-    setCurrentConversation(conv.id);
-    const isCurrent = captureFalconRequest({ conversation: true });
+    const isSelectionCurrent = setCurrentConversation(conv.id);
+    const isRequestCurrent = captureFalconRequest({ conversation: true });
+    const isCurrent = () => isSelectionCurrent() && isRequestCurrent();
     try {
       const data = await getConversation(conv.id);
       if (!isCurrent()) return;

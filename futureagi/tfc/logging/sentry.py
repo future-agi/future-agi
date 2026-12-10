@@ -21,6 +21,7 @@ import json
 import logging
 import os
 import re
+import weakref
 from collections.abc import Callable
 from datetime import datetime
 from enum import Enum
@@ -243,6 +244,7 @@ PROFILES_SAMPLE_RATE = float(
 )
 
 _initialized_components: set = set()
+_feed_django_client_ref = None
 
 
 # The SDK caps serialized strings at this size too. Hooks may also be called
@@ -1107,7 +1109,11 @@ def _get_traces_sampler() -> Callable:
     This allows different sample rates for different transaction types.
     """
 
+    from tfc.logging.feed_stages import forced_request
+
     def traces_sampler(sampling_context: dict) -> float:
+        if forced_request(sampling_context):
+            return 1.0
         # Get the transaction context
         transaction_context = sampling_context.get("transaction_context", {})
         transaction_name = transaction_context.get("name", "")
@@ -1138,6 +1144,12 @@ def _get_traces_sampler() -> Callable:
     return traces_sampler
 
 
+def _profiles_sampler(sampling_context: dict) -> float:
+    from tfc.logging.feed_stages import forced_request
+
+    return 0.0 if forced_request(sampling_context) else PROFILES_SAMPLE_RATE
+
+
 def init_sentry(
     component: str = "django",
     tags: dict | None = None,
@@ -1152,7 +1164,7 @@ def init_sentry(
     Returns:
         True if Sentry was initialized, False otherwise
     """
-    global _initialized_components
+    global _initialized_components, _feed_django_client_ref  # noqa: PLW0603
 
     # Prevent double initialization
     if component in _initialized_components:
@@ -1246,6 +1258,12 @@ def init_sentry(
             traces_sampler=_get_traces_sampler(),
             # Profiling configuration
             profiles_sample_rate=PROFILES_SAMPLE_RATE,
+            # A callable enables the SDK profiler even when the ordinary rate is zero.
+            profiles_sampler=(
+                _profiles_sampler
+                if component == "django" and PROFILES_SAMPLE_RATE > 0
+                else None
+            ),
             # Neither framework identities nor explicit scope users belong on issues.
             send_default_pii=False,
             event_scrubber=event_scrubber,
@@ -1287,6 +1305,8 @@ def init_sentry(
             "cloud_deployment", os.getenv("CLOUD_DEPLOYMENT", "") or "self-hosted"
         )
 
+        if component == "django":
+            _feed_django_client_ref = weakref.ref(sentry_sdk.get_global_scope().client)
         _initialized_components.add(component)
         return True
 

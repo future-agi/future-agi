@@ -1,5 +1,9 @@
 """Shared API-key admission; coding agents opt in only through scoped HTTP."""
 
+import os
+
+import structlog
+from django.conf import settings
 from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 
 from accounts.api_key_constants import PERSONAL_KEY_CREATE_URL, RETIRED_KEY_TYPES
@@ -16,6 +20,21 @@ from tfc.routers import primary_required
 from tfc.utils.api_errors import ApiErrorCode
 from tfc.utils.error_codes import get_error_message
 
+logger = structlog.get_logger(__name__)
+
+
+def org_key_retirement_enforced() -> bool:
+    """Whether legacy org-level (system/mcp/ingest) keys are hard-retired.
+
+    Defaults to False for the upgrade grace window so existing production
+    SDK/traceAI/agent integrations keep working with deprecation logging
+    until operators opt in via ENFORCE_ORG_KEY_RETIREMENT=true.
+    """
+    env_val = os.environ.get("ENFORCE_ORG_KEY_RETIREMENT")
+    if env_val is not None:
+        return env_val.strip().lower() in ("1", "true", "yes")
+    return bool(getattr(settings, "ENFORCE_ORG_KEY_RETIREMENT", False))
+
 
 class APIKeyRetired(AuthenticationFailed):
     default_code = "api_key_retired"
@@ -24,11 +43,11 @@ class APIKeyRetired(AuthenticationFailed):
 
 
 def is_retired_key(row):
-    return (
-        row.type in RETIRED_KEY_TYPES
-        or row.retired_at is not None
-        or bool(row.retired_reason)
-    )
+    if row.retired_at is not None or bool(row.retired_reason):
+        return True
+    if row.type in RETIRED_KEY_TYPES:
+        return org_key_retirement_enforced()
+    return False
 
 
 @primary_required
@@ -101,6 +120,29 @@ def admit_api_key(
         principal_id = row.minted_by_id
     elif row.type == "user" and row.user_id:
         principal_id = row.user_id
+    elif row.type in RETIRED_KEY_TYPES and not org_key_retirement_enforced():
+        # Grace window for legacy org-level keys (system/mcp/ingest).
+        logger.warning(
+            "deprecated_org_api_key_used",
+            key_type=row.type,
+            organization_id=str(row.organization_id),
+            key_id=str(row.pk),
+        )
+        principal_id = row.user_id
+        if not principal_id or live_membership(principal_id, row.organization_id) is None:
+            fallback = (
+                OrganizationMembership._base_manager.filter(
+                    organization_id=row.organization_id,
+                    is_active=True,
+                    deleted=False,
+                    user__is_active=True,
+                )
+                .order_by("created_at", "id")
+                .first()
+            )
+            if fallback is None:
+                raise AuthenticationFailed("Invalid API key or secret key")
+            principal_id = fallback.user_id
     else:
         raise AuthenticationFailed("Invalid API key or secret key")
     membership = live_membership(principal_id, row.organization_id)

@@ -17,6 +17,7 @@ from agentic_eval.core.utils.json_utils import extract_dict_from_string
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     LiteLLMModelManager,
     MissingProviderKeyError,
+    UnavailableModelError,
 )
 from model_hub.models.custom_models import CustomAIModel
 from model_hub.queries.tts_voices import resolve_voice_id
@@ -1100,6 +1101,7 @@ class RunPrompt:
                     token_usage=token_usage,
                     fallback_pricing=fallback_pricing,
                     organization_id=self.organization_id,
+                    custom_endpoint=True,
                 )
 
                 metadata = {
@@ -2274,6 +2276,8 @@ class RunPrompt:
             else:
                 return self._regular_response(payload, start_time)
 
+        except UnavailableModelError:
+            raise
         except Exception as e:
             if is_endpoint_error(e) and not getattr(e, "requires_text_messages", False):
                 raise
@@ -2853,6 +2857,8 @@ class RunPrompt:
                 )
             else:
                 return await sync_to_async(self._regular_response)(payload, start_time)
+        except UnavailableModelError:
+            raise
         except Exception as e:
             if is_endpoint_error(e) and not getattr(e, "requires_text_messages", False):
                 raise
@@ -3393,12 +3399,15 @@ class RunPrompt:
             # Convert to legacy format (response, value_info)
             return handler_response.to_value_info()
 
-        except (ManagedDispatchUnavailableError, MissingProviderKeyError):
+        except (
+            ManagedDispatchUnavailableError,
+            MissingProviderKeyError,
+            UnavailableModelError,
+        ):
             # Local pre-dispatch cuts keep their class and copy. All other
             # gateway/charged/pending failures still use terminal normalization.
-            # A missing provider key is an expected setup failure: preserve the
-            # type for the run boundary. Logging here would multiply the
-            # warning for multi-row runs.
+            # Expected setup failures preserve their type for the run boundary.
+            # Logging here would multiply the warning for multi-row runs.
             raise
         except Exception as e:
             # One key: a managed run fails with its typed refusal (the
@@ -3552,12 +3561,15 @@ class RunPrompt:
             # Convert to legacy format (response, value_info)
             return handler_response.to_value_info()
 
-        except (ManagedDispatchUnavailableError, MissingProviderKeyError):
+        except (
+            ManagedDispatchUnavailableError,
+            MissingProviderKeyError,
+            UnavailableModelError,
+        ):
             # Local pre-dispatch cuts keep their class and copy. All other
             # gateway/charged/pending failures still use terminal normalization.
-            # A missing provider key is an expected setup failure: preserve the
-            # type for the run boundary. Logging here would multiply the
-            # warning for multi-row runs.
+            # Expected setup failures preserve their type for the run boundary.
+            # Logging here would multiply the warning for multi-row runs.
             raise
         except Exception as e:
             # One key: see the sync path.

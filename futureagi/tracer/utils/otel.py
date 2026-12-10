@@ -15,6 +15,15 @@ from litellm import cost_per_token, model_cost
 
 from accounts.models import Organization
 from accounts.models.workspace import Workspace
+from tfc.utils.base_model import workspace_scope_q
+from tfc.utils.model_price_key import claude_price_key
+from tracer.utils.content_attributes import content_attribute
+from tracer.utils.normalization import (
+    CONTRACT,
+    normalize_span,
+    requires_immutable_admission,
+)
+from tracer.utils.normalization.details import store_details
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from model_hub.models.ai_model import AIModel
 from model_hub.models.choices import StatusType
@@ -989,6 +998,8 @@ def convert_otel_span_to_observation_span(
                 organization_id=pricing_organization_id,
                 resource_attributes=resource_attributes,
                 span_time=span_start,
+                project_type=project.trace_type,
+                workspace=pricing_workspace,
             )
             user_cost_input = attributes.get("gen_ai.cost.input") or attributes.get(
                 "llm.cost.prompt"
@@ -1799,6 +1810,8 @@ def _convert_single_span(otel_span, projects, project_versions, organization_id)
             model=pricing_model,
             organization_id=pricing_organization_id,
             resource_attributes=resource_attributes,
+            project_type=project.trace_type,
+            workspace=pricing_workspace,
         )
         user_cost_input = attributes.get("gen_ai.cost.input") or attributes.get(
             "llm.cost.prompt"
@@ -2108,6 +2121,78 @@ def _reported_cost(
     return summed if math.isfinite(summed) else None
 
 
+def _finite_float(value) -> float | None:
+    # A bool is not an amount: float(True) would read as a $1.00 charge.
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+# The cost a sender charged, in USD (OpenRouter Broadcast). Read only when no
+# gen_ai.cost.* / llm.cost.* key holds a usable amount, as in the collector.
+_SENDER_COST_TOTAL_KEYS = ("gen_ai.usage.total_cost",)
+_SENDER_COST_INPUT_KEYS = ("gen_ai.usage.input_cost",)
+_SENDER_COST_OUTPUT_KEYS = ("gen_ai.usage.output_cost",)
+
+# Separately billed cache/reasoning units: a qualified span that reports any
+# of them without a billed amount has an unknown price (see
+# calculate_cost_with_availability), so adapters must keep them on the span.
+DETAILED_USAGE_KEYS = (
+    "gen_ai.usage.cache_read_tokens",
+    "gen_ai.usage.cache_write_tokens",
+    "gen_ai.usage.cache_read.input_tokens",
+    "gen_ai.usage.cache_write.input_tokens",
+    "gen_ai.usage.output_tokens.reasoning",
+    "gen_ai.usage.reasoning.output_tokens",
+)
+
+
+def _alias_values(attributes: dict, key: str):
+    """The flat value of key, then its nested-dict value."""
+    if key in attributes:
+        yield attributes[key]
+    current: Any = attributes
+    for part in key.split("."):
+        if not isinstance(current, dict):
+            return
+        current = current.get(part)
+        if current is None:
+            return
+    yield current
+
+
+def _first_finite_cost(attributes: dict, keys) -> float | None:
+    """The first finite, nonnegative charge. Within one alias an unusable flat
+    value does not hide a usable nested one."""
+    for key in keys:
+        for value in _alias_values(attributes, key):
+            number = _finite_float(value)
+            if number is not None and number >= 0:
+                return number
+    return None
+
+
+def _reported_cost(
+    attributes: dict, total_keys, input_keys, output_keys
+) -> float | None:
+    """Prefer a usable total, then the finite sum of usable components.
+    None when no key of the set holds a usable amount; an explicit 0 is kept.
+    """
+    total = _first_finite_cost(attributes, total_keys)
+    if total is not None:
+        return total
+    cost_in = _first_finite_cost(attributes, input_keys)
+    cost_out = _first_finite_cost(attributes, output_keys)
+    if cost_in is None and cost_out is None:
+        return None
+    summed = (cost_in or 0.0) + (cost_out or 0.0)
+    return summed if math.isfinite(summed) else None
+
+
 def calculate_cost(
     attributes: dict,
     prompt_tokens: int | None,
@@ -2118,6 +2203,8 @@ def calculate_cost(
     resource_attributes: dict | None = None,
     openrouter_resource: bool = False,
     span_time=None,
+    project_type: str = "",
+    workspace: Workspace | None = None,
 ):
     """
     Calculates cost for a span. Checks user-provided cost attributes first
@@ -2181,7 +2268,6 @@ def calculate_cost_with_availability(
             if track_cost:
                 attributes["fi.cost.kind"] = "provider_reported"
             return reported, True
-
     # Cache/reasoning units are billed at their own rates: price each
     # exclusive bucket from the catalog entry, like the collector's Pricer.
     details = _detail_usage_details(attributes)
@@ -2204,7 +2290,6 @@ def calculate_cost_with_availability(
         if track_cost:
             attributes["fi.cost.kind"] = "estimated" if ok else "unknown"
         return value, ok
-
     value = calculate_cost_from_tokens(
         prompt_tokens=prompt_tokens,
         completion_tokens=completion_tokens,
@@ -2619,6 +2704,82 @@ def otel_span_start(otel_span):
     return timezone.make_aware(datetime.fromtimestamp(nanos / 1e9))
 
 
+def _in_organization(workspace, organization_id) -> bool:
+    try:
+        expected = uuid.UUID(str(organization_id))
+        return uuid.UUID(str(workspace.organization_id)) == expected
+    except (TypeError, ValueError, AttributeError):
+        return False
+
+
+def _custom_model_pricing(organization_id, workspace, model) -> dict | None:
+    """The organization's rate for ``model`` as visible from ``workspace``.
+
+    The query and both hit and miss cache entries use the workspace's
+    visibility scope, so one workspace's rate or miss never prices another
+    workspace's span. Without a workspace in the organization nothing is read.
+    A cache failure is a miss and never stops pricing.
+    """
+    if organization_id is None or workspace is None:
+        return None
+    if not _in_organization(workspace, organization_id):
+        return None
+    cache_key = f"custom_model_pricing:v2:{organization_id}:{workspace.pk}:{model}"
+    custom_pricing: dict | None
+    try:
+        custom_pricing = cache.get(cache_key)
+    except Exception as e:  # noqa: BLE001 - a cache outage never stops pricing
+        logger.warning("custom_model_pricing_cache_read_failed", error=str(e))
+        custom_pricing = None
+    if custom_pricing is None:
+        try:
+            # Read only the two rates: building the model would decrypt its
+            # saved credentials, which pricing never needs.
+            rates = (
+                CustomAIModel.no_workspace_objects.filter(
+                    workspace_scope_q(CustomAIModel, workspace),
+                    organization_id=organization_id,
+                    user_model_id=model,
+                )
+                .values("input_token_cost", "output_token_cost")
+                .get()
+            )
+            custom_pricing = {
+                "input_cost": float(rates["input_token_cost"] or 0),
+                "output_cost": float(rates["output_token_cost"] or 0),
+            }
+        except CustomAIModel.DoesNotExist:
+            custom_pricing = {"not_found": True}
+        try:
+            cache.set(cache_key, custom_pricing, 86400)  # 24 hours
+        except Exception as e:  # noqa: BLE001 - a cache outage never stops pricing
+            logger.warning("custom_model_pricing_cache_write_failed", error=str(e))
+    if custom_pricing.get("not_found"):
+        return None
+    return custom_pricing
+
+
+def _catalogue_key(model: str) -> str | None:
+    """The exact catalogue key, else the name with its Claude version dashed."""
+    if model_cost.get(model):
+        return model
+    price_key = claude_price_key(model)
+    if price_key != model and model_cost.get(price_key):
+        return price_key
+    return None
+
+
+def _provider_prefixed_key(model: str) -> str | None:
+    """The bare Claude key of a "provider/model" name, if it is that provider's."""
+    if "claude-" not in model:
+        return None
+    provider, _, bare = claude_price_key(model).partition("/")
+    entry = model_cost.get(bare) if provider and bare else None
+    if isinstance(entry, dict) and entry.get("litellm_provider") == provider:
+        return bare
+    return None
+
+
 def calculate_cost_from_tokens(
     prompt_tokens: int | None,
     completion_tokens: int | None,
@@ -2643,7 +2804,11 @@ def calculate_cost_from_tokens(
     if not isinstance(model, str) or not model or (prompt_tokens <= 0 and completion_tokens <= 0):
         return unavailable
 
-    catalog_model = _catalog_pricing_model(model, via_openrouter)
+    catalog_model = (
+        _catalog_pricing_model(model, via_openrouter)
+        or _catalogue_key(model)
+        or _provider_prefixed_key(model)
+    )
     # Workers (and admin writes) need not share a cache. Read committed rules
     # through the scoped manager; a catalog hit needs only the exact lookup.
     if organization_id is not None:

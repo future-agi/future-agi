@@ -253,6 +253,7 @@ def calculate_total_cost(
     *,
     organization_id: Any = None,
     custom_model_name: str | None = None,
+    custom_endpoint: bool = False,
 ) -> dict:
     """
     Calculate total cost for a model inference using pricing from AVAILABLE_MODELS.
@@ -274,6 +275,9 @@ def calculate_total_cost(
             ``model_name``) with a saved price, that price is used.
         custom_model_name: The model name the call was made with, when the
             provider reports another name in its response.
+        custom_endpoint: The caller resolved a custom endpoint, so
+            fallback_pricing is that endpoint's configured rate and wins over
+            a catalogue entry that only matches the endpoint's name.
 
     Returns:
         Dict with keys:
@@ -292,11 +296,14 @@ def calculate_total_cost(
         return calculate_decision_cost(model_name, token_usage)
 
     # The organization's own custom model, priced as its owner saved it.
-    pricing = None
+    pricing: dict | None = None
     if organization_id:
         pricing = custom_model_pricing(custom_model_name or model_name, organization_id)
     pricing_source = "custom_model"
-    if pricing is None:
+    if pricing is None and custom_endpoint and fallback_pricing:
+        pricing = fallback_pricing
+        pricing_source = "fallback"
+    elif pricing is None:
         # Try to get pricing from available_models.py
         pricing = get_model_pricing(model_name)
         pricing_source = "available_models"

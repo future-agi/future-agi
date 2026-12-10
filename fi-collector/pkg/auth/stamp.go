@@ -45,9 +45,11 @@ func StampResourceAttrs(ctx context.Context, a *Authenticator, cacheKey string, 
 
 	// Fail-fast: every ResourceSpan must carry project_name.
 	var missing []int
-	// requests records what project types this request asks of each name;
-	// resolveProjectsForKey marks on it the names whose experiment resources
-	// take the name's own project (projectRequest.noExperiment).
+	// Keep every name with the project types its resources ask for. A
+	// resource that names project_type experiment while the name has no cached
+	// Experiment project asks for a lookup even if the name is cached. Project
+	// resolution marks on it the names whose experiment resources take the
+	// name's own project (projectRequest.noExperiment).
 	requests := make(map[string]projectRequest)
 	for i := 0; i < rss.Len(); i++ {
 		attrs := rss.At(i).Resource().Attributes()

@@ -16,18 +16,24 @@ import { useGatewayProbeState } from "src/sections/omega/shell/gatewayProbe";
 import { isSameOriginPath } from "src/auth/same-origin-path";
 import { isPrototypeMode } from "src/utils/prototype";
 
+// The one definition of the deployment-info entry: every observer of the key
+// (this hook, useSdkUrls) caches the same response and reads it the same way.
+export const deploymentInfoQueryOptions = () => ({
+  queryKey: ["deployment-info"],
+  queryFn: () => axios.get(endpoints.settings.v2.deploymentInfo),
+  select: (res) => res.data?.result,
+  staleTime: Infinity,
+  retry: 1,
+  // A failed read is not asked again each time a guard or page mounts:
+  // the shell swaps its routes for the splash while this loads, so asking
+  // on mount would remount them and ask again, without end.
+  retryOnMount: false,
+});
+
 export function useDeploymentMode() {
-  const { data, isLoading, isSuccess, refetch } = useQuery({
-    queryKey: ["deployment-info"],
-    queryFn: () => axios.get(endpoints.settings.v2.deploymentInfo),
-    select: (res) => res.data?.result,
-    staleTime: Infinity,
-    retry: 1,
-    // A failed read is not asked again each time a guard or page mounts:
-    // the shell swaps its routes for the splash while this loads, so asking
-    // on mount would remount them and ask again, without end.
-    retryOnMount: false,
-  });
+  const { data, isLoading, isSuccess, refetch } = useQuery(
+    deploymentInfoQueryOptions(),
+  );
 
   const mode = data?.mode || "oss";
 

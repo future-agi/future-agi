@@ -22,8 +22,15 @@ from collections.abc import Iterable
 from datetime import datetime, timedelta
 from typing import Any
 
-from tracer.services.clickhouse.eval_logger_table import eval_logger_source
-from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
+from tracer.services.clickhouse.eval_logger_table import (
+    eval_completed_predicate,
+    eval_logger_source,
+)
+from tracer.services.clickhouse.query_builders.base import (
+    BaseQueryBuilder,
+    _parse_dt,
+    _utc_isoformat,
+)
 from tracer.services.eval_quality import SKIP_REASON, ch_not_assessed_predicate
 
 # Eval output type constants (mirrors EvalOutputType from Django models)

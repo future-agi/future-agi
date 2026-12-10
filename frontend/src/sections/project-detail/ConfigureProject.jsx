@@ -31,6 +31,7 @@ import { projectSchema } from "./common";
 import DeleteProject from "./DeleteProject";
 import CustomPiiRulesField from "./CustomPiiRulesField";
 import OtlpForwardingSettings from "./OtlpForwardingSettings";
+import useObserveProjectPermissions from "../project/useObserveProjectPermissions";
 import { RHFSlider } from "src/components/hook-form";
 import { ShowComponent } from "src/components/show/ShowComponent";
 
@@ -61,6 +62,9 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
   const navigate = useNavigate();
   const { data: projectDetail } = useGetProjectDetails(id);
 
+  const observePermissions = useObserveProjectPermissions();
+  const canEdit = module === "prototype" || observePermissions.canEdit;
+  const canDelete = module === "prototype" || observePermissions.canDelete;
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
 
   const {
@@ -243,6 +247,7 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
               label="Project Name"
               size="small"
               placeholder="Enter project name"
+              disabled={!canEdit}
               margin="normal"
               fullWidth
               helperText={errors.projectName?.message || renameWarning}
@@ -279,6 +284,7 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
                           {...field}
                           inputRef={ref}
                           checked={value}
+                          disabled={!canEdit}
                           onChange={(_, checked) => onChange(checked)}
                           size="small"
                         />
@@ -297,7 +303,7 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
                       fullWidth
                       size="small"
                       label="Redaction mode"
-                      disabled={!watchPiiRedactionEnabled}
+                      disabled={!canEdit || !watchPiiRedactionEnabled}
                       error={!!errors.piiRedactionMode}
                       helperText={errors.piiRedactionMode?.message}
                     >
@@ -315,7 +321,15 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
                   <CustomPiiRulesField control={control} errors={errors} />
                 </ShowComponent>
               </Box>
-              <FormTextFieldV2 control={control} fieldName="samplingContactAttribute" label="Contact attribute for eval sampling" size="small" fullWidth helperText="Optional span attribute, such as contact_id. New custom-contact policies use this mapping; saved policies keep their original mapping." />
+              <FormTextFieldV2
+                control={control}
+                fieldName="samplingContactAttribute"
+                label="Contact attribute for eval sampling"
+                size="small"
+                fullWidth
+                disabled={!canEdit}
+                helperText="Optional span attribute, such as contact_id. New custom-contact policies use this mapping; saved policies keep their original mapping."
+              />
               <Box
                 sx={{
                   width: "100%",
@@ -405,6 +419,7 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
                 <RHFSlider
                   control={control}
                   name={"samplingRate"}
+                  disabled={!canEdit}
                   helperText={errors.samplingRate?.message}
                   defaultValue={getSamplingRatePercent(projectDetail, module)}
                   min={0}
@@ -445,12 +460,18 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
                     mt: -1.5,
                   }}
                 >
-                  <ButtonBase onClick={() => setValue("samplingRate", 0)}>
+                  <ButtonBase
+                    disabled={!canEdit}
+                    onClick={() => setValue("samplingRate", 0)}
+                  >
                     <Typography typography="s2" fontWeight="fontWeightMedium">
                       0%
                     </Typography>
                   </ButtonBase>
-                  <ButtonBase onClick={() => setValue("samplingRate", 100)}>
+                  <ButtonBase
+                    disabled={!canEdit}
+                    onClick={() => setValue("samplingRate", 100)}
+                  >
                     <Typography typography="s2" fontWeight="fontWeightMedium">
                       100%
                     </Typography>
@@ -468,6 +489,17 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
               padding: theme.spacing(1.5),
             }}
           >
+            {!canDelete && (
+              <Typography
+                variant="s3"
+                color="text.secondary"
+                sx={{ mr: "auto" }}
+              >
+                {canEdit
+                  ? "Only workspace or organization admins can delete projects."
+                  : "Ask a workspace admin for edit access."}
+              </Typography>
+            )}
             <Button
               aria-label="Cancel-configure-project"
               variant="outlined"
@@ -485,6 +517,7 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
               variant="outlined"
               color="inherit"
               size="small"
+              disabled={!canDelete}
               onClick={handleDeleteClick}
               sx={{
                 minWidth: "90px",
@@ -497,7 +530,7 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
               type="submit"
               size="small"
               loading={isUpdating}
-              disabled={!isValid}
+              disabled={!canEdit || !isValid}
               sx={{
                 minWidth: "90px",
               }}
@@ -509,14 +542,16 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
           </DialogActions>
         </form>
       </Dialog>
-      <DeleteProject
-        open={deleteDialogOpen}
-        onClose={() => setDeleteDialogOpen(false)}
-        projectId={projectDetail?.id}
-        projectName={projectDetail?.name}
-        projectType={module === "observe" ? "observe" : "experiment"}
-        onSuccess={handleDeleteSuccess}
-      />
+      {canDelete && (
+        <DeleteProject
+          open={deleteDialogOpen}
+          onClose={() => setDeleteDialogOpen(false)}
+          projectId={projectDetail?.id}
+          projectName={projectDetail?.name}
+          projectType={module === "observe" ? "observe" : "experiment"}
+          onSuccess={handleDeleteSuccess}
+        />
+      )}
     </>
   );
 };

@@ -36,6 +36,13 @@ import {
   scrubSamlSpan,
   scrubSamlTelemetryEvent,
 } from "./utils/saml-telemetry-urls";
+import {
+  insightsUrlPrivacyIntegration,
+  scrubInsightsBreadcrumb,
+  scrubInsightsEvent,
+  scrubInsightsSpan,
+} from "./utils/insights-telemetry";
+import { applyReplayRouteRule } from "./utils/sentry-replay-routes";
 import logger from "./utils/logger";
 import { GoogleReCaptchaProvider } from "react-google-recaptcha-v3";
 import { initPostHog, syncPostHogReplay } from "./utils/PostHog";
@@ -135,6 +142,7 @@ Sentry.init({
         ) && sentryShouldTraceRequest(url),
     }),
     samlUrlPrivacyIntegration(),
+    insightsUrlPrivacyIntegration(),
     // Session Replay is added after the first paint (AfterFirstPaint below),
     // with its masking, Omega-frame blocking and recording guard in
     // utils/sentry-replay.
@@ -173,18 +181,20 @@ Sentry.init({
       ),
     );
     if (fromSessionRecorder) return null;
-    // SAML sign-in URLs are projected first; the embed scrubber decides last.
-    return sentryScrubEvent(scrubSamlTelemetryEvent(event));
+    // SAML sign-in URLs are projected first, then Insights, then the embed scrubber.
+    return sentryScrubEvent(scrubInsightsEvent(scrubSamlTelemetryEvent(event)));
   },
-  // No SAML sign-in URL, connect fragment or local-server URL in any
-  // breadcrumb, transaction or span: the SAML projection runs first, then the
-  // embed scrubber. Standalone SDK span envelopes are sent without
-  // beforeSendTransaction.
-  beforeBreadcrumb: (breadcrumb) =>
-    sentryBeforeBreadcrumb(scrubSamlBreadcrumb(breadcrumb)),
+  // No SAML sign-in URL, Insights topic, connect fragment or local-server URL in any
+  // breadcrumb, transaction or span: SAML first, then Insights, then embed scrubber.
+  // Standalone SDK span envelopes are sent without beforeSendTransaction.
+  beforeBreadcrumb: (breadcrumb, hint) =>
+    sentryBeforeBreadcrumb(
+      scrubInsightsBreadcrumb(scrubSamlBreadcrumb(breadcrumb), hint),
+    ),
   beforeSendTransaction: (event) =>
-    sentryScrubEvent(scrubSamlTelemetryEvent(event)),
-  beforeSendSpan: (span) => scrubEmbedSecrets(scrubSamlSpan(span)),
+    sentryScrubEvent(scrubInsightsEvent(scrubSamlTelemetryEvent(event))),
+  beforeSendSpan: (span) =>
+    scrubEmbedSecrets(scrubInsightsSpan(scrubSamlSpan(span))),
 });
 
 // Initialize PostHog (autocapture, session replay, web vitals)
@@ -281,6 +291,8 @@ function ReplayRoute() {
     // Remember token-bearing routes even if Replay loads after this commit.
     noteSentryReplayPath(pathname);
     syncPostHogReplay(pathname);
+    // Sentry Replay records nothing on Insights and sign-in pages.
+    applyReplayRouteRule(pathname);
   }, [pathname]);
   return null;
 }
@@ -305,7 +317,11 @@ function AfterFirstPaint() {
         import("./utils/sentry-replay")
           .then(({ createSentryReplay }) => {
             // Recheck after loading: the client may have been disabled or closed.
-            if (canStartReplay()) Sentry.addIntegration(createSentryReplay());
+            if (canStartReplay()) {
+              Sentry.addIntegration(createSentryReplay());
+              // The first page may already be one Replay must not record.
+              applyReplayRouteRule(window.location.pathname);
+            }
           })
           .catch((error) =>
             logger.warn("Failed to load Sentry Replay:", error),

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "source_contract": "swagger.json",
-  "source_contract_sha256": "0358fb4113b07f1ab74a3f030f3d387cbdce0447bf56679dd6bb082f1149ad13",
+  "tool_names_sha256": "9f6c06112748d9ad7d5b71cabd3571aaea3d7685cbdeb2fb717116ff4a73dcdb",
   "tool_count": 247,
   "tools": [
     {
@@ -113,14 +113,6 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "folder_path": {
-            "type": "string",
-            "maxLength": 500
-          },
-          "starred": {
-            "type": "boolean",
-            "default": false
-          },
           "search_text": {
             "anyOf": [
               {
@@ -168,8 +160,6 @@
         "parameters": {
           "path": [],
           "query": [
-            "folder_path",
-            "starred",
             "search_text",
             "page",
             "page_size",
@@ -213,7 +203,7 @@
             "type": "integer",
             "default": 10,
             "minimum": 1,
-            "maximum": 500
+            "maximum": 100
           },
           "current_page_index": {
             "type": "integer",
@@ -336,765 +326,6 @@
       }
     },
     {
-      "name": "create_dataset_version",
-      "description": "Create a dataset version from exactly one request branch. Supply an explicit items list of at most 10,000 entries (empty creates an empty snapshot), or base_version_id with operations (at most 10,000) or restore_from. Do not mix branches. Explicit items never mutate live rows; optional parent_version_id preserves stable example identity by external_id. Operations and restores can modify or delete live rows. Requires workspace write access. Explicit items returns version metadata; row changes return version and row_id_map. Not idempotent; explicit-items retries create a new version, while row changes with a stale base return 409.",
-      "group": "datasets",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "dataset_id": {
-            "type": "string"
-          },
-          "base_version_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "operations": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "required": [
-                "op"
-              ],
-              "properties": {
-                "op": {
-                  "type": "string",
-                  "enum": [
-                    "add_row",
-                    "update_cell",
-                    "delete_rows",
-                    "restore_rows",
-                    "set_row_metadata",
-                    "set_splits",
-                    "set_tags",
-                    "set_status",
-                    "set_environment"
-                  ]
-                },
-                "temp_id": {
-                  "type": "string"
-                },
-                "row_id": {
-                  "type": "string"
-                },
-                "row_ids": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  }
-                },
-                "column_id": {
-                  "type": "string",
-                  "format": "uuid"
-                },
-                "value": {
-                  "description": "Any valid JSON value."
-                },
-                "cells": {
-                  "type": "object",
-                  "additionalProperties": {
-                    "description": "Any valid JSON value."
-                  }
-                },
-                "cells_by_column_id": {
-                  "type": "object",
-                  "additionalProperties": {
-                    "description": "Any valid JSON value."
-                  }
-                },
-                "metadata": {
-                  "type": "object",
-                  "additionalProperties": {
-                    "description": "Any valid JSON value."
-                  }
-                },
-                "split_ids": {
-                  "type": "array",
-                  "items": {
-                    "type": "string",
-                    "format": "uuid"
-                  }
-                },
-                "split_names": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  }
-                },
-                "from_version": {
-                  "description": "Any valid JSON value."
-                },
-                "add": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  }
-                },
-                "remove": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  }
-                },
-                "status": {
-                  "type": "string",
-                  "enum": [
-                    "draft",
-                    "needs_review",
-                    "approved",
-                    "archived"
-                  ]
-                },
-                "reason": {
-                  "anyOf": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "selection": {
-                  "type": "object",
-                  "properties": {
-                    "filters": {
-                      "type": "array",
-                      "items": {
-                        "type": "object"
-                      }
-                    },
-                    "exclude_row_ids": {
-                      "type": "array",
-                      "items": {
-                        "type": "string",
-                        "format": "uuid"
-                      }
-                    },
-                    "search": {
-                      "type": "object"
-                    },
-                    "selected_all_rows": {
-                      "type": "boolean",
-                      "enum": [
-                        true
-                      ],
-                      "default": true,
-                      "description": "Select every persisted live row matching filters/search, minus exclude_row_ids. Must be literal true when present. Omitted remains supported for legacy selection payloads; false requires explicit row_ids instead of selection."
-                    },
-                    "mode": {
-                      "description": "Legacy UI selection hint; does not change the matching-row semantics."
-                    }
-                  },
-                  "additionalProperties": false,
-                  "description": "Use selection OR row_ids. Resolve filters against the tenant-scoped live readable columns, including evaluation columns, system:row_failed and system:row_failed_in. Hidden/deleted/foreign columns are refused as in live reads. Search uses only readable cells. Predicates resolve persisted rows at the checked base, not newly staged additions or edits. Exclusions are applied after filtering. Evaluation cells are never added to the writable snapshot."
-                },
-                "source": {
-                  "description": "Any valid JSON value."
-                },
-                "kind": {
-                  "anyOf": [
-                    {
-                      "type": "string",
-                      "maxLength": 64,
-                      "minLength": 1
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "status_reason": {
-                  "description": "Any valid JSON value."
-                },
-                "expected_source": {
-                  "description": "For add_row only: null, a nonempty string kind (at most 64 characters), or an object with that kind and arbitrary JSON context keys. String input is normalized to {kind: value}; live reads return the object at row.expected_source."
-                },
-                "production": {
-                  "anyOf": [
-                    {
-                      "type": "object",
-                      "additionalProperties": {
-                        "description": "Any valid JSON value."
-                      },
-                      "description": "Imported failure context, not trusted provenance. When present, outcome, criterion, reason, reply and template_id are text or null; failing_turn is a positive integer or null. Other context keys are preserved."
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "content": {
-                  "anyOf": [
-                    {
-                      "type": "object",
-                      "additionalProperties": {
-                        "description": "Any valid JSON value."
-                      },
-                      "description": "Imported row content, preserved independently of column values."
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "image": {
-                  "description": "Any valid JSON value."
-                },
-                "resources": {
-                  "description": "Any valid JSON value."
-                },
-                "mcp": {
-                  "description": "Any valid JSON value."
-                },
-                "reset_command": {
-                  "description": "Any valid JSON value."
-                },
-                "suite_checks": {
-                  "description": "Any valid JSON value."
-                },
-                "env_vars": {
-                  "description": "Any valid JSON value."
-                },
-                "setup_commands": {
-                  "description": "Any valid JSON value."
-                },
-                "timeout_seconds": {
-                  "description": "Any valid JSON value."
-                },
-                "network": {
-                  "description": "Any valid JSON value."
-                },
-                "description": {
-                  "description": "Any valid JSON value."
-                },
-                "description_hint": {
-                  "type": "string",
-                  "description": "Optional UI description suggestion on any operation. Validated as text, then discarded; only the top-level description is stored."
-                }
-              },
-              "additionalProperties": false,
-              "description": "Each op accepts only its operation-specific fields plus op and optional description_hint. Hints may be mixed with operations without hints."
-            },
-            "maxItems": 10000
-          },
-          "restore_from": {
-            "description": "Any valid JSON value."
-          },
-          "tag": {
-            "type": "string",
-            "pattern": "^[a-z0-9][a-z0-9._-]{0,29}$"
-          },
-          "description": {
-            "title": "Description",
-            "type": "string"
-          },
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/definitions/DatasetVersionItemCreate"
-            },
-            "maxItems": 10000
-          },
-          "parent_version_id": {
-            "anyOf": [
-              {
-                "title": "Parent version id",
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "metadata": {
-            "title": "Metadata",
-            "type": "object",
-            "additionalProperties": {
-              "description": "Any valid JSON value."
-            }
-          },
-          "source_revision": {
-            "title": "Source revision",
-            "type": "string",
-            "maxLength": 255
-          }
-        },
-        "additionalProperties": false,
-        "required": [
-          "dataset_id"
-        ],
-        "oneOf": [
-          {
-            "type": "object",
-            "required": [
-              "items"
-            ],
-            "properties": {
-              "items": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/definitions/DatasetVersionItemCreate"
-                },
-                "maxItems": 10000
-              },
-              "parent_version_id": {
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "description": {
-                "type": "string"
-              },
-              "metadata": {
-                "type": "object",
-                "additionalProperties": {}
-              },
-              "source_revision": {
-                "type": "string",
-                "maxLength": 255
-              },
-              "dataset_id": {}
-            },
-            "additionalProperties": false
-          },
-          {
-            "type": "object",
-            "required": [
-              "base_version_id",
-              "operations"
-            ],
-            "properties": {
-              "base_version_id": {
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "description": {
-                "type": "string"
-              },
-              "tag": {
-                "type": "string",
-                "minLength": 1,
-                "pattern": "^[a-z0-9][a-z0-9._-]{0,29}$"
-              },
-              "operations": {
-                "type": "array",
-                "maxItems": 10000,
-                "items": {
-                  "$ref": "#/definitions/DatasetVersionOperation"
-                }
-              },
-              "dataset_id": {}
-            },
-            "additionalProperties": false
-          },
-          {
-            "type": "object",
-            "required": [
-              "base_version_id",
-              "restore_from"
-            ],
-            "properties": {
-              "base_version_id": {
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "description": {
-                "type": "string"
-              },
-              "tag": {
-                "type": "string",
-                "minLength": 1,
-                "pattern": "^[a-z0-9][a-z0-9._-]{0,29}$"
-              },
-              "restore_from": {
-                "not": {
-                  "type": "null"
-                }
-              },
-              "dataset_id": {}
-            },
-            "additionalProperties": false
-          }
-        ],
-        "definitions": {
-          "DatasetVersionItemCreate": {
-            "required": [
-              "input"
-            ],
-            "type": "object",
-            "properties": {
-              "input": {
-                "title": "Input",
-                "description": "Any non-null JSON value; nested nulls are allowed.",
-                "not": {
-                  "type": "null"
-                }
-              },
-              "expected": {
-                "title": "Expected",
-                "description": "Any valid JSON value."
-              },
-              "metadata": {
-                "title": "Metadata",
-                "type": "object",
-                "additionalProperties": {
-                  "description": "Any valid JSON value."
-                }
-              },
-              "example_id": {
-                "anyOf": [
-                  {
-                    "title": "Example id",
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "external_id": {
-                "anyOf": [
-                  {
-                    "title": "External id",
-                    "type": "string",
-                    "maxLength": 500
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "source_trace_id": {
-                "anyOf": [
-                  {
-                    "title": "Source trace id",
-                    "type": "string",
-                    "maxLength": 255
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "source_span_id": {
-                "anyOf": [
-                  {
-                    "title": "Source span id",
-                    "type": "string",
-                    "maxLength": 255
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "legacy_row_id": {
-                "anyOf": [
-                  {
-                    "title": "Legacy row id",
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              }
-            },
-            "additionalProperties": false
-          },
-          "DatasetVersionOperation": {
-            "type": "object",
-            "required": [
-              "op"
-            ],
-            "properties": {
-              "op": {
-                "type": "string",
-                "enum": [
-                  "add_row",
-                  "update_cell",
-                  "delete_rows",
-                  "restore_rows",
-                  "set_row_metadata",
-                  "set_splits",
-                  "set_tags",
-                  "set_status",
-                  "set_environment"
-                ]
-              },
-              "temp_id": {
-                "type": "string"
-              },
-              "row_id": {
-                "type": "string"
-              },
-              "row_ids": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "column_id": {
-                "type": "string",
-                "format": "uuid"
-              },
-              "value": {
-                "description": "Any valid JSON value."
-              },
-              "cells": {
-                "type": "object",
-                "additionalProperties": {
-                  "description": "Any valid JSON value."
-                }
-              },
-              "cells_by_column_id": {
-                "type": "object",
-                "additionalProperties": {
-                  "description": "Any valid JSON value."
-                }
-              },
-              "metadata": {
-                "type": "object",
-                "additionalProperties": {
-                  "description": "Any valid JSON value."
-                }
-              },
-              "split_ids": {
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "format": "uuid"
-                }
-              },
-              "split_names": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "from_version": {
-                "description": "Any valid JSON value."
-              },
-              "add": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "remove": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "status": {
-                "type": "string",
-                "enum": [
-                  "draft",
-                  "needs_review",
-                  "approved",
-                  "archived"
-                ]
-              },
-              "reason": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "selection": {
-                "type": "object",
-                "properties": {
-                  "filters": {
-                    "type": "array",
-                    "items": {
-                      "type": "object"
-                    }
-                  },
-                  "exclude_row_ids": {
-                    "type": "array",
-                    "items": {
-                      "type": "string",
-                      "format": "uuid"
-                    }
-                  },
-                  "search": {
-                    "type": "object"
-                  },
-                  "selected_all_rows": {
-                    "type": "boolean",
-                    "enum": [
-                      true
-                    ],
-                    "default": true,
-                    "description": "Select every persisted live row matching filters/search, minus exclude_row_ids. Must be literal true when present. Omitted remains supported for legacy selection payloads; false requires explicit row_ids instead of selection."
-                  },
-                  "mode": {
-                    "description": "Legacy UI selection hint; does not change the matching-row semantics."
-                  }
-                },
-                "additionalProperties": false,
-                "description": "Use selection OR row_ids. Resolve filters against the tenant-scoped live readable columns, including evaluation columns, system:row_failed and system:row_failed_in. Hidden/deleted/foreign columns are refused as in live reads. Search uses only readable cells. Predicates resolve persisted rows at the checked base, not newly staged additions or edits. Exclusions are applied after filtering. Evaluation cells are never added to the writable snapshot."
-              },
-              "source": {
-                "description": "Any valid JSON value."
-              },
-              "kind": {
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "maxLength": 64,
-                    "minLength": 1
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "status_reason": {
-                "description": "Any valid JSON value."
-              },
-              "expected_source": {
-                "description": "For add_row only: null, a nonempty string kind (at most 64 characters), or an object with that kind and arbitrary JSON context keys. String input is normalized to {kind: value}; live reads return the object at row.expected_source."
-              },
-              "production": {
-                "anyOf": [
-                  {
-                    "type": "object",
-                    "additionalProperties": {
-                      "description": "Any valid JSON value."
-                    },
-                    "description": "Imported failure context, not trusted provenance. When present, outcome, criterion, reason, reply and template_id are text or null; failing_turn is a positive integer or null. Other context keys are preserved."
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "content": {
-                "anyOf": [
-                  {
-                    "type": "object",
-                    "additionalProperties": {
-                      "description": "Any valid JSON value."
-                    },
-                    "description": "Imported row content, preserved independently of column values."
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "image": {
-                "description": "Any valid JSON value."
-              },
-              "resources": {
-                "description": "Any valid JSON value."
-              },
-              "mcp": {
-                "description": "Any valid JSON value."
-              },
-              "reset_command": {
-                "description": "Any valid JSON value."
-              },
-              "suite_checks": {
-                "description": "Any valid JSON value."
-              },
-              "env_vars": {
-                "description": "Any valid JSON value."
-              },
-              "setup_commands": {
-                "description": "Any valid JSON value."
-              },
-              "timeout_seconds": {
-                "description": "Any valid JSON value."
-              },
-              "network": {
-                "description": "Any valid JSON value."
-              },
-              "description": {
-                "description": "Any valid JSON value."
-              },
-              "description_hint": {
-                "type": "string",
-                "description": "Optional UI description suggestion on any operation. Validated as text, then discarded; only the top-level description is stored."
-              }
-            },
-            "additionalProperties": false,
-            "description": "Each op accepts only its operation-specific fields plus op and optional description_hint. Hints may be mixed with operations without hints."
-          }
-        }
-      },
-      "annotations": {
-        "readOnlyHint": false,
-        "destructiveHint": true,
-        "idempotentHint": false,
-        "openWorldHint": false
-      },
-      "request": {
-        "method": "POST",
-        "path": "/model-hub/datasets/{dataset_id}/versions/",
-        "parameters": {
-          "path": [
-            "dataset_id"
-          ],
-          "query": [],
-          "body": [
-            "base_version_id",
-            "operations",
-            "restore_from",
-            "tag",
-            "description",
-            "items",
-            "parent_version_id",
-            "metadata",
-            "source_revision"
-          ]
-        }
-      },
-      "response": {
-        "unwrap": "result"
-      },
-      "source": {
-        "operationId": "dataset_versions_create"
-      }
-    },
-    {
       "name": "add_dataset_rows",
       "description": "Add rows to an existing dataset using rows: [{cells: [{column_name: \"input\", value: \"hello\"}]}]. Flat column-to-value row dictionaries are invalid. Column names must already exist and be writable; unknown or duplicate columns reject the batch. Read back the dataset to verify values and counts after writing.",
       "group": "datasets",
@@ -1109,15 +340,6 @@
             "items": {
               "$ref": "#/definitions/DatasetRowRequest"
             }
-          },
-          "mode": {
-            "title": "Mode",
-            "description": "insert (the default when omitted) refuses an id that already exists in the dataset with 409. upsert updates the cells sent for an existing id of this dataset, as a manual edit would, and creates a row for a new id.",
-            "type": "string",
-            "enum": [
-              "insert",
-              "upsert"
-            ]
           }
         },
         "additionalProperties": false,
@@ -1184,8 +406,7 @@
           ],
           "query": [],
           "body": [
-            "rows",
-            "mode"
+            "rows"
           ]
         }
       },
@@ -1281,23 +502,6 @@
           "source": {
             "title": "Source",
             "type": "string"
-          },
-          "role": {
-            "anyOf": [
-              {
-                "title": "Role",
-                "type": "string",
-                "enum": [
-                  "input",
-                  "expected",
-                  "metadata",
-                  "none"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ]
           }
         },
         "additionalProperties": false,
@@ -1324,8 +528,7 @@
           "body": [
             "new_column_name",
             "column_type",
-            "source",
-            "role"
+            "source"
           ]
         }
       },
@@ -1459,19 +662,6 @@
                 "type": "null"
               }
             ]
-          },
-          "pinned_version_id": {
-            "anyOf": [
-              {
-                "title": "Pinned version id",
-                "type": "string",
-                "maxLength": 36,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ]
           }
         },
         "additionalProperties": false,
@@ -1507,8 +697,7 @@
             "run",
             "save_as_template",
             "experiment_id",
-            "composite_weight_overrides",
-            "pinned_version_id"
+            "composite_weight_overrides"
           ]
         }
       },
@@ -1902,16 +1091,6 @@
           },
           "config": {
             "$ref": "#/definitions/PromptConfig"
-          },
-          "scope": {
-            "title": "Scope",
-            "type": "string",
-            "enum": [
-              "all",
-              "changed",
-              "failed"
-            ],
-            "default": "all"
           }
         },
         "additionalProperties": false,
@@ -2134,8 +1313,7 @@
             "dataset_id",
             "column_id",
             "name",
-            "config",
-            "scope"
+            "config"
           ]
         }
       },
@@ -2214,18 +1392,6 @@
         "properties": {
           "dataset_id": {
             "type": "string"
-          },
-          "split_ids": {
-            "type": "string",
-            "description": "Comma-separated UUIDs of splits of this dataset; restricts the summary to live rows belonging to any listed split (duplicates collapsed; a blank member or non-UUID is a 400; an unknown/foreign split is a 404, checked before any saved-version refusal; a split set with no rows yields an empty population, not all rows). source: futureagi/model_hub/serializers/dataset_summary.py:38, futureagi/model_hub/serializers/dataset_summary.py:9, futureagi/model_hub/services/dataset_summary_scope.py:46, futureagi/model_hub/services/dataset_summary_scope.py:48, futureagi/model_hub/services/dataset_summary_scope.py:82"
-          },
-          "version": {
-            "type": "string",
-            "description": "Saved dataset version selector: a version UUID or a positive integer ordinal (max 64 chars; anything else is a 400). Evaluated only after the dataset and every split/column/prompt selection are authorized. An unknown version is a 404; an existing saved version is refused with 409 code historical_summary_unavailable. source: futureagi/model_hub/serializers/dataset_summary.py:39, futureagi/model_hub/serializers/dataset_summary.py:22, futureagi/model_hub/services/dataset_summary_scope.py:55, futureagi/model_hub/services/dataset_summary_scope.py:74, futureagi/model_hub/services/dataset_summary_scope.py:78"
-          },
-          "prompt_ids": {
-            "type": "string",
-            "description": "Comma-separated UUIDs of live run-prompt columns (RunPrompter) of this dataset; restricts the stats to those prompts (an unknown/deleted/foreign prompt is a 404, checked before any saved-version refusal). source: futureagi/model_hub/serializers/dataset_summary.py:65, futureagi/model_hub/views/run_prompt.py:2610, futureagi/model_hub/views/run_prompt.py:2623, futureagi/model_hub/views/run_prompt.py:2627"
           }
         },
         "additionalProperties": false,
@@ -2246,11 +1412,7 @@
           "path": [
             "dataset_id"
           ],
-          "query": [
-            "split_ids",
-            "version",
-            "prompt_ids"
-          ],
+          "query": [],
           "body": []
         }
       },
@@ -2331,7 +1493,7 @@
     },
     {
       "name": "delete_datasets",
-      "description": "Delete one or more datasets by passing dataset_ids. Each dataset is soft-deleted and hidden from your workspace; deletion is refused while experiments use the dataset. This is the only way to remove a dataset created earlier.",
+      "description": "Soft-delete one or more datasets by passing dataset_ids. This is the only way to remove a dataset created earlier; deletion cascades to the dataset's rows, columns and attached evaluations.",
       "group": "datasets",
       "inputSchema": {
         "type": "object",
@@ -2406,7 +1568,7 @@
             "type": "integer",
             "description": "Number of results to return per page.",
             "minimum": 1,
-            "maximum": 5000
+            "maximum": 100
           },
           "modality": {
             "anyOf": [
@@ -2521,7 +1683,7 @@
           "limit": {
             "type": "integer",
             "minimum": 1,
-            "maximum": 5000
+            "maximum": 100
           }
         },
         "additionalProperties": false,
@@ -2581,8 +1743,15 @@
             ]
           },
           "variable_names": {
-            "title": "Variable names",
-            "description": "Any valid JSON value."
+            "anyOf": [
+              {
+                "title": "Variable names",
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "prompt_folder": {
             "anyOf": [
@@ -2671,8 +1840,15 @@
             ]
           },
           "variable_names": {
-            "title": "Variable names",
-            "description": "Any valid JSON value."
+            "anyOf": [
+              {
+                "title": "Variable names",
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "prompt_folder": {
             "anyOf": [
@@ -3167,8 +2343,7 @@
             "enum": [
               "name",
               "updated_at",
-              "created_at",
-              "created_by_name"
+              "created_at"
             ],
             "default": "updated_at"
           },
@@ -3196,8 +2371,7 @@
                       "enum": [
                         "llm",
                         "code",
-                        "agent",
-                        "dag"
+                        "agent"
                       ]
                     }
                   },
@@ -3208,8 +2382,7 @@
                       "enum": [
                         "llm",
                         "code",
-                        "agent",
-                        "dag"
+                        "agent"
                       ]
                     }
                   },
@@ -3675,7 +2848,7 @@
     },
     {
       "name": "update_eval_template",
-      "description": "Update an existing evaluation template.",
+      "description": "Update an existing single evaluation template. Composite evaluators are refused with 400; use the composite evaluator update endpoint instead.",
       "group": "evaluations",
       "inputSchema": {
         "type": "object",
@@ -4617,16 +3790,15 @@
           "interval": {
             "type": "string"
           },
-          "bookmarked": {
-            "anyOf": [
-              {
-                "type": "boolean",
-                "description": "true lists only traces bookmarked in the project, false only non-bookmarked traces; omit for all traces."
-              },
-              {
-                "type": "null"
-              }
-            ]
+          "simulation_filter": {
+            "type": "string",
+            "enum": [
+              "exclude",
+              "include",
+              "only"
+            ],
+            "default": "exclude",
+            "description": "Controls visibility of marked simulated traces: 'exclude' (default) hides simulated traces from Tracing, 'only' shows only simulated traces (Simulation view), and 'include' returns both."
           }
         },
         "additionalProperties": false
@@ -4656,7 +3828,7 @@
             "attribute_keys",
             "allow_sampled",
             "interval",
-            "bookmarked"
+            "simulation_filter"
           ],
           "body": []
         }
@@ -7199,11 +6371,6 @@
             "type": "integer",
             "default": 0,
             "minimum": 0
-          },
-          "workspace_id": {
-            "type": "string",
-            "format": "uuid",
-            "description": "Workspace selector used by authentication for unpinned API keys. X-Workspace-Id takes precedence. Ignored for an active workspace-pinned key with current access; use a key scoped to the intended workspace."
           }
         },
         "additionalProperties": false
@@ -7231,8 +6398,7 @@
             "sort_by",
             "sort_dir",
             "limit",
-            "offset",
-            "workspace_id"
+            "offset"
           ],
           "body": []
         }
@@ -7257,11 +6423,6 @@
           "project_id": {
             "type": "string",
             "format": "uuid"
-          },
-          "workspace_id": {
-            "type": "string",
-            "format": "uuid",
-            "description": "Workspace selector used by authentication for unpinned API keys. X-Workspace-Id takes precedence. Ignored for an active workspace-pinned key with current access; use a key scoped to the intended workspace."
           }
         },
         "additionalProperties": false,
@@ -7283,8 +6444,7 @@
             "cluster_id"
           ],
           "query": [
-            "project_id",
-            "workspace_id"
+            "project_id"
           ],
           "body": []
         }
@@ -7314,11 +6474,6 @@
             "default": 20,
             "minimum": 1,
             "maximum": 20
-          },
-          "workspace_id": {
-            "type": "string",
-            "format": "uuid",
-            "description": "Workspace selector used by authentication for unpinned API keys. X-Workspace-Id takes precedence. Ignored for an active workspace-pinned key with current access; use a key scoped to the intended workspace."
           }
         },
         "additionalProperties": false,
@@ -7340,8 +6495,7 @@
             "cluster_id"
           ],
           "query": [
-            "rep_limit",
-            "workspace_id"
+            "rep_limit"
           ],
           "body": []
         }
@@ -7373,11 +6527,6 @@
             "type": "integer",
             "default": 0,
             "minimum": 0
-          },
-          "workspace_id": {
-            "type": "string",
-            "format": "uuid",
-            "description": "Workspace selector used by authentication for unpinned API keys. X-Workspace-Id takes precedence. Ignored for an active workspace-pinned key with current access; use a key scoped to the intended workspace."
           }
         },
         "additionalProperties": false,
@@ -7400,8 +6549,7 @@
           ],
           "query": [
             "limit",
-            "offset",
-            "workspace_id"
+            "offset"
           ],
           "body": []
         }
@@ -7888,12 +7036,6 @@
           "dataset_id": {
             "type": "string"
           },
-          "filter": {
-            "type": "string",
-            "default": "",
-            "maxLength": 4096,
-            "description": "Strict expression over the experiment list: an and(...) of op(field, value) conditions, op one of eq, in, has_substring, gt, gte, lt, lte. Fields: name (eq, in, has_substring; has_substring is case-insensitive, at most 256 characters); status (eq, in); created_at (gt, gte, lt, lte of an ISO date and time, UTC when no offset); tag (eq, in of tag names of the experiment's workspace, compared trimmed and in any case); dataset_id (eq). Per-evaluator score averages are not a field. or and not are refused; an unknown field or operator is a 400 naming it. Narrows only the experiments the list already shows, before paging; count counts the matching experiments."
-          },
           "search": {
             "type": "string",
             "description": "A search term."
@@ -7910,7 +7052,7 @@
             "type": "integer",
             "description": "Number of results to return per page.",
             "minimum": 1,
-            "maximum": 5000
+            "maximum": 100
           }
         },
         "additionalProperties": false
@@ -7930,7 +7072,6 @@
             "created_at",
             "status",
             "dataset_id",
-            "filter",
             "search",
             "ordering",
             "page",
@@ -7999,19 +7140,8 @@
             "maxLength": 255,
             "minLength": 1
           },
-          "description": {
-            "title": "Description",
-            "type": "string",
-            "maxLength": 4000
-          },
           "dataset_id": {
             "title": "Dataset id",
-            "type": "string",
-            "format": "uuid"
-          },
-          "dataset_version_id": {
-            "title": "Dataset version id",
-            "description": "An earlier version of this dataset to run on, from GET /model-hub/datasets/{dataset_id}/versions/. The experiment copies that version's rows instead of the dataset's current rows and its runs use that version. Leave it out to run on the current rows. It cannot be combined with row_ids, split_ids or sample. A version of another dataset answers 404; a version whose rows or columns were deleted from the dataset after it was saved is refused (HTTP 400).",
             "type": "string",
             "format": "uuid"
           },
@@ -8049,77 +7179,6 @@
             "items": {
               "$ref": "#/definitions/EvalMetricEntry"
             }
-          },
-          "row_ids": {
-            "description": "Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400).",
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "maxItems": 100000
-          },
-          "split_ids": {
-            "description": "Union of live dataset splits, intersected with row_ids before sampling.",
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "maxItems": 100
-          },
-          "sample": {
-            "$ref": "#/definitions/ExperimentSample"
-          },
-          "metadata": {
-            "title": "Metadata",
-            "description": "Experiment run settings are on by default. When a server turns them off, only {} is accepted for this field, as a no-op; any other value is refused (HTTP 400).",
-            "type": "object",
-            "additionalProperties": {
-              "type": "string",
-              "maxLength": 1000
-            }
-          },
-          "error_policy": {
-            "title": "Error policy",
-            "description": "How a row whose model call failed is scored. Omitted, the row gets no score and stays out of averages; \"zero\" scores it 0; \"exclude\" marks it left out of scores. Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400).",
-            "type": "string",
-            "enum": [
-              "zero",
-              "exclude"
-            ]
-          },
-          "limits": {
-            "$ref": "#/definitions/ExperimentLimits"
-          },
-          "record": {
-            "title": "Record",
-            "type": "boolean"
-          },
-          "start_from_experiment_id": {
-            "anyOf": [
-              {
-                "title": "Start from experiment id",
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "carry_over_from_experiment_id": {
-            "anyOf": [
-              {
-                "title": "Carry over from experiment id",
-                "type": "string",
-                "format": "uuid",
-                "description": "An earlier experiment on this dataset to carry results over from. Rows with the same text, run with the same prompt settings and the same evaluator versions, keep that experiment's result instead of running again; every other row runs. Leave it out (or null) to run every row. When start_from_experiment_id is also sent, both must name the same experiment."
-              },
-              {
-                "type": "null"
-              }
-            ]
           }
         },
         "additionalProperties": false,
@@ -8130,79 +7189,6 @@
           "user_eval_metrics"
         ],
         "definitions": {
-          "A2aExperimentSettings": {
-            "required": [
-              "card",
-              "text_column"
-            ],
-            "type": "object",
-            "properties": {
-              "card_url": {
-                "title": "Card url",
-                "type": "string",
-                "maxLength": 4096
-              },
-              "card": {
-                "title": "Card",
-                "description": "The agent card the form discovered. Its JSON-RPC URL is where each row's message goes.",
-                "type": "object",
-                "additionalProperties": {
-                  "description": "Any valid JSON value."
-                }
-              },
-              "skill_id": {
-                "anyOf": [
-                  {
-                    "title": "Skill id",
-                    "type": "string",
-                    "maxLength": 255
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "text_column": {
-                "title": "Text column",
-                "type": "string",
-                "format": "uuid"
-              },
-              "data_columns": {
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "format": "uuid"
-                },
-                "maxItems": 64
-              },
-              "context_column": {
-                "anyOf": [
-                  {
-                    "title": "Context column",
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "auth": {
-                "anyOf": [
-                  {
-                    "title": "Auth",
-                    "type": "object",
-                    "additionalProperties": {
-                      "description": "Any valid JSON value."
-                    }
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              }
-            }
-          },
           "EvalMetricEntry": {
             "required": [
               "template_id",
@@ -8271,274 +7257,6 @@
                     "type": "null"
                   }
                 ]
-              },
-              "pinned_version_id": {
-                "anyOf": [
-                  {
-                    "title": "Pinned version id",
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              }
-            }
-          },
-          "ExperimentLimits": {
-            "description": "Per-row limits. tokens caps each model call's reply to the tokens the row has left; messages counts the messages sent on each model call plus its reply, summed over the row; cost_usd caps each reply to the price figure the row has left, from the model's per-token price. A call that would go over a limit is not sent, and a row whose reported usage goes over one stops with an error naming it. Token and price limits need a model with a known per-token price (cost_usd) and a provider that reports usage. timeout_s is checked before and after each model call, not during one. Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400) and experiment detail responses leave it out.",
-            "type": "object",
-            "properties": {
-              "tokens": {
-                "title": "Tokens",
-                "type": "integer",
-                "maximum": 10000000,
-                "minimum": 1
-              },
-              "messages": {
-                "title": "Messages",
-                "type": "integer",
-                "maximum": 100000,
-                "minimum": 1
-              },
-              "cost_usd": {
-                "title": "Cost usd",
-                "type": "number",
-                "maximum": 100000,
-                "minimum": 1e-06
-              },
-              "timeout_s": {
-                "title": "Timeout s",
-                "type": "integer",
-                "maximum": 43200,
-                "minimum": 1
-              }
-            }
-          },
-          "ExperimentSample": {
-            "description": "Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400) and experiment detail responses leave it out.",
-            "required": [
-              "size",
-              "seed"
-            ],
-            "type": "object",
-            "properties": {
-              "size": {
-                "title": "Size",
-                "type": "integer",
-                "maximum": 100000,
-                "minimum": 1
-              },
-              "seed": {
-                "title": "Seed",
-                "type": "integer",
-                "maximum": 2147483647,
-                "minimum": 0
-              }
-            }
-          },
-          "HarnessConfig": {
-            "type": "object",
-            "properties": {
-              "name": {
-                "type": "string",
-                "maxLength": 200
-              },
-              "model": {
-                "type": "string",
-                "maxLength": 200
-              },
-              "sandbox": {
-                "anyOf": [
-                  {
-                    "type": "object",
-                    "additionalProperties": {
-                      "description": "Any valid JSON value."
-                    }
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "mcp_servers": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "additionalProperties": {
-                    "description": "Any valid JSON value."
-                  }
-                },
-                "maxItems": 64
-              },
-              "user_sim": {
-                "anyOf": [
-                  {
-                    "type": "object",
-                    "additionalProperties": {
-                      "description": "Any valid JSON value."
-                    }
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "limits": {
-                "type": "object",
-                "properties": {
-                  "max_turns": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 10000
-                  },
-                  "timeout_s": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 86400
-                  },
-                  "max_cost_usd": {
-                    "type": "number",
-                    "minimum": 0,
-                    "maximum": 100000
-                  }
-                }
-              },
-              "instructions": {
-                "type": "string",
-                "maxLength": 200000
-              },
-              "secrets": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "additionalProperties": {
-                    "description": "Any valid JSON value."
-                  }
-                },
-                "maxItems": 64
-              }
-            }
-          },
-          "HttpExperimentHeader": {
-            "required": [
-              "name"
-            ],
-            "type": "object",
-            "properties": {
-              "name": {
-                "title": "Name",
-                "type": "string",
-                "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$",
-                "maxLength": 255,
-                "minLength": 1
-              },
-              "value": {
-                "title": "Value",
-                "type": "string",
-                "maxLength": 16384
-              },
-              "secret": {
-                "title": "Secret",
-                "type": "string",
-                "maxLength": 255
-              },
-              "secret_ref": {
-                "title": "Secret ref",
-                "type": "string",
-                "maxLength": 255
-              },
-              "scheme": {
-                "title": "Scheme",
-                "description": "bearer sends the secret's value as 'Bearer <value>'. Needs a secret reference.",
-                "type": "string",
-                "enum": [
-                  "bearer"
-                ]
-              }
-            }
-          },
-          "HttpExperimentSettings": {
-            "type": "object",
-            "properties": {
-              "url": {
-                "title": "Url",
-                "type": "string",
-                "maxLength": 4096,
-                "description": "Required unless protocol is voice."
-              },
-              "method": {
-                "title": "Method",
-                "type": "string",
-                "enum": [
-                  "GET",
-                  "POST",
-                  "PUT",
-                  "PATCH",
-                  "DELETE",
-                  "HEAD",
-                  "OPTIONS"
-                ],
-                "default": "POST"
-              },
-              "headers": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/definitions/HttpExperimentHeader"
-                },
-                "default": []
-              },
-              "body_template": {
-                "title": "Body template",
-                "type": "string",
-                "default": "",
-                "maxLength": 2097152
-              },
-              "output_path": {
-                "title": "Output path",
-                "type": "string",
-                "default": "$.reply"
-              },
-              "streaming": {
-                "title": "Streaming",
-                "type": "boolean",
-                "default": false
-              },
-              "audio": {
-                "title": "Audio",
-                "type": "string",
-                "enum": [
-                  "text"
-                ],
-                "default": "text"
-              },
-              "timeout_seconds": {
-                "title": "Timeout seconds",
-                "type": "integer",
-                "maximum": 30,
-                "minimum": 1
-              },
-              "protocol": {
-                "title": "Protocol",
-                "description": "a2a: each row sends one A2A JSON-RPC message/send; the reply's text is the output. voice: each row starts one simulated call to the voice agent; the transcript is the output.",
-                "type": "string",
-                "enum": [
-                  "a2a",
-                  "voice"
-                ]
-              },
-              "agent_definition_id": {
-                "title": "Agent definition id",
-                "description": "voice only: the voice agent definition each row's call goes to.",
-                "type": "string",
-                "format": "uuid"
-              },
-              "scenario_id": {
-                "title": "Scenario id",
-                "description": "voice only: the scenario the simulated caller follows.",
-                "type": "string",
-                "format": "uuid"
               }
             }
           },
@@ -8607,30 +7325,6 @@
                 "title": "Name",
                 "type": "string"
               },
-              "target_type": {
-                "title": "Target type",
-                "type": "string",
-                "enum": [
-                  "prompt",
-                  "agent",
-                  "http",
-                  "a2a",
-                  "harness"
-                ]
-              },
-              "http": {
-                "$ref": "#/definitions/HttpExperimentSettings"
-              },
-              "variable_mapping": {
-                "title": "Variable mapping",
-                "type": "object",
-                "additionalProperties": {
-                  "description": "Any valid JSON value."
-                }
-              },
-              "a2a": {
-                "$ref": "#/definitions/A2aExperimentSettings"
-              },
               "prompt_id": {
                 "anyOf": [
                   {
@@ -8654,9 +7348,6 @@
                     "type": "null"
                   }
                 ]
-              },
-              "copy_of": {
-                "$ref": "#/definitions/PromptCopyOf"
               },
               "agent_id": {
                 "anyOf": [
@@ -8723,9 +7414,6 @@
                     "type": "null"
                   }
                 ]
-              },
-              "harness_config": {
-                "$ref": "#/definitions/HarnessConfig"
               }
             }
           },
@@ -8765,25 +7453,6 @@
             },
             "default": {},
             "additionalProperties": true
-          },
-          "PromptCopyOf": {
-            "required": [
-              "experiment_id",
-              "prompt_index"
-            ],
-            "type": "object",
-            "properties": {
-              "experiment_id": {
-                "title": "Experiment id",
-                "type": "string",
-                "format": "uuid"
-              },
-              "prompt_index": {
-                "title": "Prompt index",
-                "type": "integer",
-                "minimum": 0
-              }
-            }
           },
           "PromptModelParams": {
             "type": "object",
@@ -8840,22 +7509,11 @@
           "query": [],
           "body": [
             "name",
-            "description",
             "dataset_id",
-            "dataset_version_id",
             "column_id",
             "experiment_type",
             "prompt_config",
-            "user_eval_metrics",
-            "row_ids",
-            "split_ids",
-            "sample",
-            "metadata",
-            "error_policy",
-            "limits",
-            "record",
-            "start_from_experiment_id",
-            "carry_over_from_experiment_id"
+            "user_eval_metrics"
           ]
         }
       },
@@ -8864,532 +7522,6 @@
       },
       "source": {
         "operationId": "model-hub_experiments_v2_create"
-      }
-    },
-    {
-      "name": "compare_experiment_runs",
-      "description": "Compare persisted baseline and candidate experiment runs for one metric in the current workspace. Returns case/trial comparisons, missing evidence, assessment counts, and trace references. Both runs must use compatible dataset versions and evaluation plans. This reads stored results without executing tasks or evaluations.",
-      "group": "experiments",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "baseline_run_id": {
-            "title": "Baseline run id",
-            "type": "string",
-            "format": "uuid"
-          },
-          "candidate_run_id": {
-            "title": "Candidate run id",
-            "type": "string",
-            "format": "uuid"
-          },
-          "metric_id": {
-            "title": "Metric id",
-            "type": "string",
-            "format": "uuid"
-          },
-          "passing_score": {
-            "anyOf": [
-              {
-                "title": "Passing score",
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "higher_is_better": {
-            "title": "Higher is better",
-            "type": "boolean",
-            "default": true
-          },
-          "include_trial_stability": {
-            "title": "Include trial stability",
-            "type": "boolean",
-            "default": false
-          },
-          "release_gate": {
-            "$ref": "#/definitions/ReleaseGatePolicy"
-          },
-          "diff_case": {
-            "$ref": "#/definitions/DiffCaseRequest"
-          },
-          "metadata_equals": {
-            "title": "Metadata equals",
-            "type": "object",
-            "additionalProperties": {
-              "description": "Any valid JSON value."
-            }
-          },
-          "split_name": {
-            "title": "Split name",
-            "type": "string",
-            "maxLength": 255,
-            "minLength": 1
-          }
-        },
-        "additionalProperties": false,
-        "required": [
-          "baseline_run_id",
-          "candidate_run_id",
-          "metric_id"
-        ],
-        "definitions": {
-          "DiffCaseRequest": {
-            "required": [
-              "example_id",
-              "trial_number"
-            ],
-            "type": "object",
-            "properties": {
-              "example_id": {
-                "title": "Example id",
-                "type": "string",
-                "format": "uuid"
-              },
-              "trial_number": {
-                "title": "Trial number",
-                "type": "integer",
-                "maximum": 2147483647,
-                "minimum": 1
-              }
-            },
-            "additionalProperties": false
-          },
-          "ReleaseGateCase": {
-            "required": [
-              "example_id",
-              "trial_number"
-            ],
-            "type": "object",
-            "properties": {
-              "example_id": {
-                "title": "Example id",
-                "type": "string",
-                "format": "uuid"
-              },
-              "trial_number": {
-                "title": "Trial number",
-                "type": "integer",
-                "maximum": 2147483647,
-                "minimum": 1
-              }
-            },
-            "additionalProperties": false
-          },
-          "ReleaseGatePolicy": {
-            "type": "object",
-            "properties": {
-              "max_regressions": {
-                "title": "Max regressions",
-                "type": "integer",
-                "default": 0,
-                "minimum": 0
-              },
-              "critical_cases": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/definitions/ReleaseGateCase"
-                },
-                "default": [],
-                "maxItems": 10000
-              }
-            },
-            "additionalProperties": false
-          }
-        }
-      },
-      "annotations": {
-        "readOnlyHint": true,
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false
-      },
-      "request": {
-        "method": "POST",
-        "path": "/model-hub/experiment-runs/compare/",
-        "parameters": {
-          "path": [],
-          "query": [],
-          "body": [
-            "baseline_run_id",
-            "candidate_run_id",
-            "metric_id",
-            "passing_score",
-            "higher_is_better",
-            "include_trial_stability",
-            "release_gate",
-            "diff_case",
-            "metadata_equals",
-            "split_name"
-          ]
-        }
-      },
-      "response": {
-        "unwrap": "result"
-      },
-      "source": {
-        "operationId": "experiment_runs_compare"
-      }
-    },
-    {
-      "name": "create_external_experiment_run",
-      "description": "Create or replay a pinned external-task run using a caller UUID, immutable dataset version, exact example/trial plan and evaluator bindings. Does not execute any task. Code/config metadata is caller-supplied provenance.",
-      "group": "experiments",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "run_id": {
-            "title": "Run id",
-            "type": "string",
-            "format": "uuid"
-          },
-          "dataset_version_id": {
-            "title": "Dataset version id",
-            "type": "string",
-            "format": "uuid"
-          },
-          "expected_items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/definitions/ExternalRunIdentity"
-            },
-            "maxItems": 10000,
-            "minItems": 1
-          },
-          "evaluator_metric_ids": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "default": [],
-            "maxItems": 100
-          },
-          "experiment_id": {
-            "anyOf": [
-              {
-                "title": "Experiment id",
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "model_config": {
-            "title": "Model config",
-            "type": "object",
-            "default": {},
-            "additionalProperties": {}
-          },
-          "metadata": {
-            "title": "Metadata",
-            "type": "object",
-            "default": {},
-            "additionalProperties": {}
-          }
-        },
-        "additionalProperties": false,
-        "required": [
-          "run_id",
-          "dataset_version_id",
-          "expected_items"
-        ],
-        "definitions": {
-          "ExternalRunIdentity": {
-            "required": [
-              "example_id"
-            ],
-            "type": "object",
-            "properties": {
-              "example_id": {
-                "title": "Example id",
-                "type": "string",
-                "format": "uuid"
-              },
-              "trial_number": {
-                "title": "Trial number",
-                "type": "integer",
-                "default": 1,
-                "maximum": 2147483647,
-                "minimum": 1
-              }
-            },
-            "additionalProperties": false
-          }
-        }
-      },
-      "annotations": {
-        "readOnlyHint": false,
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false
-      },
-      "request": {
-        "method": "POST",
-        "path": "/model-hub/experiment-runs/",
-        "parameters": {
-          "path": [],
-          "query": [],
-          "body": [
-            "run_id",
-            "dataset_version_id",
-            "expected_items",
-            "evaluator_metric_ids",
-            "experiment_id",
-            "model_config",
-            "metadata"
-          ]
-        }
-      },
-      "response": {
-        "unwrap": "result"
-      },
-      "source": {
-        "operationId": "external_experiment_runs_create"
-      }
-    },
-    {
-      "name": "ingest_external_experiment_results",
-      "description": "Atomically ingest 1\u2013100 completed, failed or skipped external results for a pinned run. Identical per-item receipt/payload replay is safe; conflicts roll back the batch. Does not execute tasks or verify external trace/evaluator provenance.",
-      "group": "experiments",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "run_id": {
-            "type": "string"
-          },
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/definitions/ExternalRunResult"
-            },
-            "maxItems": 100,
-            "minItems": 1
-          }
-        },
-        "additionalProperties": false,
-        "required": [
-          "run_id",
-          "items"
-        ],
-        "definitions": {
-          "ExternalRunResult": {
-            "required": [
-              "example_id",
-              "receipt_key",
-              "status"
-            ],
-            "type": "object",
-            "properties": {
-              "example_id": {
-                "title": "Example id",
-                "type": "string",
-                "format": "uuid"
-              },
-              "trial_number": {
-                "title": "Trial number",
-                "type": "integer",
-                "default": 1,
-                "maximum": 2147483647,
-                "minimum": 1
-              },
-              "receipt_key": {
-                "title": "Receipt key",
-                "type": "string",
-                "maxLength": 255,
-                "minLength": 1
-              },
-              "status": {
-                "title": "Status",
-                "type": "string",
-                "enum": [
-                  "completed",
-                  "failed",
-                  "skipped"
-                ]
-              },
-              "output": {
-                "title": "Output",
-                "description": "Any valid JSON value."
-              },
-              "error": {
-                "title": "Error",
-                "description": "Any valid JSON value."
-              },
-              "trace_id": {
-                "anyOf": [
-                  {
-                    "title": "Trace id",
-                    "type": "string",
-                    "maxLength": 255,
-                    "minLength": 1
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "root_span_id": {
-                "anyOf": [
-                  {
-                    "title": "Root span id",
-                    "type": "string",
-                    "maxLength": 255,
-                    "minLength": 1
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "latency_ms": {
-                "anyOf": [
-                  {
-                    "title": "Latency ms",
-                    "type": "number",
-                    "minimum": 0
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "token_usage": {
-                "title": "Token usage",
-                "description": "Any valid JSON value."
-              },
-              "cost": {
-                "anyOf": [
-                  {
-                    "title": "Cost",
-                    "type": "number",
-                    "minimum": 0
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "score_refs": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/definitions/ExternalRunScore"
-                },
-                "default": [],
-                "maxItems": 100
-              }
-            },
-            "additionalProperties": false
-          },
-          "ExternalRunScore": {
-            "required": [
-              "metric_id",
-              "evaluator_version_id",
-              "status"
-            ],
-            "type": "object",
-            "properties": {
-              "metric_id": {
-                "title": "Metric id",
-                "type": "string",
-                "format": "uuid"
-              },
-              "evaluator_version_id": {
-                "title": "Evaluator version id",
-                "type": "string",
-                "format": "uuid"
-              },
-              "status": {
-                "title": "Status",
-                "type": "string",
-                "enum": [
-                  "assessed",
-                  "error",
-                  "unknown",
-                  "not_assessed",
-                  "unsupported"
-                ]
-              },
-              "value": {
-                "anyOf": [
-                  {
-                    "title": "Value",
-                    "type": "number"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "explanation": {
-                "anyOf": [
-                  {
-                    "title": "Explanation",
-                    "type": "string",
-                    "maxLength": 16384
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "trace_id": {
-                "anyOf": [
-                  {
-                    "title": "Trace id",
-                    "type": "string",
-                    "maxLength": 255
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "span_id": {
-                "anyOf": [
-                  {
-                    "title": "Span id",
-                    "type": "string",
-                    "maxLength": 255
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              }
-            },
-            "additionalProperties": false
-          }
-        }
-      },
-      "annotations": {
-        "readOnlyHint": false,
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false
-      },
-      "request": {
-        "method": "POST",
-        "path": "/model-hub/experiment-runs/{run_id}/results/",
-        "parameters": {
-          "path": [
-            "run_id"
-          ],
-          "query": [],
-          "body": [
-            "items"
-          ]
-        }
-      },
-      "response": {
-        "unwrap": "result"
-      },
-      "source": {
-        "operationId": "external_experiment_run_results_ingest"
       }
     },
     {
@@ -9957,8 +8089,7 @@
             "anyOf": [
               {
                 "title": "Api key",
-                "type": "string",
-                "maxLength": 255
+                "type": "string"
               },
               {
                 "type": "null"
@@ -10168,18 +8299,6 @@
                 "type": "null"
               }
             ]
-          },
-          "vapi_public_key": {
-            "anyOf": [
-              {
-                "title": "Vapi public key",
-                "type": "string",
-                "maxLength": 500
-              },
-              {
-                "type": "null"
-              }
-            ]
           }
         },
         "additionalProperties": false,
@@ -10232,8 +8351,7 @@
             "livekit_api_secret",
             "livekit_agent_name",
             "livekit_config_json",
-            "livekit_max_concurrency",
-            "vapi_public_key"
+            "livekit_max_concurrency"
           ]
         }
       },
@@ -10338,8 +8456,7 @@
             "anyOf": [
               {
                 "title": "Api key",
-                "type": "string",
-                "maxLength": 255
+                "type": "string"
               },
               {
                 "type": "null"
@@ -10548,17 +8665,8 @@
               }
             ]
           },
-          "vapi_public_key": {
-            "anyOf": [
-              {
-                "title": "Vapi public key",
-                "type": "string",
-                "maxLength": 500
-              },
-              {
-                "type": "null"
-              }
-            ]
+          "epoch_constraints": {
+            "$ref": "#/definitions/AgentEpochConstraintsPatch"
           }
         },
         "additionalProperties": false,
@@ -10701,7 +8809,7 @@
             "livekit_agent_name",
             "livekit_config_json",
             "livekit_max_concurrency",
-            "vapi_public_key"
+            "epoch_constraints"
           ]
         }
       },
@@ -10710,6 +8818,219 @@
       },
       "source": {
         "operationId": "simulate_agent-definitions_edit_update"
+      }
+    },
+    {
+      "name": "archive_agent",
+      "description": "Archive an agent and all its versions. They stay stored but leave every list. Refused with agent_in_use while an environment still tests the agent.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "agent_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "DELETE",
+        "path": "/simulate/agent-definitions/{agent_id}/delete/",
+        "parameters": {
+          "path": [
+            "agent_id"
+          ],
+          "query": [],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_agent-definitions_delete_delete"
+      }
+    },
+    {
+      "name": "list_integration_connections",
+      "description": "List the workspace's integration connections. Pass platform github to find its GitHub App connection. Its id is the connection_id that list_source_repositories and list_source_branches take, and its external_project_name is the installation_id that scan_agent_source and connect_agent need for a private repository. Page with page_number (from 0) and page_size; page and limit are refused.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "description": "A page number within the paginated result set."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Number of results to return per page.",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "page_number": {
+            "type": "integer",
+            "default": 0,
+            "minimum": 0
+          },
+          "page_size": {
+            "type": "integer",
+            "default": 20,
+            "minimum": 1,
+            "maximum": 100
+          },
+          "platform": {
+            "type": "string",
+            "enum": [
+              "langfuse",
+              "datadog",
+              "posthog",
+              "pagerduty",
+              "mixpanel",
+              "cloud_storage",
+              "message_queue",
+              "linear",
+              "slack",
+              "github"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/integrations/connections/",
+        "parameters": {
+          "path": [],
+          "query": [
+            "page",
+            "limit",
+            "page_number",
+            "page_size",
+            "platform"
+          ],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "integrations_connections_list"
+      }
+    },
+    {
+      "name": "list_source_repositories",
+      "description": "List the repositories a GitHub connection can read (connection_id from list_integration_connections), optionally filtered by q. next_page is the page to ask for next, or null on the last page. Each repository has id, full_name, default_branch and private. Pass full_name as repository to scan_agent_source or connect_agent, and for a private one also visibility private and the connection's installation_id. Reads GitHub.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connection_id": {
+            "type": "string"
+          },
+          "q": {
+            "type": "string",
+            "default": "",
+            "maxLength": 100
+          },
+          "page": {
+            "type": "integer",
+            "default": 1,
+            "minimum": 1,
+            "maximum": 200
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "connection_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "request": {
+        "method": "GET",
+        "path": "/integrations/connections/{connection_id}/repositories/",
+        "parameters": {
+          "path": [
+            "connection_id"
+          ],
+          "query": [
+            "q",
+            "page"
+          ],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "integrations_connections_repositories_list"
+      }
+    },
+    {
+      "name": "list_source_branches",
+      "description": "List the branches of a repository a GitHub connection can read (repository_id is the id from list_source_repositories), with is_default on the default branch. Pass a branch name as ref to scan_agent_source or connect_agent. Reads GitHub.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connection_id": {
+            "type": "string"
+          },
+          "repository_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "connection_id",
+          "repository_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "request": {
+        "method": "GET",
+        "path": "/integrations/connections/{connection_id}/repositories/{repository_id}/branches/",
+        "parameters": {
+          "path": [
+            "connection_id",
+            "repository_id"
+          ],
+          "query": [],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "integrations_connections_repositories_branches_list"
       }
     },
     {
@@ -10850,117 +9171,7 @@
           "production_project_id": {
             "anyOf": [
               {
-                "title": "Description",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "provider": {
-            "anyOf": [
-              {
-                "title": "Provider",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "api_key": {
-            "anyOf": [
-              {
-                "title": "Api key",
-                "type": "string",
-                "maxLength": 255
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "assistant_id": {
-            "anyOf": [
-              {
-                "title": "Assistant id",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "authentication_method": {
-            "anyOf": [
-              {
-                "title": "Authentication method",
-                "type": "string",
-                "enum": [
-                  "api_key"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "language": {
-            "anyOf": [
-              {
-                "title": "Language",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "languages": {
-            "anyOf": [
-              {
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "minLength": 1
-                }
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "contact_number": {
-            "anyOf": [
-              {
-                "title": "Contact number",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "inbound": {
-            "title": "Inbound",
-            "type": "boolean"
-          },
-          "target_speaks_first": {
-            "anyOf": [
-              {
-                "title": "Target speaks first",
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "knowledge_base": {
-            "anyOf": [
-              {
-                "title": "Knowledge base",
+                "title": "Production project id",
                 "type": "string",
                 "format": "uuid"
               },
@@ -11032,20 +9243,8 @@
             "type": "integer",
             "minimum": 1
           },
-          "vapi_public_key": {
-            "anyOf": [
-              {
-                "title": "Vapi public key",
-                "type": "string",
-                "maxLength": 500
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "commit_message": {
-            "title": "Commit message",
+          "archive_artifact_id": {
+            "title": "Archive artifact id",
             "type": "string",
             "format": "uuid"
           },
@@ -11437,24 +9636,11 @@
             "settings",
             "provider",
             "assistant_id",
-            "authentication_method",
-            "language",
-            "languages",
-            "contact_number",
-            "inbound",
-            "target_speaks_first",
-            "knowledge_base",
-            "model",
-            "model_details",
-            "livekit_url",
-            "livekit_api_key",
-            "livekit_api_secret",
-            "livekit_agent_name",
-            "livekit_config_json",
-            "livekit_max_concurrency",
-            "vapi_public_key",
-            "commit_message",
-            "observability_enabled"
+            "secret_values",
+            "remove_names",
+            "files",
+            "attach",
+            "detach"
           ]
         }
       },
@@ -11474,195 +9660,6 @@
         "properties": {
           "agent_id": {
             "type": "string"
-          },
-          "dataset_id": {
-            "title": "Dataset id",
-            "type": "string",
-            "format": "uuid"
-          },
-          "kind": {
-            "title": "Kind",
-            "type": "string",
-            "enum": [
-              "graph",
-              "script",
-              "dataset"
-            ],
-            "default": "dataset"
-          },
-          "script_url": {
-            "anyOf": [
-              {
-                "title": "Script url",
-                "type": "string",
-                "format": "uri",
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "agent_definition_id": {
-            "title": "Agent definition id",
-            "type": "string",
-            "format": "uuid"
-          },
-          "agent_definition_version_id": {
-            "anyOf": [
-              {
-                "title": "Agent definition version id",
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "custom_instruction": {
-            "title": "Custom instruction",
-            "type": "string"
-          },
-          "no_of_rows": {
-            "title": "No of rows",
-            "type": "integer",
-            "default": 20,
-            "maximum": 20000,
-            "minimum": 10
-          },
-          "generate_graph": {
-            "title": "Generate graph",
-            "type": "boolean",
-            "default": false
-          },
-          "graph": {
-            "anyOf": [
-              {
-                "title": "Graph",
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "source_type": {
-            "title": "Source type",
-            "type": "string",
-            "enum": [
-              "agent_definition",
-              "prompt"
-            ],
-            "default": "agent_definition"
-          },
-          "prompt_template_id": {
-            "anyOf": [
-              {
-                "title": "Prompt template id",
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "prompt_version_id": {
-            "anyOf": [
-              {
-                "title": "Prompt version id",
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "add_persona_automatically": {
-            "title": "Add persona automatically",
-            "type": "boolean",
-            "default": false
-          },
-          "personas": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          "custom_columns": {
-            "type": "array",
-            "items": {
-              "$ref": "#/definitions/ColumnDefinition"
-            },
-            "maxItems": 10
-          },
-          "agent_name": {
-            "title": "Agent name",
-            "type": "string",
-            "maxLength": 255,
-            "minLength": 1
-          },
-          "agent_prompt": {
-            "title": "Agent prompt",
-            "type": "string"
-          },
-          "voice_provider": {
-            "title": "Voice provider",
-            "type": "string",
-            "default": "elevenlabs",
-            "maxLength": 100,
-            "minLength": 1
-          },
-          "voice_name": {
-            "title": "Voice name",
-            "type": "string",
-            "default": "marissa",
-            "maxLength": 100,
-            "minLength": 1
-          },
-          "model": {
-            "title": "Model",
-            "type": "string",
-            "default": "gpt-4o",
-            "maxLength": 100,
-            "minLength": 1
-          },
-          "llm_temperature": {
-            "title": "Llm temperature",
-            "type": "number",
-            "default": 0.7
-          },
-          "initial_message": {
-            "title": "Initial message",
-            "type": "string"
-          },
-          "max_call_duration_in_minutes": {
-            "title": "Max call duration in minutes",
-            "type": "integer",
-            "default": 30
-          },
-          "interrupt_sensitivity": {
-            "title": "Interrupt sensitivity",
-            "type": "number",
-            "default": 0.5
-          },
-          "conversation_speed": {
-            "title": "Conversation speed",
-            "type": "number",
-            "default": 1.0
-          },
-          "finished_speaking_sensitivity": {
-            "title": "Finished speaking sensitivity",
-            "type": "number",
-            "default": 0.5
-          },
-          "initial_message_delay": {
-            "title": "Initial message delay",
-            "type": "integer",
-            "default": 0
           }
         },
         "additionalProperties": false,
@@ -11969,7 +9966,7 @@
     },
     {
       "name": "get_build_preflight",
-      "description": "Return what building an environment from this agent would use, version_id (the given version, else production, else the latest), and its checks (version, code, credentials, values, found_check), each ok, warning or blocked. ok is false when a check is blocked, and create_environment_build would then be refused. Writes nothing; call it before create_environment_build.",
+      "description": "Return what building an environment from this agent would use, version_id (the given version, else production, else the latest), and its checks (version, code, credentials, values, found_check), each ok, warning, pending, in_progress or blocked. ok is false when a check is pending, in_progress or blocked, and create_environment_build would then be refused. Writes nothing; call it before create_environment_build.",
       "group": "simulation",
       "inputSchema": {
         "type": "object",
@@ -20199,6 +18196,18 @@
         "properties": {
           "test_execution_id": {
             "type": "string"
+          },
+          "failing_only": {
+            "type": "boolean",
+            "default": false
+          },
+          "include": {
+            "type": "string",
+            "enum": [
+              "",
+              "failure_context"
+            ],
+            "default": ""
           }
         },
         "additionalProperties": false,
@@ -20219,7 +18228,10 @@
           "path": [
             "test_execution_id"
           ],
-          "query": [],
+          "query": [
+            "failing_only",
+            "include"
+          ],
           "body": []
         }
       },
@@ -20704,7 +18716,9 @@
               "call",
               "trace",
               "transcript",
-              "dataset"
+              "dataset",
+              "error_feed",
+              "failing_case"
             ]
           },
           "project_id": {
@@ -20753,6 +18767,39 @@
             "title": "Production",
             "description": "Transcript and dataset imports: the person says they come from production. Unsaid, they are not called production evidence.",
             "type": "boolean"
+          },
+          "picks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/EvidenceErrorFeedPick"
+            }
+          },
+          "run_id": {
+            "title": "Run id",
+            "type": "string",
+            "format": "uuid"
+          },
+          "scenario_keys": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 255,
+              "minLength": 1
+            },
+            "maxItems": 2000,
+            "minItems": 1
+          },
+          "variations_per_case": {
+            "title": "Variations per case",
+            "type": "integer",
+            "default": 3,
+            "maximum": 5,
+            "minimum": 1
+          },
+          "reproduce": {
+            "title": "Reproduce",
+            "type": "boolean",
+            "default": true
           },
           "goal": {
             "title": "Goal",
@@ -20848,6 +18895,37 @@
                     "type": "null"
                   }
                 ]
+              }
+            }
+          },
+          "EvidenceErrorFeedPick": {
+            "required": [
+              "cluster_id",
+              "source_id"
+            ],
+            "type": "object",
+            "properties": {
+              "cluster_id": {
+                "title": "Cluster id",
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1
+              },
+              "source_id": {
+                "title": "Source id",
+                "type": "string",
+                "maxLength": 320,
+                "minLength": 1
+              },
+              "unit": {
+                "title": "Unit",
+                "type": "string",
+                "enum": [
+                  "session",
+                  "call",
+                  "trace"
+                ],
+                "default": "trace"
               }
             }
           },
@@ -21053,6 +19131,11 @@
             "columns",
             "transcripts",
             "production",
+            "picks",
+            "run_id",
+            "scenario_keys",
+            "variations_per_case",
+            "reproduce",
             "goal",
             "starting_data",
             "suite",
@@ -22643,13 +20726,11 @@
           },
           "started_after": {
             "type": "string",
-            "format": "date-time",
-            "description": "Requests that started at or after this time, as ISO 8601. A value with an offset (Z or +05:30; send + as %2B in a query string) is read in that offset; a value with no offset is read as UTC."
+            "format": "date-time"
           },
           "started_before": {
             "type": "string",
-            "format": "date-time",
-            "description": "Requests that started at or before this time, as ISO 8601. A value with an offset (Z or +05:30; send + as %2B in a query string) is read in that offset; a value with no offset is read as UTC."
+            "format": "date-time"
           },
           "min_latency": {
             "type": "integer"
@@ -22678,61 +20759,6 @@
           "ordering": {
             "type": "string",
             "minLength": 1
-          },
-          "billing_mode": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Comma-separated billing modes (managed, byok)."
-          },
-          "credential_type": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Comma-separated credential types (managed, byok)."
-          },
-          "agent_id": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Comma-separated agent ids."
-          },
-          "run_id": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Comma-separated agent run ids."
-          },
-          "step": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Comma-separated agent steps."
-          },
-          "policy_variant": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Comma-separated routing policy variants (stable, candidate)."
-          },
-          "env": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Comma-separated agent environments."
-          },
-          "error_class": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Comma-separated attempt error classes: requests with at least one attempt in one of them."
-          },
-          "application": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Comma-separated values of the request's application tag."
-          },
-          "service": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Comma-separated values of the request's service tag."
-          },
-          "tags": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Comma-separated key:value custom tags; any listed value of a key matches, and every key must match."
           }
         },
         "additionalProperties": false
@@ -22775,18 +20801,7 @@
             "max_tokens",
             "q",
             "search",
-            "ordering",
-            "billing_mode",
-            "credential_type",
-            "agent_id",
-            "run_id",
-            "step",
-            "policy_variant",
-            "env",
-            "error_class",
-            "application",
-            "service",
-            "tags"
+            "ordering"
           ],
           "body": []
         }
@@ -25466,6 +23481,10 @@
             "type": "string",
             "minLength": 1,
             "pattern": "^\\d{4}-\\d{2}$"
+          },
+          "workspace_id": {
+            "type": "string",
+            "format": "uuid"
           }
         },
         "additionalProperties": false
@@ -25483,7 +23502,8 @@
           "path": [],
           "query": [
             "period",
-            "period_end"
+            "period_end",
+            "workspace_id"
           ],
           "body": []
         }

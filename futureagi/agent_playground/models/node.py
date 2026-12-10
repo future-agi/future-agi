@@ -251,6 +251,18 @@ class Node(BaseModel):
         kwargs["using"] = using
         skip_validation = kwargs.pop("skip_validation", False)
         with transaction.atomic(using=using):
+            if self.ref_graph_version_id and not self.deleted:
+                from agent_playground.utils.reference_locks import lock_reference_graphs
+
+                # Draft saves skip content validation, not referential integrity.
+                owner = (
+                    GraphVersion.no_workspace_objects.using(using)
+                    .select_related("graph")
+                    .get(pk=self.graph_version_id)
+                )
+                lock_reference_graphs(
+                    owner.graph, [owner.pk, self.ref_graph_version_id]
+                )
             # Compare to persisted primary state, not a stale/cached instance.
             # Draft/schema bypasses never bypass exact tenant authorization.
             validate_node_sink_save(
@@ -258,4 +270,4 @@ class Node(BaseModel):
             )
             if not skip_validation:
                 self.clean()
-            super().save(*args, **kwargs)
+            return super().save(*args, **kwargs)

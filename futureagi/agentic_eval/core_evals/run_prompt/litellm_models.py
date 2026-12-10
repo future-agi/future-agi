@@ -16,6 +16,7 @@ from model_hub.utils.model_endpoints import (
     without_platform_identity_fields_at_any_depth,
 )
 from model_hub.utils.model_key import refuse_model_without_its_own_key
+from tfc.middleware.workspace_context import get_current_workspace
 
 logger = structlog.get_logger(__name__)
 
@@ -498,16 +499,36 @@ class LiteLLMModelManager:
         workspace (e.g. added before a workspace was selected), so a
         strict workspace-only match would miss a key that's clearly
         configured for the org."""
+        if not organization_id:
+            return None
+
+        fallback_keys = ApiKey.objects.all()
         if workspace_id:
+            workspace = get_current_workspace()
+            if workspace is not None and (
+                str(workspace.pk) != str(workspace_id)
+                or str(workspace.organization_id) != str(organization_id)
+            ):
+                return None
             entry = ApiKey.objects.filter(
                 organization_id=organization_id,
                 workspace_id=workspace_id,
+                workspace__organization_id=organization_id,
+                workspace__is_active=True,
+                workspace__deleted=False,
                 provider=provider,
             ).first()
             if entry is not None:
                 return entry
 
-        return ApiKey.objects.filter(
+            # Only an active workspace of this organization inherits its key.
+            fallback_keys = ApiKey.no_workspace_objects.filter(
+                organization__workspaces__pk=workspace_id,
+                organization__workspaces__is_active=True,
+                organization__workspaces__deleted=False,
+            )
+
+        return fallback_keys.filter(
             organization_id=organization_id,
             workspace_id__isnull=True,
             provider=provider,

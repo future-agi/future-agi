@@ -14,6 +14,7 @@ import {
 import SpanTreeTimeline from "./SpanTreeTimeline";
 import SpanDetailPane from "./SpanDetailPane";
 import ContentSkeleton from "src/components/content-skeleton";
+import { getSummaryRootSpanId } from "./traceUsageTotals";
 
 const PANEL_WIDTH = "60vw";
 
@@ -70,6 +71,7 @@ const TraceDetailPanel = ({ traceId, open, onClose, projectId }) => {
 
   const spans = data?.observation_spans;
   const summary = data?.summary;
+  const rootSpanId = useMemo(() => getSummaryRootSpanId(spans), [spans]);
 
   // Find selected span data from the tree
   const selectedSpanData = useMemo(() => {
@@ -306,14 +308,18 @@ const TraceDetailPanel = ({ traceId, open, onClose, projectId }) => {
                 spans={spans}
                 selectedSpanId={selectedSpanId}
                 onSelectSpan={handleSelectSpan}
+                traceSummary={summary}
+                summaryRootSpanId={rootSpanId}
               />
             </Box>
 
             {/* Span Detail Pane */}
             {selectedSpanData && (
-              <Box sx={{ flex: "0 0 50%", overflow: "auto" }}>
+              <Box sx={{ flex: "0 0 50%", minWidth: 0, overflow: "auto" }}>
                 <SpanDetailPane
                   entry={selectedSpanData}
+                  isRootSpan={selectedSpanId === rootSpanId}
+                  traceSummary={summary}
                   projectId={projectId}
                   onClose={() => setSelectedSpanId(null)}
                 />

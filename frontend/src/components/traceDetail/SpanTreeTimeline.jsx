@@ -36,6 +36,10 @@ import {
   onSpanRowKeyDown,
   tabStopRowId,
 } from "./spanTreeKeyboard";
+import {
+  getSummaryRootSpanId,
+  resolveSpanUsageMetrics,
+} from "./traceUsageTotals";
 
 // ---------------------------------------------------------------------------
 // Helpers (same logic as TraceTreeV2)
@@ -230,6 +234,8 @@ const TimelineRow = ({
   onToggleExpand,
   leftWidth,
   tabStopId,
+  summaryRootSpanId,
+  traceSummary,
 }) => {
   const span = getSpan(entry);
   const hasChildren = entry.children?.length > 0;
@@ -251,7 +257,13 @@ const TimelineRow = ({
   const durationMs = span.latency_ms || span.latency || 0;
   const leftPct = traceDuration > 0 ? (startMs / traceDuration) * 100 : 0;
   const widthPct = traceDuration > 0 ? (durationMs / traceDuration) * 100 : 0;
-  const tokens = span.total_tokens || 0;
+  const { totalTokens: resolvedTokens, cost: resolvedCost } =
+    resolveSpanUsageMetrics(span, {
+      isRootSpan:
+        isRoot && Boolean(summaryRootSpanId) && span.id === summaryRootSpanId,
+      traceSummary,
+    });
+  const tokens = resolvedTokens || 0;
   const hasError = span.status === "ERROR";
   const errorCount = isRoot ? countErrors(entry) : hasError ? 1 : 0;
   const isLlm = type === "llm" || type === "generation";
@@ -445,7 +457,7 @@ const TimelineRow = ({
                       {formatTokenCount(tokens)}
                     </Typography>
                   )}
-                  {visibleMetrics?.cost && span.cost > 0 && (
+                  {visibleMetrics?.cost && resolvedCost > 0 && (
                     <Typography
                       component="span"
                       sx={{
@@ -460,7 +472,7 @@ const TimelineRow = ({
                         icon="solar:dollar-minimalistic-linear"
                         width={9}
                       />
-                      {formatCost(span.cost)}
+                      {formatCost(resolvedCost)}
                     </Typography>
                   )}
                   <SpanMetricBadges
@@ -785,6 +797,8 @@ TimelineRow.propTypes = {
   onToggleExpand: PropTypes.func.isRequired,
   leftWidth: PropTypes.number.isRequired,
   tabStopId: PropTypes.string,
+  summaryRootSpanId: PropTypes.string,
+  traceSummary: PropTypes.object,
 };
 
 // ---------------------------------------------------------------------------
@@ -802,6 +816,8 @@ const SpanTreeTimeline = ({
   neutralLatency = false,
   onToggleMetrics: onToggleMetricsProp,
   axisRangeMs,
+  traceSummary = null,
+  summaryRootSpanId: summaryRootSpanIdProp,
 }) => {
   const [searchQuery, setSearchQuery] = useState("");
   const [showMetricsLocal, setShowMetricsLocal] = useState(true);
@@ -855,6 +871,11 @@ const SpanTreeTimeline = ({
   );
   const allCollapsed = expandedSet.size === 0;
   const rootLatency = useMemo(() => getRootLatency(spans), [spans]);
+  const derivedRootSpanId = useMemo(() => getSummaryRootSpanId(spans), [spans]);
+  const summaryRootSpanId =
+    summaryRootSpanIdProp !== undefined
+      ? summaryRootSpanIdProp
+      : derivedRootSpanId;
 
   // Re-expand all when a new trace loads
   const spansKey = spans?.length ? getSpan(spans[0])?.id : null;
@@ -1100,6 +1121,8 @@ const SpanTreeTimeline = ({
                 onToggleExpand={handleToggleExpand}
                 leftWidth={leftWidth}
                 tabStopId={tabStopId}
+                summaryRootSpanId={summaryRootSpanId}
+                traceSummary={traceSummary}
               />
             ))}
           </Box>
@@ -1126,6 +1149,8 @@ SpanTreeTimeline.propTypes = {
     start: PropTypes.number,
     duration: PropTypes.number,
   }),
+  traceSummary: PropTypes.object,
+  summaryRootSpanId: PropTypes.string,
 };
 
 export default React.memo(SpanTreeTimeline);

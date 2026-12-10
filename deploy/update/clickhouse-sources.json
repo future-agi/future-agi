@@ -445,8 +445,18 @@
     },
     {
       "pattern": "fi-collector/pkg/auth/pgresolver_test.go",
-      "reason": "Inspected testing.T disposable PostgreSQL resolver fixtures, not a shipping entrypoint.",
+      "reason": "Inspected testing.T disposable PostgreSQL resolver fixtures, not a shipping entrypoint. The routing schema also creates the nullable agent-definition source links and a minimal observability-provider table in that disposable database.",
       "sha256": "c23e3a70ea8513b7dc8e2854aa18e97a44297e28b4ea10a84f6046352f8d5525"
+    },
+    {
+      "pattern": "fi-collector/pkg/auth/pii_settings_pg_test.go",
+      "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): each subtest gets a disposable database on the loopback PostgreSQL named by OBS_TEST_PG_DSN. The ALTER TABLE ... DROP COLUMN and DROP TABLE statements run there through pgx to prove the PII setting read falls back when a link column or table is missing; they are never sent to ClickHouse. The database is dropped with FORCE during t.Cleanup.",
+      "sha256": "1433220333e203b5f56306923575850292ab86f097706c78f216d29f715242a1"
+    },
+    {
+      "pattern": "fi-collector/pkg/auth/project_version_pg_test.go",
+      "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): the test creates the project-version table in a disposable per-test database on the loopback PostgreSQL named by OBS_TEST_PG_DSN; the statements run through pgx there and are never sent to ClickHouse. The database is dropped with FORCE during t.Cleanup.",
+      "sha256": "3cd6f0ab1536820d52cded504cbd9b5c338dfaf54f3783da45a0a604b1dfe474"
     },
     {
       "pattern": "fi-collector/pkg/server/observed_direct_integration_test.go",
@@ -460,8 +470,8 @@
     },
     {
       "pattern": "futureagi/conftest.py",
-      "reason": "Inspected pytest collection and disposable database fixtures, not product startup.",
-      "sha256": "21914531ab4eb72fc72197578017b178f1b1e5585ae000cd49721bd60ad598f4"
+      "reason": "Inspected pytest collection and disposable database fixtures, including the per-xdist-worker test_<name>_gwN ClickHouse databases on the guarded test sidecar, not product startup.",
+      "sha256": "fbd73ba6a0c33e6f854741558cbeda84b92d720da9936703f6c1c67916135560"
     },
     {
       "pattern": "futureagi/tracer/services/clickhouse/v2/test_property_catalog_schema_contract.py",
@@ -500,8 +510,8 @@
     },
     {
       "pattern": "futureagi/tfc/settings/test.py",
-      "reason": "Test-only settings: when TESTING=true it creates the ClickHouse test database (CREATE DATABASE IF NOT EXISTS); not product bootstrap.",
-      "sha256": "9af0dee6f2dc543caaa6b19a91e6c93a8cc15324e6044989ac69b956e93eb24b"
+      "reason": "Test settings initialize disposable PostgreSQL databases and the disposable ClickHouse test database (one per xdist worker), not product ClickHouse bootstrap.",
+      "sha256": "5a73e4ff08b64a637cc3f48450a3a2b1d9182ca8099c744d4e949453ecdd94e2"
     },
     {
       "pattern": "futureagi/model_hub/utils/SQL_queries.py",
@@ -700,8 +710,8 @@
     },
     {
       "pattern": "e2e/lib/harness_environment_seed.py",
-      "reason": "Inspected E2E seed (re-pinned after pending_check, chat_calls, and opt-in scenarios/batches/runs seed fixtures, which write only Django ORM rows and add no ClickHouse statement): the literal is the SQLite schema file packed into a fixture world archive, never run against a platform database.",
-      "sha256": "cbd81841c00b34c74347524d3a0c4c4b7ea909beccdd0be8e071fa9bf9621d91"
+      "reason": "Inspected E2E seed (re-pinned after pending_check, chat_calls, and opt-in scenarios/batches/runs seed fixtures, which write only Django ORM rows and add no ClickHouse statement; and after an empty chat_calls list is refused, which adds no statement): the literal is the SQLite schema file packed into a fixture world archive, never run against a platform database.",
+      "sha256": "fffecaf97e17bcd440e06724078290563ce5939265fe6eed6919d9a468e45737"
     },
     {
       "pattern": "e2e/fixtures/skills-r3/support-application/src/ctxhub_support/business.py",

@@ -45,7 +45,11 @@ from simulate.serializers.run_test import (
     RunTestSerializer,
     harness_run_tests_context,
 )
-from simulate.services.eval_config_edit import unknown_eval_group_ids
+from simulate.services.eval_config_edit import (
+    resolve_eval_groups,
+    unknown_eval_group_ids,
+    visible_eval_template_query,
+)
 from simulate.services.harness_provider import (
     request_workspace as resolve_request_workspace,
 )
@@ -474,16 +478,38 @@ class PromptSimulationListCreateView(APIView):
                 deleted=False,
             )
 
-            # Eval groups are checked against the same resolved request workspace.
-            if unknown_eval_group_ids(
-                [
-                    eval_config_data.get("eval_group")
-                    for eval_config_data in validated_data.get("evaluations_config", [])
-                ],
+            # Evaluation templates come only from those the caller can use:
+            # the request's organization and current workspace (a prompt
+            # template saved without a workspace adds none), plus the
+            # built-in templates. Any other id answers 404 before anything is
+            # created.
+            eval_templates = {}
+            visible_templates = EvalTemplate.no_workspace_objects.filter(
+                visible_eval_template_query(
+                    user_organization,
+                    request_workspace or prompt_template.workspace,
+                ),
+                deleted=False,
+            )
+            for eval_config_data in validated_data.get("evaluations_config", []):
+                template_id = eval_config_data.get("template_id")
+                if not template_id:
+                    continue
+                eval_template = visible_templates.filter(id=template_id).first()
+                if eval_template is None:
+                    return self.gm.not_found("Evaluation template not found.")
+                eval_templates[str(template_id)] = eval_template
+
+            # Evaluation groups come only from the request's organization and
+            # current workspace, plus the sample groups. Any other id answers
+            # 404 before anything is created.
+            eval_groups = resolve_eval_groups(
+                validated_data.get("evaluations_config", []),
                 user_organization,
                 request_workspace,
-            ):
-                return self.gm.bad_request("Eval group not found")
+            )
+            if eval_groups is None:
+                return self.gm.not_found("Evaluation group not found.")
 
             # Create the simulation run
             with transaction.atomic():
@@ -513,20 +539,12 @@ class PromptSimulationListCreateView(APIView):
                 if evaluations_config:
                     for eval_config_data in evaluations_config:
                         template_id = eval_config_data.get("template_id")
+                        group_id = eval_config_data.get("eval_group")
+                        eval_group = eval_groups[str(group_id)] if group_id else None
 
                         if template_id:
                             try:
-                                eval_template = EvalTemplate.no_workspace_objects.get(
-                                    # System rows remain public; private templates
-                                    # use the exact workspace, not default widening.
-                                    Q(organization__isnull=True)
-                                    | Q(
-                                        organization=user_organization,
-                                        workspace=request_workspace,
-                                    ),
-                                    id=template_id,
-                                    deleted=False,
-                                )
+                                eval_template = eval_templates[str(template_id)]
 
                                 validate_choice_score_override(
                                     eval_template, eval_config_data.get("config", {})
@@ -544,9 +562,7 @@ class PromptSimulationListCreateView(APIView):
                                         "error_localizer", False
                                     ),
                                     model=eval_config_data.get("model", None),
-                                    eval_group_id=eval_config_data.get(
-                                        "eval_group", None
-                                    ),
+                                    eval_group=eval_group,
                                 )
                             except EvalTemplate.DoesNotExist:
                                 continue

@@ -30,7 +30,14 @@ export function testsUnavailable(available, facts) {
 // The sampling parameters the test endpoint takes; each is sent only when set.
 export const TEST_PARAMS = ["temperature", "max_tokens", "top_p"];
 
-export function gatewayTestBody({ prompt, model, systemPrompt, params }) {
+export function gatewayTestBody({
+  prompt,
+  model,
+  systemPrompt,
+  params,
+  tools,
+  toolChoice,
+}) {
   const body = { prompt: (prompt || "").trim() };
   if (model && model.trim()) body.model = model.trim();
   if (systemPrompt && systemPrompt.trim()) {
@@ -42,6 +49,10 @@ export function gatewayTestBody({ prompt, model, systemPrompt, params }) {
     const value = Number(raw);
     if (Number.isFinite(value)) body[name] = value;
   });
+  if (Array.isArray(tools) && tools.length > 0) {
+    body.tools = tools;
+    if (toolChoice != null) body.tool_choice = toolChoice;
+  }
   return body;
 }
 

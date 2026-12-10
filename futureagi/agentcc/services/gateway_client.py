@@ -22,7 +22,14 @@ DEFAULT_TIMEOUT = 10.0
 
 # The parameters a gateway chat call may set; anything else is left to
 # the model's defaults.
-PLAYGROUND_PARAMS = ("temperature", "max_tokens", "top_p", "response_format")
+PLAYGROUND_PARAMS = (
+    "temperature",
+    "max_tokens",
+    "top_p",
+    "response_format",
+    "tools",
+    "tool_choice",
+)
 
 # A streamed answer can pause between chunks while the model thinks; the
 # console gives the whole request 90 s.
@@ -547,7 +554,7 @@ class GatewayClient:
         body = {"model": model, "messages": messages}
         for name in PLAYGROUND_PARAMS:
             value = (params or {}).get(name)
-            if value is None or (name == "response_format" and not value):
+            if value is None or (name in ("response_format", "tools") and not value):
                 continue
             body[name] = value
         if response_format:

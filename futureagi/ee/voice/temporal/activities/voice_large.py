@@ -30,8 +30,13 @@ except ImportError:
 from asgiref.sync import sync_to_async
 from django.db import close_old_connections
 from temporalio import activity
+from temporalio.exceptions import ApplicationError
 
-from ee.voice.exceptions import VapiApiError
+from ee.voice.exceptions import (
+    VapiApiError,
+    VapiCallDataFetchError,
+    VapiPermanentCallDataFetchError,
+)
 from evaluations.usage_step import log_unreadable_step, step_event_id
 from simulate.models.test_execution import CallExecution, TestExecution
 from simulate.semantics import CallType
@@ -878,6 +883,13 @@ async def fetch_and_persist_call_result(
             success=False,
             error=f"Call not found: {input.call_id}",
         )
+
+    except VapiPermanentCallDataFetchError as exc:
+        raise ApplicationError(
+            str(exc),
+            type=VapiCallDataFetchError.__name__,
+            non_retryable=True,
+        ) from None
 
     except VapiCallDataFetchError:
         # Only retry the provider read, not errors after transcript insertion.

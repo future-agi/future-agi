@@ -293,14 +293,14 @@ export default function CommandPalette({ host = "app" }) {
   const inputRef = useRef(null);
   const listRef = useRef(null);
 
-  // The palette's keys, Cmd/Ctrl+K and Cmd/Ctrl+Shift+P (the Search commands
-  // button's), on every page (shortcutOwner.js). Capture phase, for every
-  // focused element.
+  // Palette shortcuts: Cmd/Ctrl+Shift+P (matchesAction "palette") and
+  // Cmd/Ctrl+Shift+K. Plain Cmd/Ctrl+K belongs to FalconAIFab so both never
+  // double-fire. Capture phase, for every focused element.
   useEffect(() => {
     const onKey = (e) => {
       if (activePaletteHost() !== hostId) return;
       if (!matchesAction(e, "palette")) {
-        if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+        if (!(e.metaKey || e.ctrlKey) || e.altKey || !e.shiftKey) return;
         if (String(e.key).toLowerCase() !== "k") return;
       }
       e.preventDefault();

@@ -25,6 +25,7 @@ import { statusColors } from "src/utils/runStatus";
 import { FI_BASE_URL } from "src/sections/common/commands/requestSnippets";
 import { useSetupChecks } from "src/api/ossSetup/oss-setup";
 import { HOST_API } from "src/config-global";
+import { useSdkUrls } from "src/hooks/useSdkUrls";
 import {
   CHECK_STATUS,
   CHECK_REVEAL_STAGGER_MS,
@@ -142,17 +143,22 @@ export default function ValidationStep({
 
   const checks = useMemo(() => data?.checks ?? [], [data]);
   const setupMeta = getSetupMeta(data?.setup);
-  const collectorUrl = data?.collector_http_url;
   const accountExists = Boolean(data?.account_exists);
+  // The server's SDK URLs, the same every other SDK hint shows. A server that
+  // predates them leaves the API URL the browser reached (VITE_HOST_API) and
+  // the setup check's collector URL.
+  const sdkUrls = useSdkUrls();
+  const apiUrl = sdkUrls?.apiUrl || HOST_API;
+  const collectorUrl = sdkUrls?.tracesUrl || data?.collector_http_url;
   const steps = useMemo(
     () =>
       nextSteps({
         authenticated,
         accountExists,
         collectorUrl,
-        apiUrl: FI_BASE_URL,
+        apiUrl: apiUrl || FI_BASE_URL,
       }),
-    [authenticated, accountExists, collectorUrl],
+    [authenticated, accountExists, apiUrl, collectorUrl],
   );
 
   let connectionState = CONNECTION_STATE.CONNECTING;

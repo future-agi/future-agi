@@ -9,6 +9,7 @@ import {
   parseVersionParam,
   versionByNumber,
 } from "src/api/develop/dataset-versions";
+import { withLiveGridApi } from "src/utils/gridApi";
 
 const DevelopDetailProvider = ({ children }) => {
   const gridApi = useRef(null);
@@ -39,7 +40,7 @@ const DevelopDetailProvider = ({ children }) => {
     if (!liveRowsHeld && typeof refetchTable?.current === "function") {
       refetchTable.current();
     }
-    gridApi.current?.refreshServerSide();
+    withLiveGridApi(gridApi.current, (api) => api.refreshServerSide());
   }, [queryClient, dataset]);
 
   // hook(F33): refresh only the destination of a completed Observe import.

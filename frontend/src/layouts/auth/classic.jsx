@@ -9,6 +9,7 @@ import {
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 import { useLocation } from "react-router-dom";
+import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
 
 // Static gate (HO S2 leak scan): other builds fold the note away.
 const PROTOTYPE_BUILD =
@@ -43,6 +44,8 @@ export default function AuthClassicLayout({ children }) {
   return (
     <Stack
       component="main"
+      // Session replay masks text and input values inside this root.
+      className={AUTH_REPLAY_MASK_CLASS}
       sx={{
         minHeight: "100vh",
         minWidth: 0,

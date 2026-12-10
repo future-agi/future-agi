@@ -6,7 +6,7 @@ import uuid
 from decimal import Decimal
 
 import structlog
-from django.db import close_old_connections
+from django.db import OperationalError, close_old_connections
 
 from accounts.models.organization import Organization
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
@@ -37,6 +37,7 @@ from model_hub.utils.eval_metadata import (
     read_evaluation_column_types,
     read_evaluation_workspace,
 )
+from model_hub.utils.eval_usage_log_config import merge_under_server_fields
 from model_hub.views.eval_runner import (
     EvaluationRunner,
     _extract_column_id_and_path,
@@ -54,6 +55,10 @@ from tfc.utils.error_codes import get_specific_error_message
 from tfc.utils.evaluation_denials import EvaluationDenied, raise_if_rate_limited
 
 logger = structlog.get_logger(__name__)
+
+# The key of an eval playground log's config naming the simulation call the
+# run was checked against (``run_eval_func``'s ``playground_call_id``).
+PLAYGROUND_CALL_ID_LOG_KEY = "playground_call_id"
 
 try:
     from ee.usage.utils.usage_entries import log_and_deduct_cost_for_api_request
@@ -370,6 +375,27 @@ def run_eval_func(
             source_config.update({"model": str(model)})
         if input_data_types:
             source_config.update({"input_data_types": input_data_types})
+        # The caller's keys are copied first, without the run location keys
+        # (trace_id, project_id), which are written by the server on
+        # trace-attached runs that do not go through run_eval_func. The keys
+        # built above are written over them, so a caller key with the same
+        # name (source, reference_id, model, ...) does not replace the value
+        # built here. A caller's dataset_id (the eval dataset column) and
+        # input_tokens (the row's token count and cost) are not recorded:
+        # this function builds neither. Every other caller key is kept. The
+        # version stamp below is also written after the caller's keys. The
+        # caller's dict is not modified.
+        source_config = merge_under_server_fields(
+            source_config, config, server_only_keys=("dataset_id", "input_tokens")
+        )
+        # The simulation call the eval playground checked this run against,
+        # so a later run from this log (feedback recalculate) is checked
+        # against the same call. Set after the caller's config, which can
+        # never replace it; a run that names no call carries none.
+        source_config.pop(PLAYGROUND_CALL_ID_LOG_KEY, None)
+        playground_call_id = kwargs.get("playground_call_id")
+        if playground_call_id:
+            source_config[PLAYGROUND_CALL_ID_LOG_KEY] = str(playground_call_id)
 
         if use_working_copy:
             source_config["working_copy"] = True
@@ -969,6 +995,37 @@ def _eval_func_task_step(log_id, template_id, model) -> UsageStep | None:
     }
 
 
+def _logged_playground_call_id(log_id, org) -> str | None:
+    """The simulation call an eval playground log names, if any.
+
+    ``log_id`` is the log a feedback recalculate runs again; it is read in
+    ``org`` only. ``None`` when there is no such log, it names no call, or
+    the usage log is not available in this build.
+
+    A failed lookup is raised, not read as ``None``: the recalculate then
+    stops before it runs or writes a log (``run_eval_func_task``), rather
+    than writing one that names no call, whose feedback would never be
+    checked against the call.
+    """
+    if not log_id or org is None:
+        return None
+    try:
+        from ee.usage.models.usage import APICallLog
+    except ImportError:
+        return None
+    from model_hub.utils.api_log_config import parse_api_log_config
+
+    # Scoped by organization only, like the task's other reads: a worker has
+    # no workspace context, and the log's workspace is not asked.
+    raw = (
+        APICallLog.no_workspace_objects.filter(log_id=log_id, organization=org)
+        .values_list("config", flat=True)
+        .first()
+    )
+    call_id = parse_api_log_config(raw).get(PLAYGROUND_CALL_ID_LOG_KEY)
+    return str(call_id) if call_id else None
+
+
 @temporal_activity(time_limit=3600, queue="tasks_s")
 def run_eval_func_task(
     mappings,
@@ -980,6 +1037,11 @@ def run_eval_func_task(
     workspace_id=None,
     input_data_types=None,
 ):
+    # The signature is unchanged on purpose: a run queued by one release can
+    # be taken by a worker on another, so no argument is added here. The call
+    # a logged run was checked against is read from that log instead
+    # (``_logged_playground_call_id``).
+    log_lookup_failed = False
     try:
         try:
             template = EvalTemplate.no_workspace_objects.get(id=template_id)
@@ -1000,6 +1062,18 @@ def run_eval_func_task(
 
             workspace = Workspace.objects.filter(id=workspace_id).first()
 
+        # The call the logged run was checked against, so the new log names
+        # it too and feedback on it is checked the same way. Read before the
+        # run: a failed lookup stops the recalculate here, before any log is
+        # written. A database error (``OperationalError``) is raised again
+        # past the handler below, so the activity is retried; any other
+        # failure of the lookup is handled below like any other failure of
+        # the run.
+        try:
+            playground_call_id = _logged_playground_call_id(log_id, org)
+        except OperationalError:
+            log_lookup_failed = True
+            raise
         run_eval_func(
             {},
             mappings,
@@ -1010,6 +1084,7 @@ def run_eval_func_task(
             workspace=workspace,
             input_data_types=input_data_types,
             usage_step=_eval_func_task_step(log_id, template_id, model),
+            playground_call_id=playground_call_id,
         )
 
         logger.info(f"Evaluation for feedback completed for {log_id}")
@@ -1017,4 +1092,6 @@ def run_eval_func_task(
         logger.warning("feedback_evaluation_denied", code=denial.code)
         return {"status": "denied", "denial": denial.as_dict(), "output": None}
     except Exception as e:
+        if log_lookup_failed:
+            raise
         logger.exception(f"Error running evaluation for feedback: {str(e)}")

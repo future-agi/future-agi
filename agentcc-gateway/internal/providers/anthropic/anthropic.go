@@ -260,7 +260,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 					return
 				}
 				slog.Warn("anthropic: error parsing stream event",
-					"error", err,
+					models.ErrorTypeAttr(err),
 					"provider", p.id,
 				)
 				continue

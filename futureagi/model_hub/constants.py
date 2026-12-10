@@ -3,6 +3,7 @@ import json
 from model_hub.models.choices import AnnotationTypeChoices
 from model_hub.services import file_import_limits
 from tfc.settings.settings import BASE_URL
+from tracer.utils.sdk_urls import sdk_api_url
 
 ANNOTATION_LABEL_VALUE_KEYS = {
     AnnotationTypeChoices.TEXT.value: "text",
@@ -139,8 +140,10 @@ def get_python_add_columns_code(dataset_name, api_key, secret_key):
 
 
 def get_curl_ts_code(dataset_id, api_key, secret_key, dataset_name):
+    # The API an SDK or curl outside the stack reaches, as every SDK hint names it.
+    base_url = sdk_api_url()
     CURL_ADD_COLUMN_REQUEST = f"""curl --request POST \
-    --url {BASE_URL}/model-hub/develops/{dataset_id}/add_columns/ \
+    --url {base_url}/model-hub/develops/{dataset_id}/add_columns/ \
     --header 'X-Api-Key: {api_key}' \
     --header 'X-Secret-Key: {secret_key}' \
     --header 'content-type: application/json' \
@@ -162,7 +165,7 @@ def get_curl_ts_code(dataset_id, api_key, secret_key, dataset_name):
   }}'"""
 
     CURL_ADD_ROWS_REQUEST = f"""curl --request POST \
-    --url {BASE_URL}/model-hub/develops/{dataset_id}/add_rows/ \
+    --url {base_url}/model-hub/develops/{dataset_id}/add_rows/ \
     --header 'content-type: application/json' \
     --header 'X-Api-Key: {api_key}' \
     --header 'X-Secret-Key: {secret_key}' \
@@ -209,7 +212,7 @@ def get_curl_ts_code(dataset_id, api_key, secret_key, dataset_name):
 
 process.env["FI_API_KEY"] = "{api_key}";
 process.env["FI_SECRET_KEY"] = "{secret_key}";
-process.env["FI_BASE_URL"] = "{BASE_URL}";
+process.env["FI_BASE_URL"] = "{base_url}";
 
 async function main() {{
   try {{
@@ -260,7 +263,7 @@ main();
 
 process.env["FI_API_KEY"] = "{api_key}";
 process.env["FI_SECRET_KEY"] = "{secret_key}";
-process.env["FI_BASE_URL"] = "{BASE_URL}";
+process.env["FI_BASE_URL"] = "{base_url}";
 
 async function main() {{
   try {{
@@ -645,11 +648,12 @@ func main() {{
 }}
 """
 
+# The third placeholder of each KB snippet takes sdk_base_url_export().
 CREATE_KB_SDK_CODE = """
 # pip install futureagi
 # export FI_API_KEY="{}"
 # export FI_SECRET_KEY="{}"
-from fi.kb.client import KnowledgeBase
+{}from fi.kb.client import KnowledgeBase
 # To create a knowledge base from scratch
 client = KnowledgeBase(
     fi_api_key="{}",
@@ -662,8 +666,13 @@ UPDATE_KB_SDK_CODE = """
 # pip install futureagi
 # export FI_API_KEY="{}"
 # export FI_SECRET_KEY="{}"
-from fi.kb.client import KnowledgeBase
-# To add files to an existing knowledge base
+{}from fi.kb.client import KnowledgeBase
+from fi.kb.types import KnowledgeBaseConfig
+# To update a knowledge base
+kbase = KnowledgeBaseConfig(
+    name="{}",
+    files=["PATH_TO_FILE_1", "PATH_TO_FILE_2"]
+)
 client = KnowledgeBase(
     fi_api_key="{}",
     fi_secret_key="{}",
@@ -676,9 +685,10 @@ MAX_KB_SIZE = 1024 * 1024 * 1024
 MAX_KB_SIZE = 1024 * 1024 * 1024  # 1GB
 
 
+# The first placeholder takes sdk_base_url_export().
 EVAL_PLAYGROUND_PYTHON_CODE = """#pip install futureagi
 #pip install ai-evaluation
-
+{}
 from fi.evals import Evaluator
 
 evaluator = Evaluator(fi_api_key="{}", fi_secret_key="{}")

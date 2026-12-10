@@ -601,3 +601,103 @@ def test_auto_mode_exhaustion_force_finalizes_to_verdict(evaluator):
     # Empty content + a non-empty tool log only resolves to the verdict via
     # force-finalize — recovering it proves the path fired and committed.
     assert result["content"] == verdict
+    mock_agent.run.assert_awaited_once()
+    mock_agent.llm_client.take_retry.assert_called_once()
+    mock_agent.llm_client.stream_completion.assert_called_once()
+    assert mock_agent.llm_client.stream_completion.call_args.kwargs["tools"] is None
+
+
+@pytest.mark.parametrize(
+    ("finalize_text", "code"),
+    [("", "empty_output"), ("Not a verdict", "invalid_output")],
+)
+def test_auto_mode_exhaustion_without_verdict_is_ungraded(
+    evaluator, finalize_text, code
+):
+    evaluator.agent_mode = "auto"
+    result, mock_agent, _ = _drive_run_agent(
+        evaluator,
+        agent_run_result={"content": "", "tool_calls": []},
+        finalize_text=finalize_text,
+    )
+    assert result["content"] == finalize_text
+    mock_agent.run.assert_awaited_once()
+    mock_agent.llm_client.stream_completion.assert_called_once()
+    with pytest.raises(GradingError) as exc:
+        evaluator._build_result(result, runtime_ms=10)
+    assert exc.value.code == code
+    assert exc.value.__cause__ is None
+
+
+def _strict_audio_blocks(evaluator, mime, payload):
+    pytest.importorskip("av")
+    # Surrounding whitespace: the key must still resolve after stripping.
+    url = f" data:{mime};base64,{base64.b64encode(payload).decode()} "
+    _, agent, _ = _drive_run_agent(
+        evaluator,
+        agent_run_result={"content": '{"result": "Pass"}', "tool_calls": []},
+        finalize_text="",
+        image_urls=[url],
+        url_media_types={url: "audio"},
+        url_to_key={url: "input_audio"},
+    )
+    return agent.run.call_args.kwargs["file_images"]
+
+
+@pytest.mark.parametrize("mime", ["audio/wav", "audio/wav;codecs=1"])
+def test_readable_audio_input_reaches_the_judge(evaluator, mime):
+    buf = BytesIO()
+    with wave.open(buf, "wb") as wav:
+        wav.setparams((1, 2, 8000, 0, "NONE", "NONE"))
+        wav.writeframes(b"\x00\x00" * 800)
+    blocks = _strict_audio_blocks(evaluator, mime, buf.getvalue())
+    assert [b["type"] for b in blocks] == ["input_audio"]
+
+
+@pytest.mark.parametrize(
+    ("mime", "payload"),
+    [("audio/wav", b"junk"), ("audio/webm;codecs=opus", b"junk"), ("audio/wav", b"")],
+)
+def test_unreadable_audio_input_fails_with_a_clear_message(evaluator, mime, payload):
+    with pytest.raises(EvalConfigError, match="'input_audio' could not be read"):
+        _strict_audio_blocks(evaluator, mime, payload)
+
+
+def test_run_passes_the_unreadable_audio_error_through(evaluator):
+    with (
+        patch("ee.falcon_ai.agent.AgentLoop"),
+        patch("ee.evals.llm.agent_evaluator.evaluator.EvalLLMClient"),
+        patch("ai_tools.registry.registry"),
+        patch.object(evaluator, "_build_tool_context"),
+        patch.object(evaluator, "_build_llm_override", return_value={"model": "x"}),
+        pytest.raises(EvalConfigError, match="'input_audio' could not be read"),
+    ):
+        evaluator.run(
+            input_audio="data:audio/wav;base64,", required_keys=["input_audio"]
+        )
+
+
+def test_lenient_audio_blocks_keep_junk_and_skip_empty_payloads():
+    urls = ["data:audio/wav;base64,anVuaw==", "data:audio/wav;base64,"]
+    blocks = _build_openai_media_blocks(urls, dict.fromkeys(urls, "audio"))
+    assert [b["type"] for b in blocks] == ["input_audio"]
+
+
+def test_a_missing_required_input_names_what_the_mapping_supplied(evaluator):
+    """A mapping saved under another variable name ('transcript' for a
+    template that requires 'conversation') fails before any model call, and
+    the message says which keys were mapped, never their values."""
+    with pytest.raises(ValueError) as caught:
+        evaluator._evaluate(
+            False,
+            transcript="private call text",
+            few_shots=[],
+            required_keys=["conversation"],
+        )
+
+    message = str(caught.value)
+    assert message.startswith("Missing required input(s) for eval: conversation.")
+    assert "Mapped inputs: ['transcript']." in message
+    assert "variable mapping" in message
+    assert "private call text" not in message
+    assert "few_shots" not in message

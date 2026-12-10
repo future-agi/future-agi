@@ -1367,6 +1367,10 @@ def _run_single_prompt_chat(call_execution_id: str, emitted: set[str], claim_tok
     # tokens. attempt_start is the start its messages and event id are keyed on.
     attempt_started = False
     attempt_start = None
+    # Set once the call was read: read_start is the start this run saw before
+    # any claim. A failure before the claim is fenced on it.
+    call_read = False
+    read_start = None
     try:
         # Before the read: bounds the catch-up charge below to the messages
         # stored by the time this run saw the row.

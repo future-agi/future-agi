@@ -24,7 +24,7 @@ from tracer.services.clickhouse.v2.query_builders.monitor_metrics import (
 )
 from tracer.utils.monitor import _get_metric_value, get_previous_period_baseline
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("ch_eval_logger_table")]
 
 # Whole-second, tz-naive: CH DateTime64 and the builder's _parse_dt both want naive.
 NOW = datetime.now(UTC).replace(tzinfo=None, microsecond=0)

@@ -21,11 +21,20 @@ export function toolActionErrorMessage(error, fallback) {
   ) {
     return CONNECTOR_AUTH_REQUIRED_MESSAGE;
   }
+  // The shared Axios instance rejects with the response body spread flat
+  // (`{ error, message, detail, statusCode }`), so the reason is top-level
+  // there; a raw Axios error keeps it under response.data. Read both, and
+  // only accept text so an object can never reach the screen.
+  const text = (value) =>
+    typeof value === "string" && value.trim() ? value : null;
+  const data = error?.response?.data;
   return connectorErrorText(
-    error?.response?.data?.detail ||
-      error?.response?.data?.error ||
-      error?.response?.data?.message ||
-      error?.message ||
+    text(data?.detail) ||
+      text(data?.error) ||
+      text(data?.message) ||
+      text(error?.detail) ||
+      text(error?.error) ||
+      text(error?.message) ||
       fallback,
   );
 }

@@ -223,7 +223,9 @@ class TestRevokedBearerTokens:
 
     @pytest.fixture
     def provider(self):
-        return FutureAGIOAuthProvider(frontend_url="https://app.example.com")
+        provider = FutureAGIOAuthProvider(frontend_url="https://app.example.com")
+        async_to_sync(provider.register_client)(CLIENT)
+        return provider
 
     def test_revoked_token_is_refused_while_another_still_authenticates(
         self, provider, user, workspace

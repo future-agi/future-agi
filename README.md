@@ -142,9 +142,14 @@ sidebar.
 **3. Send your first trace**
 
 ```bash
-pip install fi-instrumentation-otel
-export FI_API_KEY="<your API key>" FI_SECRET_KEY="<your secret key>" FI_BASE_URL="http://localhost:8000" FI_TRACES_URL="http://localhost:4318"
+pip install -U "fi-instrumentation-otel>=1.5.0" traceai-openai openai
+export FI_API_KEY="<your API key>" FI_SECRET_KEY="<your secret key>" FI_PROJECT_NAME="my-agent"
+export OPENAI_API_KEY="<your OpenAI key>"
+# Self-hosted only: point the SDK at your install's API and trace collector
+export FI_BASE_URL="http://localhost:8000" FI_TRACES_URL="http://localhost:4318"
 ```
+
+Self-hosted, the SDK snippets in the app show your install's exact `FI_BASE_URL` and `FI_TRACES_URL`; use those if the installer moved a port or you set public URLs.
 
 **3. Run your app with auto-tracing.** Your code needs no tracing imports. Start it through `fi-instrument`, and the libraries it uses are traced when their traceAI package is installed:
 

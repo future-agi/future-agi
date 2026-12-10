@@ -13,11 +13,21 @@ import PropTypes from "prop-types";
 import {
   Box,
   Button,
+  Chip,
   IconButton,
   Menu,
   MenuItem,
+  Stack,
   Typography,
 } from "@mui/material";
+import {
+  useGuardrailPolicies,
+  policiesForKey,
+} from "../guardrails/hooks/useGuardrailPolicies";
+import {
+  DORMANT_POLICY_LABEL,
+  isDormantPolicy,
+} from "../guardrails/policyStatus";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
 
@@ -203,6 +213,45 @@ const ProvidersCell = accessCell(
   "provider",
   "All providers",
 );
+
+function GuardrailPoliciesCell({ value }) {
+  const list = Array.isArray(value) ? value : [];
+  if (list.length === 0) {
+    return (
+      <Typography typography="s2" color="text.secondary">
+        —
+      </Typography>
+    );
+  }
+  return (
+    <Stack direction="row" spacing={0.5} alignItems="center" sx={{ height: "100%" }}>
+      {list.slice(0, 2).map((policy) => (
+        <Chip
+          key={policy.id}
+          size="small"
+          variant="outlined"
+          data-testid={
+            isDormantPolicy(policy)
+              ? `key-policy-chip-dormant-${policy.id}`
+              : undefined
+          }
+          label={
+            isDormantPolicy(policy)
+              ? `${policy.name} · not running`
+              : policy.name
+          }
+          title={
+            isDormantPolicy(policy) ? DORMANT_POLICY_LABEL : policy.name
+          }
+        />
+      ))}
+      {list.length > 2 && (
+        <Chip size="small" variant="outlined" label={`+${list.length - 2}`} />
+      )}
+    </Stack>
+  );
+}
+GuardrailPoliciesCell.propTypes = { value: PropTypes.array };
 
 // A key nothing can change any more (revoked, expired): its menu opens its
 // details, for anyone who can read the list, so the row is never a dead end.
@@ -438,6 +487,7 @@ export default function KeyManagementSection() {
 
   // The page shows its own error state for this read, so no app-wide toast.
   const keysQuery = useApiKeys(gatewayId, { meta: { errorHandled: true } });
+  const { data: guardrailPolicies = [] } = useGuardrailPolicies();
   const syncMutation = useSyncApiKeys();
   const revokeMutation = useRevokeApiKey();
   const rotateMutation = useRotateApiKey();
@@ -727,6 +777,14 @@ export default function KeyManagementSection() {
         minWidth: 96,
       },
       {
+        colId: "guardrailPolicies",
+        headerName: "Guardrail policies",
+        valueGetter: ({ data }) => policiesForKey(guardrailPolicies, data?.id),
+        cellRenderer: GuardrailPoliciesCell,
+        sortable: false,
+        minWidth: 140,
+      },
+      {
         colId: "created",
         headerName: "Created",
         field: "created_at",
@@ -766,7 +824,7 @@ export default function KeyManagementSection() {
         pinned: isPhone ? undefined : "right",
       },
     ],
-    [isPhone],
+    [isPhone, guardrailPolicies],
   );
 
   const loading = gatewayLoading || keysQuery.isLoading;

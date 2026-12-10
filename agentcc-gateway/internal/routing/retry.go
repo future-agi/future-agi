@@ -64,8 +64,15 @@ func (r *Retryer) IsEnabled() bool {
 // (ErrHopSkipped) never is: retrying it would run its admission, and take
 // its hold, again. Nor is a provider_busy refusal: a retry on the same entry
 // would wait out its queue again; failover may still move to another target.
+// IsGatewayToolRefusal reports a 400 the gateway raised itself before any
+// upstream call because the request's tool settings cannot be carried.
+func IsGatewayToolRefusal(err error) bool {
+	var apiErr *models.APIError
+	return errors.As(err, &apiErr) && apiErr.Status == 400 && apiErr.IsToolRefusal()
+}
+
 func (r *Retryer) ShouldRetry(err error) bool {
-	if err == nil || IsHopSkipped(err) || models.IsProviderBusy(err) {
+	if err == nil || IsHopSkipped(err) || models.IsProviderBusy(err) || IsGatewayToolRefusal(err) {
 		return false
 	}
 

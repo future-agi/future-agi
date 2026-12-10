@@ -50,9 +50,11 @@ def prepare_composite_child(
     """Return ``(effective_child_template, resolved_version)`` for one child.
 
     When building from saved versions is disabled, makes no version lookup of
-    its own and returns ``(link.child, live_pin)``. When enabled, resolves the
-    version once (a live pin wins; otherwise the child's default version) and
-    returns a read-only ``template_as_of_version`` copy alongside that version.
+    its own and returns ``(link.child, link.pinned_version)`` (keeping any
+    soft-deleted pin as before). When enabled, soft-deleted pins are ignored
+    and the version is resolved once (a live pin wins; otherwise the child's
+    default version), returning a read-only ``template_as_of_version`` copy
+    alongside that version.
     """
     from evaluations.engine import instance as eval_instance_module
     from evaluations.engine.version_switch import build_from_version_enabled
@@ -138,25 +140,26 @@ def resolve_child_binding(
 ) -> tuple[dict[str, Any], str | None]:
     """The runtime config and model a composite child runs with.
 
-    The child's live pinned version snapshot, then its link config, go over the
-    composite's runtime `config`. Its model is the link's `run_config` → link
-    config → live pinned version → child template → `model`.
+    The child's pinned version snapshot (ignoring soft-deleted pins when
+    building from saved versions is enabled), then its link config, go over
+    the composite's runtime `config`. Its model is the link's `run_config` →
+    link config → pinned version → child template → `model`.
     """
-    from model_hub.services.eval_template_as_of import is_template_version_copy
+    from model_hub.services.eval_template_as_of import template_model
 
     runtime_config = dict(config) if config else {}
 
-    # Version pinning: if this child is pinned, snapshot overrides the
-    # template's live config/criteria/model for this run only. A pin whose
-    # version was deleted is no pin: the live template runs.
-    version = live_pinned_version(link)
-    if version is not None:
-        if version.config_snapshot:
-            runtime_config.update(version.config_snapshot)
-        if version.criteria:
-            runtime_config["criteria"] = version.criteria
-        if version.model:
-            runtime_config["model"] = version.model
+    # Version pinning: apply the child's pinned version snapshot over the
+    # template's live config/criteria/model for this run only. Soft-deleted
+    # pins are ignored only when building from saved versions is enabled.
+    live_pin = _live_pinned_version(link)
+    if live_pin is not None:
+        if live_pin.config_snapshot:
+            runtime_config.update(live_pin.config_snapshot)
+        if live_pin.criteria:
+            runtime_config["criteria"] = live_pin.criteria
+        if live_pin.model:
+            runtime_config["model"] = live_pin.model
 
     link_config = link.config or {}
     if link_config:
@@ -172,14 +175,9 @@ def resolve_child_binding(
     from model_hub.services.eval_template_as_of import is_template_version_copy
 
     target_child = child_template if child_template is not None else link.child
-    if is_template_version_copy(target_child):
-        child_model = (getattr(target_child, "config", None) or {}).get(
-            "model"
-        ) or getattr(target_child, "model", None)
-    else:
-        child_model = getattr(target_child, "model", None)
+    child_model = template_model(target_child)
 
-    pinned_model = version.model if version is not None else None
+    pinned_model = live_pin.model if live_pin is not None else None
     effective_model = (
         _link_run_config(link).get("model")
         or link_config.get("model")

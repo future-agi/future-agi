@@ -140,6 +140,9 @@ def _analyze_single_trace_in_scope(trace_id, task_id, ingest_embeddings: bool = 
             root = roots.get(str(trace_id))
         if project is None or root is None:
             logger.warning(f"Trace {trace_id} not found, skipping analysis.")
+            # Release the running claim so the feed reports the failure and a
+            # retry can be dispatched right away.
+            deep_analysis_state.set_failed(str(trace_id))
             return {"success": False, "trace_id": trace_id, "error": "Trace not found"}
         organization = project.organization
 

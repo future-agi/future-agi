@@ -42,6 +42,9 @@ from simulate.serializers.alk_simulate_ingestion import (
 )
 from simulate.services.alk_simulate_ingestion import (
     FINISHED_CALL_WRITE_REFUSAL,
+    SDK_RESULT_SINK,
+    ALKSimulateCallNotFoundError,
+    ALKSimulateExecutionNotFoundError,
     ALKSimulateIngestionError,
     create_alk_sim_call_execution_batch,
     create_alk_sim_test_execution,
@@ -50,6 +53,7 @@ from simulate.services.alk_simulate_ingestion import (
     is_terminal_call,
     mark_alk_sim_call_ongoing,
     provision_alk_sim_run_test,
+    sdk_writable_calls,
     sealed_retry_outcome,
     store_alk_recording,
 )
@@ -131,9 +135,14 @@ class ALKSimulateIngestionViewSet(ViewSet):
         )
         is_internal_service = self._is_internal_service(request)
         if not is_internal_service:
-            # Only calls of runs in the caller's active workspace are reachable.
-            queryset = queryset.filter(
-                run_test_workspace_filter(request, "test_execution__run_test")
+            # Only calls of runs in the caller's active workspace are reachable,
+            # and only calls an SDK caller may write (``sdk_writable_calls``).
+            # Any other call answers as a missing call. The services check
+            # again with the call's row locked.
+            queryset = sdk_writable_calls(
+                queryset.filter(
+                    run_test_workspace_filter(request, "test_execution__run_test")
+                )
             )
         call_execution = get_object_or_404(
             queryset,
@@ -255,6 +264,8 @@ class ALKSimulateIngestionViewSet(ViewSet):
                 scenario_selectors=payload.get("scenario_selectors") or None,
                 simulator_agent=simulator_agent,
                 harness_job_id=payload.get("harness_job_id"),
+                # The caller's own runner records this execution's results.
+                result_sink=SDK_RESULT_SINK,
             )
         except ALKSimulateIngestionError as e:
             return self.gm.bad_request(str(e))
@@ -299,8 +310,13 @@ class ALKSimulateIngestionViewSet(ViewSet):
 
         try:
             result = create_alk_sim_call_execution_batch(
-                test_execution, count=request.validated_data.get("count")
+                test_execution,
+                count=request.validated_data.get("count"),
+                # An SDK caller allocates calls only for an execution it started.
+                sdk_caller=not self._is_internal_service(request),
             )
+        except ALKSimulateExecutionNotFoundError:
+            return self.gm.not_found("Test execution not found")
         except ALKSimulateIngestionError as e:
             return self.gm.bad_request(str(e))
         except Exception:
@@ -383,7 +399,10 @@ class ALKSimulateIngestionViewSet(ViewSet):
                 expected_sha256=request.validated_data.get("sha256"),
                 kind=request.validated_data.get("kind", "combined"),
                 refuse_finished=refuse_finished,
+                sdk_caller=refuse_finished,
             )
+        except ALKSimulateCallNotFoundError:
+            return self.gm.not_found("Call execution not found")
         except ALKSimulateIngestionError as e:
             return self.gm.bad_request(str(e))
         except Exception:
@@ -439,7 +458,10 @@ class ALKSimulateIngestionViewSet(ViewSet):
                     organization,
                     request.validated_data,
                     refuse_finished=refuse_finished,
+                    sdk_caller=refuse_finished,
                 )
+            except ALKSimulateCallNotFoundError:
+                return self.gm.not_found("Call execution not found")
             except ALKSimulateIngestionError as e:
                 return self.gm.bad_request(str(e))
             except Exception:
@@ -485,5 +507,7 @@ class ALKSimulateIngestionViewSet(ViewSet):
         except Http404:
             return self.gm.not_found("Call execution not found")
 
-        updated = mark_alk_sim_call_ongoing(call_execution)
+        updated = mark_alk_sim_call_ongoing(
+            call_execution, sdk_caller=not self._is_internal_service(request)
+        )
         return self.gm.success_response({"updated": updated})

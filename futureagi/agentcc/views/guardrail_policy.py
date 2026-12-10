@@ -85,6 +85,15 @@ class AgentccGuardrailPolicyViewSet(
             logger.exception("guardrail_policy_retrieve_error", error=str(e))
             return self._gm.not_found(_NOT_FOUND)
 
+    def _serializer_context(self, request, org):
+        from agentcc.services.outbound_settings import Lookups
+
+        return {
+            "request": request,
+            "organization": org,
+            "outbound_lookups": Lookups.for_request(request, org),
+        }
+
     @swagger_auto_schema(responses={201: AgentccGuardrailPolicyReadSerializer})
     def create(self, request, *args, **kwargs):
         try:
@@ -99,7 +108,13 @@ class AgentccGuardrailPolicyViewSet(
 
             with transaction.atomic():
                 lock_org(org.pk)
-                policy = serializer.save(organization=org)
+                scope = serializer.validated_data.get(
+                    "scope", AgentccGuardrailPolicy.SCOPE_GLOBAL
+                )
+                save_kwargs = {"organization": org}
+                if scope == AgentccGuardrailPolicy.SCOPE_KEY:
+                    save_kwargs["runs_on_gateway"] = True
+                policy = serializer.save(**save_kwargs)
                 synced = self._sync(org)
 
             data = AgentccGuardrailPolicyReadSerializer(policy).data
@@ -124,11 +139,18 @@ class AgentccGuardrailPolicyViewSet(
                 lock_org(org.pk)
                 instance = self.get_object()
                 serializer = AgentccGuardrailPolicySerializer(
-                    instance, data=request.data, partial=kwargs.get("partial", False)
+                    instance,
+                    data=request.data,
+                    partial=kwargs.get("partial", False),
+                    context=self._serializer_context(request, org),
                 )
                 if not serializer.is_valid():
                     return self._gm.bad_request(serializer.errors)
-                policy = serializer.save()
+                scope = serializer.validated_data.get("scope", instance.scope)
+                save_kwargs = {}
+                if scope == AgentccGuardrailPolicy.SCOPE_KEY:
+                    save_kwargs["runs_on_gateway"] = True
+                policy = serializer.save(**save_kwargs)
                 synced = self._sync(org)
 
             data = AgentccGuardrailPolicyReadSerializer(policy).data
@@ -178,23 +200,81 @@ class AgentccGuardrailPolicyViewSet(
 
     @action(detail=True, methods=["post"])
     def apply(self, request, pk=None):
-        """Not supported: answers 400 ``scoped_policy_not_supported``.
-
-        A policy runs for every key of its organization. The gateway receives
-        only the org's global policies (``guardrail_sync``), so this action
-        used to remove the policy from every key, the targeted ones included,
-        when it set the policy's scope to its keys or projects. It now leaves
-        the policy unchanged and pushes nothing.
-        """
+        """Apply a guardrail policy to specific API keys or projects."""
         try:
-            self.get_object()
-            return self._gm.custom_error_response(
-                HTTP_400_BAD_REQUEST,
-                SCOPED_POLICY_NOT_SUPPORTED_MESSAGE,
-                code=SCOPED_POLICY_NOT_SUPPORTED,
-            )
+            org = getattr(request, "organization", None)
+            if org is None:
+                return self._gm.bad_request("Organization context is required")
+            with transaction.atomic():
+                lock_org(org.pk)
+                instance = self.get_object()
+                if (
+                    instance.name.startswith("__")
+                    and instance.scope != AgentccGuardrailPolicy.SCOPE_KEY
+                ):
+                    return self._gm.bad_request(
+                        "Reserved policies cannot be reassigned"
+                    )
+                key_ids = request.data.get("key_ids")
+                project_ids = request.data.get("project_ids")
+                if (key_ids is None) == (project_ids is None):
+                    return self._gm.bad_request(
+                        "Provide either key_ids or project_ids, not both"
+                    )
+                if key_ids is not None:
+                    serializer = AgentccGuardrailPolicySerializer(
+                        instance,
+                        data={"scope": "key", "applied_keys": key_ids},
+                        partial=True,
+                        context={
+                            **self._serializer_context(request, org),
+                            "view": self,
+                        },
+                    )
+                    if not serializer.is_valid():
+                        return self._gm.bad_request(serializer.errors)
+                    policy = serializer.save(runs_on_gateway=True)
+                else:
+                    if not isinstance(project_ids, list):
+                        return self._gm.bad_request({"project_ids": ["Must be a list"]})
+                    from agentcc.models.project import AgentccProject
+
+                    valid_projects = {
+                        str(p)
+                        for p in AgentccProject.no_workspace_objects.filter(
+                            id__in=project_ids, organization=org, deleted=False
+                        ).values_list("id", flat=True)
+                    }
+                    invalid = [
+                        str(p) for p in project_ids if str(p) not in valid_projects
+                    ]
+                    if invalid:
+                        return self._gm.bad_request(
+                            {
+                                "project_ids": [
+                                    f"Invalid or unauthorized project IDs: {invalid}"
+                                ]
+                            }
+                        )
+                    instance.applied_projects = project_ids
+                    instance.applied_keys = []
+                    instance.scope = "project"
+                    instance.save()
+                    policy = instance
+                synced = self._sync(org)
+            data = AgentccGuardrailPolicyReadSerializer(policy).data
+            data["gateway_synced"] = synced
+            if not synced:
+                data["gateway_warning"] = _GATEWAY_SYNC_WARNING
+            return self._gm.success_response(data)
         except Http404:
             return self._gm.not_found(_NOT_FOUND)
+        except MCPCredentialPlacementRefused as e:
+            log_config_rejected("guardrail_policy_apply_rejected", org, e)
+            return mcp_credential_placement_refused_response(self._gm, e)
+        except Exception as e:
+            logger.exception("guardrail_policy_apply_error", error=str(e))
+            return self._gm.bad_request(str(e))
 
     @action(detail=False, methods=["post"])
     def sync(self, request):

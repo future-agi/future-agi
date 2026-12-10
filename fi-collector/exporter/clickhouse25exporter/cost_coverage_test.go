@@ -33,7 +33,7 @@ func mergedCostKind(row map[string]any) any {
 	return kind
 }
 
-// An unpriced qualified span without a reported charge is unknown however
+// A qualified cache-usage span without a reported charge is unknown however
 // the sender typed its own fi.cost.kind: no other map keeps a sender value
 // that would override the derived label when the maps are merged.
 func TestQualifiedCostKindOverridesNonStringSenderLabel(t *testing.T) {
@@ -45,8 +45,9 @@ func TestQualifiedCostKindOverridesNonStringSenderLabel(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			td := copilotFixture(t)
 			attrs := td.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(1).Attributes()
+			attrs.PutInt("gen_ai.usage.cache_read_tokens", 40)
 			put(attrs)
-			rows, _, err := ConvertWithIdentities(context.Background(), td, nil)
+			rows, _, err := ConvertWithIdentities(context.Background(), td, &normalizationPricer{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -150,5 +151,35 @@ func TestQualifiedDetailedUsageCostCoverage(t *testing.T) {
 				t.Fatalf("detail span must not call two-count pricer: %d", price.calls)
 			}
 		})
+	}
+}
+
+// A cached-token count sent as a string is still a cached-token count: it must
+// not be priced as uncached input. An incoming fi.cost.kind of "estimated" is
+// not evidence that this conversion priced the span: the row stays unknown.
+func TestQualifiedDetailedUsageStringCountCostCoverage(t *testing.T) {
+	for _, key := range []string{"gen_ai.usage.cache_read_tokens", "gen_ai.usage.cache_write_tokens", "gen_ai.usage.output_tokens.reasoning"} {
+		for _, incomingKind := range []string{"", "estimated"} {
+			t.Run(key+"/"+incomingKind, func(t *testing.T) {
+				td := copilotFixture(t)
+				attrs := td.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(1).Attributes()
+				attrs.PutStr(key, "40")
+				if incomingKind != "" {
+					attrs.PutStr("fi.cost.kind", incomingKind)
+				}
+				price := &normalizationPricer{}
+				rows, _, err := ConvertWithIdentities(context.Background(), td, price)
+				if err != nil {
+					t.Fatal(err)
+				}
+				row := rows[1]
+				if row["cost"] != float64(0) || row["attrs_string"].(map[string]string)["fi.cost.kind"] != "unknown" {
+					t.Fatalf("string cache count priced as uncached: %v", row)
+				}
+				if price.calls != 3 {
+					t.Fatalf("detail span must not call two-count pricer: %d", price.calls)
+				}
+			})
+		}
 	}
 }

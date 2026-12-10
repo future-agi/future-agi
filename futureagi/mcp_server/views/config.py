@@ -26,6 +26,7 @@ from mcp_server.usage_helpers import (
 )
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
+from tracer.utils.sdk_urls import sdk_api_url
 
 
 class MCPConfigView(APIView):
