@@ -643,6 +643,7 @@ def _verify_pin_values(
     release_digest: str | None,
     subject: str,
     environment_id: Any = None,
+    check_ambiguous: bool = False,
 ) -> None:
     if lock_id is not None:
         normalized_lock_id = normalize_lock_id(lock_id)
@@ -664,7 +665,8 @@ def _verify_pin_values(
                 409,
             )
         if (
-            lock_id is None
+            check_ambiguous
+            and lock_id is None
             and release_digest == env_digest
             and env_digest != suite_digest
             and environment_id is not None
@@ -705,6 +707,7 @@ def verify_playable_pin(
     *,
     lock_id: str | None = None,
     release_digest: str | None = None,
+    check_ambiguous: bool = False,
 ) -> None:
     """Refuse 409 ``lock_mismatch`` when caller-pinned lock id or release digest differs."""
     record = playable.release_record
@@ -718,6 +721,7 @@ def verify_playable_pin(
         environment_id=playable.lock.environment_id
         if playable.lock is not None
         else None,
+        check_ambiguous=check_ambiguous,
     )
 
 
@@ -762,7 +766,12 @@ def resolve_playable(request, env_name: str | None) -> Playable:
                 ) from exc
             raise
     lock_id, release_digest = pin_from_request(request)
-    verify_playable_pin(playable, lock_id=lock_id, release_digest=release_digest)
+    verify_playable_pin(
+        playable,
+        lock_id=lock_id,
+        release_digest=release_digest,
+        check_ambiguous=True,
+    )
     return playable
 
 

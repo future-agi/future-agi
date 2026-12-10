@@ -1633,7 +1633,107 @@ def test_runs_pinning_release_digest_when_scenarios_changed(
 
     with pytest.raises(HostedHarnessError) as exc_info:
         rl_sessions.verify_playable_pin(
-            Playable.of(newer_lock), release_digest=env_digest
+            Playable.of(newer_lock),
+            release_digest=env_digest,
+            check_ambiguous=True,
         )
     assert exc_info.value.status_code == 409
     assert exc_info.value.code == "lock_mismatch"
+
+
+def test_open_session_env_only_pin_survives_new_suite_lock(
+    trainer, lock, monkeypatch, user
+):
+    from types import SimpleNamespace
+
+    from simulate.models import RlSession
+    from simulate.services import hosted_sandbox, rl_sessions
+    from simulate.tests.test_rl_front_door import (
+        STREAM,
+        FakeProvider,
+        FakeSandbox,
+        _content,
+        _events,
+    )
+
+    provider = FakeProvider()
+    monkeypatch.setattr(hosted_sandbox, "get_sandbox_provider", lambda: provider)
+    monkeypatch.setattr(rl_sessions, "_PREVIEWS", {})
+
+    def _sandbox_call(method, url, headers=None, data=b"", json=None, **_kwargs):
+        body = data if json is None else __import__("json").dumps(json)
+        return provider.server.handle(method, url, headers or {}, body or b"")
+
+    monkeypatch.setattr(
+        rl_sessions.requests, "request", lambda m, u, **kw: _sandbox_call(m, u, **kw)
+    )
+    monkeypatch.setattr(
+        rl_sessions.requests, "get", lambda u, **kw: _sandbox_call("GET", u, **kw)
+    )
+    monkeypatch.setattr(
+        rl_sessions.requests, "post", lambda u, **kw: _sandbox_call("POST", u, **kw)
+    )
+
+    environment = lock.environment
+    env_digest = lock.environment_version.hash
+
+    # Open a session with an environment-only pin while only one active lock exists.
+    opened = trainer.post(
+        f"{BASE}/create_session",
+        {},
+        format="json",
+        HTTP_X_DEPLOYMENT=ENV,
+        HTTP_X_RELEASE_DIGEST=env_digest,
+        **STREAM,
+    )
+    assert opened.status_code == 200, _content(opened)
+    sid = dict(_events(_content(opened)))["task_id"]
+
+    server = FakeSandbox("tok-live-pin")
+    provider.server = server
+    RlSession.no_workspace_objects.filter(id=sid).update(
+        state=RlSession.State.READY,
+        provider_ref="sbx-live-pin",
+    )
+    rl_sessions._PREVIEWS["sbx-live-pin"] = SimpleNamespace(url=server.URL)
+
+    # Lock a second suite on the same environment version while the session is open.
+    _suite(environment, _scenarios(22))
+    lock_version(
+        environment,
+        environment_version_id=lock.environment_version_id,
+        suite_version_id=environment.suite_version_id,
+        user=user,
+    )
+
+    # The already-open session must still succeed on /ping and /call with the env-only pin.
+    ping_resp = trainer.post(
+        f"{BASE}/ping",
+        {},
+        format="json",
+        HTTP_X_SESSION_ID=sid,
+        HTTP_X_RELEASE_DIGEST=env_digest,
+    )
+    assert ping_resp.status_code == 200, ping_resp.content
+    assert ping_resp.json() == {"status": "ok"}
+
+    call_resp = trainer.post(
+        f"{BASE}/call",
+        {"name": "lookup_order", "input": {}},
+        format="json",
+        HTTP_X_SESSION_ID=sid,
+        HTTP_X_RELEASE_DIGEST=env_digest,
+    )
+    assert call_resp.status_code == 200, call_resp.content
+
+    # Opening a NEW session with the now-ambiguous env-only pin must be refused with 409.
+    new_opened = trainer.post(
+        f"{BASE}/create_session",
+        {},
+        format="json",
+        HTTP_X_DEPLOYMENT=ENV,
+        HTTP_X_RELEASE_DIGEST=env_digest,
+        **STREAM,
+    )
+    assert new_opened.status_code == 409, _content(new_opened)
+    assert new_opened.json()["error"] == "lock_mismatch"
