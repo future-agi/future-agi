@@ -575,38 +575,44 @@ def refresh_pending_invite_expiration(organization, email):
         invite.refresh_expiration()
 
 
-def build_invite_accept_link(user):
+def build_invite_accept_link(user, *, offer=None, mailbox_only=False):
     """Build the accept-invite link for an inactive invited user.
 
     Same URL that goes out in invite_user.html — OSS deployments surface it in
     the API so an admin can share it manually when SMTP isn't configured.
     """
     uid = urlsafe_base64_encode(force_bytes(user.pk))
-    token = invite_token_generator.make_token(user)
+    if offer is None:
+        token = invite_token_generator.make_token(user)
+    else:
+        kind = "mail" if mailbox_only else "offer"
+        generator = invite_token_generator.for_offer(offer, mailbox_only=mailbox_only)
+        token = f"{kind}-{generator.make_token(user)}"
     return f"{settings.APP_BASE_URL}/auth/jwt/invitation/accept/{uid}/{token}"
 
 
-def build_invite_links(emails):
-    """Map lowercased email -> accept-invite link, OSS only.
-
-    Shared by invite creation and both member lists so they cannot disagree
-    about who gets a link.
-    """
+def build_invite_links(invites):
+    """Map each home organization's exact pending offer to its activation link."""
     from tfc.ee_gating import is_oss
 
-    if not emails or not is_oss():
+    if not invites or not is_oss():
         return {}
 
-    lowered = {email.lower() for email in emails}
+    offers = {
+        (invite.organization_id, invite.target_email): invite
+        for invite in invites
+        if invite.status == InviteStatus.PENDING
+    }
+    users = User.objects.using("default").filter(
+        ~User.ever_activated_q(),
+        email__in=[email for _, email in offers],
+        is_active=False,
+    )
     return {
-        user.email.lower(): build_invite_accept_link(user)
-        for user in User.objects.annotate(email_lower=Lower("email")).filter(
-            # A deactivated account gets no link; it comes back only through
-            # Reactivate.
-            ~User.ever_activated_q(),
-            email_lower__in=lowered,
-            is_active=False,
-        )
+        offer.pk: build_invite_accept_link(user, offer=offer)
+        for user in users
+        if (offer := offers.get((user.organization_id, user.email))) is not None
+        and offer.accepted_by_id in (None, user.pk)
     }
 
 
@@ -622,19 +628,23 @@ def build_password_reset_link(uidb64, token):
 
 @dataclass(frozen=True)
 class InviteEmail:
+    """Delivery for one account; link is set only for a shareable home-org offer."""
+
     account: User
     link: str | None
     deliver: Callable[[], None]
 
 
 def send_invite_email(
-    email, organization, inviter, *, prepare_only=False
+    email, organization, inviter, *, prepare_only=False, offer=None
 ) -> InviteEmail | None:
     """Prepare mail for the resolved account and deliver it after commit.
 
     A caller deciding whether to update an existing invite can request the
     prepared message and schedule delivery once that decision is made.
     """
+    from tfc.ee_gating import is_oss
+
     existing = resolve_invite_account(email, allow_new=prepare_only)
     if existing is None:
         if not prepare_only:
@@ -662,8 +672,21 @@ def send_invite_email(
     link = None
     if not existing.is_active:
         template = "invite_user.html"
-        link = build_invite_accept_link(existing)
-        context["invite_link"] = link
+        if (
+            offer is not None
+            and offer.status == InviteStatus.PENDING
+            and offer.organization_id == existing.organization_id == organization.pk
+            and offer.target_email == existing.email
+        ):
+            if is_oss():
+                link = build_invite_accept_link(existing, offer=offer)
+                context["invite_link"] = link
+            else:
+                context["invite_link"] = build_invite_accept_link(
+                    existing, offer=offer, mailbox_only=True
+                )
+        else:
+            context["invite_link"] = build_invite_accept_link(existing)
 
     recipient = existing.email
     user_id = str(existing.pk)

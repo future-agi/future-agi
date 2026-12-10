@@ -506,8 +506,8 @@ def user_signup(request):
         else:
             logger.info("recaptcha verification passed")
 
-        # Check if a user with the provided email already exists
-        if User.objects.filter(email=email).exists():
+        # An existing account reserves its mailbox, including a legacy spelling.
+        if User.objects.using("default").filter(email__iexact=email).exists():
             return _gm.bad_request("User with this email already exists.")
 
         # Allowlist fields to prevent hidden-parameter attacks
@@ -1135,13 +1135,7 @@ def accept_invitation_mail(request, uidb64, token):
         if not org:
             return _gm.bad_request("Invitation link is invalid or has expired.")
 
-        invite_exists = OrganizationInvite.objects.filter(
-            target_email__iexact=user.email,
-            organization=org,
-            status=InviteStatus.PENDING,
-        ).exists()
-
-        if not invite_exists:
+        if not OrganizationInvite.pending_for(user).filter(organization=org).exists():
             return _gm.bad_request("This invitation has been cancelled or expired.")
 
         # ------------------------------------------------------------------
@@ -1203,34 +1197,30 @@ def accept_invitation_mail(request, uidb64, token):
             # accept of this link, since the checks above is seen here. Every
             # refusal comes before anything is written.
             user = User.objects.select_for_update(no_key=True).get(pk=user.pk)
-            link_still_valid = invite_token_generator.check_token(user, token)
-            if user.is_deactivated or not link_still_valid:
+            if user.is_deactivated:
+                return _gm.bad_request("Invitation link is invalid or has expired.")
+
+            invite = (
+                OrganizationInvite.pending_for(user)
+                .select_for_update()
+                .filter(organization_id=user.organization_id)
+                .first()
+            )
+            if invite is None or user.organization_id != org.pk:
+                return _gm.bad_request("This invitation has been cancelled or expired.")
+            if not invite_token_generator.check_token(user, token, offer=invite):
                 return _gm.bad_request("Invitation link is invalid or has expired.")
 
             user.password = make_password(new_password)
             user.is_active = True
             user.save()  # this consumes the token
 
-            # Accept the invite — activates OrganizationMembership and
-            # WorkspaceMembership records created during dual-write.
-            invite = OrganizationInvite.objects.filter(
-                target_email__iexact=user.email,
-                organization=org,
-                status=InviteStatus.PENDING,
-            ).first()
-            if invite:
-                try:
-                    invite.accept(user)
-                except ValueError:
-                    # accept() re-reads the invite under its lock. Only one
-                    # still pending has expired; a cancel or another accept
-                    # committed meanwhile keeps its status and grants nothing.
-                    if invite.status == InviteStatus.PENDING:
-                        invite.status = InviteStatus.EXPIRED
-                        invite.save(update_fields=["status"])
-                        _activate_memberships(user)
-            else:
+            if invite.is_expired:
+                invite.status = InviteStatus.EXPIRED
+                invite.save(update_fields=["status"])
                 _activate_memberships(user)
+            else:
+                invite.accept(user)
 
         # Set selected org so the auth layer picks it up on first request.
         user.update_config(

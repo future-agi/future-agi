@@ -7,13 +7,40 @@ Django signals for membership lifecycle events.
 Registered in accounts/apps.py ready().
 """
 
+from typing import Any
+
 import structlog
+from django.db.models import Model, Q
 from django.db.models.signals import post_delete, pre_delete
 from django.dispatch import receiver
 
 from tfc.utils.audit import get_current_actor, is_audit_muted, log_audit
 
 logger = structlog.get_logger(__name__)
+
+
+@receiver(pre_delete, sender="accounts.User")
+def cancel_recipient_offers(
+    sender: type[Model], instance: Model, using: str, **kwargs: Any
+) -> None:
+    """Close the offers named for a deleted account.
+
+    A pending offer bound to the account, or an unbound one for its exact
+    address, ends with the account. It never becomes available to another
+    account whose address differs only in letter case.
+    """
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+    from accounts.models.user import User
+
+    # Hold the account row so an accept in flight finishes before the offer closes.
+    User.objects.using(using).select_for_update().filter(pk=instance.pk).first()
+    named = Q(accepted_by_id=instance.pk)
+    address = getattr(instance, "email", "")
+    if address:
+        named |= Q(accepted_by__isnull=True, target_email=address)
+    OrganizationInvite._base_manager.using(using).filter(
+        named, status=InviteStatus.PENDING
+    ).update(status=InviteStatus.CANCELLED)
 
 
 @receiver(pre_delete, sender="accounts.OrganizationMembership")

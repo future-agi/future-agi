@@ -3,6 +3,8 @@
 import structlog
 from django.db.models.functions import Collate, Lower
 
+from accounts.models.organization import Organization
+from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.user import User
 from tfc.utils.error_codes import get_error_message
 
@@ -16,17 +18,44 @@ class InviteAddressRefused(ValueError):
         super().__init__(get_error_message(self.code))
 
 
-def resolve_invite_account(email: str, *, allow_new: bool = False) -> User | None:
-    """Prefer the stored spelling; only a unique ASCII mailbox allows fallback."""
+def resolve_invite_account(
+    email: str,
+    *,
+    allow_new: bool = False,
+    for_update: bool = False,
+    repeat_in: Organization | None = None,
+) -> User | None:
+    """Prefer the exact address, including the submitted spelling on a repeat."""
     accounts = User.objects.using("default")
+    if for_update:
+        accounts = accounts.select_for_update(no_key=True).order_by("pk")
     if not email.isascii():
         account = accounts.filter(email=email).first()
-        if account is None:
-            if allow_new and not accounts.filter(email__iexact=email).exists():
-                return None
-            logger.info("invite_address_requires_exact_match", user_id=None)
-            raise InviteAddressRefused
-        return account
+        if account is not None:
+            return account
+        canonical = accounts.filter(email=email.lower()).first()
+        if (
+            canonical is not None
+            and repeat_in is not None
+            and (canonical.config or {}).get("original_invite_address") == email
+            and OrganizationInvite.objects.using("default")
+            .filter(
+                organization=repeat_in,
+                status=InviteStatus.PENDING,
+                target_email=canonical.email,
+                accepted_by=canonical,
+            )
+            .exists()
+        ):
+            return canonical
+        if (
+            allow_new
+            and canonical is None
+            and not accounts.filter(email__iexact=email).exists()
+        ):
+            return None
+        logger.info("invite_address_requires_exact_match", user_id=None)
+        raise InviteAddressRefused
 
     # C folds ASCII letters only. Read the exact and fallback candidates in
     # one snapshot, keyed by account pk rather than by mailbox spelling.

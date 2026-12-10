@@ -249,7 +249,8 @@ class TestInviteLogFields:
                 format="json",
             )
 
-        assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["result"]["invited"] == []
         assert INVITEE not in response.content.decode()
         failed = _events(logs, "invite_unexpected_error")
         assert len(failed) == 1
