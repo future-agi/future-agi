@@ -15,7 +15,11 @@ from agentcc.contracts.gateway_admin import GuardrailConfig
 from agentcc.models import AgentccOrgConfig
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.serializers.org_config import AgentccOrgConfigWriteSerializer
-from agentcc.services.config_push import _build_payload, _transform_guardrails
+from agentcc.services.config_push import (
+    _build_payload,
+    _transform_guardrails,
+    push_org_config,
+)
 from agentcc.services.guardrail_sync import (
     ActiveVersionConflictError,
     sync_guardrail_policies,
@@ -901,3 +905,110 @@ def test_sync_waiting_on_a_replaced_version_updates_and_delivers_its_successor(
     delivered = _pushed_guardrails(client, organization)
     assert delivered["fail_open"] is False
     assert set(delivered["checks"]) == {"pii-detection"}
+
+
+def _save_global_policy(auth_client):
+    return auth_client.post(
+        "/agentcc/guardrail-policies/",
+        {
+            "name": "org-wide",
+            "scope": "global",
+            "mode": "enforce",
+            "checks": [GLOBAL_CHECK],
+        },
+        format="json",
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.django_db(transaction=True)
+@patch("agentcc.views.guardrail_policy.push_org_config", wraps=push_org_config)
+@patch("agentcc.services.config_push.get_gateway_client")
+def test_policy_save_racing_a_settings_save_delivers_the_newer_value(
+    client, push, auth_client, organization
+):
+    _saved_version(organization, {"fail_open": True})
+    witnessed = []
+    settings_saves = []
+
+    def save_settings():
+        # Runs after the policy save commits and before it delivers. Recorded
+        # here and checked below, since an error here ends the policy request.
+        committed = _active_config(organization)
+        witnessed.append(
+            (
+                connection.in_atomic_block,
+                committed.version,
+                [check["name"] for check in committed.guardrails["checks"]],
+            )
+        )
+        settings_saves.append(
+            auth_client.post(
+                "/agentcc/org-configs/",
+                {"guardrails": {"fail_open": False}},
+                format="json",
+            )
+        )
+
+    scheduled = []
+
+    def schedule_settings_save(sender, created, update_fields, **kwargs):
+        # Once only, at the policy sync's write, so the Settings save cannot
+        # schedule another one.
+        synced_write = not created and "guardrails" in (update_fields or ())
+        if synced_write and not scheduled:
+            scheduled.append(True)
+            transaction.on_commit(save_settings)
+
+    post_save.connect(schedule_settings_save, sender=AgentccOrgConfig)
+    try:
+        response = _save_global_policy(auth_client)
+    finally:
+        post_save.disconnect(schedule_settings_save, sender=AgentccOrgConfig)
+
+    assert scheduled == [True]
+    # The Settings save ran outside any transaction, with the policy save's
+    # write to version 1 already committed.
+    assert witnessed == [(False, 1, ["pii-detector"])]
+    (saved,) = settings_saves
+    assert saved.status_code == 200, saved.json()
+    assert saved.json()["result"]["gateway_synced"] is True
+    assert response.status_code == 200, response.json()
+    assert response.json()["result"]["gateway_synced"] is True
+    active = _active_config(organization)
+    assert active.version == 2
+    assert active.guardrails["fail_open"] is False
+    # The policy save delivers the active row read under its lock.
+    push.assert_called_once()
+    delivered = push.call_args.args[1]
+    assert (delivered.pk, delivered.version) == (active.pk, active.version)
+    # Settings delivers version 2 first; the policy save then sends the same
+    # value, never the older True after the newer False.
+    sent = client.return_value.set_org_config.call_args_list
+    fail_open_sent = [call.args[1]["guardrails"]["fail_open"] for call in sent]
+    assert fail_open_sent == [False, False]
+
+
+@pytest.mark.integration
+@pytest.mark.django_db(transaction=True)
+@patch(
+    "agentcc.views.guardrail_policy.push_active_org_config",
+    side_effect=ActiveVersionConflictError,
+)
+def test_policy_save_is_kept_when_a_newer_version_wins_delivery(
+    push, auth_client, organization
+):
+    _saved_version(organization, {"fail_open": True})
+
+    response = _save_global_policy(auth_client)
+
+    assert response.status_code == 200, response.json()
+    result = response.json()["result"]
+    assert result["gateway_synced"] is False
+    assert result["gateway_warning"]
+    assert AgentccGuardrailPolicy.no_workspace_objects.filter(
+        organization=organization, name="org-wide", deleted=False
+    ).exists()
+    checks = _active_config(organization).guardrails["checks"]
+    assert [check["name"] for check in checks] == ["pii-detector"]
+    push.assert_called_once()
