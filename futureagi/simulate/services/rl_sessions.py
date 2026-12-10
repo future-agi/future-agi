@@ -2530,9 +2530,10 @@ def _allows_failure_sentences(session: RlSession) -> bool:
     """Fail closed: failure sentences are kept only for user-built train trainer sessions."""
     if session.test_evaluation_id is not None or session.split != "train":
         return False
-    if session.locked_version_id is None:
+    locked_version = session.locked_version
+    if locked_version is None:
         return False
-    return session.locked_version.ready_release_id is None
+    return locked_version.ready_release_id is None
 
 
 def fetch_episode_log(session_id) -> bool:
