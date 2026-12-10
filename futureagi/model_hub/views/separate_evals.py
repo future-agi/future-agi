@@ -532,20 +532,30 @@ def _out_of_scope_call_refusal(org, call_id: str, inputs: Any) -> str | None:
 
 
 def playground_call_context_for_run(call, call_context: Any) -> Any:
-    """The final ``call_context`` handed to the judge for a named call.
+    """The final ``call_context`` handed to the judge.
 
     Where the named call's run keeps no recordings, every URL is left out of
     the whole context (``without_urls``), however it was built: by
     ``load_playground_call``, or for a hosted harness call by
     ``call_context_for``, whose transcript, tool calls and world records
     may quote one. The context keeps its type, so a hosted harness call's
-    context is still read as one. Where the run keeps its recordings, or no
-    call is named, the context is returned as it is.
+    context is still read as one. Where the run keeps its recordings, the
+    context is returned as it is.
+
+    Where no call is named, the context is the caller's own, of any type, and
+    no environment can be read for it, so every URL is left out of it too.
+    ``without_urls`` keeps keys as sent, so a context with a URL left in a
+    key is not handed over at all (``None``).
     """
     from common.utils.data_injection import HostedCallContext
     from simulate.utils.recording_visibility import without_urls
 
-    if call is None or call.keeps_recordings or not isinstance(call_context, dict):
+    if call is None:
+        served = without_urls(call_context)
+        if any("://" in _normalised_text(text) for text in _strings_in(served)):
+            return None
+        return served
+    if call.keeps_recordings or not isinstance(call_context, dict):
         return call_context
     served = without_urls(call_context)
     if isinstance(call_context, HostedCallContext):
@@ -563,11 +573,12 @@ def composite_call_context(request, org, req, child_links) -> tuple[Any, str | N
     environment does not keep; otherwise the context is handed on as
     ``playground_call_context_for_run`` serves it. An ``id`` that names no
     such call is refused as unavailable rather than passed on. A context
-    with no ``id`` names no call and is passed on as sent.
+    with no ``id`` names no call and is passed on with no URL in it
+    (``playground_call_context_for_run``).
     """
     call_id = named_call_id(None, req.call_context)
     if call_id is None:
-        return req.call_context, None
+        return playground_call_context_for_run(None, req.call_context), None
     call = load_playground_call(request, org, call_id)
     if call is None:
         return None, CALL_UNAVAILABLE_MESSAGE
@@ -8205,8 +8216,9 @@ class EvalPlayGroundAPIView(APIView):
                 return self._gm.bad_request(_refusal)
 
             # The final call context, after the hosted harness override above:
-            # where the named call's run keeps no recordings, it is handed
-            # over with no URL in it.
+            # where the named call's run keeps no recordings, or no call is
+            # named and the context is the caller's own, it is handed over
+            # with no URL in it.
             call_context = playground_call_context_for_run(
                 _playground_call, call_context
             )
