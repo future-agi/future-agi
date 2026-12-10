@@ -1,4 +1,4 @@
-"""Retiring spans leaves already-retired instant evaluations alone."""
+"""Retiring spans removes copied content, even from user-deleted tasks."""
 
 import uuid
 from unittest import mock
@@ -7,41 +7,51 @@ import pytest
 from django.utils import timezone
 
 from tracer.models.eval_task import EvalTask
+from tracer.models.instant_eval import InstantEvalAnswer, InstantEvalRow
 from tracer.services import analysis_retention as retention
 from tracer.tests.test_analysis_retention import instant
 
 pytestmark = [pytest.mark.unit, pytest.mark.django_db]
 
+PAUSE = "tracer.services.project_deletion._pause_eval_task_workflows"
 
-def test_already_retired_task_is_not_retired_or_paused_again(observe_project):
+
+def test_deleted_task_loses_copied_rows_but_is_not_updated_or_paused(
+    observe_project, django_capture_on_commit_callbacks
+):
     span_id = str(uuid.uuid4())
     task, _, _ = instant(observe_project, timezone.now(), unit="spans", row_id=span_id)
-    # Keep the copied row so only the deleted flag tells the lookup to skip it.
     EvalTask._base_manager.filter(pk=task.pk).update(deleted=True)
+    before = EvalTask._base_manager.get(pk=task.pk)
 
-    with (
-        mock.patch.object(retention, "_retire_instant_task") as retire,
-        mock.patch(
-            "tracer.services.project_deletion._pause_eval_task_workflows"
-        ) as pause,
-    ):
-        retention.retire_instant_tasks_for_spans(
-            observe_project, [(span_id, uuid.uuid4())]
-        )
+    with mock.patch(PAUSE) as pause:
+        with django_capture_on_commit_callbacks(execute=True):
+            retention.retire_instant_tasks_for_spans(
+                observe_project, [(span_id, uuid.uuid4())]
+            )
 
-    retire.assert_not_called()
+    assert not InstantEvalRow.objects.filter(task_id=task.pk).exists()
+    assert not InstantEvalAnswer.objects.filter(task_id=task.pk).exists()
+    after = EvalTask._base_manager.get(pk=task.pk)
+    assert after.deleted_at == before.deleted_at
+    assert after.updated_at == before.updated_at
+    assert after.status == before.status
     pause.assert_not_called()
 
 
-def test_live_task_is_retired_once(observe_project):
+def test_live_task_is_retired_and_paused(
+    observe_project, django_capture_on_commit_callbacks
+):
     span_id = str(uuid.uuid4())
     task, _, _ = instant(observe_project, timezone.now(), unit="spans", row_id=span_id)
 
-    with mock.patch.object(retention, "_retire_instant_task") as retire:
-        retention.retire_instant_tasks_for_spans(
-            observe_project, [(span_id, uuid.uuid4())]
-        )
+    with mock.patch(PAUSE) as pause:
+        with django_capture_on_commit_callbacks(execute=True):
+            retention.retire_instant_tasks_for_spans(
+                observe_project, [(span_id, uuid.uuid4())]
+            )
 
-    retire.assert_called_once_with(
-        task.pk, organization_id=observe_project.organization_id
-    )
+    assert not InstantEvalRow.objects.filter(task_id=task.pk).exists()
+    assert not InstantEvalAnswer.objects.filter(task_id=task.pk).exists()
+    assert EvalTask._base_manager.get(pk=task.pk).deleted is True
+    pause.assert_called_once_with([str(task.pk)])
