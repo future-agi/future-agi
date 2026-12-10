@@ -2942,6 +2942,7 @@ class TestPR5700ReviewAndCIRegressions:
         version = AgentVersion.objects.create(
             agent_definition=agent_def,
             version_number=1,
+            commit_message="test",
             organization=organization,
             workspace=workspace,
         )
