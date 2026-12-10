@@ -474,7 +474,11 @@ def ingest_result_receipt(
         update_execution_counts(attempt.job)
         if replay_usage:
             transaction.on_commit(lambda: replay_harness_usage(attempt))
-        return receipt, True
+        job = attempt.job
+    from simulate.services.rl_runs import fail_fast_if_policy_not_routed
+
+    fail_fast_if_policy_not_routed(job)
+    return receipt, True
 
 
 def ingest_artifact(
