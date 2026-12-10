@@ -387,10 +387,10 @@ def blob(n, mode="100644"):
 
 
 def backmerge_trees():
-    """The four tree maps of a passing back-merge. Main changed a.py, the
+    """The five tree maps of a passing back-merge. Main changed a.py, the
     changelog, new.py (added) and gone.py (removed); dev changed only
     dev/only.py. The head takes main's side of every path main changed but the
-    changelog, and keeps dev's own change."""
+    changelog, and keeps dev's own change. Dev's tip is still parent 1."""
     base = {
         "README.md": blob(1),
         "CHANGELOG.md": blob(2),
@@ -403,12 +403,16 @@ def backmerge_trees():
     del parent2["futureagi/gone.py"]
     head = {**parent1, "futureagi/a.py": blob(7), "futureagi/new.py": blob(9)}
     del head["futureagi/gone.py"]
-    return {"base": base, "parent1": parent1, "parent2": parent2, "head": head}
+    return {"base": base, "parent1": parent1, "parent2": parent2, "head": head, "dev": dict(parent1)}
 
 
 def with_trees(**edits):
-    """A passing back-merge whose trees are edited: name={path: entry or None}."""
+    """A passing back-merge whose trees are edited: name={path: entry or None}.
+    An edit of parent 1 applies to dev's tip too, unless dev is edited itself,
+    so dev stays where parent 1 is."""
     trees = backmerge_trees()
+    if "parent1" in edits and "dev" not in edits:
+        edits = {**edits, "dev": edits["parent1"]}
     for name, paths in edits.items():
         for path, value in paths.items():
             if value is None:
@@ -594,6 +598,35 @@ class BackmergeTests(unittest.TestCase):
             "paths: changed between parent 1 and the head but not on main: dev/only.py",
         )
 
+    def test_regression_dev_changed_a_main_path_after_parent_1(self):
+        # Dev's tip moved a.py (a path main changed) after the head was made.
+        self.check(
+            with_trees(dev={"futureagi/a.py": blob(10)}),
+            "needs-human",
+            "dev moved: changed on dev after parent 1, a person merges futureagi/a.py",
+        )
+
+    def test_regression_dev_removed_or_added_a_main_path_after_parent_1(self):
+        self.check(with_trees(dev={"futureagi/new.py": blob(1)}), "needs-human", "dev moved: changed on dev after parent 1, a person merges futureagi/new.py")
+        self.check(with_trees(dev={"futureagi/gone.py": None}), "needs-human", "dev moved: changed on dev after parent 1, a person merges futureagi/gone.py")
+
+    def test_regression_dev_changed_the_changelog_after_parent_1(self):
+        # The changelog is checked even on a back-merge where main did not touch it.
+        trees = backmerge_trees()
+        trees["parent2"]["CHANGELOG.md"] = trees["base"]["CHANGELOG.md"]
+        trees["dev"]["CHANGELOG.md"] = blob(12)
+        self.check(backmerge_case(trees=trees), "needs-human", "dev moved: changed on dev after parent 1, a person merges CHANGELOG.md")
+        self.check(
+            with_trees(dev={"CHANGELOG.md": blob(12)}),
+            "needs-human",
+            "dev moved: changed on dev after parent 1, a person merges CHANGELOG.md",
+        )
+
+    def test_a_dev_tip_that_moved_on_other_paths_still_approves(self):
+        trees = backmerge_trees()
+        trees["dev"].update({"dev/only.py": blob(13), "dev/later.py": blob(14), "README.md": blob(15)})
+        self.check(backmerge_case(trees=trees), "approve")
+
     def test_regression_a_tag_commit_not_on_main(self):
         self.check(backmerge_case(tag_on_main=False), "needs-human", "is not on main")
 
@@ -755,8 +788,8 @@ class FakeApi:
             raise data
         if "--jq" in args:
             for key in args[args.index("--jq") + 1].lstrip(".").split("."):
-                data = data[key]
-            return f"{data}\n"
+                data = data[key] if data is not None else None
+            return f"{'null' if data is None else data}\n"  # what jq prints for null
         return data if isinstance(data, str) else json.dumps(data)
 
     def gh_list(self, path):
@@ -787,7 +820,8 @@ def facts_routes(trees=None, **over):
         f"{API}/compare/{DEV_COMMIT}...{TAG_COMMIT}": {"status": "diverged", "merge_base_commit": {"sha": BASE_COMMIT}},
         f"{API}/contents/release/train.json?ref={TAG_COMMIT}": json.dumps({"release": "v1.67.0"}),
     }
-    for name, sha in {"base": BASE_COMMIT, "parent1": DEV_COMMIT, "parent2": TAG_COMMIT, "head": HEAD}.items():
+    shas = {"base": BASE_COMMIT, "parent1": DEV_COMMIT, "parent2": TAG_COMMIT, "head": HEAD, "dev": DEV_TIP}
+    for name, sha in shas.items():
         routes[f"{API}/git/trees/{sha}?recursive=1"] = tree_payload(trees[name])
     routes.update(over)
     return routes
@@ -809,7 +843,7 @@ class BackmergeFactsTests(unittest.TestCase):
         trees = backmerge_trees()
         # A submodule and a symlink count as entries; a directory does not.
         trees["head"].update({"vendor/lib": ["160000", "8" * 40], "link": ["120000", "5" * 40]})
-        for name in ("base", "parent1", "parent2"):
+        for name in ("base", "parent1", "parent2", "dev"):
             trees[name].update({"vendor/lib": ["160000", "8" * 40], "link": ["120000", "5" * 40]})
         facts, api = read_facts(facts_routes(trees))
         self.assertEqual(
@@ -926,6 +960,52 @@ class BackmergeFactsTests(unittest.TestCase):
         self.assertIn(f"{API}/compare/{TAG_COMMIT}...{MAIN_TIP}", api.paths)
         self.assertIn(f"{API}/compare/{DEV_COMMIT}...{TAG_COMMIT}", api.paths)
 
+    def test_devs_tree_is_read_at_the_resolved_dev_sha(self):
+        facts, api = read_facts()
+        self.assertIn(f"{API}/git/trees/{DEV_TIP}?recursive=1", api.paths)
+        self.assertEqual(facts["trees"]["dev"], backmerge_trees()["dev"])
+        self.assertNotIn(f"{API}/git/trees/dev?recursive=1", api.paths)
+
+    def test_a_truncated_dev_tree_is_unreadable_and_refuses(self):
+        payload = tree_payload(backmerge_trees()["dev"], True)
+        facts, _ = read_facts(facts_routes(**{f"{API}/git/trees/{DEV_TIP}?recursive=1": payload}))
+        self.assertIsNone(facts["trees"]["dev"])
+        problems = da.backmerge_problems(BACKMERGE_PR, facts)
+        self.assertTrue(any("could not read the tree of dev" in p for p in problems), problems)
+
+    def test_a_dev_tip_that_is_not_a_sha_reads_unread(self):
+        routes = facts_routes(**{f"{API}/git/ref/heads/dev": {"object": {"type": "commit", "sha": "dev"}}})
+        facts, api = read_facts(routes)
+        self.assertIsNone(facts["trees"]["dev"])
+        self.assertIs(facts["parent1_on_dev"], False)
+        self.assertFalse(any(p.endswith("...dev") or "/git/trees/dev" in p for p in api.paths), api.paths)
+        result = backmerge_case(**facts).decide()
+        self.assertEqual(result["action"], "needs-human", result)
+        self.assertIn("parent 1: " + DEV_COMMIT + " is not on dev", result["reasons"])
+
+    def test_a_main_tip_that_is_not_a_sha_reads_false(self):
+        routes = facts_routes(**{f"{API}/git/ref/heads/main": {"object": {"type": "commit", "sha": "main"}}})
+        facts, api = read_facts(routes)
+        self.assertIs(facts["tag_on_main"], False)
+        self.assertFalse(any(p.endswith("...main") for p in api.paths), api.paths)
+
+    def test_a_merge_base_that_is_not_a_sha_leaves_the_base_tree_unread(self):
+        for name, answer in [
+            ("null", {"status": "diverged", "merge_base_commit": None}),
+            ("a branch name", {"status": "diverged", "merge_base_commit": {"sha": "main"}}),
+            ("a short sha", {"status": "diverged", "merge_base_commit": {"sha": BASE_COMMIT[:7]}}),
+            ("upper case", {"status": "diverged", "merge_base_commit": {"sha": "A" * 40}}),
+        ]:
+            with self.subTest(name=name):
+                facts, api = read_facts(facts_routes(**{f"{API}/compare/{DEV_COMMIT}...{TAG_COMMIT}": answer}))
+                self.assertIsNone(facts["trees"]["base"])
+                # Only parent 1, parent 2, the head and dev's tip are requested.
+                self.assertEqual(len([p for p in api.paths if "/git/trees/" in p]), 4, api.paths)
+                case = backmerge_case(**facts)
+                result = case.decide()
+                self.assertEqual(result["action"], "needs-human", result)
+                self.assertIn("trees: could not read the tree of base", result["reasons"])
+
     def test_a_branch_that_does_not_point_at_a_commit_raises(self):
         routes = facts_routes(**{f"{API}/git/ref/heads/main": {"object": {"type": "tag", "sha": TAG_OBJECT}}})
         with self.assertRaises(ValueError):
@@ -938,6 +1018,23 @@ class BackmergeFactsTests(unittest.TestCase):
         self.assertEqual([n for n, t in facts["trees"].items() if t is None], ["base", "parent1", "parent2"])
         self.assertFalse(any(f"{DEV_COMMIT}...{TAG_COMMIT}" in p for p in api.paths), api.paths)
         self.assertTrue(any("parents: the head commit has 1 parents" in p for p in da.backmerge_problems(BACKMERGE_PR, facts)))
+
+    def test_read_tree_requests_nothing_but_a_full_lowercase_hex_sha(self):
+        for value in (None, "", "dev", "main", "v1.67.0", "a" * 7, "a" * 39, "a" * 41, "A" * 40, "g" * 40, "a" * 39 + "\n", "HEAD~1", 12, ["a" * 40]):
+            with self.subTest(value=value):
+                calls = []
+
+                def fake(*args, stdin=None):
+                    calls.append(args)
+                    return json.dumps(tree_payload({}))
+
+                with mock.patch.object(da, "gh", fake):
+                    self.assertEqual(da.read_tree(REPO, value), (None, False))
+                self.assertEqual(calls, [])
+
+    def test_read_tree_still_reads_a_full_sha(self):
+        with mock.patch.object(da, "gh", lambda *args, stdin=None: json.dumps(tree_payload({"a": blob(1)}))):
+            self.assertEqual(da.read_tree(REPO, "a" * 40), ({"a": blob(1)}, False))
 
     def test_the_only_file_read_is_train_json_at_the_tags_commit(self):
         _, api = read_facts()

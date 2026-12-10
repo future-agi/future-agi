@@ -93,9 +93,11 @@ BACKMERGE_APPROVAL_BODY = (
 )
 BASE = "dev"
 MAIN = "main"  # the branch a release tag must be on
-# The four trees a back-merge is judged on: the merge base of the two parents,
-# parent 1 (dev's side), parent 2 (the tag's side) and the head itself.
-TREE_NAMES = ("base", "parent1", "parent2", "head")
+# The five trees a back-merge is judged on: the merge base of the two parents,
+# parent 1 (dev's side), parent 2 (the tag's side), the head itself and dev's
+# tip as it is now.
+TREE_NAMES = ("base", "parent1", "parent2", "head", "dev")
+SHA = re.compile(r"[0-9a-f]{40}")  # fullmatch: a full lowercase commit sha, never a name
 # A compare status that puts its first commit on the second's history.
 ON_BRANCH = ("identical", "ahead")
 LIST_CAP = 10  # paths named in one reason
@@ -494,13 +496,20 @@ def path_list(paths) -> str:
 
 
 def tree_problems(trees: dict) -> list:
-    """The content checks of a back-merge over its four tree maps (see
+    """The content checks of a back-merge over its five tree maps (see
     backmerge_problems for the rule). B is the merge base, P1 and P2 the
-    parents, H the head. S is what main changed (B against P2) and T what the
-    merge brings into dev (P1 against H)."""
-    base, parent1, parent2, head = (trees[name] for name in TREE_NAMES)
+    parents, H the head and D dev's tip now. S is what main changed (B against
+    P2) and T what the merge brings into dev (P1 against H)."""
+    base, parent1, parent2, head, dev = (trees[name] for name in TREE_NAMES)
     main_side, dev_side = tree_diff(base, parent2), tree_diff(parent1, head)
     problems = []
+    # The decision can be made on an older dev commit than the one the merge
+    # lands on. If dev has since changed one of main's paths, or the
+    # changelog, the merge would combine both changes with no person looking,
+    # so those entries must still be what parent 1 has.
+    moved = {p for p in main_side | {CHANGELOG} if tree_entry(dev, p) != tree_entry(parent1, p)}
+    if moved:
+        problems.append(f"dev moved: changed on dev after parent 1, a person merges {path_list(moved)}")
     extra = dev_side - main_side
     if extra:
         problems.append(f"paths: changed between parent 1 and the head but not on main: {path_list(extra)}")
@@ -524,8 +533,9 @@ def backmerge_problems(pr: dict, facts: Optional[dict]) -> list:
     pull request's file list.
 
     The content rule, over the trees of B (the merge base of the parents), P1
-    (parent 1), P2 (parent 2, the tag's commit) and H (the head). An entry is
-    a path's (mode, sha), and an absent path is an entry too. S is the set of
+    (parent 1), P2 (parent 2, the tag's commit), H (the head) and D (dev's tip
+    now, which can be ahead of P1). An entry is a path's (mode, sha), and an
+    absent path is an entry too. S is the set of
     paths whose entry differs between B and P2 (what main changed); T is the
     set that differs between P1 and H (what the merge brings into dev).
     - T is inside S: the merge changes nothing on dev that main did not.
@@ -534,6 +544,8 @@ def backmerge_problems(pr: dict, facts: Optional[dict]) -> list:
       are taken whole and none is dropped.
     - For every path in S, P1's entry is B's: a path changed on both sides
       goes to a person.
+    - For every path in S and for CHANGELOG.md, D's entry is P1's: dev has
+      not changed them since parent 1, or a person merges.
 
     `facts` is backmerge_facts()'s dict, or None when it could not be read. A
     missing key is a problem of its own, never a pass:
@@ -547,9 +559,10 @@ def backmerge_problems(pr: dict, facts: Optional[dict]) -> list:
     - train_json: {tag: text} of release/train.json at each of those tags'
       commits, None for a missing file. Its "release" must be the tag itself,
       with the "v".
-    - trees: {"base", "parent1", "parent2", "head"}, each {path: [mode, sha]}
-      for every entry that is not a tree (files, symlinks, submodules), or
-      None when that tree could not be read.
+    - trees: {"base", "parent1", "parent2", "head", "dev"}, each
+      {path: [mode, sha]} for every entry that is not a tree (files, symlinks,
+      submodules), or None when that tree could not be read. "dev" is dev's
+      tip when the facts were read.
     - trees_truncated: True when any tree listing was cut short.
     """
     if facts is None:
@@ -905,8 +918,10 @@ def read_tree(repo: str, sha: Optional[str]):
     """(tree map, truncated) of a commit's whole tree: {path: [mode, sha]} for
     every entry that is not a tree, so files, symlinks and submodules all
     count. The map is None when the tree is unreadable (no sha, a 404, an
-    answer without a listing) or cut short, and `truncated` says which."""
-    if not sha:
+    answer without a listing) or cut short, and `truncated` says which. Only a
+    full lowercase hex sha is requested: a name or a short value could resolve
+    to a different commit than the one meant, so it reads as unreadable."""
+    if not isinstance(sha, str) or not SHA.fullmatch(sha):
         return None, False
     try:
         data = json.loads(gh("api", f"repos/{repo}/git/trees/{sha}?recursive=1"))
@@ -928,12 +943,16 @@ def backmerge_facts(repo: str, pr: dict) -> dict:
     are resolved: no other tag can change the answer.
 
     A draft release has no tag yet, so it is skipped. Branches are resolved to
-    commit shas first, and every compare is sha...sha. The four trees come
+    commit shas first, and every compare is sha...sha. The five trees come
     from the git trees API, which lists a whole tree or says it did not
-    (truncated); no file content is read except release/train.json."""
+    (truncated); no file content is read except release/train.json. A branch
+    tip or merge base that is not a full lowercase hex sha is unread: the
+    compare it would feed reads false and its tree reads None."""
     head = pr["head"]["sha"]
     digits = BACKMERGE_HEAD.fullmatch(pr["head"]["ref"]).group(1)
     dev, main = branch_commit(repo, BASE), branch_commit(repo, MAIN)
+    dev = dev if isinstance(dev, str) and SHA.fullmatch(dev) else None
+    main = main if isinstance(main, str) and SHA.fullmatch(main) else None
     commit = json.loads(gh("api", f"repos/{repo}/commits/{head}"))
     parents = [p["sha"] for p in commit.get("parents") or []]
     tags = []
@@ -945,17 +964,25 @@ def backmerge_facts(repo: str, pr: dict) -> dict:
             and dotless(tag) == digits
         ):
             tags.append({"tag": tag, "commit": tag_commit(repo, tag)})
-    on_dev = bool(parents) and compare_status(repo, parents[0], dev) in ON_BRANCH
+    on_dev = bool(parents) and dev is not None and compare_status(repo, parents[0], dev) in ON_BRANCH
     # Only a single candidate is placed on main: several refuse anyway.
-    on_main = len(tags) == 1 and bool(tags[0]["commit"]) and compare_status(repo, tags[0]["commit"], main) in ON_BRANCH
+    on_main = (
+        len(tags) == 1
+        and bool(tags[0]["commit"])
+        and main is not None
+        and compare_status(repo, tags[0]["commit"], main) in ON_BRANCH
+    )
     train_json = {t["tag"]: read_file(repo, TRAIN_JSON, t["commit"]) for t in tags if t["commit"]}
-    # The merge base of the parents, then the four trees. A head without two
-    # parents has no base and no parent trees: they read as None.
+    # The merge base of the parents, then the five trees. A head without two
+    # parents has no base and no parent trees: they read as None. So does a
+    # merge base the compare did not name as a sha (an absent one prints as
+    # "null").
     shas = {name: None for name in TREE_NAMES}
-    shas["head"] = head
+    shas["head"], shas["dev"] = head, dev
     if len(parents) == 2:
         merge_base = gh("api", f"repos/{repo}/compare/{parents[0]}...{parents[1]}", "--jq", ".merge_base_commit.sha")
-        shas.update(base=merge_base.strip() or None, parent1=parents[0], parent2=parents[1])
+        merge_base = merge_base.strip()
+        shas.update(base=merge_base if SHA.fullmatch(merge_base) else None, parent1=parents[0], parent2=parents[1])
     trees, truncated = {}, False
     for name in TREE_NAMES:
         trees[name], cut = read_tree(repo, shas[name])
