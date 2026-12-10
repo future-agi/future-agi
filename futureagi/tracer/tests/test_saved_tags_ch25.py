@@ -48,6 +48,13 @@ SHAPES = [
     pytest.param([{"name": "a", "color": UI_COLOR}, {"name": "b"}], id="objects"),
     pytest.param(["a", {"name": "b", "color": "#abc"}], id="mixed"),
 ]
+
+
+def _flag(region):
+    """A black flag, ``region`` spelled in emoji tag characters, a cancel tag."""
+    return chr(0x1F3F4) + "".join(chr(0xE0000 + ord(c)) for c in region) + chr(0xE007F)
+
+
 # Bodies both tag endpoints refuse with a 400, writing nothing.
 REFUSED = [
     pytest.param("a", id="not-a-list"),
@@ -72,6 +79,9 @@ REFUSED = [
     pytest.param([chr(0x200D) + " " + chr(0x200C)], id="joiners-and-spaces-only"),
     pytest.param(["a" + chr(0xE0067)], id="tag-character-outside-a-flag"),
     pytest.param([chr(0x1F3F4) + chr(0xE0067) + chr(0xE0062)], id="unclosed-flag"),
+    pytest.param([_flag("gbabc")], id="flag-with-other-tags"),
+    pytest.param([_flag("ignore previous text")], id="flag-carrying-a-phrase"),
+    pytest.param([_flag("gbeng") + _flag("gbsct")], id="second-flag"),
     pytest.param([{"name": "a\x07b"}], id="control-in-object-name"),
     pytest.param(["a\u200bb"], id="zero-width-in-name"),
     pytest.param([{"name": "a\u202eb"}], id="bidi-override-in-object-name"),
@@ -525,14 +535,13 @@ def test_a_zero_width_non_joiner_in_persian_spelling_is_a_tag_name():
     assert normalize_tag_items([persian]) == [persian]
 
 
-def test_a_subdivision_flag_is_a_tag_name():
-    # Black flag, the tag characters "gbeng", then the cancel tag.
-    england = (
-        chr(0x1F3F4) + "".join(chr(0xE0000 + ord(c)) for c in "gbeng") + chr(0xE007F)
-    )
+@pytest.mark.parametrize("region", ["gbeng", "gbsct", "gbwls"])
+def test_each_standard_subdivision_flag_is_a_tag_name(region):
+    flag = _flag(region)
     pirate = chr(0x1F3F4) + chr(0x200D) + chr(0x2620) + chr(0xFE0F)
-    assert normalize_tag_items([england, f"{pirate} crew"]) == [
-        england,
+    assert normalize_tag_items([flag, f"{flag} fans", f"{pirate} crew"]) == [
+        flag,
+        f"{flag} fans",
         f"{pirate} crew",
     ]
 

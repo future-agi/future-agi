@@ -77,11 +77,14 @@ _REFUSED_CATEGORIES = frozenset({"Cc", "Cf", "Cs"})
 # The zero width joiner and non-joiner are format characters that emoji
 # sequences and Persian or Indic spelling need, so they are kept.
 _JOINERS = frozenset({chr(0x200D), chr(0x200C)})
-# Emoji tag characters spell a subdivision flag after a black flag and are
-# kept only there, up to the cancel tag that closes the sequence.
-_BLACK_FLAG = chr(0x1F3F4)
-_TAG_CHARS = range(0xE0020, 0xE007F)
-_CANCEL_TAG = chr(0xE007F)
+# Emoji tag characters (the U+E0000 block) are invisible copies of ASCII, so
+# they are kept only as the three standard subdivision flags: a black flag,
+# the tag spelling of the region code, then the cancel tag. One per name.
+_TAG_BLOCK = range(0xE0000, 0xE0080)
+_SUBDIVISION_FLAGS = tuple(
+    chr(0x1F3F4) + "".join(chr(0xE0000 + ord(c)) for c in region) + chr(0xE007F)
+    for region in ("gbeng", "gbsct", "gbwls")
+)
 
 # Column order of the INSERT; must match schema 041.
 SAVED_TAGS_COLUMNS: tuple[str, ...] = (
@@ -107,29 +110,17 @@ class InvalidTagsError(ValueError):
 
 def _has_hidden_char(name: str) -> bool:
     """Whether ``name`` holds a control, format or lone surrogate character
-    other than a joiner, or a tag character outside a closed flag sequence."""
-    after_flag = False  # just after a black flag, or inside its tag characters
-    open_tags = False  # tag characters seen and not yet closed by a cancel tag
-    for char in name:
-        if char == _BLACK_FLAG and not open_tags:
-            after_flag = True
-            continue
-        if ord(char) in _TAG_CHARS:
-            if not after_flag:
-                return True
-            open_tags = True
-            continue
-        if char == _CANCEL_TAG:
-            if not open_tags:
-                return True
-            after_flag = open_tags = False
-            continue
-        if open_tags:
-            return True
-        after_flag = False
-        if char not in _JOINERS and unicodedata.category(char) in _REFUSED_CATEGORIES:
-            return True
-    return open_tags
+    other than a joiner, or a tag character outside the one subdivision flag a
+    name may carry."""
+    if sum(name.count(flag) for flag in _SUBDIVISION_FLAGS) > 1:
+        return True
+    for flag in _SUBDIVISION_FLAGS:
+        name = name.replace(flag, "")
+    return any(
+        ord(char) in _TAG_BLOCK
+        or (char not in _JOINERS and unicodedata.category(char) in _REFUSED_CATEGORIES)
+        for char in name
+    )
 
 
 def _tag_name(value: Any) -> str:
