@@ -615,16 +615,18 @@ export default function EnvironmentWorkspace() {
   // A design (environment-releases.md §7.9) has its own steps: a sealed design offers the
   // prebuilt environment's options. It has no agent of its own, so it doesn't run from here.
   const designJob = design ? jobQuery.data : null;
-  const designPanel = designJob ? (
-    <Box sx={{ px: 2, pt: 1.5, borderBottom: 1, borderColor: "divider" }}>
-      <DesignProgress
-        job={designJob.job}
-        conversation={designJob.conversation}
-        stage={designJob.status?.stage}
-        failure={designJob.status?.failure}
-      />
-    </Box>
-  ) : null;
+  // A completed design shows no progress, so no padded, bordered band either.
+  const designPanel =
+    designJob && designJob.status?.stage !== "completed" ? (
+      <Box sx={{ px: 2, pt: 1.5, borderBottom: 1, borderColor: "divider" }}>
+        <DesignProgress
+          job={designJob.job}
+          conversation={designJob.conversation}
+          stage={designJob.status?.stage}
+          failure={designJob.status?.failure}
+        />
+      </Box>
+    ) : null;
   const usageLimit = jobQuery.data?.usage_limit;
   // An adaptation is followed here as a job; once it finishes, the environment is the
   // composition it made, so the page moves there (the job itself has no details to load).
@@ -745,8 +747,9 @@ export default function EnvironmentWorkspace() {
   // Still resolving the id. Until the job loads the page can't tell a build
   // from a built environment, so it shows the app's loader (the same one the
   // route shows while its code loads), never a blank page or a flash of
-  // "not found".
-  if (!env) {
+  // "not found". A build's layout also waits for its job, which says whether it
+  // is a design.
+  if (!env || (backed && (building || buildFailed) && jobQuery.isPending)) {
     return <LoadingScreen />;
   }
 
