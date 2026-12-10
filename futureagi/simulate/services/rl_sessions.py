@@ -590,13 +590,31 @@ def environment_ambiguous(env_name: str) -> HostedHarnessError:
     )
 
 
-def _built_playable(request, env_name: str) -> Playable | None:
-    """The latest playable lock of the built environment named ``env_name``. None when no
-    lock bears the name; when some do and none can be played, the refusal of the latest.
-    Two environments bearing it are refused, never told apart by which lock is newer."""
+def _built_playable(
+    request, env_name: str, *, lock_id: str | None = None
+) -> Playable | None:
+    """The latest playable lock of the built environment named ``env_name`` (or the pinned
+    active lock when ``lock_id`` is provided). None when no lock bears the name; when some do
+    and none can be played, the refusal of the latest. Two environments bearing it are
+    refused, never told apart by which lock is newer."""
     named = [lock for lock in _built_locks(request) if served_name(lock) == env_name]
     if len({lock.environment_id for lock in named}) > 1:
         raise environment_ambiguous(env_name)
+    if lock_id is not None and named:
+        match = next(
+            (lock for lock in named if str(lock.id).lower() == lock_id),
+            None,
+        )
+        if match is None:
+            raise _refuse(
+                "lock_mismatch",
+                f"Environment {env_name!r} is not on locked version {lock_id!r}.",
+                409,
+            )
+        why = rl_built.refusal(match)
+        if why is not None:
+            raise why
+        return Playable.of(match)
     refused = None
     for lock in named:
         why = rl_built.refusal(lock)
@@ -667,22 +685,25 @@ def _verify_pin_values(
         if (
             check_ambiguous
             and lock_id is None
-            and release_digest == env_digest
-            and env_digest != suite_digest
+            and release_digest in (env_digest, suite_digest)
             and environment_id is not None
         ):
-            matching_suites = set(
+            matching_locks = list(
                 HarnessLockedVersion.no_workspace_objects.filter(
                     environment_id=environment_id,
                     unlocked_at__isnull=True,
-                    environment_version__hash=release_digest,
-                ).values_list("suite_version_id", flat=True)
+                )
+                .filter(
+                    Q(environment_version__hash=release_digest)
+                    | Q(suite_version__hash=release_digest)
+                )
+                .values_list("id", flat=True)[:2]
             )
-            if len(matching_suites) > 1:
+            if len(matching_locks) > 1:
                 raise _refuse(
                     "lock_mismatch",
                     f"{subject} has multiple active locks for release digest"
-                    f" {release_digest!r} with different suites; pass"
+                    f" {release_digest!r}; pass"
                     " '<env_digest>:<suite_digest>' or 'lock_id' to select one.",
                     409,
                 )
@@ -741,6 +762,7 @@ def resolve_playable(request, env_name: str | None) -> Playable:
     (``<environment>@<release>``). A name never falls back from one to the other, so an
     organization's environment that was unlocked is refused instead of quietly training on a
     catalogue release that happens to share its name."""
+    lock_id, release_digest = pin_from_request(request)
     if env_name and READY_NAME_SEPARATOR in env_name:
         suite = _ready_suite(request, env_name)
         if suite is None:
@@ -752,7 +774,7 @@ def resolve_playable(request, env_name: str | None) -> Playable:
         playable = Playable.of_release(suite)
     else:
         try:
-            playable = _own_playable(request, env_name)
+            playable = _own_playable(request, env_name, lock_id=lock_id)
         except HostedHarnessError as exc:
             if (
                 exc.code == "environment_not_found"
@@ -765,7 +787,6 @@ def resolve_playable(request, env_name: str | None) -> Playable:
                     410,
                 ) from exc
             raise
-    lock_id, release_digest = pin_from_request(request)
     verify_playable_pin(
         playable,
         lock_id=lock_id,
@@ -788,22 +809,28 @@ def _was_unlocked(request, env_name: str) -> bool:
     return unlocked.exists()
 
 
-def _own_playable(request, env_name: str | None) -> Playable:
-    lock = (
-        _published_locks(request)
-        .filter(
+def _own_playable(
+    request, env_name: str | None, *, lock_id: str | None = None
+) -> Playable:
+    published = (
+        _published_locks(request).filter(
             environment_version__hash__in=_named_releases(request)
             .filter(name=env_name)
             .values("digest")
         )
-        .first()
         if env_name
         else None
     )
+    lock = None
+    if published is not None:
+        if lock_id is not None:
+            lock = published.filter(id=lock_id).first() or published.first()
+        else:
+            lock = published.first()
     playable = (
         Playable.of(lock)
         if lock is not None
-        else _built_playable(request, env_name)
+        else _built_playable(request, env_name, lock_id=lock_id)
         if env_name
         else None
     )
