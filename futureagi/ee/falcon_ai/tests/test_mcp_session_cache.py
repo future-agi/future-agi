@@ -15,6 +15,7 @@ from django.db import connections
 from accounts.models import Workspace
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
+from accounts.models.workspace import WorkspaceMembership
 from ai_tools.base import ToolContext
 from conftest import WorkspaceAwareAPIClient
 from ee.falcon_ai import mcp_proxy, outbound
@@ -23,6 +24,8 @@ from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
 from ee.falcon_ai.mcp_tools import MCPToolWrapper, load_mcp_tools
 from ee.falcon_ai.models import MCPConnector
 from ee.falcon_ai.oauth_client import _encode_token
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
     restored_workspace_context,
@@ -347,7 +350,7 @@ def scripted_server(monkeypatch):
     return server
 
 
-def _notes_tool(user, workspace, org_wide=False):
+def _notes_tool(user, workspace):
     org = user.organization
     connector = MCPConnector.objects.create(
         organization=org,
@@ -359,14 +362,54 @@ def _notes_tool(user, workspace, org_wide=False):
         discovered_tools=TOOLS,
         enabled_tool_names=[],
     )
-    if org_wide:
-        MCPConnector.no_workspace_objects.filter(pk=connector.pk).update(
-            workspace=None
-        )
     tools = load_mcp_tools(org, workspace)
     tool = next(t for t in tools if t.name == "mcp_notes_remember")
     context = ToolContext(user=user, organization=org, workspace=workspace)
     return connector, tool, tool.input_model(value=MARKER), context
+
+
+def _other_workspace(user):
+    """A second synthetic workspace in the user's organization."""
+    return Workspace.no_workspace_objects.create(
+        name=f"Synthetic turn {uuid.uuid4().hex[:8]}",
+        organization=user.organization,
+        created_by=user,
+        is_active=True,
+        is_default=False,
+    )
+
+
+def _member_of(organization, workspaces):
+    """Synthetic organization member whose role does not reach every
+    workspace; they can use ``workspaces`` only."""
+    member = User.objects.create_user(
+        email=f"mcp-member-{uuid.uuid4().hex}@example.invalid",
+        password="Synthetic-mcp-member-password",
+        name="Synthetic MCP Member",
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    org_membership, _ = OrganizationMembership.no_workspace_objects.update_or_create(
+        user=member,
+        organization=organization,
+        defaults={
+            "role": OrganizationRoles.MEMBER,
+            "level": Level.MEMBER,
+            "is_active": True,
+        },
+    )
+    for workspace in workspaces:
+        WorkspaceMembership.no_workspace_objects.update_or_create(
+            user=member,
+            workspace=workspace,
+            defaults={
+                "role": OrganizationRoles.WORKSPACE_MEMBER,
+                "level": Level.WORKSPACE_MEMBER,
+                "is_active": True,
+                "organization_membership": org_membership,
+            },
+        )
+    return User.objects.get(pk=member.pk)
 
 
 def _deactivate_connector(user, workspace, connector):
@@ -490,21 +533,27 @@ class TestEveryOutboundAttemptIsChecked:
     def test_retry_after_losing_the_turn_workspace_is_not_sent(
         self, user, workspace, scripted_server, use_async
     ):
+        # The connector belongs to ``workspace``; the turn runs in another
+        # workspace of the same organization, and the member can use both.
         org = user.organization
+        turn_workspace = _other_workspace(user)
+        member = _member_of(org, [workspace, turn_workspace])
+        # The connector is read through the workspace-scoped manager, so the
+        # ambient workspace stays the connector's; the turn's workspace comes
+        # only from the ToolContext.
         with restored_workspace_context(
-            workspace=workspace, organization=org, user=user
+            workspace=workspace, organization=org, user=member
         ):
-            connector, tool, params, context = _notes_tool(
-                user, workspace, org_wide=True
+            connector, tool, params, _ = _notes_tool(member, workspace)
+            context = ToolContext(
+                user=member, organization=org, workspace=turn_workspace
             )
-            connector.refresh_from_db()
-            assert connector.workspace_id is None
             execute = self._execute(tool, use_async)
             assert execute(params, context).content == "stored"
             scripted_server.calls.clear()
             scripted_server.statuses = [503]
             scripted_server.on_call = lambda: _close_workspace(
-                user, workspace, connector
+                member, turn_workspace, connector
             )
 
             result = execute(params, context)
@@ -513,9 +562,7 @@ class TestEveryOutboundAttemptIsChecked:
         assert "no longer available" in result.content
         assert [c[1] for c in scripted_server.calls] == ["tools/call"]
 
-    @pytest.mark.parametrize(
-        "change", [_leave_organization, _close_workspace], ids=CHANGE_IDS[2:]
-    )
+    @pytest.mark.parametrize("change", CHANGES[2:4], ids=CHANGE_IDS[2:4])
     def test_fallback_after_access_loss_is_not_sent(
         self, user, workspace, scripted_server, use_async, change
     ):
