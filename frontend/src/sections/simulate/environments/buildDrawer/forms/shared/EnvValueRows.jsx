@@ -9,7 +9,6 @@ import {
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
-import CustomTooltip from "src/components/tooltip";
 import { INPUT_SX, ROW_BOX_SX, T12 } from "../../drawerStyles";
 import { Field, HintLine, MONO } from "../formBits";
 import SampleTag from "./SampleTag";
@@ -93,6 +92,10 @@ export default function EnvValueRows({
   };
 
   const takeEnv = (raw) => {
+    if (String(raw || "").includes("\u0000")) {
+      setNote({ text: "Choose a plain text .env file.", error: true });
+      return;
+    }
     const { values: parsed, invalid } = parseEnv(raw);
     if (parsed.length) {
       const taken = new Set(parsed.map((v) => v.name));
@@ -199,7 +202,7 @@ export default function EnvValueRows({
           ref={envFileRef}
           type="file"
           hidden
-          accept=".env,text/plain"
+          aria-label="Upload .env"
           onChange={(e) => {
             onEnvFile(e.target.files?.[0]);
             e.target.value = "";
@@ -310,7 +313,7 @@ export default function EnvValueRows({
                 <Stack
                   direction="row"
                   alignItems="center"
-                  spacing={0.75}
+                  spacing={0.5}
                   sx={{ width: KEY_W, flexShrink: 0, minWidth: 0 }}
                 >
                   <Typography
@@ -319,20 +322,6 @@ export default function EnvValueRows({
                   >
                     {name}
                   </Typography>
-                  {secret && (
-                    <CustomTooltip
-                      show
-                      arrow
-                      size="small"
-                      title="A secret: stored encrypted, never shown again"
-                    >
-                      <Iconify
-                        icon="solar:lock-keyhole-minimalistic-linear"
-                        width={14}
-                        sx={{ color: "text.secondary", flexShrink: 0 }}
-                      />
-                    </CustomTooltip>
-                  )}
                 </Stack>
                 <Box flex={1} minWidth={0}>
                   <TextField

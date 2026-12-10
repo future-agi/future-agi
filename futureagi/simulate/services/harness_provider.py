@@ -1363,26 +1363,22 @@ def _connector_credential_readiness(
         str(name).upper()
         for name in (payload["source"].get("environment_values") or {})
     }
-    from simulate.services.harness_credential_probes import PROVIDER_PROBES
 
     family_aliases = {
         alias for aliases in CONNECTOR_ALIASES.values() for alias in aliases
     }
-    verifiable = {
-        alias
-        for probe in PROVIDER_PROBES.values()
-        for alias in probe.aliases
-        if alias.endswith("_API_KEY")
-    } - family_aliases
+    # Every key the source needs is a requirement, probeable or not; a connector
+    # family's aliases are listed with their family instead.
     api_keys = (
-        [] if remote else sorted((set(source_api_keys) & verifiable) - required_files)
+        [] if remote else sorted(set(source_api_keys) - family_aliases - required_files)
     )
     api_missing = [name for name in api_keys if name not in provided]
     optional_api_keys = (
         []
         if remote
         else sorted(
-            (set(optional_source_api_keys) & verifiable)
+            set(optional_source_api_keys)
+            - family_aliases
             - required_files
             - set(api_keys)
         )
@@ -1477,6 +1473,9 @@ def _preflight_source_connectors(organization, payload, workspace_id=None):
         detect_source_api_key_reads,
         detect_source_credentials,
     )
+    from simulate.services.scan_required_env import (
+        detect_preflight_required_env_names,
+    )
 
     # Remote/provider targets have no source tree to acquire. Provider metadata
     # is checked through its authenticated target lookup below, not by invoking
@@ -1494,9 +1493,27 @@ def _preflight_source_connectors(organization, payload, workspace_id=None):
     api_keys, optional_api_keys = detect_source_api_key_reads(
         archive, subfolder=subfolder
     )
+    try:
+        inferred_required = detect_preflight_required_env_names(
+            archive,
+            subfolder=subfolder,
+            existing_names=(*api_keys, *optional_api_keys),
+        )
+    except Exception:
+        logger.exception("preflight_required_env_detection_failed")
+        inferred_required = []
+    merged_api_keys = sorted(
+        set(api_keys) | (set(inferred_required) - set(optional_api_keys))
+    )
     if payload["agent"]["connector"] != "auto":
         detected = []
-    return detected, required_files, scanned, api_keys, optional_api_keys
+    return (
+        detected,
+        required_files,
+        scanned,
+        merged_api_keys,
+        optional_api_keys,
+    )
 
 
 def scan_parts(

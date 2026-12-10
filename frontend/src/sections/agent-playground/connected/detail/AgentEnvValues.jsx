@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import React, { useMemo, useRef, useState } from "react";
+import React, { useId, useMemo, useRef, useState } from "react";
 import { useSnackbar } from "notistack";
 import { Link as RouterLink, useOutletContext } from "react-router-dom";
 import {
@@ -13,7 +13,6 @@ import {
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
-import CustomTooltip from "src/components/tooltip";
 import { useAgentDefinitionVersions } from "src/api/agent-definition/agent-definition-version";
 import {
   pollWhileChecking,
@@ -79,7 +78,7 @@ function useDraft(agentId) {
   ];
 }
 
-function ValueInput({ row, draft, editable, onValue, rejected }) {
+function ValueInput({ row, draft, editable, onValue, rejected, errorId }) {
   if (row.file) {
     const pending = Object.values(draft.files ?? {})[0];
     return (
@@ -116,6 +115,8 @@ function ValueInput({ row, draft, editable, onValue, rejected }) {
       inputProps={{
         spellCheck: false,
         "aria-label": row.name,
+        "aria-required": row.required || undefined,
+        "aria-describedby": errorId,
         "data-testid": `agent-env-value-${row.name}`,
       }}
       sx={monoInputSx}
@@ -129,6 +130,7 @@ ValueInput.propTypes = {
   draft: PropTypes.object.isRequired,
   editable: PropTypes.bool,
   onValue: PropTypes.func.isRequired,
+  errorId: PropTypes.string,
 };
 
 function ValueRow({ row, draft, editable, checkLabel, setDraft, rejected }) {
@@ -136,6 +138,8 @@ function ValueRow({ row, draft, editable, checkLabel, setDraft, rejected }) {
   const typed = row.name in draft.set;
   const fixed = typed || (row.file && Object.keys(draft.files ?? {}).length);
   const canRemove = editable && row.stored && !row.providerKey;
+  const errorId = useId();
+  const problemShown = !!row.problem && !fixed && !removed;
   return (
     <Box
       data-testid={`agent-env-row-${row.name}`}
@@ -174,31 +178,30 @@ function ValueRow({ row, draft, editable, checkLabel, setDraft, rejected }) {
           {row.required && (
             <Box
               component="span"
+              role="img"
               aria-label="Required"
-              sx={{ color: "status.danger.fg", typography: "s2" }}
+              sx={{
+                color: "status.danger.fg",
+                typography: "s2",
+                flexShrink: 0,
+              }}
             >
               *
             </Box>
-          )}
-          {isSecretName(row.name) && (
-            <CustomTooltip
-              show
-              arrow
-              size="small"
-              title="A secret: stored encrypted and never shown again"
-            >
-              <Iconify
-                icon="solar:lock-keyhole-minimalistic-linear"
-                width={14}
-                sx={{ color: "text.secondary", flexShrink: 0, ml: 0.25 }}
-              />
-            </CustomTooltip>
           )}
         </Stack>
         <Box flex={1} minWidth={0}>
           <ValueInput
             row={row}
             rejected={rejected}
+            errorId={
+              [
+                rejected && `${errorId}-rejected`,
+                problemShown && `${errorId}-problem`,
+              ]
+                .filter(Boolean)
+                .join(" ") || undefined
+            }
             draft={draft}
             editable={editable}
             onValue={(name, value) =>
@@ -264,6 +267,7 @@ function ValueRow({ row, draft, editable, checkLabel, setDraft, rejected }) {
       {rejected && (
         <Typography
           role="alert"
+          id={`${errorId}-rejected`}
           sx={{
             typography: "s2",
             color: "status.danger.fg",
@@ -274,9 +278,10 @@ function ValueRow({ row, draft, editable, checkLabel, setDraft, rejected }) {
           The provider rejected this value. Paste a new one.
         </Typography>
       )}
-      {row.problem && !fixed && !removed && (
+      {problemShown && (
         <Typography
           role="alert"
+          id={`${errorId}-problem`}
           sx={{
             typography: "s2",
             color: "status.danger.fg",
@@ -623,7 +628,6 @@ export default function AgentEnvValues({ agentId, agent, versionId, canEdit }) {
               ref={envFileRef}
               type="file"
               hidden
-              accept=".env,text/plain"
               aria-label="Upload .env"
               onChange={(e) => {
                 onEnvFile(e.target.files?.[0]);

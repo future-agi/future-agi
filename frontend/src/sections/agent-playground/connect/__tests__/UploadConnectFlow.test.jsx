@@ -12,6 +12,7 @@ import UploadConnectFlow from "../UploadConnectFlow";
 
 const mockConnect = vi.fn();
 const mockUpload = vi.fn();
+const mockUploadSecretFile = vi.fn();
 const startScanState = vi.hoisted(() => ({
   mutate: () => {},
   isPending: false,
@@ -32,6 +33,14 @@ vi.mock("src/api/agents/agentConnect", () => ({
   useStartScan: () => ({ ...startScanState }),
   useAgentScan: () => ({ ...scanState }),
   useConnectAgent: () => ({ mutate: mockConnect, isPending: false }),
+}));
+
+vi.mock("src/api/simulate-environments/environments", () => ({
+  useUploadSecretFile: () => ({
+    mutate: mockUploadSecretFile,
+    isPending: false,
+    error: null,
+  }),
 }));
 
 vi.mock("src/pages/dashboard/harness/sourceUpload", () => ({
@@ -110,6 +119,7 @@ beforeEach(() => {
   sessionStorage.clear();
   mockConnect.mockReset();
   mockUpload.mockReset();
+  mockUploadSecretFile.mockReset();
   startScanState.mutate = vi.fn();
   startScanState.isPending = false;
   scanState.data = null;
@@ -400,5 +410,44 @@ describe("UploadConnectFlow", () => {
     expect(startScanState.mutate).not.toHaveBeenCalled();
     expect(screen.getByTestId("found-agent-support")).toBeInTheDocument();
     expect(screen.getByTestId("connect-upload-dropzone")).toBeInTheDocument();
+  });
+
+  it("uploads a credential file and submits its ref on upload connect", () => {
+    const ref = {
+      manager: "platform-vault",
+      key: "harness-google-adc-upload",
+      version: "1",
+      purpose: "target_provider",
+    };
+    mockUploadSecretFile.mockImplementation((_arg, { onSuccess }) =>
+      onSuccess({
+        name: "gcp-key.json",
+        size: 64,
+        environment_name: "GOOGLE_APPLICATION_CREDENTIALS_JSON",
+        secret_ref: ref,
+      }),
+    );
+
+    startAt({
+      status: "completed",
+      agents: [
+        { name: "support", subfolder: "", entry: "agent.py", envNames: [] },
+      ],
+    });
+    pick("support");
+    fireEvent.click(screen.getByRole("button", { name: /^Continue/ }));
+
+    const file = new File(['{"type":"service_account"}'], "gcp-key.json", {
+      type: "application/json",
+    });
+    fireEvent.change(screen.getByTestId("credential-file-input"), {
+      target: { files: [file] },
+    });
+
+    expect(screen.getByTestId("credential-file-row")).toHaveTextContent(
+      "gcp-key.json",
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^Connect agent/ }));
+    expect(mockConnect.mock.calls[0][0].files).toEqual([ref]);
   });
 });

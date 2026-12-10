@@ -48,8 +48,13 @@ import useSoleAgentPick from "./useSoleAgentPick";
 import { githubSource } from "./githubSource";
 import {
   clearConnectDraft,
+  credentialFileRefs,
   credentialsOf,
   draftHasProgress,
+  preflightMissingFileNames,
+  preflightMissingNames,
+  preflightRejectedNames,
+  preflightRequiredNames,
   readConnectDraft,
   saveConnectDraft,
   selectionKey,
@@ -226,7 +231,6 @@ function PickFromGitHub({
   onInstall,
 }) {
   const [query, setQuery] = useState("");
-  const [changingBranch, setChangingBranch] = useState(false);
   const search = useDebounce(repository ? "" : query.trim(), 300);
   const repositories = useSourceRepositories(connection.id, search, {
     enabled: !refreshing,
@@ -234,155 +238,204 @@ function PickFromGitHub({
   const branches = useSourceBranches(connection.id, repository?.id, {
     enabled: !refreshing,
   });
+  const branchOptions = branches.data || [];
+  const hasSelectedBranch = branchOptions.some((item) => item.name === branch);
+  const displayedBranches =
+    repository && branch && !hasSelectedBranch
+      ? [{ name: branch }, ...branchOptions]
+      : branchOptions;
 
   return (
-    <Stack spacing={1.5}>
-      <Box>
+    <Stack spacing={1}>
+      <Stack
+        direction={{ xs: "column", sm: "row" }}
+        spacing={1.5}
+        alignItems="flex-start"
+      >
+        <Box sx={{ flex: 1, minWidth: 0, width: "100%" }}>
+          <Stack
+            direction="row"
+            alignItems="center"
+            spacing={0.75}
+            sx={{ minHeight: 20, mb: 0.5 }}
+          >
+            <Typography sx={{ typography: "s3", fontWeight: 600 }}>
+              Repository
+            </Typography>
+            <Typography
+              noWrap
+              sx={{ typography: "s3", color: "text.secondary" }}
+            >
+              {`· from GitHub (${connection.display_name})`}
+            </Typography>
+          </Stack>
+          <Autocomplete
+            size="small"
+            options={repositories.data || []}
+            value={repository}
+            onChange={(_event, picked) => {
+              onRepository(picked);
+            }}
+            inputValue={query}
+            onInputChange={(_event, next) => setQuery(next)}
+            filterOptions={keepAll}
+            getOptionLabel={(option) => option.full_name}
+            isOptionEqualToValue={(option, value) => option.id === value.id}
+            loading={repositories.isFetching}
+            noOptionsText={
+              repositories.isError
+                ? "Couldn't load repositories from GitHub. Try again."
+                : "No repository the GitHub App can read matches."
+            }
+            renderOption={(props, option) => (
+              <Box component="li" {...props} key={option.id} sx={{ gap: 1 }}>
+                <Box
+                  component="span"
+                  sx={{
+                    fontFamily: MONO,
+                    typography: "s1",
+                    flex: 1,
+                    minWidth: 0,
+                  }}
+                >
+                  {option.full_name}
+                </Box>
+                <Box
+                  component="span"
+                  sx={{ typography: "s3", color: "text.secondary" }}
+                >
+                  {option.private ? "Private" : "Public"}
+                </Box>
+              </Box>
+            )}
+            renderInput={(params) => (
+              <TextField
+                {...params}
+                // The row above names the field.
+                inputProps={{
+                  ...params.inputProps,
+                  "aria-label": "Repository",
+                }}
+                placeholder="Choose a repository"
+                sx={{
+                  "& .MuiInputBase-root": { height: 40, py: 0 },
+                  "& .MuiInputBase-input": {
+                    typography: "s1",
+                    fontFamily: MONO,
+                  },
+                }}
+              />
+            )}
+          />
+        </Box>
+        <Box sx={{ width: { xs: "100%", sm: 220 }, flexShrink: 0 }}>
+          <Stack
+            direction="row"
+            alignItems="center"
+            sx={{ minHeight: 20, mb: 0.5 }}
+          >
+            <Typography sx={{ typography: "s3", fontWeight: 600 }}>
+              Branch
+            </Typography>
+          </Stack>
+          <Select
+            size="small"
+            fullWidth
+            displayEmpty
+            disabled={!repository}
+            SelectDisplayProps={{ "aria-label": "Branch" }}
+            inputProps={{ "aria-label": "Branch" }}
+            value={repository ? branch || "" : ""}
+            onChange={(event) => onBranch(event.target.value)}
+            renderValue={(value) =>
+              value ? (
+                <Box
+                  component="span"
+                  sx={{
+                    fontFamily: MONO,
+                    display: "block",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                  }}
+                >
+                  {value}
+                </Box>
+              ) : (
+                <Box component="span" sx={{ color: "text.disabled" }}>
+                  Default branch
+                </Box>
+              )
+            }
+            sx={{
+              typography: "s1",
+              height: 40,
+              "& .MuiSelect-select": {
+                py: 0,
+                height: "100%",
+                display: "flex",
+                alignItems: "center",
+              },
+            }}
+          >
+            {branches.isFetching && (
+              <MenuItem disabled value="__loading__">
+                <CircularProgress size={14} sx={{ mr: 1 }} />
+                Loading branches
+              </MenuItem>
+            )}
+            {displayedBranches.map((item) => (
+              <MenuItem
+                key={item.name}
+                value={item.name}
+                sx={{ typography: "s1", gap: 1 }}
+              >
+                <Box component="span" sx={{ fontFamily: MONO, flex: 1 }}>
+                  {item.name}
+                </Box>
+                {item.is_default && (
+                  <Box
+                    component="span"
+                    sx={{ typography: "s3", color: "text.secondary" }}
+                  >
+                    default
+                  </Box>
+                )}
+              </MenuItem>
+            ))}
+          </Select>
+          {repository && branches.isError && !branches.isFetching && (
+            <Typography
+              component="div"
+              sx={{ typography: "s3", color: "status.danger.fg", mt: 0.5 }}
+            >
+              {"Couldn't load the branches from GitHub. "}
+              <TextLink onClick={() => branches.refetch()}>Try again</TextLink>
+            </Typography>
+          )}
+        </Box>
+      </Stack>
+      {(repository || onInstall) && (
         <Stack
-          direction="row"
-          alignItems="center"
+          direction={{ xs: "column", sm: "row" }}
+          alignItems={{ sm: "center" }}
           spacing={0.75}
-          sx={{ mb: 0.5 }}
         >
-          <Typography sx={{ typography: "s3", fontWeight: 600 }}>
-            Repository
-          </Typography>
-          <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-            {`· from GitHub (${connection.display_name})`}
-          </Typography>
-          <Box flex={1} />
+          {repository && (
+            <Typography
+              component="div"
+              sx={{ typography: "s3", color: "text.secondary" }}
+            >
+              A fix merged to this branch counts as released.
+            </Typography>
+          )}
+          <Box sx={{ flex: 1, display: { xs: "none", sm: "block" } }} />
           {onInstall && (
             <TextLink onClick={onInstall}>
               Missing a repository or an account? Add it on GitHub
             </TextLink>
           )}
         </Stack>
-        <Autocomplete
-          size="small"
-          options={repositories.data || []}
-          value={repository}
-          onChange={(_event, picked) => {
-            onRepository(picked);
-            setChangingBranch(false);
-          }}
-          inputValue={query}
-          onInputChange={(_event, next) => setQuery(next)}
-          filterOptions={keepAll}
-          getOptionLabel={(option) => option.full_name}
-          isOptionEqualToValue={(option, value) => option.id === value.id}
-          loading={repositories.isFetching}
-          noOptionsText={
-            repositories.isError
-              ? "Couldn't load repositories from GitHub. Try again."
-              : "No repository the GitHub App can read matches."
-          }
-          renderOption={(props, option) => (
-            <Box component="li" {...props} key={option.id} sx={{ gap: 1 }}>
-              <Box
-                component="span"
-                sx={{
-                  fontFamily: MONO,
-                  typography: "s1",
-                  flex: 1,
-                  minWidth: 0,
-                }}
-              >
-                {option.full_name}
-              </Box>
-              <Box
-                component="span"
-                sx={{ typography: "s3", color: "text.secondary" }}
-              >
-                {option.private ? "Private" : "Public"}
-              </Box>
-            </Box>
-          )}
-          renderInput={(params) => (
-            <TextField
-              {...params}
-              // The row above names the field.
-              inputProps={{ ...params.inputProps, "aria-label": "Repository" }}
-              placeholder="Choose a repository"
-              sx={{
-                "& .MuiInputBase-input": { typography: "s1", fontFamily: MONO },
-              }}
-            />
-          )}
-        />
-      </Box>
-      {repository &&
-        (changingBranch ? (
-          <Box sx={{ maxWidth: 320 }}>
-            <Select
-              size="small"
-              fullWidth
-              inputProps={{ "aria-label": "Branch" }}
-              value={branch}
-              onChange={(event) => {
-                onBranch(event.target.value);
-                setChangingBranch(false);
-              }}
-              renderValue={(value) => (
-                <Box component="span" sx={{ fontFamily: MONO }}>
-                  {value}
-                </Box>
-              )}
-              sx={{ typography: "s1" }}
-            >
-              {branches.isFetching && (
-                <MenuItem disabled value="">
-                  <CircularProgress size={14} sx={{ mr: 1 }} />
-                  Loading branches
-                </MenuItem>
-              )}
-              {(branches.data || []).map((item) => (
-                <MenuItem
-                  key={item.name}
-                  value={item.name}
-                  sx={{ typography: "s1", gap: 1 }}
-                >
-                  <Box component="span" sx={{ fontFamily: MONO, flex: 1 }}>
-                    {item.name}
-                  </Box>
-                  {item.is_default && (
-                    <Box
-                      component="span"
-                      sx={{ typography: "s3", color: "text.secondary" }}
-                    >
-                      default
-                    </Box>
-                  )}
-                </MenuItem>
-              ))}
-            </Select>
-            {branches.isError && !branches.isFetching && (
-              <Typography
-                component="div"
-                sx={{ typography: "s3", color: "error.main", mt: 0.5 }}
-              >
-                {"Couldn't load the branches from GitHub. "}
-                <TextLink onClick={() => branches.refetch()}>
-                  Try again
-                </TextLink>
-              </Typography>
-            )}
-          </Box>
-        ) : (
-          <Typography
-            component="div"
-            sx={{ typography: "s3", color: "text.secondary" }}
-          >
-            {"Reads "}
-            <Box
-              component="span"
-              sx={{ fontFamily: MONO, color: "text.primary" }}
-            >
-              {branch}
-            </Box>
-            {". A fix merged there counts as released. "}
-            <TextLink onClick={() => setChangingBranch(true)}>Change</TextLink>
-          </Typography>
-        ))}
+      )}
     </Stack>
   );
 }
@@ -420,31 +473,39 @@ function PasteLink({ link, onLink, branch, onBranch, onCommit, onPick }) {
   });
   return (
     <Stack spacing={1.5}>
-      <Field
-        label="Repository link"
-        required
-        mono
-        placeholder="https://github.com/owner/repo"
-        value={link}
-        onChange={typed("link", onLink)}
-        inputProps={commitOn("link", link)}
-        error={
-          link.trim() && !parseGitHubInput(link)
-            ? "Enter a GitHub link or owner/repo."
-            : ""
-        }
-        helper="Public repositories only. Private ones need the GitHub App. Paste the link, press Enter or leave the field to find its agents."
-      />
-      <Box sx={{ maxWidth: 320 }}>
-        <Field
-          label="Branch or tag"
-          mono
-          placeholder="Default branch"
-          value={branch}
-          onChange={typed("branch", onBranch)}
-          inputProps={commitOn("branch", branch)}
-        />
-      </Box>
+      <Stack
+        direction={{ xs: "column", sm: "row" }}
+        spacing={1.5}
+        alignItems="flex-start"
+      >
+        <Box sx={{ flex: 1, minWidth: 0, width: "100%" }}>
+          <Field
+            label="Repository link"
+            required
+            mono
+            placeholder="https://github.com/owner/repo"
+            value={link}
+            onChange={typed("link", onLink)}
+            inputProps={commitOn("link", link)}
+            error={
+              link.trim() && !parseGitHubInput(link)
+                ? "Enter a GitHub link or owner/repo."
+                : ""
+            }
+            helper="Public repositories only. Private ones need the GitHub App. Paste the link, press Enter or leave the field to find its agents."
+          />
+        </Box>
+        <Box sx={{ width: { xs: "100%", sm: 220 }, flexShrink: 0 }}>
+          <Field
+            label="Branch or tag"
+            mono
+            placeholder="Default branch"
+            value={branch}
+            onChange={typed("branch", onBranch)}
+            inputProps={commitOn("branch", branch)}
+          />
+        </Box>
+      </Stack>
       <TextLink onClick={onPick} sx={{ alignSelf: "flex-start" }}>
         Pick from GitHub instead
       </TextLink>
@@ -532,7 +593,22 @@ export default function GitHubConnectFlow({
   const [subfolder, setSubfolder] = useState(draft.subfolder || "");
   const [name, setName] = useState(draft.name || "");
   const [named, setNamed] = useState(draft.named || null);
-  const [held, setHeld] = useState(null);
+  const [held, setHeld] = useState(() =>
+    draft.heldFiles?.secretFiles?.length
+      ? { ...draft.heldFiles, values: {}, extra: [] }
+      : null,
+  );
+  const [preflightRequired, setPreflightRequired] = useState({
+    key: "",
+    names: [],
+  });
+  const [preflightFeedback, setPreflightFeedback] = useState({
+    key: "",
+    missing: [],
+    missingFiles: [],
+    rejected: [],
+  });
+  const [checkedFor, setCheckedFor] = useState(null);
   const [scanFailed, setScanFailed] = useState(null);
   const scannedKey = useRef(resumable ? JSON.stringify(draft.scanSource) : "");
   const [tracingProject, setTracingProject] = useState(() =>
@@ -562,6 +638,9 @@ export default function GitHubConnectFlow({
       name,
       named,
       tracingProject,
+      heldFiles: held?.secretFiles?.length
+        ? { key: held.key, secretFiles: held.secretFiles }
+        : null,
     };
     if (!keepsDraft) return;
     if (draftHasProgress(next)) {
@@ -586,6 +665,7 @@ export default function GitHubConnectFlow({
     name,
     named,
     tracingProject,
+    held,
   ]);
   const startScan = useStartScan();
   const scan = useAgentScan(scanId);
@@ -703,7 +783,7 @@ export default function GitHubConnectFlow({
         ? learnedEnv.names
         : [];
   }
-  const checkResult = check.result;
+  const checkResult = checkedFor === selection ? check.result : null;
   useEffect(() => {
     if (!manual || folderEnvNames.length || !checkResult) return;
     const names = requirementNames(checkResult);
@@ -715,12 +795,66 @@ export default function GitHubConnectFlow({
       ],
     }));
   }, [manual, folderEnvNames.length, checkResult, selection]);
+  const scanRequiredEnvNames = manual ? [] : picked?.requiredEnvNames || [];
+  useEffect(() => {
+    if (!checkResult) return;
+    const found = preflightRequiredNames(checkResult);
+    if (found.length) {
+      setPreflightRequired((prev) => ({
+        key: selection,
+        names: [
+          ...new Set([...(prev.key === selection ? prev.names : []), ...found]),
+        ],
+      }));
+    }
+    setPreflightFeedback({
+      key: selection,
+      missing: preflightMissingNames(checkResult),
+      missingFiles: preflightMissingFileNames(checkResult),
+      rejected: preflightRejectedNames(checkResult),
+    });
+  }, [checkResult, selection]);
+  const rememberedRequired =
+    preflightRequired.key === selection ? preflightRequired.names : [];
+  const requiredEnvNames = [
+    ...new Set([
+      ...scanRequiredEnvNames,
+      ...rememberedRequired,
+      ...preflightRequiredNames(checkResult),
+    ]),
+  ];
+  const missingEnvNames = [
+    ...new Set([
+      ...(preflightFeedback.key === selection ? preflightFeedback.missing : []),
+      ...preflightMissingNames(checkResult),
+    ]),
+  ];
+  const missingFileNames = [
+    ...new Set([
+      ...(preflightFeedback.key === selection
+        ? preflightFeedback.missingFiles
+        : []),
+      ...preflightMissingFileNames(checkResult),
+    ]),
+  ];
+  const rejectedEnvNames = [
+    ...new Set([
+      ...(preflightFeedback.key === selection
+        ? preflightFeedback.rejected
+        : []),
+      ...preflightRejectedNames(checkResult),
+    ]),
+  ];
+  const allEnvNames = [...new Set([...envNames, ...requiredEnvNames])];
   const credentials = credentialsOf(held, selection);
+  const credentialFileMissing =
+    missingFileNames.length > 0 && credentials.secretFiles.length === 0;
   const checkedInputs = JSON.stringify([
     selection,
     name,
     credentials.values,
     credentials.extra,
+    credentials.secretFiles,
   ]);
   const resetCheck = check.reset;
   useEffect(() => {
@@ -744,7 +878,10 @@ export default function GitHubConnectFlow({
     visibility: scanSource?.visibility || "public",
     installationId: scanSource?.installation_id || null,
     displayName: name.trim(),
-    envValues: shownEnvValues(credentials, envNames),
+    envValues: shownEnvValues(credentials, allEnvNames),
+    ...(credentials.secretFiles.length
+      ? { secretFiles: credentials.secretFiles }
+      : {}),
   });
 
   const toDetails = () => {
@@ -758,6 +895,7 @@ export default function GitHubConnectFlow({
         entry: chosenEntry,
         ...(manual ? {} : { scannedEntry }),
         envNames,
+        requiredEnvNames: scanRequiredEnvNames,
         connectedAgentId: manual ? null : picked?.connectedAgentId || null,
         name: defaultName(
           manual ? { subfolder: chosenFolder } : picked,
@@ -782,6 +920,7 @@ export default function GitHubConnectFlow({
     if (connecting.current) return;
     connecting.current = true;
     setProjectConflict(null);
+    const files = credentialFileRefs(credentials.secretFiles);
     connect.mutate(
       {
         ...scanSource,
@@ -789,7 +928,8 @@ export default function GitHubConnectFlow({
         ...(chosenEntry ? { entry: chosenEntry } : {}),
         ...(scan.data?.commitSha ? { commit_sha: scan.data.commitSha } : {}),
         name: name.trim(),
-        env_values: shownEnvValues(credentials, envNames),
+        env_values: shownEnvValues(credentials, allEnvNames),
+        ...(files.length ? { files } : {}),
         ...tracingProjectRequestFields(tracingProject, { confirmMove }),
       },
       {
@@ -1032,20 +1172,41 @@ export default function GitHubConnectFlow({
           name={name}
           onName={setName}
           envNames={envNames}
+          requiredEnvNames={requiredEnvNames}
+          missingEnvNames={missingEnvNames}
+          rejectedEnvNames={rejectedEnvNames}
           values={credentials.values}
-          onValue={(envName, value) =>
+          onValue={(envName, value) => {
+            setPreflightFeedback((prev) =>
+              prev.key === selection && prev.rejected.includes(envName)
+                ? {
+                    ...prev,
+                    rejected: prev.rejected.filter((n) => n !== envName),
+                  }
+                : prev,
+            );
             setHeld((prev) => {
               const current = credentialsOf(prev, selection);
               return {
                 ...current,
                 values: { ...current.values, [envName]: value },
               };
-            })
-          }
+            });
+          }}
           extra={credentials.extra}
           onExtra={(extra) =>
             setHeld((prev) => ({ ...credentialsOf(prev, selection), extra }))
           }
+          secretFiles={credentials.secretFiles}
+          onSecretFiles={(next) =>
+            setHeld((prev) => {
+              const current = credentialsOf(prev, selection);
+              const nextFiles =
+                typeof next === "function" ? next(current.secretFiles) : next;
+              return { ...current, secretFiles: nextFiles };
+            })
+          }
+          credentialFileMissing={credentialFileMissing}
         />
         <ConnectTracingProjectLine
           agentName={name}
@@ -1066,7 +1227,10 @@ export default function GitHubConnectFlow({
           status={check.status}
           canRun={!!name.trim() && canConnect}
           blockedReason={name.trim() ? null : "Name the agent first."}
-          onRun={() => check.run(checkSource())}
+          onRun={() => {
+            setCheckedFor(selection);
+            check.run(checkSource());
+          }}
           result={check.result}
           error={check.error}
         />

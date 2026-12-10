@@ -89,6 +89,7 @@ def _with_connected(scan: AgentScan, agents: list) -> list:
     return [
         {
             **found,
+            "required_env_names": found.get("required_env_names") or [],
             "connected_agent_id": (connected[0].id if connected is not None else None),
         }
         for found, connected in zip(agents, matches, strict=True)
@@ -186,10 +187,18 @@ class AgentConnectView(_ConnectView):
         reject_unknown_fields=True,
     )
     def post(self, request, *args, **kwargs):
+        from simulate.services.harness_agent_versions import staged_credential_files
+
         organization, workspace = self._scope(request)
         data = dict(request.validated_data)
         name = data.pop("name")
         env_values = data.pop("env_values", None)
+        staged = data.pop("files", None)
+        secret_files = None
+        if staged:
+            secret_files = staged_credential_files(
+                organization, staged, workspace=workspace
+            )
         project_selection = extract_project_selection(data, request.data)
         for field_name in PRODUCTION_PROJECT_FIELD_NAMES:
             data.pop(field_name, None)
@@ -200,6 +209,7 @@ class AgentConnectView(_ConnectView):
             source=data,
             name=name,
             env_values=env_values,
+            secret_files=secret_files,
             project_selection=project_selection,
         )
         body = {

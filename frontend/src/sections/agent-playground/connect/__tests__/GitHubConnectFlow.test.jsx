@@ -12,6 +12,7 @@ import GitHubConnectFlow from "../GitHubConnectFlow";
 
 const mockConnect = vi.fn();
 const mockStartScan = vi.fn();
+const mockUploadSecretFile = vi.fn();
 const installWindow = vi.hoisted(() => ({
   status: "idle",
   error: null,
@@ -47,6 +48,14 @@ vi.mock("src/api/agents/agentConnect", () => ({
   useStartScan: () => ({ mutate: mockStartScan, isPending: false }),
   useAgentScan: () => ({ ...scanState }),
   useConnectAgent: () => ({ mutate: mockConnect, isPending: false }),
+}));
+
+vi.mock("src/api/simulate-environments/environments", () => ({
+  useUploadSecretFile: () => ({
+    mutate: mockUploadSecretFile,
+    isPending: false,
+    error: null,
+  }),
 }));
 
 const checkState = vi.hoisted(() => ({
@@ -135,6 +144,9 @@ const continueButton = () => screen.getByRole("button", { name: /^Continue/ });
 const back = () =>
   fireEvent.click(screen.getByRole("button", { name: /^Back/ }));
 
+const runPreflight = () =>
+  fireEvent.click(screen.getByRole("button", { name: /^Run preflight/ }));
+
 const connectBody = () => {
   fireEvent.click(screen.getByRole("button", { name: /^Connect agent/ }));
   return mockConnect.mock.calls[0][0];
@@ -149,6 +161,7 @@ beforeEach(() => {
   checkState.run.mockReset();
   mockConnect.mockReset();
   mockStartScan.mockReset();
+  mockUploadSecretFile.mockReset();
   mockProjects.current = [];
   scanState.data = null;
   installWindow.status = "idle";
@@ -276,6 +289,7 @@ describe("GitHubConnectFlow", () => {
     expect(screen.getByPlaceholderText("Support agent")).toHaveValue("billing");
     expect(screen.queryByTestId("env-value-BILLING_KEY")).toBeNull();
 
+    runPreflight();
     checkState.status = "done";
     checkState.ready = false;
     checkState.result = {
@@ -765,6 +779,250 @@ describe("GitHubConnectFlow", () => {
     expect(
       within(hardBlock).queryByRole("button", { name: "Move project here" }),
     ).toBeNull();
+  });
+
+  it("marks scanned and preflight-required env values with * and submits them on connect", () => {
+    scanState.data = {
+      status: "found",
+      commitSha: null,
+      agents: [
+        {
+          name: "resilient",
+          subfolder: "",
+          entry: "agent.py",
+          envNames: ["LOG_LEVEL", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+          requiredEnvNames: ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+        },
+      ],
+    };
+    checkState.result = {
+      ready_to_submit: true,
+      credentials: {
+        requirements: [
+          {
+            environment_name: "DEEPGRAM_API_KEY",
+            required: true,
+            status: "missing",
+          },
+          {
+            environment_name: "GOOGLE_APPLICATION_CREDENTIALS_JSON",
+            kind: "file",
+            required: true,
+            status: "missing",
+          },
+        ],
+      },
+    };
+    startAt({
+      mode: "link",
+      link: "acme/one",
+      stage: "details",
+      scanId: "scan-req",
+      scanSource: SCANNED,
+      picked: scanState.data.agents[0],
+      name: "resilient",
+      named: JSON.stringify([SCANNED, "scan-req", "", "agent.py", false]),
+    });
+    runPreflight();
+
+    expect(
+      within(screen.getByTestId("env-row-ANTHROPIC_API_KEY")).getByLabelText(
+        "Required",
+      ),
+    ).toHaveTextContent("*");
+    expect(
+      within(screen.getByTestId("env-row-OPENAI_API_KEY")).getByLabelText(
+        "Required",
+      ),
+    ).toHaveTextContent("*");
+    expect(
+      within(screen.getByTestId("env-row-DEEPGRAM_API_KEY")).getByLabelText(
+        "Required",
+      ),
+    ).toHaveTextContent("*");
+    expect(
+      within(screen.getByTestId("env-row-LOG_LEVEL")).queryByLabelText(
+        "Required",
+      ),
+    ).toBeNull();
+    expect(
+      screen.queryByTestId("env-row-GOOGLE_APPLICATION_CREDENTIALS_JSON"),
+    ).toBeNull();
+    expect(screen.getByTestId("env-error-DEEPGRAM_API_KEY")).toHaveTextContent(
+      "Missing required value. Add it before continuing.",
+    );
+    expect(screen.getByTestId("env-missing-summary")).toHaveTextContent(
+      "Missing required: ANTHROPIC_API_KEY, OPENAI_API_KEY, DEEPGRAM_API_KEY",
+    );
+
+    // Typing clears preflight in real usage; the remembered preflight-required row stays and submits.
+    fireEvent.change(screen.getByTestId("env-value-DEEPGRAM_API_KEY"), {
+      target: { value: "dg-123" },
+    });
+    expect(screen.queryByTestId("env-error-DEEPGRAM_API_KEY")).toBeNull();
+    expect(screen.getByTestId("env-missing-summary")).toHaveTextContent(
+      "Missing required: ANTHROPIC_API_KEY, OPENAI_API_KEY",
+    );
+    fireEvent.change(screen.getByTestId("env-value-ANTHROPIC_API_KEY"), {
+      target: { value: "sk-ant-1" },
+    });
+
+    expect(connectBody().env_values).toEqual({
+      DEEPGRAM_API_KEY: "dg-123",
+      ANTHROPIC_API_KEY: "sk-ant-1",
+    });
+  });
+
+  it("highlights a provider-rejected env key and clears the error once edited", () => {
+    scanState.data = {
+      status: "found",
+      commitSha: null,
+      agents: [
+        {
+          name: "resilient",
+          subfolder: "",
+          entry: "agent.py",
+          envNames: ["OPENAI_API_KEY"],
+          requiredEnvNames: ["OPENAI_API_KEY"],
+        },
+      ],
+    };
+    checkState.result = {
+      ready_to_submit: false,
+      rejected: ["OPENAI_API_KEY"],
+      credentials: {
+        requirements: [
+          {
+            environment_name: "OPENAI_API_KEY",
+            required: true,
+            status: "configured",
+          },
+        ],
+        probe: [
+          {
+            provider: "openai",
+            label: "OpenAI",
+            aliases: ["OPENAI_API_KEY"],
+            ok: false,
+            rejected: true,
+            retryable: false,
+            message: "Invalid API key",
+          },
+        ],
+      },
+    };
+    startAt({
+      mode: "link",
+      link: "acme/one",
+      stage: "details",
+      scanId: "scan-rej",
+      scanSource: SCANNED,
+      picked: scanState.data.agents[0],
+      name: "resilient",
+      named: JSON.stringify([SCANNED, "scan-rej", "", "agent.py", false]),
+    });
+    runPreflight();
+
+    expect(screen.getByTestId("env-error-OPENAI_API_KEY")).toHaveTextContent(
+      "The provider rejected this value. Paste a new one.",
+    );
+
+    checkState.result = null;
+    fireEvent.change(screen.getByTestId("env-value-OPENAI_API_KEY"), {
+      target: { value: "sk-new-valid-key" },
+    });
+    expect(screen.queryByTestId("env-error-OPENAI_API_KEY")).toBeNull();
+  });
+
+  it("uploads a credential file, passes it to preflight, and submits files on connect", () => {
+    const ref = {
+      manager: "platform-vault",
+      key: "harness-google-adc-abc",
+      version: "1",
+      purpose: "target_provider",
+    };
+    scanState.data = {
+      status: "found",
+      commitSha: null,
+      agents: [
+        {
+          name: "vertex-agent",
+          subfolder: "",
+          entry: "agent.py",
+          envNames: ["GEMINI_API_KEY"],
+          requiredEnvNames: ["GEMINI_API_KEY"],
+        },
+      ],
+    };
+    checkState.result = {
+      ready_to_submit: false,
+      credentials: {
+        requirements: [
+          {
+            environment_name: "GOOGLE_APPLICATION_CREDENTIALS_JSON",
+            kind: "file",
+            required: true,
+            status: "missing",
+          },
+        ],
+      },
+    };
+    mockUploadSecretFile.mockImplementation((_arg, { onSuccess }) =>
+      onSuccess({
+        name: "service-account.json",
+        size: 128,
+        environment_name: "GOOGLE_APPLICATION_CREDENTIALS_JSON",
+        secret_ref: ref,
+      }),
+    );
+
+    startAt({
+      mode: "link",
+      link: "acme/one",
+      stage: "details",
+      scanId: "scan-vertex",
+      scanSource: SCANNED,
+      picked: scanState.data.agents[0],
+      name: "vertex-agent",
+      named: JSON.stringify([SCANNED, "scan-vertex", "", "agent.py", false]),
+    });
+    runPreflight();
+
+    expect(screen.getByTestId("credential-file-error")).toHaveTextContent(
+      "Missing required credential file",
+    );
+
+    const file = new File(
+      ['{"type":"service_account"}'],
+      "service-account.json",
+      {
+        type: "application/json",
+      },
+    );
+    fireEvent.change(screen.getByTestId("credential-file-input"), {
+      target: { files: [file] },
+    });
+
+    expect(screen.queryByTestId("credential-file-error")).toBeNull();
+    expect(screen.getByTestId("credential-file-row")).toHaveTextContent(
+      "service-account.json",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /^Run preflight/ }));
+    expect(checkState.run).toHaveBeenCalledWith(
+      expect.objectContaining({
+        secretFiles: [
+          {
+            name: "service-account.json",
+            size: 128,
+            environment_name: "GOOGLE_APPLICATION_CREDENTIALS_JSON",
+            secret_ref: ref,
+          },
+        ],
+      }),
+    );
+
+    expect(connectBody().files).toEqual([ref]);
   });
 
   it("normalizes a manual subfolder for connect and blocks invalid paths", () => {
