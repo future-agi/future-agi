@@ -487,6 +487,36 @@ def test_legacy_eval_chart_series_list_snapshot_serves_utc_buckets():
 
 
 @pytest.mark.usefixtures("clean_cache")
+def test_eval_chart_series_list_snapshot_is_served_without_a_refresh(
+    monkeypatch, queue_accepts_without_running
+):
+    # The eval chart worker caches a list of series. It must pass the read
+    # guards and be served from the cache, not counted as a miss.
+    series = [
+        _cached_payload("quality", name=choice, id="quality")
+        for choice in ("good", "bad")
+    ]
+    seeded = _seed_before_first_read(monkeypatch, graph_dispatch, series)
+
+    served = graph_dispatch.fetch_eval_chart_series_ch(
+        analytics=_Analytics(),
+        project_id=PROJECT,
+        filters=[_WINDOW_FILTER],
+        interval="day",
+        req_data_config={"id": "quality", "type": "EVAL", "output_type": "CHOICES"},
+        eval_name="quality",
+        organization_id=ORG,
+    )
+
+    assert seeded == ["observe-eval-chart-series"]
+    assert queue_accepts_without_running == []
+    assert isinstance(served, list) and len(served) == 2
+    assert [item["name"] for item in served] == ["good", "bad"]
+    assert all(item["query_cached"] is True for item in served)
+    assert all(item["query_status"] == "complete" for item in served)
+
+
+@pytest.mark.usefixtures("clean_cache")
 @pytest.mark.parametrize("metric_id", ["tokens", "cost"])
 @pytest.mark.parametrize(("module", "read_graph"), _SURFACES)
 def test_non_latency_snapshot_without_a_marker_is_still_served(
