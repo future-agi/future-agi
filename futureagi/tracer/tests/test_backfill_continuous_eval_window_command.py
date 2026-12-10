@@ -187,21 +187,134 @@ def test_a_span_in_two_windows_is_created_once(env, project, custom_eval_config)
 
 
 @pytest.mark.django_db
-def test_resolver_gets_an_unsaved_copy_with_window_cursor_and_ceiling(
-    env, project, custom_eval_config
+@pytest.mark.parametrize("extra", [(), ("--apply",)])
+def test_stored_task_is_never_saved_and_resolver_sees_window_bounds(
+    env, project, custom_eval_config, monkeypatch, extra
 ):
     task = env.task(project, custom_eval_config)
     env.matched[str(task.id)] = ["span-a"]
+    before = EvalTask.objects.get(id=task.id)
 
-    env.run([task], "--apply")
+    def refuse_save(self, *args, **kwargs):
+        raise AssertionError("the command must not save a task")
+
+    monkeypatch.setattr(EvalTask, "save", refuse_save)
+
+    env.run([task], *extra)
 
     [call] = env.resolver_calls
     assert call["cursor"] == env.start
     assert call["ceiling"] == env.end
-    assert call["task"] is not task
-    fresh = EvalTask.objects.get(id=task.id)
-    assert fresh.continuous_cursor == env.cursor
-    assert fresh.last_run is None
+    after = EvalTask.objects.get(id=task.id)
+    assert after.continuous_cursor == env.cursor == before.continuous_cursor
+    assert after.last_run is None
+    assert after.updated_at == before.updated_at
+    assert after.status == before.status
+    assert after.filters == before.filters
+
+
+@pytest.mark.django_db
+def test_task_paused_between_plan_and_apply_is_refused_with_no_writes(
+    env, project, custom_eval_config, monkeypatch
+):
+    task = env.task(project, custom_eval_config)
+    env.matched[str(task.id)] = ["span-a"]
+    real_lock = command._lock_task
+
+    def change_then_lock(task_id):
+        EvalTask.objects.filter(id=task_id).update(status=EvalTaskStatus.PAUSED)
+        return real_lock(task_id)
+
+    monkeypatch.setattr(command, "_lock_task", change_then_lock)
+
+    with pytest.raises(CommandError, match="refused at apply"):
+        env.run([task], "--apply")
+
+    assert env.materialized == []
+    assert _rows(task).count() == 0
+
+
+@pytest.mark.django_db
+def test_task_selection_changed_between_plan_and_apply_is_refused(
+    env, project, custom_eval_config, monkeypatch
+):
+    task = env.task(project, custom_eval_config)
+    env.matched[str(task.id)] = ["span-a"]
+    real_lock = command._lock_task
+
+    def change_then_lock(task_id):
+        EvalTask.objects.filter(id=task_id).update(filters={"changed": True})
+        return real_lock(task_id)
+
+    monkeypatch.setattr(command, "_lock_task", change_then_lock)
+
+    out = io.StringIO()
+    with pytest.raises(CommandError, match="refused at apply"):
+        call_command(
+            COMMAND,
+            "--task",
+            str(task.id),
+            "--window",
+            env.window,
+            "--apply",
+            stdout=out,
+        )
+
+    assert "changed after the plan" in out.getvalue()
+    assert env.materialized == []
+    assert _rows(task).count() == 0
+
+
+@pytest.mark.django_db
+def test_failure_on_a_later_task_stops_and_keeps_earlier_commits(
+    env, project, custom_eval_config, monkeypatch
+):
+    first = env.task(project, custom_eval_config)
+    second = env.task(project, custom_eval_config)
+    env.matched[str(first.id)] = ["span-a"]
+    env.matched[str(second.id)] = ["span-b"]
+    real = command.materialize_pending
+
+    def fail_on_second(task, ids, **kwargs):
+        if str(task.id) == str(second.id):
+            raise RuntimeError("synthetic failure")
+        return real(task, ids, **kwargs)
+
+    monkeypatch.setattr(command, "materialize_pending", fail_on_second)
+
+    with pytest.raises(CommandError, match="failed while applying") as raised:
+        env.run([first, second], "--apply")
+
+    assert str(first.id)[:8] in str(raised.value)
+    assert _rows(first).count() == 1
+    assert _rows(second).count() == 0
+
+
+@pytest.mark.django_db
+def test_repeated_task_ids_are_deduplicated_after_normalizing(
+    env, project, custom_eval_config
+):
+    task = env.task(project, custom_eval_config)
+    env.matched[str(task.id)] = ["span-a"]
+    out = io.StringIO()
+
+    call_command(
+        COMMAND,
+        "--task",
+        str(task.id),
+        "--task",
+        str(task.id).upper(),
+        "--task",
+        str(task.id).replace("-", ""),
+        "--window",
+        env.window,
+        "--apply",
+        stdout=out,
+    )
+
+    assert "total to_create=1" in out.getvalue()
+    assert len(env.resolver_calls) == 1
+    assert _rows(task).count() == 1
 
 
 @pytest.mark.django_db
