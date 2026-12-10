@@ -13,6 +13,7 @@ var defaultCORSMethods = []string{"GET", "POST", "PUT", "DELETE", "PATCH", "OPTI
 
 // defaultCORSHeaders are the headers allowed by default if none are configured.
 var defaultCORSHeaders = []string{
+	"X-Agentcc-Metadata",
 	"Authorization",
 	"Content-Type",
 	"X-Agentcc-Trace-Id",
