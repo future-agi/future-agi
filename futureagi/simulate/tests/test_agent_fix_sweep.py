@@ -102,7 +102,7 @@ def test_a_fix_whose_workflow_is_gone_ends_and_frees_its_sandbox(
     assert (fix_run.failure or {}).get("code") == code
     assert fix_run.finished_at is not None
     assert fix_run.token_hash == ""
-    workflows.release.assert_called_once_with(str(fix_run.id))
+    workflows.release.assert_called_once_with(str(fix_run.id), segment=0)
 
 
 def test_a_fix_past_its_deadline_ends_even_while_its_workflow_runs(
@@ -261,7 +261,7 @@ def test_the_sweep_checks_every_active_fix_past_one_batch(source_run, workflows)
     lost.refresh_from_db()
     assert counts == {"checked": 150, "closed": 1, "variation_rows_left": 0}
     assert (lost.state, lost.failure["code"]) == (State.FAILED, "fix_workflow_lost")
-    workflows.release.assert_called_once_with(str(lost.id))
+    workflows.release.assert_called_once_with(str(lost.id), segment=0)
 
 
 def test_the_sweep_pages_across_identical_created_at_timestamps_without_skipping(
@@ -308,10 +308,12 @@ def test_a_failing_close_in_an_earlier_batch_does_not_block_later_batches(
     # Fail on the last row of the first batch (the cursor row itself).
     failing = fix_runs[1]
 
-    def _close(fix_run_id, state, *, failure=None):
+    def _close(fix_run_id, state, *, failure=None, expected_segment=None):
         if fix_run_id == failing.id:
             raise RuntimeError("close failed")
-        return close_fix_run(fix_run_id, state, failure=failure)
+        return close_fix_run(
+            fix_run_id, state, failure=failure, expected_segment=expected_segment
+        )
 
     with (
         patch(f"{SWEEP}._BATCH_LIMIT", 2),

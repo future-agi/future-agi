@@ -620,7 +620,11 @@ def continue_fix_run(
                 else:
                     new_total_usd = prev_budget_usd
 
-            if locked.retried_from_id is not None and new_total_usd <= prior_spent_usd:
+            if (
+                locked.retried_from_id is not None
+                and budget_credits is not None
+                and new_total_usd <= prior_spent_usd
+            ):
                 min_needed = max(prev_budget_usd, prior_committed_usd)
                 raise HostedHarnessError(
                     "fix_budget_too_low",
@@ -654,11 +658,14 @@ def continue_fix_run(
                 MAX_MINUTES_MAX, remaining_minutes + added_minutes
             )
 
-            row_budget_usd = (
-                new_total_usd - ancestor_spent_usd
-                if locked.retried_from_id is not None
-                else new_total_usd
-            )
+            if budget_credits is None:
+                row_budget_usd = Decimal(
+                    str(prev_request.get("budget_usd") or new_total_usd)
+                )
+            elif locked.retried_from_id is not None:
+                row_budget_usd = new_total_usd - ancestor_spent_usd
+            else:
+                row_budget_usd = new_total_usd
             next_request = {
                 **prev_request,
                 "budget_usd": float(row_budget_usd),

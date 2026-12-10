@@ -65,12 +65,7 @@ def sweep_lost_fix_runs() -> dict[str, int]:
                 continue
             state, failure = ending
             segment = resume_segment(fix_run)
-            if segment > 0:
-                close_fix_run(
-                    fix_run.id, state, failure=failure, expected_segment=segment
-                )
-            else:
-                close_fix_run(fix_run.id, state, failure=failure)
+            close_fix_run(fix_run.id, state, failure=failure, expected_segment=segment)
             counts["closed"] += 1
             logger.warning(
                 "agent_fix_run_swept",
@@ -78,10 +73,7 @@ def sweep_lost_fix_runs() -> dict[str, int]:
                 state=state,
                 code=(failure or {}).get("code"),
             )
-            if segment > 0:
-                release(str(fix_run.id), segment=segment)
-            else:
-                release(str(fix_run.id))
+            release(str(fix_run.id), segment=segment)
         except Exception:
             logger.exception("agent_fix_sweep_failed", fix_run=str(fix_run.id))
     try:

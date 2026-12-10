@@ -951,8 +951,7 @@ class TestBudgetPreservationAndContinue:
             committed_usd(resumed)
         ) == pytest.approx(10.0)
 
-        # Legacy child in OUT_OF_TIME whose lineage spend already exceeds its budget
-        # refuses time-only continue without raising budget.
+        # Pause child out of active states before testing a second run in this environment.
         AgentFixRun.no_workspace_objects.filter(id=child.id).update(
             state=AgentFixRun.State.OUT_OF_TIME,
             spent_usd=Decimal("17.00"),
@@ -960,9 +959,40 @@ class TestBudgetPreservationAndContinue:
         child.refresh_from_db()
         with patch("simulate.services.agent_fix_runs.require_agent_fix_usage"):
             with pytest.raises(HostedHarnessError) as exc_info:
-                continue_fix_run(child, extra_minutes=30, user=user)
+                continue_fix_run(
+                    child, budget_credits=2500, extra_minutes=30, user=user
+                )
         assert exc_info.value.status_code == 400
         assert exc_info.value.code == "fix_budget_too_low"
+
+        # Time-only continue on a plain retry keeps its own budget_usd untouched
+        # (never shrinks it by the failed parent's spend).
+        failed_parent = _fix_run(
+            source_run,
+            state=AgentFixRun.State.FAILED,
+            budget_usd=10.0,
+            created_by=user,
+        )
+        AgentFixRun.no_workspace_objects.filter(id=failed_parent.id).update(
+            spent_usd=Decimal("6.00")
+        )
+        retry_run = _fix_run(
+            source_run,
+            state=AgentFixRun.State.OUT_OF_TIME,
+            budget_usd=10.0,
+            created_by=user,
+            retried_from=failed_parent,
+        )
+        AgentFixRun.no_workspace_objects.filter(id=retry_run.id).update(
+            spent_usd=Decimal("5.00")
+        )
+        retry_run.refresh_from_db()
+        with (
+            patch("simulate.services.agent_fix_runs.require_agent_fix_usage"),
+            TestCase.captureOnCommitCallbacks(execute=True),
+        ):
+            resumed_retry = continue_fix_run(retry_run, extra_minutes=30, user=user)
+        assert resumed_retry.request["budget_usd"] == pytest.approx(10.0)
 
     def test_new_winner_in_resumed_segment_demotes_prior_winner_to_finalist(
         self, environment, source_run, user, storage
