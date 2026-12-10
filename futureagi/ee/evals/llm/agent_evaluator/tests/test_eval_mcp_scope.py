@@ -7,7 +7,7 @@ import pytest
 
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
-from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
+from ee.evals.llm.agent_evaluator.evaluator import EMPTY_SCOPE_NOTE, AgentEvaluator
 from ee.falcon_ai.llm_client import FalconLLMClient
 
 CONNECTOR_ID = "00000000-0000-4000-8000-0000000000c1"
@@ -24,7 +24,7 @@ def _run(**ids):
         model="turing_large",
         output_type="Pass/Fail",
         agent_mode="auto",
-        tools_config={"connectors": [CONNECTOR_ID]},
+        tools={"connectors": [CONNECTOR_ID]},
         **ids,
     )
     with (
@@ -36,8 +36,29 @@ def _run(**ids):
         ),
         patch("ee.falcon_ai.mcp_tools.load_mcp_tools", return_value=[]) as load,
     ):
-        evaluator.run()
+        load.eval_result = evaluator.run()
     return load
+
+
+@pytest.mark.django_db
+class TestEmptyScopeIsReported:
+    def test_actorless_run_says_its_tools_had_no_scope(self, organization, workspace):
+        load = _run(
+            organization_id=str(organization.id), workspace_id=str(workspace.id)
+        )
+
+        reason = load.eval_result.eval_results[0]["reason"]
+        assert EMPTY_SCOPE_NOTE in reason
+        assert reason.startswith("ok")
+
+    def test_resolved_run_carries_no_scope_note(self, organization, user, workspace):
+        load = _run(
+            organization_id=str(organization.id),
+            workspace_id=str(workspace.id),
+            user_id=str(user.id),
+        )
+
+        assert EMPTY_SCOPE_NOTE not in load.eval_result.eval_results[0]["reason"]
 
 
 @pytest.mark.django_db
@@ -57,14 +78,17 @@ class TestEvalMcpScope:
             "workspace": workspace,
         }
 
-    @pytest.mark.parametrize("workspace_id", [None, "unknown", "malformed"])
+    @pytest.mark.parametrize(
+        "workspace_id",
+        [None, str(uuid.uuid4()), "not-a-uuid"],
+        ids=["unset", "unknown", "malformed"],
+    )
     def test_unresolved_workspace_loads_no_tools(
         self, organization, user, workspace, workspace_id
     ):
-        ids = {"unknown": str(uuid.uuid4()), "malformed": "not-a-uuid"}
         load = _run(
             organization_id=str(organization.id),
-            workspace_id=ids.get(workspace_id),
+            workspace_id=workspace_id,
             user_id=str(user.id),
         )
 

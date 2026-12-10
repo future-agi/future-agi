@@ -2930,6 +2930,7 @@ class EvaluationRunner:
             "version_number": self.version_number,
             "is_futureagi": self.futureagi_eval,
             "use_working_copy": getattr(self, "use_working_copy", False),
+            "actor_user_id": getattr(self, "actor_user_id", None),
         }
         if (
             build_from_version_enabled()

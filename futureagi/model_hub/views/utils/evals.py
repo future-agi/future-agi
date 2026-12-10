@@ -224,6 +224,8 @@ def run_eval_func(
             workspace_id=workspace.id if workspace else None,
             use_working_copy=use_working_copy,
         )
+        # The authenticated user the agent evaluator's tools run as.
+        runner.actor_user_id = getattr(kwargs.get("user"), "id", None)
         # Ground-truth and feedback examples join the evaluator's message. A caller
         # that measured that message before sending passes ``with_examples=False``,
         # so what it measured is what is sent.

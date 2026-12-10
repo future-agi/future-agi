@@ -7501,6 +7501,7 @@ class TraceEvalView(APIView):
                     organization,
                     model=req.model,
                     resolved_version=resolved_version,
+                    user=request.user,
                 )
 
                 output = result.get("output", {}) if isinstance(result, dict) else {}
@@ -8223,6 +8224,7 @@ class EvalPlayGroundAPIView(APIView):
                     source=SourceChoices.EVAL_PLAYGROUND.value,
                     kb_id=kb_id,
                     workspace=request.workspace,
+                    user=request.user,
                     input_data_types=input_data_types,
                     row_context=row_context,
                     span_context=span_context,
@@ -9072,6 +9074,7 @@ class TestEvaluationTemplateAPIView(APIView):
                 test=True,
                 source="eval_playground_test",
                 workspace=workspace,
+                user=request.user,
             )
 
             return self._gm.success_response(response)

@@ -344,6 +344,7 @@ def _run_eval(
                 runtime_config=_engine_runtime_config,
                 organization_id=str(organization.id),
                 workspace_id=str(workspace.id) if workspace else None,
+                user_id=str(user.id),
             )
         )
     except Exception as e:
@@ -822,6 +823,7 @@ def _run_protect(
                     protect_runtime=True,
                     organization_id=str(organization.id),
                     workspace_id=str(workspace.id) if workspace else None,
+                    user_id=str(user.id),
                 )
             )
         except Exception as e:

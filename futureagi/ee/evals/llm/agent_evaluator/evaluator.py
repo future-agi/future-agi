@@ -116,6 +116,12 @@ def _extract_gateway_diagnostics(exc: BaseException | None) -> dict:
 
 logger = structlog.get_logger(__name__)
 
+# Added to the result when the run has no resolved user scope.
+EMPTY_SCOPE_NOTE = (
+    "Note: this run had no user scope, so its knowledge base, connector and "
+    "trace tools were not available."
+)
+
 # ── User-facing error message ────────────────────────────────────────────
 #
 # Grading failures keep a neutral public message. The evaluation boundary logs
@@ -2213,6 +2219,7 @@ class AgentEvaluator:
 
         # Build tool context from stored org/workspace
         tool_context = self._build_tool_context()
+        self._scope_note = None
 
         # Create a temporary conversation-like object
         conversation = _EvalConversation()
@@ -2354,6 +2361,21 @@ class AgentEvaluator:
                             eval_tools.append(mcp_tool)
                 except Exception as e:
                     logger.warning("Failed to load MCP connector tools for eval: %s", e)
+
+        # Knowledge base, connector and trace tools need a resolved user scope.
+        # When none resolved, say so in the result and the log.
+        wants_scoped_tools = tools_allowed and bool(
+            getattr(self, "_effective_kb_ids", [])
+            or include_trace_explorer
+            or _coerce_connector_ids(self.tools_config or {})
+        )
+        if wants_scoped_tools and tool_context.user is None:
+            self._scope_note = EMPTY_SCOPE_NOTE
+            logger.info(
+                "agent_eval_empty_tool_scope",
+                eval_id=self._current_eval_id,
+                has_user_id=bool(self.user_id),
+            )
 
         logger.info(
             "agent_eval_tools_configured",
@@ -2858,6 +2880,9 @@ class AgentEvaluator:
 
         result_value = parsed["result"]
         explanation = parsed.get("explanation", "")
+        scope_note = getattr(self, "_scope_note", None)
+        if scope_note:
+            explanation = "\n\n".join(p for p in (explanation, scope_note) if p)
 
         if self._output_type in ("score", "numeric"):
             try:

@@ -639,9 +639,13 @@ def create_eval_instance(
     is_futureagi=False,
     use_working_copy=False,
     resolved_version=_UNSET_VERSION,
+    actor_user_id=None,
 ):
     """
     Create an evaluator instance ready to call .run().
+
+    actor_user_id is the authenticated or recorded user the run acts as; an
+    agent evaluator's tool scope uses it and nothing from the caller's config.
 
     This is the single entry point for evaluator instantiation. It:
     1. Resolves the template version and applies the rollout switch
@@ -844,6 +848,20 @@ def create_eval_instance(
 
     # Remove org/workspace for evaluators that don't accept them
     eval_type_id = _template_config.get("eval_type_id", "")
+    if eval_type_id == "AgentEvaluator" and isinstance(config, dict):
+        # Tool scope comes from the template and the acting user, never from
+        # the caller's config.
+        config["user_id"] = str(actor_user_id) if actor_user_id else None
+        config["organization_id"] = (
+            str(effective_template.organization.id)
+            if effective_template.organization
+            else None
+        )
+        config["workspace_id"] = (
+            str(effective_template.workspace.id)
+            if getattr(effective_template, "workspace", None)
+            else None
+        )
     if config and eval_type_id != "AgentEvaluator":
         config.pop("organization_id", None)
         config.pop("workspace_id", None)
