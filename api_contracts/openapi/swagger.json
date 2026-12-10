@@ -90285,6 +90285,12 @@
                             "$ref": "#/definitions/ScenarioDeleteResponse"
                         }
                     },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ScenarioErrorResponse"
+                        }
+                    },
                     "404": {
                         "description": "",
                         "schema": {
