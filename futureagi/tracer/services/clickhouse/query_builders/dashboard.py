@@ -2040,11 +2040,14 @@ class DashboardQueryBuilder:
         interval = f"INTERVAL 1 {unit.upper()}"
         scan = f"usage_cross_{alias}_scan"
         latest = f"usage_cross_{alias}_latest"
-        targets = f"""
-            SELECT eval_project_id AS target_project, eval_trace_id AS target_trace,
-                   {bucket_fn}(created_at) AS target_bucket
-            FROM primary_winners
-            WHERE eval_trace_id != '' AND eval_project_id != toUUID('{NIL_UUID}')
+        # The targets are the elected primary rows, read once as the scalar
+        # companion_target_rows. Every companion and each of its reads takes
+        # them from that constant, so none repeats the primary election.
+        targets = """
+            SELECT tupleElement(target_row, 1) AS target_project,
+                   tupleElement(target_row, 2) AS target_trace,
+                   tupleElement(target_row, 3) AS target_bucket
+            FROM (SELECT arrayJoin(companion_target_rows) AS target_row)
         """
         # The trace is mutable. Use its physical witnesses to find storage keys,
         # then elect from every version of those keys before checking the stamp.
@@ -2567,7 +2570,31 @@ class DashboardQueryBuilder:
         )
         with_clause = ""
         if companion_aliases:
-            with_clause = f"WITH primary_winners AS {eval_source}\n"
+            # ClickHouse expands an ordinary CTE at every reference, so the
+            # election runs once, as a scalar, and the chart and every
+            # companion read its rows from that constant.
+            columns = (*_USAGE_EVAL_LATEST_COLUMNS, "eval_project_id")
+            elected = ", ".join(columns)
+            expanded = ", ".join(
+                f"tupleElement(winner, {index}) AS {column}"
+                for index, column in enumerate(columns, 1)
+            )
+            with_clause = f"""WITH (
+                SELECT groupArray(tuple({elected})) FROM {eval_source}
+            ) AS elected_winners,
+            primary_winners AS (
+                SELECT {expanded}
+                FROM (SELECT arrayJoin(elected_winners) AS winner)
+            ),
+            (
+                SELECT groupUniqArray(tuple(
+                    eval_project_id, eval_trace_id, {bucket_fn}(created_at)
+                ))
+                FROM primary_winners
+                WHERE eval_trace_id != ''
+                  AND eval_project_id != toUUID('{NIL_UUID}')
+            ) AS companion_target_rows
+"""
             eval_source = "primary_winners"
         query = (
             f"{with_clause}SELECT {', '.join(select_parts)}\n"

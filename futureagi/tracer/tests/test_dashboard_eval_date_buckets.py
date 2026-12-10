@@ -501,6 +501,47 @@ def test_monthly_companion_read_is_scoped_to_primary_traces(monthly_eval_buckets
     rows_read()
 
 
+def test_companion_read_does_not_repeat_the_primary_election(monthly_eval_buckets):
+    client, query = monthly_eval_buckets
+    outcome = {"type": "eval_metric", "name": SECONDARY, "output_type": "PASS_FAIL"}
+    passed = {**_filter("eval_metric", SECONDARY, "Passed"), "output_type": "PASS_FAIL"}
+    sql, params = query(
+        end=MINUTE,
+        granularity="month",
+        breakdowns=[outcome],
+        filters=[passed],
+        statement_only=True,
+    )
+
+    def rows_read():
+        rows = client.execute(sql, params, settings={"use_query_cache": 0})
+        assert [(value, label) for _, value, label in rows] == [(0.125, "Passed")]
+        return client.last_query.progress.rows
+
+    baseline = rows_read()
+    # Successful reruns of the winning trace in the same bucket, each a distinct
+    # storage key with the winner's score. The trace, bucket and companion are
+    # unchanged, so only the primary election grows.
+    reruns = 4096
+    client.execute(
+        """
+        INSERT INTO usage_apicalllog
+            (id, workspace_id, source_id, created_at, status, config, _peerdb_version)
+        SELECT 2000000 + number, seed.workspace_id, seed.source_id,
+               seed.created_at + toIntervalMicrosecond(number + 1),
+               seed.status, seed.config, 1
+        FROM (SELECT * FROM usage_apicalllog WHERE id = 1) AS seed
+        CROSS JOIN numbers(%(reruns)s)
+        """,
+        {"reruns": reruns},
+    )
+    grown = rows_read()
+    # One election reads each rerun a bounded number of times (slice, witness
+    # and version scans). Repeating it for the companion would read each rerun
+    # again several times over.
+    assert grown - baseline < 5 * reruns
+
+
 def test_bucket_uses_canonical_root(eval_buckets):
     _, query = eval_buckets
     assert query(breakdowns=[{"type": "custom_attribute", "name": "stage"}]) == [
