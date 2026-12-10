@@ -45,6 +45,7 @@ TEMPORAL_ACTIVITY_MODULES = [
     "model_hub.tasks.prompt_template_optimizer",
     "model_hub.tasks.develop_dataset",
     "model_hub.tasks.annotation_automation",
+    "model_hub.tasks.skills_hub_v11",
     "model_hub.services.dataset_imports",
     # model_hub views
     "model_hub.views.run_prompt",
@@ -84,6 +85,10 @@ TEMPORAL_ACTIVITY_MODULES = [
     "simulate.tasks.alk_sim",
     "simulate.tasks.environment_source_imports",
     "simulate.tasks.hosted_harness_usage",
+    "simulate.tasks.hosted_harness_cancel",
+    "simulate.tasks.agent_scans",
+    # The ask's job and its later settle
+    "simulate.services.ask_engine",
     "simulate.tasks.prompt_chat_usage",
     "simulate.tasks.stranded_runs_sweep",
     # voice tasks

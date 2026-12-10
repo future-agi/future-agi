@@ -39,6 +39,18 @@ test("shipped selfhost-route-policy.json compiles cleanly without a /workspace c
     ["console"],
   );
   assert.deepEqual(
+    productsForPath(policy.products, "/workspace/account-pools/models"),
+    ["console"],
+  );
+  assert.deepEqual(
+    productsForPath(policy.products, "/workspace/teammates"),
+    ["console"],
+  );
+  assert.deepEqual(
+    productsForPath(policy.products, "/workspace/teammates/123/check-in"),
+    ["console"],
+  );
+  assert.deepEqual(
     productsForPath(policy.products, "/workspace/capabilities"),
     ["platform"],
   );

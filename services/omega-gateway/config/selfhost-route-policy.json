@@ -19,6 +19,7 @@
       { "prefix": "/workspace/observe", "product": ["console", "deployments"] },
       { "prefix": "/workspace/cloud-sync", "product": ["console", "studio_tab"] },
       { "prefix": "/workspace/workforce", "product": ["console", "studio_tab"] },
+      { "prefix": "/workspace/account-pools", "product": "console" },
       { "prefix": "/workspace/agent-teams", "product": "console" },
       { "prefix": "/workspace/agent-templates", "product": "console" },
       { "prefix": "/workspace/approval-settings", "product": "console" },
@@ -44,6 +45,7 @@
       { "prefix": "/workspace/ratings", "product": "console" },
       { "prefix": "/workspace/schedules", "product": "console" },
       { "prefix": "/workspace/skills", "product": "console" },
+      { "prefix": "/workspace/teammates", "product": "console" },
       { "prefix": "/workspace/teams", "product": "console" },
       { "prefix": "/workspace/tool-policy", "product": "console" },
       { "prefix": "/workspace/triggers", "product": "console" }

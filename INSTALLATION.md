@@ -1321,10 +1321,16 @@ in this repository) and want to use it through this install. The whole path is:
    five Omega products (`console`, `sandboxes`, `deployments`, `studio_tab`,
    `hub`) by default during bootstrap and first-owner creation (opt out with
    `OMEGA_SELFHOST_DEFAULT_ADMIT=false`). To customize admission per
-   organization, grant an operator and run `manage.py omega_rollout` with an
-   explicit `--reason`:
+   organization, create a staff/superuser operator with
+   `manage.py create_user --staff --superuser` (no raw SQL or `manage.py shell`
+   required), then grant rollout operator access and run
+   `manage.py omega_rollout` with an explicit `--reason`:
 
    ```bash
+   # Bootstrap a staff/superuser operator (omit --password to be prompted):
+   docker compose exec app python manage.py create_user \
+     --email <superuser@example.com> --name "Platform Admin" --staff --superuser
+
    docker compose exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator \
      -e NO_STARTUP_DB_MUTATIONS=false app python manage.py omega_rollout \
      grant-operator --email <operator@example.com> --by <superuser@example.com> --reason "initial setup"
