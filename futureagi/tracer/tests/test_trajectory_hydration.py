@@ -758,6 +758,8 @@ def test_ch_span_reader_hydrates_get_list_and_export(settings):
             self.queries = []
 
         def query(self, sql, parameters=None, settings=None):
+            if "FROM saved_tags" in sql:
+                return SimpleNamespace(result_rows=[])
             self.queries.append((sql, parameters))
             if "FROM trajectory_items" in sql:
                 return SimpleNamespace(
@@ -1092,6 +1094,8 @@ def test_dataset_export_child_tree_and_columns_projection_hydrate_items_v1(setti
             self.queries: list[str] = []
 
         def query(self, sql, parameters=None, settings=None):
+            if "FROM saved_tags" in sql:
+                return SimpleNamespace(result_rows=[])
             self.queries.append(sql)
 
             class _Res:

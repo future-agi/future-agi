@@ -1,0 +1,270 @@
+"""Span readers show saved tags, falling back to the ingested tags.
+
+A private ClickHouse database gets the complete v2 schema; spans and saved rows
+are written to it and every span read path is run against the real tables.
+"""
+
+import json
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+
+from accounts.models.organization import Organization
+from model_hub.models.ai_model import AIModel
+from tracer.models.project import Project
+from tracer.services.clickhouse.v2 import saved_tags_writer
+from tracer.services.clickhouse.v2.physical_span_detail_reads import (
+    read_physical_span_detail,
+)
+from tracer.services.clickhouse.v2.saved_tags_writer import (
+    ENTITY_SPAN,
+    write_saved_tags,
+)
+from tracer.services.clickhouse.v2.span_reader import CHSpanReader
+from tracer.tests._ch_seed import seed_ch_spans
+
+pytestmark = pytest.mark.django_db
+
+START = datetime(2026, 11, 1, 12, tzinfo=UTC)
+
+
+@pytest.fixture(scope="module")
+def ch():
+    from conftest import (
+        _ch_test_apply_v2_schema,
+        _ch_test_owned_database,
+        _open_ch_test_http_client,
+    )
+
+    with _ch_test_owned_database("test_span_saved_tags_") as database:
+        _ch_test_apply_v2_schema(database)
+        client = _open_ch_test_http_client(database=database)
+        try:
+            yield client
+        finally:
+            client.close()
+
+
+@pytest.fixture
+def saved_ch(ch, monkeypatch):
+    monkeypatch.setattr(saved_tags_writer, "_get_client", lambda: ch)
+    monkeypatch.setattr(saved_tags_writer, "_reset_client", lambda: None)
+    return ch
+
+
+@pytest.fixture
+def reader(saved_ch):
+    span_reader = CHSpanReader.__new__(CHSpanReader)
+    span_reader._client = saved_ch
+    return span_reader
+
+
+@pytest.fixture
+def other_project(db):
+    return Project.objects.create(
+        name="Other Org Project",
+        organization=Organization.objects.create(name="Other Organization"),
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+        metadata={},
+    )
+
+
+def _seed_span(ch, project_id, span_id, *, tags=None, trace_id=None):
+    seed_ch_spans(
+        [
+            {
+                "project_id": str(project_id),
+                "trace_id": trace_id or str(uuid4()),
+                "id": span_id,
+                "parent_span_id": "",
+                "name": "collector span",
+                "status": "OK",
+                "observation_type": "unknown",
+                "service_name": "svc",
+                "start_time": START,
+                "end_time": START + timedelta(milliseconds=50),
+                "created_at": START,
+                "updated_at": START,
+                "tags": tags or [],
+            }
+        ],
+        client=ch,
+        version_from_created_at=True,
+    )
+
+
+def _save(project, span_id, tags, *, project_id=None):
+    write_saved_tags(
+        project_id=project_id or project.id,
+        entity_type=ENTITY_SPAN,
+        entity_id=span_id,
+        tags=tags,
+        organization_id=project.organization_id,
+    )
+
+
+def _tags(value):
+    return json.loads(value) if isinstance(value, str) else value
+
+
+def test_list_by_ids_shows_saved_cleared_and_ingested_tags(reader, saved_ch, project):
+    saved_id, cleared_id, plain_id = (uuid4().hex[:16] for _ in range(3))
+    _seed_span(saved_ch, project.id, saved_id, tags=["ingested"])
+    _seed_span(saved_ch, project.id, cleared_id, tags=["ingested"])
+    _seed_span(saved_ch, project.id, plain_id, tags=["ingested"])
+    _save(project, saved_id, ["a", "b"])
+    _save(project, cleared_id, [])
+
+    spans = reader.list_by_ids(
+        [saved_id, cleared_id, plain_id], project_id=str(project.id)
+    )
+
+    assert {span.id: _tags(span.tags) for span in spans} == {
+        saved_id: ["a", "b"],
+        cleared_id: [],
+        plain_id: ["ingested"],
+    }
+
+
+def test_list_by_ids_shows_saved_tags_of_a_postgres_backed_span(
+    reader, saved_ch, observation_span
+):
+    seed_ch_spans([observation_span], client=saved_ch)
+    _save(observation_span.project, observation_span.id, ["pg"])
+
+    spans = reader.list_by_ids(
+        [observation_span.id], project_id=str(observation_span.project_id)
+    )
+
+    assert [_tags(span.tags) for span in spans] == [["pg"]]
+
+
+def test_saved_tags_of_another_project_do_not_apply(
+    reader, saved_ch, project, other_project
+):
+    span_id = uuid4().hex[:16]
+    _seed_span(saved_ch, project.id, span_id, tags=["ingested"])
+    _save(project, span_id, ["foreign"], project_id=other_project.id)
+
+    spans = reader.list_by_ids([span_id], project_id=str(project.id))
+
+    assert [_tags(span.tags) for span in spans] == [["ingested"]]
+
+
+def test_get_shows_saved_tags(reader, saved_ch, project):
+    span_id = uuid4().hex[:16]
+    _seed_span(saved_ch, project.id, span_id, tags=["ingested"])
+    _save(project, span_id, ["detail"])
+
+    span = reader.get(span_id, project_id=str(project.id))
+
+    assert _tags(span.tags) == ["detail"]
+
+
+def test_list_by_trace_shows_saved_tags(reader, saved_ch, project):
+    span_id, trace_id = uuid4().hex[:16], str(uuid4())
+    _seed_span(saved_ch, project.id, span_id, tags=["ingested"], trace_id=trace_id)
+    _save(project, span_id, [])
+
+    spans = reader.list_by_trace(trace_id, project_id=str(project.id))
+
+    assert [_tags(span.tags) for span in spans] == [[]]
+
+
+def test_child_tree_shows_saved_tags_and_hides_the_lookup_key(
+    reader, saved_ch, project
+):
+    saved_id, plain_id, trace_id = uuid4().hex[:16], uuid4().hex[:16], str(uuid4())
+    _seed_span(saved_ch, project.id, saved_id, tags=["ingested"], trace_id=trace_id)
+    _seed_span(saved_ch, project.id, plain_id, tags=["ingested"], trace_id=trace_id)
+    _save(project, saved_id, ["tree"])
+
+    tree = reader.child_tree_spans_by_trace_ids([trace_id], project_id=str(project.id))
+
+    rows = {row["id"]: row for row in tree[trace_id]}
+    assert _tags(rows[saved_id]["tags"]) == ["tree"]
+    assert _tags(rows[plain_id]["tags"]) == ["ingested"]
+    assert "saved_tags_project" not in rows[saved_id]
+
+
+def test_export_shows_saved_tags(reader, saved_ch, project):
+    saved_id, cleared_id, plain_id = (uuid4().hex[:16] for _ in range(3))
+    for span_id in (saved_id, cleared_id, plain_id):
+        _seed_span(saved_ch, project.id, span_id, tags=["ingested"])
+    _save(project, saved_id, ["export"])
+    _save(project, cleared_id, [])
+
+    out = reader.export_fields_by_ids(
+        [saved_id, cleared_id, plain_id], {"tags", "name"}, project_id=str(project.id)
+    )
+
+    assert {sid: _tags(row["tags"]) for sid, row in out.items()} == {
+        saved_id: ["export"],
+        cleared_id: [],
+        plain_id: ["ingested"],
+    }
+    assert "saved_tags_project" not in out[saved_id]
+
+
+def test_export_with_project_field_shows_saved_tags(reader, saved_ch, project):
+    span_id = uuid4().hex[:16]
+    _seed_span(saved_ch, project.id, span_id, tags=["ingested"])
+    _save(project, span_id, ["export"])
+
+    out = reader.export_fields_by_ids(
+        [span_id], {"tags", "project"}, project_id=str(project.id)
+    )
+
+    assert _tags(out[span_id]["tags"]) == ["export"]
+    assert out[span_id]["project_id"] == str(project.id)
+
+
+class _Analytics:
+    """The ``execute_ch_query`` surface over the private database."""
+
+    def __init__(self, client):
+        self._client = client
+
+    def execute_ch_query(self, sql, params, settings=None):
+        result = self._client.query(sql, parameters=params, settings=settings or {})
+        return SimpleNamespace(data=list(result.named_results()), complete=True)
+
+
+def _reference(ch, project_id, span_id):
+    (trace_id, start, hour, version) = ch.query(
+        "SELECT trace_id, start_time, toStartOfHour(start_time), toString(_version) "
+        "FROM spans WHERE id = %(id)s",
+        parameters={"id": span_id},
+    ).result_rows[0]
+    return {
+        "project_id": str(project_id),
+        "trace_id": trace_id,
+        "start_hour": hour.replace(tzinfo=UTC),
+        "observation_type": "unknown",
+        "service_name": "svc",
+        "expected_start_time": start.replace(tzinfo=UTC),
+        "expected_version": version,
+    }
+
+
+@pytest.mark.parametrize(
+    ("saved", "expected"),
+    [(["physical"], ["physical"]), ([], []), (None, ["ingested"])],
+)
+def test_physical_span_detail_shows_saved_tags(saved_ch, project, saved, expected):
+    span_id = uuid4().hex[:16]
+    _seed_span(saved_ch, project.id, span_id, tags=["ingested"])
+    if saved is not None:
+        _save(project, span_id, saved)
+
+    row = read_physical_span_detail(
+        analytics=_Analytics(saved_ch),
+        span_id=span_id,
+        reference=_reference(saved_ch, project.id, span_id),
+        authorized_project_id=project.id,
+    )
+
+    assert _tags(row["tags"]) == expected
