@@ -124,6 +124,62 @@ class TestMemberRemoval:
             user=member_user, organization=organization, is_active=True
         ).exists()
 
+    @pytest.mark.parametrize("linked", [True, False], ids=["linked", "legacy"])
+    def test_removal_reaches_sibling_workspace_only_in_target_org(
+        self, auth_client, member_user, organization, user, workspace, linked
+    ):
+        membership = OrganizationMembership.objects.get(
+            user=member_user, organization=organization
+        )
+        sibling = Workspace.objects.create(
+            organization=organization, name="Sibling", created_by=user
+        )
+        seats = WorkspaceMembership.no_workspace_objects
+        sibling_seat = seats.create(
+            workspace=sibling,
+            user=member_user,
+            organization_membership=membership if linked else None,
+        )
+        other_org = Organization.objects.create(name="Other organization")
+        other_membership = OrganizationMembership.objects.create(
+            user=member_user, organization=other_org
+        )
+        other_workspace = Workspace.objects.create(
+            organization=other_org, name="Other workspace", created_by=member_user
+        )
+        other_seat = seats.create(
+            workspace=other_workspace,
+            user=member_user,
+            organization_membership=other_membership,
+        )
+
+        # The owner makes the request from the default workspace, not the sibling.
+        _remove_member(auth_client, member_user)
+
+        assert not seats.get(pk=sibling_seat.pk).is_active
+        assert seats.get(pk=other_seat.pk).is_active
+        assert seats.get(workspace=workspace, user=user).is_active
+
+    @pytest.mark.parametrize(
+        "url", ["/accounts/workspace/list/", "/accounts/workspaces/"]
+    )
+    def test_workspace_list_refuses_inactive_org_membership(
+        self, api_client, member_user, organization, url
+    ):
+        api_client.force_authenticate(user=member_user)
+        assert api_client.get(url).status_code == status.HTTP_200_OK
+
+        # An earlier removal may have left a workspace seat active.
+        membership = OrganizationMembership.objects.get(
+            user=member_user, organization=organization
+        )
+        membership.is_active = False
+        membership.save(update_fields=["is_active"])
+
+        response = api_client.get(url)
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+
     def test_remove_member_preserves_data(self, auth_client, member_user, organization):
         """Soft-delete preserves the membership row for audit/re-invite."""
         _remove_member(auth_client, member_user)
