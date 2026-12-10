@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from functools import partial
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import structlog
 from django.db import transaction
@@ -71,6 +71,9 @@ from simulate.services.hosted_harness_validation import validate_jsonb_strings
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.evaluation_denials import EvaluationDenied
 from tfc.utils.storage_client import ensure_bucket, get_storage_client
+
+if TYPE_CHECKING:
+    from simulate.services.harness_designs import DesignLaunch
 
 logger = structlog.get_logger(__name__)
 
@@ -499,12 +502,18 @@ def container_image_provenance(
         or metadata.get("source_kind") != "container_image"
     ):
         return None
-    return {
+    provenance: dict[str, Any] = {
         "image_ref": metadata.get("image_ref") or None,
         "resolved_image_digest": metadata.get("resolved_image_digest") or None,
         "runtime": metadata.get("runtime") or None,
         "inspected_at": metadata.get("inspected_at") or None,
     }
+    raw_sources = metadata.get("artifact_sources")
+    if isinstance(raw_sources, Mapping):
+        from simulate.services.harness_image_worlds import normalize_artifact_sources
+
+        provenance["artifact_sources"] = normalize_artifact_sources(raw_sources)
+    return provenance
 
 
 def _lineage(environment: HarnessEnvironmentRelease) -> str:
@@ -753,6 +762,32 @@ def register_release(
                 "The sealed releases do not match the approved source review.",
                 409,
             )
+        if (expected_ci := expected_design.get("container_image")) is not None:
+            from simulate.services.harness_image_worlds import CHECK_NAMES
+
+            meta = release.get("metadata") or {}
+            proof_checks = (meta.get("proof") or {}).get("checks") or []
+            check_by_name = {
+                str(c.get("name") or ""): bool(c.get("passed"))
+                for c in proof_checks
+                if isinstance(c, dict)
+            }
+            required_checks = set(CHECK_NAMES)
+            if (
+                meta.get("source_kind") != "container_image"
+                or meta.get("image_ref") != expected_ci.get("image_ref")
+                or meta.get("resolved_image_digest")
+                != expected_ci.get("resolved_image_digest")
+                or meta.get("source_model_fingerprint")
+                != expected_ci.get("source_model_fingerprint")
+                or not required_checks.issubset(check_by_name)
+                or not all(check_by_name.values())
+            ):
+                raise _error(
+                    "container_image_changed",
+                    "The sealed release does not match the inspected container image or failed container checks.",
+                    409,
+                )
 
     with owned_by_organization(organization), transaction.atomic():
         environment = _store_environment(organization, environment_dir, release)
@@ -954,7 +989,6 @@ def create_composition(
         ALKSimulateIngestionError,
         provision_alk_sim_run_test,
     )
-    from simulate.services.harness_scenarios import index_scenarios
     from simulate.services.harness_versioning.release_versions import (
         land_release_pair,
     )
@@ -1113,14 +1147,7 @@ def create_composition(
             ]
         )
         # The scenarios the chat and the Scenarios tab address by number (contract §7.8).
-        files = archive_files(_download(suite.object_key))
-        index_scenarios(
-            job,
-            scenario_documents(suite.manifest, files.__getitem__),
-            strict_keys=True,
-            # A reconnect to an edited suite drops the scenarios the new one doesn't have.
-            prune=bool(onto),
-        )
+        index_suite_release_scenarios(job, suite, prune=bool(onto))
         # Its releases as versions, so it can be locked; never its default pointers.
         land_release_pair(job)
         now = timezone.now()
@@ -2296,6 +2323,7 @@ def approve_adaptation(job: HostedHarnessJob) -> HostedHarnessJob:
 # A world table shown on an environment's page: its first rows, enough to see what it holds.
 _WORLD_SAMPLE_ROWS = 5
 _WORLD_SAMPLE_BYTES = 64 * 1024  # Shared by the sampled rows of all tables.
+_WORLD_SAMPLE_MAX_BYTES = 1024 * 1024
 _INTERNAL_TABLES = frozenset({POLICY_TABLE, "_alk_tool_trace", "clock"})
 
 
@@ -2456,10 +2484,6 @@ def _world_sample_cell(
             pieces.append(piece)
             if not piece:
                 break
-    except sqlite3.DataError as exc:
-        if exc.sqlite_errorcode != sqlite3.SQLITE_TOOBIG:
-            raise
-        return None
     finally:
         connection.text_factory = text_factory
     text = "".join(pieces)
@@ -2749,6 +2773,7 @@ def numeric_sample_cell_dropped(stored: Any, projected: Any) -> bool:
 
 def _world_tables(world: bytes) -> list[dict[str, Any]]:
     with _open_release_world(world) as connection:
+        connection.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, _WORLD_SAMPLE_MAX_BYTES)
         (encoding,) = connection.execute("PRAGMA encoding").fetchone()
         text_unit_bytes = 1 if encoding == "UTF-8" else 2
         tables = []
@@ -2839,13 +2864,93 @@ def _world_outputs(
     ], tables
 
 
+def _contract_tools(environment: HarnessEnvironmentRelease) -> list[dict[str, str]]:
+    """Extract `{name, description}` tool entries from a sealed environment release."""
+    return [
+        {
+            "name": (
+                tool.get("name")
+                or (
+                    tool.get("function", {}).get("name")
+                    if isinstance(tool.get("function"), dict)
+                    else ""
+                )
+                or ""
+            ),
+            "description": (
+                tool.get("description")
+                or (
+                    tool.get("function", {}).get("description")
+                    if isinstance(tool.get("function"), dict)
+                    else ""
+                )
+                or ""
+            ),
+        }
+        for tool in (environment.tools or [])
+        if isinstance(tool, dict)
+    ]
+
+
+def index_suite_release_scenarios(
+    job: HostedHarnessJob,
+    suite: HarnessSuiteRelease,
+    *,
+    prune: bool = False,
+) -> int:
+    """Index a sealed suite release's scenarios onto `job` so the Scenarios tab lists them."""
+    from simulate.services.harness_scenarios import index_scenarios
+
+    files = archive_files(_download(suite.object_key))
+    return index_scenarios(
+        job,
+        scenario_documents(suite.manifest, files.__getitem__),
+        strict_keys=True,
+        prune=prune,
+    )
+
+
+def _agent_policy_constraints(
+    environment: HarnessEnvironmentRelease,
+) -> list[str]:
+    """Extract agent-policy hard constraint strings from a sealed environment release."""
+    rules = (environment.policy or {}).get("rules") or []
+    return [
+        rule.get("text") or rule["id"]
+        for rule in rules
+        if rule.get("class") == "agent_policy"
+    ]
+
+
 def design_world_outputs(
     environment: HarnessEnvironmentRelease,
+    *,
+    include_contract: bool = False,
+    modality: str | None = None,
 ) -> list[dict[str, Any]]:
-    """What a sealed design adds to its own stage outputs: the world it sealed. Its contract,
-    scenarios and sub-goals are already there from the session's checkpoints."""
-    outputs, _tables = _world_outputs(_environment_chain(environment))
-    return outputs
+    """What a sealed design adds to its own stage outputs: the world it sealed, plus a
+    release-derived `contract` stage output when no checkpointed contract exists yet."""
+    outputs, tables = _world_outputs(_environment_chain(environment))
+    if not include_contract:
+        return outputs
+    manifest = environment.manifest if isinstance(environment.manifest, dict) else {}
+    raw_catalogue = manifest.get("catalogue")
+    catalogue: dict[str, Any] = raw_catalogue if isinstance(raw_catalogue, dict) else {}
+    summary = str(catalogue.get("summary") or "").strip()
+    contract_output: dict[str, Any] = {
+        "id": "release-contract",
+        "kind": "contract",
+        "title": "Contract",
+        "summary": environment.name,
+        "data": {
+            "one_liner": summary or f"{environment.name} environment",
+            "modality": modality or str(catalogue.get("channel") or "chat"),
+            "tools": _contract_tools(environment),
+            "hard_constraints": _agent_policy_constraints(environment),
+            "data_schema": {table["name"]: table["types"] for table in tables},
+        },
+    }
+    return [contract_output, *outputs]
 
 
 def composition_stage_outputs(
@@ -2880,7 +2985,6 @@ def composition_stage_outputs(
         label = f"Our agent ({config.get('model')})"
     else:
         label = f"{definition.agent_name if definition else 'Your agent'} ({connector})"
-    rules = (environment.policy or {}).get("rules") or []
     try:
         world, tables = _world_outputs(chain)
     except HostedHarnessError as exc:
@@ -2909,35 +3013,8 @@ def composition_stage_outputs(
                 "runtime": "our hosted agent"
                 if connector == HOSTED_AGENT
                 else f"your {connector} agent",
-                "tools": [
-                    {
-                        "name": (
-                            tool.get("name")
-                            or (
-                                tool.get("function", {}).get("name")
-                                if isinstance(tool.get("function"), dict)
-                                else ""
-                            )
-                            or ""
-                        ),
-                        "description": (
-                            tool.get("description")
-                            or (
-                                tool.get("function", {}).get("description")
-                                if isinstance(tool.get("function"), dict)
-                                else ""
-                            )
-                            or ""
-                        ),
-                    }
-                    for tool in (environment.tools or [])
-                    if isinstance(tool, dict)
-                ],
-                "hard_constraints": [
-                    rule.get("text") or rule["id"]
-                    for rule in rules
-                    if rule.get("class") == "agent_policy"
-                ],
+                "tools": _contract_tools(environment),
+                "hard_constraints": _agent_policy_constraints(environment),
                 "data_schema": {table["name"]: table["types"] for table in tables},
             },
         },
@@ -3094,6 +3171,8 @@ def customization_payload(
     name: str,
     change: str,
     idempotency_key: str,
+    source_selection: dict | None = None,
+    workspace_id=None,
 ) -> dict[str, Any]:
     """The validated hosted job payload that builds a private copy of `suite`'s world with the
     person's `change`. The builder starts from the ready world (`metadata.design.template`) and
@@ -3104,7 +3183,7 @@ def customization_payload(
     if suite.organization_id not in (None, organization.id):
         raise _error("release_not_found", "suite release not found", 404)
     change = change.strip()
-    if not change:
+    if not change and not source_selection:
         raise _error("customization_invalid", "say what should change in the copy")
     chain = _chain(suite)
     if len(chain) != 1:
@@ -3145,7 +3224,8 @@ def customization_payload(
     }
     payload["metadata"]["design"] = {
         "name": design_name(name, environment.name, idempotency_key),
-        "requirements": change,
+        "requirements": change
+        or "Customize the copy using the approved sources. Preserve unrelated rules and the source environment.",
         "modality": copy_modality(environment),
         "template": template,
     }
@@ -3160,11 +3240,24 @@ def customization_payload(
         },
         "change": change,
     }
+    if source_selection:
+        from simulate.services.harness_designs import _documents, serialize_document
+
+        documents = _documents(
+            organization,
+            source_selection["document_ids"],
+            workspace_id=workspace_id,
+            allow_duplicate_names=True,
+        )
+        payload["metadata"]["design"]["documents"] = [
+            serialize_document(one) for one in documents
+        ]
+        payload["metadata"]["design_source_selection"] = source_selection
     document: dict[str, Any] = json.loads(json.dumps(payload, default=str))
     return document
 
 
-def customization_launch_for(job: HostedHarnessJob) -> AdaptationLaunch | None:
+def customization_launch_for(job: HostedHarnessJob) -> DesignLaunch | None:
     """The releases a copy is designed from, and the design's control process."""
     if customization_of(job) is None:
         return None
@@ -3200,13 +3293,26 @@ def customization_launch_for(job: HostedHarnessJob) -> AdaptationLaunch | None:
             f"tar -xzf {DESIGN_CHECKPOINT_PATH} -C {AUTHORING_WORKSPACE} && "
             f"rm -f {DESIGN_CHECKPOINT_PATH} && {prepare_command}"
         )
-    return AdaptationLaunch(
-        uploads=tuple(uploads),
-        prepare_command=prepare_command,
+    from simulate.services.harness_designs import (
+        PRIVATE_CONTROLLER_JOB,
+        PRIVATE_SNAPSHOT,
+        DesignLaunch,
+        reviewed_design_sources,
+    )
+
+    source_uploads, source_prepare, receipt = reviewed_design_sources(job)
+    return DesignLaunch(
+        uploads=(*source_uploads, *uploads),
+        prepare_command=" && ".join([*source_prepare, prepare_command]),
         command=(
-            "python -m fi.alk.harness.design hosted --job /work/job.json "
+            f"python -m fi.alk.harness.design hosted --job {PRIVATE_CONTROLLER_JOB if receipt else '/work/job.json'} "
             f"--releases {RELEASES_ROOT} --workspace {AUTHORING_WORKSPACE}"
+            + (f" --reviewed-snapshot {PRIVATE_SNAPSHOT}" if receipt else "")
         ),
+        receipt=receipt,
+        documents=tuple(job.payload["metadata"]["design"].get("documents") or ())
+        if receipt
+        else (),
     )
 
 
@@ -3485,8 +3591,15 @@ def _customized(
             "design_attempt_mismatch", "The design output belongs to another attempt."
         )
     _check_copy_lineage(output, (customization_of(job) or {}).get("source") or {})
+    from simulate.services.harness_designs import _expected_design
+
     environment, suite = register_release(
-        output / "environment", output / "suite", organization=job.organization
+        output / "environment",
+        output / "suite",
+        organization=job.organization,
+        expected_design=_expected_design(job, result)
+        if job.payload["metadata"].get("design_source_selection")
+        else None,
     )
     return {
         "environment_release_id": str(environment.id),

@@ -22,6 +22,14 @@ It reads only: one paginated compare and one pull request lookup per member,
 newest first, stopping at the first member that rules the paid pool out; at
 most MAX_CALLS requests in all, inside DEADLINE seconds. The token goes
 only to the API, never into a log line.
+
+With --save-gate it answers a second question on the same proof: may this
+merge group save its database dump for later runs (the control job in
+backend-ci.yml)? It writes save=true only when the paid pool would be chosen,
+and save=false on anything else. A fork member could change a helper a
+migration imports, which the migrate-inputs key does not cover, and the
+control compares its dump with a migrate of the same code; so a group with a
+fork, or one this cannot read, never saves.
 """
 
 from __future__ import annotations
@@ -224,7 +232,10 @@ def decide(env, github=GitHub):
     return PAID, f"{len(numbers)} pull request(s) from {repo}: {listed}"
 
 
-def main(env=None, github=GitHub):
+SAVE_GATE = "--save-gate"
+
+
+def main(env=None, github=GitHub, argv=()):
     env = os.environ if env is None else env
     try:
         pool, reason = decide(env, github)
@@ -232,17 +243,23 @@ def main(env=None, github=GitHub):
         pool, reason = HOSTED, str(exc)
     except Exception as exc:  # noqa: BLE001 - every failure answers hosted
         pool, reason = HOSTED, f"unexpected {type(exc).__name__}"
-    print(f"::notice title=Queue runner pool::{pool}: {reason}")
+    if list(argv) == [SAVE_GATE]:
+        save = "true" if pool == PAID else "false"
+        title, line = "Database dump", f"save={save}"
+        print(f"::notice title={title}::{'saving' if pool == PAID else 'not saving'} this merge group's dump: {reason}")
+    else:
+        title, line = "Queue runner pool", f"pool={pool}"
+        print(f"::notice title={title}::{pool}: {reason}")
     output = env.get("GITHUB_OUTPUT")
     if output:
         try:
             with open(output, "a", encoding="utf-8") as handle:
-                handle.write(f"pool={pool}\n")
+                handle.write(f"{line}\n")
         except OSError as exc:
-            # No output reads as hosted in every consumer.
-            print(f"::warning title=Queue runner pool::could not write the output ({type(exc).__name__})")
+            # No output reads as hosted (no save) in every consumer.
+            print(f"::warning title={title}::could not write the output ({type(exc).__name__})")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(argv=sys.argv[1:]))

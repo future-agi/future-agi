@@ -394,7 +394,10 @@ func (h *Handlers) lookupRequestKey(rc *models.RequestContext) *authpkg.APIKey {
 // The auth plugin still performs full validation (status, expiry, IP, model access).
 // This peek is read-only and only copies the org_id; it does NOT authenticate.
 func (h *Handlers) peekKeyOrgID(rc *models.RequestContext) {
-	apiKey := h.lookupRequestKey(rc)
+	applyKeyRoutingMetadata(rc, h.lookupRequestKey(rc))
+}
+
+func applyKeyRoutingMetadata(rc *models.RequestContext, apiKey *authpkg.APIKey) {
 	if apiKey == nil {
 		return
 	}
@@ -965,11 +968,11 @@ func (h *Handlers) applyOrgModelMapOverrides(orgCfg *tenant.OrgConfig, rc *model
 // orgModelTimeout returns the timeout the request's org set for rc.Model.
 // Handlers resolve the timeout before they apply org overrides, so this reads
 // the org from the request's key instead of from rc.
-func (h *Handlers) orgModelTimeout(rc *models.RequestContext) (time.Duration, bool) {
+func (h *Handlers) orgModelTimeout(ctx context.Context, rc *models.RequestContext) (time.Duration, bool) {
 	if h.tenantStore == nil {
 		return 0, false
 	}
-	apiKey := h.lookupRequestKey(rc)
+	apiKey := h.executionKey(ctx, rc)
 	if apiKey == nil {
 		return 0, false
 	}
@@ -1103,7 +1106,7 @@ func (h *Handlers) resolveRequestedTimeout(rc *models.RequestContext, r *http.Re
 	}
 
 	// 2. Per-model timeout from the org's config.
-	if d, ok := h.orgModelTimeout(rc); ok {
+	if d, ok := h.orgModelTimeout(r.Context(), rc); ok {
 		return d
 	}
 
@@ -1210,7 +1213,8 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 
 	// Early org_id extraction: auth plugin hasn't run yet but resolveOrgConfig
 	// needs key_org_id. Peek at the API key metadata to populate it.
-	h.peekKeyOrgID(rc)
+	key := h.executionKey(ctx, rc)
+	applyKeyRoutingMetadata(rc, key)
 
 	orgID, orgCfg := h.resolveOrgConfig(rc)
 	if orgID != "" {
@@ -1251,6 +1255,12 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 			req.Model = resolved
 		}
 		matchedGroup, allowed := h.accessGroupChecker.Check(rc.Model, keyGroups)
+		if !allowed && isScheduledReplay(ctx) {
+			// The submitting key's groups no longer include the model: the
+			// gateway's own key refusal, recorded as not authorized.
+			models.WriteError(w, models.ErrForbidden(scheduled.ErrNotAuthorized.Error()))
+			return
+		}
 		if !allowed {
 			desc := h.accessGroupChecker.DescribeAllowed(keyGroups)
 			models.WriteError(w, models.ErrForbidden(
@@ -1260,6 +1270,19 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 		if matchedGroup != "" {
 			rc.SetMetadata("access_group_matched", matchedGroup)
 		}
+	}
+	rc.Flags.AccessGroupModel = rc.Model
+
+	// For a queued request, a narrowed model grant or model access group is a
+	// terminal refusal, even if routing that model would also have failed for
+	// another reason. The key is read as it is now, not as it was bound.
+	schedKey, schedRefusal := scheduledCurrentKey(ctx)
+	if schedRefusal == nil && schedKey != nil && (!schedKey.CanAccessModel(rc.Model) || h.scheduledGroupDenies(schedKey, rc.Model)) {
+		schedRefusal = models.ErrForbidden(scheduled.ErrNotAuthorized.Error())
+	}
+	if schedRefusal != nil {
+		models.WriteError(w, schedRefusal)
+		return
 	}
 
 	// 2. Provider locking — bypasses all routing if set.
@@ -1318,6 +1341,11 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if refusal := scheduledScopeRefusal(ctx, rc); refusal != nil {
+		models.WriteError(w, refusal)
+		return
+	}
+
 	// Internal service keys: skip org provider override and ACL enforcement.
 	// They resolve from global config.yaml providers only.
 	if shouldApplyOrgProviderOverride(rc) {
@@ -1362,8 +1390,10 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	// its org's providers is never mirrored: a managed key's mirrored request
 	// would not pass through the credits plugin. A mirror target outside the
 	// key's provider or model allow-list or its model access groups is skipped
-	// (mirrorTargetCheck).
-	if m := h.mirror.Load(); m != nil && len(rc.Errors) == 0 && !rc.IsStream && !h.orgProvidersOnly(ctx, rc) {
+	// (mirrorTargetCheck). A scheduled replay is never mirrored either, whether
+	// served by a provider or from the cache: that check reads the presented
+	// key, not the submitting key's grants as they are now.
+	if m := h.mirror.Load(); m != nil && len(rc.Errors) == 0 && !rc.IsStream && !h.orgProvidersOnly(ctx, rc) && !isScheduledReplay(ctx) {
 		reqCopy := *rc.Request
 
 		// Build production info for shadow result capture.
@@ -1433,6 +1463,10 @@ func (h *Handlers) unavailableModelError(rc *models.RequestContext, model string
 // build errors can carry config the caller should not see (orgProviderFor
 // logs them).
 func orgProviderError(model, providerID string, err error) *models.APIError {
+	return orgProviderErrorForSubject(fmt.Sprintf("model %q", model), providerID, err)
+}
+
+func orgProviderErrorForSubject(subject, providerID string, err error) *models.APIError {
 	var urlErr *providers.BaseURLError
 	if errors.As(err, &urlErr) {
 		status, errType, code := http.StatusForbidden, models.ErrTypePermission, "provider_base_url_blocked"
@@ -1443,15 +1477,15 @@ func orgProviderError(model, providerID string, err error) *models.APIError {
 			Status: status,
 			Type:   errType,
 			Code:   code,
-			Message: fmt.Sprintf("model %q is served by your organization's provider %q, but the gateway will not call it: %s.",
-				model, providerID, urlErr.PublicMessage()),
+			Message: fmt.Sprintf("%s is served by your organization's provider %q, but the gateway will not call it: %s.",
+				subject, providerID, urlErr.PublicMessage()),
 		}
 	}
 	return &models.APIError{
 		Status:  http.StatusBadGateway,
 		Type:    models.ErrTypeServer,
 		Code:    "provider_unavailable",
-		Message: fmt.Sprintf("model %q is served by your organization's provider %q, but the gateway could not set that provider up; check its configuration.", model, providerID),
+		Message: fmt.Sprintf("%s is served by your organization's provider %q, but the gateway could not set that provider up; check its configuration.", subject, providerID),
 	}
 }
 
@@ -1556,6 +1590,7 @@ func (h *Handlers) resolveProviderForOrg(ctx context.Context, rc *models.Request
 				rc.Provider = action.Provider
 				rc.Metadata["routing_rule"] = action.Name
 				if action.ModelOverride != "" {
+					rc.Flags.UpstreamOverride = models.UpstreamOverride{Logical: model, Upstream: action.ModelOverride}
 					return p, action.ModelOverride, nil
 				}
 				return p, model, nil
@@ -1570,7 +1605,26 @@ func (h *Handlers) resolveProviderForOrg(ctx context.Context, rc *models.Request
 	if shouldApplyOrgProviderOverride(rc) {
 		overrides = h.targetOverrides(ctx, rc, rc.Metadata["org_id"], orgCfg)
 	}
-	result, err := h.registry.ResolveForScope(model, nil, overrides.healthException())
+	// A scheduled job's routing pick is made only among the targets its key,
+	// as it is now, grants. Ordinary requests exclude nothing. A routed pick
+	// is served as it is: it is never an excluded target. When resolution
+	// fails or does not route (the model map's provider), the job is refused
+	// as not authorized exactly where resolution with nothing excluded would
+	// have gone to a provider the key does not grant; otherwise the success is
+	// served, or the failure goes on to model fallbacks, as without the
+	// exclusions. The restricted resolution and the comparison are judged
+	// from one read of the targets and their health, so a target readmitted
+	// or put in cooldown in between cannot turn a refusal into a retryable
+	// error or a fallback, or the reverse. The check is not made after a
+	// routed pick.
+	excluded, err := scheduledExcludedTargets(h.withScheduledTargetGroups(ctx, rc), h.registry, model)
+	if err != nil {
+		return nil, "", err
+	}
+	result, unrestricted, err := h.registry.ResolveForScopeWithUnrestricted(model, excluded, overrides.healthException())
+	if (err != nil || result.StrategyName == "") && scheduledResolutionRefused(unrestricted, excluded) {
+		return nil, "", models.ErrForbidden(scheduled.ErrNotAuthorized.Error())
+	}
 	if err == nil {
 		rc.Provider = result.Provider.ID()
 		p := overrides.apply(rc.Provider, result.Provider)
@@ -1579,8 +1633,12 @@ func (h *Handlers) resolveProviderForOrg(ctx context.Context, rc *models.Request
 		}
 		if result.StrategyName != "" {
 			rc.Metadata["routing_strategy"] = result.StrategyName
+		} else if result.ModelMapAfterRouting {
+			// No target could be picked; the model map's provider serves.
+			rc.Flags.ModelMapLookup = true
 		}
 		if result.ModelOverride != "" {
+			rc.Flags.UpstreamOverride = models.UpstreamOverride{Logical: model, Upstream: result.ModelOverride}
 			return p, result.ModelOverride, nil
 		}
 		return p, model, nil
@@ -1607,6 +1665,14 @@ func (h *Handlers) resolveProviderForOrg(ctx context.Context, rc *models.Request
 			orgCfg = h.tenantStore.Get(rc.Metadata["org_id"])
 			rc.AddLogSecrets(orgCfg.ProviderSecrets()...)
 		}
+		// A scheduled job's key, as it is now, is checked against each
+		// candidate before it is chosen; a provider it does not grant is
+		// excluded and the same model resolved again, so another provider of
+		// that model can still serve it. If that leaves none, the primary's own
+		// unavailability is reported below, which stays retryable: skipping a
+		// candidate does not refuse the job. A key that is gone, changed or
+		// inactive refuses the job. This check passes every candidate of an
+		// ordinary request.
 		for _, fbModel := range effectiveFallbacks.GetChain(model) {
 			// The key's own model and provider limits are checked here. The
 			// pre-plugins have not run yet, so Engine.Process applies their
@@ -1618,14 +1684,20 @@ func (h *Handlers) resolveProviderForOrg(ctx context.Context, rc *models.Request
 			excluded := make(map[string]bool)
 			for ctx.Err() == nil {
 				p, id, upstream, ok := h.resolveFallbackProviderExcluding(ctx, rc.Metadata["org_id"], orgCfg, rc, fbModel, excluded)
-				if !ok {
+				if !ok || excluded[id] {
 					break
 				}
-				if !h.keyProviderAllowed(rc, id) {
+				refusal, stop := scheduledCandidateRefusal(ctx, fbModel, upstream, id, h.scheduledGroupsFor(fbModel))
+				if stop {
+					return nil, "", refusal
+				}
+				if refusal != nil || !h.keyProviderAllowed(rc, id) {
 					excluded[id] = true
 					continue
 				}
 				rc.Provider = id
+				rc.Flags.UpstreamOverride = models.UpstreamOverride{Logical: fbModel, Upstream: upstream}
+				rc.Flags.FallbackAccessGroupModel = fbModel
 				rc.FallbackModel = fbModel
 				rc.FallbackRefusal = primaryErr
 				rc.Flags.FallbackUsed = true
@@ -1644,10 +1716,17 @@ func (h *Handlers) resolveProviderForOrg(ctx context.Context, rc *models.Request
 // dispatchChat records translation decisions for this physical attempt and pins
 // price and attribution to the adapter that actually served the response.
 func (h *Handlers) dispatchChat(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, p providers.Provider) error {
+	if refusal := h.scheduledDispatchRefusal(ctx, rc); refusal != nil {
+		return routing.RejectDispatch(refusal)
+	}
 	noteRouteDrops(w, rc, p, rc.Request)
+	markScheduledDispatch(ctx)
 	resp, err := h.callChatProvider(ctx, p, rc.Request)
 	if err != nil {
-		return err
+		if routing.IsGatewayToolRefusal(err) {
+			recordScheduledToolRefusal(ctx, err)
+		}
+		return scheduledUpstreamError(ctx, err)
 	}
 	pinPriceTable(rc, p)
 	rc.ServedBy = p
@@ -1663,7 +1742,10 @@ func (h *Handlers) handleNonStream(ctx context.Context, w http.ResponseWriter, r
 	// it; the later fallbacks are then tried here instead of failing.
 	rc.FallbackCandidates = h.fallbackCandidates(rc)
 
-	if effectiveFailover != nil && effectiveFailover.IsEnabled() && h.registry.Router() != nil && h.registry.Router().HasTargets(rc.Model) {
+	// A scheduled replay resolved to the model map's provider is dispatched
+	// to it directly: failover would re-pick only among the routing targets,
+	// none of which could be picked.
+	if effectiveFailover != nil && effectiveFailover.IsEnabled() && h.registry.Router() != nil && h.registry.Router().HasTargets(rc.Model) && !keepsModelMapProvider(ctx, rc) {
 		h.handleNonStreamWithFailover(ctx, w, rc, effectiveFailover, orgCfg)
 		return
 	}
@@ -1724,6 +1806,8 @@ func (h *Handlers) handleNonStream(ctx context.Context, w http.ResponseWriter, r
 
 func (h *Handlers) handleNonStreamWithFailover(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, fo *routing.Failover, orgCfg *tenant.OrgConfig) {
 	originalModel := rc.Request.Model
+	originalOverride := rc.Flags.UpstreamOverride
+	originalGroupModel := rc.Flags.FallbackAccessGroupModel
 	boundFallback := rc.FallbackModel
 	registry := fo.CircuitBreakers()
 	var servingProvider providers.Provider
@@ -1748,15 +1832,20 @@ func (h *Handlers) handleNonStreamWithFailover(ctx context.Context, w http.Respo
 				return h.callProvider(ctx, registry, rc, p, func() error { return call(ctx, p) })
 			})
 		}
-		foResult, err := h.executeProviderFailover(ctx, rc, fo, orgCfg, func(ctx context.Context, providerID string, p providers.Provider, modelOverride string) error {
+		foResult, err := h.executeProviderFailover(h.withScheduledTargetGroups(ctx, rc), rc, fo, orgCfg, func(ctx context.Context, providerID string, p providers.Provider, modelOverride string) error {
 			// Reset for this attempt.
 			rc.Provider = providerID
 			rc.Response = nil
 			rc.ResolvedModel = ""
 			if modelOverride != "" {
 				rc.Request.Model = modelOverride
+				// A routing target's override serves the same logical model.
+				rc.Flags.UpstreamOverride = models.UpstreamOverride{Logical: rc.Model, Upstream: modelOverride}
+				rc.Flags.FallbackAccessGroupModel = ""
 			} else {
 				rc.Request.Model = originalModel
+				rc.Flags.UpstreamOverride = originalOverride
+				rc.Flags.FallbackAccessGroupModel = originalGroupModel
 			}
 
 			return call(ctx, p)
@@ -1903,6 +1992,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
 		originalModel := rc.Request.Model
+		originalGroupModel := rc.Flags.FallbackAccessGroupModel
 		tryModelFallbacks := func(firstErr error) error {
 			return h.callModelFallbacks(ctx, rc, orgCfg, originalModel, firstErr, effectiveFailover != nil && effectiveFailover.ShouldFailover(firstErr) && !isGatewayToolRequestError(firstErr), func(p providers.Provider) error {
 				return openAdmittedStream(ctx, p)
@@ -1917,12 +2007,14 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 		}
 
 		if effectiveFailover != nil && effectiveFailover.IsEnabled() && h.registry.Router() != nil && h.registry.Router().HasTargets(rc.Model) {
-			result, err := h.executeProviderFailover(ctx, rc, effectiveFailover, orgCfg, func(callCtx context.Context, id string, p providers.Provider, modelOverride string) error {
+			result, err := h.executeProviderFailover(h.withScheduledTargetGroups(ctx, rc), rc, effectiveFailover, orgCfg, func(callCtx context.Context, id string, p providers.Provider, modelOverride string) error {
 				rc.Provider = id
 				if modelOverride != "" {
 					rc.Request.Model = modelOverride
+					rc.Flags.FallbackAccessGroupModel = ""
 				} else {
 					rc.Request.Model = originalModel
+					rc.Flags.FallbackAccessGroupModel = originalGroupModel
 				}
 				return openStream(callCtx, p)
 			}, &lease)

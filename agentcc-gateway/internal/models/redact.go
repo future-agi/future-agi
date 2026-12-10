@@ -48,8 +48,14 @@ var keyShapes = regexp.MustCompile(tokenStart + `(?:` +
 // wherever their underscores fall.
 var bearerToken = regexp.MustCompile(`(?i)` + tokenStart + `(bearer\s+)[A-Za-z0-9._~+/\-]{16,}=*`)
 
-// namedSecret is a credential to remove from a message: the value itself and,
-// when it differs, the form a JSON string holds it in.
+// namedSecret matches a registered value byte for byte, either as supplied or
+// as encoding/json writes it inside a string. Add another spelling only when
+// an upstream error demonstrates it; preserve the diagnostic outside matches.
+//
+// The card and its comments cite no provider error showing plus-for-space
+// without percent escapes, base64, HTML entities, %uXXXX escapes, case folding,
+// mixed JSON- and percent-escaped slashes, or JSON Unicode escapes for plus,
+// equals, or apostrophe. None of these forms warrants an additional spelling.
 type namedSecret struct {
 	raw     string
 	escaped string // "" when the JSON-escaped form is the value itself

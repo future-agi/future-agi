@@ -699,7 +699,9 @@ def test_world_preview_keeps_jsonb_storable_siblings(tmp_path, monkeypatch):
     assert table["rows"] == 1
 
 
-def test_world_preview_keeps_other_values_after_oversize_cell(tmp_path):
+def test_world_preview_is_refused_whole_when_a_cell_exceeds_the_length_limit(
+    tmp_path, monkeypatch
+):
     path = tmp_path / "world.sqlite"
     with closing(sqlite3.connect(path, isolation_level=None)) as connection:
         connection.execute('CREATE TABLE items (body TEXT, "item""name" TEXT)')
@@ -709,11 +711,15 @@ def test_world_preview_keeps_other_values_after_oversize_cell(tmp_path):
             [("x" * (1024 * 1024 + 1), "z"), ("short", "a")],
         )
 
-    (table,) = _world_tables(path.read_bytes())
-    assert table["columns"] == ["body", 'item"name']
-    assert table["types"] == {"body": "TEXT", 'item"name': "TEXT"}
-    assert table["rows"] == 2
-    assert table["sample"] == [[None, "z"], ["short", "a"]]
+    with pytest.raises(HostedHarnessError) as refused:
+        _world_tables(path.read_bytes())
+    assert refused.value.code == "release_invalid"
+    assert isinstance(refused.value.__cause__, sqlite3.DataError)
+    assert refused.value.__cause__.sqlite_errorcode == sqlite3.SQLITE_TOOBIG
+
+    # No partial preview: the release shows no world, only what it can still read.
+    release = _template_release(path.read_bytes(), monkeypatch)
+    assert harness_releases._world_outputs([release]) == ([], [])
 
 
 def test_world_preview_preserves_without_rowid_records_across_index_orders(tmp_path):

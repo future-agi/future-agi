@@ -509,6 +509,7 @@ def seed_environment(
     editable_scenarios=False,
     must_pass_keys=None,
     use_cases=None,
+    suggested_evals=None,
 ):
     """A completed, backfilled Environment of ``refunds`` + ``lookups`` scenarios; ``trial`` picks a
     ``TRIAL_STATES`` variant for its finished trial.
@@ -604,6 +605,9 @@ def seed_environment(
         "authoring_object_key": object_key,
         "authoring_revision": authoring_content_digest(body),
     }
+    # What a build leaves for the detail's evaluations.suggested (harness_eval_suggestions.suggested_evals).
+    if suggested_evals:
+        payload["metadata"]["suggested_evals"] = list(suggested_evals)
     environment.payload = payload
     environment.name = f"e2e-harness-{suffix}"
     environment.state = HostedHarnessJob.State.COMPLETED

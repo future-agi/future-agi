@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import pytest
 from django.db import connection, connections, transaction
+from django.db.models import QuerySet
 from rest_framework.test import APIClient
 
 from accounts.models import Organization
@@ -405,24 +406,39 @@ def test_reordering_inline_policies_with_one_id_keeps_each_identity(
 
 @pytest.mark.parametrize("url", [UPDATE, TOGGLE])
 @pytest.mark.parametrize("turn_on", [False, True])
-def test_gateway_edit_uses_the_last_rule_of_a_name(
+def test_gateway_edit_of_a_name_stored_twice_is_refused(
     auth_client: APIClient, organization: Organization, url: str, turn_on: bool
 ) -> None:
     shadow = {"name": NAME, "enabled": turn_on, "config": {"eval_id": "shadow"}}
     winner = {"name": NAME, "enabled": not turn_on}
     _seed(organization, {"rules": [shadow, winner]})
-    _post(
-        auth_client,
-        organization,
-        url,
-        _request(url, NAME, {"enabled": turn_on}, {}),
-        error_at="guardrails.rules[1].config.eval_ids" if turn_on else None,
-    )
+    payload = _request(url, NAME, {"enabled": turn_on}, {})
+    if turn_on:
+        # The edit lands on the last rule, which has no Protect Template.
+        _post(
+            auth_client,
+            organization,
+            url,
+            payload,
+            error_at="guardrails.rules[1].config.eval_ids",
+        )
+    else:
+        versions = AgentccOrgConfig.no_workspace_objects.filter(
+            organization=organization
+        )
+        with patch("agentcc.views.gateway.push_org_config", return_value=True) as push:
+            response = auth_client.post(url, payload, format="json")
+        assert response.status_code == 400, response.json()
+        assert "name one check twice" in str(response.json())
+        assert NAME in str(response.json())
+        assert list(versions.values_list("version", "is_active")) == [(1, True)]
+        push.assert_not_called()
     active = AgentccOrgConfig.no_workspace_objects.get(
         organization=organization, is_active=True
     )
-    assert active.guardrails["rules"][0] == shadow
-    assert _transform_guardrails(active.guardrails)["checks"][NAME]["enabled"] is False
+    assert active.guardrails["rules"] == [shadow, winner]
+    # Until the stored copy is removed, the check runs while either rule is on.
+    assert _transform_guardrails(active.guardrails)["checks"][NAME]["enabled"] is True
 
 
 @pytest.mark.django_db(transaction=True)
@@ -476,6 +492,44 @@ def test_create_relocks_active_version_after_an_overlapping_save(
     assert active.version == 3
     assert active.guardrails["fail_open"] is True
     assert active.guardrails["checks"] == guardrails["checks"]
+
+
+def test_create_returns_conflict_after_relock_cap(
+    auth_client: APIClient, organization: Organization
+) -> None:
+    _seed(organization, {})
+    versions = AgentccOrgConfig.no_workspace_objects.filter(organization=organization)
+    policies = AgentccGuardrailPolicy.no_workspace_objects.filter(
+        organization=organization
+    )
+    assert not policies.exists()
+    first = QuerySet.first
+    attempts = 0
+
+    def miss_active_lock(queryset):
+        nonlocal attempts
+        if queryset.model is AgentccOrgConfig and queryset.query.select_for_update:
+            attempts += 1
+            if attempts > 4:
+                pytest.fail("Expected at most four active version lock attempts")
+            if attempts == 1:
+                assert policies.using(queryset.db).exists()
+            # The lock misses the replaced row; the next statement sees an active row.
+            return None
+        return first(queryset)
+
+    check = {"enabled": True, "config": {"eval_ids": ["7"]}}
+    with patch.object(QuerySet, "first", miss_active_lock), patch(ORG_PUSH) as push:
+        response = auth_client.post(
+            ORG, {"guardrails": {"checks": {NAME: check}}}, format="json"
+        )
+
+    assert attempts == 4
+    assert response.status_code == 409, response.json()
+    assert "retry" in response.json()["message"].lower()
+    assert list(versions.values_list("version", "is_active")) == [(1, True)]
+    assert not policies.exists()
+    push.assert_not_called()
 
 
 def test_checks_map_key_names_the_check(
