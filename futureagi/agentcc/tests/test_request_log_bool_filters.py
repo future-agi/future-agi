@@ -38,7 +38,7 @@ class TestRequestLogBooleanFilters:
             request_id="req-flagged",
             model="gpt-4",
             status_code=500,
-            **{field: True for field in FLAG_FIELDS},
+            **dict.fromkeys(FLAG_FIELDS, True),
         )
         plain = AgentccRequestLog.objects.create(
             organization=organization,
@@ -46,7 +46,7 @@ class TestRequestLogBooleanFilters:
             request_id="req-plain",
             model="gpt-4",
             status_code=200,
-            **{field: False for field in FLAG_FIELDS},
+            **dict.fromkeys(FLAG_FIELDS, False),
         )
         return flagged, plain
 
