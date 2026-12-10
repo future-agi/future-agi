@@ -395,11 +395,14 @@ def _session_sub_goals(
 
 def _hosted_sub_goals(
     execution: HostedHarnessExecution,
+    *,
+    lock=None,
 ) -> tuple[dict[str, bool | None], dict[str, str]]:
     """Extract ``(sub_goals, sub_goal_reasons)`` from a hosted episode's receipt."""
     receipt = getattr(execution, "receipt", None)
     if receipt is None:
         return {}, {}
+    allow_reasons = rl_sessions.allows_failure_sentences_for_lock(lock)
     body = receipt.body or {}
     goals: dict[str, bool | None] = {}
     reasons: dict[str, str] = {}
@@ -411,9 +414,10 @@ def _hosted_sub_goals(
             continue
         held = goal.get("held")
         goals[str(name)] = held if isinstance(held, bool) else None
-        reason = goal.get("reason")
-        if reason is not None and str(reason).strip():
-            reasons[str(name)] = str(reason)
+        if allow_reasons:
+            reason = goal.get("reason")
+            if reason is not None and str(reason).strip():
+                reasons[str(name)] = str(reason)
     return goals, reasons
 
 
@@ -593,7 +597,7 @@ def scenarios(
 
     for session in sessions:
         key = session.task
-        if train_keys and key not in train_keys:
+        if key not in train_keys:
             continue
         _, scored, passed, _ = _session_result(session)
         goals, reasons = _session_sub_goals(session) if scored else ({}, {})
@@ -603,10 +607,12 @@ def scenarios(
 
     for run, execution in executions:
         key = execution.source_scenario.scenario_key
-        if train_keys and key not in train_keys:
+        if key not in train_keys:
             continue
         _, _, scored, passed, _ = _hosted_result(run, execution)
-        goals, reasons = _hosted_sub_goals(execution) if scored else ({}, {})
+        goals, reasons = (
+            _hosted_sub_goals(execution, lock=target.lock) if scored else ({}, {})
+        )
         opened = (
             execution.created_at.isoformat()
             if getattr(execution, "created_at", None)
@@ -693,6 +699,8 @@ def _aggregate_rules(
     sessions: list[RlSession],
     executions: list[tuple[HostedHarnessJob, HostedHarnessExecution]],
     train_keys: set[str],
+    *,
+    lock=None,
 ) -> dict[str, dict[str, Any]]:
     stats: dict[str, dict[str, Any]] = {}
 
@@ -714,7 +722,7 @@ def _aggregate_rules(
                     bucket["sentences"].append(sentence)
 
     for session in sessions:
-        if train_keys and session.task not in train_keys:
+        if session.task not in train_keys:
             continue
         _, scored, _, _ = _session_result(session)
         if not scored:
@@ -724,12 +732,12 @@ def _aggregate_rules(
 
     for run, execution in executions:
         key = execution.source_scenario.scenario_key
-        if train_keys and key not in train_keys:
+        if key not in train_keys:
             continue
         _, _, scored, _, _ = _hosted_result(run, execution)
         if not scored:
             continue
-        goals, reasons = _hosted_sub_goals(execution)
+        goals, reasons = _hosted_sub_goals(execution, lock=lock)
         _record(key, goals, reasons)
 
     return stats
@@ -753,7 +761,9 @@ def _previous_run_rule_rates(
         )
         if prev_run is None:
             return {}
-        prev_stats = _aggregate_rules([], _executions_for_runs([prev_run]), train_keys)
+        prev_stats = _aggregate_rules(
+            [], _executions_for_runs([prev_run]), train_keys, lock=target.lock
+        )
         return {
             rule: bucket["passed"] / bucket["checked"]
             for rule, bucket in prev_stats.items()
@@ -785,7 +795,10 @@ def _previous_run_rule_rates(
             else []
         )
         prev_stats = _aggregate_rules(
-            prev_sessions, _executions_for_runs(prev_runs), train_keys
+            prev_sessions,
+            _executions_for_runs(prev_runs),
+            train_keys,
+            lock=target.lock,
         )
         return {
             rule: bucket["passed"] / bucket["checked"]
@@ -815,7 +828,7 @@ def pass_rules(
     executions = _executions_for_runs(runs)
     train_keys = _train_scenario_keys(target)
 
-    stats = _aggregate_rules(sessions, executions, train_keys)
+    stats = _aggregate_rules(sessions, executions, train_keys, lock=target.lock)
     prev_rates = _previous_run_rule_rates(target, run_filter, train_keys)
     goal_meta = _sub_goal_metadata(target)
 
@@ -929,7 +942,7 @@ def attempts(
 
     rows: list[dict[str, Any]] = []
     for session in sessions:
-        if train_keys and session.task not in train_keys:
+        if session.task not in train_keys:
             continue
         if scenario_filter and session.task != scenario_filter:
             continue
@@ -967,7 +980,7 @@ def attempts(
 
     for run, execution in executions:
         key = execution.source_scenario.scenario_key
-        if train_keys and key not in train_keys:
+        if key not in train_keys:
             continue
         if scenario_filter and key != scenario_filter:
             continue
@@ -1027,7 +1040,7 @@ def _resolve_attempt(
         if session is None:
             raise _attempt_not_found()
         train_keys = _train_scenario_keys(target)
-        if train_keys and session.task not in train_keys:
+        if session.task not in train_keys:
             raise _attempt_not_found()
         return "outside_agent", session, None
 
@@ -1048,7 +1061,7 @@ def _resolve_attempt(
         if execution is None:
             raise _attempt_not_found()
         train_keys = _train_scenario_keys(target)
-        if train_keys and execution.source_scenario.scenario_key not in train_keys:
+        if execution.source_scenario.scenario_key not in train_keys:
             raise _attempt_not_found()
         return "hosted_agent", None, (execution.job, execution)
 
@@ -1226,7 +1239,7 @@ def attempt_detail(
     run, execution = hosted_pair
     key = execution.source_scenario.scenario_key
     result_label, value, _, _, not_scored_reason = _hosted_result(run, execution)
-    goals, reasons = _hosted_sub_goals(execution)
+    goals, reasons = _hosted_sub_goals(execution, lock=target.lock)
     rules = [
         {
             "rule": rule,
@@ -1381,7 +1394,7 @@ def run_logs(
     logged_sessions = [
         s
         for s in sessions
-        if s.log_key and (not train_keys or s.task in train_keys)
+        if s.log_key and s.task in train_keys
     ]
     for session in logged_sessions:
         result_label, _, _, _ = _session_result(session)
@@ -1407,7 +1420,7 @@ def run_logs(
         ex.call_execution_id
         for _, ex in executions
         if ex.call_execution_id is not None
-        and (not train_keys or ex.source_scenario.scenario_key in train_keys)
+        and ex.source_scenario.scenario_key in train_keys
     ]
     if call_ids:
         log_counts = {

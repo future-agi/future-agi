@@ -1557,3 +1557,104 @@ def test_ready_suite_all_endpoints_isolation_and_leak_prevention(
     assert other_client.get(f"{base}/attempts/s_{s_tr.id}/log/").status_code == 404
     assert other_client.get(f"{base}/runs/tr_{tr.id}/logs/").status_code == 404
 
+
+def test_hosted_failure_sentences_withheld_for_ready_derived_lock(
+    lock, user, workspace
+):
+    from simulate.models import HarnessEnvironmentRelease, HarnessSuiteRelease
+    from simulate.services.harness_versioning.locked_versions import (
+        locked_version_splits,
+    )
+
+    env_rel = HarnessEnvironmentRelease.no_workspace_objects.create(
+        organization=None,
+        digest="sha256:" + "c" * 64,
+        name="ready-derived-env",
+        object_key="ready/derived-env",
+        manifest={},
+    )
+    suite_rel = HarnessSuiteRelease.no_workspace_objects.create(
+        organization=None,
+        digest="sha256:" + "d" * 64,
+        name="ready-derived-suite",
+        environment=env_rel,
+        object_key="ready/derived-suite",
+        manifest={},
+    )
+    lock.ready_release = suite_rel
+    lock.save(update_fields=["ready_release"])
+
+    splits = locked_version_splits(lock.id).splits
+    sc = next(k for k, v in splits.items() if v == TaskSplit.TRAIN)
+    run, execs = _create_hosted_run(lock, scenario_keys=[sc])
+    ex = execs[0]
+    _attach_receipt(
+        ex,
+        passed=False,
+        sub_goals=[{"name": "g1", "held": False, "reason": "Hidden catalogue detail"}],
+    )
+
+    client = _user_client(workspace, user)
+    base = f"/simulate/api/rl-ui/{lock.environment_id}"
+
+    sc_res = client.get(f"{base}/scenarios/")
+    assert sc_res.status_code == 200
+    row = next(r for r in sc_res.json()["results"] if r["scenario"] == sc)
+    assert row["most_common_failure"]["rule"] == "g1"
+    assert row["most_common_failure"]["sentence"] is None
+
+    rules_res = client.get(f"{base}/pass-rules/")
+    assert rules_res.status_code == 200
+    assert rules_res.json()["results"][0]["common_sentence"] is None
+
+    detail_res = client.get(f"{base}/attempts/e_{ex.call_execution_id}/")
+    assert detail_res.status_code == 200
+    assert detail_res.json()["rules"][0]["sentence"] is None
+
+
+def test_empty_roster_fails_closed_across_all_endpoints(
+    lock, user, workspace, monkeypatch
+):
+    from simulate.services import rl_ui
+
+    monkeypatch.setattr(rl_ui, "_train_scenario_keys", lambda _target: set())
+    now = timezone.now()
+    s = RlSession.no_workspace_objects.create(
+        organization=workspace.organization,
+        workspace=workspace,
+        locked_version=lock,
+        sandbox_token="tok",
+        last_seen_at=now,
+        expires_at=now + timedelta(hours=1),
+        task="ghost_task",
+        split=TaskSplit.TRAIN,
+        finished_at=now,
+        reward=0.0,
+        grading={"graded": True, "observations": {"sub_goals": {"g1": False}}},
+        log_key=f"rl-logs/{workspace.organization_id}/ghost.jsonl",
+    )
+    run, execs = _create_hosted_run(lock, scenario_keys=["ghost_task"])
+    ex = execs[0]
+    _attach_receipt(ex, passed=False, sub_goals=[{"name": "g1", "held": False}])
+    CallLogEntry.objects.create(
+        call_execution=ex.call_execution,
+        source=CallLogEntry.LogSource.CUSTOMER,
+        logged_at=now,
+        level=40,
+        severity_text="ERROR",
+        body="ghost log",
+        payload={},
+    )
+
+    client = _user_client(workspace, user)
+    base = f"/simulate/api/rl-ui/{lock.environment_id}"
+
+    assert client.get(f"{base}/scenarios/").json()["count"] == 0
+    assert client.get(f"{base}/pass-rules/").json() == {"results": []}
+    assert client.get(f"{base}/attempts/").json()["count"] == 0
+    assert client.get(f"{base}/attempts/s_{s.id}/").status_code == 404
+    assert client.get(f"{base}/attempts/e_{ex.call_execution_id}/").status_code == 404
+    assert client.get(f"{base}/runs/untagged/logs/").json()["count"] == 0
+    assert client.get(f"{base}/runs/hr_{run.id}/logs/").json()["count"] == 0
+
+
