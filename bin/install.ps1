@@ -654,7 +654,13 @@ if ($WipeVolumes) {
       $downExit = $LASTEXITCODE
     } finally {
       # Back to what the shell had: removed when it had none.
-      if ($renderComposeFile) { [Environment]::SetEnvironmentVariable('COMPOSE_FILE', $savedComposeFile) }
+      if ($renderComposeFile) {
+        if ($null -eq $savedComposeFile) {
+          Remove-Item Env:COMPOSE_FILE -ErrorAction SilentlyContinue
+        } else {
+          $env:COMPOSE_FILE = $savedComposeFile
+        }
+      }
     }
     if ($downExit -ne 0) {
       Die "Could not stop the existing Compose project before the requested volume wipe."
