@@ -4125,7 +4125,6 @@ export const DeploymentInfoResultApiMode = {
 export interface SdkUrlsApi {
   /** @minLength 1 */
   api_url: string;
-  /** @minLength 1 */
   traces_url: string;
 }
 
@@ -25372,6 +25371,13 @@ export interface AgentMustPassSummaryApi {
   readonly environments?: readonly AgentMustPassEnvironmentApi[];
 }
 
+export interface AgentTracingSetupApi {
+  readonly entry?: string | null;
+  readonly instrumentor_packages?: readonly string[];
+  readonly github_write_access?: boolean;
+  readonly github_app_configured?: boolean;
+}
+
 export interface AgentDefinitionDetailResponseApi {
   readonly id?: string;
   /**
@@ -25454,6 +25460,7 @@ export interface AgentDefinitionDetailResponseApi {
   readonly source_checked_at?: string;
   readonly source_check_interval_seconds?: number;
   must_pass_summary?: AgentMustPassSummaryApi;
+  tracing_setup?: AgentTracingSetupApi;
 }
 
 export type AgentBuildPreflightCheckApiStatus =
@@ -31540,6 +31547,10 @@ export interface HarnessEnvironmentAgentApi {
   active_version: string;
 }
 
+export type HarnessReleaseContainerImageApiArtifactSources = {
+  [key: string]: string;
+};
+
 export interface HarnessReleaseContainerImageApi {
   /** @minLength 1 */
   image_ref: string;
@@ -31549,6 +31560,7 @@ export interface HarnessReleaseContainerImageApi {
   runtime: string;
   /** @minLength 1 */
   inspected_at: string;
+  artifact_sources?: HarnessReleaseContainerImageApiArtifactSources;
 }
 
 export type HarnessEnvironmentConnectApiState =
@@ -35076,6 +35088,20 @@ export interface RunStopApi {
   cleanup_grace_minutes: number;
 }
 
+/**
+ * Why a failed or cancelled run ended (stopped, timed_out, usage_limit, platform_error, could_not_start); null for live, completed, or unclassified runs.
+ */
+export type RunExecutionApiStatusReason =
+  (typeof RunExecutionApiStatusReason)[keyof typeof RunExecutionApiStatusReason];
+
+export const RunExecutionApiStatusReason = {
+  stopped: "stopped",
+  timed_out: "timed_out",
+  usage_limit: "usage_limit",
+  platform_error: "platform_error",
+  could_not_start: "could_not_start",
+} as const;
+
 export interface RunResumeEntryApi {
   at: string;
   by: string;
@@ -35218,6 +35244,8 @@ export interface RunExecutionApi {
    */
   build_notice?: string;
   stop?: RunStopApi;
+  /** Why a failed or cancelled run ended (stopped, timed_out, usage_limit, platform_error, could_not_start); null for live, completed, or unclassified runs. */
+  status_reason?: RunExecutionApiStatusReason;
   selected_scenario_keys?: string[];
   /** @minimum 1 */
   trials?: number;
@@ -39741,6 +39769,10 @@ export type HarnessImageWorldResponseApiStagesItem = { [key: string]: string };
 
 export type HarnessImageWorldResponseApiNotReadItem = { [key: string]: string };
 
+export type HarnessImageWorldResponseApiArtifactSources = {
+  [key: string]: unknown;
+};
+
 export type HarnessImageWorldResponseApiReviews = { [key: string]: boolean };
 
 export type HarnessImageWorldResponseApiChecks = { [key: string]: string };
@@ -39759,14 +39791,15 @@ export interface HarnessImageWorldResponseApi {
   runtime: string;
   probe_source: string;
   resolved_image_digest: string;
-  /** @minLength 1 */
-  status: string;
+  readonly status?: string;
+  readonly design_job_id?: string;
   tables: HarnessImageWorldResponseApiTablesItem[];
   tools: HarnessImageWorldResponseApiToolsItem[];
   personal_data: HarnessImageWorldResponseApiPersonalDataItem[];
   relationships: HarnessImageWorldResponseApiRelationshipsItem[];
   stages: HarnessImageWorldResponseApiStagesItem[];
   not_read: HarnessImageWorldResponseApiNotReadItem[];
+  readonly artifact_sources?: HarnessImageWorldResponseApiArtifactSources;
   reviews: HarnessImageWorldResponseApiReviews;
   checks: HarnessImageWorldResponseApiChecks;
   check_details: HarnessImageWorldResponseApiCheckDetails;
@@ -39797,12 +39830,12 @@ export interface HarnessImageWorldRegistryAuthApi {
 
 export interface HarnessImageWorldInspectRequestApi {
   /**
-   * Pinned OCI image reference with lowercase @sha256:<64-hex> digest.
+   * OCI image reference pinned with @sha256:<64-hex> or a tagged ref (resolved and pinned to its digest during inspect).
    * @maxLength 1024
    */
   image_ref: string;
   /**
-   * Container world runtime (postgres_rest, mysql_rest, sqlite_mcp).
+   * Container world runtime (auto, postgres_rest, postgres_mcp, mysql_rest, mysql_mcp, sqlite_rest, sqlite_mcp).
    * @maxLength 64
    */
   runtime: string;
@@ -39814,6 +39847,31 @@ export interface HarnessImageWorldInspectRequestApi {
    */
   name?: string;
   registry_auth?: HarnessImageWorldRegistryAuthApi;
+  /**
+   * Optional customer-supplied OpenAPI spec (JSON or YAML string); marked 'supplied' in review and sealed metadata.
+   * @maxLength 5242880
+   */
+  openapi_spec?: string;
+  /**
+   * Optional customer-supplied MCP tools definition (JSON string); marked 'supplied' in review and sealed metadata.
+   * @maxLength 5242880
+   */
+  mcp_tools?: string;
+  /**
+   * Optional customer-supplied SQL DDL dump (schema only; row values are never kept); marked 'supplied' in review and sealed metadata.
+   * @maxLength 5242880
+   */
+  schema_sql?: string;
+}
+
+export interface HarnessImageWorldBuildRequestApi {
+  /**
+   * Optional release slug matching ^[a-z][a-z0-9_]*$.
+   * @minLength 1
+   * @maxLength 128
+   * @pattern ^[a-z][a-z0-9_]*$
+   */
+  name?: string;
 }
 
 export interface HarnessImageWorldPublishRequestApi {
@@ -44698,6 +44756,31 @@ export interface RunUnfinishedApi {
   readonly resumable?: boolean;
 }
 
+/**
+ * Why a failed or cancelled run ended (stopped, timed_out, usage_limit, platform_error, could_not_start); null for live, completed, or unclassified runs.
+ */
+export type TestExecutionItemResponseApiStatusReason =
+  (typeof TestExecutionItemResponseApiStatusReason)[keyof typeof TestExecutionItemResponseApiStatusReason];
+
+export const TestExecutionItemResponseApiStatusReason = {
+  stopped: "stopped",
+  timed_out: "timed_out",
+  usage_limit: "usage_limit",
+  platform_error: "platform_error",
+  could_not_start: "could_not_start",
+} as const;
+
+/**
+ * Earliest completed, scored run on the same environment and scenario version pin; null for unpinned runs or pins with no scored candidate.
+ */
+export interface DefaultBaselineResponseApi {
+  readonly id?: string;
+  readonly run_number?: number;
+  readonly graded_pass_rate?: number;
+  readonly scenario_pass_rate?: number;
+  readonly scenarios_flaky?: number;
+}
+
 export interface TestExecutionItemResponseApi {
   /** Calls that passed. */
   graded_passed: number;
@@ -44798,6 +44881,11 @@ export interface TestExecutionItemResponseApi {
   readonly split?: TestExecutionItemResponseApiSplit | null;
   locked_version?: RunLockedVersionLabelApi | null;
   unfinished?: RunUnfinishedApi | null;
+  /** Why a failed or cancelled run ended (stopped, timed_out, usage_limit, platform_error, could_not_start); null for live, completed, or unclassified runs. */
+  readonly status_reason?: TestExecutionItemResponseApiStatusReason;
+  /** 1-based chronological ordinal of the run within its run test. */
+  readonly run_number?: number;
+  default_baseline?: DefaultBaselineResponseApi;
 }
 
 export interface RunTestExecutionsResponseApi {
@@ -67854,6 +67942,10 @@ export type SimulateApiRlV1RunsEpisodesListParams = {
 export type SimulateApiRunTestsListParams = {
   search?: string;
   simulation_type?: SimulateApiRunTestsListSimulationType;
+  /**
+   * Filter by agent type. Text includes prompt simulations.
+   */
+  agent_type?: SimulateApiRunTestsListAgentType;
   prompt_template_id?: string;
   /**
    * @minimum 1
@@ -67878,6 +67970,14 @@ export const SimulateApiRunTestsListSimulationType = {
   "": "",
   agent_definition: "agent_definition",
   prompt: "prompt",
+} as const;
+
+export type SimulateApiRunTestsListAgentType =
+  (typeof SimulateApiRunTestsListAgentType)[keyof typeof SimulateApiRunTestsListAgentType];
+
+export const SimulateApiRunTestsListAgentType = {
+  voice: "voice",
+  text: "text",
 } as const;
 
 export type SimulateApiTestExecutionsListParams = {
@@ -67933,6 +68033,10 @@ export type SimulatePromptTemplatesSimulationsListParams = {
 export type SimulateRunTestsListParams = {
   search?: string;
   simulation_type?: SimulateRunTestsListSimulationType;
+  /**
+   * Filter by agent type. Text includes prompt simulations.
+   */
+  agent_type?: SimulateRunTestsListAgentType;
   prompt_template_id?: string;
   /**
    * @minimum 1
@@ -67957,6 +68061,14 @@ export const SimulateRunTestsListSimulationType = {
   "": "",
   agent_definition: "agent_definition",
   prompt: "prompt",
+} as const;
+
+export type SimulateRunTestsListAgentType =
+  (typeof SimulateRunTestsListAgentType)[keyof typeof SimulateRunTestsListAgentType];
+
+export const SimulateRunTestsListAgentType = {
+  voice: "voice",
+  text: "text",
 } as const;
 
 export type SimulateRunTestsEvalSummaryComparisonListParams = {

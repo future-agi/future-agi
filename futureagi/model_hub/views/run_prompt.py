@@ -12,7 +12,7 @@ import litellm
 import structlog
 import yaml
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
-from django.db import close_old_connections
+from django.db import close_old_connections, transaction
 from django.db.models import Q
 from django.http import Http404
 from drf_yasg import openapi
@@ -24,6 +24,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.models import Organization
 from accounts.utils import get_request_organization
 from model_hub.serializers.decision_models import (
     DecisionModelGroupSerializer,
@@ -118,7 +119,7 @@ from tfc.utils.error_codes import (
     get_specific_error_message,
 )
 from tfc.utils.api_contracts import validated_request
-from tfc.utils.base_viewset import workspace_q  # noqa: E402
+from tfc.utils.base_viewset import no_workspace_q, workspace_q  # noqa: E402
 from tfc.utils.functions import get_prompt_stats
 from tfc.utils.ssrf_guard import safe_fetch
 from tfc.utils.general_methods import GeneralMethods
@@ -144,7 +145,8 @@ def _request_organization(request):
 def _request_workspace_filter(request, field_name="workspace"):
     workspace = getattr(request, "workspace", None)
     if not workspace:
-        return Q()
+        # Every workspace for an organization Admin or Owner, else none.
+        return no_workspace_q(request)
 
     if getattr(workspace, "is_default", False):
         return (
@@ -400,19 +402,28 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
             # workspace) that other workspaces fall back to.
             try:
                 lookup = {"provider": validated_data["provider"], **scope}
-                api_key = ApiKey.no_workspace_objects.filter(**lookup).first()
-                if api_key is None:
-                    api_key = ApiKey(**lookup)
-                else:
-                    # A replaced key starts healthy.
-                    for field, value in cleared_auth_state().items():
-                        setattr(api_key, field, value)
-                api_key.config_json = validated_data.get("config_json") or None
-                api_key.key = None if api_key.config_json else validated_data.get("key")
-                api_key.user = request.user
-                if api_key.workspace_id is None:
-                    api_key.disable_auto_workspace_assignment = True
-                api_key.save()
+                with transaction.atomic():
+                    # Saves in one organization take turns on its row, so a
+                    # second save for the same provider and scope finds the
+                    # key the first one wrote and updates it.
+                    Organization.objects.select_for_update().get(
+                        pk=scope["organization"].pk
+                    )
+                    api_key = ApiKey.no_workspace_objects.filter(**lookup).first()
+                    if api_key is None:
+                        api_key = ApiKey(**lookup)
+                    else:
+                        # A replaced key starts healthy.
+                        for field, value in cleared_auth_state().items():
+                            setattr(api_key, field, value)
+                    api_key.config_json = validated_data.get("config_json") or None
+                    api_key.key = (
+                        None if api_key.config_json else validated_data.get("key")
+                    )
+                    api_key.user = request.user
+                    if api_key.workspace_id is None:
+                        api_key.disable_auto_workspace_assignment = True
+                    api_key.save()
             except Exception:
                 return self._gm.bad_request(get_error_message("UNABLE_TO_ADD_API_KEY"))
 

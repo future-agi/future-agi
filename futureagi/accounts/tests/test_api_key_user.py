@@ -9,8 +9,10 @@ from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 from accounts.authentication import APIKeyAuthentication, LangfuseBasicAuthentication
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey, User
+from accounts.no_workspace_access import NO_WORKSPACE_ACCESS_CODE
 from accounts.services.api_key_user import INVALID_API_KEY_MESSAGE, api_key_user
 from accounts.tests._api_key_tenant import (
+    SEATLESS_SYSTEM_KEY_CASES,
     SYSTEM_KEY_CASES,
     add_user,
     make_key,
@@ -26,6 +28,12 @@ pytestmark = pytest.mark.django_db
 REFUSED = f"^{INVALID_API_KEY_MESSAGE}$"
 NOT_A_MEMBER = "^You're not a member of this organization.$"
 
+#: A path with no route name, so not on the no-workspace allowlist.
+DATA_PATH = "/api/test/"
+#: The start-up user fetch (``user-info``), which a member with no workspace
+#: seat still reaches.
+USER_INFO_PATH = "/accounts/user-info/"
+
 
 @pytest.fixture(autouse=True)
 def _clear_context():
@@ -33,25 +41,25 @@ def _clear_context():
     clear_workspace_context()
 
 
-def _request():
+def _request(path=DATA_PATH):
     request = MagicMock(spec=[])
     request.method = "GET"
-    request.path = "/api/test/"
+    request.path = path
     request.headers = {}
     request.GET = {}
     request.META = {}
     return request
 
 
-def _header_auth(key):
-    request = _request()
+def _header_auth(key, path=DATA_PATH):
+    request = _request(path)
     request.headers = {"X-Api-Key": key.api_key, "X-Secret-Key": key.secret_key}
     return APIKeyAuthentication().authenticate(request)
 
 
-def _basic_auth(key):
+def _basic_auth(key, path=DATA_PATH):
     pair = f"{key.api_key}:{key.secret_key}".encode()
-    request = _request()
+    request = _request(path)
     request.META = {"HTTP_AUTHORIZATION": f"Basic {base64.b64encode(pair).decode()}"}
     return LangfuseBasicAuthentication().authenticate(request)
 
@@ -106,13 +114,23 @@ def test_system_key_authenticates_as_its_user(authenticate, case):
         with pytest.raises(AuthenticationFailed, match=REFUSED):
             authenticate(key)
         return
-    first, _ = authenticate(key)
+    seatless = case in SEATLESS_SYSTEM_KEY_CASES
+    # A key acting as a member with no workspace seat reaches only the
+    # allowlisted routes, so its user is read on one of them.
+    path = USER_INFO_PATH if seatless else DATA_PATH
+    first, _ = authenticate(key, path)
     clear_workspace_context()
     # The first request may add a workspace membership; the user must not move.
-    second, _ = authenticate(key)
+    second, _ = authenticate(key, path)
+    clear_workspace_context()
 
     assert first == expected
     assert second == expected
+    if seatless:
+        # Any other route answers the no-workspace refusal.
+        with pytest.raises(PermissionDenied) as refusal:
+            authenticate(key)
+        assert refusal.value.get_codes() == NO_WORKSPACE_ACCESS_CODE
 
 
 @each_path

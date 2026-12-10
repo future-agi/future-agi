@@ -8652,6 +8652,14 @@ class AutomationRuleViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelView
                 ),
             )
 
+        # The scheduled evaluator only runs switched-on rules; a manual run of
+        # a switched-off rule would add items its owner turned off.
+        if not rule.enabled:
+            return self._gm.custom_error_response(
+                status_code=status.HTTP_409_CONFLICT,
+                result="This rule is switched off. Switch it on before running it.",
+            )
+
         from model_hub.utils.annotation_queue_helpers import (
             AUTOMATION_RULE_MATCH_LIMIT,
             RULE_RUN_SYNC_THRESHOLD,

@@ -187,12 +187,12 @@ describe("ImagineTab analysis", () => {
       ).not.toBeInTheDocument();
       expect(screen.getByText(SAVE_PROMPT)).toBeInTheDocument();
 
-      // The same trace id in another project
+      // The same trace id in another project shows nothing written for this one
       view.rerender(tab({ projectId: PROJECT_2 }));
       expect(
         screen.queryByText("Trace A has no errors."),
       ).not.toBeInTheDocument();
-      expect(screen.getByText(SAVE_PROMPT)).toBeInTheDocument();
+      expect(screen.queryByText(SAVE_PROMPT)).not.toBeInTheDocument();
 
       view.rerender(tab());
       expect(screen.getByText("Trace A has no errors.")).toBeInTheDocument();
@@ -230,7 +230,8 @@ describe("ImagineTab analysis", () => {
       expect(
         screen.queryByText("Trace A has no errors."),
       ).not.toBeInTheDocument();
-      expect(screen.getByText(SAVE_PROMPT)).toBeInTheDocument();
+      // Written in another project, so not even its save prompt shows here
+      expect(screen.queryByText(SAVE_PROMPT)).not.toBeInTheDocument();
       view.rerender(tab());
       expect(screen.getByText("Trace A has no errors.")).toBeInTheDocument();
 
@@ -381,18 +382,18 @@ describe("ImagineTab analysis", () => {
       expect(screen.getByText("Imagine with AI")).toBeInTheDocument();
     });
 
-    it("saves a reusable view without a summary written in another project", async () => {
+    it("saves a reusable view without a summary written for another trace", async () => {
       const view = render(tab());
       await ask();
       deliver(summaryWidget("Trace A has no errors."));
-      view.rerender(tab({ traceId: "trace-c", projectId: PROJECT_2 }));
+      view.rerender(tab({ traceId: "trace-c" }));
       expect(
         screen.queryByText("Trace A has no errors."),
       ).not.toBeInTheDocument();
 
       const payload = saveView();
 
-      expect(payload.project_id).toBe(PROJECT_2);
+      expect(payload.project_id).toBe(PROJECT_1);
       expect(payload.config.widgets).toEqual([
         {
           id: "summary",
@@ -404,7 +405,7 @@ describe("ImagineTab analysis", () => {
       ]);
       const sent = JSON.stringify(payload);
       expect(sent).not.toContain("Trace A has no errors.");
-      expect(sent).not.toContain(PROJECT_1);
+      expect(sent).not.toContain("_source");
       expect(sent).not.toContain(TRACE_A);
     });
 
@@ -747,6 +748,212 @@ describe("ImagineTab analysis", () => {
       view.rerender(drawers(false));
       expect(
         within(screen.getByTestId("draft")).getByText("Draft notes"),
+      ).toBeInTheDocument();
+    });
+  });
+
+  describe("content written for another trace or project", () => {
+    it("does not show or save a static widget written on another trace and project", async () => {
+      const view = render(tab());
+      await ask();
+      deliver(notesWidget("notes", "Trace A notes"));
+      expect(screen.getByText("Trace A notes text")).toBeInTheDocument();
+
+      view.rerender(tab({ traceId: TRACE_B, projectId: PROJECT_2 }));
+
+      expect(screen.queryByText("Trace A notes text")).not.toBeInTheDocument();
+      // Nothing is shown, so there is nothing to save.
+      const save = screen.getByRole("button", { name: "Save View" });
+      expect(save).toBeDisabled();
+      fireEvent.click(save);
+      expect(mocks.createView).not.toHaveBeenCalled();
+    });
+
+    it("shows and saves a static widget written on the trace it is on", async () => {
+      render(tab({ traceId: TRACE_B, projectId: PROJECT_2 }));
+      await ask();
+      deliver(notesWidget("notes", "Trace B notes"));
+
+      expect(screen.getByText("Trace B notes text")).toBeInTheDocument();
+      const payload = saveView();
+      expect(payload.project_id).toBe(PROJECT_2);
+      expect(payload.config.widgets).toEqual([
+        notesWidget("notes", "Trace B notes"),
+      ]);
+    });
+
+    it("keeps a static widget off another trace of the same project, and saves what is shown", async () => {
+      const view = render(tab());
+      await ask();
+      deliver(notesWidget("notes", "Trace A notes"));
+      deliver(summaryWidget("Trace A has no errors."));
+
+      view.rerender(tab({ traceId: TRACE_B }));
+
+      expect(screen.queryByText("Trace A notes text")).not.toBeInTheDocument();
+      expect(screen.getByText(SAVE_PROMPT)).toBeInTheDocument();
+      const payload = saveView();
+      expect(payload.config.widgets.map((widget) => widget.id)).toEqual([
+        "summary",
+      ]);
+      expect(JSON.stringify(payload)).not.toContain("Trace A");
+    });
+
+    it("asks nothing until the trace's project has loaded", async () => {
+      const view = render(tab({ projectId: undefined }));
+      await ask();
+
+      expect(mocks.sendChat).not.toHaveBeenCalled();
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "This trace is still loading. Try again in a moment.",
+        { variant: "info" },
+      );
+
+      // Once the project has loaded, the same question is asked and its
+      // reply shows.
+      view.rerender(tab());
+      await ask();
+      deliver(notesWidget("notes", "Scoped notes"));
+
+      expect(mocks.sendChat).toHaveBeenCalledTimes(1);
+      expect(screen.getByText("Scoped notes text")).toBeInTheDocument();
+    });
+
+    it("shows and saves a span tree on another trace of its project, but not in another project", async () => {
+      // A span tree draws the trace on screen; its config is display options.
+      const spanTree = {
+        id: "tree",
+        type: "span_tree",
+        title: "Span tree",
+        config: { showMetrics: true },
+      };
+      const view = render(tab());
+      await ask();
+      deliver(spanTree);
+
+      view.rerender(tab({ projectId: PROJECT_2 }));
+      expect(screen.queryByText("Span tree")).not.toBeInTheDocument();
+
+      view.rerender(tab({ traceId: TRACE_B }));
+      expect(screen.getByText("Span tree")).toBeInTheDocument();
+      expect(saveView().config.widgets).toEqual([spanTree]);
+    });
+  });
+
+  describe("two unsaved drawers open at once", () => {
+    const drawers = ({ showB = true, projectB = PROJECT_2, traceB } = {}) => (
+      <>
+        <div data-testid="drawer-a">{tab()}</div>
+        {showB && (
+          <div data-testid="drawer-b">
+            {tab({ traceId: traceB ?? TRACE_A, projectId: projectB })}
+          </div>
+        )}
+      </>
+    );
+
+    const askFrom = async (drawer) => {
+      await act(async () => {
+        fireEvent.click(
+          within(screen.getByTestId(drawer)).getByRole("button", {
+            name: "Ask Falcon",
+          }),
+        );
+      });
+    };
+
+    // Falcon's reply, heard on every open chat's socket: one conversation.
+    const deliverToAll = (widget) => {
+      act(() => {
+        mocks.sockets.forEach((socket) =>
+          socket.onWidgetRender({
+            conversation_id: "conv-1",
+            action: "add",
+            widget,
+          }),
+        );
+      });
+    };
+
+    it("applies a reply only in the drawer that asked, for the same trace id in two projects", async () => {
+      render(drawers());
+      await askFrom("drawer-a");
+      deliverToAll(notesWidget("notes", "Drawer A notes"));
+      deliverToAll(summaryWidget("Drawer A summary."));
+
+      const drawerA = within(screen.getByTestId("drawer-a"));
+      const drawerB = within(screen.getByTestId("drawer-b"));
+      expect(drawerA.getByText("Drawer A notes text")).toBeInTheDocument();
+      expect(drawerA.getByText("Drawer A summary.")).toBeInTheDocument();
+      expect(
+        drawerB.queryByText("Drawer A notes text"),
+      ).not.toBeInTheDocument();
+      expect(drawerB.queryByText("Drawer A summary.")).not.toBeInTheDocument();
+      expect(drawerB.queryByText(SAVE_PROMPT)).not.toBeInTheDocument();
+    });
+
+    it("never saves the other drawer's widgets, even in the same project", async () => {
+      render(drawers({ projectB: PROJECT_1, traceB: TRACE_B }));
+      await askFrom("drawer-a");
+      deliverToAll(notesWidget("notes", "Drawer A notes"));
+      deliverToAll(summaryWidget("Drawer A summary."));
+
+      const drawerB = within(screen.getByTestId("drawer-b"));
+      const save = drawerB.getByRole("button", { name: "Save View" });
+      expect(save).toBeDisabled();
+      fireEvent.click(save);
+      expect(mocks.createView).not.toHaveBeenCalled();
+      expect(
+        drawerB.queryByText("Drawer A notes text"),
+      ).not.toBeInTheDocument();
+      expect(drawerB.queryByText(SAVE_PROMPT)).not.toBeInTheDocument();
+    });
+
+    it("opens a second drawer on an empty view, not on the first drawer's draft", async () => {
+      const view = render(drawers({ showB: false }));
+      await askFrom("drawer-a");
+      deliverToAll(notesWidget("notes", "Drawer A notes"));
+
+      view.rerender(drawers({ projectB: PROJECT_1 }));
+
+      const drawerB = within(screen.getByTestId("drawer-b"));
+      expect(
+        drawerB.queryByText("Drawer A notes text"),
+      ).not.toBeInTheDocument();
+      expect(
+        within(screen.getByTestId("drawer-a")).getByText("Drawer A notes text"),
+      ).toBeInTheDocument();
+    });
+
+    it("keeps the first drawer's draft when another drawer opens it from a saved view", async () => {
+      const savedB = {
+        savedViewId: VIEW_1,
+        savedWidgets: [notesWidget("saved", "Saved notes")],
+        readOnly: true,
+      };
+      const layout = ({ showA = true, b = savedB } = {}) => (
+        <>
+          {showA && <div data-testid="drawer-a">{tab()}</div>}
+          <div data-testid="drawer-b">{tab(b)}</div>
+        </>
+      );
+      const view = render(layout());
+      await askFrom("drawer-a");
+      deliverToAll(notesWidget("notes", "Drawer A notes"));
+
+      // B leaves its saved view for the unsaved one A is showing
+      view.rerender(layout({ b: {} }));
+      expect(
+        within(screen.getByTestId("drawer-b")).queryByText(
+          "Drawer A notes text",
+        ),
+      ).not.toBeInTheDocument();
+
+      // A's host remounts it, beside B
+      view.rerender(layout({ showA: false, b: {} }));
+      view.rerender(layout({ b: {} }));
+      expect(
+        within(screen.getByTestId("drawer-a")).getByText("Drawer A notes text"),
       ).toBeInTheDocument();
     });
   });

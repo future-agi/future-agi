@@ -254,7 +254,7 @@ _TRACE_ROOT_COLUMNS = {
     "session_id": ("trace_session_id", "text", True),
     "trace_session_id": ("trace_session_id", "text", True),
     "name": ("name", "text", False),
-    "trace_name": ("trace_name", "text", False),
+    "trace_name": ("trace_name", "text", True),
     "latency": ("latency_ms", "number", True),
     "latency_ms": ("latency_ms", "number", True),
     "cost": ("cost", "number", True),
@@ -2320,6 +2320,7 @@ def compile_trace_filter_plans(
     *,
     filter_builder_cls: type[ClickHouseFilterBuilder] = ClickHouseFilterBuilder,
     project_ids: Any = None,
+    use_display_trace_name: bool = False,
 ) -> list[LatestFilterPredicate]:
     """Compile trace-list leaves into latest-state predicates.
 
@@ -2358,6 +2359,9 @@ def compile_trace_filter_plans(
             )
         elif key in _TRACE_ROOT_COLUMNS:
             column, value_type, nullable = _TRACE_ROOT_COLUMNS[key]
+            if key == "trace_name" and use_display_trace_name:
+                column = "coalesce(nullIf(trace_name, ''), name, '')"
+                nullable = False
             plans.append(
                 _column_plan(
                     item,
@@ -2508,6 +2512,7 @@ def partition_trace_filter_plans(
     *,
     filter_builder_cls: type[ClickHouseFilterBuilder] = ClickHouseFilterBuilder,
     project_ids: Any = None,
+    use_display_trace_name: bool = False,
 ) -> tuple[list[LatestFilterPredicate], list[dict[str, Any]]]:
     """Split scalar latest predicates from candidate-scoped relational ones.
 
@@ -2543,6 +2548,7 @@ def partition_trace_filter_plans(
                 [item],
                 filter_builder_cls=filter_builder_cls,
                 project_ids=project_ids,
+                use_display_trace_name=use_display_trace_name,
             )
             supported.append(item)
     return (
@@ -2550,6 +2556,7 @@ def partition_trace_filter_plans(
             supported,
             filter_builder_cls=filter_builder_cls,
             project_ids=project_ids,
+            use_display_trace_name=use_display_trace_name,
         ),
         residual,
     )

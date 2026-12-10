@@ -47,7 +47,7 @@ _CONTENT_BATCH_SIZE = 200
 _MAX_EVAL_ROWS = 5000
 _MAX_ANNOTATION_ROWS = 5000
 MAX_TRACE_DETAIL_EVAL_CONFIGS = 4096
-_DETAIL_DEADLINE_MS = 9_500
+TRACE_DETAIL_DEADLINE_MS = 9_500
 _QUERY_TIMEOUT_MS = 9_500
 _READ_SETTINGS = {
     "max_threads": 1,
@@ -134,6 +134,9 @@ class TraceDetailRead:
     annotation_unavailable: bool = False
     # Only the recording gate reads these objects; they are not span payloads.
     resource_json_by_span: dict[str, str] = field(default_factory=dict)
+    # A span of the trace has a deleted or superseded stored row, so the latest
+    # content does not represent every stored row of the trace.
+    has_unserved_span_rows: bool = False
 
 
 class TraceDetailReadBuilder:
@@ -158,14 +161,15 @@ class TraceDetailReadBuilder:
                 id AS span_id,
                 start_time,
                 argMax(is_deleted, _version) AS latest_is_deleted,
-                max(_version) AS latest_version
+                max(_version) AS latest_version,
+                count() > 1 AS has_superseded_rows
             FROM {self.TABLE}
             PREWHERE project_id IN %(detail_project_ids)s
               AND trace_id = %(detail_trace_id)s
             GROUP BY project_id, trace_id, id, start_time
             ORDER BY start_time ASC, span_id ASC
             LIMIT {_MAX_PHYSICAL_SPANS + 1}
-            """,
+            """,  # noqa: S608 - Only internal SQL fragments are interpolated.
             {
                 "detail_project_ids": self.project_ids,
                 "detail_trace_id": self.trace_id,
@@ -318,6 +322,7 @@ class TraceDetailReadBuilder:
                 toString(latest_trace_session_id) AS trace_session_id,
                 toJSONString(latest_metadata) AS metadata_json,
                 latest_resource_json AS recording_resource_json,
+                has_superseded_rows,
                 latest_attrs_string AS attrs_string,
                 latest_attrs_number AS attrs_number,
                 latest_attrs_bool AS attrs_bool{traj_outer}
@@ -361,6 +366,7 @@ class TraceDetailReadBuilder:
                     argMax(attrs_string, _version) AS latest_attrs_string,
                     argMax(attrs_number, _version) AS latest_attrs_number,
                     argMax(attrs_bool, _version) AS latest_attrs_bool,{traj_inner}
+                    count() > 1 AS has_superseded_rows,
                     argMax(is_deleted, _version) AS latest_is_deleted
                 FROM {self.TABLE}
                 PREWHERE project_id IN %(detail_project_ids)s
@@ -526,7 +532,7 @@ def read_trace_detail(
     trace_id: str,
     eval_config_ids_resolver: Callable[[str], Iterable[str]] | None = None,
     include_annotations: bool = True,
-    deadline_ms: int = _DETAIL_DEADLINE_MS,
+    deadline_ms: int = TRACE_DETAIL_DEADLINE_MS,
 ) -> TraceDetailRead:
     """Execute the finite identity/content/eval/annotation read plan."""
 
@@ -624,6 +630,13 @@ def read_trace_detail(
         # wrong node, so fail closed instead of guessing.
         raise TraceDetailReadUnavailable("ambiguous_span_identity")
 
+    # A deleted or superseded row is not served, yet the recording verdict of
+    # the lists reads every stored row of the trace.
+    has_unserved_span_rows = any(
+        row.get("latest_is_deleted") or row.get("has_superseded_rows")
+        for row in identity_rows
+        if str(row.get("project_id")) == project_id
+    )
     content_rows: list[dict[str, Any]] = []
     resource_json_by_span: dict[str, str] = {}
     for offset in range(0, len(identities), _CONTENT_BATCH_SIZE):
@@ -633,6 +646,9 @@ def read_trace_detail(
         if len(rows) != len(batch):
             raise TraceDetailReadUnavailable("incomplete_content_replay")
         for row in rows:
+            # Another version may have arrived after the identity read.
+            if row.pop("has_superseded_rows", False):
+                has_unserved_span_rows = True
             # The recording gate reads the resource; the span never serves it.
             resource = row.pop("recording_resource_json", None)
             if not resource or resource == "{}":
@@ -738,6 +754,7 @@ def read_trace_detail(
         project_id=project_id,
         spans=tuple(content_rows),
         resource_json_by_span=resource_json_by_span,
+        has_unserved_span_rows=has_unserved_span_rows,
         eval_config_ids=eval_config_ids,
         evals=tuple(eval_rows),
         eval_unavailable=eval_unavailable,
@@ -755,7 +772,7 @@ def read_span_detail(
     span_id: str,
     eval_config_ids_resolver: Callable[[str], Iterable[str]] | None = None,
     include_annotations: bool = True,
-    deadline_ms: int = _DETAIL_DEADLINE_MS,
+    deadline_ms: int = TRACE_DETAIL_DEADLINE_MS,
 ) -> TraceDetailRead:
     """Resolve a public span id, then reuse the exact trace-detail replay.
 
@@ -823,6 +840,7 @@ def read_span_detail(
 __all__ = [
     "PhysicalSpanIdentity",
     "MAX_TRACE_DETAIL_EVAL_CONFIGS",
+    "TRACE_DETAIL_DEADLINE_MS",
     "TraceDetailNotFound",
     "TraceDetailRead",
     "TraceDetailReadBuilder",

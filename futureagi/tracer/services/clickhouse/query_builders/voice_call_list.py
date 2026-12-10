@@ -329,6 +329,8 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
                 self._bounded_internal_scan or not public_candidate_witness
             ),
             bounded_identity_only=self._bounded_identity_only,
+            # Voice calls filter the stored trace name, as the Voice graph does.
+            use_display_trace_name=False,
         )
         delegate.TABLE = self.TABLE
         # Residual end-user/eval/annotation filters must use the same schema

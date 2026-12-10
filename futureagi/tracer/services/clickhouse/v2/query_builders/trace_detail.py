@@ -43,6 +43,7 @@ if TYPE_CHECKING:
     from rest_framework.request import Request
 
     from tracer.services.clickhouse.query_service import AnalyticsQueryService
+    from tracer.services.simulation_recordings import SpanEvidence
     from tracer.views.trace import TraceView
 
 logger = structlog.get_logger(__name__)
@@ -196,6 +197,8 @@ def _withhold_trace_recordings(
     trace_data: dict[str, Any] | None,
     *,
     resource_json_by_span: dict[str, str],
+    span_evidence: tuple[SpanEvidence, ...] = (),
+    evidence_strict: bool = False,
     test_execution_id: UUID | None = None,
     call_execution_id: UUID | None = None,
 ) -> dict[str, Any] | None:
@@ -206,7 +209,11 @@ def _withhold_trace_recordings(
     simulation call whose run keeps no recordings, every span of the trace
     is served without them. The gate also checks the runs named by each
     origin-marked span, including marks and run references held only in its
-    resource attributes. A run or call the request names
+    resource attributes. ``span_evidence`` holds what every stored version of
+    the trace's spans names, those not served included (the trace lists read
+    the same rows), and ``evidence_strict`` is set where that read found the
+    trace over its bounds: the trace is then served in strict mode. A run or
+    call the request names
     (``test_execution_id`` / ``call_execution_id``) is asked too, in the
     caller's organization: it can only withhold more, never serve a trace
     another link withholds. Where the organization is unknown, a provider
@@ -263,6 +270,7 @@ def _withhold_trace_recordings(
         extra_call_ids=(call_execution_id,),
         span_metadata=span_metadata,
         span_resources=span_resources,
+        span_evidence=span_evidence,
     )
     with recording_lookups():
         named_run_kept = execution_recordings_kept(test_execution_id, organization)
@@ -270,8 +278,14 @@ def _withhold_trace_recordings(
     # call (``resolve_provider_call_ids`` answers none), so the gate cannot
     # decide a trace that names one: it is served in strict mode, as the
     # trace lists serve it.
-    strict_mode = organization is None and _names_a_provider_call_id(
-        span_attributes, span_metadata
+    # An unknown organization also withholds a trace with any evidence, as the
+    # trace lists do.
+    strict_mode = evidence_strict or (
+        organization is None
+        and (
+            bool(span_evidence)
+            or _names_a_provider_call_id(span_attributes, span_metadata)
+        )
     )
     if named_run_kept and not recording_gate.withholds_any and not strict_mode:
         return trace_data
@@ -369,9 +383,13 @@ def retrieve_trace_detail_ch(
     from tracer.models.custom_eval_config import CustomEvalConfig
     from tracer.models.project import Project
     from tracer.models.trace import Trace
+    from tracer.services import simulation_recordings
+    from tracer.services.clickhouse.read_budget import ReadDeadline
     from tracer.services.clickhouse.v2.trace_detail_reads import (
         MAX_TRACE_DETAIL_EVAL_CONFIGS,
+        TRACE_DETAIL_DEADLINE_MS,
         TraceDetailNotFound,
+        TraceDetailReadUnavailable,
         read_trace_detail,
     )
     from tracer.views.trace import _project_workspace_scope_q
@@ -428,6 +446,7 @@ def retrieve_trace_detail_ch(
         authorized_eval_configs.update({str(config.id): config for config in configs})
         return tuple(authorized_eval_configs)
 
+    read_deadline = ReadDeadline.start(TRACE_DETAIL_DEADLINE_MS)
     try:
         detail_read = read_trace_detail(
             analytics=analytics,
@@ -443,6 +462,24 @@ def retrieve_trace_detail_ch(
             "scope_searched" if any(authorized_project_ids) else "scope_empty"
         ) from None
     project_id = detail_read.project_id
+    span_evidence: tuple[SpanEvidence, ...] = ()
+    evidence_strict = False
+    if detail_read.has_unserved_span_rows:
+        # A superseded or deleted row can still decide the recording verdict
+        # the trace lists reach. Read its evidence, not its content, under
+        # what is left of the detail's wall.
+        key = simulation_recordings.trace_evidence_key(project_id, trace_id)
+        try:
+            evidence = simulation_recordings.read_trace_evidence(
+                [key],
+                execute=simulation_recordings.evidence_execute,
+                deadline=read_deadline,
+            )
+        except simulation_recordings.TraceEvidenceUnavailable as exc:
+            raise TraceDetailReadUnavailable("recording_evidence_unavailable") from exc
+        evidence_strict = key in evidence.strict
+        if not evidence_strict:
+            span_evidence = evidence.elements.get(key, ())
     span_rows = list(detail_read.spans)
     authorized_eval_config_ids = set(detail_read.eval_config_ids)
 
@@ -811,6 +848,8 @@ def retrieve_trace_detail_ch(
         span_map,
         trace_data,
         resource_json_by_span=detail_read.resource_json_by_span,
+        span_evidence=span_evidence,
+        evidence_strict=evidence_strict,
         test_execution_id=test_execution_id,
         call_execution_id=call_execution_id,
     )

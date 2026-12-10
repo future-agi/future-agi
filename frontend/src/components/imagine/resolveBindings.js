@@ -13,6 +13,7 @@ import {
   isSideUnavailable,
   unavailableSideForKey,
 } from "src/components/traceDetailDrawer/contentUnavailable";
+import { isSameSource } from "./widgetOrigin";
 
 // ---------------------------------------------------------------------------
 // Context builder — flattens trace data into a queryable shape
@@ -528,15 +529,6 @@ function resolveScreenshotBinding(binding, ctx) {
 // ---------------------------------------------------------------------------
 // Main resolver
 // ---------------------------------------------------------------------------
-
-// True only when content was written for exactly this trace in this project.
-function isSameSource(source, current) {
-  return (
-    Boolean(source?.traceId) &&
-    source.traceId === current.traceId &&
-    source.projectId === current.projectId
-  );
-}
 
 /**
  * @param {Array} widgets
