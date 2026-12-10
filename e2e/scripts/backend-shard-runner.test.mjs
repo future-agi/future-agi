@@ -23,13 +23,19 @@ const route = ci.jobs['shard-runner'];
 const rawJob = (text, name, next) => text.split(`\n  ${name}:\n`)[1].split(`\n  ${next}:`)[0];
 
 test('only the test matrix makes pytest, metrics and agentic eval shards', () => {
+  // The test job reads test_matrix: the shard inventory plus the unsharded
+  // attachment legs. The shards output stays the bare inventory that the
+  // collection and timing jobs compare against.
   const shardJobs = Object.entries(ci.jobs)
-    .filter(([, job]) => String(job.strategy?.matrix ?? '').includes('needs.changes.outputs.shards')).map(([id]) => id);
+    .filter(([, job]) => /needs\.changes\.outputs\.(?:shards|test_matrix)\b/.test(String(job.strategy?.matrix ?? '')))
+    .map(([id]) => id);
   assert.deepEqual(shardJobs, ['test']);
+  assert.equal(ci.jobs.changes.outputs.shards, '${{ steps.shards.outputs.matrix }}');
+  assert.equal(ci.jobs.changes.outputs.test_matrix, '${{ steps.shards.outputs.test_matrix }}');
   const legs = ci.jobs.changes.steps.find(step => step.id === 'shards').run;
   for (const name of ['legs main pytest ', 'legs metrics metrics ', 'legs agentic_eval "agentic eval" ']) assert.ok(legs.includes(name), name);
   assert.equal(shard.name, '${{ matrix.name }} shard ${{ matrix.group }}');
-  assert.equal(shard.strategy.matrix, '${{ fromJSON(needs.changes.outputs.shards) }}');
+  assert.equal(shard.strategy.matrix, '${{ fromJSON(needs.changes.outputs.test_matrix) }}');
 });
 
 test('hosted by default; the off-pool label only for an opted-in merge group in this repository', () => {

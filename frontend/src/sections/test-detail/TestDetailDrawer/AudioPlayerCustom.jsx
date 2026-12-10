@@ -1,4 +1,6 @@
-import React, { memo, useMemo } from "react";
+import React, { memo, useMemo, useCallback, useEffect } from "react";
+import RecordingAttachmentPlayer from "src/components/attachments/RecordingAttachmentPlayer";
+import AttachmentStatus from "src/components/attachments/AttachmentStatus";
 import { Box, Stack, Typography, useTheme } from "@mui/material";
 import PropTypes from "prop-types";
 import { AudioPlaybackProvider } from "src/components/custom-audio/context-provider/AudioPlaybackContext";
@@ -17,6 +19,10 @@ import RecordingFailure from "src/components/multi-track-audio-player/RecordingF
 import { UNAVAILABLE } from "src/components/multi-track-audio-player/failureVariants";
 import { statusColors } from "src/utils/runStatus";
 
+// A reserved attachment reference, not a fetchable URL.
+const isAttachmentUri = (value) =>
+  typeof value === "string" && /^\s*fi-attachment:/i.test(value);
+
 const isUpdatedWithinTwoMinutes = (timestamp) => {
   if (!timestamp) return false;
 
@@ -28,51 +34,70 @@ const isUpdatedWithinTwoMinutes = (timestamp) => {
  * recording shape rather than the provider, so every provider that returns one
  * URL renders identically.
  */
-export const SingleTrackPlayer = ({ url }) => (
-  <Stack
-    height={50}
-    width="100%"
-    justifyContent="center"
-    alignItems="center"
-    direction="row"
-  >
-    <AudioPlaybackProvider>
-      <CustomAudioPlayer
-        audioData={{ url }}
-        customLoaderComponent={
-          <Box
-            sx={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              gap: 1.5,
-              width: "100%",
-            }}
-          >
-            <Iconify icon="svg-spinners:bars-scale" width={20} height={20} />
-            <Typography typography="s1" fontWeight="fontWeightMedium">
-              Painting sound waves...
-            </Typography>
-          </Box>
-        }
+export const SingleTrackPlayer = ({ url, onInstance }) => {
+  // Publish the one wavesurfer in the same shape the multi-track player uses,
+  // so the transcript can follow and seek a mixed-only recording too.
+  const handleReady = useCallback(
+    (instance) => {
+      if (!instance) return;
+      onInstance?.({ multitrack: instance, wavesurfers: [instance] });
+    },
+    [onInstance],
+  );
+  // Withdraw it when the URL changes or the bar unmounts.
+  useEffect(
+    () => () => onInstance?.({ multitrack: null, wavesurfers: [] }),
+    [url, onInstance],
+  );
+  if (isAttachmentUri(url)) return <AttachmentStatus />;
+  return (
+    <Stack
+      height={50}
+      width="100%"
+      justifyContent="center"
+      alignItems="center"
+      direction="row"
+    >
+      <AudioPlaybackProvider>
+        <CustomAudioPlayer
+          audioData={{ url }}
+          onAudioReady={handleReady}
+          customLoaderComponent={
+            <Box
+              sx={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 1.5,
+                width: "100%",
+              }}
+            >
+              <Iconify icon="svg-spinners:bars-scale" width={20} height={20} />
+              <Typography typography="s1" fontWeight="fontWeightMedium">
+                Painting sound waves...
+              </Typography>
+            </Box>
+          }
+        />
+      </AudioPlaybackProvider>
+      <AudioDownloadButton
+        audioUrls={{ mono: url, stereo: "", assistant: "", customer: "" }}
+        singleTrack
+        size="small"
+        sx={{
+          minWidth: "32px",
+          mr: 1,
+          borderRadius: "4px",
+          bgcolor: "background.paper",
+        }}
       />
-    </AudioPlaybackProvider>
-    <AudioDownloadButton
-      audioUrls={{ mono: url, stereo: "", assistant: "", customer: "" }}
-      singleTrack
-      size="small"
-      sx={{
-        minWidth: "32px",
-        mr: 1,
-        borderRadius: "4px",
-        bgcolor: "background.paper",
-      }}
-    />
-  </Stack>
-);
+    </Stack>
+  );
+};
 
 SingleTrackPlayer.propTypes = {
   url: PropTypes.string,
+  onInstance: PropTypes.func,
 };
 
 /**
@@ -80,7 +105,15 @@ SingleTrackPlayer.propTypes = {
  * URL is available. Falls back to separate mono assistant/customer URLs, and to
  * the single-track bar when the call has only one mixed recording.
  */
-export const StereoMultiTrackPlayer = ({
+export const StereoMultiTrackPlayer = (props) => {
+  // A reserved attachment reference must never reach the legacy stereo split,
+  // decode or download paths, so check before any of their hooks run.
+  const values = Object.values(props.recordings || {});
+  if (values.some(isAttachmentUri)) return <AttachmentStatus />;
+  return <LegacyStereoMultiTrackPlayer {...props} />;
+};
+
+const LegacyStereoMultiTrackPlayer = ({
   recordings,
   id,
   height = 70,
@@ -144,7 +177,9 @@ export const StereoMultiTrackPlayer = ({
   );
 
   if (combinedOnly) {
-    return <SingleTrackPlayer url={recordings.combined} />;
+    return (
+      <SingleTrackPlayer url={recordings.combined} onInstance={onInstance} />
+    );
   }
 
   // The stereo split was the only source and it failed (403, CORS, decode),
@@ -197,7 +232,22 @@ StereoMultiTrackPlayer.propTypes = {
   provider: PropTypes.string,
 };
 
-const AudioPlayerCustom = ({ data, onInstance }) => {
+LegacyStereoMultiTrackPlayer.propTypes = StereoMultiTrackPlayer.propTypes;
+
+const AudioPlayerCustom = ({ data, onInstance, recordingVariant }) => {
+  // Once the response carries the recording_attachment key at all, the
+  // attachment player owns the recording: null, malformed, pending, hidden
+  // and deleted projections never fall back to the legacy URLs.
+  if (data && Object.hasOwn(data, "recording_attachment")) {
+    return (
+      <RecordingAttachmentPlayer
+        variant={recordingVariant}
+        projectId={data.project_id}
+        attachment={data.recording_attachment}
+        onInstance={onInstance}
+      />
+    );
+  }
   const { isCallInProgress, message: loadingMessage } =
     getLoadingStateWithRespectiveStatus(
       data?.status,
@@ -313,12 +363,14 @@ const AudioPlayerCustom = ({ data, onInstance }) => {
 AudioPlayerCustom.propTypes = {
   data: PropTypes.object,
   onInstance: PropTypes.func,
+  recordingVariant: PropTypes.oneOf(["voice", "trace"]),
 };
 
 const areRecordingPropsEqual = (prev, next) => {
   // Never skip re-render when a caller uses the onInstance callback — that
   // prop is the audio-sync bridge and must always propagate down.
   if (prev.onInstance !== next.onInstance) return false;
+  if (prev.recordingVariant !== next.recordingVariant) return false;
   const p = prev.data;
   const n = next.data;
   return (
@@ -326,6 +378,11 @@ const areRecordingPropsEqual = (prev, next) => {
     p?.simulation_call_type === n?.simulation_call_type &&
     p?.module === n?.module &&
     p?.recording_available === n?.recording_available &&
+    // Gaining or losing the key switches renderer, even if the value is null.
+    Object.hasOwn(p || {}, "recording_attachment") ===
+      Object.hasOwn(n || {}, "recording_attachment") &&
+    p?.recording_attachment === n?.recording_attachment &&
+    p?.project_id === n?.project_id &&
     p?.ended_reason === n?.ended_reason &&
     p?.call_metadata?.provider === n?.call_metadata?.provider &&
     p?.recording_url === n?.recording_url &&

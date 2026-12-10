@@ -168,7 +168,7 @@ jobs:
     with:
       shards: ${{ needs.relay.outputs.shards }}
       # Must equal backend-ci.yml's PYTEST_MARKERS (test_backend_ci_output.py pins both).
-      pytest_markers: "not live_llm and not e2e and not vapi and not phone and not benchmark and not stress and not multiworker"
+      pytest_markers: "not live_llm and not e2e and not vapi and not phone and not benchmark and not stress and not multiworker and not attachment_load"
       db_artifact: ${{ needs.relay.outputs.db_artifact }}
       db_recipe: ${{ needs.relay.outputs.db_recipe }}
 

@@ -85,7 +85,7 @@ class InstallTestPackagesTest(unittest.TestCase):
         )
         self.tool("sleep", '#!/bin/sh\nprintf "sleep %s\\n" "$1" >> "$CALLS"\n')
         self.tool("dpkg", '#!/bin/sh\nprintf "dpkg %s\\n" "$*" >> "$CALLS"\n')
-        for name in ("ffmpeg", "ffprobe", "xmlsec1", "pgbouncer"):
+        for name in ("ffmpeg", "ffprobe", "xmlsec1", "pgbouncer", "bwrap"):
             self.tool(name, f'#!/bin/sh\necho "{name} stand-in"\n')
 
     def tool(self, name, source):

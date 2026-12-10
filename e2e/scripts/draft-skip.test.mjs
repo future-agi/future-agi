@@ -184,6 +184,7 @@ const WORKFLOWS = {
       "migrated-database",
       "agentic-eval",
       "extended-overlay",
+      "attachment-schema-isolated",
     ],
     // shard-runner runs for opted-in merge groups only, never on a pull request.
     light: [
@@ -687,6 +688,7 @@ test("Backend Tests Pass fails when the plan selected suites that were skipped",
         "saml-multiworker",
         "migrated-database",
         "agentic-eval",
+        "attachment-schema-isolated",
       ].map((job) => [job, { result: "skipped" }]),
     ),
   });
