@@ -98,12 +98,15 @@ func TestProviderCredentials_SchemeToken(t *testing.T) {
 	cfg := &Config{Providers: map[string]ProviderConfig{"p": {Headers: map[string]string{
 		"Authorization": "bearer scheme-token-value-0301",
 		"x-api-key":     "unknown-scheme second-word-value-0302",
+		"x-fal-auth":    "Key key-scheme-token-value-0303",
 	}}}}
 	got := cfg.ProviderCredentials()
 	for _, want := range []string{
 		"bearer scheme-token-value-0301",
 		"scheme-token-value-0301",
 		"unknown-scheme second-word-value-0302",
+		"Key key-scheme-token-value-0303",
+		"key-scheme-token-value-0303",
 	} {
 		if !slices.Contains(got, want) {
 			t.Errorf("a configured credential is missing (%d listed)", len(got))

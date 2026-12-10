@@ -605,7 +605,7 @@ func (c *Config) AgentCredentials() []string {
 
 // credentialSchemes are the authorization schemes after which a header value
 // carries the token as its second word.
-var credentialSchemes = []string{"bearer", "basic", "token", "apikey", "digest"}
+var credentialSchemes = []string{"bearer", "basic", "token", "apikey", "digest", "key"}
 
 // nonCredentialHeaderSuffixes end the names of headers that carry an
 // identifier, a type, a version or a limit rather than a credential.
