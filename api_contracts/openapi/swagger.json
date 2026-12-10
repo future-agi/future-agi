@@ -4669,6 +4669,12 @@
                             "$ref": "#/definitions/AccountsErrorResponse"
                         }
                     },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
                     "default": {
                         "description": "Default error response",
                         "schema": {
@@ -15028,7 +15034,7 @@
         "/api/deployment-info/": {
             "get": {
                 "operationId": "api_deployment-info_list",
-                "description": "Public deployment mode, host update status capability and, off Future AGI\nCloud, the URLs SDKs send API calls and spans to (``sdk_urls``): the first\nrun screen shows them before anyone has signed in.",
+                "description": "Public deployment mode, host update status capability and, off production\nFuture AGI Cloud, the URLs SDKs send API calls and spans to (``sdk_urls``):\nthe first run screen shows them before anyone has signed in.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -74752,7 +74758,8 @@
         "/simulate/api/alk-simulate/call-executions/{call_execution_id}/recording/": {
             "post": {
                 "operationId": "simulate_api_alk-simulate_call-executions_recording_upload",
-                "description": "Accept a multipart audio upload and hand it to the shared voice\nstorage helper (``upload_audio_to_s3``). Matches the pattern the\nLiveKit and Vapi voice services already use for their recordings.",
+                "summary": "Store one multipart recording from its temporary file.",
+                "description": "A request body above the file limit plus the multipart allowance returns 413.",
                 "parameters": [
                     {
                         "name": "file",
@@ -74803,6 +74810,12 @@
                         }
                     },
                     "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "413": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ApiTextErrorResponse"
@@ -82153,6 +82166,91 @@
                 }
             ]
         },
+        "/simulate/api/harness-image-worlds/{id}/build/": {
+            "post": {
+                "operationId": "simulate_api_harness-image-worlds_build",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/HarnessImageWorldBuildRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "202": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessJobRead"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/api/harness-image-worlds/{id}/prove/": {
             "post": {
                 "operationId": "simulate_api_harness-image-worlds_prove",
@@ -89427,7 +89525,7 @@
         "/simulate/run-tests/{run_test_id}/executions/": {
             "get": {
                 "operationId": "simulate_run-tests_executions_list",
-                "description": "Get test execution data for a specific run test\nQuery Parameters:\n- search: search string to filter test executions by status or scenario name\n- status: filter by execution status\n- limit: number of items per page (default: 10)\n- page: page number (default: 1)\n- summary: when true, each item carries only id, status and the pinned\n  versions, without reading the calls; search does not apply",
+                "description": "Get test execution data for a specific run test\nQuery Parameters:\n- search: search string to filter test executions by status or scenario name\n- status: filter by execution status\n- ids: optional comma-separated list of up to 100 run ids to include\n- limit: number of items per page (default: 10)\n- page: page number (default: 1)\n- summary: when true, each item carries id, status, agent version, stop,\n  status reason and the pinned versions, without reading the calls; search\n  does not apply",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -90198,6 +90296,12 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ScenarioDeleteResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ScenarioErrorResponse"
                         }
                     },
                     "404": {
@@ -91447,6 +91551,12 @@
                     }
                 ],
                 "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
                     "200": {
                         "description": "",
                         "schema": {
@@ -128021,8 +128131,7 @@
                 },
                 "traces_url": {
                     "title": "Traces url",
-                    "type": "string",
-                    "minLength": 1
+                    "type": "string"
                 }
             },
             "x-nullable": true
@@ -188704,6 +188813,36 @@
             },
             "x-nullable": true
         },
+        "AgentTracingSetup": {
+            "type": "object",
+            "properties": {
+                "entry": {
+                    "title": "Entry",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "instrumentor_packages": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "readOnly": true
+                },
+                "github_write_access": {
+                    "title": "Github write access",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "github_app_configured": {
+                    "title": "Github app configured",
+                    "type": "boolean",
+                    "readOnly": true
+                }
+            }
+        },
         "AgentDefinitionDetailResponse": {
             "type": "object",
             "properties": {
@@ -189051,6 +189190,9 @@
                 },
                 "must_pass_summary": {
                     "$ref": "#/definitions/AgentMustPassSummary"
+                },
+                "tracing_setup": {
+                    "$ref": "#/definitions/AgentTracingSetup"
                 }
             }
         },
@@ -204367,6 +204509,15 @@
                     "type": "string",
                     "minLength": 1,
                     "x-nullable": true
+                },
+                "artifact_sources": {
+                    "title": "Artifact sources",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "x-nullable": true
                 }
             },
             "x-nullable": true
@@ -213348,6 +213499,19 @@
                 },
                 "stop": {
                     "$ref": "#/definitions/RunStop"
+                },
+                "status_reason": {
+                    "title": "Status reason",
+                    "description": "Why a failed or cancelled run ended (stopped, timed_out, usage_limit, platform_error, could_not_start); null for live, completed, or unclassified runs.",
+                    "type": "string",
+                    "enum": [
+                        "stopped",
+                        "timed_out",
+                        "usage_limit",
+                        "platform_error",
+                        "could_not_start"
+                    ],
+                    "x-nullable": true
                 },
                 "selected_scenario_keys": {
                     "type": "array",
@@ -224007,7 +224171,6 @@
                 "runtime",
                 "probe_source",
                 "resolved_image_digest",
-                "status",
                 "tables",
                 "tools",
                 "personal_data",
@@ -224057,7 +224220,14 @@
                 "status": {
                     "title": "Status",
                     "type": "string",
-                    "minLength": 1
+                    "readOnly": true
+                },
+                "design_job_id": {
+                    "title": "Design job id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
                 },
                 "tables": {
                     "type": "array",
@@ -224118,6 +224288,11 @@
                             "x-nullable": true
                         }
                     }
+                },
+                "artifact_sources": {
+                    "title": "Artifact sources",
+                    "type": "object",
+                    "readOnly": true
                 },
                 "reviews": {
                     "title": "Reviews",
@@ -224219,13 +224394,13 @@
             "properties": {
                 "image_ref": {
                     "title": "Image ref",
-                    "description": "Pinned OCI image reference with lowercase @sha256:<64-hex> digest.",
+                    "description": "OCI image reference pinned with @sha256:<64-hex> or a tagged ref (resolved and pinned to its digest during inspect).",
                     "type": "string",
                     "maxLength": 1024
                 },
                 "runtime": {
                     "title": "Runtime",
-                    "description": "Container world runtime (postgres_rest, mysql_rest, sqlite_mcp).",
+                    "description": "Container world runtime (auto, postgres_rest, postgres_mcp, mysql_rest, mysql_mcp, sqlite_rest, sqlite_mcp).",
                     "type": "string",
                     "maxLength": 64
                 },
@@ -224240,6 +224415,41 @@
                 },
                 "registry_auth": {
                     "$ref": "#/definitions/HarnessImageWorldRegistryAuth"
+                },
+                "openapi_spec": {
+                    "title": "Openapi spec",
+                    "description": "Optional customer-supplied OpenAPI spec (JSON or YAML string); marked 'supplied' in review and sealed metadata.",
+                    "type": "string",
+                    "maxLength": 5242880,
+                    "x-nullable": true
+                },
+                "mcp_tools": {
+                    "title": "Mcp tools",
+                    "description": "Optional customer-supplied MCP tools definition (JSON string); marked 'supplied' in review and sealed metadata.",
+                    "type": "string",
+                    "maxLength": 5242880,
+                    "x-nullable": true
+                },
+                "schema_sql": {
+                    "title": "Schema sql",
+                    "description": "Optional customer-supplied SQL DDL dump (schema only; row values are never kept); marked 'supplied' in review and sealed metadata.",
+                    "type": "string",
+                    "maxLength": 5242880,
+                    "x-nullable": true
+                }
+            }
+        },
+        "HarnessImageWorldBuildRequest": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "description": "Optional release slug matching ^[a-z][a-z0-9_]*$.",
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]*$",
+                    "maxLength": 128,
+                    "minLength": 1,
+                    "x-nullable": true
                 }
             }
         },
@@ -235181,6 +235391,43 @@
             },
             "x-nullable": true
         },
+        "DefaultBaselineResponse": {
+            "description": "Earliest completed, scored run on the same environment and scenario version pin; null for unpinned runs or pins with no scored candidate.",
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "run_number": {
+                    "title": "Run number",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "graded_pass_rate": {
+                    "title": "Graded pass rate",
+                    "type": "number",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "scenario_pass_rate": {
+                    "title": "Scenario pass rate",
+                    "type": "number",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "scenarios_flaky": {
+                    "title": "Scenarios flaky",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
         "TestExecutionItemResponse": {
             "required": [
                 "graded_passed",
@@ -235547,6 +235794,30 @@
                 },
                 "unfinished": {
                     "$ref": "#/definitions/RunUnfinished"
+                },
+                "status_reason": {
+                    "title": "Status reason",
+                    "description": "Why a failed or cancelled run ended (stopped, timed_out, usage_limit, platform_error, could_not_start); null for live, completed, or unclassified runs.",
+                    "type": "string",
+                    "enum": [
+                        "stopped",
+                        "timed_out",
+                        "usage_limit",
+                        "platform_error",
+                        "could_not_start"
+                    ],
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "run_number": {
+                    "title": "Run number",
+                    "description": "1-based chronological ordinal of the run within its run test.",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "default_baseline": {
+                    "$ref": "#/definitions/DefaultBaselineResponse"
                 }
             }
         },

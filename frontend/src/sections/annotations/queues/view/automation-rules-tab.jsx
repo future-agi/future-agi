@@ -259,6 +259,10 @@ export default function AutomationRulesTab({ queueId, queue }) {
       },
       {
         field: "actions",
+        // Rows update in place (getRowId), and the grid only redraws a cell
+        // whose value changed. Run Now depends on `enabled`, so this cell's
+        // value is `enabled`, and switching a rule redraws its Run Now.
+        valueGetter: (params) => params.data?.enabled,
         headerName: "",
         flex: 1.2,
         minWidth: 160,
