@@ -8708,6 +8708,13 @@ export interface ApiKeyResponseApi {
   provider: string;
   organization?: string;
   masked_actual_key?: ApiKeyResponseApiMaskedActualKey;
+  /** When the provider last rejected this key; null once it is accepted or replaced. */
+  auth_failed_at?: string;
+  /**
+   * The provider's error class for that rejection.
+   * @minLength 1
+   */
+  auth_error_class?: string;
 }
 
 export interface ApiKeyListResponseApi {
@@ -10740,6 +10747,8 @@ export interface ProviderStatusItemApi {
   /** @minLength 1 */
   type: string;
   id?: string;
+  /** When the provider last rejected the saved key; null once it is accepted or replaced, or when no key is saved. */
+  auth_failed_at?: string;
 }
 
 export interface ProviderStatusResultApi {
@@ -29373,9 +29382,9 @@ export type AgentPromptOptimiserRunApiConfiguration = {
 
 export interface AgentPromptOptimiserRunApi {
   readonly id?: string;
-  agent_optimiser: string;
-  agent_optimiser_run: string;
-  test_execution: string;
+  readonly agent_optimiser?: string;
+  readonly agent_optimiser_run?: string;
+  readonly test_execution?: string;
   optimiser_type: AgentPromptOptimiserRunApiOptimiserType;
   /**
    * LLM model used for the optimiser run
@@ -29383,8 +29392,8 @@ export interface AgentPromptOptimiserRunApi {
    * @maxLength 255
    */
   model: string;
-  status?: AgentPromptOptimiserRunApiStatus;
-  result?: AgentPromptOptimiserRunApiResult;
+  readonly status?: AgentPromptOptimiserRunApiStatus;
+  readonly result?: AgentPromptOptimiserRunApiResult;
   configuration?: AgentPromptOptimiserRunApiConfiguration;
 }
 
@@ -29977,6 +29986,7 @@ export const HarnessAgentApiConnector = {
   auto: "auto",
   hosted_agent: "hosted_agent",
   mcp_client: "mcp_client",
+  cua_endpoint: "cua_endpoint",
 } as const;
 
 export type HarnessAgentApiMode =
@@ -30175,6 +30185,8 @@ export interface HarnessStageOutputApi {
   data: HarnessStageOutputApiData;
 }
 
+export type HarnessScenarioApiSurfaceTask = { [key: string]: unknown };
+
 export interface HarnessScenarioApi {
   /** @minLength 1 */
   scenario_key: string;
@@ -30185,6 +30197,8 @@ export interface HarnessScenarioApi {
   call_execution_id?: string;
   /** @minLength 1 */
   status?: string;
+  readonly surface_kind?: string;
+  readonly surface_task?: HarnessScenarioApiSurfaceTask;
 }
 
 export interface HarnessPlatformApi {
@@ -31217,6 +31231,8 @@ export type HarnessEnvironmentApiAgentType =
 export const HarnessEnvironmentApiAgentType = {
   voice: "voice",
   chat: "chat",
+  browser: "browser",
+  computer: "computer",
 } as const;
 
 export type HarnessEnvironmentApiStatus =
@@ -31481,6 +31497,8 @@ export type HarnessEnvironmentOverviewApiAgentType =
 export const HarnessEnvironmentOverviewApiAgentType = {
   voice: "voice",
   chat: "chat",
+  browser: "browser",
+  computer: "computer",
 } as const;
 
 export type HarnessEnvironmentOverviewApiStatus =
@@ -31749,7 +31767,7 @@ export interface HarnessEnvironmentCallActorApi {
 }
 
 /**
- * simulated: the world's door stands in front of it; in_process: it runs inside the agent; unsupported: it reaches a system the test world has no copy of; unknown: the build read nothing about it.
+ * simulated: the world's door stands in front of it; in_process: it runs inside the agent; surface: it drives the simulated browser or desktop surface; unsupported: it reaches a system the test world has no copy of; unknown: the build read nothing about it.
  */
 export type HarnessEnvironmentToolStatusApiStatus =
   (typeof HarnessEnvironmentToolStatusApiStatus)[keyof typeof HarnessEnvironmentToolStatusApiStatus];
@@ -31757,6 +31775,7 @@ export type HarnessEnvironmentToolStatusApiStatus =
 export const HarnessEnvironmentToolStatusApiStatus = {
   simulated: "simulated",
   in_process: "in_process",
+  surface: "surface",
   unsupported: "unsupported",
   unknown: "unknown",
 } as const;
@@ -31819,7 +31838,7 @@ export interface HarnessToolTablesApi {
 export interface HarnessEnvironmentToolStatusApi {
   /** @minLength 1 */
   tool: string;
-  /** simulated: the world's door stands in front of it; in_process: it runs inside the agent; unsupported: it reaches a system the test world has no copy of; unknown: the build read nothing about it. */
+  /** simulated: the world's door stands in front of it; in_process: it runs inside the agent; surface: it drives the simulated browser or desktop surface; unsupported: it reaches a system the test world has no copy of; unknown: the build read nothing about it. */
   status: HarnessEnvironmentToolStatusApiStatus;
   /**
    * What a test does with it, in words.
@@ -32145,6 +32164,11 @@ export type HarnessEnvironmentWorldApiRuntime = {
   [key: string]: { [key: string]: unknown };
 };
 
+/**
+ * Browser/desktop surface configuration when present.
+ */
+export type HarnessEnvironmentWorldApiSurface = { [key: string]: string };
+
 export interface HarnessEnvironmentWorldApi {
   runtime: HarnessEnvironmentWorldApiRuntime;
   personas: HarnessEnvironmentPersonaApi[];
@@ -32152,6 +32176,8 @@ export interface HarnessEnvironmentWorldApi {
   tables: HarnessEnvironmentWorldTableApi[];
   /** The seeded rows across `tables`. */
   total_rows: number;
+  /** Browser/desktop surface configuration when present. */
+  surface?: HarnessEnvironmentWorldApiSurface;
 }
 
 export type HarnessEnvironmentSubGoalApiKind =
@@ -32284,6 +32310,10 @@ export type HarnessEnvironmentScenarioApiPersona = {
   [key: string]: { [key: string]: unknown };
 };
 
+export type HarnessEnvironmentScenarioApiSurfaceTask = {
+  [key: string]: { [key: string]: unknown };
+};
+
 export interface HarnessEnvironmentScenarioApi {
   /** @minLength 1 */
   scenario_key: string;
@@ -32309,6 +32339,7 @@ export interface HarnessEnvironmentScenarioApi {
   /** @minLength 1 */
   status: string;
   call_execution_id: string;
+  surface_task?: HarnessEnvironmentScenarioApiSurfaceTask;
 }
 
 export type HarnessEnvironmentSelectedEvalApiSource =
@@ -38929,6 +38960,17 @@ export interface HarnessScenarioRunsResponseApi {
 }
 
 /**
+ * row: a seeded database row. file: a workspace/downloads input file written by setup_code.
+ */
+export type HarnessStartingRecordApiKind =
+  (typeof HarnessStartingRecordApiKind)[keyof typeof HarnessStartingRecordApiKind];
+
+export const HarnessStartingRecordApiKind = {
+  row: "row",
+  file: "file",
+} as const;
+
+/**
  * seeded: the world's seed holds the row. missing: it does not, and note says so.
  */
 export type HarnessStartingRecordApiStatus =
@@ -38968,6 +39010,8 @@ export type HarnessStartingRecordApiFields = {
 };
 
 export interface HarnessStartingRecordApi {
+  /** row: a seeded database row. file: a workspace/downloads input file written by setup_code. */
+  kind?: HarnessStartingRecordApiKind;
   /** Where the fact sits in the scenario's fixture, one segment per level (a list position as digits). */
   path: string[];
   /**
@@ -38975,28 +39019,17 @@ export interface HarnessStartingRecordApi {
    * @minLength 1
    */
   label: string;
-  /** @minLength 1 */
   table: string;
-  /** @minLength 1 */
   key_field: string;
-  /**
-   * The fact's value, as text.
-   * @minLength 1
-   */
+  /** The fact's value, as text. */
   key: string;
   /** seeded: the world's seed holds the row. missing: it does not, and note says so. */
   status: HarnessStartingRecordApiStatus;
-  /**
-   * The row in one line: its key, then up to 2 of its other values; null when missing.
-   * @minLength 1
-   */
+  /** The row in one line: its key, then up to 2 of its other values; null when missing. */
   summary: string;
   /** The row as the world is seeded with it. */
   fields: HarnessStartingRecordApiFields;
-  /**
-   * Why the record is missing, in words to show.
-   * @minLength 1
-   */
+  /** Why the record is missing, in words to show. */
   note: string;
   /** Other seeded rows of the table the scenario could start from instead, the first 50. */
   choices: HarnessSeededRowChoiceApi[];
@@ -39254,6 +39287,55 @@ export interface HarnessSourcePrepareResponseApi {
   draft: HarnessSourcePrepareResponseApiDraft;
   suggested_purposes: HarnessSourcePrepareResponseApiSuggestedPurposes;
   capabilities: HarnessSourceCapabilitiesApi;
+}
+
+export type HarnessEnvironmentSurfaceSitesApiBrowserHostOverrides = {
+  [key: string]: string;
+};
+
+export type HarnessEnvironmentSurfaceSitesApiBrowserViewport = {
+  [key: string]: string;
+};
+
+export type HarnessEnvironmentSurfaceSitesApiSurfaceWorksBy =
+  (typeof HarnessEnvironmentSurfaceSitesApiSurfaceWorksBy)[keyof typeof HarnessEnvironmentSurfaceSitesApiSurfaceWorksBy];
+
+export const HarnessEnvironmentSurfaceSitesApiSurfaceWorksBy = {
+  page: "page",
+  screen: "screen",
+} as const;
+
+export type HarnessEnvironmentSurfaceSitesApiSimulatedSitesItem = {
+  [key: string]: string;
+};
+
+export interface HarnessEnvironmentSurfaceSitesApi {
+  browser_allowed_sites?: string[];
+  browser_host_overrides?: HarnessEnvironmentSurfaceSitesApiBrowserHostOverrides;
+  browser_first_page?: string;
+  browser_viewport?: HarnessEnvironmentSurfaceSitesApiBrowserViewport;
+  browser_local_world?: boolean;
+  browser_read_only_writes?: boolean;
+  surface_works_by?: HarnessEnvironmentSurfaceSitesApiSurfaceWorksBy;
+  simulated_sites?: HarnessEnvironmentSurfaceSitesApiSimulatedSitesItem[];
+  /**
+   * @minimum 1
+   * @maximum 500
+   */
+  action_limit?: number;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  max_parallel_browsers?: number;
+}
+
+export type HarnessEnvironmentSurfaceSitesResponseApiSurface = {
+  [key: string]: string;
+};
+
+export interface HarnessEnvironmentSurfaceSitesResponseApi {
+  surface: HarnessEnvironmentSurfaceSitesResponseApiSurface;
 }
 
 export interface HarnessVerifyCreateApi {
@@ -39874,6 +39956,14 @@ export interface HarnessSecurityApi {
   allowed_egress_domains?: string[];
 }
 
+export interface HarnessBrowserApi {
+  /**
+   * The sites the environment's browser may open, apart from the additional egress domains. List every host the site needs: its sign-in, its API, its files. Host names such as example.com, with no scheme, port, path or address. At least one, at most 10.
+   * @maxItems 100
+   */
+  allowed_sites: string[];
+}
+
 export type HarnessRetryApiRetryableDomainsItem =
   (typeof HarnessRetryApiRetryableDomainsItem)[keyof typeof HarnessRetryApiRetryableDomainsItem];
 
@@ -39943,6 +40033,7 @@ export interface HarnessJobCreateApi {
   seed?: number;
   runtime?: HarnessRuntimeApi;
   security?: HarnessSecurityApi;
+  browser?: HarnessBrowserApi;
   retry?: HarnessRetryApi;
   artifacts: HarnessArtifactApi;
   /**
@@ -40000,6 +40091,7 @@ export interface HarnessPreflightApi {
   seed?: number;
   runtime?: HarnessRuntimeApi;
   security?: HarnessSecurityApi;
+  browser?: HarnessBrowserApi;
   retry?: HarnessRetryApi;
   artifacts: HarnessArtifactApi;
   /**
@@ -40434,6 +40526,8 @@ export interface HarnessScenarioNamedSuiteRefApi {
   behind_latest: boolean;
 }
 
+export type HarnessScenarioRowApiSurfaceTask = { [key: string]: unknown };
+
 export interface HarnessScenarioRowApi {
   source_citations?: HarnessScenarioSourceCitationApi[];
   evidence_origin?: HarnessScenarioEvidenceOriginApi;
@@ -40457,6 +40551,8 @@ export interface HarnessScenarioRowApi {
   keywords: string[];
   background_noise: string;
   max_turns: number;
+  readonly surface_kind?: string;
+  readonly surface_task?: HarnessScenarioRowApiSurfaceTask;
   /**
    * Where it got to: `authored` before any call ran, else its call's status.
    * @minLength 1
@@ -66660,6 +66756,8 @@ export type SimulateApiHarnessEnvironmentsListAgentType =
 export const SimulateApiHarnessEnvironmentsListAgentType = {
   voice: "voice",
   chat: "chat",
+  browser: "browser",
+  computer: "computer",
 } as const;
 
 export type SimulateApiHarnessEnvironmentsReadParams = {
