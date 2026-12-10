@@ -106,15 +106,17 @@ const readNewer = async (envId, { conversation_id, events: held }) => {
   }
 };
 
-// A design's build progress comes from its whole chat, but a plain read holds
-// only the newest events, so a building design's first read takes the rest from
-// the start. If that fails, the newest events still show the page.
+// A design's progress comes from its whole chat, but a plain read holds only the
+// newest events, so a design's first read takes the rest from the start. If that
+// fails, the newest events still show the page.
 const readFirst = async (envId) => {
   const job = await getHarnessJob(envId);
   const { conversation } = job;
-  const designBuilding =
-    designOf(job.job?.metadata) && !terminalStages.has(job.status?.stage);
-  if (!designBuilding || !(conversation?.events?.[0]?.sequence > 1)) return job;
+  if (
+    !designOf(job.job?.metadata) ||
+    !(conversation?.events?.[0]?.sequence > 1)
+  )
+    return job;
   try {
     return await readNewer(envId, {
       conversation_id: conversation.conversation_id,

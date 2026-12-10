@@ -216,6 +216,14 @@ describe("a design build", () => {
     expect(designBuildStep(built("check_design")).no).toBe(4);
   });
 
+  it("puts a continued design past the world once it works on scenarios", () => {
+    const failedCheck = {
+      kind: "tool_result",
+      payload: { tool: "check_design", is_error: true },
+    };
+    expect(designBuildStep({ events: [failedCheck] }).no).toBe(3);
+  });
+
   it("starts its clock when the first build tool succeeds, not when the chat opened", () => {
     const events = [
       {

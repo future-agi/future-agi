@@ -106,20 +106,32 @@ const DESIGN_BUILD_STEPS = DESIGN_STEPS.map((one, index) => ({
 
 // A copy edits the world it starts from, so its first edit also marks the design approved.
 const EDITS = ["change_tool", "change_data", "change_policy_rule"];
-const used = (event, tools) =>
+// Scenario work runs only on a saved world. A continued design starts here, so these
+// mark the world built even when it was saved in the earlier job.
+const ON_A_WORLD = [
+  "scenario_status",
+  "submit_scenario",
+  "save_scenarios",
+  "prove_scenarios",
+  "edit_scenario",
+  "check_design",
+];
+const ran = (event, tools) =>
   event?.kind === "tool_result" &&
-  !event.payload?.is_error &&
   tools.some(
     (one) =>
       event.payload?.tool === one ||
       String(event.payload?.tool || "").endsWith(`__${one}`),
   );
+const used = (event, tools) => ran(event, tools) && !event.payload?.is_error;
 
 // A later step implies the ones before it, even when its own tool failed or went unlogged.
 const designReached = (conversation) => {
   const reached = designProgress(conversation);
   if (conversation?.events?.some((event) => used(event, EDITS)))
     reached.add("approved");
+  if (conversation?.events?.some((event) => ran(event, ON_A_WORLD)))
+    reached.add("world");
   const last = DESIGN_STEPS.findLastIndex((one) => reached.has(one.key));
   return DESIGN_STEPS.slice(0, last + 1).map((one) => one.key);
 };

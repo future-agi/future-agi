@@ -597,7 +597,8 @@ export default function EnvironmentWorkspace() {
         })
       : {};
   const buildStartedAt = design
-    ? designStartTime(jobQuery.data?.conversation)
+    ? designStartTime(jobQuery.data?.conversation) ||
+      (design.resume_from && jobStatus?.attempt_started_at)
     : buildStartTime(jobStatus, {
         events: jobEvents,
         approvedAt: env?.designApproved
