@@ -135,12 +135,15 @@ def test_span_detail_serves_recordings_an_earlier_version_keeps(
     kept, _ = _run(organization, workspace, RECORDINGS, calls=0)
     baseline = _url_count(_text(span_detail(unserved=False).data["result"]))
     assert baseline > 0
+    sent: list = []
 
     response = span_detail(
-        unserved=True, earlier=_marked({}, {RUN_TEST_ID_KEY: kept.id})
+        unserved=True, earlier=_marked({}, {RUN_TEST_ID_KEY: kept.id}), sent=sent
     )
 
     assert response.status_code == status.HTTP_200_OK, response.data
+    # The evidence of the earlier version was read, and kept the recordings.
+    assert sent
     assert _url_count(_text(response.data["result"])) >= baseline
 
 
@@ -249,12 +252,15 @@ def test_voice_call_detail_serves_recordings_an_earlier_version_keeps(
     voice_detail: Callable[..., Any], organization: Any, workspace: Any
 ) -> None:
     kept, _ = _run(organization, workspace, RECORDINGS, calls=0)
+    sent: list = []
 
     response = voice_detail(
-        unserved=True, earlier=_marked({}, {RUN_TEST_ID_KEY: kept.id})
+        unserved=True, earlier=_marked({}, {RUN_TEST_ID_KEY: kept.id}), sent=sent
     )
 
     assert response.status_code == status.HTTP_200_OK, response.content
+    # The evidence of the earlier version was read, and kept the recordings.
+    assert sent
     result = response.json()["result"]
     assert result["recording_available"] is True
     assert result["recording_url"] == RECORDING_URL
