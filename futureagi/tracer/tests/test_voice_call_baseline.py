@@ -313,6 +313,8 @@ def _collector_row(readable: Any, *, project_id: str) -> dict:
         "custom_eval_config_id": None,
         "trace_session_id": None,
         "metadata_json": "{}",
+        "recording_resource_json": "{}",
+        "has_superseded_rows": 0,
         "attrs_string": attrs_string,
         "attrs_number": attrs_number,
         "attrs_bool": attrs_bool,
@@ -462,6 +464,7 @@ def _run_detail(patch: pytest.MonkeyPatch, row: dict, *, start_us: int) -> dict:
         "start_time": row["start_time"],
         "latest_is_deleted": 0,
         "latest_version": ROW_VERSION,
+        "has_superseded_rows": 0,
     }
     answers = {
         identity_query: ("detail identity row", identity_row),

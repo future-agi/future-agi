@@ -922,3 +922,44 @@ func TestCircuitBreakerAuthoringAndReloadDefaults(t *testing.T) {
 		})
 	}
 }
+
+func TestFlushIntervalEnvOverrides(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "gateway.yaml")
+	if err := os.WriteFile(path, []byte("logging:\n  request_logging:\n    enabled: true\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("defaults stay zero so callers keep 5s", func(t *testing.T) {
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Logging.RequestLogging.FlushInterval != 0 || cfg.OTel.FlushInterval != 0 {
+			t.Fatalf("unexpected non-zero defaults: log=%v otlp=%v", cfg.Logging.RequestLogging.FlushInterval, cfg.OTel.FlushInterval)
+		}
+	})
+	t.Run("valid env overrides apply", func(t *testing.T) {
+		t.Setenv("AGENTCC_LOG_FLUSH_INTERVAL", "250ms")
+		t.Setenv("AGENTCC_OTLP_FLUSH_INTERVAL", "300ms")
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Logging.RequestLogging.FlushInterval != 250*time.Millisecond {
+			t.Fatalf("log flush = %v, want 250ms", cfg.Logging.RequestLogging.FlushInterval)
+		}
+		if cfg.OTel.FlushInterval != 300*time.Millisecond {
+			t.Fatalf("otlp flush = %v, want 300ms", cfg.OTel.FlushInterval)
+		}
+	})
+	t.Run("invalid env values are ignored", func(t *testing.T) {
+		t.Setenv("AGENTCC_LOG_FLUSH_INTERVAL", "250")
+		t.Setenv("AGENTCC_OTLP_FLUSH_INTERVAL", "not-a-duration")
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Logging.RequestLogging.FlushInterval != 0 || cfg.OTel.FlushInterval != 0 {
+			t.Fatalf("invalid env overwrote defaults: log=%v otlp=%v", cfg.Logging.RequestLogging.FlushInterval, cfg.OTel.FlushInterval)
+		}
+	})
+}

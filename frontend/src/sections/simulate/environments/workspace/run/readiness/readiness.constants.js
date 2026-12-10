@@ -200,6 +200,14 @@ export const RUN_PLAN_COPY = {
   addEvaluation: "Add evaluation",
   noEvaluations: "None added",
   evaluationsTip: "The scenarios' own checks always run.",
+  evaluationsSuggestedTip:
+    "Dashed ones are suggested for this environment and score the run only if you add them. The scenarios' own checks always run.",
+  suggestedTip: (description) =>
+    description
+      ? `Suggested for this environment · ${description}`
+      : "Suggested for this environment",
+  addSuggested: (name) => `Add ${name}`,
+  addSuggestedFailed: "Couldn’t save the evaluation. Try again.",
   participantsLabel: "Participants",
   participants: (agent, n) =>
     `${agent || "The agent"} + ${n} ${n === 1 ? "worker" : "workers"}`,
