@@ -42,9 +42,7 @@ class TestWorkspaceInviteEmailCase:
         assert response.json()["result"]["created_users"] == []
         assert User.objects.filter(email__iexact=user.email).count() == 1
 
-    def test_two_accounts_differing_only_by_case_are_not_added(
-        self, auth_client, user
-    ):
+    def test_two_accounts_differing_only_by_case_are_not_added(self, auth_client, user):
         """Neither twin is picked: the address is reported as not added."""
         from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.workspace import WorkspaceMembership
