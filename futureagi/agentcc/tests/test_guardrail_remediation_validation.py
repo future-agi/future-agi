@@ -447,6 +447,15 @@ def _saved_policy(organization, remediation, **fields):
     )
 
 
+def _api_key(organization):
+    key = AgentccAPIKey.no_workspace_objects.create(
+        organization=organization,
+        gateway_key_id=f"gateway-{uuid.uuid4()}",
+        name="Synthetic",
+    )
+    return str(key.id)
+
+
 # A save that leaves checks alone pushes a global policy's stored checks
 # through the global sync. The refusals below depend on the
 # _validate_stored_remediation call in _validate_stored_checks_before_running.
@@ -479,12 +488,7 @@ def test_moving_policy_to_global_refuses_stored_mistyped_remediation(
     sync, push, auth_client, organization, origin
 ):
     if origin == "key":
-        key = AgentccAPIKey.no_workspace_objects.create(
-            organization=organization,
-            gateway_key_id=f"gateway-{uuid.uuid4()}",
-            name="Synthetic",
-        )
-        fields = {"scope": "key", "applied_keys": [str(key.id)]}
+        fields = {"scope": "key", "applied_keys": [_api_key(organization)]}
         body = {"scope": "global", "applied_keys": []}
     else:
         fields = {"scope": "project"}
@@ -547,3 +551,64 @@ def test_stored_remediation_skips_checks_turned_off_and_reads_pairs():
     pairs = [{"name": "pii-detector", "config": [["remediation", "masc"]]}]
     with pytest.raises(ValidationError, match="pii-detector"):
         serializer._validate_stored_remediation(pairs)
+
+
+def _full_form(organization, scope):
+    # An active row saved before remediation was checked, and the full form
+    # the policy dialog sends back for it, its stored checks included.
+    keys = [_api_key(organization)] if scope == "key" else []
+    policy = _saved_policy(organization, "masc", scope=scope, applied_keys=keys)
+    body = {
+        "name": policy.name,
+        "scope": scope,
+        "mode": policy.mode,
+        "applied_keys": keys,
+        "checks": _policy_data("masc")["checks"],
+    }
+    return policy, body
+
+
+# A full-form save that turns the policy off depends on the "not inactive"
+# gate on the remediation check in validate_checks.
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize("scope", ["global", "key"])
+@patch(POLICY_PUSH, return_value=True)
+def test_full_form_save_turns_off_policy_with_mistyped_remediation(
+    push, auth_client, organization, scope
+):
+    policy, body = _full_form(organization, scope)
+    _seed(organization, {"checks": {}})
+    response = auth_client.patch(
+        f"{POLICIES}{policy.id}/", {**body, "is_active": False}, format="json"
+    )
+    assert response.status_code == 200, response.json()
+    policy.refresh_from_db()
+    assert policy.is_active is False
+    assert policy.checks == body["checks"]
+    # Turning it back on checks the stored value.
+    before = _stored(organization)
+    response = auth_client.patch(
+        f"{POLICIES}{policy.id}/", {"is_active": True}, format="json"
+    )
+    _assert_refused(response, before, organization)
+    policy.refresh_from_db()
+    assert policy.is_active is False
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize("scope", ["global", "key"])
+@patch(POLICY_PUSH, return_value=True)
+def test_full_form_save_keeping_policy_on_refuses_mistyped_remediation(
+    push, auth_client, organization, scope
+):
+    policy, body = _full_form(organization, scope)
+    before = _seed(organization, {"checks": {}})
+    response = auth_client.patch(
+        f"{POLICIES}{policy.id}/", {**body, "is_active": True}, format="json"
+    )
+    _assert_refused(response, before, organization)
+    push.assert_not_called()
+    policy.refresh_from_db()
+    assert policy.is_active is True

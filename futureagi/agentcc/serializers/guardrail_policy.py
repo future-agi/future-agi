@@ -390,6 +390,7 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
         if not isinstance(value, list):
             raise serializers.ValidationError("checks must be a JSON array")
         data = getattr(self, "initial_data", {})
+        inactive = False
         if not stored:
             # An inactive policy's checks do not run. A save that makes the
             # policy active again checks its stored checks then. Secret keys
@@ -441,8 +442,12 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(
                     f"Check at index {i} has invalid enabled"
                 )
-            if check.get("enabled", True) and (
-                reason := remediation_error(check["name"], check.get("config"))
+            # Skipped for a save that leaves the policy inactive. A later save that
+            # makes it run checks the stored value, so turning off is never blocked.
+            if (
+                not inactive
+                and check.get("enabled", True)
+                and (reason := remediation_error(check["name"], check.get("config")))
             ):
                 raise serializers.ValidationError(f"Check at index {i}: {reason}")
             # Defer selected builtin config to effective-state validation so
