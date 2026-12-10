@@ -1,5 +1,12 @@
 import PropTypes from "prop-types";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  startTransition,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -70,9 +77,11 @@ function Row({ label, children }) {
       sx={{
         px: 2,
         py: 1.25,
-        borderTop: "1px solid",
+        // A line under each row but the last: the card's head already draws the
+        // line above the first one.
+        borderBottom: "1px solid",
         borderColor: "divider",
-        "&:first-of-type": { borderTop: "none" },
+        "&:last-child": { borderBottom: "none" },
       }}
     >
       <Typography
@@ -323,11 +332,13 @@ function Preparing({ jobId, onFailed, onClose }) {
   const current = STEP_OF_STATE[status?.state] ?? (result ? 2 : 0);
   useEffect(() => {
     if (run) {
-      navigate(
-        paths.dashboard.simulate.environments.execution(
-          compositionId,
-          run.run_test_id,
-          run.test_execution_id,
+      startTransition(() =>
+        navigate(
+          paths.dashboard.simulate.environments.execution(
+            compositionId,
+            run.run_test_id,
+            run.test_execution_id,
+          ),
         ),
       );
     } else if (ended) {
@@ -574,8 +585,10 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
       queryClient.invalidateQueries({ queryKey: ["harness-jobs"] });
       if (mode === "review") {
         onBusyChange?.(false);
-        navigate(
-          paths.dashboard.simulate.environments.detail(created.job.job_id),
+        startTransition(() =>
+          navigate(
+            paths.dashboard.simulate.environments.detail(created.job.job_id),
+          ),
         );
       } else {
         setJob({ id: created.job.job_id });
@@ -624,7 +637,7 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
       : "";
 
   return (
-    <StartCard title="Use it with your agent">
+    <StartCard title="Use with my agent">
       <Stack sx={{ p: 2 }} spacing={2}>
         <AgentPicker
           agents={agents}
@@ -755,9 +768,11 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
                   size="small"
                   color="inherit"
                   onClick={() =>
-                    navigate(
-                      paths.dashboard.simulate.environments.detail(
-                        error.compositionId,
+                    startTransition(() =>
+                      navigate(
+                        paths.dashboard.simulate.environments.detail(
+                          error.compositionId,
+                        ),
                       ),
                     )
                   }
@@ -946,8 +961,10 @@ function CustomizeTab({ world }) {
         idempotency_key: submission.current.key,
       });
       queryClient.invalidateQueries({ queryKey: ["harness-jobs"] });
-      navigate(
-        paths.dashboard.simulate.environments.detail(created.job.job_id),
+      startTransition(() =>
+        navigate(
+          paths.dashboard.simulate.environments.detail(created.job.job_id),
+        ),
       );
     } catch (requestError) {
       if (requestError?.error === "idempotency_conflict")
@@ -1034,6 +1051,31 @@ export default function ReadyEnvironmentPanel({
     params.has(READY_CONNECT_PARAM) ? "start" : item.initialTab || "world",
   );
   const [busy, setBusy] = useState(false);
+  // A tab stays mounted once opened, so what was typed or picked there is still
+  // there on the way back.
+  const [opened, setOpened] = useState(() => new Set([tab]));
+  const show = (next) => {
+    setTab(next);
+    setOpened((prev) => (prev.has(next) ? prev : new Set(prev).add(next)));
+  };
+  const ids = (id) => ({ tab: `ready-tab-${id}`, panel: `ready-panel-${id}` });
+  const tabProps = (id) => ({
+    value: id,
+    id: ids(id).tab,
+    "aria-controls": ids(id).panel,
+    disabled: busy,
+  });
+  const panel = (id, node) =>
+    opened.has(id) && (
+      <Box
+        role="tabpanel"
+        id={ids(id).panel}
+        aria-labelledby={ids(id).tab}
+        hidden={tab !== id}
+      >
+        {node}
+      </Box>
+    );
   const busyChanged = useCallback(
     (next) => {
       setBusy(next);
@@ -1043,22 +1085,21 @@ export default function ReadyEnvironmentPanel({
   );
   return (
     <Stack spacing={2} sx={{ pb: 2.5 }}>
-      <Tabs value={tab} onChange={(_, v) => setTab(v)}>
-        <Tab value="world" label="World" disabled={busy} />
-        <Tab value="start" label="Use with my agent" disabled={busy} />
-        <Tab value="customize" label="Customize" disabled={busy} />
+      <Tabs value={tab} onChange={(_, v) => show(v)}>
+        <Tab label="World" {...tabProps("world")} />
+        <Tab label="Use with my agent" {...tabProps("start")} />
+        <Tab label="Customize" {...tabProps("customize")} />
       </Tabs>
-      {tab === "world" && (
-        <WorldTab world={world} onUse={() => setTab("start")} />
-      )}
-      {tab === "start" && (
+      {panel("world", <WorldTab world={world} onUse={() => show("start")} />)}
+      {panel(
+        "start",
         <UseTab
           world={world}
           onBusyChange={busyChanged}
           onOtherWorld={onOtherWorld}
-        />
+        />,
       )}
-      {tab === "customize" && <CustomizeTab world={world} />}
+      {panel("customize", <CustomizeTab world={world} />)}
     </Stack>
   );
 }

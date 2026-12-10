@@ -10,6 +10,11 @@ from accounts.authentication import (
     bearer_is_support_session,
     decode_token,
 )
+from sockets.exceptions import (
+    WebsocketSendAfterClose,
+    is_transport_disconnect,
+    live_update_send,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -74,20 +79,31 @@ class JWTAuthMiddleware:
         handshake (HTTP 403).
         """
 
+        accepted = False
         closed = False
-        disconnected = False
 
         async def tracked_send(message):
-            nonlocal closed
-            await send(message)
-            if message.get("type") == "websocket.close":
+            nonlocal accepted, closed
+            try:
+                await send(message)
+            except (RuntimeError, OSError) as exc:
+                if (
+                    live_update_send.get()
+                    and message.get("type") == "websocket.send"
+                    and is_transport_disconnect(exc, accepted=accepted, closed=closed)
+                ):
+                    raise WebsocketSendAfterClose from exc
+                raise
+            if message.get("type") == "websocket.accept":
+                accepted = True
+            elif message.get("type") == "websocket.close":
                 closed = True
 
         async def tracked_receive():
-            nonlocal disconnected
+            nonlocal closed
             message = await receive()
             if message.get("type") == "websocket.disconnect":
-                disconnected = True
+                closed = True
             return message
 
         try:
@@ -99,7 +115,7 @@ class JWTAuthMiddleware:
                 "websocket_application_error",
                 error_type=type(exc).__name__,
             )
-            if closed or disconnected:
+            if closed:
                 return None
             try:
                 await send(

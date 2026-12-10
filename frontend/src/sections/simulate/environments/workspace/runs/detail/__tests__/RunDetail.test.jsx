@@ -2202,6 +2202,33 @@ describe("RunDetail", () => {
     expect(navArgs().live).toBe(true);
   });
 
+  it("keeps the open tab in the URL, so a reload lands on it", async () => {
+    const user = userEvent.setup();
+    renderDetail({ initialEntries: ["/?foo=1&runTab=logs"] });
+    expect(screen.getByRole("tab", { name: "Logs" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+
+    await user.click(screen.getByRole("tab", { name: "Analytics" }));
+    expect(locationText()).toContain("runTab=analytics");
+    await user.click(screen.getByRole("tab", { name: /^Test runs/ }));
+    expect(locationText()).not.toContain("runTab");
+    expect(locationText()).toContain("foo=1");
+  });
+
+  it("opens Test runs for a tab this run doesn't offer, or offers only disabled", () => {
+    const { unmount } = renderDetail({ initialEntries: ["/?runTab=trials"] });
+    const testRuns = () => screen.getByRole("tab", { name: /^Test runs/ });
+    expect(testRuns()).toHaveAttribute("aria-selected", "true");
+    unmount();
+
+    useOptimizationRuns.mockReturnValue({ runs: [OPT_RUN], isLoading: false });
+    useSelfImprovementOpen.mockReturnValue(false);
+    renderDetail({ initialEntries: ["/?runTab=trials"] });
+    expect(testRuns()).toHaveAttribute("aria-selected", "true");
+  });
+
   it("lets the calls table feed the header only while it is shown", async () => {
     const user = userEvent.setup();
     renderDetail();
@@ -2515,7 +2542,8 @@ describe("RunDetail ?rowId=", () => {
     await user.click(screen.getByRole("tab", { name: "Analytics" }));
     await user.click(screen.getByRole("button", { name: "open from chart" }));
 
-    expect(locationText()).toBe("?rowId=c9|REPLACE");
+    // The tab it was opened on stays in the URL beside the row.
+    expect(locationText()).toBe("?runTab=analytics&rowId=c9|REPLACE");
   });
 });
 
@@ -2840,6 +2868,25 @@ describe("RunDetail Fix with your coding agent", () => {
     expect(
       Array.from(drawer.querySelectorAll("button")).map((b) => b.textContent),
     ).not.toContain(NAME);
+  });
+});
+
+describe("RunDetail header fallback when ordinal is missing", () => {
+  it("never renders Run undefined when identity.ordinal is absent", () => {
+    useRunDetail.mockReturnValue({
+      identity: {
+        ...IDENTITY,
+        ordinal: undefined,
+        runNumber: undefined,
+        letter: "R",
+        name: "Desktop Operations CUA Agent",
+      },
+      stats: STATS,
+      isLoading: false,
+    });
+    renderDetail();
+    expect(screen.queryByText(/Run undefined/i)).not.toBeInTheDocument();
+    expect(screen.getByText("Desktop Operations CUA Agent")).toBeInTheDocument();
   });
 });
 

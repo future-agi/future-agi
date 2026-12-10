@@ -1047,6 +1047,38 @@ describe("useRunDetail", () => {
     );
   });
 
+  it("maps execution status_reason timed_out into identity.runState ahead of stop", async () => {
+    axios.get.mockResolvedValueOnce({
+      data: {
+        execution: {
+          id: "ex-timeout",
+          ordinal: 3,
+          agent_version: "v2",
+          agent_type: "TEXT",
+          status: "failed",
+          status_reason: "timed_out",
+          stop: { status: "confirmed" },
+          started_at: "2026-01-14T09:12:00.000Z",
+          summary: {
+            total: 4,
+            measured: 0,
+            pass_rate: null,
+            outcomes: { passed: 0, failed: 0, error: 0, inconclusive: 0 },
+          },
+        },
+      },
+    });
+
+    const { result } = renderHook(
+      () => useRunDetail("rt1", "ex-timeout", { envName: "Refund Copilot" }),
+      { wrapper: makeWrapper() },
+    );
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.identity.runState).toBe("timed_out");
+    expect(result.current.identity.statusReason).toBe("timed_out");
+  });
+
   it("counts the run's scenarios for the Test runs tab, as its All chip does", async () => {
     axios.get.mockReset();
     axios.get.mockResolvedValue({
@@ -2811,5 +2843,50 @@ describe("useTrialRoutes", () => {
     });
     renderHook(() => useTrialRoutes(null, "s", false), { wrapper: wrapper() });
     expect(axios.get).not.toHaveBeenCalled();
+  });
+});
+
+describe("CUA audit safety nets in runDetail", () => {
+  it("hides Stop and avoids Queued when execution is pending but every call has ended", async () => {
+    axios.get.mockResolvedValue({
+      status: 200,
+      data: {
+        execution: {
+          id: "ex-stuck-queued",
+          status: "pending",
+          agent_type: "text",
+          summary: {
+            total: 2,
+            outcomes: { passed: 1, failed: 1, queued: 0, in_progress: 0 },
+          },
+        },
+        summary: { scoring: { pending: 0 } },
+        results: [],
+      },
+    });
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const w = ({ children }) => (
+      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(
+      () => useRunDetail("rt-1", "ex-stuck-queued"),
+      { wrapper: w },
+    );
+    await waitFor(() => expect(result.current.identity).not.toBeNull());
+    expect(result.current.identity.stoppable).toBe(false);
+    expect(result.current.identity.runState).toBe("finished");
+    expect(result.current.identity.status).toBe("passed");
+  });
+
+  it("prefers duration_seconds over duration in mapCallDetail", () => {
+    const mapped = mapCallDetail({
+      id: "call-1",
+      duration: 0,
+      duration_seconds: 69,
+      chat_messages: [],
+    });
+    expect(mapped.durationS).toBe(69);
   });
 });

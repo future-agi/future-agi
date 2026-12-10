@@ -19,6 +19,7 @@ import { SCENARIO_SHAPE } from "./scenarios.shapes";
 import { ACTORS_COPY } from "../actors/actors.constants";
 import { LifecycleHeaderLine, LifecycleSection } from "./ScenarioLifecycle";
 import ArchiveScenarioButton from "./ArchiveScenarioButton";
+import SurfaceTaskChips from "./SurfaceTaskChips";
 import ValidateScenariosButton from "./ValidateScenariosButton";
 import ScenarioRowMenu from "./ScenarioRowMenu";
 import StatusBadge from "src/components/status-badge/StatusBadge";
@@ -206,6 +207,7 @@ ConnectedDrawerMoreMenu.propTypes = {
 
 export default function ScenarioDrawer({
   envId,
+  worldSurface = null,
   row,
   onClose,
   onEdit,
@@ -327,6 +329,7 @@ export default function ScenarioDrawer({
           <Box sx={{ flex: 1, overflow: "auto" }}>
             <ScenarioSheet
               envId={envId}
+              worldSurface={worldSurface}
               row={row}
               testConditions={testConditions}
               locked={locked}
@@ -341,6 +344,7 @@ export default function ScenarioDrawer({
 
 ScenarioDrawer.propTypes = {
   envId: PropTypes.string,
+  worldSurface: PropTypes.object,
   row: SCENARIO_SHAPE,
   onClose: PropTypes.func.isRequired,
   onEdit: PropTypes.func,
@@ -445,6 +449,7 @@ SheetCard.propTypes = {
 
 function ScenarioSheet({
   envId,
+  worldSurface = null,
   row,
   testConditions = false,
   locked = false,
@@ -462,8 +467,15 @@ function ScenarioSheet({
   // The same fields the table's Situation and Ideal outcome cells read.
   const situation = row.situation || row.task;
   const idealOutcome = row.outcome || row.expected;
-
   const instructionRows = [
+    (row.surfaceTask || worldSurface) && (
+      <Row key="surface_task" label="Surface task">
+        <SurfaceTaskChips
+          surfaceTask={row.surfaceTask}
+          worldSurface={worldSurface}
+        />
+      </Row>
+    ),
     persona && (
       <Row key="caller" label="Caller">
         <Stack direction="row" alignItems="center" spacing={1}>
@@ -786,6 +798,7 @@ function ScenarioSheet({
 
 ScenarioSheet.propTypes = {
   envId: PropTypes.string,
+  worldSurface: PropTypes.object,
   row: SCENARIO_SHAPE,
   testConditions: PropTypes.bool,
   locked: PropTypes.bool,

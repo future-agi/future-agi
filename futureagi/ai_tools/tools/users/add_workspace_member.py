@@ -44,7 +44,10 @@ class AddWorkspaceMemberTool(BaseTool):
             UnknownWorkspaceRole,
             workspace_role_and_level,
         )
-        from ai_tools.tools.users._membership import refuse_support_session
+        from ai_tools.tools.users._membership import (
+            org_member_user_ids,
+            refuse_support_session,
+        )
         from tfc.constants.levels import Level
         from tfc.permissions.utils import can_invite_at_level
 
@@ -84,9 +87,11 @@ class AddWorkspaceMemberTool(BaseTool):
         except Workspace.DoesNotExist:
             return ToolResult.not_found("Workspace", str(params.workspace_id))
 
-        # Validate user
+        # Validate user: a member of this organization through its membership
         try:
-            target_user = User.objects.get(id=params.user_id, organization=org)
+            target_user = User.objects.get(
+                id=params.user_id, id__in=org_member_user_ids(org)
+            )
         except User.DoesNotExist:
             return ToolResult.not_found("User", str(params.user_id))
 
