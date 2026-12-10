@@ -372,8 +372,9 @@ def _save_request_logs(org, objects: list[AgentccRequestLog]) -> None:
     The batch is saved in one insert. If the database refuses a value in it
     (a field longer than its column, a number out of range, an unsupported
     character in JSON), the rows are saved one at a time instead, and only the
-    refused rows are left out. The log names the database error, never the
-    values. Callers read back which rows were saved.
+    refused rows are left out. The log names the database error by its class
+    and SQLSTATE code, never the values. Callers read back which rows were
+    saved.
     """
     try:
         with transaction.atomic():
@@ -386,7 +387,7 @@ def _save_request_logs(org, objects: list[AgentccRequestLog]) -> None:
             "request_log_batch_refused_saving_rows_one_by_one",
             org_id=str(org.id),
             rows=len(objects),
-            error=_database_error_line(exc),
+            **_database_error_fields(exc),
         )
 
     for obj in objects:
@@ -399,15 +400,19 @@ def _save_request_logs(org, objects: list[AgentccRequestLog]) -> None:
             logger.warning(
                 "request_log_row_refused",
                 org_id=str(org.id),
-                error=_database_error_line(exc),
+                **_database_error_fields(exc),
             )
 
 
-def _database_error_line(exc: Exception) -> str:
-    """The first line of a database error, which names the problem (for
-    example "value too long for type character varying(255)") without the
-    refused value."""
-    return str(exc).splitlines()[0][:200] if str(exc) else type(exc).__name__
+def _database_error_fields(exc: Exception) -> dict[str, str | None]:
+    """The driver's error class and SQLSTATE code (for example
+    StringDataRightTruncation and 22001). The error text is left out: for some
+    types Postgres quotes the refused value in it."""
+    cause = exc.__cause__ or exc
+    return {
+        "error_class": type(cause).__name__,
+        "sqlstate": getattr(cause, "sqlstate", None),
+    }
 
 
 def _ingest_org_logs(org, logs):

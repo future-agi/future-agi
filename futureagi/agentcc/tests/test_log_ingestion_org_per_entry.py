@@ -185,6 +185,8 @@ class TestMixedOrgBatch:
         }
         refused = [log for log in logs if log["event"] == "request_log_row_refused"]
         assert len(refused) == 1
-        # The log names the database error, never the refused value.
+        # The log names the database error (class 22, data exception) by its
+        # code, never the refused value.
+        assert refused[0]["sqlstate"].startswith("22")
         assert "m" * 300 not in str(logs)
         assert "before" not in str(logs)
