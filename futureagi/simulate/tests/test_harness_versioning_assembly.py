@@ -1412,6 +1412,23 @@ class TestLaunchMiss:
             gateway.client.params.allowed_domains
         )
 
+    def test_a_cache_miss_run_takes_the_authoring_hosts_not_the_package_index_setting(
+        self, user, workspace, storage, gateway, settings
+    ):
+        settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+        settings.HARNESS_BUNDLE_CERTIFY_ENABLED = True
+        settings.ALK_HOSTED_PACKAGE_EGRESS_DOMAINS = ["pkgs.example-mirror.test"]
+        environment = _environment(user, workspace, "asm-miss-mirror", storage)
+        _uncache(environment)
+        run = _off_defaults(_run(environment))
+
+        _launch(gateway, run)
+
+        assert run.payload["metadata"]["assembly"]["outcome"] == "miss"
+        allowed = set(gateway.client.params.allowed_domains)
+        assert {"github.com", "pypi.org"} <= allowed
+        assert "pkgs.example-mirror.test" not in allowed
+
     def test_too_many_egress_domains_for_the_package_install_fail_the_run(
         self, user, workspace, storage, gateway, settings
     ):
