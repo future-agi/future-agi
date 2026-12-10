@@ -397,6 +397,14 @@ def _is_verify_change(fix_run: AgentFixRun) -> bool:
     return bool((getattr(fix_run, "request", None) or {}).get("verify_change"))
 
 
+def _source_gone(source_run: HostedHarnessJob | None) -> bool:
+    # Deleting a run is a soft delete, so the link stays; the epoch read hides it the same way.
+    if source_run is None or source_run.deleted:
+        return True
+    execution = source_run.test_execution
+    return execution is not None and bool(execution.deleted)
+
+
 def retry_fix_run(failed: AgentFixRun, *, user: Any) -> AgentFixRun:
     """Start a failed fix again: a new fix with its request, linked to it, so the check runs
     it finished are reused instead of paid for twice. Retry on a retry that never started
@@ -406,7 +414,7 @@ def retry_fix_run(failed: AgentFixRun, *, user: Any) -> AgentFixRun:
         raise _retry_refused(failed)
     original = failed.retried_from or failed
     source_run = original.source_run
-    if source_run is None:
+    if _source_gone(source_run):
         raise HostedHarnessError(
             "fix_source_deleted",
             "the run this epoch started from was deleted",
@@ -474,7 +482,7 @@ def continue_fix_run(
             status_code=409,
         )
     source_run = original.source_run
-    if source_run is None or source_run.deleted:
+    if _source_gone(source_run):
         raise HostedHarnessError(
             "fix_source_deleted",
             "the run this epoch started from was deleted",
