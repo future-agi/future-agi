@@ -1325,10 +1325,14 @@ Back up and restore:
    (`BACKUP TABLE spans ...`, then `BACKUP TABLE trajectory_items ...`), so
    the items backup holds everything the spans backup points at.
 3. Restore both tables.
-4. Run `python manage.py trajectory_seen_reset`. It sets a new `traj:epoch`
-   and removes every `traj:seen:*` key, so no collector reuses an item the
-   restore removed. It prints counts only. Seen sets are a cache: the reset
-   removes no stored item, and collectors write each active item once more.
+4. Run `trajectory_seen_reset` as a one-off operator process, like the
+   harness backfill above:
+   `docker compose exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false backend python manage.py trajectory_seen_reset`
+   (on Helm: `kubectl -n futureagi exec deploy/futureagi-backend -c backend -- env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false python manage.py trajectory_seen_reset`).
+   It sets a new `traj:epoch` and removes every `traj:seen:*` key, so no
+   collector reuses an item the restore removed. It prints counts only. Seen
+   sets are a cache: the reset removes no stored item, and collectors write
+   each active item once more.
 5. Start the collectors.
 6. Run `python manage.py trajectory_audit --since <backup time>` and expect
    `"violations": 0`.
@@ -1355,6 +1359,53 @@ days by default) and prints counts of referenced items that are missing
 replicated ClickHouse it reads every replica, through `FI_TRAJECTORY_CH_CLUSTER`
 or the one single-shard cluster whose hosts match the replicas, and it refuses
 on a topology it cannot read that way.
+
+Project audit. `python manage.py trajectory_audit --project <project uuid>
+[--max-spans N]` audits the full history of one project instead of a sample.
+It reads every day of `start_time` that holds a span of the project, newest
+first, with the same missing and over-age checks, and counts the project's
+span, item and trace rows on every replica (every stored row version counts).
+Every statement is a SELECT that filters on the project and runs with
+`readonly = 2` and `log_queries = 0` under statement time, memory and read
+limits, and the whole run stops after one hour. It never reads Postgres, so it
+also works for a project whose Postgres row is gone; it opens no Redis
+connection and writes no file. `--max-spans N` (default 20,000,000) is the
+number of span rows it reads before it stops as `partial`. `--since` cannot be
+combined with `--project`. The audit only reads: there is no deletion mode, no
+`--execute` option, and nothing in the command removes, rewrites or masks a
+row. A production run reads one customer's project, so treat it as a gated
+read: get the approval your process requires for reading customer data before
+you start it.
+
+It prints one JSON line of counts. The project id, scope ids, item hashes and
+ClickHouse error text never appear in the output, and the ClickHouse driver's
+loggers stay at WARNING while it runs. The keys:
+
+- `mode` (`project`), `status`, `complete` (`true` when every day was read)
+  and `elapsed_s`, plus `reason` when the status is `refused` or `error`.
+- `replicas`, `windows_total` and `windows_read` (days of `start_time`).
+- `span_rows_max_replica`, `span_rows_min_replica`,
+  `items_v1_rows_max_replica` and `deleted_rows_max_replica`: the project's
+  span rows per replica.
+- `reference_keys`, `missing`, `stale` and `violations` (`missing` plus
+  `stale`).
+- `missing_unsettled`: referenced items not found whose every reference that
+  day comes from a span created less than 15 minutes before the run started.
+  Their items may still be replicating, as readers also assume, so they are
+  not violations. Run the audit again later to check them.
+- `item_rows_max_replica`, `item_keys` and `trace_rows_max_replica` (`null`
+  when there is no `traces` table).
+
+An `absent` result prints only `mode` and `status`, and a `refused` result
+adds `reason`.
+
+Exit codes: 0 for `ok` (every day read and no violation, whatever
+`missing_unsettled` is) or `absent` (the item store is not installed); 1 for
+`violations` (also when the run stopped early: see `complete`); 2 for
+`refused` (a topology it cannot read, or invalid arguments such as a value
+that is not a UUID); 3 for `partial` (`--max-spans`, the per-day key limit or
+the one-hour budget was reached first, with no violation found); 4 for `error`
+(a ClickHouse error or limit, given only as a reason code).
 
 Replaying collector dead-letter spans. If the collector could not insert a
 span batch it writes it to its dead-letter file; the items those spans point

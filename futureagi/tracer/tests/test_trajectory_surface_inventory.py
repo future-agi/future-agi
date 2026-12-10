@@ -351,6 +351,11 @@ CONTENT_READY_HANDLING: dict[str, str] = {
         "activity heads are cut from content refs (hydrate_ref_prefixes) and a "
         "missing side or the kill switch raises TrajectoryContentUnavailable"
     ),
+    "tracer/services/clickhouse/v2/trajectory_canary.py": (
+        "the operator canary report reads items_v1 rows' previews and "
+        "envelopes only to hydrate them (hydrate_span_dicts, state READY) and "
+        "check their references, and emits counts; it serves no content"
+    ),
     "tracer/services/clickhouse/v2/trajectory_lifecycle.py": (
         "the report-only audit reads item hashes and the envelope's sh refs to "
         "check references; it serves no content"

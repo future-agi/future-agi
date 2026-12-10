@@ -720,7 +720,9 @@ def _base_read_state(probe: ReadStateProbe) -> TrajectoryReadState:
 
 def probe_read_state(source: Any = None) -> TrajectoryReadState:
     """The read state from one fresh full schema probe, for operator tools
-    (``manage.py trajectory_store_gate``) that must not act on a guess.
+    that must not act on a guess. (``manage.py trajectory_store_gate`` does
+    not call it: its checks run ``probe_trajectory_schema`` through
+    ``tracer.services.trajectory_gate``.)
 
     The same probe and decision as ``trajectory_read_state`` (cluster-wide
     when ``FI_TRAJECTORY_READ_PROBE_CLUSTER`` is set; the flag and the kill

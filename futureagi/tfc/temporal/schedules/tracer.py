@@ -22,6 +22,18 @@ TRACER_SCHEDULES: list[ScheduleConfig] = [
         queue="tasks_l",
         description="Resume durable metric erasure and queued snapshot captures",
     ),
+    # Hourly trajectory store canary report (rollout S5 to S8). Returns at
+    # once, with no I/O, while FI_TRAJECTORY_CANARY_PROJECTS is empty (the
+    # default); otherwise it reads ClickHouse (SELECT only), the collectors'
+    # /healthz and the usage log, and posts its alerts to Slack.
+    ScheduleConfig(
+        schedule_id="trajectory-canary-report",
+        activity_name="tracer.trajectory_canary_report",
+        interval_seconds=3600,
+        catchup_window_seconds=600,
+        queue="tasks_s",
+        description="Report trajectory store canary health and alert",
+    ),
     ScheduleConfig(
         schedule_id="process-inline-evals",
         activity_name="process_in_line_evals",
