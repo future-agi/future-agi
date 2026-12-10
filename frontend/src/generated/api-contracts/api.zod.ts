@@ -103074,7 +103074,7 @@ export const SimulateApiRlV1EvaluationsCreateResponse = zod.object({
   ungraded_by: zod.record(zod.string(), zod.number()),
   per_task: zod.array(
     zod.object({
-      task_key: zod.string().min(1),
+      task_id: zod.string().min(1),
       trials: zod.number(),
       passed: zod.number(),
       failed: zod.number(),
@@ -103128,7 +103128,7 @@ export const SimulateApiRlV1EvaluationsReadResponse = zod.object({
   ungraded_by: zod.record(zod.string(), zod.number()),
   per_task: zod.array(
     zod.object({
-      task_key: zod.string().min(1),
+      task_id: zod.string().min(1),
       trials: zod.number(),
       passed: zod.number(),
       failed: zod.number(),

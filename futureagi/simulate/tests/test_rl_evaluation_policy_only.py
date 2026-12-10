@@ -2215,29 +2215,7 @@ def test_policy_only_evaluation_returns_per_task_counts(trainer, lock, monkeypat
     assert live_body["passed"] is None
     assert live_body["failed"] is None
     assert live_body["graded"] == 6
-    assert live_body["per_task"] == [
-        {
-            "task_key": task_keys[0],
-            "trials": 3,
-            "passed": 2,
-            "failed": 1,
-            "ungraded": 0,
-        },
-        {
-            "task_key": task_keys[1],
-            "trials": 3,
-            "passed": 1,
-            "failed": 1,
-            "ungraded": 1,
-        },
-        {
-            "task_key": task_keys[2],
-            "trials": 2,
-            "passed": 1,
-            "failed": 0,
-            "ungraded": 1,
-        },
-    ]
+    assert live_body["per_task"] == []
 
     # Finish remaining trials as graded failures/passes and finalize.
     RlEvaluationTrial.objects.filter(
@@ -2253,29 +2231,43 @@ def test_policy_only_evaluation_returns_per_task_counts(trainer, lock, monkeypat
     assert final_body["failed"] == evaluation.total - 6
     assert final_body["ungraded"] == 2
     assert final_body["ungraded_by"] == {"checkpoint_timeout": 2}
-    assert [row["task_key"] for row in final_body["per_task"]] == task_keys
+    per_task_text = json.dumps(final_body["per_task"])
+    for key in [*task_keys, *train_keys]:
+        assert key not in per_task_text
+    assert [row["task_id"] for row in final_body["per_task"]] == sorted(
+        row["task_id"] for row in final_body["per_task"]
+    )
     assert all(
         row["trials"] == row["passed"] + row["failed"] + row["ungraded"]
         for row in final_body["per_task"]
     )
-    assert all(row["task_key"] not in train_keys for row in final_body["per_task"])
-    by_key = {row["task_key"]: row for row in final_body["per_task"]}
-    assert by_key[task_keys[0]] == {
-        "task_key": task_keys[0],
+    assert sum(row["trials"] for row in final_body["per_task"]) == final_body["total"]
+    assert sum(row["passed"] for row in final_body["per_task"]) == final_body["passed"]
+    assert sum(row["failed"] for row in final_body["per_task"]) == final_body["failed"]
+    assert (
+        sum(row["ungraded"] for row in final_body["per_task"]) == final_body["ungraded"]
+    )
+    by_id = {row["task_id"]: row for row in final_body["per_task"]}
+
+    def id_of(key):
+        return rl_evaluations._opaque_task_id(evaluation, key)
+
+    assert by_id[id_of(task_keys[0])] == {
+        "task_id": id_of(task_keys[0]),
         "trials": 3,
         "passed": 2,
         "failed": 1,
         "ungraded": 0,
     }
-    assert by_key[task_keys[1]] == {
-        "task_key": task_keys[1],
+    assert by_id[id_of(task_keys[1])] == {
+        "task_id": id_of(task_keys[1]),
         "trials": 3,
         "passed": 1,
         "failed": 1,
         "ungraded": 1,
     }
-    assert by_key[task_keys[2]] == {
-        "task_key": task_keys[2],
+    assert by_id[id_of(task_keys[2])] == {
+        "task_id": id_of(task_keys[2]),
         "trials": 3,
         "passed": 1,
         "failed": 1,

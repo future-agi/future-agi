@@ -1,7 +1,7 @@
 """Score a trainer's checkpoint on an environment's test split, blind.
 
-A trainer key starts an evaluation and reads back counts and a range, never a task, transcript,
-judge reason or per-task outcome.
+A trainer key starts an evaluation and reads back counts, a range, and (once terminal) per-task
+counts keyed by an opaque task id; never a task name, transcript, or judge reason.
 
 * ``hosted_agent`` (a Path B checkpoint): the organization's own source-built chat agent runs
   the whole test split as one hosted run, its model calls relayed to the checkpoint, each trial
@@ -17,6 +17,7 @@ every result.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import uuid
 from collections import Counter
@@ -520,14 +521,21 @@ class TaskCounts:
         else:
             self.failed += 1
 
-    def as_dict(self, task_key: str) -> dict[str, int | str]:
+    def as_dict(self, task_id: str) -> dict[str, int | str]:
         return {
-            "task_key": task_key,
+            "task_id": task_id,
             "trials": self.passed + self.failed + self.ungraded,
             "passed": self.passed,
             "failed": self.failed,
             "ungraded": self.ungraded,
         }
+
+
+def _opaque_task_id(evaluation: RlEvaluation, task_key: str) -> str:
+    """Stable opaque identifier for a test task within the same evaluation target."""
+    secret = str(settings.SECRET_KEY).encode()
+    msg = f"{evaluation.target_key}:{task_key}".encode()
+    return hmac.new(secret, msg, hashlib.sha256).hexdigest()[:24]
 
 
 @dataclass
@@ -568,6 +576,14 @@ def _hosted_counts(evaluation: RlEvaluation) -> Counts:
     counts = Counts()
     run = evaluation.run
     if run is None:
+        if (
+            evaluation.state in _TERMINAL_STATES
+            and evaluation.locked_version_id is not None
+        ):
+            for task_key in sorted(
+                locked_version_splits(evaluation.locked_version_id).test_keys
+            ):
+                counts.per_task[task_key] = TaskCounts(ungraded=evaluation.trials)
         return counts
     live = run.state not in TERMINAL_JOB_STATES
     played: set[str] = set()
@@ -603,6 +619,14 @@ def _hosted_counts(evaluation: RlEvaluation) -> Counts:
         left_out = max(0, evaluation.test_tasks - len(played)) * evaluation.trials
         if left_out:
             counts.ungraded_by["task_unservable"] += left_out
+    if (
+        not live or evaluation.state in _TERMINAL_STATES
+    ) and evaluation.locked_version_id is not None:
+        test_keys = locked_version_splits(evaluation.locked_version_id).test_keys
+        for unplayed_key in sorted(test_keys - played):
+            counts.per_task.setdefault(
+                unplayed_key, TaskCounts()
+            ).ungraded += evaluation.trials
     return counts
 
 
@@ -810,8 +834,8 @@ def _in_flight_of(evaluation: RlEvaluation) -> tuple[int, int]:
 
 
 def evaluation_view(evaluation: RlEvaluation) -> dict[str, Any]:
-    """What a trainer reads: counts, per-task pass counts, a rate and a range. Never
-    transcripts or judge reasons."""
+    """What a trainer reads: counts, a rate, a range, and (once terminal) opaque per-task pass
+    counts. Never task names, transcripts, or judge reasons."""
     from simulate.services.run_compare import wilson_interval
 
     counts = _counts_of(evaluation)
@@ -859,10 +883,17 @@ def evaluation_view(evaluation: RlEvaluation) -> dict[str, Any]:
         # this evaluation's parallelism. Always 0 for hosted_agent.
         "waiting": waiting,
         "ungraded_by": dict(sorted(counts.ungraded_by.items())),
-        "per_task": [
-            task_counts.as_dict(task_key)
-            for task_key, task_counts in sorted(counts.per_task.items())
-        ],
+        "per_task": (
+            [
+                task_counts.as_dict(_opaque_task_id(evaluation, task_key))
+                for task_key, task_counts in sorted(
+                    counts.per_task.items(),
+                    key=lambda item: _opaque_task_id(evaluation, item[0]),
+                )
+            ]
+            if terminal
+            else []
+        ),
         "pass_rate": pass_rate,
         "pass_rate_wilson_95": interval,
         "coverage_too_low": coverage_too_low,

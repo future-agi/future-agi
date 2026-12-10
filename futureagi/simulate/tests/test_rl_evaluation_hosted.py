@@ -95,12 +95,15 @@ def test_an_evaluation_is_one_test_run_of_the_whole_split(trainer, chat_agent, s
 
 
 def test_no_task_appears_in_the_answer(trainer, chat_agent, started):
+    """Response exposes only aggregate counts while running and opaque task_id rows once terminal."""
     response = _start(trainer)
 
     text = response.content.decode()
     for task in _test_tasks(chat_agent):
         assert task not in text
-    assert set(response.json()) == {
+    body = response.json()
+    assert body["per_task"] == []
+    assert set(body) == {
         "evaluation_id",
         "env_name",
         "checkpoint_id",
@@ -626,35 +629,17 @@ def test_hosted_evaluation_returns_per_task_counts_for_held_out_tasks_only(
         reward_definition="wrong.v0",
     )
 
-    # While running: top-level passed/failed stay None; per_task includes finished trials ordered by task_key.
+    # While running: top-level passed/failed stay None and per_task stays empty (no live leak).
     live_body = trainer.get(f"{BASE}/evaluations/{evaluation.id}").json()
     assert live_body["passed"] is None
     assert live_body["failed"] is None
     assert live_body["graded"] == 6
     assert live_body["ungraded"] == 2
-    assert live_body["per_task"] == [
-        {
-            "task_key": task_keys[0],
-            "trials": 3,
-            "passed": 2,
-            "failed": 1,
-            "ungraded": 0,
-        },
-        {
-            "task_key": task_keys[1],
-            "trials": 3,
-            "passed": 1,
-            "failed": 1,
-            "ungraded": 1,
-        },
-        {
-            "task_key": task_keys[2],
-            "trials": 2,
-            "passed": 1,
-            "failed": 0,
-            "ungraded": 1,
-        },
-    ]
+    assert live_body["per_task"] == []
+
+    # Drop one task's executions to verify unplayed tasks (task_unservable) still appear in per_task.
+    unplayed_key = task_keys[-1]
+    run.scenario_executions.filter(source_scenario__scenario_key=unplayed_key).delete()
 
     _finish(run)
     rl_evaluations.advance_one(evaluation.id)
@@ -664,33 +649,64 @@ def test_hosted_evaluation_returns_per_task_counts_for_held_out_tasks_only(
     assert final_body["passed"] == 4
     assert final_body["failed"] == 2
     assert final_body["ungraded"] == final_body["total"] - 6
-    assert [row["task_key"] for row in final_body["per_task"]] == sorted(
-        row["task_key"] for row in final_body["per_task"]
+    assert final_body["ungraded_by"]["task_unservable"] == 3
+    per_task_text = json.dumps(final_body["per_task"])
+    for key in [*task_keys, *train_keys]:
+        assert key not in per_task_text
+    assert [row["task_id"] for row in final_body["per_task"]] == sorted(
+        row["task_id"] for row in final_body["per_task"]
     )
     assert all(
         row["trials"] == row["passed"] + row["failed"] + row["ungraded"]
         for row in final_body["per_task"]
     )
-    assert all(row["task_key"] not in train_keys for row in final_body["per_task"])
-    by_key = {row["task_key"]: row for row in final_body["per_task"]}
-    assert by_key[task_keys[0]] == {
-        "task_key": task_keys[0],
+    assert sum(row["trials"] for row in final_body["per_task"]) == final_body["total"]
+    assert sum(row["passed"] for row in final_body["per_task"]) == final_body["passed"]
+    assert sum(row["failed"] for row in final_body["per_task"]) == final_body["failed"]
+    assert (
+        sum(row["ungraded"] for row in final_body["per_task"]) == final_body["ungraded"]
+    )
+    by_id = {row["task_id"]: row for row in final_body["per_task"]}
+
+    def id_of(key):
+        return rl_evaluations._opaque_task_id(evaluation, key)
+
+    assert by_id[id_of(task_keys[0])] == {
+        "task_id": id_of(task_keys[0]),
         "trials": 3,
         "passed": 2,
         "failed": 1,
         "ungraded": 0,
     }
-    assert by_key[task_keys[1]] == {
-        "task_key": task_keys[1],
+    assert by_id[id_of(task_keys[1])] == {
+        "task_id": id_of(task_keys[1]),
         "trials": 3,
         "passed": 1,
         "failed": 1,
         "ungraded": 1,
     }
-    assert by_key[task_keys[2]] == {
-        "task_key": task_keys[2],
+    assert by_id[id_of(task_keys[2])] == {
+        "task_id": id_of(task_keys[2]),
         "trials": 3,
         "passed": 1,
         "failed": 0,
         "ungraded": 2,
     }
+    assert by_id[id_of(unplayed_key)] == {
+        "task_id": id_of(unplayed_key),
+        "trials": 3,
+        "passed": 0,
+        "failed": 0,
+        "ungraded": 3,
+    }
+
+    # A second evaluation on the same lock emits the exact same opaque task_id set for pairing.
+    eval2, run2 = _run_of(
+        _start(trainer, {"checkpoint_id": "ckpt-pair-2", "trials": 3})
+    )
+    _finish(run2)
+    rl_evaluations.advance_one(eval2.id)
+    body2 = trainer.get(f"{BASE}/evaluations/{eval2.id}").json()
+    assert [row["task_id"] for row in body2["per_task"]] == [
+        row["task_id"] for row in final_body["per_task"]
+    ]

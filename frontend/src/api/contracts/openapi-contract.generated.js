@@ -158278,11 +158278,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
       default: {},
     },
     RlEvaluationPerTask: {
-      required: ["task_key", "trials", "passed", "failed", "ungraded"],
+      required: ["task_id", "trials", "passed", "failed", "ungraded"],
       type: "object",
       properties: {
-        task_key: {
-          title: "Task key",
+        task_id: {
+          title: "Task id",
           type: "string",
           minLength: 1,
         },

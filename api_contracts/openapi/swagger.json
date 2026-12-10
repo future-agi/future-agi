@@ -230824,7 +230824,7 @@
         },
         "RlEvaluationPerTask": {
             "required": [
-                "task_key",
+                "task_id",
                 "trials",
                 "passed",
                 "failed",
@@ -230832,8 +230832,8 @@
             ],
             "type": "object",
             "properties": {
-                "task_key": {
-                    "title": "Task key",
+                "task_id": {
+                    "title": "Task id",
                     "type": "string",
                     "minLength": 1
                 },

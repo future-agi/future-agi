@@ -43024,7 +43024,7 @@ export type RlEvaluationApiUngradedBy = { [key: string]: number };
 
 export interface RlEvaluationPerTaskApi {
   /** @minLength 1 */
-  task_key: string;
+  task_id: string;
   trials: number;
   passed: number;
   failed: number;
