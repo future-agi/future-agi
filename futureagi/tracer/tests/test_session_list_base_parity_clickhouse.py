@@ -130,6 +130,10 @@ def test_real_old_new_offset_count_and_hydration_hash_parity(list_facts, page_nu
             # The public flow restores candidate order after unordered GROUP BY.
             a = sorted(a, key=lambda row: ids.index(str(row["session_id"])))
             b = sorted(b, key=lambda row: ids.index(str(row["session_id"])))
+            # The recorded old builder has no resource-mark flag; the new one
+            # adds one list column the old rows do not have. Compare the rest.
+            flags = [row.pop("session_resource_mark_list", None) for row in b]
+            assert all(not any(flag or ()) for flag in flags)
             assert a == b
             assert parity_hashes(a) == parity_hashes(b)
             assert old.expand_page_attribute_rows(a) == new.expand_page_attribute_rows(

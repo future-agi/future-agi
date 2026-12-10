@@ -2830,6 +2830,7 @@ def test_catalog_source_statement_reaches_the_store_with_its_own_settings(
         value="attrs_string[%(sv_key)s]",
         held="mapContains(attrs_string, %(sv_key)s)",
         traces=limit,
+        resource_mark=simulation_recordings.recording_resource_path_sql(),
     )
     # Its own settings, sent verbatim, as the evidence statements send theirs.
     expected = simulation_recordings.evidence_statement_settings(limit)
