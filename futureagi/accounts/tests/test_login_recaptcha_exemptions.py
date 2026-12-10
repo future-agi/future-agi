@@ -129,10 +129,8 @@ def test_refresh_always_checks_configured_policy(
     api_client, settings, deployment, host, local_hint
 ):
     settings.CLOUD_DEPLOYMENT = deployment
-    with (
-        patch("accounts.views.user.settings.DEBUG", True),
-        patch("accounts.views.user.verify_recaptcha", return_value=False) as verify,
-    ):
+    settings.DEBUG = True
+    with patch("accounts.views.user.verify_recaptcha", return_value=False) as verify:
         response = api_client.post(
             "/accounts/token/refresh/",
             {
