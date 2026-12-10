@@ -46792,6 +46792,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
               default: "",
             },
           },
+          agent_type: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["voice", "text"],
+            },
+          },
           prompt_template_id: {
             required: false,
             schema: {
@@ -47406,6 +47413,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
               type: "string",
               enum: ["", "agent_definition", "prompt"],
               default: "",
+            },
+          },
+          agent_type: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["voice", "text"],
             },
           },
           prompt_template_id: {
@@ -128083,6 +128097,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           readOnly: true,
         },
+        display_number: {
+          title: "Display number",
+          type: "integer",
+          readOnly: true,
+        },
         agent_version_id: {
           title: "Agent version id",
           type: "string",
@@ -128452,6 +128471,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         attempt: {
           title: "Attempt",
+          type: "integer",
+          readOnly: true,
+        },
+        display_number: {
+          title: "Display number",
           type: "integer",
           readOnly: true,
         },

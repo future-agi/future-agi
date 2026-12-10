@@ -11331,7 +11331,8 @@
         "/agentcc/gateways/{id}/update-mcp-guardrails/": {
             "post": {
                 "operationId": "agentcc_gateways_update_mcp_guardrails",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
+                "summary": "Save the org's MCP guardrail settings.",
+                "description": "Text the config cannot store is refused before anything is written:\na NUL character, or text that is not valid UTF-8 (a lone surrogate),\nin a key or a value.",
                 "parameters": [
                     {
                         "name": "data",
@@ -87307,7 +87308,7 @@
         "/simulate/api/run-tests/": {
             "get": {
                 "operationId": "simulate_api_run-tests_list",
-                "description": "Get paginated list of run tests for the user's organization\nQuery Parameters:\n- search: search string to filter run tests by name\n- limit: number of items per page (default: 10)\n- page: page number (default: 1)\n- summary: return the bounded list-card representation",
+                "description": "Get paginated list of run tests for the user's organization\nQuery Parameters:\n- search: search string to filter run tests by name\n- limit: number of items per page (default: 10)\n- page: page number (default: 1)\n- simulation_type: filter by source type (RunTest.SourceTypes values:\n    'agent_definition' or 'prompt')\n- prompt_template_id: filter by prompt template ID (used when\n    simulation_type is 'prompt')\n- agent_type: filter by agent type ('voice' or 'text'); 'text' also\n    matches prompt simulations\n- summary: return the bounded list-card representation",
                 "parameters": [
                     {
                         "name": "search",
@@ -87327,6 +87328,17 @@
                             "prompt"
                         ],
                         "default": ""
+                    },
+                    {
+                        "name": "agent_type",
+                        "in": "query",
+                        "description": "Filter by agent type. Text includes prompt simulations.",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "voice",
+                            "text"
+                        ]
                     },
                     {
                         "name": "prompt_template_id",
@@ -88395,7 +88407,7 @@
         "/simulate/run-tests/": {
             "get": {
                 "operationId": "simulate_run-tests_list",
-                "description": "Get paginated list of run tests for the user's organization\nQuery Parameters:\n- search: search string to filter run tests by name\n- limit: number of items per page (default: 10)\n- page: page number (default: 1)\n- simulation_type: filter by source type (RunTest.SourceTypes values:\n    'agent_definition' or 'prompt')\n- prompt_template_id: filter by prompt template ID (used when\n    simulation_type is 'prompt')\n- summary: return the bounded list-card representation",
+                "description": "Get paginated list of run tests for the user's organization\nQuery Parameters:\n- search: search string to filter run tests by name\n- limit: number of items per page (default: 10)\n- page: page number (default: 1)\n- simulation_type: filter by source type (RunTest.SourceTypes values:\n    'agent_definition' or 'prompt')\n- prompt_template_id: filter by prompt template ID (used when\n    simulation_type is 'prompt')\n- agent_type: filter by agent type ('voice' or 'text'); 'text' also\n    matches prompt simulations\n- summary: return the bounded list-card representation",
                 "parameters": [
                     {
                         "name": "search",
@@ -88415,6 +88427,17 @@
                             "prompt"
                         ],
                         "default": ""
+                    },
+                    {
+                        "name": "agent_type",
+                        "in": "query",
+                        "description": "Filter by agent type. Text includes prompt simulations.",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "voice",
+                            "text"
+                        ]
                     },
                     {
                         "name": "prompt_template_id",
@@ -196677,6 +196700,11 @@
                     "type": "integer",
                     "readOnly": true
                 },
+                "display_number": {
+                    "title": "Display number",
+                    "type": "integer",
+                    "readOnly": true
+                },
                 "agent_version_id": {
                     "title": "Agent version id",
                     "type": "string",
@@ -198051,6 +198079,11 @@
                 },
                 "attempt": {
                     "title": "Attempt",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "display_number": {
+                    "title": "Display number",
                     "type": "integer",
                     "readOnly": true
                 },

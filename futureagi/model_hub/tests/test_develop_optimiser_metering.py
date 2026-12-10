@@ -1,5 +1,7 @@
 """Usage tracking for optimizations created without an input column."""
 
+import uuid
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -9,6 +11,7 @@ from model_hub.models.choices import DatasetSourceChoices
 from model_hub.models.develop_dataset import Dataset
 from model_hub.models.develop_optimisation import OptimizationDataset
 from model_hub.tasks.optimisation_runner import process_optimization
+from model_hub.views.develop_optimiser import DevelopOptimizer
 from tfc.constants.api_calls import APICallTypeChoices
 
 
@@ -73,3 +76,29 @@ def test_columnless_optimization_records_usage(
         source="optimisation",
         workspace=workspace,
     )
+
+
+def test_optimization_eval_usage_names_evaluated_dataset():
+    optimizer = DevelopOptimizer.__new__(DevelopOptimizer)
+    optimizer.dataset = SimpleNamespace(id=uuid.uuid4())
+    optimizer.optimize_dataset = SimpleNamespace(id=uuid.uuid4())
+    eval_template = SimpleNamespace(id=uuid.uuid4())
+    column = SimpleNamespace(id=uuid.uuid4())
+
+    with (
+        patch("model_hub.views.develop_optimiser.close_old_connections"),
+        patch(
+            "model_hub.views.develop_optimiser.optimization_metrics",
+            return_value=[eval_template],
+        ),
+        patch("model_hub.views.develop_optimiser.EvaluationRunner") as runner_cls,
+    ):
+        optimizer.run_evaluation(column, column)
+
+    assert runner_cls.call_count == 2
+    for call in runner_cls.call_args_list:
+        source_configs = call.kwargs["source_configs"]
+        assert source_configs["dataset_id"] == str(optimizer.dataset.id)
+        assert source_configs["dataset_id"] != str(optimizer.optimize_dataset.id)
+        assert source_configs["optimization_id"] == str(optimizer.optimize_dataset.id)
+        assert source_configs["source"] == "optimization"
