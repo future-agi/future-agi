@@ -1850,9 +1850,7 @@ class WorkspaceMemberRoleUpdateAPIView(APIView):
                 organization, target_user
             )
             list(
-                WorkspaceMembership.no_workspace_objects.select_for_update(
-                    of=("self",)
-                )
+                WorkspaceMembership.no_workspace_objects.select_for_update(of=("self",))
                 .filter(
                     user_id=user_id,
                     workspace__organization=organization,
@@ -1976,9 +1974,7 @@ class WorkspaceMemberRemoveAPIView(APIView):
                 organization, target_user
             )
             active_rows = list(
-                WorkspaceMembership.no_workspace_objects.select_for_update(
-                    of=("self",)
-                )
+                WorkspaceMembership.no_workspace_objects.select_for_update(of=("self",))
                 .filter(
                     user_id=user_id,
                     workspace__organization=organization,

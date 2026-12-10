@@ -1068,11 +1068,13 @@ class UserListAPIView(APIView):
             response_data = list(response_data)  # Convert to list if it's not already
 
             # Add workspace-specific information
+            page_users = paginated_users or []
             for user_data in response_data:
                 user_obj = next(
-                    (u for u in paginated_users if str(u.id) == user_data["id"]), None
+                    (u for u in page_users if str(u.id) == user_data["id"]), None
                 )
                 if user_obj:
+                    list_org_role = getattr(user_obj, "list_org_role", None)
                     # Get workspace membership details or derive from org role
                     try:
                         workspace_membership = (
@@ -1083,7 +1085,7 @@ class UserListAPIView(APIView):
                             )
                         )
                         user_data["workspace_role"] = workspace_membership.role
-                        if bound_key and user_obj.list_org_role in (
+                        if bound_key and list_org_role in (
                             OrganizationRoles.OWNER,
                             OrganizationRoles.ADMIN,
                         ):
@@ -1104,8 +1106,8 @@ class UserListAPIView(APIView):
                         )
                     except WorkspaceMembership.DoesNotExist:
                         user_data["workspace_role"] = (
-                            RoleMapping.get_workspace_role(user_obj.list_org_role)
-                            if user_obj.list_org_role
+                            RoleMapping.get_workspace_role(list_org_role)
+                            if list_org_role
                             else None
                         )
                         user_data["workspace_member_since"] = ""
