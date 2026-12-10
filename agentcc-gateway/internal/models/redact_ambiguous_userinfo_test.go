@@ -129,6 +129,46 @@ func TestRemoveMisreadUserinfo_LongArrowChainStaysLinear(t *testing.T) {
 	}
 }
 
+// A piece as long as a hundred thousand bytes, with a word that holds tens of
+// thousands of "->" and a long run of closing brackets after it, is read in
+// time that grows with the message, not with the square of it.
+func TestRemoveMisreadUserinfo_LongPieceAndTrailingRunStayLinear(t *testing.T) {
+	long := "x->" + strings.Repeat("h", 100000)
+	pieces := map[string]bool{long: true, "misreadhost": true}
+	chain := strings.Repeat("a->", 30000) + "a"
+	run := strings.Repeat(")", 100000)
+	msg := "lookup " + chain + run + " then misreadhost"
+	start := time.Now()
+	got := removeMisreadUserinfo(msg, pieces)
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("a long arrow chain with a long piece took %s", elapsed)
+	}
+	if want := "lookup " + chain + run + " then " + redacted; got != want {
+		t.Errorf("text changed: got %d bytes, want %d", len(got), len(want))
+	}
+	if got := removeMisreadUserinfo("see ("+long+") end", pieces); got != "see ("+redacted+") end" {
+		t.Errorf("the long piece was kept: %d bytes", len(got))
+	}
+}
+
+// A host that holds "->" is removed inside markup, and when the '>' of the
+// arrow is written as an HTML entity; the entity is kept where nothing is
+// removed.
+func TestRemoveMisreadUserinfo_ArrowHostInMarkupAndEscapedArrow(t *testing.T) {
+	pieces := map[string]bool{"pass->word": true, "misreadhost": true}
+	for _, c := range [][2]string{
+		{"said <b>pass->word</b>", "said <b>" + redacted + "</b>"},
+		{"said <b>(pass-&gt;word)</b>", "said <b>(" + redacted + ")</b>"},
+		{"said pass-&gt;word.", "said " + redacted + "."},
+		{"proxy 192.0.2.1:1080-&gt;misreadhost", "proxy 192.0.2.1:1080-&gt;" + redacted},
+		{"other a-&gt;b and c->d", "other a-&gt;b and c->d"},
+	} {
+		if got := removeMisreadUserinfo(c[0], pieces); got != c[1] {
+			t.Errorf("removeMisreadUserinfo(%q) = %q, want %q", c[0], got, c[1])
+		}
+	}
+}
+
 // A misread host that holds "->", or that sits in markup with punctuation
 // after it, is removed; the text around it is kept.
 func TestRemoveMisreadUserinfo_ArrowHostAndMarkupPunctuation(t *testing.T) {
@@ -358,6 +398,29 @@ func TestReadForCallerMarginCoversALongCredential(t *testing.T) {
 		if strings.Contains(got, secret[:n]) {
 			t.Fatalf("the first %d characters of the credential were kept", n)
 		}
+	}
+	if strings.Trim(got, "a") != "" {
+		t.Errorf("kept more than the start of the body: %q", strings.Trim(got, "a"))
+	}
+}
+
+// A credential spelled with \uXXXX escapes is longer than its plain form, and
+// the read margin covers that spelling too: one that starts just before the cut
+// is read whole and removed, not kept as a prefix.
+func TestReadForCallerMarginCoversAnEscapedSpelling(t *testing.T) {
+	secret := "margin-key" + strings.Repeat("+", 1500)
+	AddConfigSecrets(secret)
+	spelled := unicodeEscaped(secret, "%04x")
+	margin := readMargin()
+	if len(secret) >= minReadMargin || margin < len(spelled) {
+		t.Fatalf("margin = %d for a %d byte spelling, want at least its length", margin, len(spelled))
+	}
+
+	keep := margin + 1000
+	body := strings.Repeat("a", keep-10) + spelled + strings.Repeat("b", margin)
+	got := ReadForCaller(strings.NewReader(body), keep)
+	if strings.Contains(got, spelled[:8]) || strings.Contains(got, spelled[:len(spelled)/2]) {
+		t.Errorf("part of the escaped credential was kept: %d bytes", len(got))
 	}
 	if strings.Trim(got, "a") != "" {
 		t.Errorf("kept more than the start of the body: %q", strings.Trim(got, "a"))
