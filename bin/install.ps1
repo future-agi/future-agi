@@ -201,7 +201,7 @@ if (-not (Test-Path '.env')) {
 
 # ---- telemetry and unsafe settings ----
 # Written before anything starts, so the first account's registration is
-# already the minimal opt-out one.
+# never sent.
 if ($NoTelemetry) {
   Set-EnvValue 'FUTURE_AGI_TELEMETRY_DISABLED' 'true'
   Ok "FUTURE_AGI_TELEMETRY_DISABLED=true written to .env: telemetry is off"
@@ -232,14 +232,17 @@ function Show-TelemetryNotice {
   if (-not $hours) { $hours = 6 }
   Step "Telemetry"
   if (Test-TelemetryOff) {
-    Ok "Off (FUTURE_AGI_TELEMETRY_DISABLED=true). One minimal registration still goes to ${telemetryHost}: instance id, version, deployment type, timestamp."
+    Ok "Off (nothing is sent, not even a registration)."
   } else {
     Say "  When the first account is created, this install registers with ${telemetryHost}:"
     Say "  instance id, version, deployment type, and the emails and domains of owners,"
     Say "  admins and staff/superuser accounts. Then it"
-    Say "  sends usage counts every $hours h; never traces, prompts or other content."
-    Say "  Opt out: -NoTelemetry, or FUTURE_AGI_TELEMETRY_DISABLED=true in .env. One minimal"
-    Say "  registration remains: instance id, version, deployment type, timestamp."
+    Say "  sends usage counts every $hours h and content-free journey events (after each"
+    Say "  authenticated API, CLI or MCP request: route template, method, status, duration,"
+    Say "  auth method, a pseudonymous actor id, organization and workspace ids; flushed"
+    Say "  about every 60 s by default); never traces, prompts or other content."
+    Say "  Opt out: -NoTelemetry, or FUTURE_AGI_TELEMETRY_DISABLED=true in .env. Then"
+    Say "  nothing is sent, not even a registration."
   }
   Say "  Details: https://docs.futureagi.com/docs/self-hosting/configuration/telemetry"
 }

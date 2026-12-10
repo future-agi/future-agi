@@ -1180,7 +1180,7 @@ sends, and how to see what your install sent:
     keys = ["FUTURE_AGI_TELEMETRY_DISABLED"]
     default = "`false`"
     setups = ["S", "D", "H"]
-    text = '`true` opts out (`1`, `yes` and `on` also work): no email addresses, heartbeats or journey events are sent, and buffered telemetry is deleted; one minimal registration remains ([what it contains](/docs/self-hosting/configuration/telemetry#turn-it-off)). `./bin/install --no-telemetry` (`.\bin\install.ps1 -NoTelemetry`) writes it before anything starts. Helm: `config.telemetry=false`.'
+    text = '`true` opts out (`1`, `yes` and `on` also work): nothing is sent (no registration, email addresses, heartbeats or journey events), and buffered telemetry is deleted. `./bin/install --no-telemetry` (`.\bin\install.ps1 -NoTelemetry`) writes it before anything starts. Helm: `config.telemetry=false`.'
     tag = "telemetry"
 
     [[part.section.row]]

@@ -896,14 +896,16 @@ must use HTTPS. HTTP is supported for sign-in only on `localhost` or
 
 A self-hosted install sends **deployment telemetry** to Future AGI, on by
 default: it registers once, with the email addresses of its owner and
-administrator accounts, and then sends usage counts on a schedule. It never
-sends traces, prompts, completions, datasets or any other content. To opt
-out, install with `./bin/install --no-telemetry` (Windows: `-NoTelemetry`), or
-set `FUTURE_AGI_TELEMETRY_DISABLED=true` in `.env` and run
-`docker compose up -d` (Helm: `config.telemetry=false`). Opting out still
-sends one registration, without email addresses; block `api.futureagi.com` to
-send nothing. The installer shows what telemetry sends before it asks for the
-first account's email.
+administrator accounts, and then sends usage counts on a schedule and
+content-free journey events (after each authenticated API, CLI or MCP request:
+the route template, method, status, duration, auth method, a pseudonymous
+actor id, and organization and workspace ids; flushed about every 60 seconds
+by default). It never sends traces, prompts, completions, datasets or any
+other content. To opt out, install with `./bin/install --no-telemetry`
+(Windows: `-NoTelemetry`), or set `FUTURE_AGI_TELEMETRY_DISABLED=true` in
+`.env` and run `docker compose up -d` (Helm: `config.telemetry=false`). With
+telemetry off, nothing is sent, not even a registration. The installer shows
+what telemetry sends before it asks for the first account's email.
 
 Every other outside service (HubSpot, Slack, Mixpanel, PostHog, reCAPTCHA,
 Sentry, Mailgun) stays off until you give it a key. Users' browsers load the

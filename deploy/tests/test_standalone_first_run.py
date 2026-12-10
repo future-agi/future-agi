@@ -191,14 +191,17 @@ class BootSummaryTest(RunDir):
     def test_telemetry(self):
         self.assertEqual(
             self.row("Telemetry"),
-            "on: owner, admin and staff emails once, then usage counts every 6 h, "
+            "on: owner, admin and staff emails once, then usage counts every 6 h "
+            "and content-free journey events (a request's route, method, status "
+            "and duration, with a pseudonymous actor id and organization and "
+            "workspace ids; flushed about every 60 s), "
             "never content, to api.futureagi.com. FUTURE_AGI_TELEMETRY_DISABLED=true "
             "turns it off",
         )
         # The sender's own rules: an interval it does not accept falls back to 6.
         for hours, shown in (("12", "12 h"), ("5", "6 h"), ("often", "6 h")):
             self.assertIn(
-                f"every {shown},",
+                f"every {shown} and",
                 self.row("Telemetry", FUTURE_AGI_TELEMETRY_INTERVAL_HOURS=hours),
                 hours,
             )
@@ -208,11 +211,10 @@ class BootSummaryTest(RunDir):
                 "Telemetry", FUTURE_AGI_TELEMETRY_URL="https://t.example.com:8443/in/"
             ),
         )
-        # What the opt-out still sends (wire_reference.toml [opt_out], the telemetry page).
+        # Off sends nothing, not even a registration.
         self.assertEqual(
             self.row("Telemetry", FUTURE_AGI_TELEMETRY_DISABLED="true"),
-            "off: one registration ping (instance id, version, deployment type, "
-            "timestamp) only",
+            "off: nothing is sent, not even a registration",
         )
 
     def test_password_reset(self):

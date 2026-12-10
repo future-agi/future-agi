@@ -2477,9 +2477,10 @@ def test_the_telemetry_notice_comes_before_the_admin_email_is_asked(
     for fact in (
         "instance id, version, deployment type, and the emails and domains of owners,",
         "admins and staff/superuser accounts",
-        "usage counts every 6 h",
+        "usage counts every 6 h and content-free journey events",
+        "authenticated API, CLI or MCP request",
         "Opt out: --no-telemetry, or FUTURE_AGI_TELEMETRY_DISABLED=true in .env",
-        "registration remains: instance id, version, deployment type, timestamp.",
+        "nothing is sent, not even a registration.",
     ):
         assert fact in stdout
 
@@ -2494,13 +2495,13 @@ def test_no_telemetry_is_in_env_before_the_stack_starts(tmp_path: Path) -> None:
     assert code == 0, stderr
     env_at_up = _read(state / "env_at_up").splitlines()
     assert "FUTURE_AGI_TELEMETRY_DISABLED=true" in env_at_up
-    assert "Off (FUTURE_AGI_TELEMETRY_DISABLED=true)" in stdout
-    assert "instance id, version, deployment type, timestamp" in stdout
+    assert "Off (nothing is sent, not even a registration)" in stdout
+    assert "instance id, version, deployment type, timestamp" not in stdout
 
     # .env keeps it: a later run without the flag stays opted out.
     code, stdout, stderr = _run_installer(script, environment, "--skip-user-creation")
     assert code == 0, stderr
-    assert "Off (FUTURE_AGI_TELEMETRY_DISABLED=true)" in stdout
+    assert "Off (nothing is sent, not even a registration)" in stdout
 
 
 @pytest.mark.parametrize(

@@ -308,14 +308,15 @@ def telemetry_summary() -> str:
     (https://docs.futureagi.com/docs/self-hosting/configuration/telemetry)."""
     config = telemetry_config()
     if config.telemetry_is_disabled():
-        return (
-            "off: one registration ping (instance id, version, deployment type, "
-            "timestamp) only"
-        )
+        return "off: nothing is sent, not even a registration"
     host = config.get_telemetry_url().split("://", 1)[-1].split("/", 1)[0]
     return (
         "on: owner, admin and staff emails once, then usage counts every "
-        f"{config.get_telemetry_interval_hours()} h, never content, to {host}. "
+        f"{config.get_telemetry_interval_hours()} h and content-free journey "
+        "events (a request's route, method, status and duration, with a "
+        "pseudonymous actor id and organization and workspace ids; flushed "
+        f"about every {config.get_event_flush_seconds()} s), "
+        f"never content, to {host}. "
         "FUTURE_AGI_TELEMETRY_DISABLED=true turns it off"
     )
 
