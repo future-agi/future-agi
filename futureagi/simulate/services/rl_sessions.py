@@ -26,6 +26,7 @@ and relays each episode call to it with the sandbox's own bearer token.
 from __future__ import annotations
 
 import functools
+import io
 import json
 import re
 import secrets
@@ -150,6 +151,9 @@ REWARD_VERSION = "futureagi.reward.v1"
 # A move's output kept on the session record is cut to this, and a session keeps at most this
 # many moves: enough to read the conversation back, bounded however long a trainer plays.
 _MOVE_TEXT_CHARS = 2000
+_SPEECH_TEXT_CHARS = 20000
+_MOVES_OUTPUT_BUDGET_BYTES = 200 * 1024
+_LOG_MAX_BYTES = 256 * 1024
 _MAX_MOVES = 500
 
 
@@ -918,6 +922,32 @@ def require_admissions_open() -> None:
         )
 
 
+def _speech_tool_for(playable: Playable) -> str:
+    """Resolve the release's speech tool name (``say``, or ``say_`` when ``say`` is taken)."""
+    env_release = playable.environment_release
+    if env_release is not None:
+        manifest = env_release.manifest or {}
+        tools_meta = manifest.get("tools")
+        if isinstance(tools_meta, dict):
+            named = tools_meta.get("speech_tool")
+            if isinstance(named, dict):
+                named = named.get("name")
+            if isinstance(named, str) and named:
+                return named
+        tool_names: set[str] = set()
+        for tool in env_release.tools or []:
+            if not isinstance(tool, Mapping):
+                continue
+            name = tool.get("name") or (tool.get("function") or {}).get("name")
+            if isinstance(name, str) and name:
+                tool_names.add(name)
+        candidate = "say"
+        while candidate in tool_names:
+            candidate += "_"
+        return candidate
+    return "say"
+
+
 def open_session(request, playable: Playable) -> RlSession:
     """A session holds no sandbox until its first episode. An organization out of credits is
     refused here, before anything is made for it."""
@@ -997,6 +1027,7 @@ def open_session_for(
         sandbox_token=secrets.token_urlsafe(32),
         last_seen_at=now,
         expires_at=now + timedelta(seconds=IDLE_SECONDS),
+        speech_tool=_speech_tool_for(playable),
         release={
             **playable.release_record,
             "lock": playable.label,
@@ -1435,6 +1466,17 @@ def _delete_sandbox(session_id) -> bool:
         _PREVIEWS.pop(session.provider_ref, None)
     if not session.provider_ref or session.sandbox_deleted_at is not None:
         return True
+    if (
+        not session.log_key
+        and session.sandbox_session_id
+        and session.test_evaluation_id is None
+    ):
+        try:
+            fetch_episode_log(session_id)
+        except Exception:  # noqa: BLE001 - a failed log fetch never blocks sandbox deletion
+            logger.warning(
+                "rl_episode_log_pre_delete_failed", session_id=str(session_id)
+            )
     provider = hosted_sandbox.get_sandbox_provider()
     try:
         if not provider.delete(
@@ -1894,7 +1936,15 @@ def _boot(session: RlSession, provider: hosted_sandbox.SandboxRuntimeProvider) -
         timeout=(10.0, BUILT_SERVE_SECONDS if built else 120.0),
     )
     # A fresh sandbox serves once, so its 409 "already serving" is never ours to accept.
-    if served.status_code != 200 or served.json().get("environment") != name:
+    served_body: dict = {}
+    if served.status_code == 200:
+        try:
+            parsed = served.json()
+        except ValueError:
+            parsed = {}
+        if isinstance(parsed, dict):
+            served_body = parsed
+    if served.status_code != 200 or served_body.get("environment") != name:
         from simulate.services.hosted_harness_diagnostics import (
             _redact,
             _secret_fragments,
@@ -1918,7 +1968,7 @@ def _boot(session: RlSession, provider: hosted_sandbox.SandboxRuntimeProvider) -
             "sandbox_serve_failed", "the sandbox could not serve this lock", 503
         )
     if built_lock is not None:
-        unserved = served.json().get("unserved") or {}
+        unserved = served_body.get("unserved") or {}
         rl_built.remember_unserved(
             built_lock, unserved, bundle_digest=boot_bundle_digest
         )
@@ -1928,6 +1978,11 @@ def _boot(session: RlSession, provider: hosted_sandbox.SandboxRuntimeProvider) -
                 session_id=str(session.id),
                 unserved=unserved,
             )
+    served_speech_tool = served_body.get("speech_tool")
+    if isinstance(served_speech_tool, str) and served_speech_tool:
+        RlSession.no_workspace_objects.filter(id=session.id).update(
+            speech_tool=served_speech_tool
+        )
     opened = requests.post(
         target_url(preview.url, "create_session", ""),
         headers=headers,
@@ -2245,6 +2300,11 @@ def relay(
 
         def on_done(answer: bytes) -> None:
             record_call(session_id, body, answer)
+    elif path.endswith("/prompt") and upstream.status_code == 200:
+        session_id = session.id
+
+        def on_done(answer: bytes) -> None:
+            record_prompt(session_id, answer)
 
     response = StreamingHttpResponse(
         _chunks(
@@ -2281,10 +2341,194 @@ def relay_buffered(
 # --- the episode's record ----------------------------------------------------------------
 
 
-def _cut(value: Any) -> Any:
+def _cut(value: Any, limit: int = _MOVE_TEXT_CHARS) -> Any:
     """A JSON value kept short enough to store per move."""
     text = value if isinstance(value, str) else json.dumps(value, default=str)
-    return text if len(text) <= _MOVE_TEXT_CHARS else text[:_MOVE_TEXT_CHARS] + "…"
+    return text if len(text) <= limit else text[:limit] + "…"
+
+
+def _extract_prompt_text(body: bytes) -> str:
+    """Extract the customer's opening message from a /prompt response body."""
+    if not body:
+        return ""
+    try:
+        parsed = json.loads(body.decode("utf-8", "replace"))
+    except ValueError:
+        return ""
+    if isinstance(parsed, list):
+        parts = [
+            str(b.get("text") or "")
+            for b in parsed
+            if isinstance(b, Mapping) and b.get("text") is not None
+        ]
+        return "\n".join(parts)
+    if isinstance(parsed, Mapping):
+        if isinstance(parsed.get("blocks"), list):
+            parts = [
+                str(b.get("text") or "")
+                for b in parsed["blocks"]
+                if isinstance(b, Mapping) and b.get("text") is not None
+            ]
+            return "\n".join(parts)
+        if parsed.get("text") is not None:
+            return str(parsed["text"])
+    return ""
+
+
+def record_prompt(session_id, response_body: bytes) -> None:
+    """Store the customer's opening message once per session (capped to _SPEECH_TEXT_CHARS)."""
+    text = _extract_prompt_text(response_body)
+    if not text:
+        return
+    if len(text) > _SPEECH_TEXT_CHARS:
+        text = text[:_SPEECH_TEXT_CHARS] + "…"
+    RlSession.no_workspace_objects.filter(id=session_id, first_message="").update(
+        first_message=text
+    )
+
+
+def _enqueue_episode_log(session_id) -> None:
+    from simulate.tasks.rl_sessions import fetch_rl_episode_log
+
+    try:
+        fetch_rl_episode_log.apply_async(args=[str(session_id)])
+    except Exception:  # noqa: BLE001 - the episode record is already committed
+        logger.exception("rl_episode_log_enqueue_failed", session_id=str(session_id))
+
+
+def _cap_jsonl_bytes(rows: list[Any], max_bytes: int = _LOG_MAX_BYTES) -> tuple[bytes, bool]:
+    """Serialize log rows as JSONL capped at ``max_bytes``, returning ``(payload, truncated)``."""
+    lines: list[bytes] = []
+    total = 0
+    truncated = False
+    for row in rows:
+        encoded = (json.dumps(row, default=str) + "\n").encode("utf-8")
+        if total + len(encoded) > max_bytes:
+            truncated = True
+            if not lines:
+                lines.append(encoded[:max_bytes])
+            break
+        lines.append(encoded)
+        total += len(encoded)
+    return b"".join(lines), truncated
+
+
+def _allows_failure_sentences(session: RlSession) -> bool:
+    """Fail closed: failure sentences are kept only for user-built train trainer sessions."""
+    if session.test_evaluation_id is not None or session.split != "train":
+        return False
+    if session.locked_version_id is None:
+        return False
+    return session.locked_version.ready_release_id is None
+
+
+def fetch_episode_log(session_id) -> bool:
+    """Fetch the episode log and train-only sub-goal failure sentences from the sandbox.
+
+    Stores the JSONL log in object storage and updates ``log_key`` / ``log_truncated`` (and
+    ``grading.observations.sub_goal_reasons`` for train trainer sessions) on ``RlSession``.
+    Never raises on network or storage failures so it can run safely before sandbox delete.
+    """
+    from minio.error import S3Error
+    from urllib3.exceptions import HTTPError
+
+    from tfc.settings.settings import UPLOAD_BUCKET_NAME
+    from tfc.utils.storage_client import ensure_bucket, get_storage_client
+
+    session = RlSession.no_workspace_objects.filter(id=session_id).first()
+    if session is None or session.log_key or session.test_evaluation_id is not None:
+        return True
+    if not session.provider_ref or not session.sandbox_session_id:
+        return False
+
+    try:
+        preview = _preview(session.provider_ref)
+        upstream = requests.get(
+            target_url(preview.url, "episode_log", ""),
+            headers={
+                "Accept": "application/json",
+                "X-Session-ID": session.sandbox_session_id,
+                **preview.headers,
+                "Authorization": f"Bearer {session.bearer()}",
+            },
+            timeout=(5.0, 15.0),
+            allow_redirects=False,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "rl_episode_log_fetch_failed",
+            session_id=str(session_id),
+            error_type=type(exc).__name__,
+        )
+        return False
+
+    if upstream.status_code != 200:
+        logger.warning(
+            "rl_episode_log_fetch_status",
+            session_id=str(session_id),
+            status=upstream.status_code,
+        )
+        return False
+
+    try:
+        data = upstream.json()
+    except ValueError:
+        logger.warning("rl_episode_log_invalid_json", session_id=str(session_id))
+        return False
+
+    if isinstance(data, list):
+        rows = data
+        reasons = None
+    elif isinstance(data, Mapping):
+        raw_rows = data.get("rows")
+        if raw_rows is None:
+            raw_rows = data.get("lines")
+        rows = list(raw_rows) if isinstance(raw_rows, list) else []
+        reasons = data.get("sub_goal_reasons")
+    else:
+        return False
+
+    payload, truncated = _cap_jsonl_bytes(rows, _LOG_MAX_BYTES)
+    key = f"rl-logs/{session.organization_id}/{session.id}.jsonl"
+    try:
+        client = get_storage_client()
+        ensure_bucket(client, UPLOAD_BUCKET_NAME)
+        client.put_object(
+            bucket_name=UPLOAD_BUCKET_NAME,
+            object_name=key,
+            data=io.BytesIO(payload),
+            length=len(payload),
+            content_type="application/x-ndjson",
+        )
+    except (S3Error, HTTPError, OSError):
+        logger.warning(
+            "rl_episode_log_upload_failed",
+            session_id=str(session_id),
+            exc_info=True,
+        )
+        return False
+
+    with transaction.atomic():
+        locked = (
+            RlSession.no_workspace_objects.select_for_update(of=("self",))
+            .select_related("locked_version")
+            .get(id=session_id)
+        )
+        updates: dict[str, Any] = {"log_key": key, "log_truncated": truncated}
+        if (
+            isinstance(reasons, Mapping)
+            and reasons
+            and _allows_failure_sentences(locked)
+        ):
+            grading = dict(locked.grading or {})
+            observations = dict(grading.get("observations") or {})
+            observations["sub_goal_reasons"] = {
+                str(k): str(v) for k, v in reasons.items() if v is not None
+            }
+            grading["observations"] = observations
+            updates["grading"] = grading
+        RlSession.no_workspace_objects.filter(id=session_id).update(**updates)
+    return True
 
 
 def _answer_of(stream: bytes) -> dict[str, Any] | None:
@@ -2333,28 +2577,57 @@ def record_call(session_id, request_body: bytes, stream: bytes) -> None:
     except ValueError:
         sent = {}
     output = answer.get("output") or {}
-    move = {
-        "tool": sent.get("name"),
-        "arguments": _cut(sent.get("input") or {}),
-        "ok": bool(answer.get("ok")),
-        "error": answer.get("error"),
-        "reason": answer.get("reason"),
-        "output": _cut(
-            "\n".join(str(b.get("text") or "") for b in output.get("blocks") or [])
-        )
+    raw_output = (
+        "\n".join(str(b.get("text") or "") for b in output.get("blocks") or [])
         if answer.get("ok")
-        else None,
-        "at": timezone.now().isoformat(),
-    }
+        else None
+    )
+    tool_name = sent.get("name")
     with transaction.atomic():
-        session = RlSession.no_workspace_objects.select_for_update().get(id=session_id)
+        session = (
+            RlSession.no_workspace_objects.select_for_update(of=("self",))
+            .select_related("locked_version")
+            .get(id=session_id)
+        )
         moves = list(session.moves or [])
+        speech_tool = session.speech_tool or "say"
+        is_speech = tool_name == speech_tool
+        moves_truncated = bool(session.moves_truncated)
+        if raw_output is None:
+            stored_output = None
+        elif is_speech and not moves_truncated:
+            candidate = _cut(raw_output, _SPEECH_TEXT_CHARS)
+            existing_bytes = sum(
+                len(str(m.get("output") or "").encode("utf-8")) for m in moves
+            )
+            if existing_bytes + len(candidate.encode("utf-8")) > _MOVES_OUTPUT_BUDGET_BYTES:
+                stored_output = _cut(raw_output, _MOVE_TEXT_CHARS)
+                moves_truncated = True
+            else:
+                stored_output = candidate
+        else:
+            stored_output = _cut(raw_output, _MOVE_TEXT_CHARS)
+        move = {
+            "tool": tool_name,
+            "arguments": _cut(sent.get("input") or {}),
+            "ok": bool(answer.get("ok")),
+            "error": answer.get("error"),
+            "reason": answer.get("reason"),
+            "output": stored_output,
+            "at": timezone.now().isoformat(),
+        }
         if len(moves) < _MAX_MOVES:
             moves.append(move)
-        fields: dict[str, Any] = {"moves": moves}
+        fields: dict[str, Any] = {"moves": moves, "moves_truncated": moves_truncated}
         if answer.get("ok") and output.get("finished") and session.finished_at is None:
             metadata = output.get("metadata") or {}
-            grading = metadata.get("futureagi_grading") or {}
+            grading = dict(metadata.get("futureagi_grading") or {})
+            if not _allows_failure_sentences(session):
+                obs = grading.get("observations")
+                if isinstance(obs, dict) and "sub_goal_reasons" in obs:
+                    obs = dict(obs)
+                    obs.pop("sub_goal_reasons", None)
+                    grading["observations"] = obs
             billable = bool(grading.get("graded")) or bool(
                 (session.grading or {}).get("customer_spoke")
             )
@@ -2368,6 +2641,7 @@ def record_call(session_id, request_body: bytes, stream: bytes) -> None:
                 metadata.get("futureagi_usage"),
                 billable=billable,
             )
+            transaction.on_commit(lambda: _enqueue_episode_log(session_id))
         RlSession.no_workspace_objects.filter(id=session_id).update(**fields)
 
 

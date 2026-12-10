@@ -213,8 +213,6 @@ def _bundle_key(lock: HarnessLockedVersion) -> str:
         if runtime is None
         else assembly.bundle_key(runtime, lock.environment_version, lock.suite_version)
     )
-
-
 def _unserved_key(lock: HarnessLockedVersion, digest: str | None = None) -> str:
     """One sandbox's answer holds for the lock and the sealed bundle digest the agent runs
     for it: another agent's bundle or a rebuilt digest gets its own cache entry."""
