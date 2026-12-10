@@ -61,6 +61,7 @@ from simulate.services.test_executor import (
 from simulate.types import worker_subject_id
 from simulate.utils.ended_reason import to_canonical_ended_reason
 from simulate.utils.eval_summary import INCONCLUSIVE_OUTPUT, NOT_APPLICABLE_OUTPUT
+from simulate.utils.recording_visibility import call_recordings_kept
 from simulate.utils.test_execution_utils import (
     generate_simulator_agent_prompt,
     is_fix_check_run,
@@ -204,7 +205,13 @@ class ALKSimulateExecutionNotFoundError(ALKSimulateIngestionError):
     missing execution."""
 
 
+class ALKSimulateRecordingsNotKeptError(ALKSimulateIngestionError):
+    """A recording reached a call whose run keeps no recordings."""
+
+
 FINISHED_CALL_WRITE_REFUSAL = "This call has finished and takes no further results"
+# Names no artifact level, so the refusal says nothing about the environment.
+RECORDING_NOT_KEPT_REFUSAL = "This call takes no recordings"
 
 
 def with_result_sink(metadata: dict | None, sink: str) -> dict:
@@ -362,6 +369,11 @@ def store_alk_recording(
     With ``sdk_caller``, a call an SDK caller may not write (see
     ``sdk_writable_calls``) raises ``ALKSimulateCallNotFoundError``; checked
     with the row locked, before anything else.
+
+    A call whose run keeps no recordings (``call_recordings_kept``) takes none
+    from any caller and raises ``ALKSimulateRecordingsNotKeptError``; checked
+    with the row locked, after the ``sdk_caller`` check and before anything is
+    stored or a stored link is returned. A lookup that fails raises too.
     """
     if call_execution.simulation_call_type != CallExecution.SimulationCallType.VOICE:
         raise ALKSimulateInvalidCallTypeError(
@@ -392,6 +404,11 @@ def store_alk_recording(
         )
         if sdk_caller:
             _refuse_unless_sdk_writable(call_execution)
+        # A run that keeps no recordings takes none. Asked after the scope check,
+        # so only a caller who may write the call learns it, and before the
+        # stored-link reply, so such a run is never handed a stored link.
+        if not call_recordings_kept(call_execution):
+            raise ALKSimulateRecordingsNotKeptError(RECORDING_NOT_KEPT_REFUSAL)
         metadata = dict(call_execution.call_metadata or {})
         artifacts = dict(metadata.get("alk_recording_artifacts") or {})
         existing_artifact = dict(artifacts.get(kind) or {})
