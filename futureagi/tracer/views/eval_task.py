@@ -50,7 +50,7 @@ from tfc.utils.api_serializers import (
     ApiErrorResponseSerializer,
     EmptyRequestSerializer,
 )
-from tfc.utils.base_viewset import BaseModelViewSetMixin
+from tfc.utils.base_viewset import BaseModelViewSetMixin, withholds_workspace_rows
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
 from tracer.models.custom_eval_config import CustomEvalConfig
@@ -1743,6 +1743,9 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
         workspace = getattr(self.request, "workspace", None)
         queryset = queryset.filter(organization_id=organization_id, deleted=False)
         if not workspace:
+            # A request that reads no workspace rows reads no project.
+            if withholds_workspace_rows(self.request):
+                return queryset.none()
             return queryset
         if getattr(workspace, "is_default", False):
             return queryset.filter(

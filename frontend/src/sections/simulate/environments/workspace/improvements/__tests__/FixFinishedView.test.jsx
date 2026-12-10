@@ -77,6 +77,8 @@ const { default: FixFinishedView, FinishedActions } = await import(
 const { default: FixVerdict } = await import("../FixVerdict");
 const { default: FixDecisionDrawer } = await import("../FixDecisionDrawer");
 const { default: CandidatesTable } = await import("../CandidatesTable");
+const { default: EpochEnding } = await import("../EpochEnding");
+const { default: TrialChart } = await import("../TrialChart");
 
 const fixOf = (id, extra = {}) => ({
   ...structuredClone(fixtureFixRun(id)),
@@ -500,14 +502,13 @@ describe("finished trial presentation", () => {
     expect(
       secondRow.queryByText(second.verdict.reason),
     ).not.toBeInTheDocument();
-    // Replaces "No failed check was recorded.": a verdict with no checks keeps its numbers.
-    expect(
-      firstRow.getByText("Rejected. Target scenarios 0% → 90%."),
-    ).toBeVisible();
+    // Rejected without checks shows "—" in Result without repeating "Rejected.".
+    expect(firstRow.queryByText(/Rejected\./)).toBeNull();
+    expect(firstRow.getAllByText("—")).toHaveLength(2);
     expect(screen.getByTestId("candidate-group-target")).toHaveTextContent(
       "Didn't improve the target scenarios",
     );
-    expect(secondRow.getByText("0% → 0%, not a clear gain.")).toBeVisible();
+    expect(secondRow.getByText("Not a clear gain.")).toBeVisible();
   });
 
   it("leads with the kept candidate even when a rejected candidate scored higher", () => {
@@ -1045,11 +1046,11 @@ describe("FixFinishedView, candidates", () => {
     expect(screen.queryByTestId("candidate-1")).toBeNull();
     await userEvent.setup().click(rejected);
     const row = within(screen.getByTestId("candidate-1"));
-    expect(row.getByText("0% → 0%, not a clear gain.")).toBeInTheDocument();
+    expect(row.getByText("Not a clear gain.")).toBeInTheDocument();
     expect(row.getByText("Not run")).toBeInTheDocument();
   });
 
-  it("shows a candidate's whole change line, wrapped, never cut", () => {
+  it("shows a candidate's change line, clamped to two lines", () => {
     const said =
       "Changes agent.py, config.py, instructions.md and 3 more files: 108 lines added, 30 removed.";
     const fix = fixOf("fix-ready-archive");
@@ -1135,7 +1136,7 @@ describe("FixFinishedView, candidates", () => {
     expect(screen.getByText(/not your agent/)).toBeInTheDocument();
     expect(
       within(screen.getByTestId("finished-diagnosis")).getByText(
-        "Diagnosis, before it stopped",
+        "Diagnosis before it stopped",
       ),
     ).toBeInTheDocument();
     unmount();
@@ -1423,6 +1424,170 @@ describe("Ship", () => {
     await user.click((await confirmShip(user, "Open pull request")).confirm);
     expect(
       await screen.findByRole("button", { name: "Download patch" }),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("Epoch UI polish regressions", () => {
+  it("keeps raw notes out of the table tooltip and renders Notes from Epoch with code spans in the drawer", async () => {
+    const user = userEvent.setup();
+    const fix = fixOf("fix-ready-archive");
+    const winner = fix.candidates.find((c) => c.outcome === "winner");
+    winner.summary = "Update `prompts/system.md`\nAdd `## Leave` section.";
+    winner.wording = {
+      ...winner.wording,
+      changes: "Changes prompts/system.md: 4 lines added.",
+    };
+    renderUi(<CandidatesTable fix={fix} />);
+
+    const cellText = within(screen.getByTestId("candidate-3")).getByTestId(
+      "candidate-changes",
+    );
+    await user.hover(cellText);
+    const tip = await screen.findByRole("tooltip");
+    expect(tip).toHaveTextContent("Changes prompts/system.md: 4 lines added.");
+    expect(tip).not.toHaveTextContent(/Notes from Epoch/);
+    expect(tip).not.toHaveTextContent(/## Leave/);
+
+    await user.click(
+      within(screen.getByTestId("candidate-3")).getByRole("button", {
+        name: "See its change",
+      }),
+    );
+    const drawer = await screen.findByTestId("candidate-change");
+    expect(
+      within(drawer).getByText("Against the version the epoch started from"),
+    ).toBeInTheDocument();
+    const notes = within(drawer).getByTestId("candidate-notes");
+    expect(within(notes).getByText("Notes from Epoch")).toBeInTheDocument();
+    expect(
+      [...notes.querySelectorAll("code")].map((el) => el.textContent),
+    ).toEqual(["prompts/system.md", "## Leave"]);
+  });
+
+  it("right-aligns Held back with sign-aware delta color and omits redundant Rejected text", async () => {
+    const user = userEvent.setup();
+    const fix = fixOf("fix-no-improvement");
+    fix.candidates[0].verdict = {
+      target_pass_rate: [0.2, 0.5],
+      held_back_pass_rate: [0.44, 0.33],
+      tiers: [
+        { name: "target", status: "passed", detail: "" },
+        { name: "held-back", status: "failed", detail: "" },
+      ],
+    };
+    renderUi(<CandidatesTable fix={fix} />);
+    const row = within(screen.getByTestId("candidate-1"));
+    expect(row.getByText("33%")).toBeInTheDocument();
+    const drop = row.getByText("↓ 11 pts");
+    expect(drop).toBeInTheDocument();
+    expect(getComputedStyle(drop).color).toBe("rgb(185, 28, 28)");
+    expect(row.getByText("Not a clear gain.")).toBeInTheDocument();
+
+    // Candidate 2 has no held-back run -> right-aligned Not run
+    await user.click(screen.getByTestId("candidate-group-target"));
+    expect(
+      within(screen.getByTestId("candidate-2")).getByText("Not run"),
+    ).toBeInTheDocument();
+  });
+
+  it("embeds FinishedDiagnosis in EpochEnding, renders code spans, and uses an ordered list when open", async () => {
+    const user = userEvent.setup();
+    const fix = fixOf("fix-failed", {
+      diagnosis: {
+        causes: [
+          "the agent skips `lookup_order`",
+          "missing `## Leave` section in `prompts/system.md`",
+        ],
+      },
+    });
+    renderUi(
+      <FixFinishedView
+        fix={fix}
+        tab="trials"
+        onTab={vi.fn()}
+        renderTab={() => null}
+      />,
+    );
+    const ending = within(screen.getByTestId("epoch-ending"));
+    const diagnosis = ending.getByTestId("finished-diagnosis");
+    expect(
+      within(diagnosis).getByText("Diagnosis before it stopped"),
+    ).toBeInTheDocument();
+    expect(within(diagnosis).getByText(/· 1 more/)).toBeInTheDocument();
+    expect(
+      [...diagnosis.querySelectorAll("code")].map((el) => el.textContent),
+    ).toEqual(["lookup_order"]);
+
+    await user.click(within(diagnosis).getByRole("button"));
+    const list = diagnosis.querySelector("ol");
+    expect(list).not.toBeNull();
+    expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+    expect(
+      [...list.querySelectorAll("code")].map((el) => el.textContent),
+    ).toEqual(["lookup_order", "## Leave", "prompts/system.md"]);
+  });
+
+  it("hides finished TrialChart when fewer than two candidates have target rates, and shows legend for 2+", () => {
+    const single = fixOf("fix-no-improvement").candidates.slice(0, 1);
+    const { container, rerender } = renderUi(
+      <TrialChart candidates={single} finished />,
+    );
+    expect(container.querySelector("svg")).toBeNull();
+
+    // Still renders when not finished (running view)
+    rerender(wrap(<TrialChart candidates={single} finished={false} />));
+    expect(container.querySelector("svg")).not.toBeNull();
+    expect(screen.getByText("Target pass rate")).toBeInTheDocument();
+    expect(screen.getByText(/^Before the change ·/)).toBeInTheDocument();
+    expect(screen.queryByText("Candidate")).toBeNull();
+  });
+
+  it("colors negative deltas in FixDecisionDrawer with status.danger.fg and positive with status.success.fg", () => {
+    const fix = fixOf("fix-ready-archive");
+    const winner = fix.candidates.find((c) => c.outcome === "winner");
+    winner.verdict.held_back_pass_rate = [0.5, 0.35];
+    winner.verdict.target_pass_rate = [0.2, 0.6];
+    renderUi(<FixDecisionDrawer fix={fix} open onClose={vi.fn()} />);
+
+    const drop = screen.getByText("↓ 15 pts");
+    const gain = screen.getByText("↑ 40 pts");
+    expect(getComputedStyle(drop).color).toBe("rgb(185, 28, 28)");
+    expect(getComputedStyle(gain).color).toBe("rgb(21, 128, 61)");
+  });
+
+  it("renders a quiet inline row for terminal-only ep-failure logs inside EpochEnding", () => {
+    renderUi(
+      <EpochEnding
+        label="Epoch 2 · Failed"
+        sentence="Stopped on our side."
+        fixLog={{
+          kind: "engine",
+          steps: [
+            {
+              id: "failure",
+              label: "Failure",
+              status: "failed",
+              lines: [
+                {
+                  id: "ep-failure",
+                  level: "error",
+                  text: "the engine hit an error it could not recover from",
+                },
+              ],
+            },
+          ],
+        }}
+        onOpenLogs={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText("Failed at Failure")).toBeNull();
+    expect(screen.queryByTestId("log-excerpt-detail")).toBeNull();
+    expect(screen.getByTestId("log-excerpt-terminal")).toHaveTextContent(
+      "The engine hit an error it could not recover from",
+    );
+    expect(
+      screen.getByRole("button", { name: "View full log" }),
     ).toBeInTheDocument();
   });
 });
