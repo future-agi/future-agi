@@ -556,8 +556,8 @@ def _is_child_env_allowed(key: str) -> bool:
 # Worker env names the DID lease helper may see: interpreter and runtime
 # basics, plus the LiveKit and lease-store names it is given. No admin token or
 # provider key is on this list. The helper ($ALK_SIM_SLOT_LEASE_SCRIPT) is kept
-# outside this repository, so its own environment reads are checked against
-# this list separately; a test pins the list here.
+# outside this repository and its own environment reads are not yet read; a
+# follow-up checks them against this list. A test pins the list here.
 _DID_LEASE_ENV_ALLOW_EXACT = frozenset(
     {
         "PATH",
