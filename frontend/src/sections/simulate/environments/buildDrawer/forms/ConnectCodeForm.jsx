@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link as RouterLink, useLocation } from "react-router-dom";
 import { Link, Typography } from "@mui/material";
 import GitHubConnectFlow from "src/sections/agent-playground/connect/GitHubConnectFlow";
@@ -152,16 +152,17 @@ export default function ConnectCodeForm({
     saveBuildDraft(formKey, { picked, form: kept });
   }, [formKey, picked, form]);
 
-  const { resetPreflight } = build;
+  const resetPreflight = useRef(build.resetPreflight);
+  resetPreflight.current = build.resetPreflight;
   useEffect(() => {
     if (!picked || !onBackStep || layerAt == null) return undefined;
     onBackStep(layerAt, () => {
-      resetPreflight();
+      resetPreflight.current();
       setPicked(null);
       setForm(null);
     });
     return () => onBackStep(layerAt, null);
-  }, [picked, onBackStep, layerAt, resetPreflight]);
+  }, [picked, onBackStep, layerAt]);
 
   const titleKind =
     kind === "upload"
