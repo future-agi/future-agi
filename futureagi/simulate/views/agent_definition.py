@@ -81,6 +81,7 @@ from simulate.services.harness_agent_changes import poll_interval_seconds
 from simulate.services.harness_agent_versions import (
     configured_prompt,
     create_agent_version,
+    environment_owned,
     provider_agent,
     provider_agent_key,
     resnapshot_version,
@@ -1201,6 +1202,14 @@ class EditAgentDefinitionView(APIView):
                     if project_selection.project_id is not None:
                         lock_project_row(request_org.pk, project_selection.project_id)
                 agent, workspace = lock_request_agent(request, agent_id, editing=True)
+                # An edit rewrites the active version's provider row in place, which
+                # would change the environment's checked version without a new one.
+                if environment_owned(agent.id):
+                    raise HostedHarnessError(
+                        "managed_by_environment",
+                        "An environment manages this agent; change it from there",
+                        status_code=409,
+                    )
                 validate_agent_edit_changes(agent, validated)
                 validated.update(
                     merge_websocket_secrets(
@@ -1298,6 +1307,8 @@ class EditAgentDefinitionView(APIView):
             }
             return Response(response_data, status=status.HTTP_200_OK)
 
+        except HostedHarnessError as exc:
+            return _conflict(exc)
         except AgentDefinition.DoesNotExist:
             return self._gm.not_found("Agent definition not found")
         except serializers.ValidationError as error:
