@@ -55,6 +55,7 @@ from simulate.selectors.agent_fix import (
 from simulate.selectors.agent_fix_outside import attempts_used
 from simulate.selectors.agent_fix_verify import (
     compute_verify_split,
+    dominant_unjudged_failure,
     used_verify_runs,
     verify_mode_runs,
 )
@@ -78,6 +79,7 @@ from simulate.services.hosted_harness import (
     HostedHarnessError,
     VersionPicks,
     create_selected_harness_run,
+    max_executions_per_run,
 )
 from simulate.services.hosted_harness_gateway import acquire_source_archive
 from simulate.temporal.client import (
@@ -90,6 +92,10 @@ logger = structlog.get_logger(__name__)
 VERIFY_CHECK_LABEL = "verify-candidate"
 RECHECK_BASELINE_LABEL = "recheck-baseline"
 RECHECK_CANDIDATE_LABEL = "recheck-candidate"
+# Minimum fraction of evaluated target and held-back scenarios that must produce a verdict
+# (passed=True/False) before scoring a verification run; below this, simulator/infra
+# errors close as FAILED (fix_verify_unjudged) instead of NO_IMPROVEMENT.
+MIN_VALID_SHARE = 0.75
 
 _CONFLICT_PATTERNS = (
     re.compile(r"^error:\s+patch failed:\s+(.+?):\d+\s*$"),
@@ -204,7 +210,7 @@ def start_verify_change(
     target_set = set(target_keys)
     held_back = [key for key in split.held_back_keys if key in target_set]
     protected_keys = split.protected_keys[:SCENARIOS_MAX]
-    cap = int(getattr(settings, "HARNESS_MAX_EXECUTIONS_PER_RUN", 200))
+    cap = max_executions_per_run()
     all_keys = list(dict.fromkeys([*held_back, *target_keys, *protected_keys]))
     if len(all_keys) > cap:
         raise HostedHarnessError(
@@ -539,7 +545,7 @@ def start_recheck_fix_run(
             "This epoch has no scenarios to re-check.",
             status_code=422,
         )
-    cap = int(getattr(settings, "HARNESS_MAX_EXECUTIONS_PER_RUN", 200))
+    cap = max_executions_per_run()
     if len(all_keys) > cap:
         raise HostedHarnessError(
             "fix_verify_too_many_scenarios",
@@ -833,6 +839,10 @@ def _pass_rate(
     return passed, len(judged), passed / len(judged)
 
 
+def _below_valid_floor(judged: int, total: int) -> bool:
+    return total == 0 or (judged / total) < MIN_VALID_SHARE
+
+
 def advance_verify_change(fix_run_id: str) -> bool:
     """Advance a sandbox-free verification run by one tick.
 
@@ -887,7 +897,7 @@ def advance_verify_change(fix_run_id: str) -> bool:
         .first()
     )
     if check_run is None:
-        cap = int(getattr(settings, "HARNESS_MAX_EXECUTIONS_PER_RUN", 200))
+        cap = max_executions_per_run()
         all_keys = list(
             dict.fromkeys(
                 [
@@ -1218,16 +1228,6 @@ def _score_and_finish(
 
     base_by_key = {row.key: row for row in scenario_results(source_run)}
     cand_by_key = {row.key: row for row in scenario_results(check_run)}
-    if not any(row.passed is not None for row in cand_by_key.values()):
-        close_fix_run(
-            fix_run.id,
-            AgentFixRun.State.FAILED,
-            failure={
-                "code": "fix_verify_unjudged",
-                "message": "No scenarios in the verification run were judged.",
-            },
-        )
-        return True
 
     held_keys = [
         key
@@ -1240,19 +1240,62 @@ def _score_and_finish(
 
     base_t_pass, base_t_n, base_target_rate = _pass_rate(target_eval_keys, base_by_key)
     cand_t_pass, cand_t_n, cand_target_rate = _pass_rate(target_eval_keys, cand_by_key)
-    target_pass_rate = (round(base_target_rate, 4), round(cand_target_rate, 4))
 
-    held_back_pass_rate: tuple[float, float] | None = None
-    held_unjudged = False
     base_h_pass = base_h_n = cand_h_pass = cand_h_n = 0
     base_held_rate = cand_held_rate = 0.0
     if held_keys:
         base_h_pass, base_h_n, base_held_rate = _pass_rate(held_keys, base_by_key)
         cand_h_pass, cand_h_n, cand_held_rate = _pass_rate(held_keys, cand_by_key)
-        if cand_h_n > 0:
-            held_back_pass_rate = (round(base_held_rate, 4), round(cand_held_rate, 4))
-        else:
-            held_unjudged = True
+
+    target_total = len(target_eval_keys)
+    held_total = len(held_keys)
+    target_short = _below_valid_floor(cand_t_n, target_total)
+    held_short = bool(held_keys) and _below_valid_floor(cand_h_n, held_total)
+    if target_short or held_short:
+        shortfalls: list[str] = []
+        short_keys: list[str] = []
+        if target_short:
+            shortfalls.append(f"target {cand_t_n}/{target_total} judged")
+            short_keys.extend(target_eval_keys)
+        if held_short:
+            shortfalls.append(f"held-back {cand_h_n}/{held_total} judged")
+            short_keys.extend(held_keys)
+        unjudged_keys = [
+            key
+            for key in dict.fromkeys(short_keys)
+            if key not in cand_by_key or cand_by_key[key].passed is None
+        ]
+        dominant_error = dominant_unjudged_failure(check_run, unjudged_keys)
+        floor_pct = round(MIN_VALID_SHARE * 100)
+        detail = f"{', '.join(shortfalls)}; need at least {floor_pct}%"
+        if dominant_error is not None:
+            error_code, error_count = dominant_error
+            detail = f"{detail}; dominant error: {error_code} ({error_count})"
+        close_fix_run(
+            fix_run.id,
+            AgentFixRun.State.FAILED,
+            failure={
+                "code": "fix_verify_unjudged",
+                "message": f"Too few verification scenarios were judged ({detail}).",
+            },
+        )
+        logger.warning(
+            "agent_fix_verify_unjudged",
+            fix_run=str(fix_run.id),
+            check_run=str(check_run.id),
+            target_judged=cand_t_n,
+            target_total=target_total,
+            held_judged=cand_h_n,
+            held_total=held_total,
+            dominant_error=dominant_error[0] if dominant_error is not None else None,
+            dominant_error_count=dominant_error[1] if dominant_error is not None else 0,
+        )
+        return True
+
+    target_pass_rate = (round(base_target_rate, 4), round(cand_target_rate, 4))
+    held_back_pass_rate: tuple[float, float] | None = (
+        (round(base_held_rate, 4), round(cand_held_rate, 4)) if held_keys else None
+    )
 
     must_pass_regressions: list[str] = []
     for key in req.protected_scenario_keys:
@@ -1274,13 +1317,7 @@ def _score_and_finish(
         and (cand_target_rate > base_target_rate if base_target_rate < 1.0 else True)
     )
     held_ok = (
-        False
-        if held_unjudged
-        else (
-            cand_held_rate >= base_held_rate
-            if held_back_pass_rate is not None
-            else True
-        )
+        cand_held_rate >= base_held_rate if held_back_pass_rate is not None else True
     )
     must_pass_ok = not must_pass_regressions
     accepted = must_pass_ok and held_ok and target_ok
@@ -1297,11 +1334,7 @@ def _score_and_finish(
             VerdictTier(
                 name="held-back",
                 status="passed" if held_ok else "failed",
-                detail=(
-                    f"0/{len(held_keys)} judged"
-                    if held_unjudged
-                    else f"{cand_h_pass}/{cand_h_n} passed (baseline {base_h_pass}/{base_h_n})"
-                ),
+                detail=f"{cand_h_pass}/{cand_h_n} passed (baseline {base_h_pass}/{base_h_n})",
             )
         )
     tiers.append(
@@ -1321,17 +1354,9 @@ def _score_and_finish(
     else:
         reasons = []
         if not target_ok:
-            reasons.append(
-                "target scenarios were not judged"
-                if cand_t_n == 0
-                else "target pass rate did not improve"
-            )
+            reasons.append("target pass rate did not improve")
         if not held_ok:
-            reasons.append(
-                "held-back scenarios were not judged"
-                if held_unjudged
-                else "held-back pass rate regressed"
-            )
+            reasons.append("held-back pass rate regressed")
         if not must_pass_ok:
             reasons.append(f"{len(must_pass_regressions)} must-pass regression(s)")
         reason = "; ".join(reasons)

@@ -3045,6 +3045,34 @@ def test_a_role_change_does_not_reveal_an_invitee_homed_elsewhere(tool_context):
     assert foreign.content == missing.content
 
 
+@pytest.mark.parametrize("name", ["", " \t\n"])
+def test_blank_workspace_name_is_not_written(tool_context, name):
+    from accounts.models.workspace import Workspace
+
+    workspace = tool_context.workspace
+    count = Workspace.no_workspace_objects.filter(
+        organization=tool_context.organization
+    ).count()
+    created = run_tool("create_workspace", {"name": name}, tool_context)
+    assert created.error_code == "VALIDATION_ERROR"
+    assert (
+        Workspace.no_workspace_objects.filter(
+            organization=tool_context.organization
+        ).count()
+        == count
+    )
+
+    original = (workspace.name, workspace.display_name, workspace.description)
+    updated = run_tool(
+        "update_workspace",
+        {"workspace_id": str(workspace.pk), "name": name, "description": "changed"},
+        tool_context,
+    )
+    assert updated.error_code == "VALIDATION_ERROR"
+    workspace.refresh_from_db()
+    assert (workspace.name, workspace.display_name, workspace.description) == original
+
+
 def test_a_demotion_through_the_assistant_takes_away_admin_access(tool_context):
     from accounts.models.organization_membership import OrganizationMembership
     from ai_tools.base import ToolContext

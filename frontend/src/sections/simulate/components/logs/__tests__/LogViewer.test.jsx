@@ -233,6 +233,44 @@ describe("sandboxLogUtils", () => {
     expect(errorExcerptOf({ steps: [] })).toBeNull();
   });
 
+  it("shows the final validation exception instead of a database cleanup log", () => {
+    const log = {
+      kind: "build",
+      outcome: "failed",
+      steps: [
+        {
+          id: "postgres",
+          label: "managed-world-db.log",
+          lines: [{ level: "error", text: "database system is shut down" }],
+        },
+        {
+          id: "raw",
+          label: "Raw sandbox log",
+          lines: [
+            {
+              level: "error",
+              text: "RuntimeValidationError: first attempt failed",
+            },
+            { level: "info", text: "runtime repair: attempt completed" },
+            {
+              level: "error",
+              text: "RuntimeValidationError: AttributeError: 'NoneType' object has no attribute 'model'",
+            },
+          ],
+        },
+      ],
+    };
+    const excerpt = errorExcerptOf(log, 0, 0);
+    expect(excerpt.step.id).toBe("raw");
+    expect(excerpt.lines).toHaveLength(1);
+    expect(excerpt.lines[0].text).toContain("NoneType");
+    expect(firstErrorOf(log).step.id).toBe("postgres");
+    expect(errorExcerptOf({ ...log, kind: "trial" }).step.id).toBe("postgres");
+    expect(errorExcerptOf({ ...log, outcome: "completed" }).step.id).toBe(
+      "postgres",
+    );
+  });
+
   it("exports plain text via logText and defers blob URL cleanup in triggerTextDownload", () => {
     vi.useFakeTimers();
     const log = makeSampleLog();

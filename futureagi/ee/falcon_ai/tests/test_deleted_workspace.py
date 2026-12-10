@@ -374,6 +374,7 @@ def _socket_on(admin, organization, side):
     """A chat socket on ``side`` whose run and close are observable."""
     consumer = FalconAIConsumer()
     consumer.user = admin
+    consumer.scope = {"type": "websocket", "user": admin}
     consumer.organization = organization
     consumer.organization_id = str(organization.id)
     consumer.workspace = side
@@ -406,7 +407,7 @@ def _with_refused_reply(start):
     """
     usage = []
 
-    def _record_usage(self, *args):
+    def _record_usage(self, *args, **kwargs):
         usage.append(args)
 
     with (

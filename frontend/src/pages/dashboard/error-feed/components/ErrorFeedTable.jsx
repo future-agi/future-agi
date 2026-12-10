@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useMemo } from "react";
 import {
   Alert,
   Box,
@@ -33,8 +33,6 @@ import {
 import EpochIssueIcon from "../epoch/EpochIssueIcon";
 import { FEED_PAGE_STATE } from "../feedPageState";
 import { SCAN_EMPTY_KIND } from "src/api/errorFeed/scanStatus";
-import { groupRowsByProject } from "../groupByProject";
-import ErrorFeedProjectGroupRow from "./ErrorFeedProjectGroupRow";
 import { selectHasAttributeFilters, useErrorFeedStore } from "../store";
 import PropTypes from "prop-types";
 import { ROW_HEIGHT } from "src/theme/sizes";
@@ -591,40 +589,6 @@ export default function ErrorFeedTable({
     [navigate],
   );
 
-  // With every project (or multiple selected projects) in view the page's rows
-  // sit under one header per project; narrowing to a single project drops them.
-  const selectedProjectIds = useMemo(
-    () =>
-      selectedProject
-        ? String(selectedProject)
-            .split(",")
-            .map((id) => id.trim())
-            .filter(Boolean)
-        : [],
-    [selectedProject],
-  );
-  const showGroupHeaders = selectedProjectIds.length !== 1;
-  const tableGroups = useMemo(
-    () =>
-      showGroupHeaders
-        ? groupRowsByProject(rows)
-        : [{ key: "", label: "", rows }],
-    [rows, showGroupHeaders],
-  );
-
-  // Projects the person folded; all start open. Kept per page view: a refetch
-  // or a page change keeps the fold, a reload resets it.
-  const [foldedProjects, setFoldedProjects] = useState(() => new Set());
-  const toggleProject = useCallback(
-    (key) =>
-      setFoldedProjects((prev) => {
-        const next = new Set(prev);
-        if (!next.delete(key)) next.add(key);
-        return next;
-      }),
-    [],
-  );
-
   const hoverBg = theme.palette.action.hover;
 
   const selectedBg = theme.palette.action.selected;
@@ -737,233 +701,213 @@ export default function ErrorFeedTable({
                 onRetry={onRetry}
               />
             ) : (
-              tableGroups.flatMap((group) => [
-                showGroupHeaders && (
-                  <ErrorFeedProjectGroupRow
-                    key={`group-${group.key}`}
-                    label={group.label}
-                    count={group.rows.length}
-                    colSpan={COLUMN_COUNT}
-                    open={!foldedProjects.has(group.key)}
-                    onToggle={() => toggleProject(group.key)}
-                    projectHref={
-                      group.key
-                        ? `${paths.dashboard.observe}/${group.key}/llm-tracing`
-                        : undefined
-                    }
-                  />
-                ),
-                ...(showGroupHeaders && foldedProjects.has(group.key)
-                  ? []
-                  : group.rows
-                ).map((row) => {
-                  const isSelected = selected.includes(row.cluster_id);
-                  return (
-                    <TableRow
-                      key={row.cluster_id}
-                      hover
-                      selected={isSelected}
-                      onClick={() => handleRowClick(row.cluster_id)}
-                      sx={{
-                        cursor: "pointer",
-                        height: ROW_HEIGHT.twoLine,
-                        "&.MuiTableRow-hover:hover": { bgcolor: hoverBg },
-                        "&.Mui-selected": { bgcolor: selectedBg },
-                        "&.Mui-selected:hover": { bgcolor: selectedBg },
-                        "& .MuiTableCell-body": {
-                          borderBottom: "1px solid",
-                          borderColor: "divider",
-                          px: 1.5,
-                          py: 0,
-                        },
-                      }}
+              rows.map((row) => {
+                const isSelected = selected.includes(row.cluster_id);
+                return (
+                  <TableRow
+                    key={row.cluster_id}
+                    hover
+                    selected={isSelected}
+                    onClick={() => handleRowClick(row.cluster_id)}
+                    sx={{
+                      cursor: "pointer",
+                      height: ROW_HEIGHT.twoLine,
+                      "&.MuiTableRow-hover:hover": { bgcolor: hoverBg },
+                      "&.Mui-selected": { bgcolor: selectedBg },
+                      "&.Mui-selected:hover": { bgcolor: selectedBg },
+                      "& .MuiTableCell-body": {
+                        borderBottom: "1px solid",
+                        borderColor: "divider",
+                        px: 1.5,
+                        py: 0,
+                      },
+                    }}
+                  >
+                    {/* Checkbox */}
+                    <TableCell
+                      padding="checkbox"
+                      onClick={(e) => e.stopPropagation()}
                     >
-                      {/* Checkbox */}
-                      <TableCell
-                        padding="checkbox"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <Checkbox
-                          size="small"
-                          checked={isSelected}
-                          onChange={(e) =>
-                            onSelect(row.cluster_id, e.target.checked)
-                          }
-                        />
-                      </TableCell>
+                      <Checkbox
+                        size="small"
+                        checked={isSelected}
+                        onChange={(e) =>
+                          onSelect(row.cluster_id, e.target.checked)
+                        }
+                      />
+                    </TableCell>
 
-                      {/* Issue: crisp title on line 1, plain-English cause sentence on line 2 */}
-                      <TableCell>
-                        <Stack
-                          direction="column"
-                          gap={0.35}
-                          justifyContent="center"
-                        >
-                          <Stack direction="row" alignItems="center" gap={0.75}>
-                            <Tooltip
-                              title={row.error.name}
-                              placement="top-start"
-                              arrow
+                    {/* Issue: crisp title on line 1, plain-English cause sentence on line 2 */}
+                    <TableCell>
+                      <Stack
+                        direction="column"
+                        gap={0.35}
+                        justifyContent="center"
+                      >
+                        <Stack direction="row" alignItems="center" gap={0.75}>
+                          <Tooltip
+                            title={row.error.name}
+                            placement="top-start"
+                            arrow
+                          >
+                            <Typography
+                              typography="s2_1"
+                              fontWeight="fontWeightMedium"
+                              color="text.primary"
+                              sx={{
+                                overflow: "hidden",
+                                textOverflow: "ellipsis",
+                                whiteSpace: "nowrap",
+                                maxWidth: 480,
+                                display: "block",
+                              }}
                             >
-                              <Typography
-                                typography="s2_1"
-                                fontWeight="fontWeightMedium"
-                                color="text.primary"
-                                sx={{
-                                  overflow: "hidden",
-                                  textOverflow: "ellipsis",
-                                  whiteSpace: "nowrap",
-                                  maxWidth: 480,
-                                  display: "block",
-                                }}
-                              >
-                                {row.error.name}
-                              </Typography>
-                            </Tooltip>
-                            <EpochIssueIcon
-                              status={issueEpochStatus(
-                                epochs[issueKey(row.project_id, row.cluster_id)],
-                              )}
-                            />
-                          </Stack>
-                          <Stack
-                            direction="row"
-                            alignItems="center"
-                            gap={0.75}
-                            sx={{ minWidth: 0 }}
-                          >
-                            {row.root_cause_preview ? (
-                              <Typography
-                                typography="s3"
-                                color="text.tertiary"
-                                noWrap
-                                sx={{ maxWidth: 480 }}
-                              >
-                                {row.root_cause_preview}
-                              </Typography>
-                            ) : (
-                              <>
-                                <SourceTag source={row.source} />
-                                <ErrorTypeTag type={row.error.type} />
-                              </>
+                              {row.error.name}
+                            </Typography>
+                          </Tooltip>
+                          <EpochIssueIcon
+                            status={issueEpochStatus(
+                              epochs[issueKey(row.project_id, row.cluster_id)],
                             )}
-                          </Stack>
+                          />
                         </Stack>
-                      </TableCell>
-
-                      {/* Project (identical name across list & detail) */}
-                      <TableCell>
-                        <Tooltip title={row.project || "—"} arrow>
-                          <Typography
-                            typography="s3"
-                            color="text.secondary"
-                            noWrap
-                            sx={{ maxWidth: 144, display: "block" }}
-                          >
-                            {row.project || "—"}
-                          </Typography>
-                        </Tooltip>
-                      </TableCell>
-
-                      {/* Readable sortable Severity column */}
-                      <TableCell>
-                        {(() => {
-                          const sev =
-                            SEVERITY_META[row.severity] || SEVERITY_META.medium;
-                          return (
-                            <Stack direction="row" alignItems="center" gap={0.75}>
-                              <Box
-                                sx={{
-                                  width: 7,
-                                  height: 7,
-                                  borderRadius: "50%",
-                                  flexShrink: 0,
-                                  bgcolor: sev.dot,
-                                }}
-                              />
-                              <Typography
-                                typography="s3"
-                                fontWeight={500}
-                                color={sev.text}
-                              >
-                                {sev.label}
-                              </Typography>
-                            </Stack>
-                          );
-                        })()}
-                      </TableCell>
-
-                      {/* Status */}
-                      <TableCell onClick={(e) => e.stopPropagation()}>
-                        <Tooltip title={escalationReasonText(row)} arrow>
-                        <span>
-                          <ErrorStatusChip status={row.status} />
-                        </span>
-                      </Tooltip>
-                      </TableCell>
-
-                      {/* Events */}
-                      <TableCell align="right">
-                        <Typography
-                          typography="s2_1"
-                          fontWeight="fontWeightMedium"
-                          color="text.primary"
-                          sx={{ fontFeatureSettings: "'tnum'" }}
+                        <Stack
+                          direction="row"
+                          alignItems="center"
+                          gap={0.75}
+                          sx={{ minWidth: 0 }}
                         >
-                          {fmt(row.trace_count)}
-                        </Typography>
-                      </TableCell>
+                          {row.root_cause_preview ? (
+                            <Typography
+                              typography="s3"
+                              color="text.tertiary"
+                              noWrap
+                              sx={{ maxWidth: 480 }}
+                            >
+                              {row.root_cause_preview}
+                            </Typography>
+                          ) : (
+                            <>
+                              <SourceTag source={row.source} />
+                              <ErrorTypeTag type={row.error.type} />
+                            </>
+                          )}
+                        </Stack>
+                      </Stack>
+                    </TableCell>
 
-                      {/* Users */}
-                      <TableCell align="right">
+                    {/* Project (identical name across list & detail) */}
+                    <TableCell>
+                      <Tooltip title={row.project || "—"} arrow>
                         <Typography
-                          typography="s2_1"
+                          typography="s3"
                           color="text.secondary"
-                          sx={{ fontFeatureSettings: "'tnum'" }}
+                          noWrap
+                          sx={{ maxWidth: 144, display: "block" }}
                         >
-                          {fmt(row.users_affected)}
+                          {row.project || "—"}
                         </Typography>
-                      </TableCell>
+                      </Tooltip>
+                    </TableCell>
 
-                      {/* Discrete 7d daily activity sparkline */}
-                      <TableCell>
-                        <ErrorTrendSparkline
-                          data={row.trends}
-                          days={7}
-                          totalEvents={row.trace_count}
-                        />
-                      </TableCell>
+                    {/* Readable sortable Severity column */}
+                    <TableCell>
+                      {(() => {
+                        const sev =
+                          SEVERITY_META[row.severity] || SEVERITY_META.medium;
+                        return (
+                          <Stack direction="row" alignItems="center" gap={0.75}>
+                            <Box
+                              sx={{
+                                width: 7,
+                                height: 7,
+                                borderRadius: "50%",
+                                flexShrink: 0,
+                                bgcolor: sev.dot,
+                              }}
+                            />
+                            <Typography
+                              typography="s3"
+                              fontWeight={500}
+                              color={sev.text}
+                            >
+                              {sev.label}
+                            </Typography>
+                          </Stack>
+                        );
+                      })()}
+                    </TableCell>
 
-                      {/* Last seen */}
-                      <TableCell align="right">
-                        <Typography typography="s3" color="text.secondary" noWrap>
-                          {row.lastSeenHuman ?? humanizeTime(row.last_seen)}
-                        </Typography>
-                      </TableCell>
+                    {/* Status */}
+                    <TableCell onClick={(e) => e.stopPropagation()}>
+                      <Tooltip title={escalationReasonText(row)} arrow>
+                      <span>
+                        <ErrorStatusChip status={row.status} />
+                      </span>
+                    </Tooltip>
+                    </TableCell>
 
-                      {/* Actions */}
-                      <TableCell
-                        onClick={(e) => e.stopPropagation()}
-                        sx={{ pr: 1 }}
+                    {/* Events */}
+                    <TableCell align="right">
+                      <Typography
+                        typography="s2_1"
+                        fontWeight="fontWeightMedium"
+                        color="text.primary"
+                        sx={{ fontFeatureSettings: "'tnum'" }}
                       >
-                        <Tooltip title="View details" arrow>
-                          <IconButton
-                            size="small"
-                            aria-label={`Open ${row.error.name}`}
-                            sx={{
-                              color: "text.tertiary",
-                              "&:hover": { color: "text.primary" },
-                            }}
-                            onClick={() => handleRowClick(row.cluster_id)}
-                          >
-                            <Iconify icon="solar:arrow-right-linear" width={15} />
-                          </IconButton>
-                        </Tooltip>
-                      </TableCell>
-                    </TableRow>
-                  );
-                }),
-              ])
+                        {fmt(row.trace_count)}
+                      </Typography>
+                    </TableCell>
+
+                    {/* Users */}
+                    <TableCell align="right">
+                      <Typography
+                        typography="s2_1"
+                        color="text.secondary"
+                        sx={{ fontFeatureSettings: "'tnum'" }}
+                      >
+                        {fmt(row.users_affected)}
+                      </Typography>
+                    </TableCell>
+
+                    {/* Discrete 7d daily activity sparkline */}
+                    <TableCell>
+                      <ErrorTrendSparkline
+                        data={row.trends}
+                        days={7}
+                        totalEvents={row.trace_count}
+                      />
+                    </TableCell>
+
+                    {/* Last seen */}
+                    <TableCell align="right">
+                      <Typography typography="s3" color="text.secondary" noWrap>
+                        {row.lastSeenHuman ?? humanizeTime(row.last_seen)}
+                      </Typography>
+                    </TableCell>
+
+                    {/* Actions */}
+                    <TableCell
+                      onClick={(e) => e.stopPropagation()}
+                      sx={{ pr: 1 }}
+                    >
+                      <Tooltip title="View details" arrow>
+                        <IconButton
+                          size="small"
+                          aria-label={`Open ${row.error.name}`}
+                          sx={{
+                            color: "text.tertiary",
+                            "&:hover": { color: "text.primary" },
+                          }}
+                          onClick={() => handleRowClick(row.cluster_id)}
+                        >
+                          <Iconify icon="solar:arrow-right-linear" width={15} />
+                        </IconButton>
+                      </Tooltip>
+                    </TableCell>
+                  </TableRow>
+                );
+              })
             )}
           </TableBody>
         </Table>

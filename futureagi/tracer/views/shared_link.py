@@ -457,10 +457,11 @@ def _resolve_shared_issue_trace(request, link, trace_id):
     scope = _shared_issue_scope(link, trace_id)
     if scope is None:
         return None
-    shared_cluster_id, _, group = scope
+    shared_cluster_id, project_ids, group = scope
 
     # Read as the link sees it: its organization and workspace, the
-    # issue's project, never the viewer's own scope.
+    # issue's project, never the viewer's own scope. The projects searched
+    # are the ones the issue page itself resolves for this link.
     scoped_request = SimpleNamespace(
         organization=link.organization,
         workspace=link.workspace,
@@ -478,6 +479,7 @@ def _resolve_shared_issue_trace(request, link, trace_id):
         project_id=str(group.project_id),
         cluster_id=shared_cluster_id,
         restrict_to_cluster=True,
+        scope_project_ids=project_ids,
     )
     if isinstance(detail, dict) and "issues" in detail:
         filtered_issues = [
