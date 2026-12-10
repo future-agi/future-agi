@@ -32,7 +32,6 @@ from accounts.models.user import (
     User,
 )
 from accounts.models.workspace import Workspace, WorkspaceMembership
-from accounts.services.invite_grants import check_pending_invite_grant
 from accounts.services.invite_identity import resolve_invite_account
 from accounts.utils import (
     build_invite_accept_link,
@@ -2865,9 +2864,11 @@ class TestFirstActivationStillWorks:
         real_accept = OrganizationInvite.accept
 
         def cancel_then_accept(invite, user):
-            OrganizationInvite.objects.filter(
-                organization=org, target_email=email
-            ).update(status=InviteStatus.CANCELLED)
+            # The view found the invite pending; a cancel commits before
+            # accept() takes the invite's lock.
+            OrganizationInvite.objects.filter(pk=invite.pk).update(
+                status=InviteStatus.CANCELLED
+            )
             return real_accept(invite, user)
 
         with patch.object(OrganizationInvite, "accept", cancel_then_accept):
