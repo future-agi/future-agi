@@ -223,8 +223,10 @@ test('INSIGHTSHUB-E2E-011: keep answering a session question in the Insights hub
     await ui(page.getByRole('button', { name: RUN_AGAIN, exact: true })).toBeVisible();
     await ui(page).toHaveURL(new RegExp(`/dashboard/insights/${projectId}/ask\\?`));
     await page.getByRole('button', { name: KEEP_ANSWERING, exact: true }).click();
-    await confirm().getByRole('button', { name: 'Start', exact: true }).click();
+    // The saved task is already answering, so the page says so at once: there
+    // is nothing to save and so no confirm to accept (KeepAnswering.jsx start).
     await ui(page.getByText(ALREADY_SAVED, { exact: true })).toBeVisible();
+    await expect(confirm()).toHaveCount(0);
     expect(creates).toHaveLength(1);
     const tasks = await liveSessionTasks(projectId);
     expect(tasks).toHaveLength(1);
