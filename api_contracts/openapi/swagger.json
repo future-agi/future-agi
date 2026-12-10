@@ -74752,7 +74752,8 @@
         "/simulate/api/alk-simulate/call-executions/{call_execution_id}/recording/": {
             "post": {
                 "operationId": "simulate_api_alk-simulate_call-executions_recording_upload",
-                "description": "Accept a multipart audio upload and hand it to the shared voice\nstorage helper (``upload_audio_to_s3``). Matches the pattern the\nLiveKit and Vapi voice services already use for their recordings.",
+                "summary": "Store one multipart recording from its temporary file.",
+                "description": "A request body above the file limit plus the multipart allowance returns 413.",
                 "parameters": [
                     {
                         "name": "file",
@@ -74803,6 +74804,12 @@
                         }
                     },
                     "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "413": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ApiTextErrorResponse"
