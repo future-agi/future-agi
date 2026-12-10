@@ -44,7 +44,8 @@ func hierarchyScopesForModel(b *tenant.BudgetsConfig, rc *models.RequestContext,
 		if p == "" {
 			p = period
 		}
-		limit, ml := lc.Limit, lc.PerModel[model]
+		limit := lc.Limit
+		ml, _ := perModelLimit(lc.PerModel, model)
 		if lc.Hard != nil && !*lc.Hard {
 			limit = 0
 			ml = 0

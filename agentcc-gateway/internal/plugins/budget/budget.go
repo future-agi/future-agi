@@ -432,7 +432,7 @@ func (p *Plugin) checkLevelBudget(hc *orgHierarchyCounters, orgID, level, key, m
 
 	// Check per-model limits.
 	if model != "" && lc.PerModel != nil {
-		if modelLimit, ok := lc.PerModel[model]; ok && modelLimit > 0 {
+		if modelLimit, ok := perModelLimit(lc.PerModel, model); ok && modelLimit > 0 {
 			ms := modelSpend[model]
 			mr := modelLimit - ms
 			if mr < 0 {
@@ -695,6 +695,24 @@ func extractIdentity(rc *models.RequestContext) (team, user, keyName, model stri
 // spelling and the bare "model" share one per-model limit and one spend counter.
 func canonicalModel(model string) string {
 	return providers.ResolveModelName(model)
+}
+
+// perModelLimit is the per-model limit configured for the canonical model id.
+// Configured keys are matched by their canonical id, so "openai/gpt-4o" and
+// "gpt-4o" name one limit; if several keys collapse to one id the lower
+// positive limit applies.
+func perModelLimit(perModel map[string]float64, model string) (float64, bool) {
+	limit, found := 0.0, false
+	for k, v := range perModel {
+		if budgetpkg.CanonicalModel(k) != model {
+			continue
+		}
+		if !found || limit <= 0 || (v > 0 && v < limit) {
+			limit = v
+		}
+		found = true
+	}
+	return limit, found
 }
 
 // servedModel is the model a request's spend is charged to: the fallback model

@@ -5,6 +5,8 @@ import (
 	"maps"
 	"testing"
 
+	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
@@ -146,6 +148,94 @@ func TestGlobalPerModelLimit_ProviderPrefixedModelCountsAgainstBareLimit(t *test
 	rc = makeRC("gpt-4o", "openai", map[string]string{})
 	if result := p.ProcessRequest(context.Background(), rc); result.Error == nil || result.Error.Code != "budget_exceeded" {
 		t.Fatalf("bare spelling not charged for prefixed spend: %+v", result.Error)
+	}
+}
+
+func TestGlobalPerModelLimit_ProviderPrefixedConfiguredKeyLimitsBothSpellings(t *testing.T) {
+	tracker := budgetpkg.NewTracker(config.BudgetsConfig{
+		Enabled:       true,
+		DefaultPeriod: "monthly",
+		WarnThreshold: 0.8,
+		Org: &config.BudgetLevelConfig{
+			Limit:    10000.00,
+			PerModel: map[string]float64{"openai/gpt-4o": 50.00},
+		},
+	})
+	p := New(tracker, testPricing(), true, nil)
+	spent := makeRC("gpt-4o", "openai", map[string]string{"cost": "50.00"})
+	spent.Response = &models.ChatCompletionResponse{}
+	p.ProcessResponse(context.Background(), spent)
+
+	for _, model := range []string{"gpt-4o", "openai/gpt-4o"} {
+		rc := makeRC(model, "openai", map[string]string{})
+		if result := p.ProcessRequest(context.Background(), rc); result.Error == nil || result.Error.Code != "budget_exceeded" {
+			t.Errorf("request for %q past the configured per-model limit admitted: %+v", model, result.Error)
+		}
+	}
+}
+
+func TestGlobalPerModelLimit_CollapsedKeysKeepStricterLimit(t *testing.T) {
+	tracker := budgetpkg.NewTracker(config.BudgetsConfig{
+		Enabled:       true,
+		DefaultPeriod: "monthly",
+		WarnThreshold: 0.8,
+		Org: &config.BudgetLevelConfig{
+			Limit:    10000.00,
+			PerModel: map[string]float64{"gpt-4o": 80.00, "openai/gpt-4o": 50.00},
+		},
+	})
+	p := New(tracker, testPricing(), true, nil)
+	spent := makeRC("gpt-4o", "openai", map[string]string{"cost": "60.00"})
+	spent.Response = &models.ChatCompletionResponse{}
+	p.ProcessResponse(context.Background(), spent)
+
+	rc := makeRC("gpt-4o", "openai", map[string]string{})
+	if result := p.ProcessRequest(context.Background(), rc); result.Error == nil || result.Error.Code != "budget_exceeded" {
+		t.Fatalf("spend past the stricter of two collapsed limits admitted: %+v", result.Error)
+	}
+}
+
+func TestOrgPerModelLimit_ProviderPrefixedConfiguredKeyLimitsBothSpellings(t *testing.T) {
+	store := testTenantStore("org-1", &tenant.BudgetsConfig{
+		Enabled:       true,
+		DefaultPeriod: "monthly",
+		WarnThreshold: 0.8,
+		Teams: map[string]*tenant.BudgetLevelConfig{
+			"engineering": {Limit: 1000.0, PerModel: map[string]float64{"openai/gpt-4o": 50.0}},
+		},
+	})
+	p := New(nil, testPricing(), false, store)
+	spent := makeRC("gpt-4o", "openai", map[string]string{"key_org_id": "org-1", "key_team": "engineering", "cost": "50.00"})
+	spent.Response = &models.ChatCompletionResponse{}
+	p.ProcessResponse(context.Background(), spent)
+
+	for _, model := range []string{"gpt-4o", "openai/gpt-4o"} {
+		rc := makeRC(model, "openai", map[string]string{"key_org_id": "org-1", "key_team": "engineering"})
+		result := p.ProcessRequest(context.Background(), rc)
+		if result.Error == nil || result.Error.Code != "org_budget_exceeded" {
+			t.Errorf("request for %q past the configured per-model limit admitted: %+v", model, result.Error)
+		}
+	}
+}
+
+func TestOrgPerModelLimit_CollapsedKeysKeepStricterLimit(t *testing.T) {
+	store := testTenantStore("org-1", &tenant.BudgetsConfig{
+		Enabled:       true,
+		DefaultPeriod: "monthly",
+		WarnThreshold: 0.8,
+		Teams: map[string]*tenant.BudgetLevelConfig{
+			"engineering": {Limit: 1000.0, PerModel: map[string]float64{"gpt-4o": 80.0, "openai/gpt-4o": 50.0}},
+		},
+	})
+	p := New(nil, testPricing(), false, store)
+	spent := makeRC("gpt-4o", "openai", map[string]string{"key_org_id": "org-1", "key_team": "engineering", "cost": "60.00"})
+	spent.Response = &models.ChatCompletionResponse{}
+	p.ProcessResponse(context.Background(), spent)
+
+	rc := makeRC("gpt-4o", "openai", map[string]string{"key_org_id": "org-1", "key_team": "engineering"})
+	result := p.ProcessRequest(context.Background(), rc)
+	if result.Error == nil || result.Error.Code != "org_budget_exceeded" {
+		t.Fatalf("spend past the stricter of two collapsed limits admitted: %+v", result.Error)
 	}
 }
 
