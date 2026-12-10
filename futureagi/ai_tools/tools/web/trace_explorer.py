@@ -215,9 +215,11 @@ class TraceExplorerTool(BaseTool):
                 return ToolResult(
                     content="\n".join(lines), data={"span_id": full_span.get("id")}
                 )
-            except Exception as e:
-                logger.warning(f"Failed to fetch span detail for {params.query}: {e}")
-                return ToolResult.error(f"Failed to fetch span detail: {e}")
+            except Exception as exc:  # noqa: BLE001 - Return a fixed tool error.
+                logger.warning(
+                    "explorer_span_detail_unavailable", error_type=type(exc).__name__
+                )
+                return ToolResult.error("Failed to fetch span detail.")
 
         # Filter action — works on loaded spans
         if params.action == "filter_spans":
@@ -579,8 +581,10 @@ class TraceExplorerTool(BaseTool):
                 full_span = _fetch_full_span(target["id"])
                 if full_span:
                     target = full_span
-            except Exception as e:
-                logger.warning(f"Failed to fetch full span {target.get('id')}: {e}")
+            except Exception as exc:  # noqa: BLE001 - Use the loaded span summary.
+                logger.warning(
+                    "explorer_span_summary_used", error_type=type(exc).__name__
+                )
 
         lines = [f"## Span Detail: {target.get('name', '?')}\n"]
         for key, val in target.items():
@@ -837,9 +841,11 @@ class TraceExplorerTool(BaseTool):
                 content="\n".join(lines),
                 data={"span_count": len(spans), "trace_id": trace_id},
             )
-        except Exception as e:
-            logger.warning(f"_list_trace_spans failed for {trace_id}: {e}")
-            return ToolResult.error(f"Failed to fetch spans for trace: {e}")
+        except Exception as exc:  # noqa: BLE001 - Return a fixed tool error.
+            logger.warning(
+                "explorer_trace_spans_unavailable", error_type=type(exc).__name__
+            )
+            return ToolResult.error("Failed to fetch spans for this trace.")
 
     def _format_span_summary(self, s):
         """Format a single span as a summary line with ID for drill-down."""
