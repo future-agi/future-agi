@@ -18,6 +18,7 @@ from tracer.utils import pii_scrubber
 from tracer.utils.create_otel_span import (
     create_single_otel_span,
     scrub_pii_in_otel_spans,
+    scrub_pii_in_span_fields,
 )
 
 SINGLE_SPAN_INGEST = "/tracer/observation-span/create_otel_span/"
@@ -456,3 +457,73 @@ def test_a_scrub_failure_stores_no_span_of_the_request(
     assert log.warning.call_args.args == ("pii_scrub_span_rejected",)
     log.exception.assert_not_called()
     assert EMAIL not in json.dumps(response.json())
+
+
+def _fields():
+    return {
+        "input": {"text": f"Contact {EMAIL}"},
+        "output": f"Reply to {EMAIL}",
+        "status_message": f"Failed for {EMAIL}",
+        "metadata": {"contact": EMAIL},
+        "model_parameters": None,
+        "span_events": [_event(f"Failed for {EMAIL}")],
+    }
+
+
+def test_serializer_fields_of_a_redacting_project_are_tokens(engines):
+    project = mock.Mock(metadata={"pii_redaction_enabled": True})
+
+    scrubbed = scrub_pii_in_span_fields(project, _fields())
+
+    assert EMAIL not in json.dumps(scrubbed)
+    assert scrubbed["input"] == {"text": f"Contact {TOKEN}"}
+    assert scrubbed["output"] == f"Reply to {TOKEN}"
+    assert scrubbed["metadata"] == {"contact": TOKEN}
+    assert scrubbed["span_events"] == [_event(f"Failed for {TOKEN}")]
+    assert "model_parameters" not in scrubbed
+
+
+@pytest.mark.parametrize("metadata", [None, {}, {"pii_redaction_enabled": False}])
+def test_serializer_fields_of_other_projects_are_not_replaced(engines, metadata):
+    scrubbed = scrub_pii_in_span_fields(mock.Mock(metadata=metadata), _fields())
+
+    engines.assert_not_called()
+    assert scrubbed == {}
+
+
+def test_serializer_fields_are_refused_when_engines_are_unavailable():
+    project = mock.Mock(metadata={"pii_redaction_enabled": True})
+
+    with (
+        mock.patch.object(pii_scrubber, "_ensure_engines", return_value=False),
+        pytest.raises(pii_scrubber.PIIScrubError),
+    ):
+        scrub_pii_in_span_fields(project, _fields())
+
+
+@pytest.mark.django_db
+def test_single_span_create_endpoint_stores_redacted_content(
+    auth_client, organization, workspace, engines
+):
+    project = _project(organization, workspace, redaction=True)
+    trace = Trace.objects.create(project=project, name="t")
+    payload = {
+        "id": uuid.uuid4().hex,
+        "project": str(project.id),
+        "trace": str(trace.id),
+        "name": "root",
+        "observation_type": "chain",
+        "start_time": "2024-01-01T00:00:00Z",
+        "end_time": "2024-01-01T00:00:01Z",
+        "input": {"text": f"Contact {EMAIL}"},
+        "output": {"text": f"Reply to {EMAIL}"},
+        "span_events": [_event(f"Failed for {EMAIL}")],
+    }
+
+    response = auth_client.post("/tracer/observation-span/", payload, format="json")
+
+    assert response.status_code == status.HTTP_201_CREATED
+    span = ObservationSpan.objects.get(id=payload["id"])
+    stored = json.dumps([span.input, span.output, span.span_events], default=str)
+    assert EMAIL not in stored
+    assert TOKEN in stored

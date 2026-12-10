@@ -153,6 +153,41 @@ def scrub_pii_in_otel_spans(
         _write_back(span, view)
 
 
+# Serializer fields of a single span that hold content the caller sent.
+_SINGLE_SPAN_CONTENT_FIELDS = (
+    "input",
+    "output",
+    "status_message",
+    "metadata",
+    "model_parameters",
+)
+
+
+def scrub_pii_in_span_fields(project: Any, fields: dict) -> dict:
+    """The redacted values of the content fields of one validated span.
+
+    Returns only the fields that were replaced, to be saved over the validated
+    data; nothing is returned for a project without PII redaction. Raises
+    ``PIIScrubError`` when redaction is on and the span cannot be scrubbed, so
+    the caller stores nothing.
+    """
+    metadata = getattr(project, "metadata", None) or {}
+    if not isinstance(metadata, dict) or not metadata.get(
+        "pii_redaction_enabled", False
+    ):
+        return {}
+    # The batch scrubber raises when the redaction engines are unavailable.
+    view = {"project_name": "redacting", "events": fields.get("span_events")}
+    scrub_pii_in_span_batch([view], {"redacting": True})
+    scrubbed: dict = {}
+    if isinstance(fields.get("span_events"), list):
+        scrubbed["span_events"] = view["events"]
+    for name in _SINGLE_SPAN_CONTENT_FIELDS:
+        if fields.get(name) is not None:
+            scrubbed[name] = scrub_pii_in_value(fields[name], strict=True)
+    return scrubbed
+
+
 def _trace_by_id(trace_id) -> Trace | None:
     """The Trace row with this id, read from the primary, or None.
 

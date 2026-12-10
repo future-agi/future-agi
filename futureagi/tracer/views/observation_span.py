@@ -220,6 +220,7 @@ from tracer.utils.bounded_csv import (
 from tracer.utils.create_otel_span import (
     create_single_otel_span,
     scrub_pii_in_otel_spans,
+    scrub_pii_in_span_fields,
 )
 from tracer.utils.eval import (
     evaluate_observation_span,
@@ -1967,23 +1968,26 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
 
     def create(self, request, *args, **kwargs):
         try:
-            if "id" in self.request.data:
-                serializer = self.get_serializer(data=request.data)
-                if serializer.is_valid():
-                    observation_span = serializer.save(id=request.data["id"])
+            serializer = self.get_serializer(data=request.data)
+            if serializer.is_valid():
+                # Redact before storing, by the project's own setting.
+                extra = scrub_pii_in_span_fields(
+                    serializer.validated_data["project"], serializer.validated_data
+                )
+                if "id" in self.request.data:
+                    extra["id"] = request.data["id"]
+                observation_span = serializer.save(**extra)
 
-                    return self._gm.success_response(
-                        {"id": observation_span.id}, status=201
-                    )
-            else:
-                serializer = self.get_serializer(data=request.data)
-                if serializer.is_valid():
-                    observation_span = serializer.save()
-
-                    return self._gm.success_response(
-                        {"id": observation_span.id}, status=201
-                    )
+                return self._gm.success_response(
+                    {"id": observation_span.id}, status=201
+                )
             return self._gm.bad_request(serializer.errors)
+        except PIIScrubError as e:
+            # Nothing was stored. No traceback: its frames hold the raw request.
+            logger.warning("pii_scrub_span_rejected", error=str(e))
+            return self._gm.bad_request(
+                f"Error creating observation span: {get_error_message('FAILED_CREATION_OBSERVATION_SPAN')}"
+            )
         except Exception as e:
             logger.exception(f"Error in creating observation span: {str(e)}")
             return self._gm.bad_request(
