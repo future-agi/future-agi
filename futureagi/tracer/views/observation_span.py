@@ -210,6 +210,7 @@ from tracer.services.filter_principal_context import (
 from tracer.services.simulation_recordings import (
     RecordingLookupUnavailable,
     TraceEvidenceUnavailable,
+    recording_resource_marks,
     trace_row_metadata,
 )
 from tracer.utils.annotations import build_annotation_subqueries
@@ -1493,6 +1494,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 memo,
                 trace_spans=trace_evidence,
                 trace_metadata=trace_row_metadata(row["trace_id"], row["project_id"]),
+                span_resource=recording_resource_marks(
+                    observation_span.get("resource_attributes")
+                ),
             )
             return self._gm.success_response(
                 {
@@ -1655,6 +1659,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
 
         organization = _get_request_organization(request)
         recording_memo: dict = {}
+        # Span id -> the mark and run fields of its resource attributes (only
+        # spans that hold any); a stand-in read holding none reads empty.
+        resource_marks = getattr(detail_read, "resource_json_by_span", None) or {}
         trace_spans = [
             {
                 "span_attributes": merge_span_attributes(
@@ -1664,12 +1671,21 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     candidate.get("span_attributes"),
                 ),
                 "metadata": candidate.get("metadata_json"),
+                # Gate input only: the marks held in the span's resource
+                # attributes, never served.
+                "resource_marks": resource_marks.get(str(candidate.get("id"))),
             }
             for candidate in detail_read.spans
         ]
         trace_metadata = trace_row_metadata(row["trace_id"], row["project_id"])
+        span_resource = resource_marks.get(str(row["id"]))
         recording_gate = _span_gate(
-            observation_span, organization, recording_memo, trace_spans, trace_metadata
+            observation_span,
+            organization,
+            recording_memo,
+            trace_spans,
+            trace_metadata,
+            span_resource=span_resource,
         )
         if recording_gate.withholds_any:
             urls = (
@@ -1691,6 +1707,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 recording_memo,
                 trace_spans=trace_spans,
                 trace_metadata=trace_metadata,
+                span_resource=span_resource,
             )
         return self._gm.success_response(
             {"observation_span": observation_span, "evals_metrics": evals_metrics}
