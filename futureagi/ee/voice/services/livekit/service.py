@@ -74,21 +74,29 @@ async def _call_organization_id(call_id: str) -> str:
     return str(org_id)
 
 
-class _PrivateAddressLiveKitAPI(LiveKitAPI):
-    """A LiveKit client whose connections resolve through
-    ``PrivateAddressResolver`` and which follows no redirect. It owns its
-    session and closes it."""
+class _CallTokenLiveKitAPI(LiveKitAPI):
+    """A LiveKit client for requests that may carry a call token. It follows
+    no redirect, so a token is never sent on to another address; with
+    ``private_only``, for a plaintext URL, its connections also resolve
+    through ``PrivateAddressResolver``. It owns its session and closes it."""
 
-    def __init__(self, *, url: str, api_key: str, api_secret: str) -> None:
+    def __init__(
+        self, *, url: str, api_key: str, api_secret: str, private_only: bool
+    ) -> None:
         from simulate.services.voice_call_tokens import (
             PrivateAddressResolver,
             refuse_redirects,
         )
 
+        connector = (
+            aiohttp.TCPConnector(resolver=PrivateAddressResolver())
+            if private_only
+            else aiohttp.TCPConnector()
+        )
         session = aiohttp.ClientSession(
             # The client's own default when it creates its session.
             timeout=aiohttp.ClientTimeout(total=60),
-            connector=aiohttp.TCPConnector(resolver=PrivateAddressResolver()),
+            connector=connector,
             trace_configs=[refuse_redirects()],
         )
         super().__init__(
@@ -174,20 +182,21 @@ class LivekitService(VoiceServiceBlueprint):
     def _create_api(self) -> LiveKitAPI:
         """Create a fresh LiveKitAPI client.
 
-        While per-call tokens are on, a plaintext URL gets a client that
-        connects only to private or loopback addresses, checked on the
-        addresses it actually connects to.
+        While per-call tokens are on, the client follows no redirect, and for
+        a plaintext URL it connects only to private or loopback addresses,
+        checked on the addresses it actually connects to.
         """
         from simulate.services.voice_call_tokens import (
             call_tokens_enabled,
             is_plaintext_url,
         )
 
-        if call_tokens_enabled() and is_plaintext_url(self.config.http_url):
-            return _PrivateAddressLiveKitAPI(
+        if call_tokens_enabled():
+            return _CallTokenLiveKitAPI(
                 url=self.config.http_url,
                 api_key=self.config.api_key,
                 api_secret=self.config.api_secret,
+                private_only=is_plaintext_url(self.config.http_url),
             )
         return LiveKitAPI(
             url=self.config.http_url,

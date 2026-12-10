@@ -1568,24 +1568,56 @@ def test_the_connect_time_lookup_refuses_anything_but_private_addresses(addresse
     assert "lk.example.com" not in str(caught.value)
 
 
-def test_a_plaintext_livekit_client_connects_through_the_private_resolver():
-    _skip_without_voice()
-    from ee.voice.services.livekit.service import _PrivateAddressLiveKitAPI
+def _client_parts(service):
+    """The resolver and redirect traces of the client ``service`` creates,
+    checking that closing the client closes its session."""
 
-    service = _livekit_service()
-
-    async def connector_resolver():
+    async def parts():
         lkapi = service._create_api()
         try:
-            assert isinstance(lkapi, _PrivateAddressLiveKitAPI)
-            return lkapi._owned_session.connector._resolver
+            session = getattr(lkapi, "_owned_session", None)
+            if session is None:
+                return lkapi, None, []
+            return lkapi, session.connector._resolver, session.trace_configs
         finally:
             await lkapi.aclose()
-            assert lkapi._owned_session.closed
+            if session is not None:
+                assert session.closed
 
-    resolver = asyncio.run(connector_resolver())
+    return asyncio.run(parts())
 
+
+def _refuses_redirects(traces):
+    return any(
+        voice_call_tokens._refuse_redirect in trace.on_request_redirect
+        for trace in traces
+    )
+
+
+def test_a_plaintext_livekit_client_connects_through_the_private_resolver():
+    _skip_without_voice()
+    from ee.voice.services.livekit.service import _CallTokenLiveKitAPI
+
+    lkapi, resolver, traces = _client_parts(_livekit_service())
+
+    assert isinstance(lkapi, _CallTokenLiveKitAPI)
     assert isinstance(resolver, voice_call_tokens.PrivateAddressResolver)
+    assert _refuses_redirects(traces)
+
+
+def test_a_tls_livekit_client_follows_no_redirect_while_tokens_are_on():
+    # An https endpoint that redirects to http would otherwise get the
+    # dispatch, token included, sent again in clear text.
+    _skip_without_voice()
+    from ee.voice.services.livekit.service import _CallTokenLiveKitAPI
+
+    service = _livekit_service()
+    service.config = dataclasses.replace(service.config, url="wss://lk.example.com")
+    lkapi, resolver, traces = _client_parts(service)
+
+    assert isinstance(lkapi, _CallTokenLiveKitAPI)
+    assert not isinstance(resolver, voice_call_tokens.PrivateAddressResolver)
+    assert _refuses_redirects(traces)
 
 
 def test_a_dispatch_whose_host_resolves_public_at_connect_is_never_sent():
@@ -1665,26 +1697,18 @@ def test_a_dispatch_answered_with_a_redirect_is_not_followed():
     assert "8.8.8.8" not in str(caught.value)
 
 
-@pytest.mark.parametrize(
-    ("url", "token_key"),
-    [("wss://lk.example.com", TOKEN_KEY), ("ws://localhost:7880", "")],
-)
-def test_a_tls_or_token_free_livekit_client_is_the_plain_client(url, token_key):
+@pytest.mark.parametrize("url", ["wss://lk.example.com", "ws://localhost:7880"])
+def test_a_token_free_livekit_client_is_the_plain_client(url):
     _skip_without_voice()
-    from ee.voice.services.livekit.service import _PrivateAddressLiveKitAPI
+    from ee.voice.services.livekit.service import _CallTokenLiveKitAPI
 
     service = _livekit_service()
     service.config = dataclasses.replace(service.config, url=url)
 
-    async def create():
-        lkapi = service._create_api()
-        await lkapi.aclose()
-        return lkapi
+    with override_settings(VOICE_CALL_TOKEN_KEY=""):
+        lkapi, _, _ = _client_parts(service)
 
-    with override_settings(VOICE_CALL_TOKEN_KEY=token_key):
-        lkapi = asyncio.run(create())
-
-    assert not isinstance(lkapi, _PrivateAddressLiveKitAPI)
+    assert not isinstance(lkapi, _CallTokenLiveKitAPI)
 
 
 @pytest.mark.parametrize(
