@@ -355,7 +355,6 @@ export default function RunDetail({
       : null;
   const hasBenchmarkReport = Boolean(env?.benchmarkRelease);
   const isBenchmark = Boolean(env?.benchmarkRelease?.isLocked);
-  const showReportTab = Boolean(env?.composition || env?.benchmarkRelease);
   const stopNotice = stopNoticeOf(identity, live);
   // A new diagnosis needs enough connected calls and a failing one; the server
   // refuses the rest. Judged once the run has loaded; until then the server's refusal
