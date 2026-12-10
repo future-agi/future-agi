@@ -64,6 +64,11 @@ from simulate.services.agent_contracts import (
     approved_design_ignored,
     store_build_contract,
 )
+from simulate.services.agent_fix_tree_counts import (
+    TreeSize,
+    checkout_size_key,
+    keep_size,
+)
 from simulate.services.browser_sites import browser_sites_at_pin
 from simulate.services.chat_sandbox_cleanup import stop_detached_sandbox
 from simulate.services.code_archives import (
@@ -2512,6 +2517,7 @@ def acquire_source_archive(
         )
     if ".." in ref or not _SOURCE_REF.fullmatch(ref):
         raise HostedHarnessError("github_ref_invalid", "invalid GitHub ref")
+    installation_id = None
     if source.get("visibility") == "private":
         from integrations.services.github_app import installation_connected
 
@@ -2538,8 +2544,7 @@ def acquire_source_archive(
         if stored is not None:
             return stored, pinned_commit
     credential = nullcontext("")
-    if source.get("visibility") == "private":
-        installation_id = str(source.get("installation_id") or "")
+    if installation_id is not None:
         credential = GitHubAppTokenProvider.from_settings().credential(installation_id)
     with (
         credential as token,
@@ -2568,6 +2573,7 @@ def acquire_source_archive(
         archive = io.BytesIO()
         with tarfile.open(fileobj=archive, mode="w:gz") as tar:
             tar.add(checkout, arcname="source", recursive=True)
+            counts = TreeSize.from_members(tar.getmembers(), stop_at_limit=False)
         max_bytes = getattr(settings, "ALK_HOSTED_SOURCE_MAX_BYTES", 256 * 1024 * 1024)
         if archive.tell() > max_bytes:
             raise HostedHarnessError(
@@ -2576,12 +2582,19 @@ def acquire_source_archive(
                 status_code=413,
             )
         body = archive.getvalue()
+        keep_size(
+            checkout_size_key(
+                organization_id, workspace_id, installation_id, repository, commit_sha
+            ),
+            counts,
+        )
         archived = store_commit_archive(
             organization_id=organization_id,
             workspace_id=workspace_id,
             repository=repository,
             commit_sha=commit_sha,
             body=body,
+            counts=counts,
         )
         if require_stored and not archived:
             raise HostedHarnessError(
