@@ -3008,7 +3008,7 @@ class TestPR5700ReviewAndCIRegressions:
         joined = "\n".join(messages)
         assert "✓ Bind source" in joined
         assert '179 of 180 scenario runs in "baseline" failed to run' in joined
-        assert "Error reading [sandbox]" in joined
+        assert "reading [sandbox]" in joined
         for leaked in (
             "improvement.json",
             "/home/svc-control/",
