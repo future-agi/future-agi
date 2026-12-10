@@ -1622,6 +1622,7 @@ def test_only_creator_or_admin_can_change_or_revoke_a_shared_link(
     organization,
     workspace,
     trace,
+    observation_span,
 ):
     from tfc.constants.levels import Level
 
@@ -1710,6 +1711,7 @@ def test_viewer_cannot_create_a_public_shared_link(
     organization,
     workspace,
     trace,
+    observation_span,
 ):
     from tfc.constants.levels import Level
 
@@ -1733,10 +1735,25 @@ def test_viewer_cannot_create_a_public_shared_link(
             },
             format="json",
         )
+        public_links = SharedLink.objects.filter(
+            created_by=viewer, access_type="public"
+        ).count()
+        # Positive control: the span exists, so a restricted create by the
+        # same viewer works and the 403 above comes from the public rule.
+        control = viewer_client.post(
+            "/tracer/shared-links/",
+            data={
+                "resource_type": "trace",
+                "resource_id": str(trace.id),
+                "access_type": "restricted",
+            },
+            format="json",
+        )
     finally:
         viewer_client.stop_workspace_injection()
     assert response.status_code == status.HTTP_403_FORBIDDEN
-    assert not SharedLink.objects.filter(created_by=viewer).exists()
+    assert public_links == 0
+    assert control.status_code == status.HTTP_201_CREATED, control.json()
 
 
 @pytest.mark.django_db
@@ -1745,6 +1762,7 @@ def test_mine_filter_lists_only_the_callers_own_links(
     organization,
     workspace,
     trace,
+    observation_span,
 ):
     from tfc.constants.levels import Level
 
@@ -1815,6 +1833,10 @@ def test_legacy_workspace_admin_role_is_not_a_link_admin_without_workspace(
         organization=organization,
         workspace=None,
     )
+    # post_save assigns a workspace, so clear it to model a legacy link.
+    SharedLink.no_workspace_objects.filter(id=link.id).update(workspace=None)
+    link.refresh_from_db()
+    assert link.workspace_id is None
     legacy = User.objects.create_user(
         email="link-legacy@example.com",
         password="testpassword123",
