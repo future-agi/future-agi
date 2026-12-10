@@ -68,6 +68,7 @@ REFUSED = [
     pytest.param([{"name": "a", "color": None}], id="color-null"),
     pytest.param([f"t{n}" for n in range(MAX_TAGS + 1)], id="too-many"),
     pytest.param(["a\x00b"], id="nul-in-name"),
+    pytest.param(["‍‍"], id="joiners-only-name"),
     pytest.param([{"name": "a\x07b"}], id="control-in-object-name"),
     pytest.param(["a​b"], id="zero-width-in-name"),
     pytest.param([{"name": "a‮b"}], id="bidi-override-in-object-name"),

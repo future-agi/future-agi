@@ -104,7 +104,8 @@ def _tag_name(value: Any) -> str:
     if not isinstance(value, str):
         raise InvalidTagsError("a tag name must be a string")
     name = value.strip()
-    if not name:
+    # A name of zero width joiners alone shows nothing, so it is empty too.
+    if not name.replace("‍", ""):
         raise InvalidTagsError("a tag name must not be empty")
     if len(name) > MAX_TAG_NAME:
         raise InvalidTagsError(f"a tag name can be at most {MAX_TAG_NAME} characters")
