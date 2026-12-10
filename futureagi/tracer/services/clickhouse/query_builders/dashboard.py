@@ -2570,32 +2570,19 @@ class DashboardQueryBuilder:
         )
         with_clause = ""
         if companion_aliases:
-            # ClickHouse expands an ordinary CTE at every reference, so the
-            # election runs once, as a scalar, and the chart and every
-            # companion read its rows from that constant.
-            columns = (*_USAGE_EVAL_LATEST_COLUMNS, "eval_project_id")
-            elected = ", ".join(columns)
-            expanded = ", ".join(
-                f"tupleElement(winner, {index}) AS {column}"
-                for index, column in enumerate(columns, 1)
-            )
+            # The chart streams its election. Only the companion targets are a
+            # scalar, so the election runs twice however many companions
+            # there are, and the one set held in memory is a deduplicated
+            # list of narrow triples with no output text.
             with_clause = f"""WITH (
-                SELECT groupArray(tuple({elected})) FROM {eval_source}
-            ) AS elected_winners,
-            primary_winners AS (
-                SELECT {expanded}
-                FROM (SELECT arrayJoin(elected_winners) AS winner)
-            ),
-            (
                 SELECT groupUniqArray(tuple(
                     eval_project_id, eval_trace_id, {bucket_fn}(created_at)
                 ))
-                FROM primary_winners
+                FROM {eval_source}
                 WHERE eval_trace_id != ''
                   AND eval_project_id != toUUID('{NIL_UUID}')
             ) AS companion_target_rows
 """
-            eval_source = "primary_winners"
         query = (
             f"{with_clause}SELECT {', '.join(select_parts)}\n"
             f"FROM {eval_source} AS e\n"

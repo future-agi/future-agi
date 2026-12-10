@@ -513,12 +513,21 @@ def test_companion_read_does_not_repeat_the_primary_election(monthly_eval_bucket
         statement_only=True,
     )
 
+    alone_sql, alone_params = query(
+        end=MINUTE, granularity="month", statement_only=True
+    )
+
     def rows_read():
         rows = client.execute(sql, params, settings={"use_query_cache": 0})
         assert [(value, label) for _, value, label in rows] == [(0.125, "Passed")]
         return client.last_query.progress.rows
 
+    def rows_read_alone():
+        client.execute(alone_sql, alone_params, settings={"use_query_cache": 0})
+        return client.last_query.progress.rows
+
     baseline = rows_read()
+    alone_baseline = rows_read_alone()
     # Successful reruns of the winning trace in the same bucket, each a distinct
     # storage key with the winner's score. The trace, bucket and companion are
     # unchanged, so only the primary election grows.
@@ -535,11 +544,14 @@ def test_companion_read_does_not_repeat_the_primary_election(monthly_eval_bucket
         """,
         {"reruns": reruns},
     )
-    grown = rows_read()
-    # One election reads each rerun a bounded number of times (slice, witness
-    # and version scans). Repeating it for the companion would read each rerun
-    # again several times over.
-    assert grown - baseline < 5 * reruns
+    # The same chart without the companion runs one election; the companion
+    # query runs a second to find its targets, and no more. Measuring the
+    # growth of both calibrates the bound to the election's own cost, so it
+    # fails exactly when the election repeats per reference.
+    alone_growth = rows_read_alone() - alone_baseline
+    growth = rows_read() - baseline
+    assert alone_growth >= reruns
+    assert growth <= 2.5 * alone_growth
 
 
 def test_bucket_uses_canonical_root(eval_buckets):
