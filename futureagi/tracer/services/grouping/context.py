@@ -54,7 +54,7 @@ def _live_findings(query):
     )
 
 
-def _receipt(row: TraceGroupingFeature) -> dict:
+def _receipt(row: TraceGroupingFeature) -> dict[str, Any]:
     return {
         "occurrence_id": str(row.finding_id),
         "view": row.view,
@@ -211,12 +211,12 @@ def build_claim_context(
     seen = set()
     retry = [_receipt(row) for row in receipts]
     while retry:
-        groups = defaultdict(list)
-        for row in retry:
-            key = (row["occurrence_id"], row["view"])
+        groups: defaultdict[frozenset[str], list[dict[str, Any]]] = defaultdict(list)
+        for pending_row in retry:
+            key = (pending_row["occurrence_id"], pending_row["view"])
             # A view whose candidates run out returns no list; drop the old one.
             nearest[key] = []
-            groups[frozenset(excluded[key])].append(row)
+            groups[frozenset(excluded[key])].append(pending_row)
         for skip, rows in groups.items():
             candidates = eligible_receipts
             if skip:

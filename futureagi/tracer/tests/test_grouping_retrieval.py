@@ -7,6 +7,8 @@ import uuid
 import pytest
 from clickhouse_driver.errors import ServerException
 
+from tracer.models.trace_grouping import TraceGroupingFeature
+from tracer.services.grouping import context as grouping_context
 from tracer.services.grouping.context import (
     _select_candidates_for_retrieval,
     rank_f6_occurrences,
@@ -445,3 +447,62 @@ def test_huge_project_falls_back_to_full_candidates_when_bucket_hits_below_limit
     )
     assert len(narrowed) == len(candidates)
     assert len(client.calls) == 1
+
+
+def test_feature_receipt_dict_feeds_lsh_candidate_selection(settings):
+    settings.ERROR_FEED_GROUPING_LSH_NARROWING_ENABLED = True
+    finding_id = uuid.uuid4()
+    seed_digest = _digest("seed:semantics")
+    near_digest = _digest("near:semantics")
+    mid_digest = _digest("mid:semantics")
+    bucket_keys = [{"table": table, "signature": 42} for table in range(8)]
+    feature_row = TraceGroupingFeature(
+        finding_id=finding_id,
+        view="semantics",
+        source_digest="sha256:" + "a" * 64,
+        evidence_revision="sha256:" + "b" * 64,
+        text_digest="c" * 64,
+        feature_digest=seed_digest,
+        bucket_keys=bucket_keys,
+    )
+    pending_receipt = grouping_context._receipt(feature_row)
+    assert pending_receipt == {
+        "occurrence_id": str(finding_id),
+        "view": "semantics",
+        "source_digest": "sha256:" + "a" * 64,
+        "evidence_revision": "sha256:" + "b" * 64,
+        "text_digest": "c" * 64,
+        "feature_digest": seed_digest,
+        "bucket_keys": bucket_keys,
+    }
+
+    total_candidates = LSH_EXACT_FALLBACK_THRESHOLD + 25
+    candidates = [
+        {"view": "semantics", "feature_digest": near_digest},
+        {"view": "semantics", "feature_digest": mid_digest},
+    ] + [
+        {"view": "semantics", "feature_digest": _digest(f"receipt-bg:{index}")}
+        for index in range(total_candidates - 2)
+    ]
+
+    class _BucketClient:
+        def __init__(self):
+            self.calls = []
+
+        def execute_read(self, sql, params, settings=None):
+            self.calls.append((sql, params, settings))
+            assert sql == lsh_bucket_sql()
+            return [(near_digest,), (mid_digest,)], [], 0
+
+    client = _BucketClient()
+    selected = _select_candidates_for_retrieval(
+        store=GroupingFeatureStore(client),
+        organization_id=uuid.uuid4(),
+        project_id=uuid.uuid4(),
+        pending=[pending_receipt],
+        candidates=candidates,
+        limit=2,
+    )
+    assert [row["feature_digest"] for row in selected] == [near_digest, mid_digest]
+    assert len(client.calls) == 1
+    assert "semantics:0:42" in client.calls[0][1]["buckets"]
