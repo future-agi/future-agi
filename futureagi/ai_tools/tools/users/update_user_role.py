@@ -29,24 +29,40 @@ _ORG_ROLES = ("Owner", "Admin", "Member", "Viewer")
 _WORKSPACE_ROLES = ("workspace_admin", "workspace_member", "workspace_viewer")
 
 
-def _apply(org, actor, target_user, **levels) -> ToolResult | None:
+def _apply(org, actor, target_user, **levels) -> tuple[dict, ToolResult | None]:
     """Change the role through the service the Members page uses, so role and level
-    move together; a refusal comes back as the tool's error."""
+    move together; a refusal comes back as the tool's error. Returns the
+    service's change record with it."""
     from accounts.services import member_role_service
     from tfc.utils.error_codes import get_error_message
 
     try:
-        member_role_service.update_member_role(
+        changes = member_role_service.update_member_role(
             organization=org, actor=actor, target_user_id=target_user.id, **levels
         )
     except member_role_service.MemberRoleUpdateError as error:
-        return ToolResult.error(
+        return {}, ToolResult.error(
             get_error_message(error.code),
             error_code=(
                 "PERMISSION_DENIED" if error.status_code == 403 else "VALIDATION_ERROR"
             ),
         )
-    return None
+    return changes, None
+
+
+def _record_role_change(org, actor, target_user, changes) -> None:
+    """Record the change in the organization's audit trail, as the Members
+    page does for the same edit."""
+    from tfc.utils.audit import log_audit
+
+    log_audit(
+        organization=org,
+        action="member.role_updated",
+        scope="organization",
+        target_id=target_user.id,
+        changes=changes,
+        actor=actor,
+    )
 
 
 class _Refused(Exception):
@@ -63,7 +79,7 @@ _PENDING_INVITE_REFUSED = (
 )
 
 
-def _apply_org_level(org, actor, target_user, org_level) -> None:
+def _apply_org_level(org, actor, target_user, org_level) -> dict:
     """An organization role change through the service the Members page uses
     also rewrites any pending invite for the account's address: its level,
     and for Admin or above its workspace seats. Each such invite must be one
@@ -101,7 +117,7 @@ def _apply_org_level(org, actor, target_user, org_level) -> None:
         raise _Refused(
             ToolResult.error(_PENDING_INVITE_REFUSED, error_code="PERMISSION_DENIED")
         )
-    refused = _apply(org, actor, target_user, org_level=org_level)
+    changes, refused = _apply(org, actor, target_user, org_level=org_level)
     if refused is not None:
         raise _Refused(refused)
     weighed_pks = [invite.pk for invite in weighed]
@@ -115,6 +131,7 @@ def _apply_org_level(org, actor, target_user, org_level) -> None:
     # Only the invites weighed above: one written after that check
     # was never weighed, so it keeps its inviter.
     OrganizationInvite.objects.filter(pk__in=weighed_pks).update(invited_by=actor)
+    return changes
 
 
 @register_tool
@@ -187,9 +204,10 @@ class UpdateUserRoleTool(BaseTool):
                     error_code="VALIDATION_ERROR",
                 )
             old_role = Level.to_org_string(membership_level(target_user, org))
-            _apply_org_level(
+            changes = _apply_org_level(
                 org, actor, target_user, Level.from_string(params.new_role)
             )
+            _record_role_change(org, actor, target_user, changes)
 
             info = key_value_block(
                 [
@@ -241,7 +259,7 @@ class UpdateUserRoleTool(BaseTool):
                     error_code="NOT_FOUND",
                 )
             old_role = membership.role
-            refused = _apply(
+            changes, refused = _apply(
                 org,
                 actor,
                 target_user,
@@ -250,6 +268,7 @@ class UpdateUserRoleTool(BaseTool):
             )
             if refused is not None:
                 return refused
+            _record_role_change(org, actor, target_user, changes)
 
             info = key_value_block(
                 [
