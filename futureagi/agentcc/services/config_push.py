@@ -7,6 +7,7 @@ import copy
 import functools
 import json
 import math
+import sys
 import types
 import uuid
 from typing import Any, Union, get_args, get_origin
@@ -781,7 +782,7 @@ PROVIDER_LEFT_OUT_ERROR = (
 
 
 def provider_row_error(cred):
-    """``PROVIDER_LEFT_OUT_ERROR`` for a row the push would leave out, or None.
+    """A validation error for a row the push would leave out, or None.
 
     The row is assembled and checked as the push does it. Only an active,
     undeleted row is checked, so a row saved before these checks can still be
@@ -809,6 +810,16 @@ def provider_row_error(cred):
     try:
         _provider_entry(cred.provider_name, raw)
     except ProviderConfigRefused as e:
+        if "weight" in e.fields:
+            limit = sys.float_info.max
+            return {
+                field: (
+                    f"Enter a finite number from -{limit} to {limit}, inclusive."
+                    if field == "weight"
+                    else PROVIDER_LEFT_OUT_ERROR.format(fields=field)
+                )
+                for field in e.fields
+            }
         return PROVIDER_LEFT_OUT_ERROR.format(
             fields=", ".join(e.fields) or "its config"
         )
@@ -1838,7 +1849,7 @@ def provider_change_error(before, after, *, key_only=False):
 
 
 def provider_write_error(org_id, before, cred=None, *, key_only=False):
-    """Why a provider write cannot be kept, as a fixed message, or ``None``.
+    """Why a provider write cannot be kept, as a message or field errors, or ``None``.
 
     Call it inside the write's transaction, after the row is saved, with
     ``before`` measured (``measure_org_payload``) before it was. ``cred`` is

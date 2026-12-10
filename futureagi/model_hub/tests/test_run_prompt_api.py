@@ -1101,6 +1101,172 @@ class TestProviderApiKeys:
         assert provider_key.config_json == encrypted_config
         assert provider_key.actual_json == updated_config
 
+    @staticmethod
+    def _mark_rejected(provider_key_id):
+        from django.utils import timezone
+
+        ApiKey.no_workspace_objects.filter(id=provider_key_id).update(
+            auth_failed_at=timezone.now(),
+            auth_error_class="AuthenticationError",
+            auth_failure_count=2,
+            auth_failure_notified_at=timezone.now(),
+        )
+
+    @staticmethod
+    def _assert_healthy(provider_key_id):
+        provider_key = ApiKey.no_workspace_objects.get(id=provider_key_id)
+        assert provider_key.auth_failed_at is None
+        assert provider_key.auth_error_class is None
+        assert provider_key.auth_failure_count is None
+        # Saving the key again does not lift the once-a-day email limit.
+        assert provider_key.auth_failure_notified_at is not None
+
+    def test_list_shows_rejection_without_key_material(self, auth_client):
+        raw_key = "secret-rejected-provider-key"
+        created = auth_client.post(
+            API_KEYS_URL,
+            {"provider": "openai", "key": raw_key},
+            format="json",
+        ).data["result"]
+        self._mark_rejected(created["id"])
+
+        list_response = auth_client.get(API_KEYS_URL)
+
+        assert list_response.status_code == status.HTTP_200_OK
+        listed = next(
+            row
+            for row in list_response.data["results"]
+            if str(row["id"]) == created["id"]
+        )
+        assert listed["auth_failed_at"] is not None
+        assert listed["auth_error_class"] == "AuthenticationError"
+        assert "auth_failure_count" not in listed
+        assert "auth_failure_notified_at" not in listed
+        assert_provider_key_response_is_masked(listed, raw_key)
+
+    def test_replacing_key_clears_rejection_and_metadata_patch_keeps_it(
+        self, auth_client, workspace
+    ):
+        created = auth_client.post(
+            API_KEYS_URL,
+            {"provider": "openai", "key": "secret-first-provider-key"},
+            format="json",
+        ).data["result"]
+        provider_key_id = created["id"]
+        provider_key = ApiKey.no_workspace_objects.get(id=provider_key_id)
+        assert provider_key.workspace_id == workspace.id
+        self._mark_rejected(provider_key_id)
+
+        patch_response = auth_client.patch(
+            api_key_detail_url(provider_key_id),
+            {"provider": "openai"},
+            format="json",
+        )
+        assert patch_response.status_code == status.HTTP_200_OK
+        assert patch_response.data["auth_failed_at"] is not None
+
+        put_response = auth_client.put(
+            api_key_detail_url(provider_key_id),
+            {"provider": "openai", "key": "secret-second-provider-key"},
+            format="json",
+        )
+        assert put_response.status_code == status.HTTP_200_OK
+        assert put_response.data["auth_failed_at"] is None
+        self._assert_healthy(provider_key_id)
+
+        self._mark_rejected(provider_key_id)
+        repost_response = auth_client.post(
+            API_KEYS_URL,
+            {"provider": "openai", "key": "secret-third-provider-key"},
+            format="json",
+        )
+        assert repost_response.status_code == status.HTTP_200_OK
+        assert repost_response.data["result"]["id"] == provider_key_id
+        self._assert_healthy(provider_key_id)
+
+    def test_provider_status_shows_rejection_without_key_material(self, auth_client):
+        raw_key = "secret-status-rejected-provider-key"
+        created = auth_client.post(
+            API_KEYS_URL,
+            {"provider": "openai", "key": raw_key},
+            format="json",
+        ).data["result"]
+
+        def status_rows():
+            response = auth_client.get(PROVIDER_STATUS_URL)
+            assert response.status_code == status.HTTP_200_OK
+            assert raw_key not in response.content.decode()
+            rows = response.json()["result"]["providers"]
+            return {row["provider"]: row for row in rows}
+
+        healthy = status_rows()
+        assert healthy["openai"]["auth_failed_at"] is None
+        # A provider with no saved key carries the field, empty.
+        assert healthy["anthropic"]["has_key"] is False
+        assert healthy["anthropic"]["auth_failed_at"] is None
+
+        self._mark_rejected(created["id"])
+        rejected = status_rows()["openai"]
+        assert rejected["has_key"] is True
+        assert rejected["auth_failed_at"] is not None
+        for field in (
+            "key",
+            "config_json",
+            "auth_error_class",
+            "auth_failure_count",
+            "auth_failure_notified_at",
+        ):
+            assert field not in rejected
+        assert_provider_key_response_is_masked(rejected, raw_key)
+
+        put_response = auth_client.put(
+            api_key_detail_url(created["id"]),
+            {"provider": "openai", "key": "secret-status-replacement-key"},
+            format="json",
+        )
+        assert put_response.status_code == status.HTTP_200_OK
+        assert status_rows()["openai"]["auth_failed_at"] is None
+
+    def test_provider_status_reports_the_workspace_key_over_the_org_key(
+        self, auth_client, organization, workspace
+    ):
+        # One organization-level key (no workspace) and one key for this
+        # workspace, same provider. Prompt runs use the workspace key, so the
+        # status reports that one whichever of the two is rejected.
+        org_key = ApiKey.objects.create(
+            provider="openai",
+            organization=organization,
+            key="secret-org-level-provider-key",
+        )
+        ApiKey.no_workspace_objects.filter(id=org_key.id).update(workspace=None)
+        workspace_key = ApiKey.objects.create(
+            provider="openai",
+            organization=organization,
+            workspace=workspace,
+            key="secret-workspace-provider-key",
+        )
+
+        def openai_status():
+            response = auth_client.get(PROVIDER_STATUS_URL)
+            assert response.status_code == status.HTTP_200_OK
+            rows = response.json()["result"]["providers"]
+            return next(row for row in rows if row["provider"] == "openai")
+
+        self._mark_rejected(workspace_key.id)
+        shown = openai_status()
+        assert shown["id"] == str(workspace_key.id)
+        assert shown["auth_failed_at"] is not None
+
+        ApiKey.no_workspace_objects.filter(id=workspace_key.id).update(
+            auth_failed_at=None,
+            auth_error_class=None,
+            auth_failure_count=None,
+        )
+        self._mark_rejected(org_key.id)
+        shown = openai_status()
+        assert shown["id"] == str(workspace_key.id)
+        assert shown["auth_failed_at"] is None
+
 
 # ==================== LitellmAPIView Tests ====================
 

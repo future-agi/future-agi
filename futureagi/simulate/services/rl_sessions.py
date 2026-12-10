@@ -25,6 +25,7 @@ and relays each episode call to it with the sandbox's own bearer token.
 
 from __future__ import annotations
 
+import functools
 import json
 import secrets
 import time
@@ -39,7 +40,7 @@ import structlog
 from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Case, F, Q, Value, When
+from django.db.models import Case, F, Func, JSONField, Q, Value, When
 from django.db.models.functions import Least
 from django.http import HttpResponse, StreamingHttpResponse
 from django.utils import timezone
@@ -66,7 +67,10 @@ from simulate.services.hosted_harness import (
     HostedHarnessError,
 )
 from simulate.services.hosted_sandbox import (
+    SANDBOX_ISOLATION_UNAVAILABLE,
     SandboxCommandRequest,
+    SandboxCommandStep,
+    SandboxIsolationUnavailable,
     SandboxLaunchSpec,
     SandboxNotFoundError,
     SandboxPreview,
@@ -100,10 +104,21 @@ BOOT_SECONDS = 15 * 60
 # Sandboxes one organization's trainers may hold at once.
 MAX_LIVE_SANDBOXES_PER_ORGANIZATION = 20
 _SERVER_SESSION = "rl-serve"
+SERVER_COMMAND = "python -m fi.alk.harness.sandbox_server"
+ISOLATION_MESSAGE = (
+    "Sandbox isolation is unavailable on this runtime. "
+    "You have not been charged for this attempt; contact support if this persists."
+)
+_ISOLATION_OPERATOR_HINT = (
+    "Rebuild and pin the E2B template from an agent-learning-kit release with per-user "
+    "isolation; /health refuses missing or unavailable isolation even when "
+    "RL_SESSION_REQUIRE_ISOLATION=false."
+)
 _READY_TIMEOUT_SECONDS = 120
 # A tool call streams for as long as the episode's world takes; the gap between chunks is bounded.
 _RELAY_TIMEOUT = (10.0, 300.0)
 _LIVE = (RlSession.State.OPEN, RlSession.State.STARTING, RlSession.State.READY)
+LIVE_STATES = _LIVE
 _TERMINAL = (
     RlSession.State.CLOSED,
     RlSession.State.EXPIRED,
@@ -207,27 +222,51 @@ def served_name(lock: HarnessLockedVersion) -> str:
     return _name(lock, served_releases(lock)[0])
 
 
-def release_roster(suite: HarnessSuiteRelease) -> dict[str, str]:
-    """A ready (system) suite release's own train and test split, the same for every
-    organization: the lock's split rule, run once over its scenarios with the release's
-    digest as the seed, so it never changes while the release does not."""
+@functools.lru_cache(maxsize=512)
+def _cached_release_roster(
+    digest: str, entries: tuple[tuple[str, str], ...]
+) -> tuple[tuple[str, str], ...]:
     from simulate.services.harness_versioning.locked_versions import Task, plan_splits
 
+    if not entries:
+        return ()
     # A release's scenarios have no rows of ours; an id derived from the key stands in. The
     # split order reads only the key, so the id never moves a task between splits.
     tasks = [
         Task(
-            uuid.uuid5(uuid.NAMESPACE_URL, f"rl-release-task:{entry['key']}"),
-            str(entry["key"]),
-            str(entry.get("use_case") or "").strip().casefold(),
+            uuid.uuid5(uuid.NAMESPACE_URL, f"rl-release-task:{key}"),
+            key,
+            use_case.strip().casefold(),
         )
+        for key, use_case in entries
+    ]
+    plan = plan_splits(tasks, {}, digest)
+    return tuple((task.key, plan.splits[task.scenario_id]) for task in tasks)
+
+
+def _suite_roster_entries(suite: HarnessSuiteRelease) -> tuple[tuple[str, str], ...]:
+    projected = getattr(suite, "_roster_entries", None)
+    if projected is not None:
+        return tuple(
+            (str(pair[0]), str(pair[1] or ""))
+            for pair in projected
+            if isinstance(pair, list) and len(pair) == 2 and pair[0]
+        )
+    return tuple(
+        (str(entry["key"]), str(entry.get("use_case") or ""))
         for entry in (suite.manifest or {}).get("scenarios") or []
         if isinstance(entry, dict) and entry.get("key")
-    ]
-    if not tasks:
+    )
+
+
+def release_roster(suite: HarnessSuiteRelease) -> dict[str, str]:
+    """A ready (system) suite release's own train and test split, the same for every
+    organization: the lock's split rule, run once over its scenarios with the release's
+    digest as the seed, so it never changes while the release does not."""
+    entries = _suite_roster_entries(suite)
+    if not entries:
         return {}
-    plan = plan_splits(tasks, {}, suite.digest)
-    return {task.key: plan.splits[task.scenario_id] for task in tasks}
+    return dict(_cached_release_roster(suite.digest, entries))
 
 
 @dataclass(frozen=True)
@@ -348,6 +387,17 @@ def active_locks(request):
     ).order_by("-locked_at")
 
 
+_LOCK_DEFERRED_FIELDS = (
+    "environment__stage_outputs",
+    "environment__failure",
+    "environment__capability_snapshot",
+    "environment_version__documents",
+    "environment_version__diff",
+    "environment_version__snapshot_diff",
+    "suite_version__diff",
+)
+
+
 def _published_locks(request):
     """Active locks whose versions index sealed releases, which is what a trainer's sandbox runs."""
     return (
@@ -357,6 +407,7 @@ def _published_locks(request):
             suite_version__hash_kind=HashKind.RELEASE,
         )
         .select_related("environment", "environment_version", "suite_version")
+        .defer(*_LOCK_DEFERRED_FIELDS)
     )
 
 
@@ -379,6 +430,7 @@ def _built_locks(request):
             suite_version__hash_kind=HashKind.TREE_V1,
         )
         .select_related("environment", "environment_version", "suite_version")
+        .defer(*_LOCK_DEFERRED_FIELDS)
     )
 
 
@@ -388,24 +440,79 @@ def _listed(lock: HarnessLockedVersion) -> bool:
     return why is None or why.retryable
 
 
-def ready_suites():
+def _ready_withheld_set() -> set[str]:
+    return {
+        item.strip()
+        for item in getattr(settings, "RL_READY_WITHHELD", ())
+        if isinstance(item, str) and item.strip()
+    }
+
+
+def is_ready_withheld(suite: HarnessSuiteRelease) -> bool:
+    """Whether a ready suite release is withheld by ``settings.RL_READY_WITHHELD``
+    (matched by either environment name or full ``<environment>@<release>`` name)."""
+    withheld = _ready_withheld_set()
+    if not withheld:
+        return False
+    return suite.environment.name in withheld or ready_name(suite) in withheld
+
+
+def _roster_entries_expr() -> Func:
+    return Func(
+        F("manifest"),
+        template=(
+            "COALESCE(("
+            "SELECT jsonb_agg(jsonb_build_array(entry ->> 'key', COALESCE(entry ->> 'use_case', ''))) "
+            "FROM jsonb_array_elements("
+            "CASE WHEN jsonb_typeof((%(expressions)s) -> 'scenarios') = 'array' "
+            "THEN (%(expressions)s) -> 'scenarios' ELSE '[]'::jsonb END"
+            ") AS entry "
+            "WHERE jsonb_typeof(entry) = 'object' AND NULLIF(entry ->> 'key', '') IS NOT NULL"
+            "), '[]'::jsonb)"
+        ),
+        output_field=JSONField(),
+    )
+
+
+def ready_suites(
+    *,
+    include_withheld: bool = False,
+    environment_name_filter: str | None = None,
+    suite_name_filter: str | None = None,
+):
     """The ready (system) suite releases any allowed organization may train on straight from
     the catalogue, newest first: an environment release that stands alone (the sandbox stages
     one), with a split of at least the lock's minimum test tasks and one train task."""
     from simulate.services.harness_versioning.locked_versions import MIN_TEST_TASKS
 
+    filters: dict[str, Any] = {
+        "organization__isnull": True,
+        "deleted": False,
+        "environment__organization__isnull": True,
+        "environment__deleted": False,
+        "environment__parent__isnull": True,
+    }
+    if environment_name_filter is not None:
+        filters["environment__name"] = environment_name_filter
+    if suite_name_filter is not None:
+        filters["name"] = suite_name_filter
+
     suites = (
-        HarnessSuiteRelease.no_workspace_objects.filter(
-            organization__isnull=True,
-            deleted=False,
-            environment__organization__isnull=True,
-            environment__deleted=False,
-            environment__parent__isnull=True,
-        )
+        HarnessSuiteRelease.no_workspace_objects.filter(**filters)
         .select_related("environment")
+        .annotate(_roster_entries=_roster_entries_expr())
+        .defer(
+            "manifest",
+            "personas",
+            "environment__manifest",
+            "environment__tools",
+            "environment__policy",
+        )
         .order_by("-created_at")
     )
     for suite in suites:
+        if not include_withheld and is_ready_withheld(suite):
+            continue
         splits = list(release_roster(suite).values())
         if splits.count(TaskSplit.TEST) >= MIN_TEST_TASKS and TaskSplit.TRAIN in splits:
             yield suite
@@ -433,8 +540,15 @@ def _ready_suite(request, env_name: str):
         or READY_NAME_SEPARATOR not in env_name
     ):
         return None
+    env_part, suite_part = env_name.split(READY_NAME_SEPARATOR, 1)
     return next(
-        (suite for suite in ready_suites() if ready_name(suite) == env_name), None
+        iter(
+            ready_suites(
+                environment_name_filter=env_part,
+                suite_name_filter=suite_part,
+            )
+        ),
+        None,
     )
 
 
@@ -442,14 +556,17 @@ def list_environments(request) -> list[str]:
     """The ORS names of every environment the caller may train on: its own locked ones, those
     built from its agents and the ready ones from the catalogue. A built name two environments
     share is listed once and refused when used (``environment_ambiguous``)."""
-    own = {
-        *_named_releases(request)
+    own = set(
+        _named_releases(request)
         .filter(
             digest__in=_published_locks(request).values("environment_version__hash")
         )
-        .values_list("name", flat=True),
-        *(served_name(lock) for lock in _built_locks(request) if _listed(lock)),
-    }
+        .values_list("name", flat=True)
+    )
+    for lock in _built_locks(request):
+        name = served_name(lock)
+        if name not in own and _listed(lock):
+            own.add(name)
     ready = (
         set()
         if _bound_environment_id(request) is not None
@@ -1088,20 +1205,19 @@ class _BootTimedOut(HostedHarnessError):
     worth a second sandbox. A refusal to serve is an answer, and is never retried."""
 
 
-def _wait_until_up(preview) -> None:
+def _wait_until_up(preview) -> dict[str, Any]:
     deadline = time.monotonic() + _READY_TIMEOUT_SECONDS
     while True:
         try:
-            if (
-                requests.get(
-                    target_url(preview.url, "health", ""),
-                    headers=dict(preview.headers),
-                    timeout=5,
-                ).status_code
-                == 200
-            ):
-                return
-        except requests.RequestException:
+            response = requests.get(
+                target_url(preview.url, "health", ""),
+                headers=dict(preview.headers),
+                timeout=5,
+            )
+            if response.status_code == 200:
+                payload = response.json()
+                return payload if isinstance(payload, dict) else {}
+        except (requests.RequestException, ValueError):
             pass
         if time.monotonic() > deadline:
             raise _BootTimedOut(
@@ -1281,19 +1397,61 @@ def _boot(session_id) -> None:
     if overlay is not None:
         server_env["PYTHONPATH"] = "/work/alk-src"
     sandbox.process.create_session(_SERVER_SESSION)
-    sandbox.process.execute_session_command(
-        _SERVER_SESSION,
-        SandboxCommandRequest(
-            command="python -m fi.alk.harness.sandbox_server",
-            env=server_env,
-            run_async=True,
-            suppress_input_echo=True,
-        ),
-    )
+    require_isolation = bool(getattr(settings, "RL_SESSION_REQUIRE_ISOLATION", False))
+    try:
+        sandbox.process.execute_session_command(
+            _SERVER_SESSION,
+            SandboxCommandRequest(
+                command=SERVER_COMMAND,
+                env=server_env,
+                run_async=True,
+                suppress_input_echo=True,
+                steps=(SandboxCommandStep(SERVER_COMMAND, harness=True),),
+                require_isolation=require_isolation,
+            ),
+        )
+    except SandboxIsolationUnavailable as exc:
+        logger.error(
+            "rl_session_isolation_unavailable",
+            session_id=str(session.id),
+            provider=getattr(provider, "name", settings.HOSTED_SANDBOX_PROVIDER),
+            hint=_ISOLATION_OPERATOR_HINT,
+            exc_info=exc,
+        )
+        raise _refuse(SANDBOX_ISOLATION_UNAVAILABLE, ISOLATION_MESSAGE, 503) from exc
     preview = provider.create_preview_url(
         sandbox, SANDBOX_PORT, expires_in_seconds=MAX_SESSION_SECONDS
     )
-    _wait_until_up(preview)
+    health = _wait_until_up(preview)
+    isolation = health.get("isolation")
+    # Older templates with the isolation marker grant ambient capabilities to a harness=True
+    # command; an older server that omits "isolation" from /health never drops them, so refuse
+    # even when require_isolation=False.
+    if isolation not in ("per_user", "fixed_user") or (
+        require_isolation and isolation != "per_user"
+    ):
+        logger.error(
+            "rl_session_isolation_unavailable",
+            session_id=str(session.id),
+            provider=getattr(provider, "name", settings.HOSTED_SANDBOX_PROVIDER),
+            isolation=isolation,
+            require_isolation=require_isolation,
+            hint=_ISOLATION_OPERATOR_HINT,
+        )
+        raise _refuse(SANDBOX_ISOLATION_UNAVAILABLE, ISOLATION_MESSAGE, 503)
+    if isolation != "per_user":
+        logger.warning(
+            "rl_session_unisolated",
+            session_id=str(session.id),
+            isolation=isolation,
+            provider=getattr(provider, "name", settings.HOSTED_SANDBOX_PROVIDER),
+        )
+    logger.info(
+        "rl_session_booted",
+        session_id=str(session.id),
+        isolation=isolation,
+        provider=getattr(provider, "name", settings.HOSTED_SANDBOX_PROVIDER),
+    )
     headers = {**preview.headers, "Authorization": f"Bearer {token}"}
     built = built_lock is not None
     served = requests.post(
