@@ -632,3 +632,51 @@ class TestSaveFailuresRepeatNoSavedValue:
             )
 
         _assert_nothing_repeated(response, logs)
+
+    @pytest.mark.parametrize(
+        ("config", "message"),
+        [
+            ({"blocked_tools": ["a\x00b"]}, "cannot hold a NUL character"),
+            ({"enabled": True, "note": "\x00"}, "cannot hold a NUL character"),
+            ({"bad\x00key": ["shell"]}, "cannot hold a NUL character"),
+            ({"blocked_tools": ["\ud800"]}, "UTF-8"),
+            ({"bad\ud800key": True}, "UTF-8"),
+        ],
+    )
+    @patch("agentcc.views.gateway.push_org_config", return_value=True)
+    def test_mcp_guardrails_refuse_unsavable_text(
+        self, mock_push, auth_client, user, config, message
+    ):
+        saved = _make_config(user, version=1, is_active=True)
+
+        response = auth_client.post(
+            f"{GATEWAY}/update-mcp-guardrails/", {"config": config}, format="json"
+        )
+
+        body = response.content.decode()
+        assert response.status_code == 400
+        assert message in body
+        assert "mcp.guardrails" in body
+        assert SAVE_FAILED not in body
+        assert TOKEN not in body
+        assert _active(user).id == saved.id
+        assert "guardrails" not in (_active(user).mcp or {})
+        mock_push.assert_not_called()
+
+    @patch("agentcc.views.gateway.push_org_config", return_value=True)
+    def test_mcp_guardrails_error_repeats_no_saved_value(
+        self, mock_push, auth_client, user
+    ):
+        _make_config(user, version=1, is_active=True)
+
+        with (
+            patch.object(AgentccOrgConfig, "save", side_effect=_database_refusal()),
+            capture_logs() as logs,
+        ):
+            response = auth_client.post(
+                f"{GATEWAY}/update-mcp-guardrails/",
+                {"config": {"enabled": True}},
+                format="json",
+            )
+
+        _assert_nothing_repeated(response, logs)

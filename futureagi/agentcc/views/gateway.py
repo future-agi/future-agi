@@ -2143,11 +2143,24 @@ class AgentccGatewayViewSet(ViewSet):
     )
     @action(detail=True, methods=["post"], url_path="update-mcp-guardrails")
     def update_mcp_guardrails(self, request, pk=None):
+        """Save the org's MCP guardrail settings.
+
+        Text the config cannot store is refused before anything is written:
+        a NUL character, or text that is not valid UTF-8 (a lone surrogate),
+        in a key or a value.
+        """
         try:
             org = self._current_org(request)
             guardrail_config = request.validated_data.get("config")
             if not guardrail_config:
                 return self._gm.bad_request("config is required")
+            # Checked before the write: the database error for such text
+            # quotes the saved JSON around it.
+            what = "mcp.guardrails"
+            if reason := unencodable_text_error(guardrail_config, what):
+                return self._gm.bad_request(reason)
+            if reason := nul_character_error(guardrail_config, what):
+                return self._gm.bad_request(reason)
 
             def updater(cfg):
                 mcp_cfg = cfg.mcp or {}
@@ -2168,6 +2181,9 @@ class AgentccGatewayViewSet(ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
+        except DatabaseError as e:
+            logger.error("update_mcp_guardrails_error", **error_log_fields(e))
+            return self._gm.bad_request(SAVE_FAILED_MESSAGE)
         except Exception as e:
             logger.exception("update_mcp_guardrails_error", error=str(e))
             return self._gm.bad_request(str(e))
