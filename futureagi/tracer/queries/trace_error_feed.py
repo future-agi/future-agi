@@ -6,7 +6,8 @@ import uuid
 from collections.abc import Iterable
 from typing import Any
 
-from django.db.models import Q
+import structlog
+from django.db.models import F, Q
 
 from tracer.models.trace_error_analysis import ErrorClusterTraces
 from tracer.models.trace_investigation import (
@@ -16,7 +17,29 @@ from tracer.models.trace_investigation import (
 )
 from tracer.queries.feed import priority_to_severity
 
+logger = structlog.get_logger(__name__)
 _SEVERITY_ORDER = {"critical": 4, "high": 3, "medium": 2, "low": 1}
+
+
+def is_error_feed_entitled(*, organization_id: str | uuid.UUID | None) -> bool:
+    """Return whether ERROR_FEED is entitled for the organization (fails closed)."""
+    from tfc.ee_gating import EEFeature, FeatureUnavailable, check_ee_feature
+
+    try:
+        check_ee_feature(
+            EEFeature.ERROR_FEED,
+            org_id=str(organization_id) if organization_id else None,
+        )
+    except FeatureUnavailable:
+        return False
+    except Exception as exc:
+        logger.warning(
+            "error_feed_entitlement_check_failed",
+            organization_id=str(organization_id) if organization_id else None,
+            error=str(exc),
+        )
+        return False
+    return True
 
 
 def _parse_uuids(values: Iterable[str | uuid.UUID]) -> list[uuid.UUID]:
@@ -49,8 +72,9 @@ def list_issues_for_traces(
 ) -> dict[str, list[dict[str, Any]]]:
     """Return visible Error Feed issues linked to the given traces.
 
-    Uses two bounded queries (membership rows + finding attributions) so trace
-    listing and detail endpoints stay free of N+1 queries.
+    Uses two queries (SQL-deduplicated ``(trace_id, cluster)`` memberships +
+    finding attributions) so trace listing and detail endpoints stay free of
+    N+1 queries without letting span-heavy traces starve other rows on the page.
     """
     valid_projects = _parse_uuids(project_ids)
     valid_traces = _parse_uuids(trace_ids)
@@ -65,8 +89,17 @@ def list_issues_for_traces(
             deleted=False,
             cluster__deleted=False,
         )
+        .order_by(
+            "trace_id",
+            "cluster_id",
+            F("finding_id").desc(nulls_last=True),
+            F("span_id").desc(nulls_last=True),
+            "-created_at",
+        )
+        .distinct("trace_id", "cluster_id")
         .values(
             "trace_id",
+            "cluster_id",
             "span_id",
             "finding_id",
             "cluster__cluster_id",
@@ -75,12 +108,11 @@ def list_issues_for_traces(
             "cluster__priority",
             "cluster__status",
         )
-        .order_by("-created_at")[:500]
     )
     if not rows:
         return {}
 
-    finding_ids = [r["finding_id"] for r in rows if r["finding_id"]]
+    finding_ids = list({row["finding_id"] for row in rows if row["finding_id"]})
     attributions_by_finding: dict[uuid.UUID, dict[str, str]] = {}
     if finding_ids:
         for attr in TraceInvestigationAttribution.no_workspace_objects.filter(
@@ -175,9 +207,10 @@ def annotate_trace_detail_with_error_feed(
 ) -> tuple[list[dict[str, Any]], str | None]:
     """Attach Error Feed issue metadata and causal step annotations onto spans.
 
-    Mutates ``span_attributes`` in-place on matching spans inside
-    ``observation_spans`` so the trace drawer's Key Path view highlights the
-    selected issue's grounded origin -> symptom chain.
+    Attaches a per-span ``error_feed`` dict on matching spans inside
+    ``observation_spans`` (leaving captured ``span_attributes`` untouched) so
+    the trace drawer's Key Path view highlights the selected issue's grounded
+    origin -> symptom chain.
 
     When ``restrict_to_cluster`` is True (used on shared issue links), only the
     specified ``cluster_id`` is returned and annotated so unrelated issues on
@@ -309,18 +342,17 @@ def annotate_trace_detail_with_error_feed(
     ordered_sids = sorted(step_specs, key=lambda sid: order_index.get(sid, 0))
     for step_num, sid in enumerate(ordered_sids, start=1):
         obs = span_by_id[sid]
-        attrs = obs.get("span_attributes")
-        if not isinstance(attrs, dict):
-            attrs = {}
-            obs["span_attributes"] = attrs
         spec = step_specs[sid]
-        attrs["error_feed.step"] = step_num
-        attrs["error_feed.role"] = spec["role"]
-        attrs["error_feed.alias"] = f"S{order_index.get(sid, step_num - 1)}"
-        attrs["error_feed.headline"] = spec["headline"]
+        error_feed: dict[str, Any] = {
+            "step": step_num,
+            "role": spec["role"],
+            "alias": f"S{order_index.get(sid, step_num - 1)}",
+            "headline": spec["headline"],
+        }
         if spec.get("error_title"):
-            attrs["error_feed.clean_error_title"] = spec["error_title"]
+            error_feed["clean_error_title"] = spec["error_title"]
         if spec.get("error_message"):
-            attrs["error_feed.clean_error_message"] = spec["error_message"]
+            error_feed["clean_error_message"] = spec["error_message"]
+        obs["error_feed"] = error_feed
 
     return issues, active_cluster_id

@@ -864,19 +864,23 @@ def retrieve_trace_detail_ch(
         try:
             from tracer.queries.trace_error_feed import (
                 annotate_trace_detail_with_error_feed,
+                is_error_feed_entitled,
             )
 
-            issues, active_cluster_id = annotate_trace_detail_with_error_feed(
-                project_id=str(project_id),
-                trace_id=str(trace_id),
-                observation_spans=observation_spans_response,
-                cluster_id=cluster_id or None,
-                restrict_to_cluster=restrict_to_cluster,
-            )
-            if issues:
-                result["issues"] = issues
-                if active_cluster_id:
-                    result["active_cluster_id"] = active_cluster_id
+            entitlement_org = getattr(request, "organization", None)
+            entitlement_org_id = getattr(entitlement_org, "id", None)
+            if is_error_feed_entitled(organization_id=entitlement_org_id):
+                issues, active_cluster_id = annotate_trace_detail_with_error_feed(
+                    project_id=str(project_id),
+                    trace_id=str(trace_id),
+                    observation_spans=observation_spans_response,
+                    cluster_id=cluster_id or None,
+                    restrict_to_cluster=restrict_to_cluster,
+                )
+                if issues:
+                    result["issues"] = issues
+                    if active_cluster_id:
+                        result["active_cluster_id"] = active_cluster_id
         except (DatabaseError, LookupError, ValueError, TypeError, RuntimeError) as exc:
             logger.warning(
                 "trace_detail_error_feed_enrichment_failed",

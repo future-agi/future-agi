@@ -6553,26 +6553,34 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 metadata.update(filter_evidence)
         if table_data:
             try:
-                from tracer.queries.trace_error_feed import list_issues_for_traces
-
-                row_project_ids = {
-                    str(row["project_id"])
-                    for row in table_data
-                    if row.get("project_id")
-                }
-                if project_id:
-                    row_project_ids.add(str(project_id))
-                row_trace_ids = [
-                    str(row["trace_id"]) for row in table_data if row.get("trace_id")
-                ]
-                issues_by_trace = list_issues_for_traces(
-                    project_ids=row_project_ids,
-                    trace_ids=row_trace_ids,
+                from tracer.queries.trace_error_feed import (
+                    is_error_feed_entitled,
+                    list_issues_for_traces,
                 )
-                for row in table_data:
-                    row["issues"] = issues_by_trace.get(
-                        str(row.get("trace_id") or ""), []
+
+                entitlement_org = org or _get_request_organization(request)
+                entitlement_org_id = getattr(entitlement_org, "id", None)
+                if is_error_feed_entitled(organization_id=entitlement_org_id):
+                    row_project_ids = {
+                        str(row["project_id"])
+                        for row in table_data
+                        if row.get("project_id")
+                    }
+                    if project_id:
+                        row_project_ids.add(str(project_id))
+                    row_trace_ids = [
+                        str(row["trace_id"])
+                        for row in table_data
+                        if row.get("trace_id")
+                    ]
+                    issues_by_trace = list_issues_for_traces(
+                        project_ids=row_project_ids,
+                        trace_ids=row_trace_ids,
                     )
+                    for row in table_data:
+                        row["issues"] = issues_by_trace.get(
+                            str(row.get("trace_id") or ""), []
+                        )
             except (
                 DatabaseError,
                 LookupError,

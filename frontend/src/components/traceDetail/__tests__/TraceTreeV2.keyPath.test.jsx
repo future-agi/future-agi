@@ -39,10 +39,13 @@ const spans = [
           status: "OK",
           latency_ms: 420,
           span_attributes: {
-            "error_feed.step": 1,
-            "error_feed.role": "origin_span",
-            "error_feed.alias": "S44",
-            "error_feed.headline": "Tool response truncated after 200 chars",
+            "tool.name": "lookup_balance",
+          },
+          error_feed: {
+            step: 1,
+            role: "origin_span",
+            alias: "S44",
+            headline: "Tool response truncated after 200 chars",
           },
         },
         children: [],
@@ -55,10 +58,13 @@ const spans = [
           status: "ERROR",
           latency_ms: 610,
           span_attributes: {
-            "error_feed.step": 2,
-            "error_feed.role": "symptom_span",
-            "error_feed.alias": "S96",
-            "error_feed.headline": "Assistant invented missing balance figure",
+            "llm.model_name": "gpt-4o",
+          },
+          error_feed: {
+            step: 2,
+            role: "symptom_span",
+            alias: "S96",
+            headline: "Assistant invented missing balance figure",
           },
         },
         children: [],
@@ -187,5 +193,51 @@ describe("TraceTreeV2 All vs Key path ordering and defaults", () => {
       "aria-selected",
       "true",
     );
+  });
+
+  it("ignores error_feed.* keys in captured span_attributes when building key path", () => {
+    const telemetryOnlySpans = [
+      {
+        observation_span: {
+          id: "span-root",
+          name: "agent_run",
+          observation_type: "agent",
+          status: "OK",
+          latency_ms: 200,
+          span_attributes: {
+            "error_feed.step": 1,
+            "error_feed.role": "origin_span",
+            "error_feed.headline": "Captured telemetry key",
+          },
+        },
+        children: [
+          {
+            observation_span: {
+              id: "span-child",
+              name: "tool_lookup",
+              observation_type: "tool",
+              status: "OK",
+              latency_ms: 100,
+              span_attributes: {
+                "error_feed.step": 2,
+                "error_feed.role": "symptom_span",
+                "error_feed.headline": "Second captured telemetry key",
+              },
+            },
+            children: [],
+          },
+        ],
+      },
+    ];
+
+    render(
+      <TraceTreeV2
+        spans={telemetryOnlySpans}
+        selectedSpanId="span-root"
+        onSelectSpan={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByRole("tab", { name: /Key path/ })).toBeNull();
   });
 });

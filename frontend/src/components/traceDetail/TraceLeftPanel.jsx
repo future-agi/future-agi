@@ -184,7 +184,7 @@ const LeftPanelSplit = ({
     const walk = (list) => {
       for (const e of list || []) {
         count += 1;
-        if (e?.observation_span?.span_attributes?.["error_feed.step"] != null) {
+        if (e?.observation_span?.error_feed?.step != null) {
           hasEf = true;
         }
         if (e?.children?.length) walk(e.children);

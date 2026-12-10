@@ -410,9 +410,11 @@ const JsonPreviewBlock = ({
     ) {
       data.metadata = span.metadata;
     }
-    // If nothing above, show the full span
+    // If nothing above, show the captured span without synthetic annotations
     if (Object.keys(data).length === 0) {
-      return span || {};
+      if (!span) return {};
+      const { error_feed: _errorFeed, ...capturedSpan } = span;
+      return capturedSpan;
     }
     return data;
   }, [span, input, output, attributes]);

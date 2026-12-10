@@ -52,18 +52,8 @@ const SmartPreview = ({
   const isEmbedding = type === "embedding";
   const isGuardrail = type === "guardrail";
   const isError = status === "ERROR";
-  const cleanErrTitle = attributes?.["error_feed.clean_error_title"];
-  const cleanErrMessage = attributes?.["error_feed.clean_error_message"];
-
-  // Strip internal Error Feed keys from the user-facing OTel attributes table.
-  const displayAttributes = useMemo(() => {
-    if (!attributes || typeof attributes !== "object") return attributes;
-    const cleaned = {};
-    for (const [k, v] of Object.entries(attributes)) {
-      if (!k.startsWith("error_feed.")) cleaned[k] = v;
-    }
-    return cleaned;
-  }, [attributes]);
+  const cleanErrTitle = span?.error_feed?.clean_error_title;
+  const cleanErrMessage = span?.error_feed?.clean_error_message;
 
   // Format OpenAI Responses API [{"role":"...","content":[{"text":"..."}]}] arrays for readable preview.
   const readableInput = useMemo(() => {
@@ -142,7 +132,7 @@ const SmartPreview = ({
           span={span}
           input={input}
           output={output}
-          attributes={displayAttributes}
+          attributes={attributes}
           searchQuery={searchQuery}
           hideInlineSearch
         />
@@ -172,7 +162,7 @@ const SmartPreview = ({
           attrOutputMessages={outputMessages}
         />
         <AttributesCard
-          attributes={displayAttributes}
+          attributes={attributes}
           searchQuery={searchQuery}
           hideInlineSearch
           spanId={span?.id}
@@ -303,7 +293,7 @@ const SmartPreview = ({
           tokens={totalTokens}
           cost={cost}
           latency={latency}
-          attributes={displayAttributes}
+          attributes={attributes}
           viewMode={viewMode}
           searchQuery={searchQuery}
           ContentCard={ContentCard}
@@ -327,7 +317,7 @@ const SmartPreview = ({
       )}
 
       <AttributesCard
-        attributes={displayAttributes}
+        attributes={attributes}
         searchQuery={searchQuery}
         hideInlineSearch
         spanId={span?.id}

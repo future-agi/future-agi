@@ -107,17 +107,17 @@ function collectErrorFeedSteps(entries) {
   const steps = [];
   const walk = (list) => {
     for (const entry of list || []) {
-      const sp = getSpan(entry);
-      const attrs = sp.span_attributes || {};
-      if (attrs["error_feed.step"] != null) {
+      const span = getSpan(entry);
+      const errorFeed = span.error_feed;
+      if (errorFeed?.step != null) {
         steps.push({
-          id: sp.id,
-          step: Number(attrs["error_feed.step"]),
-          role: attrs["error_feed.role"] || "cited_span",
-          alias: attrs["error_feed.alias"] || "",
-          headline: attrs["error_feed.headline"] || sp.name || "span",
-          name: sp.name || "span",
-          latencyMs: sp.latency_ms ?? sp.latency ?? null,
+          id: span.id,
+          step: Number(errorFeed.step),
+          role: errorFeed.role || "cited_span",
+          alias: errorFeed.alias || "",
+          headline: errorFeed.headline || span.name || "span",
+          name: span.name || "span",
+          latencyMs: span.latency_ms ?? span.latency ?? null,
         });
       }
       if (entry.children?.length) walk(entry.children);
@@ -344,7 +344,7 @@ const TreeNodeRow = ({
   const hasError = span.status === "ERROR";
   const errorCount = isRoot ? countErrors(entry) : hasError ? 1 : 0;
   const spanName = span.name || "unnamed";
-  const efRole = span.span_attributes?.["error_feed.role"] || null;
+  const efRole = span.error_feed?.role || null;
   // _filterMatch: true = this span matched the filter, false/undefined = ancestor kept for hierarchy
   const isDimmed = entry._filterMatch === false;
 
