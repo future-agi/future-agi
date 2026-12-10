@@ -158,15 +158,20 @@ def _local(project: Path, lock) -> bytes | None:
     return prefix + suffix
 
 
-def main() -> None:
-    plan_path, repository_id, base_commit, binding_revision, campaign_revision = sys.argv[1:]
+def export_plan(
+    plan_path: str,
+    repository_id: str,
+    base_commit: str,
+    binding_revision: int,
+    campaign_revision: int,
+) -> dict:
     plan = parse_plan(Path(plan_path).read_bytes())
     wire = target_plan(
         plan,
         repository_id=repository_id,
         base_commit=base_commit,
-        binding_revision=int(binding_revision),
-        campaign_revision=int(campaign_revision),
+        binding_revision=binding_revision,
+        campaign_revision=campaign_revision,
     )
     changed = {row["path"] for row in wire["changes"]}
     contents = {
@@ -175,16 +180,50 @@ def main() -> None:
         if change.path in changed and change.after is not None
     }
     group, exception = review_group(plan, decode(plan.previous_lock))
-    print(
-        json.dumps(
-            {
-                "plan": wire,
-                "contents": contents,
-                "review_group": group,
-                "review_exception": exception,
-            }
+    return {
+        "plan": wire,
+        "contents": contents,
+        "review_group": group,
+        "review_exception": exception,
+    }
+
+
+def _serve_batch() -> None:
+    """Serve NDJSON export requests from stdin until EOF in one Python process."""
+    for raw_line in sys.stdin:
+        line = raw_line.strip()
+        if not line:
+            continue
+        request = json.loads(line)
+        result = export_plan(
+            request["plan_path"],
+            request["repository_id"],
+            request["base_commit"],
+            int(request["binding_revision"]),
+            int(request["campaign_revision"]),
         )
+        print(json.dumps(result), flush=True)
+
+
+def main() -> None:
+    argv = sys.argv[1:]
+    if argv == ["--batch"]:
+        _serve_batch()
+        return
+    batch = len(argv) == 6 and argv[5] == "--batch"
+    plan_path, repository_id, base_commit, binding_revision, campaign_revision = (
+        argv[:5] if batch else argv
     )
+    result = export_plan(
+        plan_path,
+        repository_id,
+        base_commit,
+        int(binding_revision),
+        int(campaign_revision),
+    )
+    print(json.dumps(result), flush=batch)
+    if batch:
+        _serve_batch()
 
 
 if __name__ == "__main__":

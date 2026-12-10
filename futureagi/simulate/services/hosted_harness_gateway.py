@@ -78,6 +78,7 @@ from simulate.services.harness_credential_probes import (
     AGENTCC_BASE_ALIASES,
     AGENTCC_DEFAULT_HOST,
     ANTHROPIC_BASE_ALIASES,
+    GEMINI_BASE_ALIASES,
     OPENAI_BASE_ALIASES,
     configured_base,
     number_spelled_host,
@@ -3616,7 +3617,10 @@ def _provider_egress_domains(secrets_map: Mapping[str, Any]) -> set[str]:
         not selected_llm_provider
         or selected_llm_provider in {"gemini", "google", "google-ai"}
     ):
-        domains.add("generativelanguage.googleapis.com")
+        domains.add(
+            _base_url_host(values, GEMINI_BASE_ALIASES)
+            or "generativelanguage.googleapis.com"
+        )
     if "VAPI_API_KEY" in aliases:
         # Live control uses provider-selected regional hosts, not only api.vapi.ai.
         domains.add("*.vapi.ai")
@@ -3664,6 +3668,7 @@ def _provider_egress_domains(secrets_map: Mapping[str, Any]) -> set[str]:
     owned = {
         *OPENAI_BASE_ALIASES,
         *ANTHROPIC_BASE_ALIASES,
+        *GEMINI_BASE_ALIASES,
         *AGENTCC_BASE_ALIASES,
         "FI_BASE_URL",
     }
