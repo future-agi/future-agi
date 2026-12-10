@@ -42,7 +42,7 @@ class AsyncAPIView(APIView):
             response = handler(drf_request, *args, **kwargs)
             if inspect.isawaitable(response):
                 response = await response
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - DRF APIView.dispatch top-of-request boundary
             response = self.handle_exception(exc)
 
         self.response = self.finalize_response(drf_request, response, *args, **kwargs)
