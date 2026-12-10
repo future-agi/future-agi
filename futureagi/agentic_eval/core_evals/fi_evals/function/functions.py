@@ -1,9 +1,11 @@
+import ast
 import json
 import os
 import re
 import string
 import subprocess
 import tempfile
+from fractions import Fraction
 from typing import Any, List
 
 import Levenshtein
@@ -1057,6 +1059,305 @@ def calculate_numeric_similarity(output: str, expected: str):
         "result": similarity,
         "reason": reason
     }
+
+
+# Hard limits for calculate_symbolic_math. They are module constants on purpose:
+# function arguments come from eval config and must not be able to raise them.
+_SYMBOLIC_MATH_MAX_CHARS = 500
+_SYMBOLIC_MATH_MAX_NODES = 200
+_SYMBOLIC_MATH_MAX_EXPONENT = 64
+_SYMBOLIC_MATH_MAX_BASE = 10**6
+_SYMBOLIC_MATH_MAX_BITS = 4096
+_SYMBOLIC_MATH_MAX_STEPS = 1000
+
+# Delimiters that may wrap a whole answer, longest first.
+_SYMBOLIC_MATH_WRAPPERS = (("$$", "$$"), ("$", "$"), ("\\(", "\\)"), ("\\[", "\\]"))
+_SYMBOLIC_MATH_BOXED = "\\boxed"
+# Applied in order once \frac is expanded; braces become parentheses. Dropped
+# commands become a space so that the digits around them never merge.
+_SYMBOLIC_MATH_REPLACEMENTS = (
+    (_SYMBOLIC_MATH_BOXED, " "),
+    ("\\left", " "),
+    ("\\right", " "),
+    ("\\cdot", "*"),
+    ("\\times", "*"),
+    ("\u00d7", "*"),
+    ("{", "("),
+    ("}", ")"),
+    ("^", "**"),
+)
+_SYMBOLIC_MATH_FRAC_RE = re.compile(r"\\[dt]?frac\s*")
+# A lone "=" (not part of ==, <=, >= or !=) separates "lhs = rhs".
+_SYMBOLIC_MATH_EQUALS_RE = re.compile(r"(?<![<>!=])=(?!=)")
+# Any other relation, negated or not, is refused before that split: the left
+# side it lives on would otherwise be dropped ("x \not= 5" is not "5").
+_SYMBOLIC_MATH_RELATION_RE = re.compile(
+    r"\\(?:not|neq?|leq?|geq?|lt|gt|approx|sim)(?![a-zA-Z])"
+    r"|[≠≤≥≈<>~]|!=|=/|/="
+)
+# An ASCII "x" used as a times sign: spaced, between two operands ("2 x 3").
+_SYMBOLIC_MATH_TIMES_X_RE = re.compile(r"(?<=[0-9)])\s+x\s+(?=[0-9(])")
+# A comma between digits that is followed by exactly three digits.
+_SYMBOLIC_MATH_THOUSANDS_RE = re.compile(r"(?<=[0-9]),(?=[0-9]{3}(?![0-9]))")
+# After normalization only ASCII digits, ".", + - * / ( ) and spaces may remain.
+_SYMBOLIC_MATH_ALLOWED_RE = re.compile(r"[0-9.+\-*/() ]+")
+_SYMBOLIC_MATH_NUMBER_RE = re.compile(r"(?P<whole>[0-9]*)(?:\.(?P<decimals>[0-9]*))?")
+
+
+class _SymbolicMathError(Exception):
+    """An input calculate_symbolic_math refuses, carrying a readable reason."""
+
+
+class _SymbolicMathWalker:
+    """
+    Reduces a parsed arithmetic expression to an exact Fraction.
+
+    Only numbers, unary + and -, and binary + - * / ** are accepted; any other
+    node is refused. Every visited node costs one step and a power costs one
+    step per unit of its exponent, so the step budget bounds the total work.
+    """
+
+    def __init__(self, source: str) -> None:
+        self._source = source
+        self._steps = 0
+
+    def walk(self, node: ast.AST) -> Fraction:
+        self._spend(1)
+        if isinstance(node, ast.Constant):
+            value = self._number(node)
+        elif isinstance(node, ast.UnaryOp):
+            value = self._unary(node)
+        elif isinstance(node, ast.BinOp):
+            value = self._binary(node)
+        else:
+            raise _SymbolicMathError(f"unsupported syntax ({type(node).__name__})")
+        bits = max(value.numerator.bit_length(), value.denominator.bit_length())
+        if bits > _SYMBOLIC_MATH_MAX_BITS:
+            raise _SymbolicMathError(
+                f"intermediate value longer than {_SYMBOLIC_MATH_MAX_BITS} bits"
+            )
+        return value
+
+    def _spend(self, steps: int) -> None:
+        self._steps += steps
+        if self._steps > _SYMBOLIC_MATH_MAX_STEPS:
+            raise _SymbolicMathError(
+                f"more than {_SYMBOLIC_MATH_MAX_STEPS} evaluation steps"
+            )
+
+    def _number(self, node: ast.Constant) -> Fraction:
+        # bool is an int subclass; complex, str and Ellipsis are refused as well.
+        if isinstance(node.value, bool) or not isinstance(node.value, int | float):
+            raise _SymbolicMathError("unsupported constant")
+        # Rebuild the value from its source text so that decimals stay exact.
+        segment = ast.get_source_segment(self._source, node) or ""
+        match = _SYMBOLIC_MATH_NUMBER_RE.fullmatch(segment)
+        if match is None or not (match["whole"] or match["decimals"]):
+            raise _SymbolicMathError(f"unsupported number {segment!r}")
+        decimals = match["decimals"] or ""
+        return Fraction(int(match["whole"] + decimals), 10 ** len(decimals))
+
+    def _unary(self, node: ast.UnaryOp) -> Fraction:
+        operand = self.walk(node.operand)
+        if isinstance(node.op, ast.UAdd):
+            return operand
+        if isinstance(node.op, ast.USub):
+            return -operand
+        operator_name = type(node.op).__name__
+        raise _SymbolicMathError(f"unsupported operator ({operator_name})")
+
+    def _binary(self, node: ast.BinOp) -> Fraction:
+        left = self.walk(node.left)
+        right = self.walk(node.right)
+        if isinstance(node.op, ast.Add):
+            return left + right
+        if isinstance(node.op, ast.Sub):
+            return left - right
+        if isinstance(node.op, ast.Mult):
+            return left * right
+        if isinstance(node.op, ast.Div):
+            if right == 0:
+                raise _SymbolicMathError("division by zero")
+            return left / right
+        if isinstance(node.op, ast.Pow):
+            return self._power(left, right)
+        operator_name = type(node.op).__name__
+        raise _SymbolicMathError(f"unsupported operator ({operator_name})")
+
+    def _power(self, base: Fraction, exponent: Fraction) -> Fraction:
+        # Every check runs before the power is computed.
+        if exponent.denominator != 1:
+            raise _SymbolicMathError("non-integer exponent")
+        if abs(exponent.numerator) > _SYMBOLIC_MATH_MAX_EXPONENT:
+            raise _SymbolicMathError(
+                f"exponent larger than {_SYMBOLIC_MATH_MAX_EXPONENT} in magnitude"
+            )
+        if max(abs(base.numerator), base.denominator) > _SYMBOLIC_MATH_MAX_BASE:
+            raise _SymbolicMathError(
+                f"power base larger than {_SYMBOLIC_MATH_MAX_BASE}"
+            )
+        if base == 0 and exponent < 0:
+            raise _SymbolicMathError("division by zero")
+        self._spend(abs(exponent.numerator))
+        return base**exponent.numerator
+
+
+def _symbolic_math_group_end(text: str, start: int) -> int:
+    """Index of the "}" closing the "{" at start, or -1 if there is none."""
+    if start >= len(text) or text[start] != "{":
+        return -1
+    depth = 0
+    for index in range(start, len(text)):
+        if text[index] == "{":
+            depth += 1
+        elif text[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return index
+    return -1
+
+
+def _symbolic_math_unwrap(text: str) -> str:
+    r"""Strip $...$, \(...\), \[...\] or \boxed{...} around the whole text."""
+    previous = None
+    while text != previous:
+        previous = text
+        text = text.strip()
+        for opening, closing in _SYMBOLIC_MATH_WRAPPERS:
+            if (
+                len(text) >= len(opening) + len(closing)
+                and text.startswith(opening)
+                and text.endswith(closing)
+            ):
+                text = text[len(opening) : len(text) - len(closing)]
+                break
+        boxed = len(_SYMBOLIC_MATH_BOXED)
+        if (
+            text.startswith(_SYMBOLIC_MATH_BOXED)
+            and _symbolic_math_group_end(text, boxed) == len(text) - 1
+        ):
+            text = text[boxed + 1 : -1]
+    return text
+
+
+def _symbolic_math_expand_frac(text: str) -> str:
+    r"""Rewrite every \frac{a}{b} (also \dfrac and \tfrac) as ((a)/(b))."""
+    match = _SYMBOLIC_MATH_FRAC_RE.search(text)
+    while match is not None:
+        numerator_end = _symbolic_math_group_end(text, match.end())
+        denominator_start = numerator_end + 1
+        while denominator_start < len(text) and text[denominator_start].isspace():
+            denominator_start += 1
+        denominator_end = _symbolic_math_group_end(text, denominator_start)
+        if numerator_end < 0 or denominator_end < 0:
+            raise _SymbolicMathError("malformed \\frac")
+        numerator = text[match.end() + 1 : numerator_end]
+        denominator = text[denominator_start + 1 : denominator_end]
+        before = text[: match.start()]
+        after = text[denominator_end + 1 :]
+        text = f"{before}(({numerator})/({denominator})){after}"
+        match = _SYMBOLIC_MATH_FRAC_RE.search(text)
+    return text
+
+
+def _symbolic_math_normalize(text: str) -> str:
+    """Rewrite LaTeX and answer formatting into plain arithmetic for ast.parse."""
+    text = _symbolic_math_unwrap(text)
+    if _SYMBOLIC_MATH_RELATION_RE.search(text):
+        raise _SymbolicMathError("unsupported relation")
+    # "x = 3/6" is compared on the part after the last lone "=".
+    text = _symbolic_math_unwrap(_SYMBOLIC_MATH_EQUALS_RE.split(text)[-1])
+    text = _symbolic_math_expand_frac(text)
+    for old, new in _SYMBOLIC_MATH_REPLACEMENTS:
+        text = text.replace(old, new)
+    text = _SYMBOLIC_MATH_TIMES_X_RE.sub(" * ", text)
+    # Any run of whitespace, Unicode included, becomes a single ASCII space.
+    text = " ".join(_SYMBOLIC_MATH_THOUSANDS_RE.sub("", text).split())
+    if not text:
+        raise _SymbolicMathError("no expression")
+    if _SYMBOLIC_MATH_ALLOWED_RE.fullmatch(text) is None:
+        raise _SymbolicMathError("unsupported characters")
+    return text
+
+
+def _symbolic_math_value(value: Any, name: str) -> tuple[Fraction | None, str | None]:
+    """
+    Reduce one side of the comparison to an exact Fraction.
+
+    Returns:
+        tuple: (Fraction, None) on success, (None, reason) when the side is refused.
+    """
+    if value is None:
+        return None, f"{name}: missing (None)"
+    try:
+        text = value if isinstance(value, str) else str(value)
+    except (ValueError, RecursionError, MemoryError):
+        # e.g. an int too long to print; no input may raise out of the eval.
+        return None, f"{name}: not a valid arithmetic expression"
+    # Checked on the raw text, before any regex runs over it.
+    if len(text) > _SYMBOLIC_MATH_MAX_CHARS:
+        return None, f"{name}: longer than {_SYMBOLIC_MATH_MAX_CHARS} characters"
+    if not text.strip():
+        return None, f"{name}: empty"
+    try:
+        source = _symbolic_math_normalize(text)
+        tree = ast.parse(source, mode="eval")
+        # ast.walk is iterative, so the tree is sized before any recursion.
+        for count, _node in enumerate(ast.walk(tree), start=1):
+            if count > _SYMBOLIC_MATH_MAX_NODES:
+                raise _SymbolicMathError(
+                    f"more than {_SYMBOLIC_MATH_MAX_NODES} expression nodes"
+                )
+        return _SymbolicMathWalker(source).walk(tree.body), None
+    except _SymbolicMathError as error:
+        return None, f"{name}: {error}"
+    except ZeroDivisionError:
+        return None, f"{name}: division by zero"
+    except (SyntaxError, ValueError):
+        return None, f"{name}: not a valid arithmetic expression"
+    except (RecursionError, MemoryError):
+        return None, f"{name}: expression too complex"
+
+
+def _symbolic_math_format(value: Fraction) -> str:
+    """Show a Fraction as an integer when it is whole, else as p/q."""
+    if value.denominator == 1:
+        return str(value.numerator)
+    return f"{value.numerator}/{value.denominator}"
+
+
+def calculate_symbolic_math(
+    output: Any, expected: Any, **kwargs: Any
+) -> dict[str, Any]:
+    r"""
+    Checks whether two arithmetic answers are exactly equal.
+
+    Each side is normalized (surrounding $...$, \(...\) or \boxed{...}; for
+    "lhs = rhs" the part after the last "="; \frac{a}{b}, \cdot, \times, the
+    multiplication sign and a spaced x between operands; ^ as **; thousands
+    commas), parsed with ast.parse and reduced with exact Fraction arithmetic
+    by a walker that accepts only numbers, unary + and -, and binary
+    + - * / **. Nothing is executed.
+    Input length, node count, exponent and base size, value bit length and
+    evaluation steps are capped; a breach, parse error, division by zero or
+    unsupported syntax scores 0.0 with a reason instead of raising.
+
+    Returns:
+        dict: {"result": 1.0 if exactly equal else 0.0, "reason": str}
+    """
+    output_value, output_error = _symbolic_math_value(output, "output")
+    expected_value, expected_error = _symbolic_math_value(expected, "expected")
+    if output_value is None or expected_value is None:
+        errors = "; ".join(error for error in (output_error, expected_error) if error)
+        return {"result": 0.0, "reason": f"Cannot evaluate symbolic math: {errors}"}
+    shown_output = _symbolic_math_format(output_value)
+    shown_expected = _symbolic_math_format(expected_value)
+    if output_value == expected_value:
+        return {
+            "result": 1.0,
+            "reason": f"Exactly equal: {shown_output} == {shown_expected}",
+        }
+    return {"result": 0.0, "reason": f"Not equal: {shown_output} != {shown_expected}"}
 
 
 def calculate_embedding_similarity(output:str, expected: str, similarity_method="cosine", normalize=True, model_name="all-MiniLM-L6-v2"):
@@ -4171,6 +4472,7 @@ operations = {
     "HitRate": hit_rate,
     "LevenshteinSimilarity": calculate_levenshtein_similarity,
     "NumericSimilarity": calculate_numeric_similarity,
+    "SymbolicMath": calculate_symbolic_math,
     "EmbeddingSimilarity": calculate_embedding_similarity,
     "SemanticListContains": calculate_semantic_list_contains,
     "MeteorScore": calculate_meteor,
