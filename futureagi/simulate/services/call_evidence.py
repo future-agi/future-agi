@@ -406,11 +406,24 @@ def hosted_trial(
             scenario_key=execution.source_scenario.scenario_key,
         )
     # A call a registration alone points at has no trial row to read.
-    registration = (
-        HostedHarnessScenario._base_manager.filter(call_execution_id=call.id)
-        .select_related("job")
-        .first()
-    )
+    if shared is None:
+        registration = (
+            HostedHarnessScenario._base_manager.filter(call_execution_id=call.id)
+            .select_related("job")
+            .first()
+        )
+    else:
+        # The run's registrations in one query, so a trial-less call adds none.
+        registration = _once(
+            memo,
+            ("registrations", call.test_execution_id),
+            lambda: {
+                row.call_execution_id: row
+                for row in HostedHarnessScenario._base_manager.filter(
+                    call_execution__test_execution_id=call.test_execution_id
+                ).select_related("job")
+            },
+        ).get(call.id)
     if registration is None:
         return None
     return _trial_of(
