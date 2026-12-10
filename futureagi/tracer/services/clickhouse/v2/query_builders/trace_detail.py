@@ -33,7 +33,7 @@ from tracer.utils.helper import _normalize_eval_output_type
 from tracer.utils.semantic_conventions import AttributeAliases
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Sequence
     from uuid import UUID
 
     from rest_framework.request import Request
@@ -340,6 +340,7 @@ def retrieve_trace_detail_ch(
     project_id: str | None = None,
     test_execution_id: UUID | None = None,
     call_execution_id: UUID | None = None,
+    scope_project_ids: Sequence[str] | None = None,
 ) -> TraceDetail:
     """V2 trace detail from ClickHouse.
 
@@ -353,6 +354,10 @@ def retrieve_trace_detail_ch(
     project outside the caller's scope resolves like a missing trace. With a
     run the caller can read, the hidden project of that run's agent replaces
     the caller's set.
+
+    ``scope_project_ids``, when given, is the complete set of projects the
+    read may search (a shared link's projects); it replaces the request's
+    workspace scope, and ``project_id`` still pins the read within it.
     """
     from django.db.utils import ProgrammingError
 
@@ -382,6 +387,12 @@ def retrieve_trace_detail_ch(
 
     if run_scope is not None:
         authorized_project_ids = run_scope_project_ids(run_scope, project_id)
+    elif scope_project_ids is not None:
+        authorized_project_ids = [
+            str(value)
+            for value in scope_project_ids
+            if not project_id or str(value) == str(project_id)
+        ][:4097]
     else:
         # Resolve the caller's authorized project scope *before* touching CH.
         # The old first query searched trace_id across every tenant and only

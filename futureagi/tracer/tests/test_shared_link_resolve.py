@@ -1498,3 +1498,56 @@ def test_shared_issue_trace_reads_the_real_trace_for_signed_out_and_other_org_vi
         viewer_client.stop_workspace_injection()
     assert other.status_code == status.HTTP_200_OK, other.json()
     assert other.json()["result"]["trace"]["id"] == str(trace.id)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "change", ["as_shared", "link_without_workspace", "sharer_left_org"]
+)
+def test_shared_issue_trace_reads_the_issue_project_among_the_link_projects(
+    api_client,
+    auth_client,
+    user,
+    organization,
+    workspace,
+    project,
+    trace,
+    observation_span,
+    error_feed_licensed,
+    change,
+):
+    """The shared trace comes from the issue's project, searched among the
+    projects the issue page resolves for the link. A newer copy of the same
+    trace id in another project of the link is not served, whatever the
+    link's workspace or its sharer's current membership."""
+    from accounts.models.organization_membership import OrganizationMembership
+    from tracer.models.trace_error_analysis import ErrorClusterTraces
+
+    group = _make_error_issue(project, cluster_id="E-LINKSCOPE")
+    ErrorClusterTraces.objects.create(cluster=group, trace_id=str(trace.id))
+    replay = Project.objects.create(
+        name=f"Replay Project {uuid.uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
+    replay_span = _seed_collector_span(replay, str(trace.id))
+    token = _share_error_issue(auth_client, "E-LINKSCOPE").json()["result"]["token"]
+    if change == "link_without_workspace":
+        SharedLink.no_workspace_objects.filter(token=token).update(workspace=None)
+    elif change == "sharer_left_org":
+        OrganizationMembership.no_workspace_objects.filter(
+            user=user, organization=organization
+        ).update(is_active=False)
+
+    issue = api_client.get(f"/tracer/shared/{token}/")
+    assert issue.status_code == status.HTTP_200_OK, issue.json()
+    response = api_client.get(f"/tracer/shared/{token}/traces/{trace.id}/")
+
+    assert response.status_code == status.HTTP_200_OK, response.json()
+    result = response.json()["result"]
+    assert result["trace"]["id"] == str(trace.id)
+    span_ids = [node["observation_span"]["id"] for node in result["observation_spans"]]
+    assert span_ids == [observation_span.id]
+    assert replay_span not in span_ids

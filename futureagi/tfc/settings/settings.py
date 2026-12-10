@@ -370,6 +370,34 @@ SWAGGER_SETTINGS = {
     "USE_SESSION_AUTH": False,
 }
 
+
+def _env_switch(name: str, default: bool) -> bool:
+    """Read an on/off setting: unset or blank is ``default``.
+
+    Anything unreadable refuses to start rather than guessing which way a
+    typo was meant (the same rule as ``SAML_LOGIN_ENABLED``).
+    """
+
+    from django.core.exceptions import ImproperlyConfigured
+
+    value = os.getenv(name, "").strip().lower()
+    if not value:
+        return default
+    if value in {"1", "true", "yes", "on"}:
+        return True
+    if value in {"0", "false", "no", "off"}:
+        return False
+    raise ImproperlyConfigured(f"{name} must be true or false")
+
+
+# The Django admin at admin/. Off: its URLs are not registered, so every admin
+# path answers 404.
+ADMIN_ENABLED = _env_switch("ADMIN_ENABLED", True)
+# On: a staff user opens admin pages only after entering a code from the
+# authenticator app confirmed for their account in the product, once per
+# admin session (tfc/admin_site.py). Staff without one are refused.
+ADMIN_REQUIRE_2FA = _env_switch("ADMIN_REQUIRE_2FA", False)
+
 ROOT_URLCONF = "tfc.urls"
 
 TEMPLATES = [
@@ -1544,6 +1572,12 @@ RL_TEST_EVALUATION_HOSTED_AGENT = _rl_flag("RL_TEST_EVALUATION_HOSTED_AGENT", Fa
 RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = _rl_flag(
     "RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY", False
 )
+# When False, /health still refuses missing or "unavailable" isolation while allowing
+# "fixed_user" on templates that report it; True requires "per_user" isolation.
+RL_SESSION_REQUIRE_ISOLATION = _rl_flag("RL_SESSION_REQUIRE_ISOLATION", False)
+RL_READY_WITHHELD = [
+    w.strip() for w in os.getenv("RL_READY_WITHHELD", "").split(",") if w.strip()
+]
 # Validate before Save on every draft save where validation is available, not only once a change was decided: the
 # Save bar validates the drafts, then saves the validated versions. Set to false to let an undecided draft save as is.
 HARNESS_REQUIRE_VALIDATE_BEFORE_SAVE = os.getenv(
@@ -2034,6 +2068,9 @@ if not INTEGRATION_ENCRYPTION_KEY and env_type == "local":
         _secrets.token_bytes(32)
     ).decode()
 ENABLE_INTEGRATIONS = os.getenv("ENABLE_INTEGRATIONS", "false").lower() == "true"
+PROVIDER_KEY_AUTH_EMAIL_ENABLED = (
+    os.getenv("PROVIDER_KEY_AUTH_EMAIL_ENABLED", "false").lower() == "true"
+)
 
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 

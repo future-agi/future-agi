@@ -6103,7 +6103,7 @@ def test_non_observe_trace_list_uses_v2_builder_without_routing_config() -> None
     analytics = mock.MagicMock()
 
     with (
-        mock.patch("tracer.views.trace.ProjectVersion") as project_version,
+        mock.patch("tracer.views.trace._project_version_queryset_for_request") as scope,
         mock.patch("tracer.views.trace.CustomEvalConfig") as eval_config,
         mock.patch(
             "tracer.views.trace.get_annotation_labels_for_project", return_value=[]
@@ -6116,9 +6116,7 @@ def test_non_observe_trace_list_uses_v2_builder_without_routing_config() -> None
             return_value=bounded,
         ) as bounded_read,
     ):
-        project_version.objects.get.return_value = SimpleNamespace(
-            project_id=PROJECT_ID
-        )
+        scope.return_value.get.return_value = SimpleNamespace(project_id=PROJECT_ID)
         eval_config.objects.filter.return_value.select_related.return_value = []
         omitted_status, omitted_payload = view._list_traces_clickhouse(
             request,
@@ -6283,7 +6281,7 @@ def test_eval_task_project_version_enrichments_share_deadline_and_caps() -> None
 
     analytics = CapturingAnalytics()
     with (
-        mock.patch("tracer.views.trace.ProjectVersion") as project_version,
+        mock.patch("tracer.views.trace._project_version_queryset_for_request") as scope,
         mock.patch("tracer.views.trace.CustomEvalConfig") as eval_config,
         mock.patch(
             "tracer.views.trace.get_annotation_labels_for_project", return_value=[]
@@ -6296,9 +6294,7 @@ def test_eval_task_project_version_enrichments_share_deadline_and_caps() -> None
             return_value=bounded,
         ),
     ):
-        project_version.objects.get.return_value = SimpleNamespace(
-            project_id=PROJECT_ID
-        )
+        scope.return_value.get.return_value = SimpleNamespace(project_id=PROJECT_ID)
         eval_config.objects.filter.return_value.select_related.return_value = []
         status_name, payload = view._list_traces_clickhouse(
             request,
@@ -6362,7 +6358,7 @@ def test_eval_task_trace_list_incomplete_page_fails_closed_before_enrichment() -
     analytics = mock.MagicMock()
 
     with (
-        mock.patch("tracer.views.trace.ProjectVersion") as project_version,
+        mock.patch("tracer.views.trace._project_version_queryset_for_request") as scope,
         mock.patch("tracer.views.trace.CustomEvalConfig") as eval_config,
         mock.patch(
             "tracer.views.trace.get_annotation_labels_for_project", return_value=[]
@@ -6372,9 +6368,7 @@ def test_eval_task_trace_list_incomplete_page_fails_closed_before_enrichment() -
             return_value=incomplete,
         ),
     ):
-        project_version.objects.get.return_value = SimpleNamespace(
-            project_id=PROJECT_ID
-        )
+        scope.return_value.get.return_value = SimpleNamespace(project_id=PROJECT_ID)
         eval_config.objects.filter.return_value.select_related.return_value = []
         response = view._list_traces_clickhouse(
             request,
@@ -10689,7 +10683,12 @@ def _trace_list_page(surface: str) -> Any:
     organization = SimpleNamespace(id="org-a")
     request = SimpleNamespace(
         organization=organization,
-        user=SimpleNamespace(organization=organization),
+        # An organization Admin: with no workspace selected, the request reads
+        # the project versions of every workspace in its organization.
+        user=SimpleNamespace(
+            organization=organization,
+            has_global_workspace_access=lambda org: True,
+        ),
         query_params={},
     )
     view.request = request
@@ -10729,6 +10728,8 @@ def _trace_list_page(surface: str) -> Any:
         project_version.objects.get.return_value = SimpleNamespace(
             project_id=PROJECT_ID
         )
+        in_scope = project_version.no_workspace_objects.filter.return_value
+        in_scope.get.return_value = SimpleNamespace(project_id=PROJECT_ID)
         eval_config.objects.filter.return_value.select_related.return_value = []
         if surface == "traces_of_session":
             return view._list_traces_of_session_clickhouse(
@@ -11216,7 +11217,7 @@ def test_prototype_trace_page_depth_is_typed_422_without_ch_enrichment() -> None
     analytics = mock.MagicMock()
 
     with (
-        mock.patch("tracer.views.trace.ProjectVersion") as project_version,
+        mock.patch("tracer.views.trace._project_version_queryset_for_request") as scope,
         mock.patch("tracer.views.trace.CustomEvalConfig") as eval_config,
         mock.patch(
             "tracer.views.trace.get_annotation_labels_for_project", return_value=[]
@@ -11226,9 +11227,7 @@ def test_prototype_trace_page_depth_is_typed_422_without_ch_enrichment() -> None
             return_value=_page_depth_exceeded_page(),
         ),
     ):
-        project_version.objects.get.return_value = SimpleNamespace(
-            project_id=PROJECT_ID
-        )
+        scope.return_value.get.return_value = SimpleNamespace(project_id=PROJECT_ID)
         eval_config.objects.filter.return_value.select_related.return_value = []
         response = view._list_traces_clickhouse(
             request,

@@ -1784,6 +1784,7 @@ def _catalogue_index(catalogue: Any) -> dict[str, dict[str, Any]]:
             "claim": str(entry.get("judged") or ""),
             "output": str(entry.get("output") or "pass_fail"),
             "overlay": str(entry.get("overlay") or ""),
+            "subject": str(entry.get("subject") or "task"),
         }
     return index
 

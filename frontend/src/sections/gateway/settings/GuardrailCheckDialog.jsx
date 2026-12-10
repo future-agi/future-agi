@@ -22,6 +22,8 @@ import {
 import axios, { endpoints } from "src/utils/axios";
 import { logger } from "src/utils/logger";
 import {
+  CHECK_ACTIONS,
+  MASK_ACTION_WARNING,
   builtinConfigHelp,
   hasBuiltinConfigEditor,
   keywordConfigErrors,
@@ -29,7 +31,6 @@ import {
   selectedConfigErrors,
 } from "./guardrailChecks";
 
-const ACTION_OPTIONS = ["block", "warn", "mask", "log"];
 const CREDENTIAL_MASK = "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022";
 const CREDENTIAL_KEYS = new Set(["api_key", "secret_key", "access_key"]);
 
@@ -78,6 +79,7 @@ const GuardrailCheckDialog = ({
     action: "block",
     confidence_threshold: 0.8,
   });
+  const [actionRefused, setActionRefused] = useState(false);
   const [providerFields, setProviderFields] = useState({});
   // Track which credential fields had existing values (to avoid overwriting with mask)
   const [maskedCredentials, setMaskedCredentials] = useState({});
@@ -87,6 +89,8 @@ const GuardrailCheckDialog = ({
 
   useEffect(() => {
     if (!open) return;
+
+    setActionRefused(false);
 
     if (editPolicyBuiltin) {
       const config = initialData?.config;
@@ -205,6 +209,13 @@ const GuardrailCheckDialog = ({
   };
 
   const handleSave = () => {
+    // Policies accept only the actions the gateway runs. A saved Mask is not
+    // replaced silently: the operator chooses its replacement.
+    if (policyEditor && !CHECK_ACTIONS.includes(form.action)) {
+      setActionRefused(true);
+      return;
+    }
+
     const data = {
       enabled: form.enabled,
       action: form.action,
@@ -502,6 +513,19 @@ const GuardrailCheckDialog = ({
 
   const hideConfidence = providerMeta?.hideConfidence === true;
 
+  // A saved Mask stays visible so the rule reads as stored, but it is never
+  // offered as a new choice.
+  const savedMask = form.action === "mask";
+  const actionOptions = savedMask ? [...CHECK_ACTIONS, "mask"] : CHECK_ACTIONS;
+  let actionHelperText;
+  if (savedMask) {
+    actionHelperText = policyEditor
+      ? `${MASK_ACTION_WARNING} Policies accept Block, Warn or Log; choose one to save.`
+      : MASK_ACTION_WARNING;
+  } else if (actionRefused) {
+    actionHelperText = "Choose Block, Warn or Log.";
+  }
+
   return (
     <Dialog
       open={open}
@@ -536,11 +560,20 @@ const GuardrailCheckDialog = ({
             select
             label="Action"
             value={form.action}
-            onChange={(e) => setForm((p) => ({ ...p, action: e.target.value }))}
+            onChange={(e) => {
+              setActionRefused(false);
+              setForm((p) => ({ ...p, action: e.target.value }));
+            }}
             fullWidth
+            error={actionRefused}
+            helperText={actionHelperText}
           >
-            {ACTION_OPTIONS.map((a) => (
-              <MenuItem key={a} value={a}>
+            {actionOptions.map((a) => (
+              <MenuItem
+                key={a}
+                value={a}
+                disabled={!CHECK_ACTIONS.includes(a)}
+              >
                 {a.charAt(0).toUpperCase() + a.slice(1)}
               </MenuItem>
             ))}
