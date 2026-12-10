@@ -543,3 +543,23 @@ def test_a_preview_of_another_source_type_is_served_as_it_is():
     preview = {"input_preview": f"see {RECORDING_URL}"}
 
     assert gate.preview(item, dict(preview)) == preview
+
+
+@pytest.mark.parametrize(
+    "source_type",
+    [QueueItemSourceType.OBSERVATION_SPAN.value, QueueItemSourceType.TRACE.value],
+)
+def test_a_kept_items_preview_keeps_its_urls(source_type, monkeypatch):
+    # The span gate keeps the content (returns it unchanged), so the item's
+    # preview is served as it is, URLs included.
+    monkeypatch.setattr(
+        "model_hub.utils.eval_playground_span_context.span_for_run",
+        lambda span, *_args, **_kwargs: span,
+    )
+    gate = SourceRecordingGate()
+    item = type("Item", (), {"id": uuid.uuid4(), "source_type": source_type})()
+    content = {"span_attributes": {}, "metadata": {}}
+    preview = {"input_preview": f"see {RECORDING_URL}", "name": "call"}
+
+    assert gate.serve(item, content) is content
+    assert gate.preview(item, dict(preview)) == preview
