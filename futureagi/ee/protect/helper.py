@@ -125,8 +125,10 @@ class ProtectHelper:
         *,
         is_flash: bool,
         max_tokens: Optional[int] = None,
+        organization_id: object = None,
     ) -> List[Dict[str, Any]]:
-        """Build the chat messages payload for a protect evaluation."""
+        """Build the chat messages payload for a protect evaluation. Audio in
+        the platform's own bucket is read for ``organization_id`` only."""
         inp = inputs[0] if inputs else ""
         itype = (input_types[0] or "text").strip().lower() if input_types else "text"
 
@@ -149,6 +151,7 @@ class ProtectHelper:
             input_type=itype,
             input_value=inp or "",
             suffix_style=suffix,
+            organization_id=organization_id,
         )
 
     # -- Response parsing ----------------------------------------------------
