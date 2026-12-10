@@ -197451,15 +197451,6 @@
                     "type": "string",
                     "minLength": 1,
                     "x-nullable": true
-                },
-                "artifact_sources": {
-                    "title": "Artifact sources",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string",
-                        "minLength": 1
-                    },
-                    "x-nullable": true
                 }
             },
             "x-nullable": true
@@ -204259,6 +204250,15 @@
                     "title": "Inspected at",
                     "type": "string",
                     "minLength": 1,
+                    "x-nullable": true
+                },
+                "artifact_sources": {
+                    "title": "Artifact sources",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "minLength": 1
+                    },
                     "x-nullable": true
                 }
             },

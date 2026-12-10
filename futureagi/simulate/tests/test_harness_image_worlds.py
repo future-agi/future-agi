@@ -1353,7 +1353,10 @@ class TestHarnessImageWorldAPI:
             format="json",
         )
         assert resp_mcp.status_code == 201, resp_mcp.content
-        assert captured["mcp_tools"] == '[{"name":"list_orders","inputSchema":{"type":"object"}}]'
+        assert (
+            captured["mcp_tools"]
+            == '[{"name":"list_orders","inputSchema":{"type":"object"}}]'
+        )
         assert captured["openapi_spec"] is None
 
     @pytest.mark.parametrize(
