@@ -524,7 +524,7 @@ def test_scenarios_pass_rules_attempts_and_leak_prevention(
         created_at=now - timedelta(minutes=5)
     )
 
-    # Hosted-agent run (train) on sc_b, plus a previous hosted run for change_vs_previous.
+    # Hosted-agent run (train) on sc_b, plus an earlier hosted run.
     prev_run, prev_execs = _create_hosted_run(
         lock, scenario_keys=[sc_b], created_at=now - timedelta(hours=2)
     )
@@ -605,7 +605,7 @@ def test_scenarios_pass_rules_attempts_and_leak_prevention(
         "sentence": "Alpha missed",
     }
 
-    # 2. pass-rules/ (whole lock + hosted run delta)
+    # 2. pass-rules/ (whole lock + hosted run)
     pr_res = client.get(f"{base}/pass-rules/")
     assert pr_res.status_code == 200
     rules = {row["rule"]: row for row in pr_res.json()["results"]}
@@ -613,13 +613,13 @@ def test_scenarios_pass_rules_attempts_and_leak_prevention(
     assert rules["rule_alpha"]["checked"] == 4  # 2 outside + 2 hosted
     assert rules["rule_alpha"]["passed"] == 2
     assert rules["rule_alpha"]["common_sentence"] == "Alpha missed"
-    assert rules["rule_alpha"]["change_vs_previous"] is None
+    assert "change_vs_previous" not in rules["rule_alpha"]
 
     pr_hosted = client.get(f"{base}/pass-rules/?run=hr_{run.id}")
     assert pr_hosted.status_code == 200
     hosted_rules = {row["rule"]: row for row in pr_hosted.json()["results"]}
     assert hosted_rules["rule_alpha"]["pass_rate"] == 1.0
-    assert hosted_rules["rule_alpha"]["change_vs_previous"] == 1.0
+    assert "change_vs_previous" not in hosted_rules["rule_alpha"]
 
     # 3. attempts/ (list, filtering, leak check)
     att_res = client.get(f"{base}/attempts/")
@@ -846,7 +846,7 @@ def test_labelled_run_filters_and_checkpoint_narrowing(
         f"s_{s_untagged.id}"
     ]
 
-    # tr_<uuid> includes both checkpoints and computes change_vs_previous.
+    # tr_<uuid> includes both checkpoints.
     tr_attempts = client.get(f"{base}/attempts/?run=tr_{tr.id}")
     assert tr_attempts.status_code == 200
     refs = {r["attempt_ref"]: r for r in tr_attempts.json()["results"]}
@@ -861,11 +861,11 @@ def test_labelled_run_filters_and_checkpoint_narrowing(
         f"s_{s_ckpt2.id}"
     ]
 
-    # pass-rules change_vs_previous: prev_tr had 0.0, tr has 0.5 -> +0.5.
+    # pass-rules: tr has 1/2 pass rate and omits change_vs_previous.
     pr_res = client.get(f"{base}/pass-rules/?run=tr_{tr.id}")
     assert pr_res.status_code == 200
     assert pr_res.json()["results"][0]["pass_rate"] == 0.5
-    assert pr_res.json()["results"][0]["change_vs_previous"] == 0.5
+    assert "change_vs_previous" not in pr_res.json()["results"][0]
 
     # attempt_detail returns round, checkpoint, and tr_ run_ref.
     det = client.get(f"{base}/attempts/s_{s_ckpt2.id}/")
@@ -1513,12 +1513,12 @@ def test_ready_suite_all_endpoints_isolation_and_leak_prevention(
     assert sc_rows[sc_a]["category"] == "support"
     assert sc_rows[sc_a]["attempts"] == 2
 
-    # pass-rules/ with ?run=tr_ computes change_vs_previous and excludes leak.
+    # pass-rules/ with ?run=tr_ excludes leak and omits change_vs_previous.
     pr_res = client.get(f"{base}/pass-rules/?run=tr_{tr.id}")
     assert pr_res.status_code == 200
     assert pr_res.json()["results"][0]["rule"] == "r_ready"
     assert pr_res.json()["results"][0]["pass_rate"] == 1.0
-    assert pr_res.json()["results"][0]["change_vs_previous"] == 1.0
+    assert "change_vs_previous" not in pr_res.json()["results"][0]
 
     # attempts/ with ?run=tr_&checkpoint= and ?run=untagged.
     tr_att = client.get(f"{base}/attempts/?run=tr_{tr.id}&checkpoint=ckpt-1")
