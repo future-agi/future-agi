@@ -1069,6 +1069,8 @@ _SYMBOLIC_MATH_MAX_EXPONENT = 64
 _SYMBOLIC_MATH_MAX_BASE = 10**6
 _SYMBOLIC_MATH_MAX_BITS = 4096
 _SYMBOLIC_MATH_MAX_STEPS = 1000
+# A value shown in a reason longer than this is shortened in the middle.
+_SYMBOLIC_MATH_SHOWN_CHARS = 40
 
 # Delimiters that may wrap a whole answer, longest first.
 _SYMBOLIC_MATH_WRAPPERS = (("$$", "$$"), ("$", "$"), ("\\(", "\\)"), ("\\[", "\\]"))
@@ -1320,10 +1322,16 @@ def _symbolic_math_value(value: Any, name: str) -> tuple[Fraction | None, str | 
 
 
 def _symbolic_math_format(value: Fraction) -> str:
-    """Show a Fraction as an integer when it is whole, else as p/q."""
+    """Show a Fraction as an integer when it is whole, else as p/q. A value
+    longer than _SYMBOLIC_MATH_SHOWN_CHARS is shortened in the middle, with
+    its length, so a reason stays short."""
     if value.denominator == 1:
-        return str(value.numerator)
-    return f"{value.numerator}/{value.denominator}"
+        text = str(value.numerator)
+    else:
+        text = f"{value.numerator}/{value.denominator}"
+    if len(text) <= _SYMBOLIC_MATH_SHOWN_CHARS:
+        return text
+    return f"{text[:20]}...{text[-12:]} ({len(text)} characters)"
 
 
 def calculate_symbolic_math(

@@ -123,6 +123,26 @@ def test_reason_shows_exact_values(output, expected, reason, via_wrapper):
 
 
 @BOTH_PATHS
+def test_reason_shortens_a_long_value(via_wrapper):
+    long_value = "7" + "0" * 150
+    score, reason = _score(long_value, "1", via_wrapper)
+    assert score == 0.0
+    assert reason == f"Not equal: {'7' + '0' * 19}...{'0' * 12} (151 characters) != 1"
+
+
+@BOTH_PATHS
+@pytest.mark.parametrize(
+    "deep",
+    ["(" * 240 + "1" + ")" * 240, "-" * 499 + "1"],
+    ids=["nested-parentheses", "minus-chain"],
+)
+def test_deeply_nested_input_scores_zero_without_raising(deep, via_wrapper):
+    score, reason = _score(deep, "1", via_wrapper)
+    assert score == 0.0
+    assert reason.startswith("Cannot evaluate symbolic math: output: ")
+
+
+@BOTH_PATHS
 @pytest.mark.parametrize(("output", "expected", "fragment"), REFUSED_CASES)
 def test_refused_input_scores_zero_without_raising(
     output, expected, fragment, via_wrapper
