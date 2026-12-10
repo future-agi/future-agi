@@ -1373,6 +1373,8 @@ import type {
   RlRunApi,
   RlRunEpisodesApi,
   RlRunRequestApi,
+  RlTrainingRunFinishApi,
+  RlTrainingRunFinishRequestApi,
   RollbackPlanRequestApi,
   RootSpansResponseApi,
   RunAnalyticsV3ResponseApi,
@@ -96904,6 +96906,51 @@ export const simulateApiRlV1RunsEpisodesList = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type simulateApiRlV1TrainingRunsFinishCreateResponse200 = {
+  data: RlTrainingRunFinishApi;
+  status: 200;
+};
+
+export type simulateApiRlV1TrainingRunsFinishCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiRlV1TrainingRunsFinishCreateResponseSuccess =
+  simulateApiRlV1TrainingRunsFinishCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlV1TrainingRunsFinishCreateResponseError =
+  simulateApiRlV1TrainingRunsFinishCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlV1TrainingRunsFinishCreateResponse =
+  | simulateApiRlV1TrainingRunsFinishCreateResponseSuccess
+  | simulateApiRlV1TrainingRunsFinishCreateResponseError;
+
+export const getSimulateApiRlV1TrainingRunsFinishCreateUrl = () => {
+  return `/simulate/api/rl/v1/training_runs/finish/`;
+};
+
+/**
+ * Mark a labelled training run finished and optionally start its held-out evaluation.
+ */
+export const simulateApiRlV1TrainingRunsFinishCreate = async (
+  rlTrainingRunFinishRequestApi: RlTrainingRunFinishRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiRlV1TrainingRunsFinishCreateResponse> => {
+  return apiMutator<simulateApiRlV1TrainingRunsFinishCreateResponse>(
+    getSimulateApiRlV1TrainingRunsFinishCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(rlTrainingRunFinishRequestApi),
     },
   );
 };
