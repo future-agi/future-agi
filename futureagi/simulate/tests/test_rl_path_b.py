@@ -2940,3 +2940,53 @@ def test_episodes_endpoint_returns_pagination_metadata_and_pages_past_default_li
     assert full_page["total"] == 110
     assert full_page["has_more"] is False
     assert full_page["next_offset"] is None
+
+
+def test_episodes_pagination_tiebreaks_by_id_across_page_boundary(finished):
+    from django.utils import timezone
+
+    from simulate.models import CallExecution
+
+    run, _ = finished
+    first_exec = run.scenario_executions.order_by("trial_index", "id").first()
+    assert first_exec is not None
+    template_call = CallExecution.objects.get(id=first_exec.call_execution_id)
+    scenario = first_exec.source_scenario
+    exec_cls = first_exec.__class__
+
+    exec_cls.no_workspace_objects.filter(job=run).delete()
+    tied_ts = timezone.now()
+    created_ids = []
+    for idx in range(4):
+        template_call.pk = None
+        template_call.id = uuid.uuid4()
+        template_call.save()
+        created = exec_cls.no_workspace_objects.create(
+            job=run,
+            source_scenario=scenario,
+            execution_key=f"{scenario.scenario_key}-tied-{idx}",
+            trial_index=idx + 1,
+            call_execution=template_call,
+        )
+        created_ids.append(created.id)
+    exec_cls.no_workspace_objects.filter(id__in=created_ids).update(created_at=tied_ts)
+
+    expected_episode_ids = [
+        str(cid)
+        for cid in exec_cls.no_workspace_objects.filter(job=run)
+        .order_by("source_scenario__scenario_key", "trial_index", "id")
+        .values_list("call_execution_id", flat=True)
+    ]
+
+    page0 = rl_runs.episodes_page(run, limit=2, offset=0)
+    page1 = rl_runs.episodes_page(run, limit=2, offset=2)
+    ep_ids_0 = [ep["episode_id"] for ep in page0["episodes"]]
+    ep_ids_1 = [ep["episode_id"] for ep in page1["episodes"]]
+    assert len(ep_ids_0) == 2
+    assert len(ep_ids_1) == 2
+    assert set(ep_ids_0).isdisjoint(set(ep_ids_1))
+    assert ep_ids_0 + ep_ids_1 == expected_episode_ids
+
+    slice0 = [ep["episode_id"] for ep in rl_runs.episodes(run, limit=2, offset=0)]
+    slice1 = [ep["episode_id"] for ep in rl_runs.episodes(run, limit=2, offset=2)]
+    assert slice0 + slice1 == expected_episode_ids

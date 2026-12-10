@@ -702,7 +702,7 @@ def _episodes_slice(
                 "call_execution_id", "role", "content", "tool_calls", "created_at"
             ),
         ),
-    ).order_by("source_scenario__scenario_key", "trial_index")[
+    ).order_by("source_scenario__scenario_key", "trial_index", "id")[
         effective_offset : effective_offset + effective_limit
     ]
     return [
