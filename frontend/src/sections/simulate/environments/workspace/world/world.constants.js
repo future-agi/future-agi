@@ -27,6 +27,7 @@ export const WORLD_FACTS_COPY = {
 
 export const TOOL_STATUS_ORDER = [
   "simulated",
+  "surface",
   "in_process",
   "unsupported",
   "unknown",
@@ -36,6 +37,10 @@ const TOOL_STATUS_GROUP = {
   simulated: {
     label: "Simulated",
     note: "The test world answers these calls during a run.",
+  },
+  surface: {
+    label: "Simulated surface",
+    note: "These actions drive the simulated browser or desktop surface.",
   },
   in_process: {
     label: "Runs inside the agent",
@@ -196,14 +201,35 @@ function withTypedColumns(tables = [], columns) {
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 export const WORLD_STRIP_COPY = {
-  summary: (agent, total, answered) => {
+  summary: (
+    agent,
+    total,
+    answered,
+    { surfaceCount = 0, worldSurface = null } = {},
+  ) => {
     const who = agent ? `Agent ${agent}` : "Your agent";
     if (!total) return `${who} calls no tools.`;
-    if (answered === total)
-      return `${who} calls ${plural(total, "tool")}; the world answers every one.`;
+    if (worldSurface && (surfaceCount > 0 || answered === 0)) {
+      const surfaceWord =
+        worldSurface.works_by === "screen" || worldSurface.kind === "desktop"
+          ? "desktop"
+          : "browser";
+      const actionCount = surfaceCount || total;
+      const base = `${plural(actionCount, `${surfaceWord} action`)} run against simulated sites.`;
+      if (answered > 0) {
+        return `${base} The world answers ${plural(answered, "additional tool")}.`;
+      }
+      return base;
+    }
+    const effectiveTotal = Math.max(0, total - surfaceCount);
+    if (effectiveTotal === 0) {
+      return `${plural(surfaceCount, "surface action")} run against simulated sites.`;
+    }
+    if (answered === effectiveTotal)
+      return `${who} calls ${plural(effectiveTotal, "tool")}; the world answers every one.`;
     if (!answered)
-      return `${who} calls ${plural(total, "tool")}; the world answers none of them.`;
-    return `${who} calls ${plural(total, "tool")}; the world answers ${answered} of them.`;
+      return `${who} calls ${plural(effectiveTotal, "tool")}; the world answers none of them.`;
+    return `${who} calls ${plural(effectiveTotal, "tool")}; the world answers ${answered} of them.`;
   },
   kind: "Simulated",
   kindTip:
@@ -228,6 +254,10 @@ export const WORLD_CARD_COPY = {
     simulated: {
       word: "Simulated",
       note: "Answered by the world: reads and writes its seeded data, consistent across every call in a run.",
+    },
+    surface: {
+      word: "Simulated surface",
+      note: "Runs against simulated browser or desktop sites, reset between trials.",
     },
     in_process: {
       word: "Runs inside the agent",

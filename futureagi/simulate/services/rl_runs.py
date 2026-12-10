@@ -227,11 +227,11 @@ def _authored_lock(
                 f"Environment {env_name!r} is not on release digest {release_digest!r}.",
                 409,
             )
-        if len({lock.suite_version_id for lock in matches}) > 1:
+        if len(matches) > 1:
             raise _refuse(
                 "lock_mismatch",
                 f"Environment {env_name!r} has multiple active locks for release digest"
-                f" {release_digest!r} with different suites; pass"
+                f" {release_digest!r}; pass"
                 " '<env_digest>:<suite_digest>' or 'lock_id' to select one.",
                 409,
             )
@@ -494,9 +494,7 @@ def forget_ended_policy_keys() -> int:
         .values_list("payload__metadata__policy_endpoint__secret", flat=True)
     )
     in_use = live_eval_secrets | live_job_secrets
-    to_delete = [
-        name for name in set(ended_jobs + ended_evals) if name not in in_use
-    ]
+    to_delete = [name for name in set(ended_jobs + ended_evals) if name not in in_use]
     if not to_delete:
         return 0
     deleted, _ = stored.filter(name__in=to_delete).delete()

@@ -218,7 +218,9 @@ def test_episode_log_and_sub_goal_reasons_fetched_on_commit_not_relayed(
     )
     assert rl_sessions.fetch_episode_log(test_sid) is True
     test_session = RlSession.no_workspace_objects.get(id=test_sid)
-    assert "sub_goal_reasons" not in ((test_session.grading or {}).get("observations") or {})
+    assert "sub_goal_reasons" not in (
+        (test_session.grading or {}).get("observations") or {}
+    )
 
     # Ready-made catalogue sessions (locked_version is None) fail closed for sub_goal_reasons.
     ready_sid = _open(trainer)
@@ -339,7 +341,9 @@ def test_terminal_hosted_run_starts_auto_evaluation_and_key_survives_sweep(
     eval_row.ended_at = timezone.now()
     eval_row.save(update_fields=["state", "ended_at"])
     assert rl_runs.forget_ended_policy_keys() == 1
-    assert not HostedHarnessSecret.no_workspace_objects.filter(name=secret_name).exists()
+    assert not HostedHarnessSecret.no_workspace_objects.filter(
+        name=secret_name
+    ).exists()
 
 
 def test_terminal_hosted_run_records_daily_cap_message(
@@ -484,11 +488,15 @@ def test_boot_non_json_502_logs_refusal_and_raises_sandbox_serve_failed(
         def json(self):
             raise ValueError("Expecting value: line 1 column 1 (char 0)")
 
-    monkeypatch.setattr(rl_sessions.requests, "post", lambda url, **kw: _NonJsonResponse())
+    monkeypatch.setattr(
+        rl_sessions.requests, "post", lambda url, **kw: _NonJsonResponse()
+    )
     with capture_logs() as logs:
         sid = _open(trainer)
         _create(trainer, sid, {"split": "train", "index": 0})
-        response = _call(trainer, "post", "/create", sid, {"split": "train", "index": 0})
+        response = _call(
+            trainer, "post", "/create", sid, {"split": "train", "index": 0}
+        )
 
     assert response.status_code == 410
     assert response.json()["error"] == "sandbox_serve_failed"
