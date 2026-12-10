@@ -81,6 +81,7 @@ from accounts.utils import (
     generate_password,
     persist_pending_org_invite,
     refresh_pending_invite_expiration,
+    removed_membership_refusal,
     resolve_org,
     resolve_org_role,
     workspace_invite_has_deactivated_account,
@@ -512,11 +513,32 @@ class WorkspaceInviteAPIView(APIView):
                         email=email, organization=organization
                     )
 
-                    # Reactivate org membership if it was deactivated
-                    # (e.g. user was deactivated then re-invited).
+                    # A membership that was removed or deactivated in this
+                    # organization comes back only through Reactivate or an
+                    # organization Admin's invite, which check who may restore
+                    # it and at what level. Only a membership still waiting
+                    # on a pending invite is handled here.
+                    refusal_code = removed_membership_refusal(
+                        target_user, organization, email
+                    )
+                    if refusal_code is not None:
+                        logger.info(
+                            "workspace_invite_refused_removed_membership",
+                            user_id=str(target_user.id),
+                            invite_expired=refusal_code == "INVITE_PENDING_EXPIRED",
+                        )
+                        errors.append(
+                            {
+                                "email": email,
+                                "error": get_error_message(refusal_code),
+                            }
+                        )
+                        continue
+
+                    # Activate the org membership of a pending invitee.
                     # Without this, login returns requires_org_setup=True.
                     org_mem = OrganizationMembership.all_objects.filter(
-                        user=target_user, organization=organization
+                        user=target_user, organization=organization, deleted=False
                     ).first()
                     if org_mem and not org_mem.is_active:
                         org_mem.is_active = True
