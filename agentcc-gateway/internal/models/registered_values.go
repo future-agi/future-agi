@@ -8,18 +8,25 @@ import (
 
 // ContainsRegisteredValue reports whether body holds a credential registered
 // with AddConfigSecrets, either as supplied or as encoding/json writes it
-// inside a string. A handler that relays an upstream's error body as it came
-// uses it to answer with a fixed error instead when the body quotes one.
+// inside a string. Both spellings are the ones worked out at registration. A
+// handler that relays an upstream's error body as it came uses it to answer
+// with a fixed error instead when the body quotes one.
 func ContainsRegisteredValue(body []byte) bool {
 	if len(body) == 0 {
 		return false
 	}
 	for _, secret := range registeredSecrets() {
-		if containsSpelling(body, secret.raw) {
+		if secret.quotedIn(body) {
 			return true
 		}
 	}
 	return false
+}
+
+// quotedIn reports whether body holds the secret as supplied or, when that
+// spelling differs, as encoding/json writes it inside a string.
+func (s namedSecret) quotedIn(body []byte) bool {
+	return bytes.Contains(body, []byte(s.raw)) || (s.escaped != "" && bytes.Contains(body, []byte(s.escaped)))
 }
 
 // ContainsSecret reports whether body holds a credential registered with

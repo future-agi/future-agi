@@ -363,25 +363,6 @@ func rewriteRequestModel(body []byte, model string) ([]byte, error) {
 
 // ─── Native pass-through helpers (unchanged from original) ───────────────────
 
-// upstreamErrorWithheld is the message a caller gets, in its route's own error
-// format and with the upstream's status, in place of an upstream error body
-// that withholdUpstreamError holds back. Nothing else from that body is sent.
-const upstreamErrorWithheld = "The provider returned an error whose details are not shown."
-
-// withholdUpstreamError reports whether an upstream error body a handler would
-// relay as it came must not reach the caller: it quotes a credential
-// registered with models.AddConfigSecrets, or one of the provider credentials
-// recorded for this request, such as the org's own provider key, as supplied
-// or JSON-escaped. When it does, the operator log records the request id, the
-// route and the upstream status, and nothing of the body.
-func withholdUpstreamError(rc *models.RequestContext, statusCode int, body []byte) bool {
-	if !rc.ContainsSecret(body) {
-		return false
-	}
-	slog.Warn("upstream error body withheld", "request_id", rc.RequestID, "route", rc.EndpointType, "upstream_status", statusCode)
-	return true
-}
-
 func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, ap providers.AnthropicNativeProvider, body []byte, headers map[string]string) {
 	var respBody []byte
 	var statusCode int
@@ -496,7 +477,11 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 		}
 		return callErr
 	}); err != nil {
-		writeAnthropicErrorFromError(w, err)
+		// The provider reports an upstream error status as an error carrying
+		// the upstream's text, with the status beside it. When that text
+		// quotes a credential (see withheldProviderError), the caller gets the
+		// same error with the fixed message instead.
+		writeAnthropicErrorFromError(w, withheldProviderError(rc, statusCode, err))
 		return
 	}
 

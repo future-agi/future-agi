@@ -48,17 +48,21 @@ func TestJSONEscapedSpelling(t *testing.T) {
 // A provider credential recorded for a request with AddLogSecrets, and never
 // registered, counts for that request only: as supplied or JSON-escaped, and
 // not when the body quotes only part of it, nothing of it, or is empty. A
-// credential registered with AddConfigSecrets counts for every request.
+// credential registered with AddConfigSecrets counts for every request. A
+// recorded value shorter than minSecretLen once trimmed never counts, however
+// long it is with its surrounding spaces.
 func TestRequestContextContainsSecret(t *testing.T) {
 	registered := "contains-secret-registered&fixture-" + strings.Repeat("3", 16)
 	AddConfigSecrets(registered)
 	orgKey := "contains-secret-org-key&fixture-" + strings.Repeat("4", 16)
 	// encoding/json writes '&' as a backslash, then u0026.
 	escaped := strings.ReplaceAll(orgKey, "&", `\`+"u0026")
+	// Eleven bytes as recorded, seven once trimmed.
+	const padded = "  abc1234  "
 
 	rc := AcquireRequestContext()
 	defer rc.Release()
-	rc.AddLogSecrets(orgKey)
+	rc.AddLogSecrets(orgKey, padded)
 	other := AcquireRequestContext()
 	defer other.Release()
 
@@ -76,6 +80,8 @@ func TestRequestContextContainsSecret(t *testing.T) {
 		{"registered value", rc, []byte(`{"error":{"message":"key ` + registered + ` was refused"}}`), true},
 		{"org key on another request", other, []byte(`{"error":{"message":"key ` + orgKey + ` was refused"}}`), false},
 		{"registered value on another request", other, []byte(`{"error":{"message":"key ` + registered + ` was refused"}}`), true},
+		{"value short once trimmed", rc, []byte(`{"error":{"message":"key abc1234 was refused"}}`), false},
+		{"value short once trimmed, with its spaces", rc, []byte(`{"error":{"message":"key ` + padded + ` was refused"}}`), false},
 	} {
 		if got := tc.rc.ContainsSecret(tc.body); got != tc.want {
 			t.Errorf("%s: ContainsSecret = %v, want %v", tc.name, got, tc.want)

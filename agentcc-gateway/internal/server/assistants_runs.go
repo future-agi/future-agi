@@ -33,10 +33,14 @@ func (h *Handlers) proxyRunCall(w http.ResponseWriter, ctx context.Context, rc *
 	var respBody []byte
 	var status int
 	var respHeaders http.Header
+	// The upstream status the provider returned with its error, if it
+	// returned one; Process can also fail after a call that succeeded.
+	var errStatus int
 	err := h.engine.Process(ctx, rc, func(callCtx context.Context, callRC *models.RequestContext) error {
 		var callErr error
 		respBody, status, respHeaders, callErr = ap.ProxyAssistantsRequest(callCtx, http.MethodPost, upstreamPath, body, nil)
 		if callErr != nil {
+			errStatus = status
 			return callErr
 		}
 		if status >= http.StatusBadRequest {
@@ -48,7 +52,7 @@ func (h *Handlers) proxyRunCall(w http.ResponseWriter, ctx context.Context, rc *
 		return nil
 	})
 	if err != nil {
-		models.WriteErrorFromError(w, err)
+		models.WriteErrorFromError(w, withheldProviderError(rc, errStatus, err))
 		return
 	}
 	h.writeAssistantsResponse(w, rc, respBody, status, respHeaders)
@@ -65,10 +69,10 @@ func (h *Handlers) relayRunStream(w http.ResponseWriter, ctx context.Context, rc
 		h.engine.RunPostPlugins(pluginCtx, rc)
 	}
 
-	stream, _, respHeaders, err := ap.StreamAssistantsRequest(ctx, http.MethodPost, upstreamPath, body, nil)
+	stream, status, respHeaders, err := ap.StreamAssistantsRequest(ctx, http.MethodPost, upstreamPath, body, nil)
 	if err != nil {
 		rc.AddError(err)
-		models.WriteErrorFromError(w, err)
+		models.WriteErrorFromError(w, withheldProviderError(rc, status, err))
 		finalize(false)
 		return
 	}
@@ -241,11 +245,10 @@ func assistantsStreamErrorEvent(apiErr *models.APIError) []byte {
 
 // writeAssistantsResponse writes a relayed Assistants response. An error body
 // that quotes a credential (see withholdUpstreamError) is not relayed: the
-// caller gets the same status with a fixed message.
+// caller gets the same status with a fixed message, and none of the
+// upstream's headers.
 func (h *Handlers) writeAssistantsResponse(w http.ResponseWriter, rc *models.RequestContext, respBody []byte, statusCode int, respHeaders http.Header) {
 	h.setAgentccHeaders(w, rc)
-	forwardAssistantsHeaders(w, rc, respHeaders)
-	w.Header().Set("Content-Type", "application/json")
 	if statusCode == 0 {
 		statusCode = http.StatusOK
 	}
@@ -258,6 +261,8 @@ func (h *Handlers) writeAssistantsResponse(w http.ResponseWriter, rc *models.Req
 		})
 		return
 	}
+	forwardAssistantsHeaders(w, rc, respHeaders)
+	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(statusCode)
 	w.Write(respBody)
 }

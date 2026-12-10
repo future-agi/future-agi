@@ -306,7 +306,11 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 		}
 		return callErr
 	}); err != nil {
-		writeGenAIErrorFromError(w, err)
+		// The provider reports an upstream error status as an error carrying
+		// the upstream's text, with the status beside it. When that text
+		// quotes a credential (see withheldProviderError), the caller gets the
+		// same error with the fixed message instead.
+		writeGenAIErrorFromError(w, withheldProviderError(rc, statusCode, err))
 		return
 	}
 
