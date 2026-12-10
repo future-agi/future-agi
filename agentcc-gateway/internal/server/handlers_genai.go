@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
+	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
@@ -134,6 +135,17 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 	h.applyOrgModelDatabaseOverrides(orgCfg, rc)
 	h.applyOrgModelMapOverrides(orgCfg, rc)
 
+	// Same alias resolution and access-group check as the other model routes,
+	// before any provider is resolved.
+	requestedModel := rc.Model
+	if !h.enforceGenAIAccessGroups(w, r, rc) {
+		return
+	}
+	if rc.Model != requestedModel {
+		// An alias was resolved: the provider must get the model it names.
+		model = providers.ResolveModelName(rc.Model)
+	}
+
 	provider, upstreamModel, err := h.resolveProviderWithOrgFallback(ctx, rc, orgID, orgCfg, rc.Model)
 	if err != nil {
 		writeGenAIErrorFromError(w, err)
@@ -239,6 +251,39 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 	case "streamGenerateContent":
 		h.handleGenAIStreamViaCanonical(ctx, w, rc, provider, translator, canonicalReq)
 	}
+}
+
+// enforceGenAIAccessGroups resolves a model alias in the key's access groups
+// and checks the resolved model against them. On denial it writes a GenAI-format
+// 403 and returns false. A key with no groups, or a gateway with no groups
+// configured, is not restricted.
+func (h *Handlers) enforceGenAIAccessGroups(w http.ResponseWriter, r *http.Request, rc *models.RequestContext) bool {
+	if middleware.IsLicenseAuthorized(r.Context()) && rc.Metadata["key_access_groups"] == "" {
+		rc.Metadata["key_access_groups"] = "internal"
+		rc.Metadata["key_type"] = "internal"
+	}
+
+	keyGroups := splitCSV(rc.Metadata["key_access_groups"])
+	if h.accessGroupChecker.IsEnabled() && len(keyGroups) > 0 {
+		resolved := h.accessGroupChecker.ResolveAlias(rc.Model, keyGroups)
+		if resolved != rc.Model {
+			rc.RequestedModel = rc.Model
+			rc.SetMetadata("model_alias", rc.Model)
+			rc.Model = resolved
+		}
+		matchedGroup, allowed := h.accessGroupChecker.Check(rc.Model, keyGroups)
+		if !allowed {
+			desc := h.accessGroupChecker.DescribeAllowed(keyGroups)
+			genaifmt.WriteAPIError(w, models.ErrForbidden(
+				fmt.Sprintf("Model %q is not available for this API key. %s", rc.Model, desc)))
+			return false
+		}
+		if matchedGroup != "" {
+			rc.SetMetadata("access_group_matched", matchedGroup)
+		}
+	}
+	rc.Flags.AccessGroupModel = rc.Model
+	return true
 }
 
 // ─── Native pass-through helpers ─────────────────────────────────────────────
