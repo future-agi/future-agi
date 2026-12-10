@@ -143,9 +143,11 @@ def _call_voice_calls(monkeypatch, events, deadline):
     }
     request.query_params = dict(request.validated_query_data)
     monkeypatch.setattr(
-        trace_view.Project.objects,
-        "get",
-        lambda *_args, **_kwargs: events.append("postgres_scope") or object(),
+        trace_view,
+        "_project_queryset_for_request",
+        lambda _request: SimpleNamespace(
+            get=lambda **_kwargs: events.append("postgres_scope") or object(),
+        ),
     )
     monkeypatch.setattr(
         trace_view, "bind_request_my_annotations_principal", lambda _r, filters: filters

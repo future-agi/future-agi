@@ -18,6 +18,7 @@ from accounts.serializers.contracts import (
     OrganizationSwitchResponseSerializer,
 )
 from accounts.services.default_workspace import get_or_create_default_workspace
+from accounts.services.scope_selection import credential_organization_id
 from accounts.services.workspace_membership import resolve_org_membership
 from tfc.constants.roles import RoleMapping
 from tfc.utils.api_contracts import validated_api_request, validated_request
@@ -102,15 +103,20 @@ class OrganizationSelectionView(APIView):
         }
     )
     def get(self, request, *args, **kwargs):
-        """Get all organizations the user has access to."""
+        """List organizations available to this session or key."""
+        bound_id = credential_organization_id(request)
         try:
             user = request.user
-            auth_scope = getattr(request, "auth_scope", None)
-            if auth_scope is not None:
-                org = getattr(
-                    request, "organization", None
-                ) or Organization.objects.get(id=auth_scope.org_id)
+            if bound_id is not None:
+                org = Organization.objects.get(pk=bound_id)
                 membership = resolve_org_membership(user, org)
+                role = (
+                    membership.role if membership else user.get_organization_role(org)
+                )
+                if role is None:
+                    return self._gm.forbidden_response(
+                        "You don't have access to this organization"
+                    )
                 return self._gm.success_response(
                     {
                         "organizations": [
@@ -118,9 +124,7 @@ class OrganizationSelectionView(APIView):
                                 "id": str(org.id),
                                 "name": org.name,
                                 "display_name": org.display_name,
-                                "role": membership.role
-                                if membership
-                                else user.organization_role,
+                                "role": role,
                                 "level": membership.level_or_legacy
                                 if membership
                                 else None,
@@ -320,9 +324,10 @@ class SwitchOrganizationView(APIView):
             ws, created = get_or_create_default_workspace(organization, created_by=user)
             if not created:
                 return ws
-            # Ensure workspace membership
             org_role = user.get_organization_role(organization)
-            ws_role = RoleMapping.get_workspace_role(org_role or "Member")
+            if org_role is None:
+                return ws
+            ws_role = RoleMapping.get_workspace_role(org_role)
             WorkspaceMembership.no_workspace_objects.get_or_create(
                 workspace=ws,
                 user=user,
@@ -358,7 +363,7 @@ def get_current_organization(request):
     try:
         user = request.user
         # Use the org resolved by authentication (already handles priority)
-        if hasattr(request, "organization") and request.organization:
+        if hasattr(request, "organization"):
             selected_org = request.organization
             source = "resolved"
         else:
@@ -384,8 +389,8 @@ def get_current_organization(request):
                 selected_org = user.organization
                 source = "primary"
 
-        if selected_org:
-            membership = user.get_membership(selected_org)
+        membership = user.get_membership(selected_org) if selected_org else None
+        if membership is not None:
             return _gm.success_response(
                 {
                     "organization": {
@@ -394,8 +399,8 @@ def get_current_organization(request):
                         "display_name": selected_org.display_name,
                         "ws_enabled": selected_org.ws_enabled,
                     },
-                    "role": membership.role if membership else user.organization_role,
-                    "level": membership.level_or_legacy if membership else None,
+                    "role": membership.role,
+                    "level": membership.level_or_legacy,
                     "source": source,
                 }
             )

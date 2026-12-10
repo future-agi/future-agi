@@ -1,10 +1,19 @@
 """Customer harness inputs, kept in the upload bucket under prefixes it never serves anonymously."""
 
 import io
+from datetime import timedelta
 
 from django.conf import settings
 
-from tfc.utils.storage_client import PRIVATE_PREFIXES, ensure_bucket, get_storage_client
+from tfc.utils.storage_client import (
+    DEFAULT_PRESIGN_EXPIRY,
+    PRIVATE_PREFIXES,
+    ensure_bucket,
+    get_presigned_object_url,
+    get_storage_client,
+)
+
+TRIAL_MEDIA_PREFIX = "harness-trial-media/"
 
 
 def _private(key: str) -> str:
@@ -36,3 +45,12 @@ def read_private(key: str) -> bytes:
 
 def remove_private(key: str) -> None:
     get_storage_client().remove_object(settings.UPLOAD_BUCKET_NAME, key)
+
+
+def presigned_private_url(
+    key: str, *, expires: timedelta = DEFAULT_PRESIGN_EXPIRY
+) -> str:
+    """Mint a short-lived signed read URL for an object under a private harness prefix."""
+    return get_presigned_object_url(
+        settings.UPLOAD_BUCKET_NAME, _private(key), expires=expires
+    )

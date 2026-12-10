@@ -2,15 +2,22 @@ from urllib.parse import urlencode
 
 import structlog
 from django.conf import settings
+from django.db.models import Q
 from django.http import HttpRequest, HttpResponseRedirect
 from rest_framework import serializers
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from integrations.models import ConnectionStatus, IntegrationConnection
+from accounts.permissions import RequiresUserSignIn
+from integrations.models import (
+    ORG_SCOPED_PLATFORMS,
+    ConnectionStatus,
+    IntegrationConnection,
+)
 from integrations.serializers.contracts import IntegrationEmptyRequestSerializer
 from integrations.services.github_app import (
+    can_manage_org_github,
     complete_github_install,
     start_github_install,
 )
@@ -25,6 +32,7 @@ from tfc.utils.api_serializers import (
     ApiErrorWithDetailsResponseSerializer,
     StrictInputSerializer,
 )
+from tfc.utils.base_model import workspace_scope_q
 
 logger = structlog.get_logger(__name__)
 
@@ -86,7 +94,8 @@ def _error(message: str, status_code: int, *, code: str | None = None) -> Respon
 
 
 class GitHubInstallView(APIView):
-    permission_classes = [IsAuthenticated]
+    # Linking an outside account needs the user's own sign-in.
+    permission_classes = [IsAuthenticated, RequiresUserSignIn]
 
     @validated_request(
         IntegrationEmptyRequestSerializer,
@@ -100,11 +109,13 @@ class GitHubInstallView(APIView):
         organization = getattr(request, "organization", None)
         workspace = getattr(request, "workspace", None)
         if (
-            not organization
-            or not workspace
-            or not request.user.can_write_to_workspace(workspace)
+            organization is None
+            or not can_manage_org_github(request.user, organization)
+            or (workspace is not None and workspace.organization_id != organization.id)
         ):
-            return _error("Workspace write access is required.", 403)
+            return _error(
+                "Organization admin access is required to connect GitHub.", 403
+            )
         try:
             install_url = start_github_install(
                 organization=organization, workspace=workspace, user=request.user
@@ -173,7 +184,7 @@ class GitHubInstallCompleteResponseSerializer(serializers.Serializer):
 class GitHubInstallCompleteView(APIView):
     """The signed-in user finishes the install GitHub redirected them back from."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RequiresUserSignIn]
 
     @validated_request(
         GitHubInstallCompleteSerializer,
@@ -193,6 +204,7 @@ class GitHubInstallCompleteView(APIView):
                 code=data.get("code", ""),
                 installation_id=data.get("installation_id", ""),
                 user=request.user,
+                request_organization=getattr(request, "organization", None),
             )
         except SourceHostError as exc:
             logger.warning("github_install_complete_refused", code=exc.code)
@@ -212,10 +224,19 @@ def _source_connection(
 ) -> tuple[IntegrationConnection, SourceHost] | Response:
     organization = getattr(request, "organization", None)
     workspace = getattr(request, "workspace", None)
-    if not organization or not workspace:
+    if not organization:
+        return _error("Organization context is required.", 400)
+    if workspace is None and not request.user.has_global_workspace_access(organization):
         return _error("Workspace context is required.", 400)
+    if workspace is not None and workspace.organization_id != organization.id:
+        return _error("Workspace context is required.", 400)
+    scope = Q(platform__in=ORG_SCOPED_PLATFORMS)
+    if workspace is not None:
+        scope |= workspace_scope_q(IntegrationConnection, workspace)
     connection = IntegrationConnection.no_workspace_objects.filter(
-        pk=connection_id, organization=organization, workspace=workspace
+        scope,
+        pk=connection_id,
+        organization=organization,
     ).first()
     host = source_host(connection.platform) if connection else None
     if connection is None or host is None:

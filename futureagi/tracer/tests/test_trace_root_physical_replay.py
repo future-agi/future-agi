@@ -30,6 +30,19 @@ def _ensure_test_score_tenant_column():
     yield
 
 
+@pytest.fixture(autouse=True)
+def _organization_without_simulation_calls(monkeypatch):
+    """The trace lists ask whether the request's organization has a simulation
+    call, which decides whether a page's traces are read for the recording
+    gate. The organization here has no database behind it, so the lookup
+    answers as for one with no call (and, as the lookup does, for an unknown
+    one)."""
+    monkeypatch.setattr(
+        "simulate.utils.recording_visibility.organization_has_calls",
+        lambda organization, memo=None: organization is None,
+    )
+
+
 def make_builder(cls=TraceListQueryBuilderV2, *, days=7, **kwargs):
     scope = {} if "project_ids" in kwargs else {"project_id": PROJECT}
     return cls(
@@ -800,7 +813,7 @@ def test_public_project_version_content_identity_check(engine, drift):
         SimpleNamespace(data=content if params.get("content_physical_keys") else [])
     )
     with (
-        mock.patch("tracer.views.trace.ProjectVersion") as versions,
+        mock.patch("tracer.views.trace._project_version_queryset_for_request") as scope,
         mock.patch("tracer.views.trace.CustomEvalConfig") as configs,
         mock.patch(
             "tracer.views.trace.get_annotation_labels_for_project", return_value=[]
@@ -813,7 +826,7 @@ def test_public_project_version_content_identity_check(engine, drift):
             return_value=harness._bounded_page(light, total=1),
         ),
     ):
-        versions.objects.get.return_value = SimpleNamespace(project_id=PROJECT)
+        scope.return_value.get.return_value = SimpleNamespace(project_id=PROJECT)
         configs.objects.filter.return_value.select_related.return_value = []
         result = view._list_traces_clickhouse(
             request,
