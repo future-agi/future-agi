@@ -1658,9 +1658,7 @@ def test_an_unlinked_page_asks_one_provider_lookup_however_many_rows(
     assert len(run_checks) == 1
     lookups = _lookup_queries(captured)
     job_checks = [
-        lookup
-        for lookup in lookups
-        if HostedHarnessJob._meta.db_table in lookup["sql"]
+        lookup for lookup in lookups if HostedHarnessJob._meta.db_table in lookup["sql"]
     ]
     assert len(job_checks) == 1
     assert CallExecution._meta.db_table not in job_checks[0]["sql"]

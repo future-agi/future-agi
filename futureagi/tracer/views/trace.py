@@ -4906,8 +4906,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             and (
                 bool(span_evidence)
                 or (
-                    provider_call_id is not None
-                    and bool(str(provider_call_id).strip())
+                    provider_call_id is not None and bool(str(provider_call_id).strip())
                 )
                 or _names_a_provider_call_id(gate_attributes, gate_metadata)
             )

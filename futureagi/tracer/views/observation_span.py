@@ -1708,12 +1708,12 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         # detail does. A read that fails leaves the span unavailable.
         span_evidence = TraceSpanEvidence()
         if getattr(detail_read, "has_unserved_span_rows", False):
-            key = simulation_recordings.trace_evidence_key(
+            evidence_key = simulation_recordings.trace_evidence_key(
                 row["project_id"], row["trace_id"]
             )
             try:
                 evidence = simulation_recordings.read_trace_evidence(
-                    [key],
+                    [evidence_key],
                     execute=simulation_recordings.evidence_execute,
                     deadline=read_deadline,
                 )
@@ -1725,11 +1725,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 raise TraceDetailReadUnavailable(
                     "recording_evidence_unavailable"
                 ) from exc
-            if key in evidence.strict:
+            if evidence_key in evidence.strict:
                 span_evidence = TraceSpanEvidence(strict=True)
             else:
                 span_evidence = TraceSpanEvidence(
-                    elements=tuple(evidence.elements.get(key, ()))
+                    elements=tuple(evidence.elements.get(evidence_key, ()))
                 )
         # Where the evidence read serves the trace in strict mode, or the
         # organization is unknown and a stored row names anything, the span is
