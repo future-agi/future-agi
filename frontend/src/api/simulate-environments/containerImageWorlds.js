@@ -7,12 +7,28 @@ export const ACTIVE_IMAGE_WORLD_STORAGE_KEY =
 
 export const CONTAINER_IMAGE_RUNTIMES = Object.freeze([
   {
+    id: "auto",
+    label: "Detect automatically",
+  },
+  {
     id: "postgres_rest",
     label: "Postgres database + REST API",
   },
   {
+    id: "postgres_mcp",
+    label: "Postgres database + MCP server",
+  },
+  {
     id: "mysql_rest",
     label: "MySQL database + REST API",
+  },
+  {
+    id: "mysql_mcp",
+    label: "MySQL database + MCP server",
+  },
+  {
+    id: "sqlite_rest",
+    label: "SQLite database + REST API",
   },
   {
     id: "sqlite_mcp",
@@ -71,10 +87,17 @@ export const DEFAULT_NOT_READ_ITEMS = Object.freeze([
 ]);
 
 const RUNTIME_LABELS = Object.freeze({
+  auto: "Detect automatically",
   postgres_rest: "Postgres database + REST API",
   "postgres-rest": "Postgres database + REST API",
+  postgres_mcp: "Postgres database + MCP server",
+  "postgres-mcp": "Postgres database + MCP server",
   mysql_rest: "MySQL database + REST API",
   "mysql-rest": "MySQL database + REST API",
+  mysql_mcp: "MySQL database + MCP server",
+  "mysql-mcp": "MySQL database + MCP server",
+  sqlite_rest: "SQLite database + REST API",
+  "sqlite-rest": "SQLite database + REST API",
   sqlite_mcp: "SQLite database + MCP server",
   "sqlite-mcp": "SQLite database + MCP server",
 });

@@ -212,26 +212,24 @@ describe("ContainerImageForm (World from your image)", () => {
       ),
     ).toBeInTheDocument();
 
-    // All 3 supported runtimes available in Runtime select
+    // Detect automatically + all 6 supported runtimes available in Runtime select
     const runtimeSelect = screen.getByRole("combobox", { name: "Runtime" });
-    expect(runtimeSelect).toHaveTextContent("Postgres database + REST API");
+    expect(runtimeSelect).toHaveTextContent("Detect automatically");
     fireEvent.mouseDown(runtimeSelect);
     const listbox = screen.getByRole("listbox");
-    expect(
-      within(listbox).getByRole("option", {
-        name: "Postgres database + REST API",
-      }),
-    ).toBeInTheDocument();
-    expect(
-      within(listbox).getByRole("option", {
-        name: "MySQL database + REST API",
-      }),
-    ).toBeInTheDocument();
-    expect(
-      within(listbox).getByRole("option", {
-        name: "SQLite database + MCP server",
-      }),
-    ).toBeInTheDocument();
+    for (const label of [
+      "Detect automatically",
+      "Postgres database + REST API",
+      "Postgres database + MCP server",
+      "MySQL database + REST API",
+      "MySQL database + MCP server",
+      "SQLite database + REST API",
+      "SQLite database + MCP server",
+    ]) {
+      expect(
+        within(listbox).getByRole("option", { name: label }),
+      ).toBeInTheDocument();
+    }
     fireEvent.click(
       within(listbox).getByRole("option", {
         name: "SQLite database + MCP server",
@@ -366,7 +364,7 @@ describe("ContainerImageForm (World from your image)", () => {
 
     expect(inspectImageWorld).toHaveBeenCalledWith({
       image_ref: PINNED_IMAGE,
-      runtime: "postgres_rest",
+      runtime: "auto",
       name: "returns_desk",
     });
 
@@ -777,7 +775,7 @@ describe("ContainerImageForm (World from your image)", () => {
     expect(await screen.findByText("2. Tables (2)")).toBeInTheDocument();
     expect(inspectImageWorld).toHaveBeenNthCalledWith(2, {
       image_ref: PINNED_IMAGE,
-      runtime: "postgres_rest",
+      runtime: "auto",
       name: undefined,
       registry_auth: { username: "ci-bot", token: "ghp_secret_readonly" },
     });

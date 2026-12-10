@@ -65,7 +65,10 @@ def _sample_alk_inspection(
     )
     engine = {
         "postgres_rest": "postgres",
+        "postgres_mcp": "postgres",
         "mysql_rest": "mysql",
+        "mysql_mcp": "mysql",
+        "sqlite_rest": "sqlite",
         "sqlite_mcp": "sqlite",
     }.get(runtime, "sqlite")
     action_kind = "openapi" if runtime.endswith("_rest") else "mcp"
@@ -492,9 +495,25 @@ class TestImageRefRuntimeAndSlugValidation:
         row.refresh_from_db()
         assert row.resolved_image_digest == ecr_ref
 
-    @pytest.mark.parametrize("runtime", ["postgres_rest", "mysql_rest", "sqlite_mcp"])
-    def test_all_three_runtimes_are_supported(self, runtime):
+    @pytest.mark.parametrize(
+        "runtime",
+        [
+            "postgres_rest",
+            "postgres_mcp",
+            "mysql_rest",
+            "mysql_mcp",
+            "sqlite_rest",
+            "sqlite_mcp",
+        ],
+    )
+    def test_all_six_runtimes_are_supported(self, runtime):
         assert validate_runtime(runtime) == runtime
+
+    def test_auto_runtime_accepted_only_when_allowed(self):
+        assert validate_runtime("auto", allow_auto=True) == "auto"
+        with pytest.raises(HostedHarnessError) as exc:
+            validate_runtime("auto")
+        assert exc.value.code == "runtime_unsupported"
 
     @pytest.mark.parametrize(
         "runtime", ["oracle_rest", "mongo", "", "sqlite", "postgres"]
@@ -508,7 +527,10 @@ class TestImageRefRuntimeAndSlugValidation:
         assert payload["failed_stage"] == "detect_runtime"
         assert payload["supported_runtimes"] == [
             "postgres_rest",
+            "postgres_mcp",
             "mysql_rest",
+            "mysql_mcp",
+            "sqlite_rest",
             "sqlite_mcp",
         ]
         assert any(
@@ -1207,8 +1229,18 @@ class TestHarnessImageWorldAPI:
             assert resp.status_code == 403, f"{url}: {resp.content}"
             assert resp.json()["code"] == "viewer_read_only"
 
-    @pytest.mark.parametrize("runtime", ["postgres_rest", "mysql_rest", "sqlite_mcp"])
-    def test_all_three_runtimes_inspect_successfully(
+    @pytest.mark.parametrize(
+        "runtime",
+        [
+            "postgres_rest",
+            "postgres_mcp",
+            "mysql_rest",
+            "mysql_mcp",
+            "sqlite_rest",
+            "sqlite_mcp",
+        ],
+    )
+    def test_all_six_runtimes_inspect_successfully(
         self, auth_client, monkeypatch, runtime
     ):
         monkeypatch.setattr(
@@ -1227,6 +1259,25 @@ class TestHarnessImageWorldAPI:
         assert resp.json()["runtime"] == runtime
         assert resp.json()["status"] == "inspected"
 
+    def test_auto_runtime_persists_resolved_concrete_runtime(
+        self, auth_client, monkeypatch
+    ):
+        seen_runtimes: list[str] = []
+
+        def _fake_inspect(image_ref, rt):
+            seen_runtimes.append(rt)
+            return _sample_alk_inspection(image_ref=image_ref, runtime="sqlite_rest")
+
+        monkeypatch.setattr(harness_image_worlds, "_alk_inspect", _fake_inspect)
+        resp = auth_client.post(
+            f"{BASE}/inspect/",
+            {"image_ref": PINNED_IMAGE, "runtime": "auto"},
+            format="json",
+        )
+        assert resp.status_code == 201, resp.content
+        assert seen_runtimes == ["auto"]
+        assert resp.json()["runtime"] == "sqlite_rest"
+
     @pytest.mark.parametrize(
         ("code", "expected_status", "expected_stage", "extra_checks"),
         [
@@ -1244,7 +1295,10 @@ class TestHarnessImageWorldAPI:
                 {
                     "supported_runtimes": [
                         "postgres_rest",
+                        "postgres_mcp",
                         "mysql_rest",
+                        "mysql_mcp",
+                        "sqlite_rest",
                         "sqlite_mcp",
                     ]
                 },

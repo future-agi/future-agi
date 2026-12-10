@@ -53,9 +53,14 @@ from tfc.utils.ssrf_guard import (
 
 logger = structlog.get_logger(__name__)
 
+AUTO_RUNTIME = "auto"
+
 SUPPORTED_RUNTIMES: tuple[str, ...] = (
     HarnessImageWorldInspection.Runtime.POSTGRES_REST,
+    HarnessImageWorldInspection.Runtime.POSTGRES_MCP,
     HarnessImageWorldInspection.Runtime.MYSQL_REST,
+    HarnessImageWorldInspection.Runtime.MYSQL_MCP,
+    HarnessImageWorldInspection.Runtime.SQLITE_REST,
     HarnessImageWorldInspection.Runtime.SQLITE_MCP,
 )
 
@@ -695,17 +700,25 @@ def validate_pinned_image_ref(image_ref: str) -> str:
     return image_ref
 
 
-def validate_runtime(runtime: str) -> str:
+def validate_runtime(runtime: str, *, allow_auto: bool = False) -> str:
     """Validate that runtime is one of the supported container-image world runtimes."""
-    if not isinstance(runtime, str) or runtime not in SUPPORTED_RUNTIMES:
-        raise _stage_refusal(
-            "runtime_unsupported",
-            f"Unsupported runtime {runtime!r}. Supported runtimes: {', '.join(SUPPORTED_RUNTIMES)}.",
-            status_code=400,
-            failed_stage="detect_runtime",
-            extra_details={"supported_runtimes": list(SUPPORTED_RUNTIMES)},
-        )
-    return runtime
+    if isinstance(runtime, str):
+        if allow_auto and runtime == AUTO_RUNTIME:
+            return AUTO_RUNTIME
+        if runtime in SUPPORTED_RUNTIMES:
+            return runtime
+    supported = (
+        f"{AUTO_RUNTIME}, {', '.join(SUPPORTED_RUNTIMES)}"
+        if allow_auto
+        else ", ".join(SUPPORTED_RUNTIMES)
+    )
+    raise _stage_refusal(
+        "runtime_unsupported",
+        f"Unsupported runtime {runtime!r}. Supported runtimes: {supported}.",
+        status_code=400,
+        failed_stage="detect_runtime",
+        extra_details={"supported_runtimes": list(SUPPORTED_RUNTIMES)},
+    )
 
 
 def validate_release_name(name: str) -> str:
@@ -754,7 +767,10 @@ def _strip_examples(value: Any) -> Any:
 
 _RUNTIME_TO_SOURCE_ENGINE: dict[str, str] = {
     HarnessImageWorldInspection.Runtime.POSTGRES_REST: "postgres",
+    HarnessImageWorldInspection.Runtime.POSTGRES_MCP: "postgres",
     HarnessImageWorldInspection.Runtime.MYSQL_REST: "mysql",
+    HarnessImageWorldInspection.Runtime.MYSQL_MCP: "mysql",
+    HarnessImageWorldInspection.Runtime.SQLITE_REST: "sqlite",
     HarnessImageWorldInspection.Runtime.SQLITE_MCP: "sqlite",
 }
 
@@ -1584,7 +1600,7 @@ def inspect_image_world(
     are never persisted in the database, logged, or echoed in any response or error.
     """
     validated_ref = validate_pinned_image_ref(image_ref)
-    validated_runtime = validate_runtime(runtime)
+    validated_runtime = validate_runtime(runtime, allow_auto=True)
     resolved_name = validate_release_name(
         name if name is not None else _default_name_for_image(validated_ref)
     )
@@ -1603,6 +1619,16 @@ def inspect_image_world(
             raise _scrub_error(exc, secret_values) from exc
         raise
 
+    raw_resolved_runtime = _get(result, "runtime")
+    resolved_runtime_str = (
+        str(raw_resolved_runtime.value)
+        if hasattr(raw_resolved_runtime, "value")
+        else str(raw_resolved_runtime or "")
+    )
+    persisted_runtime = validate_runtime(
+        resolved_runtime_str or validated_runtime, allow_auto=False
+    )
+
     probe_source = str(_get(result, "probe_source") or "")
     resolved_image_digest = str(_get(result, "resolved_image_digest") or "")
     source_model = _get(result, "source_model")
@@ -1615,12 +1641,12 @@ def inspect_image_world(
         created_by=user if getattr(user, "is_authenticated", False) else None,
         name=resolved_name,
         image_ref=validated_ref,
-        runtime=validated_runtime,
+        runtime=persisted_runtime,
         probe_source=probe_source,
         resolved_image_digest=resolved_image_digest,
         status=HarnessImageWorldInspection.Status.INSPECTED,
         tables=_extract_tables(source_model, table_row_counts),
-        tools=_extract_tools(tool_definitions, source_model, runtime=validated_runtime),
+        tools=_extract_tools(tool_definitions, source_model, runtime=persisted_runtime),
         personal_data=_extract_personal_data(_get(result, "personal_data")),
         relationships=_extract_relationships(source_model),
         stages=_extract_stages(_get(result, "stages")),

@@ -223971,7 +223971,7 @@
                 },
                 "runtime": {
                     "title": "Runtime",
-                    "description": "Container world runtime (postgres_rest, mysql_rest, sqlite_mcp).",
+                    "description": "Container world runtime (auto, postgres_rest, postgres_mcp, mysql_rest, mysql_mcp, sqlite_rest, sqlite_mcp).",
                     "type": "string",
                     "maxLength": 64
                 },

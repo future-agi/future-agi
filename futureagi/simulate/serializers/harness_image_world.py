@@ -59,7 +59,10 @@ class HarnessImageWorldInspectRequestSerializer(serializers.Serializer):
         max_length=64,
         trim_whitespace=True,
         allow_blank=True,
-        help_text="Container world runtime (postgres_rest, mysql_rest, sqlite_mcp).",
+        help_text=(
+            "Container world runtime (auto, postgres_rest, postgres_mcp, "
+            "mysql_rest, mysql_mcp, sqlite_rest, sqlite_mcp)."
+        ),
     )
     name = serializers.RegexField(
         RELEASE_NAME_REGEX,
