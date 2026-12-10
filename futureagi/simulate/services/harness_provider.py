@@ -2864,7 +2864,7 @@ class HostedHarnessProvider:
         if build.payload is None:
             release_image_world_claim(inspection)
             return Response(
-                api_error_envelope(
+                build_error_envelope(
                     "Container image build payload was not prepared.",
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                     code="build_payload_missing",
