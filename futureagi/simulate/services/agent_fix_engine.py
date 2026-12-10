@@ -636,8 +636,8 @@ def _finished_earlier(
 ) -> HostedHarnessJob | None:
     """The same check, finished by a failed fix this one retries: the user paid for it
     once, so it is read again instead of run again. Same label (or the label the engine asked
-    again under), versions, scenarios, trials and parallelism; a run that failed or was
-    canceled is run again."""
+    again under), versions, scenarios, trials, parallelism, and usable trial results; a run
+    that failed, was canceled, or ended with too many errored trials is run again."""
     earlier = fix_lineage(fix_run)[1:]
     picks = options.get("picks")
     if not earlier or picks is None:

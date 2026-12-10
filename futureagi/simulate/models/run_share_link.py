@@ -20,9 +20,11 @@ class SimulationRunShareLink(BaseModel):
     """Read-only share token resolving a finished simulation TestExecution."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    # No DB FK constraint so creating this table takes no SHARE ROW EXCLUSIVE lock on simulate_test_execution.
     test_execution = models.ForeignKey(
         "simulate.TestExecution",
         on_delete=models.CASCADE,
+        db_constraint=False,
         related_name="share_links",
     )
     organization = models.ForeignKey(

@@ -15035,8 +15035,10 @@ export const getAgentccGatewaysUpdateMcpGuardrailsUrl = (id: string) => {
 };
 
 /**
- * Stateless proxy to the Go gateway (configured via env vars).
-No DB model — returns a virtual singleton gateway with live health.
+ * Text the config cannot store is refused before anything is written:
+a NUL character, or text that is not valid UTF-8 (a lone surrogate),
+in a key or a value.
+ * @summary Save the org's MCP guardrail settings.
  */
 export const agentccGatewaysUpdateMcpGuardrails = async (
   id: string,

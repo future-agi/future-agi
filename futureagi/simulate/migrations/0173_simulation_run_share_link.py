@@ -75,6 +75,7 @@ class Migration(migrations.Migration):
                 (
                     "test_execution",
                     models.ForeignKey(
+                        db_constraint=False,
                         on_delete=django.db.models.deletion.CASCADE,
                         related_name="share_links",
                         to="simulate.testexecution",

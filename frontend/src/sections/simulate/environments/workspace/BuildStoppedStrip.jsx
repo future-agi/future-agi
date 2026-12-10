@@ -188,6 +188,7 @@ export default function BuildStoppedStrip({
           >
             <LogExcerpt
               log={buildLog}
+              defaultOpen
               onViewAll={onOpenLogs}
               fallbackText={rawDetailText || null}
               fallbackHeading={C.logTitle(

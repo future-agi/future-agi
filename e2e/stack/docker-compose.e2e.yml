@@ -123,6 +123,10 @@ services:
       LIVE_VIEW_BACKEND_LOG_PATH: ${LIVE_VIEW_BACKEND_LOG_PATH:-/tmp/futureagi-e2e-backend.log}
       HARNESS_FAKE_GUEST_BASE_URL: ${HARNESS_FAKE_GUEST_BASE_URL:-http://127.0.0.1:80}
       # E2E throughput & latency tuning (production defaults stay unchanged).
+      # postgres-schema-bootstrap already migrated Postgres and depends_on gates
+      # postgres: service_healthy, so backend skips redundant wait_for_db (and
+      # collect_static skips when the image baked /etc/futureagi/static-collected).
+      FAST_STARTUP: "true"
       GRANIAN_RELOAD: "false"
       ENABLE_GRPC: "false"
       GRANIAN_WORKERS: "2"
