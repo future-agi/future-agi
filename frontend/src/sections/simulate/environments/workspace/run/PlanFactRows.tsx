@@ -42,12 +42,12 @@ type Seed = {
 };
 
 // A button, so keyboard and touch reach the explanation too.
-function InfoTip({ title }: { title: string }) {
+function InfoTip({ title, label }: { title: string; label?: string }) {
   return (
     <Tooltip arrow title={title}>
       <IconButton
         size="small"
-        aria-label={title}
+        aria-label={label ?? title}
         sx={{ p: 0.25, flexShrink: 0 }}
       >
         <Iconify
@@ -240,22 +240,30 @@ function ParticipantsRow({
   );
 }
 
-// The run's seed: empty draws a new one; the same seed draws the same personas and variations again.
+// The run's seed: empty draws a new one; the same seed draws the same variations again.
 function SeedRow({ seed }: { seed: Seed }) {
   return (
     <PlanRow
       label={COPY.seedLabel}
       htmlFor="run-seed"
       detail={
-        seed.error && (
+        <Stack spacing={0.5} sx={{ pb: 0.5 }}>
           <Typography
-            id="run-seed-error"
-            role="alert"
-            sx={{ typography: "s3", color: "error.main", pb: 0.75 }}
+            id="run-seed-helper"
+            sx={{ typography: "s3", color: "text.tertiary" }}
           >
-            {seed.error}
+            {COPY.seedHelper}
           </Typography>
-        )
+          {seed.error && (
+            <Typography
+              id="run-seed-error"
+              role="alert"
+              sx={{ typography: "s3", color: "error.main" }}
+            >
+              {seed.error}
+            </Typography>
+          )}
+        </Stack>
       }
     >
       <Stack direction="row" spacing={1} alignItems="center" minWidth={0}>
@@ -271,7 +279,9 @@ function SeedRow({ seed }: { seed: Seed }) {
           error={Boolean(seed.error)}
           inputProps={{
             inputMode: "numeric",
-            "aria-describedby": seed.error ? "run-seed-error" : undefined,
+            "aria-describedby": seed.error
+              ? "run-seed-error"
+              : "run-seed-helper",
             "data-testid": "run-seed",
           }}
           sx={{
@@ -281,7 +291,7 @@ function SeedRow({ seed }: { seed: Seed }) {
             "& .MuiInputBase-input": { py: 0.5 },
           }}
         />
-        <InfoTip title={COPY.seedDetail} />
+        <InfoTip title={COPY.seedDetail} label={COPY.seedInfoLabel} />
       </Stack>
     </PlanRow>
   );
