@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 from django.db import models
 
-from tfc.utils.ssrf_guard import IPClass, METADATA_HOSTNAMES, classify_ip
+from tfc.utils.ssrf_guard import METADATA_HOSTNAMES, IPClass, classify_ip
 
 HARD_SESSION_CEILING_S = 1800
 

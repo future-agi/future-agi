@@ -30,7 +30,6 @@ from simulate.services.browser_surface import (
 from simulate.services.harness_credentials import mint_secret_refs
 from simulate.services.rl_built import cua_rl_refusal
 
-
 # ---------------------------------------------------------------------------
 # 1. Valid remote_browser metadata
 # ---------------------------------------------------------------------------

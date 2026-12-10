@@ -282,7 +282,10 @@ export default function ChatCallDrawer({
   const cuaActionCount = visualEvidence?.step_count ?? cuaSteps.length;
   const cuaGuards = visualEvidence?.cua_guards || {};
   const cuaBlockedAttempts = Math.max(
-    (cuaGuards.cdp_blocked_count || 0) + (cuaGuards.egress_blocked_count || 0),
+    (cuaGuards.cdp_blocked_count || 0) +
+      (cuaGuards.egress_blocked_count || 0) +
+      (cuaGuards.write_blocked_count || 0) +
+      (cuaGuards.ssrf_blocked_count || 0),
     Array.isArray(cuaGuards.blocked_actions)
       ? cuaGuards.blocked_actions.length
       : 0,

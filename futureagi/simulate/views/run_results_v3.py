@@ -2245,8 +2245,12 @@ def _read_call_rlds_steps(call: CallExecution) -> tuple[list[dict[str, Any]], st
                 try:
                     response.close()
                     response.release_conn()
-                except Exception:  # noqa: BLE001 - best-effort cleanup
-                    pass
+                except (OSError, AttributeError) as cleanup_error:
+                    logger.debug(
+                        "rlds_artifact_stream_cleanup_failed",
+                        call_execution_id=str(call.id),
+                        error_type=type(cleanup_error).__name__,
+                    )
 
     return _synthesize_steps_from_timeline(visual), schema_version
 
