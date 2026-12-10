@@ -422,12 +422,18 @@ describe("DashboardDetailView — share", () => {
   it("an open share dialog closes when another dashboard is opened", () => {
     const view = render(<DashboardDetailView />);
     fireEvent.click(screen.getByRole("button", { name: "Share dashboard" }));
-    expect(h.shareDialogProps).toMatchObject({ open: true, resourceId: "dash-1" });
+    expect(h.shareDialogProps).toMatchObject({
+      open: true,
+      resourceId: "dash-1",
+    });
 
     h.dashboardId = "dash-2";
     view.rerender(<DashboardDetailView />);
 
-    expect(h.shareDialogProps).toMatchObject({ open: false, resourceId: "dash-2" });
+    expect(h.shareDialogProps).toMatchObject({
+      open: false,
+      resourceId: "dash-2",
+    });
   });
 
   it("after a route change the dialog targets the newly opened dashboard", () => {
