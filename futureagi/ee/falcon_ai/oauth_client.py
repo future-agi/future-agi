@@ -12,19 +12,26 @@ and only up to ``outbound.MAX_RESPONSE_BYTES``.
 
 import base64
 import hashlib
+import os
 import secrets
 from datetime import timedelta
 from urllib.parse import urlencode, urlsplit
 
 import structlog
+from django.conf import settings
 from django.utils import timezone
 
 from ee.falcon_ai import outbound
 from ee.falcon_ai.models import ConnectorChanged
+from integrations.services.credentials import CredentialManager
 
 logger = structlog.get_logger(__name__)
 
 HTTP_TIMEOUT = 15.0
+
+# Marks a stored token or client secret as encrypted with the integration
+# credential key (INTEGRATION_ENCRYPTION_KEY), as other stored credentials are.
+ENCRYPTED_PREFIX = "enc::"
 
 # Endpoints taken from the server's metadata. The authorization endpoint is
 # opened in the user's browser; the token and registration endpoints receive
@@ -87,17 +94,44 @@ def _metadata_endpoints_allowed(metadata) -> bool:
     return True
 
 
+def integration_key_is_configured() -> bool:
+    """True when the integration key was set by the operator.
+
+    Without it, settings make a random key for each process; a value encrypted
+    with that key cannot be read after a restart or by another process."""
+    if not os.environ.get("INTEGRATION_ENCRYPTION_KEY"):
+        return False
+    return bool(getattr(settings, "INTEGRATION_ENCRYPTION_KEY", ""))
+
+
 def _encode_token(value: str) -> str:
-    """Encode a token value using simple base64 for storage."""
+    """Encrypt a token value for storage; the result starts with
+    ``ENCRYPTED_PREFIX``. Without a configured key the value is stored as
+    base64 text, as before."""
     if not value:
         return ""
-    return base64.b64encode(value.encode("utf-8")).decode("utf-8")
+    if not integration_key_is_configured():
+        return base64.b64encode(value.encode("utf-8")).decode("utf-8")
+    blob = CredentialManager.encrypt({"v": value})
+    return ENCRYPTED_PREFIX + blob.decode("utf-8")
 
 
 def _decode_token(value: str) -> str:
-    """Decode a base64-encoded token value."""
+    """Return the plaintext of a stored token value.
+
+    Values written before encryption (plain base64) are still read; they are
+    encrypted the next time the token is stored. A stored value that cannot
+    be decrypted reads as no token."""
     if not value:
         return ""
+    if value.startswith(ENCRYPTED_PREFIX):
+        try:
+            blob = value[len(ENCRYPTED_PREFIX) :].encode("utf-8")
+            plaintext = CredentialManager.decrypt(blob).get("v", "")
+        except (ValueError, AttributeError):
+            # A changed key, an unset key or a corrupt value: no token.
+            return ""
+        return plaintext if isinstance(plaintext, str) else ""
     try:
         return base64.b64decode(value.encode("utf-8")).decode("utf-8")
     except Exception:
@@ -258,6 +292,14 @@ def build_authorization_url(connector, redirect_uri: str) -> str:
                 "oauth_token_expires_at",
             ]
 
+    # A stored secret that no longer reads (the key changed) cannot be sent:
+    # drop the registration so it runs again.
+    if connector.oauth_client_secret and not _decode_token(
+        connector.oauth_client_secret
+    ):
+        connector.oauth_client_id = ""
+        connector.oauth_client_secret = ""
+
     # Step 2: Register client if no client_id
     if not connector.oauth_client_id:
         reg_result = register_client(metadata, redirect_uri)
@@ -384,8 +426,8 @@ def refresh_access_token(connector) -> dict:
     # The sign-in this refresh belongs to: a new authorization server (a new
     # registration) or a repoint and back clears these, so tokens from the
     # old one are never stored next to the new one. The refresh token is
-    # compared as stored (base64 text, the same for the same token), so a
-    # newer sign-in, or another refresh that rotated it, is not overwritten.
+    # compared as stored (the stored text, not the plaintext), so a newer
+    # sign-in, or another refresh that rotated it, is not overwritten.
     loaded_sign_in = {
         "oauth_client_id": connector.oauth_client_id,
         "oauth_server_metadata": connector.oauth_server_metadata,
