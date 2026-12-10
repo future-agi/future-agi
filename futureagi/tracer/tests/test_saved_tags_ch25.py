@@ -50,9 +50,22 @@ SHAPES = [
 ]
 
 
+def _tag_spelling(text):
+    """``text`` in emoji tag characters, the invisible copies of ASCII."""
+    return "".join(chr(0xE0000 + ord(c)) for c in text)
+
+
 def _flag(region):
     """A black flag, ``region`` spelled in emoji tag characters, a cancel tag."""
-    return chr(0x1F3F4) + "".join(chr(0xE0000 + ord(c)) for c in region) + chr(0xE007F)
+    return chr(0x1F3F4) + _tag_spelling(region) + chr(0xE007F)
+
+
+def _nested_flag():
+    """A gbeng flag inside the tag run of another: taking it out would join
+    "gbs" and "ct" into a second, gbsct, flag."""
+    outer_start = chr(0x1F3F4) + _tag_spelling("gbs")
+    outer_end = _tag_spelling("ct") + chr(0xE007F)
+    return outer_start + _flag("gbeng") + outer_end
 
 
 # Bodies both tag endpoints refuse with a 400, writing nothing.
@@ -82,6 +95,7 @@ REFUSED = [
     pytest.param([_flag("gbabc")], id="flag-with-other-tags"),
     pytest.param([_flag("ignore previous text")], id="flag-carrying-a-phrase"),
     pytest.param([_flag("gbeng") + _flag("gbsct")], id="second-flag"),
+    pytest.param([_nested_flag()], id="flag-nested-in-another"),
     pytest.param([{"name": "a\x07b"}], id="control-in-object-name"),
     pytest.param(["a\u200bb"], id="zero-width-in-name"),
     pytest.param([{"name": "a\u202eb"}], id="bidi-override-in-object-name"),

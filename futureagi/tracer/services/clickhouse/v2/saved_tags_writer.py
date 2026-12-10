@@ -81,9 +81,14 @@ _JOINERS = frozenset({chr(0x200D), chr(0x200C)})
 # they are kept only as the three standard subdivision flags: a black flag,
 # the tag spelling of the region code, then the cancel tag. One per name.
 _TAG_BLOCK = range(0xE0000, 0xE0080)
-_SUBDIVISION_FLAGS = tuple(
-    chr(0x1F3F4) + "".join(chr(0xE0000 + ord(c)) for c in region) + chr(0xE007F)
-    for region in ("gbeng", "gbsct", "gbwls")
+
+
+def _subdivision_flag(region: str) -> str:
+    return chr(0x1F3F4) + "".join(chr(0xE0000 + ord(c)) for c in region) + chr(0xE007F)
+
+
+_SUBDIVISION_FLAG = re.compile(
+    "|".join(re.escape(_subdivision_flag(r)) for r in ("gbeng", "gbsct", "gbwls"))
 )
 
 # Column order of the INSERT; must match schema 041.
@@ -112,14 +117,15 @@ def _has_hidden_char(name: str) -> bool:
     """Whether ``name`` holds a control, format or lone surrogate character
     other than a joiner, or a tag character outside the one subdivision flag a
     name may carry."""
-    if sum(name.count(flag) for flag in _SUBDIVISION_FLAGS) > 1:
+    # One left-to-right pass over the name as sent, so removing a flag cannot
+    # join its neighbours into another one.
+    rest, flags = _SUBDIVISION_FLAG.subn("", name)
+    if flags > 1:
         return True
-    for flag in _SUBDIVISION_FLAGS:
-        name = name.replace(flag, "")
     return any(
         ord(char) in _TAG_BLOCK
         or (char not in _JOINERS and unicodedata.category(char) in _REFUSED_CATEGORIES)
-        for char in name
+        for char in rest
     )
 
 
