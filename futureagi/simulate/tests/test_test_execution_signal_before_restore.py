@@ -52,11 +52,31 @@ def _patch_ids(history) -> set[str]:
     return ids
 
 
+async def _history_after_first_tick(handle, acts):
+    """History of a run that is waiting in its first progress tick. Time is not
+    skipped while nobody awaits the result, so the run stays parked there."""
+
+    async def poll():
+        while True:
+            history = await handle.fetch_history()
+            parked = any(
+                e.HasField("timer_started_event_attributes") for e in history.events
+            )
+            if acts.tick_run_ids and parked:
+                return history
+            await asyncio.sleep(0.2)
+
+    return await asyncio.wait_for(poll(), timeout=60)
+
+
 async def _run_with_signals_queued(
-    options, workflow_input, signals, *, fetch_history=False
+    options, workflow_input, signals, *, fetch_history=False, stop_at_tick=False
 ):
     """Start the workflow, deliver the signals, and only then start the
-    workers, so every signal is in the history of the first task."""
+    workers, so every signal is in the history of the first task.
+
+    With stop_at_tick the run is not finished: the history ends at its first
+    tick, where the loop condition decides what the replay sees next."""
     acts = FakeActivities([])
     workflow_id = f"test-execution-{uuid.uuid4()}"
     async with await WorkflowEnvironment.start_time_skipping(**options) as env:
@@ -78,6 +98,9 @@ async def _run_with_signals_queued(
             ),
             Worker(env.client, task_queue=QUEUE_S, activities=acts.queue_s()),
         ):
+            if stop_at_tick:
+                history = await _history_after_first_tick(handle, acts)
+                return None, acts, history
             result = await asyncio.wait_for(handle.result(), timeout=60)
         history = await handle.fetch_history() if fetch_history else None
     return result, acts, history
@@ -143,10 +166,21 @@ async def test_a_run_recorded_before_the_patch_replays_unchanged(
     temporal_test_server_options, monkeypatch
 ):
     """A continued run recorded without the patch marker keeps the old
-    assignment of the checkpoint counters on replay."""
+    assignment of the checkpoint counters on replay.
+
+    The signal is queued, so the old run drops it and ticks; adding the
+    counters would finish the run instead, which the history cannot match."""
     state = _checkpoint(
-        total_calls=1, completed_calls=1, failed_calls=0, analyzing_calls=1
+        total_calls=2, completed_calls=1, failed_calls=0, analyzing_calls=2
     )
+    signals = [
+        (
+            SIGNAL_CALL_COMPLETED,
+            te_types.CallCompletedSignal(
+                call_id="call-2", status="COMPLETED", failed=False
+            ),
+        ),
+    ]
 
     real_patched = tew.workflow.patched
     with monkeypatch.context() as m:
@@ -160,18 +194,25 @@ async def test_a_run_recorded_before_the_patch_replays_unchanged(
                 else real_patched(patch_id)
             ),
         )
-        result, _acts, history = await _run_with_signals_queued(
-            temporal_test_server_options, _input(state), [], fetch_history=True
+        _result, _acts, history = await _run_with_signals_queued(
+            temporal_test_server_options, _input(state), signals, stop_at_tick=True
         )
 
-    assert result.completed_calls == 1
     assert tew.ADD_CHECKPOINT_COUNTS_PATCH not in _patch_ids(history)
     assert tew.RESUME_FROM_PENDING_LIST_PATCH in _patch_ids(history)
-    replay = await Replayer(
+    replayer = Replayer(
         workflows=[tew.TestExecutionWorkflow],
         workflow_runner=UnsandboxedWorkflowRunner(),
-    ).replay_workflow(history, raise_on_replay_failure=False)
+    )
+    replay = await replayer.replay_workflow(history, raise_on_replay_failure=False)
     assert replay.replay_failure is None
+
+    # Control: with the patch forced on the same history must not replay, so
+    # the check above can fail.
+    with monkeypatch.context() as m:
+        m.setattr(tew.workflow, "patched", lambda patch_id: True)
+        forced = await replayer.replay_workflow(history, raise_on_replay_failure=False)
+    assert forced.replay_failure is not None
 
 
 @pytest.mark.asyncio
