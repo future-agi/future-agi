@@ -20,14 +20,10 @@ def test_non_string_credential_is_refused(key, bad):
 def test_string_credentials_and_other_settings_are_accepted():
     config = {"host": "smtp.example.test", "password": "synthetic", "port": 587}
 
-    assert (
-        AgentccEmailAlertWriteSerializer().validate_provider_config(config) == config
-    )
+    assert AgentccEmailAlertWriteSerializer().validate_provider_config(config) == config
 
 
 def test_config_without_credentials_is_accepted():
     config = {"host": "smtp.example.test"}
 
-    assert (
-        AgentccEmailAlertWriteSerializer().validate_provider_config(config) == config
-    )
+    assert AgentccEmailAlertWriteSerializer().validate_provider_config(config) == config
