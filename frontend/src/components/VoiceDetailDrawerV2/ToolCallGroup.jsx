@@ -343,6 +343,8 @@ const ToolCallGroup = forwardRef(function ToolCallGroup(
 ) {
   const calls = items.map((i) => i.call);
   const failed = calls.filter((c) => callError(c)).length;
+  const names = namesSummary(calls);
+  const [clipped, setClipped] = useState(false);
   const matched = calls.some((c) => callMatches(c, query));
   const [open, setOpen] = useState(
     () => items.length <= OPEN_UP_TO || failed > 0 || matched,
@@ -411,19 +413,27 @@ const ToolCallGroup = forwardRef(function ToolCallGroup(
               {failed} failed
             </Typography>
           )}
-          <Typography
-            sx={{
-              typography: "s3",
-              fontFamily: MONO,
-              color: "text.subtitle",
-              flex: 1,
-              overflowWrap: "anywhere",
-              py: 0.5,
-              minWidth: 0,
-            }}
+          <Tooltip
+            title={clipped ? names : ""}
+            placement="bottom-start"
+            enterDelay={300}
           >
-            {namesSummary(calls)}
-          </Typography>
+            <Typography
+              noWrap
+              onMouseEnter={(e) =>
+                setClipped(e.currentTarget.scrollWidth > e.currentTarget.clientWidth)
+              }
+              sx={{
+                typography: "s3",
+                fontFamily: MONO,
+                color: "text.subtitle",
+                flex: 1,
+                minWidth: 0,
+              }}
+            >
+              {names}
+            </Typography>
+          </Tooltip>
           {range && (
             <Typography
               sx={{
