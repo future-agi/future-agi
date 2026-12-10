@@ -125,6 +125,8 @@ import {
   getUnitRendering,
   getYAxisRangeWarning,
   getVisibleIndices,
+  getSavedSeriesAxisSide,
+  setSavedSeriesAxisSide,
   resolveWidgetAxisPlan,
   resolveSavedSelection,
   toAxisConfigPayload,
@@ -2961,7 +2963,7 @@ export default function WidgetEditorView() {
       scale: "linear",
     },
     xAxis: { visible: true, label: "" },
-    seriesAxis: {}, // { [seriesIndex]: "left" | "right" }
+    seriesAxis: {}, // { [series key]: "left" | "right" }; see getSeriesAxisKey
   });
   // Tracks the unit value we last auto-applied to ``axisConfig.leftY``.
   // Stored (rather than a single boolean) so we can tell the difference
@@ -2976,9 +2978,16 @@ export default function WidgetEditorView() {
       ...prev,
       [axis]: { ...prev[axis], [key]: val },
     }));
-  const setSeriesAxis = (si, side) =>
+  // Saves the side under the series' stable key. `allSeries` is the unfiltered
+  // preview list, which maps any index-keyed entries onto stable keys.
+  const setSeriesAxis = (series, side, allSeries) =>
     setAxisConfig((prev) => {
-      const newSeriesAxis = { ...prev.seriesAxis, [si]: side };
+      const newSeriesAxis = setSavedSeriesAxisSide(
+        prev.seriesAxis,
+        allSeries,
+        series,
+        side,
+      );
       const hasAnyRight = Object.values(newSeriesAxis).some(
         (s) => s === "right",
       );
@@ -3792,7 +3801,8 @@ export default function WidgetEditorView() {
     return previewSeries.filter((_, i) => visibleSeries.has(i));
   }, [previewSeries, visibleSeries]);
 
-  // See WidgetChart.jsx: series_axis is keyed by the unfiltered index.
+  // Unfiltered indices of the visible series. resolveWidgetAxisPlan reads a
+  // series_axis map that has only numeric keys through them.
   const chartSeriesIndices = useMemo(
     () => getVisibleIndices(previewSeries, visibleSeries),
     [previewSeries, visibleSeries],
@@ -7736,8 +7746,14 @@ export default function WidgetEditorView() {
                                 { label: "L", value: "left" },
                                 { label: "R", value: "right" },
                               ]}
-                              value={axisConfig.seriesAxis[si] || "left"}
-                              onChange={(v) => setSeriesAxis(si, v)}
+                              value={getSavedSeriesAxisSide(
+                                axisConfig.seriesAxis,
+                                s,
+                                si,
+                              )}
+                              onChange={(v) =>
+                                setSeriesAxis(s, v, previewSeries)
+                              }
                               theme={theme}
                             />
                           </Stack>
