@@ -494,6 +494,7 @@ def create_selected_harness_run(
     max_credits: int | None = None,
     apply_policy: bool = False,
     clamp_to_policy: bool = False,
+    max_trials: int = 20,
 ) -> tuple[HostedHarnessJob, bool]:
     """Freeze and preallocate one selected-scenario Run for an authored environment.
 
@@ -607,10 +608,10 @@ def create_selected_harness_run(
             "scenario selection must not contain duplicates",
             status_code=400,
         )
-    if trials < 1 or trials > 20:
+    if trials < 1 or trials > max_trials:
         raise HostedHarnessError(
             "trials_out_of_range",
-            "trials must be between 1 and 20",
+            f"trials must be between 1 and {max_trials}",
             status_code=400,
         )
     from simulate.services.public_benchmarks import (
@@ -4177,6 +4178,9 @@ CHECK_TIMED_OUT_CANCEL_REASON = "validation_timed_out"
 # environment is unlocked: its episodes are cancelled and not scored.
 RL_KEY_REVOKED_CANCEL_REASON = "rl_key_revoked"
 RL_UNLOCKED_CANCEL_REASON = "rl_unlocked"
+RL_TRAINER_CANCELLED_REASON = "trainer_cancelled"
+RL_POLICY_NOT_ROUTED_REASON = "policy_not_routed"
+RL_TRAINER_UNREACHABLE_REASON = "trainer_policy_unreachable"
 
 
 def delete_environment(
@@ -4344,6 +4348,9 @@ def validate_cancellation_reason(reason: str) -> None:
         CHECK_TIMED_OUT_CANCEL_REASON,
         RL_KEY_REVOKED_CANCEL_REASON,
         RL_UNLOCKED_CANCEL_REASON,
+        RL_TRAINER_CANCELLED_REASON,
+        RL_POLICY_NOT_ROUTED_REASON,
+        RL_TRAINER_UNREACHABLE_REASON,
         "design_discarded",
     }:
         raise HostedHarnessError(

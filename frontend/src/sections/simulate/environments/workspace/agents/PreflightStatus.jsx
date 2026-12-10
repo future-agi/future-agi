@@ -123,6 +123,8 @@ export function PreflightReport({
           log={preflightLog}
           loading={Boolean(logsQuery?.isLoading)}
           error={logsQuery?.error ?? null}
+          onRetry={logsQuery?.refetch}
+          retrying={Boolean(logsQuery?.isFetching)}
           title={
             preflightLog?.title ||
             (versionLabel ? `Check ${versionLabel}` : "Preflight check")

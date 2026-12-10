@@ -29,9 +29,12 @@ from simulate.serializers.rl_evaluations import (
     RlTrainingRunFinishSerializer,
 )
 from simulate.serializers.rl_runs import (
+    RlRunEpisodesQuerySerializer,
     RlRunEpisodesSerializer,
     RlRunRequestSerializer,
     RlRunSerializer,
+    RlRunsQuerySerializer,
+    RlRunsSerializer,
 )
 from simulate.services import (
     rl_evaluations,
@@ -43,6 +46,7 @@ from simulate.services.harness_provider import _usage_limit_response
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.sandbox_relay import request_body
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_serializers import EmptyRequestSerializer
 from tfc.utils.errors import format_validation_error
 
 
@@ -317,7 +321,16 @@ def _run_refused(errors: dict) -> Response:
 
 
 class RunsView(_TrainerView):
-    """Start a train-split run whose agent calls the trainer's model; the split is not a field."""
+    """List or start train-split runs whose agent calls the trainer's model; the split is not a field."""
+
+    @validated_request(
+        query_serializer=RlRunsQuerySerializer,
+        responses={200: RlRunsSerializer},
+        validation_error_response=_run_refused,
+    )
+    def get(self, request):
+        env_name = request.validated_query_data.get("env_name") or None
+        return Response({"runs": rl_runs.runs_of(request, env_name)})
 
     @validated_request(
         RlRunRequestSerializer,
@@ -334,11 +347,40 @@ class RunsView(_TrainerView):
         return Response(rl_runs.run_view(run), status=201 if created else 200)
 
 
+class RunCancelView(_TrainerView):
+    """Cancel a live path-B run; idempotent if already cancelling or terminal."""
+
+    @validated_request(
+        request_serializer=EmptyRequestSerializer,
+        responses={200: RlRunSerializer},
+    )
+    def post(self, request, run_id):
+        run = rl_runs.cancel_run(rl_runs.run_of(request, run_id))
+        return Response(rl_runs.run_view(run))
+
+
 class RunEpisodesView(_TrainerView):
-    @validated_request(responses={200: RlRunEpisodesSerializer})
+    @validated_request(
+        query_serializer=RlRunEpisodesQuerySerializer,
+        responses={200: RlRunEpisodesSerializer},
+        validation_error_response=_run_refused,
+    )
     def get(self, request, run_id):
         run = rl_runs.run_of(request, run_id)
-        return Response({**rl_runs.run_view(run), "episodes": rl_runs.episodes(run)})
+        query = request.validated_query_data
+        page = rl_runs.episodes_page(
+            run,
+            finished=query.get("finished"),
+            limit=query.get("limit"),
+            offset=query.get("offset", 0),
+            include_tool_calls=query.get("include_tool_calls", False),
+        )
+        return Response(
+            {
+                **rl_runs.run_view(run),
+                **page,
+            }
+        )
 
 
 # --- score a checkpoint on the test split, blind ------------------------------------------
