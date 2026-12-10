@@ -43,7 +43,6 @@ MANAGED_CORE_APPS = (
     "browserbase",
     "scrapegraphai",
     "spider-cloud",
-    "wolfram-alpha",
     "openweather",
     "sec-edgar",
     "kagi",
@@ -53,8 +52,13 @@ MANAGED_CORE_APPS = (
     "zenrows",
     "linkup",
     "valyu",
+)
+# Managed entries whose upstream vendor MCP host is audited NXDOMAIN and
+# must therefore be held as coming_soon / ENDPOINT_UNREACHABLE.
+MANAGED_UNREACHABLE_APPS = (
     "arxiv-papers-mcp",
     "noaa-weather-mcp",
+    "wolfram-alpha",
 )
 
 FLIPPED_DUAL_MODE_APPS = (
@@ -177,6 +181,21 @@ def test_instant_managed_apps_default_to_managed_vendor_with_byo_api_key(app_id)
     assert "api_key" in card["auth_modes"]
     assert card["supports_managed_instant"] is True
     assert card["supports_api_key"] is True
+
+
+@pytest.mark.parametrize("app_id", MANAGED_UNREACHABLE_APPS)
+def test_unreachable_managed_apps_are_held_as_coming_soon(app_id):
+    bundle = catalog.load_bundle()
+    entry = bundle.apps[app_id]
+    plan = entry.plans["managed"]
+    assert isinstance(plan, catalog.Unavailable)
+    assert plan.code == catalog.ENDPOINT_UNREACHABLE
+    card = catalog._app_record(entry, [], org=None)
+    assert card is not None
+    assert card["status"] == "coming_soon"
+    assert card["availability"] == "coming_soon"
+    assert card["unavailable_reason"] == "endpoint_unreachable"
+    assert card["providers"] == []
 
 
 # --- 3. OAuth-First + Dual-Mode + Platform OAuth -----------------------------

@@ -408,6 +408,11 @@ class ConnectorAppSerializer(serializers.Serializer):
     icon = _IconSerializer(allow_null=True)
     lifecycle = serializers.CharField()
     status = serializers.ChoiceField(choices=("coming_soon",), required=False)
+    unavailable_reason = serializers.CharField(
+        required=False,
+        allow_null=True,
+        help_text="Machine-readable reason why the connector is not currently connectable (e.g. endpoint_unreachable).",
+    )
     default_provider = serializers.CharField(allow_null=True)
     auth_kind = serializers.ChoiceField(
         choices=catalog.AUTH_KINDS,
@@ -831,7 +836,7 @@ class ConnectorToolRouterQuerySerializer(serializers.Serializer):
 
 
 class ConnectorToolRouterView(_CatalogView):
-    """Dynamic BM25-IDF tool routing over the full 530+ connector catalog."""
+    """Dynamic BM25-IDF tool routing over catalog-listed connector tool schemas."""
 
     def get(self, request):
         serializer = ConnectorToolRouterQuerySerializer(data=request.query_params)

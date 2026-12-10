@@ -1103,6 +1103,42 @@ export function totalCatalogTools(apps) {
   return total;
 }
 
+const VERIFIED_TIERS = new Set(["verified", "optimized"]);
+
+// Dynamic catalog summary derived strictly from the live catalog records:
+// never fabricates verified counts for "listed" / unreviewed entries.
+export function summarizeCatalogCounts(apps) {
+  const list = Array.isArray(apps) ? apps : [];
+  let connectable = 0;
+  let comingSoon = 0;
+  let verified = 0;
+  let inlineTools = 0;
+  for (const app of list) {
+    if (!app) continue;
+    const isHeld = app.status === APP_STATUS.COMING_SOON;
+    if (isHeld) comingSoon += 1;
+    else connectable += 1;
+    const provider = currentProvider(app);
+    const tier = effectiveTier(provider);
+    if (!isHeld && VERIFIED_TIERS.has(tier)) {
+      verified += 1;
+    }
+    for (const entry of app.providers || []) {
+      if (Array.isArray(entry?.tools)) {
+        inlineTools += entry.tools.length;
+      }
+    }
+  }
+  return {
+    total: list.length,
+    connectable,
+    comingSoon,
+    verified,
+    listed: Math.max(0, list.length - verified),
+    inlineTools,
+  };
+}
+
 // Verbs that can only change an app's data. A tool whose name opens with one
 // (create_issue, merge_pull_request, add_issue_comment) is never shown as
 // Read, even when a feed marks it read-only by mistake: an access screen that

@@ -1,4 +1,5 @@
 import React from "react";
+import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 import { alpha } from "@mui/material/styles";
@@ -10,12 +11,34 @@ import { GatewayIcon } from "../shell/gateway-icons";
 
 const gw = paths.dashboard.gateway;
 
-// The connector catalog's size, as the Connectors page's catalog states it
-// (connectors/parity-tools-catalog.generated.js CATALOG_PARITY_STATS). Kept
-// here so the Overview does not load that 800 KB catalog;
-// GatewayQuickAccess.test.jsx fails if the two drift apart.
-export const CONNECTOR_COUNT = 2404;
-export const NATIVE_TOOL_COUNT = 27033;
+// Formats the Connectors tile caption strictly from live served catalog stats;
+// never falls back to hardcoded marketing numbers or false "verified" claims.
+export function formatConnectorsQuickCaption(summary) {
+  if (!summary || typeof summary.total !== "number" || summary.total <= 0) {
+    return "SaaS apps & MCP servers";
+  }
+  const parts = [];
+  if (typeof summary.verified === "number" && summary.verified > 0) {
+    parts.push(`${summary.verified.toLocaleString("en-US")} verified`);
+  }
+  if (
+    typeof summary.connectable === "number" &&
+    summary.connectable >= 0 &&
+    summary.connectable < summary.total
+  ) {
+    parts.push(
+      `${summary.connectable.toLocaleString("en-US")} ready of ${summary.total.toLocaleString("en-US")} listed`,
+    );
+  } else {
+    parts.push(`${summary.total.toLocaleString("en-US")} catalog-listed`);
+  }
+  if (typeof summary.inlineTools === "number" && summary.inlineTools > 0) {
+    parts.push(
+      `${summary.inlineTools.toLocaleString("en-US")} catalog tools`,
+    );
+  }
+  return parts.join(" · ");
+}
 
 export const QUICK_ACCESS = [
   {
@@ -29,7 +52,7 @@ export const QUICK_ACCESS = [
     id: "connectors",
     icon: "integrations",
     title: "Connectors",
-    caption: `${CONNECTOR_COUNT.toLocaleString("en-US")} connectors · ${NATIVE_TOOL_COUNT.toLocaleString("en-US")} native tools`,
+    caption: formatConnectorsQuickCaption(null),
     href: gw.integrations,
   },
   {
@@ -50,7 +73,12 @@ export const QUICK_ACCESS = [
 
 // A quiet row of the AI Gateway's main destinations under the Overview
 // header: four equal hairline tiles, an icon, a title and one line.
-export default function GatewayQuickAccess() {
+export default function GatewayQuickAccess({ connectorSummary = null }) {
+  const items = QUICK_ACCESS.map((item) =>
+    item.id === "connectors"
+      ? { ...item, caption: formatConnectorsQuickCaption(connectorSummary) }
+      : item,
+  );
   return (
     <Box
       component="nav"
@@ -65,7 +93,7 @@ export default function GatewayQuickAccess() {
         gap: 1,
       }}
     >
-      {QUICK_ACCESS.map((item) => (
+      {items.map((item) => (
         <Box
           key={item.id}
           component={RouterLink}
@@ -138,3 +166,12 @@ export default function GatewayQuickAccess() {
     </Box>
   );
 }
+
+GatewayQuickAccess.propTypes = {
+  connectorSummary: PropTypes.shape({
+    total: PropTypes.number,
+    connectable: PropTypes.number,
+    verified: PropTypes.number,
+    inlineTools: PropTypes.number,
+  }),
+};

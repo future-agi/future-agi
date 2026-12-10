@@ -1691,6 +1691,12 @@ export const dashboardRoutes = (
               },
             ]
           : []),
+        // Friendly alias before :dataset so /dashboard/develop/experiments
+        // does not match :dataset="experiments" and 404.
+        {
+          path: "experiments",
+          element: <Navigate to="/dashboard/evaluations" replace />,
+        },
         // AnnotateWorkspaceView reads the queue with useParams().queueId.
         {
           path: ":dataset/review/:queueId",
@@ -2368,9 +2374,9 @@ export const dashboardRoutes = (
     element: <DevKeysPage />,
   });
 
-  // Top-level aliases so direct links to /dashboard/connectors and
-  // /dashboard/mcp land cleanly on the governed Connectors Catalog and
-  // Virtual MCP Control Plane instead of a 404.
+  // Top-level aliases so direct links to /dashboard/connectors,
+  // /dashboard/mcp, /dashboard/datasets, /dashboard/experiments, and
+  // /dashboard/prompts land cleanly on their canonical pages instead of 404ing.
   dashboardChildren.push(
     {
       path: "connectors",
@@ -2379,6 +2385,18 @@ export const dashboardRoutes = (
     {
       path: "mcp",
       element: <McpConsoleAlias />,
+    },
+    {
+      path: "datasets",
+      element: <Navigate to="/dashboard/develop" replace />,
+    },
+    {
+      path: "experiments",
+      element: <Navigate to="/dashboard/evaluations" replace />,
+    },
+    {
+      path: "prompts",
+      element: <Navigate to="/dashboard/workbench/all" replace />,
     },
   );
 

@@ -11,6 +11,7 @@ import {
   heldReason,
   isManagedInstantApp,
   isOAuthApp,
+  summarizeCatalogCounts,
   tierBadge,
 } from "../catalog-model";
 import { enrichFallbackCatalogApp } from "../managed-pricing";
@@ -236,5 +237,75 @@ describe("qa-1210 connector dead-host and readiness audit (P0)", () => {
     expect(suiteContainer.querySelector("img")?.getAttribute("src")).toBe(
       APP_LOGOS.cloudflare.light,
     );
+  });
+
+  it("blocks demo/placeholder REST origins without host_selector, preserves host_selector apps, and summarizes dynamic counts honestly", () => {
+    const oktaPlaceholder = {
+      id: "futureagi-rest",
+      kind: "rest",
+      tier: "listed",
+      url_template: "https://runtime.example.test/okta/mcp",
+      tools: [
+        {
+          name: "list_users",
+          inputSchema: { "x-origin": "https://your-org.okta.com" },
+        },
+      ],
+      credential: { mode: "shared", kind: "api_key", label: "Okta token" },
+    };
+    const akeneoDemo = {
+      id: "futureagi-rest",
+      kind: "rest",
+      tier: "listed",
+      url_template: "https://runtime.example.test/akeneo/mcp",
+      tools: [
+        {
+          name: "list_products",
+          inputSchema: { "x-origin": "https://demo.akeneo.com" },
+        },
+      ],
+      credential: { mode: "shared", kind: "api_key", label: "Akeneo token" },
+    };
+    const shopifyWithHostSelector = {
+      id: "futureagi-rest",
+      kind: "rest",
+      tier: "listed",
+      url_template: "https://runtime.example.test/shopify/mcp",
+      tools: [
+        {
+          name: "shopify_graphql_query",
+          inputSchema: { "x-origin": "https://your-store.myshopify.com" },
+        },
+      ],
+      credential: {
+        mode: "shared",
+        kind: "api_key",
+        label: "Shopify token",
+        customer_parts: [{ name: "X-Shopify-Shop-URL", kind: "host_selector" }],
+      },
+    };
+
+    expect(hasUnreachableHost(oktaPlaceholder)).toBe(true);
+    expect(hasUnreachableHost(akeneoDemo)).toBe(true);
+    expect(hasUnreachableHost(shopifyWithHostSelector)).toBe(false);
+
+    const filtered = connectableApps([
+      { id: "okta", name: "Okta", default_provider: "futureagi-rest", providers: [oktaPlaceholder] },
+      { id: "akeneo", name: "Akeneo", default_provider: "futureagi-rest", providers: [akeneoDemo] },
+      { id: "shopify", name: "Shopify", default_provider: "futureagi-rest", providers: [shopifyWithHostSelector] },
+    ]);
+    expect(filtered.find((a) => a.id === "okta").status).toBe(APP_STATUS.COMING_SOON);
+    expect(filtered.find((a) => a.id === "akeneo").status).toBe(APP_STATUS.COMING_SOON);
+    expect(filtered.find((a) => a.id === "shopify").status).not.toBe(APP_STATUS.COMING_SOON);
+
+    const counts = summarizeCatalogCounts(filtered);
+    expect(counts).toEqual({
+      total: 3,
+      connectable: 1,
+      comingSoon: 2,
+      verified: 0,
+      listed: 3,
+      inlineTools: 1,
+    });
   });
 });

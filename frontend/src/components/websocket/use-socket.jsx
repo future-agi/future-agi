@@ -280,7 +280,9 @@ export const WebSocketProvider = ({ children }) => {
     pendingRef.current = true;
     let socket;
     try {
-      const query = organizationId ? { organization_id: organizationId } : {};
+      const query = organizationId
+        ? { organization_id: String(organizationId) }
+        : {};
       const url = await requestWebSocketUrl(token, "/ws/connect/", query);
       if (socketIdRef.current !== socketId) return;
       socket = new WebSocket(url);

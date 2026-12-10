@@ -238,6 +238,9 @@ class SyntheticTaskManager:
 
             # Update the progress
             task_data["progress"] = percentage
+            if percentage >= 100.0:
+                task_data["status"] = "completed"
+                task_data.pop("error", None)
             task_data["last_updated"] = str(int(time.time()))
 
             # Store updated task info
@@ -251,6 +254,33 @@ class SyntheticTaskManager:
         except Exception as e:
             logger.error(
                 f"Failed to update progress for dataset {dataset_id} request {request_uuid}: {str(e)}"
+            )
+            return False
+
+    def mark_failed(
+        self, dataset_id: str, request_uuid: str | None, error: str
+    ) -> bool:
+        """Record a terminal failure with an actionable error message so polling stops."""
+        try:
+            task_key = self._get_task_key(str(dataset_id))
+            task_data = cache.get(task_key) or {
+                "task_id": request_uuid or "",
+                "dataset_id": str(dataset_id),
+                "request_uuid": request_uuid or "",
+            }
+            if request_uuid and task_data.get("request_uuid") not in (None, "", request_uuid):
+                return False
+            task_data["status"] = "failed"
+            task_data["error"] = str(error)[:1000]
+            task_data["last_updated"] = str(int(time.time()))
+            cache.set(task_key, task_data, timeout=86400)
+            logger.info(
+                f"Marked synthetic task failed for dataset {dataset_id}: {task_data['error']}"
+            )
+            return True
+        except Exception as e:
+            logger.error(
+                f"Failed to mark task failed for dataset {dataset_id}: {str(e)}"
             )
             return False
 

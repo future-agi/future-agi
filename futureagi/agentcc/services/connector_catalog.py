@@ -93,6 +93,7 @@ from agentcc.services import (
     mcp_credential_placement,
     mcp_credentials,
     mcp_revisions,
+    unreachable_hosts,
 )
 from agentcc.services.config_push import field_input_names
 from agentcc.services.org_config_writer import (
@@ -192,6 +193,8 @@ NO_TOOL_ALLOWED = "connector_no_tool_allowed"
 DATA_INVALID = "connector_catalog_data_invalid"
 # An explicitly disabled Microsoft declaration (plan_for).
 OAUTH_NOT_ENABLED = "connector_oauth_not_enabled"
+# An audited unreachable (NXDOMAIN / NODATA) or placeholder/demo connector host.
+ENDPOINT_UNREACHABLE = "connector_endpoint_unreachable"
 # What a gateway has not built yet: an app whose every provider is refused
 # for one of these (or hidden by a sign-in flag) is a not-available card.
 # SUNSET, DATA_INVALID and the Arcade catalogue refusal never are.
@@ -208,6 +211,7 @@ _NOT_BUILT = frozenset(
         AUTH_NOT_SUPPORTED,
         ERA_NOT_SERVED,
         OAUTH_NOT_ENABLED,
+        ENDPOINT_UNREACHABLE,
     }
 )
 
@@ -816,39 +820,13 @@ _REST_URL_PREFIX = "https://{connectorsHost}"
 
 
 def _is_demo_or_placeholder_rest_host(host: str) -> bool:
-    h = (host or "").strip().lower().rstrip(".")
-    if not h or h == "localhost" or h.endswith((".test", ".invalid", ".localhost")):
-        return False
-    if h == "moodledemo.net" or h.endswith(".moodledemo.net"):
-        return True
-    for label in h.split("."):
-        if label in ("demo", "sandbox", "example") or label.startswith(
-            ("demo-", "sandbox-", "your-")
-        ):
-            return True
-    return False
+    return unreachable_hosts.is_demo_or_placeholder_host(
+        host, include_example_domain=True
+    )
 
 
 def _rest_provider_targets_demo_host_without_selector(provider: Mapping) -> bool:
-    auth = provider.get("auth")
-    if isinstance(auth, Mapping):
-        parts = auth.get("parts") or []
-        if any(isinstance(pt, Mapping) and pt.get("kind") == "host" for pt in parts):
-            return False
-    tools = provider.get("tools")
-    items = tools.get("items") if isinstance(tools, Mapping) else None
-    if not isinstance(items, list):
-        return False
-    for tool in items:
-        if not isinstance(tool, Mapping):
-            continue
-        schema = tool.get("inputSchema")
-        origin = schema.get("x-origin") if isinstance(schema, Mapping) else None
-        if isinstance(origin, str) and origin.startswith("https://"):
-            host = origin[len("https://") :].split("/", 1)[0].split(":", 1)[0]
-            if _is_demo_or_placeholder_rest_host(host):
-                return True
-    return False
+    return unreachable_hosts.rest_provider_demo_or_placeholder_host(provider) is not None
 
 
 def _rest_url(app: Mapping, provider: Mapping) -> str | Unavailable:
@@ -865,6 +843,14 @@ def _rest_url(app: Mapping, provider: Mapping) -> str | Unavailable:
             KIND_NOT_SERVED,
             "a rest provider pointing at a public demo, sandbox, or placeholder "
             "host without a customer instance URL cannot receive credentials",
+        )
+
+    dead_origin = unreachable_hosts.rest_provider_unreachable_origin_host(provider)
+    if dead_origin is not None:
+        return Unavailable(
+            ENDPOINT_UNREACHABLE,
+            "a rest provider whose upstream API host does not resolve cannot "
+            "be connected",
         )
 
     auth = provider.get("auth")
@@ -930,6 +916,20 @@ def _plan(app: Mapping, provider: Mapping) -> Plan | Unavailable:
     elif kind != "vendor_mcp":
         reason = _KIND_REASONS.get(kind, "is not a kind the gateway serves")
         return Unavailable(KIND_NOT_SERVED, f"a {kind} provider {reason}")
+    if kind == "vendor_mcp":
+        bad_transport = unreachable_hosts.transport_url_bad_host(provider)
+        if bad_transport is not None:
+            bad_kind, _bad_host = bad_transport
+            if bad_kind == "unreachable":
+                return Unavailable(
+                    ENDPOINT_UNREACHABLE,
+                    "the vendor MCP endpoint host does not resolve in DNS",
+                )
+            return Unavailable(
+                KIND_NOT_SERVED,
+                "a vendor MCP provider pointing at a public demo, sandbox, or "
+                "placeholder host cannot receive credentials",
+            )
     transport = provider["transport"]
     if transport["kind"] != "http":
         return Unavailable(DATA_INVALID, "a vendor MCP server is reached over http")
@@ -2043,9 +2043,30 @@ def _app_record(
     )
     if not providers and (kind or tier or (not servers and not coming_soon)):
         return None
+    all_unreachable = (
+        coming_soon
+        and bool(held)
+        and not servers
+        and all(
+            isinstance(plan, Unavailable) and plan.code == ENDPOINT_UNREACHABLE
+            for plan, _ in held
+        )
+    )
     shown = {
         **entry.card,
-        **({"status": "coming_soon", "default_provider": None} if coming_soon else {}),
+        **(
+            {
+                "status": "coming_soon",
+                "default_provider": None,
+                **(
+                    {"unavailable_reason": unreachable_hosts.ENDPOINT_UNREACHABLE_REASON}
+                    if all_unreachable
+                    else {}
+                ),
+            }
+            if coming_soon
+            else {}
+        ),
         "providers": providers,
         "connected": any(server["connected"] for server in servers),
         "servers": servers,

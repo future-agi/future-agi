@@ -66,6 +66,7 @@ import {
   filterApps,
   confirmedAppCount,
   suggestAppName,
+  summarizeCatalogCounts,
   totalCatalogTools,
 } from "./catalog-model";
 import AppDetailDrawer from "./components/AppDetailDrawer";
@@ -175,8 +176,19 @@ HubTabLabel.propTypes = {
   badgeCount: PropTypes.number,
 };
 
-const formatHubSubtitle = (countLabel) =>
-  `Connect ${countLabel} SaaS apps and custom MCP servers, bundle safe toolkits for your agents, test tools live, and enforce guardrails, approvals, and audit logs.`;
+const formatHubSubtitle = (catalogCounts) => {
+  if (!catalogCounts || catalogCounts.total <= 0) {
+    return "Connect SaaS apps and custom MCP servers, bundle safe toolkits for your agents, test tools live, and enforce guardrails, approvals, and audit logs.";
+  }
+  const verifiedSegment =
+    catalogCounts.verified > 0
+      ? `${catalogCounts.verified.toLocaleString()} verified, `
+      : "";
+  if (catalogCounts.connectable > 0 && catalogCounts.connectable < catalogCounts.total) {
+    return `Connect ${catalogCounts.connectable.toLocaleString()} ready SaaS apps (${verifiedSegment}${catalogCounts.total.toLocaleString()} catalog-listed) and custom MCP servers, bundle safe toolkits for your agents, test tools live, and enforce guardrails, approvals, and audit logs.`;
+  }
+  return `Connect ${catalogCounts.total.toLocaleString()} catalog-listed SaaS apps (${verifiedSegment}unreviewed unless marked Verified) and custom MCP servers, bundle safe toolkits for your agents, test tools live, and enforce guardrails, approvals, and audit logs.`;
+};
 
 const INITIAL_FACETS = {
   search: "",
@@ -1370,6 +1382,10 @@ export default function IntegrationsSection() {
     [apps],
   );
   const totalTools = useMemo(() => totalCatalogTools(apps), [apps]);
+  const catalogCounts = useMemo(
+    () => (showFilters ? summarizeCatalogCounts(apps) : null),
+    [apps, showFilters],
+  );
   const tierShared =
     !hasNativeCatalog &&
     visible.length > 1 &&
@@ -1683,14 +1699,17 @@ export default function IntegrationsSection() {
     );
   }
 
-  const connectorCountLabel = (apps.length > 0 ? apps.length : 2404).toLocaleString();
+  const connectorCountSuffix =
+    catalogCounts && catalogCounts.total > 0
+      ? ` (${catalogCounts.total.toLocaleString()})`
+      : "";
   const connectorsInnerTab = activeSub === "workspace" ? "workspace" : "marketplace";
 
   return (
     <GatewayPageFrame
       adminNotice
       title="Connectors & MCP"
-      description={formatHubSubtitle(connectorCountLabel)}
+      description={formatHubSubtitle(catalogCounts)}
       testId="integrations-page"
       actions={
         // Secondary actions, centred on the title block.
@@ -1762,7 +1781,7 @@ export default function IntegrationsSection() {
           {HUB_TABS.map((t) => {
             const labelText =
               t.id === "connectors"
-                ? `Connectors (${connectorCountLabel})`
+                ? `Connectors${connectorCountSuffix}`
                 : t.label;
             const badgeCount = t.id === "security" ? pendingApprovals : 0;
             return (
@@ -1804,7 +1823,7 @@ export default function IntegrationsSection() {
             items={[
               {
                 id: "marketplace",
-                label: `Marketplace (${connectorCountLabel})`,
+                label: `Marketplace${connectorCountSuffix}`,
               },
               {
                 id: "workspace",
@@ -1836,6 +1855,8 @@ export default function IntegrationsSection() {
       {showFilters && hasNativeCatalog && (
         <MarketplaceMetricsStrip
           totalApps={apps.length}
+          connectableApps={catalogCounts?.connectable ?? apps.length}
+          verifiedCount={catalogCounts?.verified ?? 0}
           totalTools={totalTools}
           connectedCount={connectedCount}
           upstreamOAuth={upstreamOAuth}
@@ -2034,6 +2055,7 @@ export default function IntegrationsSection() {
             open={routerOpen}
             onClose={() => setRouterOpen(false)}
             baseUrl={snippetBase}
+            apps={apps}
             onSelectApp={(slug) => {
               setRouterOpen(false);
               const found = apps.find((item) => item.id === slug);

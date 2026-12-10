@@ -31,22 +31,39 @@ const MAX_POPULAR = 10;
 
 export function MarketplaceMetricsStrip({
   totalApps,
+  connectableApps = null,
+  verifiedCount = 0,
   totalTools,
   connectedCount = 0,
   upstreamOAuth = true,
 }) {
   if (!totalApps) return null;
+  const connectorLabel =
+    typeof connectableApps === "number" &&
+    connectableApps >= 0 &&
+    connectableApps < totalApps
+      ? `${connectableApps.toLocaleString()} ready · ${totalApps.toLocaleString()} catalog-listed`
+      : `${totalApps.toLocaleString()} catalog-listed connectors`;
   const items = [
     {
       icon: "integrations",
-      label: `${totalApps.toLocaleString()} connectors`,
+      label: connectorLabel,
       tone: "primary",
     },
+    ...(verifiedCount > 0
+      ? [
+          {
+            icon: "guardrails",
+            label: `${verifiedCount.toLocaleString()} verified`,
+            tone: "success",
+          },
+        ]
+      : []),
     ...(totalTools > 0
       ? [
           {
             icon: "cache",
-            label: `${totalTools.toLocaleString()} native typed tools`,
+            label: `${totalTools.toLocaleString()} catalog tool schemas`,
             tone: "success",
           },
         ]
@@ -130,6 +147,8 @@ export function MarketplaceMetricsStrip({
 
 MarketplaceMetricsStrip.propTypes = {
   totalApps: PropTypes.number.isRequired,
+  connectableApps: PropTypes.number,
+  verifiedCount: PropTypes.number,
   totalTools: PropTypes.number.isRequired,
   connectedCount: PropTypes.number,
   upstreamOAuth: PropTypes.bool,

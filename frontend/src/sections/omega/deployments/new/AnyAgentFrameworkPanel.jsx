@@ -360,7 +360,7 @@ export default function AnyAgentFrameworkPanel({
           />
           <FormControlLabel
             control={<Checkbox size="small" checked={addons.virtualMcp} onChange={() => toggleAddon("virtualMcp")} />}
-            label="Virtual MCP + 2,404 Connectors (/mcp & /a2a)"
+            label="Virtual MCP + Connectors (/mcp & /a2a)"
           />
           <FormControlLabel
             control={<Checkbox size="small" checked={addons.warmSandboxPool} onChange={() => toggleAddon("warmSandboxPool")} />}

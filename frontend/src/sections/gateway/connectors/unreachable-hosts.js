@@ -492,8 +492,101 @@ export function extractProviderHost(urlTemplate) {
   return authority.split(":")[0].toLowerCase().replace(/\.$/, "") || null;
 }
 
-export function hasUnreachableHost(provider) {
-  const host = extractProviderHost(provider?.url_template);
+export function isPlaceholderOrDemoHost(
+  host,
+  { includeExampleDomain = false } = {},
+) {
+  const h =
+    typeof host === "string"
+      ? host.trim().toLowerCase().replace(/\.$/, "")
+      : "";
+  if (!h || h === "localhost" || /\.(test|invalid|localhost)$/.test(h)) {
+    return false;
+  }
+  if (h === "moodledemo.net" || h.endsWith(".moodledemo.net")) {
+    return true;
+  }
+  return h.split(".").some(
+    (label) =>
+      label === "demo" ||
+      label === "sandbox" ||
+      (includeExampleDomain && label === "example") ||
+      label.startsWith("demo-") ||
+      label.startsWith("sandbox-") ||
+      label.startsWith("your-"),
+  );
+}
+
+export function providerHasHostSelector(provider) {
+  if (!provider || typeof provider !== "object") return false;
+  const parts = [
+    ...(Array.isArray(provider.credential?.customer_parts)
+      ? provider.credential.customer_parts
+      : []),
+    ...(Array.isArray(provider.auth?.credentialParts)
+      ? provider.auth.credentialParts
+      : []),
+    ...(Array.isArray(provider.auth?.parts) ? provider.auth.parts : []),
+  ];
+  return parts.some(
+    (part) =>
+      part &&
+      typeof part === "object" &&
+      (part.kind === "host_selector" || part.kind === "host"),
+  );
+}
+
+function isExplicitOAuthSandboxProvider(provider) {
+  const id = String(provider?.id || "").toLowerCase();
+  const kind = provider?.credential?.kind || provider?.auth?.kind;
+  return (
+    id.includes("sandbox") &&
+    (kind === "oauth" || kind === "oauth2" || kind === "mcp_oauth")
+  );
+}
+
+export function isUnreachableOrPlaceholderUrl(
+  urlTemplate,
+  { allowSandbox = false, hasHostSelector = false } = {},
+) {
+  const host = extractProviderHost(urlTemplate);
   if (!host) return false;
-  return UNREACHABLE_CONNECTOR_HOSTS.has(host);
+  if (UNREACHABLE_CONNECTOR_HOSTS.has(host)) {
+    if (allowSandbox && host === "test.salesforce.com") return false;
+    return true;
+  }
+  if (!hasHostSelector && !allowSandbox && isPlaceholderOrDemoHost(host)) {
+    return true;
+  }
+  return false;
+}
+
+export function hasUnreachableHost(provider) {
+  if (!provider || typeof provider !== "object") return false;
+  const allowSandbox = isExplicitOAuthSandboxProvider(provider);
+  const hasHostSelector = providerHasHostSelector(provider);
+  if (
+    isUnreachableOrPlaceholderUrl(provider.url_template, {
+      allowSandbox,
+      hasHostSelector,
+    })
+  ) {
+    return true;
+  }
+  if (
+    !hasHostSelector &&
+    (isUnreachableOrPlaceholderUrl(provider.base_url, { allowSandbox }) ||
+      isUnreachableOrPlaceholderUrl(provider.baseUrl, { allowSandbox }))
+  ) {
+    return true;
+  }
+  if (!hasHostSelector && Array.isArray(provider.tools)) {
+    for (const tool of provider.tools) {
+      const origin = tool?.inputSchema?.["x-origin"] || tool?.x_origin;
+      if (isUnreachableOrPlaceholderUrl(origin, { allowSandbox })) {
+        return true;
+      }
+    }
+  }
+  return false;
 }

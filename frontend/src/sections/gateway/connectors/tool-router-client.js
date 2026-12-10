@@ -1,10 +1,28 @@
 // Client-side inverted-index BM25-IDF Dynamic Tool Router and Virtual MCP
-// bundle config builder over the full 2,048+ connector / 20,000+ tool catalog.
+// bundle config builder over catalog-listed connector tool schemas (excluding
+// audited unreachable, demo, and placeholder hosts).
 
 import {
   PARITY_APP_TOOLS as APP_TOOLS,
   CATALOG_PARITY_STATS,
+  MCP_REMOTE_CONNECTORS,
 } from "./parity-tools-catalog.generated";
+import { isUnreachableOrPlaceholderUrl } from "./unreachable-hosts";
+
+// Apps whose catalog provider declares a customer host_selector (e.g. Shopify's
+// X-Shopify-Shop-URL), so their example baseUrl placeholder is customer-bound.
+const HOST_SELECTOR_CONNECTORS = new Set(["shopify"]);
+
+function isReachableToolConnector(slug, tools) {
+  const baseUrl = Array.isArray(tools) ? tools[0]?.baseUrl : null;
+  return !isUnreachableOrPlaceholderUrl(baseUrl, {
+    hasHostSelector: HOST_SELECTOR_CONNECTORS.has(slug),
+  });
+}
+
+function isReachableMcpConnector(record) {
+  return !isUnreachableOrPlaceholderUrl(record?.mcpEndpoint);
+}
 
 const STOPWORDS = new Set([
   "a", "an", "and", "are", "as", "at", "be", "by", "for", "from",
@@ -38,8 +56,17 @@ function buildIndex() {
   const docs = [];
   const postings = new Map();
   const docLengths = [];
+  const reachableToolConnectors = new Set();
+  let excludedToolConnectors = 0;
+  let excludedTools = 0;
 
   for (const [slug, tools] of Object.entries(APP_TOOLS)) {
+    if (!isReachableToolConnector(slug, tools)) {
+      excludedToolConnectors += 1;
+      excludedTools += Array.isArray(tools) ? tools.length : 0;
+      continue;
+    }
+    reachableToolConnectors.add(slug);
     const slugTokens = tokenize(slug.replace(/-/g, " "));
     for (const tool of tools) {
       const idx = docs.length;
@@ -84,6 +111,13 @@ function buildIndex() {
     }
   }
 
+  let reachableMcpCount = 0;
+  let excludedMcpCount = 0;
+  for (const record of Object.values(MCP_REMOTE_CONNECTORS || {})) {
+    if (isReachableMcpConnector(record)) reachableMcpCount += 1;
+    else excludedMcpCount += 1;
+  }
+
   const nDocs = docs.length || 1;
   const avgDl = docLengths.reduce((a, b) => a + b, 0) / nDocs;
   const idf = new Map();
@@ -102,8 +136,32 @@ function buildIndex() {
     slugSpaced: docs.map((d) => d.connector.replace(/-/g, " ")),
     toolSpaced: docs.map((d) => d.name.replace(/_/g, " ")),
     totalCatalogTokens: docs.length * APPROX_TOKENS_PER_TOOL,
+    reachableToolConnectors,
+    indexedConnectorCount: reachableToolConnectors.size,
+    reachableMcpCount,
+    excludedConnectorCount: excludedToolConnectors + excludedMcpCount,
+    excludedToolCount: excludedTools,
   };
   return cachedIndex;
+}
+
+export function getToolRouterStats() {
+  const index = buildIndex();
+  return {
+    indexedConnectorCount: index.indexedConnectorCount,
+    reachableMcpCount: index.reachableMcpCount,
+    connectorCount: index.indexedConnectorCount + index.reachableMcpCount,
+    catalogListedConnectorCount:
+      CATALOG_PARITY_STATS.listedConnectorCount ??
+      CATALOG_PARITY_STATS.connectorCount,
+    verifiedConnectorCount: CATALOG_PARITY_STATS.verifiedConnectorCount ?? 0,
+    toolCount: index.docs.length,
+    catalogInlineToolCount:
+      CATALOG_PARITY_STATS.catalogInlineToolCount ??
+      CATALOG_PARITY_STATS.toolCount,
+    excludedConnectorCount: index.excludedConnectorCount,
+    excludedToolCount: index.excludedToolCount,
+  };
 }
 
 export function routeCatalogTools(
@@ -201,8 +259,19 @@ export function routeCatalogTools(
     query,
     matches,
     latencyMs: elapsedMs,
-    connectorCount: CATALOG_PARITY_STATS.connectorCount,
+    connectorCount: index.indexedConnectorCount + index.reachableMcpCount,
+    indexedConnectorCount: index.indexedConnectorCount,
+    reachableMcpCount: index.reachableMcpCount,
+    catalogListedConnectorCount:
+      CATALOG_PARITY_STATS.listedConnectorCount ??
+      CATALOG_PARITY_STATS.connectorCount,
+    verifiedConnectorCount: CATALOG_PARITY_STATS.verifiedConnectorCount ?? 0,
     toolCount: index.docs.length,
+    catalogInlineToolCount:
+      CATALOG_PARITY_STATS.catalogInlineToolCount ??
+      CATALOG_PARITY_STATS.toolCount,
+    excludedConnectorCount: index.excludedConnectorCount,
+    excludedToolCount: index.excludedToolCount,
     totalCatalogTokens: index.totalCatalogTokens,
     routedTokens,
     tokenReductionPct,
@@ -218,14 +287,21 @@ export function buildVirtualMcpBundlePlan({
   gatewayUrl,
   virtualServerId,
 }) {
+  const index = buildIndex();
   const uniqueConnectors = Array.from(
-    new Set((connectors || []).filter((id) => Object.hasOwn(APP_TOOLS, id))),
+    new Set(
+      (connectors || []).filter(
+        (id) =>
+          Object.hasOwn(APP_TOOLS, id) &&
+          index.reachableToolConnectors.has(id),
+      ),
+    ),
   );
   const totalTools = uniqueConnectors.reduce(
     (sum, id) => sum + (APP_TOOLS[id]?.length || 0),
     0,
   );
-  const fullCatalogTokens = CATALOG_PARITY_STATS.toolCount * APPROX_TOKENS_PER_TOOL;
+  const fullCatalogTokens = index.totalCatalogTokens;
   const exposedTools = mode === "router" ? 3 : totalTools;
   const exposedTokens =
     mode === "router"

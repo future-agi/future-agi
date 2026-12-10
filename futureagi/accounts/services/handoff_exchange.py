@@ -67,8 +67,8 @@ HANDOFF_KINDS = LOGIN_HANDOFF_KINDS | {KIND_WS, KIND_AWS_ONBOARDING}
 # sign-up, so a refusal the buyer can correct may hand it back (``restore``).
 RESTORABLE_KINDS = frozenset({KIND_AWS_ONBOARDING})
 WS_QUERY_FIELDS = {
-    "/ws/connect/": frozenset(),
-    "/ws/simulation-updates/": frozenset({"test_id"}),
+    "/ws/connect/": frozenset({"organization_id"}),
+    "/ws/simulation-updates/": frozenset({"test_id", "organization_id"}),
     "/ws/prompt-stream/": frozenset({"workspace_id"}),
     "/ws/falcon-ai/": frozenset({"workspace_id"}),
 }
@@ -148,11 +148,16 @@ def _bound_payload(kind: str, payload: ExchangePayload) -> ExchangePayload:
             for value in query.values()
         ):
             raise ValueError("Invalid socket parameters.")
+        normalized_query = dict(query)
+        if "organization_id" in normalized_query:
+            normalized_query["organization_id"] = str(
+                UUID(normalized_query["organization_id"])
+            )
         return {
             "user_id": user_id,
             "session_id": session_id,
             "path": path,
-            "query": dict(query),
+            "query": normalized_query,
         }
     if kind == KIND_AWS_ONBOARDING:
         token = payload.get("onboarding_token")

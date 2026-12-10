@@ -1,14 +1,18 @@
-"""Dynamic BM25-IDF Tool Router and O(1) Enterprise Connector Parity Index.
+"""Dynamic BM25-IDF Tool Router and O(1) Enterprise Connector Catalog Index.
 
-Indexes 2,048+ connectors and 20,000+ typed tool actions in memory with an
-inverted BM25-IDF index for sub-10ms routing, >99.9% LLM context-token reduction,
-and strict tenant allow/deny enforcement.
+Indexes catalog-listed connectors and tool schemas in memory with an inverted
+BM25-IDF index for fast routing, estimated context-token savings, and strict
+tenant allow/deny enforcement. Verification tiers and inline tool counts are
+computed dynamically from ``connector_catalog/catalog.json`` rather than
+hardcoded claims, and audited unreachable or placeholder/demo hosts are
+excluded from default routing.
 """
 
 from __future__ import annotations
 
 import gzip
 import heapq
+import importlib.util
 import json
 import math
 import re
@@ -20,6 +24,89 @@ from pathlib import Path
 from typing import Any
 
 INDEX_PATH = Path(__file__).resolve().parent / "connector_parity_index.json.gz"
+CATALOG_BUNDLE_PATH = (
+    Path(__file__).resolve().parents[1] / "connector_catalog" / "catalog.json"
+)
+
+
+def _load_unreachable_hosts_module():
+    try:
+        from agentcc.services import unreachable_hosts as mod
+
+        return mod
+    except Exception:
+        mod_path = Path(__file__).resolve().parent / "unreachable_hosts.py"
+        spec = importlib.util.spec_from_file_location("_agentcc_unreachable_hosts", mod_path)
+        if spec is None or spec.loader is None:
+            raise
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+
+_UNREACHABLE = _load_unreachable_hosts_module()
+_VERIFIED_TIERS = frozenset({"verified", "optimized"})
+
+
+def _load_catalog_honesty_stats(
+    bundle_path: Path = CATALOG_BUNDLE_PATH,
+) -> dict[str, Any]:
+    """Compute honest connector tier, inline tool, and reachability counts from catalog.json."""
+    if not bundle_path.exists():
+        return {
+            "app_count": 0,
+            "provider_count": 0,
+            "verified_connector_count": 0,
+            "inline_tool_count": 0,
+            "app_tiers": {},
+            "app_has_host_selector": set(),
+        }
+    raw = json.loads(bundle_path.read_text(encoding="utf-8"))
+    apps = raw.get("apps") or []
+    providers = raw.get("providers") or []
+    tier_rank = {"listed": 0, "official": 1, "verified": 2, "optimized": 3}
+    app_tiers: dict[str, str] = {}
+    app_has_host_selector: set[str] = set()
+    inline_tool_count = 0
+    for provider in providers:
+        app_id = provider.get("app")
+        if not isinstance(app_id, str):
+            continue
+        tier = str(((provider.get("quality") or {}).get("tier")) or "listed")
+        prev = app_tiers.get(app_id)
+        if prev is None or tier_rank.get(tier, -1) > tier_rank.get(prev, -1):
+            app_tiers[app_id] = tier
+        if _UNREACHABLE.provider_has_host_selector(provider):
+            app_has_host_selector.add(app_id)
+        items = (provider.get("tools") or {}).get("items") or []
+        if isinstance(items, list):
+            inline_tool_count += len(items)
+    verified_connector_count = sum(
+        1 for tier in app_tiers.values() if tier in _VERIFIED_TIERS
+    )
+    return {
+        "app_count": len(apps),
+        "provider_count": len(providers),
+        "verified_connector_count": verified_connector_count,
+        "inline_tool_count": inline_tool_count,
+        "app_tiers": app_tiers,
+        "app_has_host_selector": app_has_host_selector,
+    }
+
+
+def _connector_endpoint_status(
+    conn: dict[str, Any], *, has_host_selector: bool = False
+) -> str:
+    """Classify a parity-index connector endpoint as reachable, unreachable, or placeholder_or_demo."""
+    url = conn.get("mcpEndpoint") or conn.get("baseUrl") or ""
+    host = _UNREACHABLE.extract_static_host(url)
+    if not host:
+        return "reachable"
+    if _UNREACHABLE.is_unreachable_host(host):
+        return "unreachable"
+    if _UNREACHABLE.is_demo_or_placeholder_host(host) and not has_host_selector:
+        return "placeholder_or_demo"
+    return "reachable"
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 _STOPWORDS = frozenset(
     {
@@ -68,6 +155,9 @@ class IndexedTool:
     categories: tuple[str, ...]
     auth_scheme: str
     security_tier: str
+    quality_tier: str
+    verified: bool
+    endpoint_status: str
     tool_name: str
     title: str
     description: str
@@ -82,12 +172,37 @@ class IndexedTool:
 
 
 class ConnectorToolRouter:
-    """In-memory inverted-index BM25-IDF router over the full connector catalog."""
+    """In-memory inverted-index BM25-IDF router over the catalog-listed connectors."""
 
-    def __init__(self, payload: dict[str, Any]) -> None:
+    def __init__(
+        self,
+        payload: dict[str, Any],
+        *,
+        catalog_stats: dict[str, Any] | None = None,
+    ) -> None:
         self.schema: str = payload["schema"]
         self.version: str = payload["version"]
+        honesty = (
+            catalog_stats
+            if catalog_stats is not None
+            else _load_catalog_honesty_stats()
+        )
+        app_tiers: dict[str, str] = honesty.get("app_tiers") or {}
+        app_has_host_selector: set[str] = set(honesty.get("app_has_host_selector") or ())
+
+        self.catalog_listed_connector_count: int = int(
+            honesty.get("app_count") or len(payload.get("connectors") or ())
+        )
+        self.catalog_provider_count: int = int(honesty.get("provider_count") or 0)
+        self.verified_connector_count: int = int(
+            honesty.get("verified_connector_count") or 0
+        )
+        self.catalog_inline_tool_count: int = int(
+            honesty.get("inline_tool_count") or 0
+        )
+
         self.connectors_by_slug: dict[str, dict[str, Any]] = {}
+        self.endpoint_status_by_slug: dict[str, str] = {}
         self.tools: list[IndexedTool] = []
         self.tools_by_full_name: dict[str, IndexedTool] = {}
         self.vertical_counts: dict[str, int] = dict(payload.get("verticalCounts") or {})
@@ -97,10 +212,32 @@ class ConnectorToolRouter:
         postings: dict[str, list[tuple[int, float]]] = defaultdict(list)
         doc_lengths: list[float] = []
         total_tokens = 0
+        reachable_connectors = 0
+        excluded_connectors = 0
+        reachable_tools = 0
 
         for conn in payload["connectors"]:
             slug = conn["slug"]
-            self.connectors_by_slug[slug] = conn
+            quality_tier = app_tiers.get(slug, "listed")
+            verified = quality_tier in _VERIFIED_TIERS
+            endpoint_status = _connector_endpoint_status(
+                conn, has_host_selector=(slug in app_has_host_selector)
+            )
+            self.endpoint_status_by_slug[slug] = endpoint_status
+            if endpoint_status == "reachable":
+                reachable_connectors += 1
+            else:
+                excluded_connectors += 1
+
+            # Never emit fabricated "tier1_verified" when catalog.json tier is unverified.
+            honest_security_tier = quality_tier if not verified else conn["securityTier"]
+            self.connectors_by_slug[slug] = {
+                **conn,
+                "securityTier": honest_security_tier,
+                "qualityTier": quality_tier,
+                "verified": verified,
+                "endpointStatus": endpoint_status,
+            }
             conn_tokens = _tokenize(f"{slug.replace('-', ' ')} {conn['name']}")
             cat_tokens = _tokenize(
                 f"{conn['vertical']} {conn['verticalLabel']} {' '.join(conn.get('categories') or [])}"
@@ -115,7 +252,9 @@ class ConnectorToolRouter:
                         "inputSchema": t["inputSchema"],
                     }
                 )
-                total_tokens += approx
+                if endpoint_status == "reachable":
+                    total_tokens += approx
+                    reachable_tools += 1
                 entry = IndexedTool(
                     idx=idx,
                     full_name=full_name,
@@ -125,7 +264,10 @@ class ConnectorToolRouter:
                     vertical_label=conn["verticalLabel"],
                     categories=tuple(conn.get("categories") or ()),
                     auth_scheme=conn["authScheme"],
-                    security_tier=conn["securityTier"],
+                    security_tier=honest_security_tier,
+                    quality_tier=quality_tier,
+                    verified=verified,
+                    endpoint_status=endpoint_status,
                     tool_name=t["name"],
                     title=t["title"],
                     description=t["description"],
@@ -163,6 +305,9 @@ class ConnectorToolRouter:
                 for tok, tf in tf_map.items():
                     postings[tok].append((idx, tf))
 
+        self.reachable_connector_count: int = reachable_connectors
+        self.excluded_connector_count: int = excluded_connectors
+        self.reachable_tool_count: int = reachable_tools
         self.total_catalog_tokens: int = total_tokens
         self._doc_lengths: list[float] = doc_lengths
         self._avg_dl: float = (sum(doc_lengths) / len(doc_lengths)) if doc_lengths else 1.0
@@ -197,6 +342,7 @@ class ConnectorToolRouter:
         allowed_connectors: set[str] | None = None,
         denied_tools: set[str] | None = None,
         read_only_only: bool = False,
+        include_unreachable: bool = False,
     ) -> dict[str, Any]:
         started = time.perf_counter()
         k = max(1, min(int(top_k), 50))
@@ -233,6 +379,8 @@ class ConnectorToolRouter:
         ranked: list[tuple[float, str, IndexedTool]] = []
         for doc_idx, score in scores.items():
             tool = tools[doc_idx]
+            if not include_unreachable and tool.endpoint_status != "reachable":
+                continue
             if vertical and tool.vertical != vertical:
                 continue
             if allowed_connectors is not None and tool.connector_slug not in allowed_connectors:
@@ -265,8 +413,12 @@ class ConnectorToolRouter:
             "query": query,
             "top_k": k,
             "latency_ms": latency_ms,
-            "catalog_connectors": len(self.connectors_by_slug),
-            "catalog_tools": len(self.tools),
+            "catalog_connectors": self.reachable_connector_count,
+            "catalog_listed_connectors": self.catalog_listed_connector_count,
+            "verified_connectors": self.verified_connector_count,
+            "catalog_tools": self.reachable_tool_count,
+            "catalog_inline_tools": self.catalog_inline_tool_count,
+            "excluded_unreachable_connectors": self.excluded_connector_count,
             "total_catalog_tokens": self.total_catalog_tokens,
             "routed_tokens": selected_tokens,
             "token_reduction_pct": reduction_pct,
@@ -288,6 +440,9 @@ class ConnectorToolRouter:
                     "posture": t.posture,
                     "auth_scheme": t.auth_scheme,
                     "security_tier": t.security_tier,
+                    "quality_tier": t.quality_tier,
+                    "verified": t.verified,
+                    "endpoint_status": t.endpoint_status,
                     "score": round(score, 4),
                     "input_schema": t.input_schema,
                 }
@@ -299,8 +454,16 @@ class ConnectorToolRouter:
         return {
             "schema": self.schema,
             "version": self.version,
-            "connector_count": len(self.connectors_by_slug),
-            "tool_count": len(self.tools),
+            "connector_count": self.reachable_connector_count,
+            "catalog_listed_connector_count": self.catalog_listed_connector_count,
+            "catalog_provider_count": self.catalog_provider_count,
+            "verified_connector_count": self.verified_connector_count,
+            "unverified_connector_count": max(
+                0, self.catalog_listed_connector_count - self.verified_connector_count
+            ),
+            "unreachable_or_placeholder_connector_count": self.excluded_connector_count,
+            "catalog_inline_tool_count": self.catalog_inline_tool_count,
+            "tool_count": self.reachable_tool_count,
             "total_catalog_tokens": self.total_catalog_tokens,
             "verticals": self.vertical_counts,
             "auth_schemes": self.auth_scheme_counts,

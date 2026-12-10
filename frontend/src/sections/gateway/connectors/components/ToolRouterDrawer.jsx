@@ -15,10 +15,8 @@ import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Typography from "@mui/material/Typography";
 
 import { GatewayDetailDrawer } from "../../components/frame";
-import {
-  PARITY_APP_TOOLS as APP_TOOLS,
-  CATALOG_PARITY_STATS,
-} from "../parity-tools-catalog.generated";
+import { summarizeCatalogCounts } from "../catalog-model";
+import { PARITY_APP_TOOLS as APP_TOOLS } from "../parity-tools-catalog.generated";
 import {
   buildVirtualMcpBundlePlan,
   routeCatalogTools,
@@ -36,7 +34,6 @@ const QUICK_BUNDLE_APPS = [
   "github",
   "slack",
   "linear",
-  "jira",
   "notion",
   "salesforce",
   "hubspot",
@@ -45,7 +42,6 @@ const QUICK_BUNDLE_APPS = [
   "aws-s3",
   "aws-lambda",
   "datadog",
-  "okta",
   "openai",
   "anthropic",
   "future-agi-traceai",
@@ -56,6 +52,7 @@ export default function ToolRouterDrawer({
   onClose,
   onSelectApp,
   baseUrl,
+  apps = null,
 }) {
   const [tab, setTab] = useState("router");
   const [query, setQuery] = useState(SAMPLE_QUERIES[0]);
@@ -109,6 +106,27 @@ export default function ToolRouterDrawer({
     }
   };
 
+  const liveCatalogCounts = useMemo(
+    () => (Array.isArray(apps) && apps.length > 0 ? summarizeCatalogCounts(apps) : null),
+    [apps],
+  );
+
+  const routerSummaryCopy = useMemo(() => {
+    const indexedToolCount = routeResult.toolCount.toLocaleString();
+    if (liveCatalogCounts) {
+      const verifiedPart =
+        liveCatalogCounts.verified > 0
+          ? `${liveCatalogCounts.verified.toLocaleString()} verified, `
+          : "";
+      return `Route across ${liveCatalogCounts.connectable.toLocaleString()} connectable connectors (${verifiedPart}${liveCatalogCounts.total.toLocaleString()} catalog-listed; ${indexedToolCount} indexed tool schemas — catalog entries are unreviewed unless marked Verified) with BM25-IDF scoring and Virtual MCP bundles.`;
+    }
+    const verifiedPart =
+      routeResult.verifiedConnectorCount > 0
+        ? `${routeResult.verifiedConnectorCount.toLocaleString()} verified, `
+        : "";
+    return `Route across ${routeResult.indexedConnectorCount.toLocaleString()} catalog-listed REST/GraphQL connectors (${indexedToolCount} indexed tool schemas) alongside ${routeResult.reachableMcpCount.toLocaleString()} dynamic MCP servers (${verifiedPart}${routeResult.connectorCount.toLocaleString()} reachable of ${routeResult.catalogListedConnectorCount.toLocaleString()} catalog-listed; unreviewed unless marked Verified) with BM25-IDF scoring and Virtual MCP bundles.`;
+  }, [liveCatalogCounts, routeResult]);
+
   return (
     <GatewayDetailDrawer
       open={open}
@@ -122,19 +140,7 @@ export default function ToolRouterDrawer({
         sx={{ display: "flex", flexDirection: "column", gap: 2 }}
       >
         <Typography variant="body2" color="text.secondary">
-          Route across{" "}
-          {CATALOG_PARITY_STATS.nativeApiConnectorCount.toLocaleString()}{" "}
-          verified REST/GraphQL connectors (
-          {CATALOG_PARITY_STATS.toolCount.toLocaleString()} typed tools)
-          alongside{" "}
-          {(
-            CATALOG_PARITY_STATS.mcpRemoteConnectorCount +
-            CATALOG_PARITY_STATS.mcpLocalConnectorCount
-          ).toLocaleString()}{" "}
-          official dynamic MCP servers (
-          {CATALOG_PARITY_STATS.connectorCount.toLocaleString()} total
-          connectors) with sub-5ms BM25-IDF scoring and Virtual MCP token
-          compression.
+          {routerSummaryCopy}
         </Typography>
 
         <Tabs
@@ -196,10 +202,10 @@ export default function ToolRouterDrawer({
             >
               <Box>
                 <Typography variant="caption" color="text.secondary">
-                  Token reduction
+                  Est. context saved
                 </Typography>
                 <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
-                  -{routeResult.tokenReductionPct}%
+                  ~{routeResult.tokenReductionPct}%
                 </Typography>
               </Box>
               <Box>
@@ -226,8 +232,8 @@ export default function ToolRouterDrawer({
               {routeResult.matches.length === 0 ? (
                 <Alert severity="info">
                   No matching tools found for this query. Try naming an app or
-                  action such as GitHub pull request, Stripe refund, or Okta
-                  audit logs.
+                  action such as GitHub pull request, Stripe refund, or Datadog
+                  logs.
                 </Alert>
               ) : (
                 routeResult.matches.map((match) => (
@@ -459,4 +465,5 @@ ToolRouterDrawer.propTypes = {
   onClose: PropTypes.func.isRequired,
   onSelectApp: PropTypes.func,
   baseUrl: PropTypes.oneOfType([PropTypes.string, PropTypes.object]),
+  apps: PropTypes.arrayOf(PropTypes.object),
 };
