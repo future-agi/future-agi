@@ -197,6 +197,10 @@ def _voice_detail(chdb, monkeypatch, project, state):
     monkeypatch.setattr(
         "tracer.views.trace._simulation_context_for_voice_call", lambda **_: {}
     )
+    # The recording gate reads the trace's Postgres trace row; there is none.
+    monkeypatch.setattr(
+        "tracer.services.simulation_recordings.trace_row_metadata", lambda *_: None
+    )
     with pinned_read_state(state):
         detail = read_trace_detail(
             analytics=chdb.analytics,

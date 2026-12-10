@@ -2965,7 +2965,7 @@ def test_dataset_rows_refuse_unavailable_content():
 
 @pytest.mark.django_db
 def test_dataset_chunk_rejects_only_the_unavailable_rows(
-    monkeypatch, organization, workspace, user
+    monkeypatch, organization, workspace, user, observe_project
 ):
     """One span (or one child span) without its full content refuses that
     row; the chunk still creates every other row and is not raised for a
@@ -2980,6 +2980,7 @@ def test_dataset_chunk_rejects_only_the_unavailable_rows(
         SourceChoices,
     )
     from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+    from tracer.services.dataset_export_scope import export_scope
     from tracer.tasks import dataset as dataset_tasks
 
     missing = {"input": CONTENT_MISSING, "output": CONTENT_INLINE}
@@ -3050,8 +3051,15 @@ def test_dataset_chunk_rejects_only_the_unavailable_rows(
         for c in columns
     ]
 
+    # The chunk writes only under the request's scope, which names a live
+    # project of the organization (verify_export_scope).
     result = dataset_tasks.process_spans_chunk_task._original_func(
-        list(rows), str(dataset.id), mapping, PROJECT_ID, str(organization.id)
+        list(rows),
+        str(dataset.id),
+        mapping,
+        str(observe_project.id),
+        str(organization.id),
+        scope=export_scope(organization, workspace, user),
     )
 
     assert result == {"rows_created": 1, "cells_created": 2, "rows_rejected": 2}

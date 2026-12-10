@@ -574,8 +574,11 @@ func TestGateClusterWithoutRepliesOrSupportStaysClosed(t *testing.T) {
 	if state, _ := g.State(); state != GateUnknown {
 		t.Fatalf("a cluster without replicas is a failed check: state %s, want unknown", state)
 	}
-	if !strings.Contains(logs.String(), "reported no replicas") {
-		t.Fatalf("empty cluster not reported: %s", logs.String())
+	// A failed check is logged without its error text (database errors can
+	// carry request text): the event and the unknown state are what show.
+	if !strings.Contains(logs.String(), `"event":"trajectory_dedup_gate_check_failed"`) ||
+		strings.Contains(logs.String(), "reported no replicas") {
+		t.Fatalf("empty cluster not logged as a failed check without its error text: %s", logs.String())
 	}
 	for name, prober := range map[string]SchemaProber{"types only": fullSchemaProber(), "definitions only": newDefinitionProber()} {
 		t.Run(name, func(t *testing.T) {

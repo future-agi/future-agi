@@ -1233,10 +1233,14 @@ def _users_list_call(monkeypatch, exc):
         trace_view, "_project_queryset_for_request", lambda _request: project_scope
     )
     monkeypatch.setattr(UsersListManager, "list_payload", _raise(exc))
+    organization = SimpleNamespace(id="org-1")
     request = SimpleNamespace(
         query_params={},
         validated_query_data={"project_id": PROJECT_ID, "filters": []},
-        user=SimpleNamespace(organization=SimpleNamespace(id="org-1")),
+        # The view refuses a request without the organization authentication
+        # resolved (403) before it reads anything.
+        organization=organization,
+        user=SimpleNamespace(organization=organization),
     )
     view = trace_view.UsersView()
     view.request = request

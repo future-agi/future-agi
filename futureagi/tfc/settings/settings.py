@@ -2314,8 +2314,7 @@ FI_TRAJECTORY_STORE_READ_ENABLED = {
 if FI_TRAJECTORY_STORE_READ_ENABLED is None:
     FI_TRAJECTORY_STORE_READ_ENABLED = (
         None
-        if os.getenv("FI_TRAJECTORY_STORE_READ_ENABLED", "").strip().lower()
-        == "auto"
+        if os.getenv("FI_TRAJECTORY_STORE_READ_ENABLED", "").strip().lower() == "auto"
         else False
     )
 # Kill switch: pointers are still projected, nothing is fetched from

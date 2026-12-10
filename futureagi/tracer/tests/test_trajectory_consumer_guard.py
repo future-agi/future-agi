@@ -400,9 +400,10 @@ _MARKED_WHOLE_READ_BODIES = {
             CONTENT_UNAVAILABLE_KEY: ["first_message"],
         },
     },
+    # No id: a call_context whose id names a call is replaced by the context
+    # the server builds for that call; one with no id is read as sent.
     "call_context": {
         "call_context": {
-            "id": "call-1",
             "transcript": [],
             CONTENT_UNAVAILABLE_KEY: ["transcript"],
         },
@@ -758,7 +759,8 @@ def test_imagine_fetch_trace_data_full_or_failed_not_retried(
         def select_related(self, *_a):
             return self
 
-        def get(self, **_kw):
+        def get(self, *_a, **_kw):
+            # The tool scopes the lookup with a positional Q (project_scope_q).
             return trace
 
     monkeypatch.setattr(Trace, "objects", _Traces())
@@ -816,7 +818,12 @@ def test_trace_to_graph_view_answers_503_for_a_preview(
 ):
     monkeypatch.setattr(
         READER,
-        lambda: FakeReader([replace(missing, project_id=str(trace.project_id))]),
+        lambda: FakeReader(
+            [replace(missing, project_id=str(trace.project_id))],
+            # The view first resolves the trace's newest project, then its row.
+            newest_trace_project=str(trace.project_id),
+            get_trace_row=None,
+        ),
     )
     response = auth_client.post(
         "/agent-playground/graphs/from-trace/",
@@ -837,8 +844,11 @@ def test_read_trace_span_full_content_or_tool_error(monkeypatch, full, missing):
     )
     from tracer.models.trace import Trace
 
+    # The tool scopes the lookup with a positional Q (project_scope_q).
     monkeypatch.setattr(
-        Trace.objects, "get", lambda **_kw: SimpleNamespace(project_id=PROJECT_ID)
+        Trace.objects,
+        "get",
+        lambda *_a, **_kw: SimpleNamespace(project_id=PROJECT_ID),
     )
 
     def read(chspan):

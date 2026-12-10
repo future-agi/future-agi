@@ -368,6 +368,12 @@ def _run_voice_list(
     monkeypatch.setattr(
         trace_filter_reads, "read_bounded_filter_page", lambda **_kwargs: page
     )
+    # The recording gate asks whether the organization has any simulation
+    # call, to decide whether the call's trace is read; this one has none.
+    monkeypatch.setattr(
+        "simulate.utils.recording_visibility.organization_has_calls",
+        lambda organization, memo=None: organization is None,
+    )
     organization_id = uuid.UUID("7d000000-0000-4000-8000-0000000000a2")
     organization = SimpleNamespace(id=organization_id, pk=organization_id)
     request = SimpleNamespace(

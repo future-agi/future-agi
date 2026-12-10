@@ -240,7 +240,7 @@ def test_observe_lists_and_export_answer_503_for_trajectory_errors(error, retry_
     view = TraceView()
     view.request = voice_request
     with (
-        patch("tracer.views.trace.Project.objects.get"),
+        patch("tracer.views.trace._project_queryset_for_request"),
         patch("tracer.views.trace.V2AnalyticsQueryService"),
         patch.object(
             TraceView, "_list_voice_calls_clickhouse", side_effect=error
@@ -486,9 +486,10 @@ _MARKED_WHOLE_READ_CONTEXTS = {
             CONTENT_UNAVAILABLE_KEY: ["first_message"],
         },
     },
+    # No id: a call_context whose id names a call is replaced by the context
+    # the server builds for that call; one with no id is handed on as sent.
     "call_context": {
         "call_context": {
-            "id": "call-1",
             "transcript": [],
             CONTENT_UNAVAILABLE_KEY: ["transcript"],
         },

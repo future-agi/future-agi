@@ -35,6 +35,18 @@ def _fresh_read_state(settings):
     trajectory_hydration.reset_read_state_cache()
 
 
+@pytest.fixture(autouse=True)
+def _organization_without_simulation_calls(monkeypatch):
+    """The session list's recording gate asks whether the request's
+    organization has a simulation call. These organizations have no database
+    behind them, so the lookup answers as for one with no call (and, as the
+    lookup does, for an unknown one)."""
+    monkeypatch.setattr(
+        "simulate.utils.recording_visibility.organization_has_calls",
+        lambda organization, memo=None: organization is None,
+    )
+
+
 def test_project_version_list_answers_503_for_a_partial_schema_with_items(monkeypatch):
     from accounts.authentication import custom_exception_handler
     from tracer.views import trace as trace_view
