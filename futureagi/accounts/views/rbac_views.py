@@ -415,6 +415,9 @@ class InviteCreateAPIView(APIView):
                             "invited_by": user,
                         },
                     )
+                    if not created:
+                        # Re-invite: the new email gets a full validity period.
+                        invite.refresh_expiration()
                     invite_id = invite.id
 
                     self._dual_write_legacy(

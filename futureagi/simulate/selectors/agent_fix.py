@@ -134,6 +134,7 @@ from simulate.services.run_results_v3_scoring import (
     HARNESS_ERROR,
     HARNESS_INCONCLUSIVE,
     HARNESS_NO_SCORE,
+    SKIPPED_EVAL_STATUSES,
     LiveEvals,
     judge_stored_eval,
     judged_by_required_evals,
@@ -802,7 +803,8 @@ def _eval_outcome(
     use_required: bool,
 ) -> str | None:
     """Platform-eval verdict for one call execution: ``"failed"`` when any governing
-    live eval failed, ``"error"`` when none failed but one errored, else ``None``."""
+    live eval failed, ``"error"`` when none failed but one errored or a required
+    eval was skipped, else ``None``."""
     if not live_evals or not isinstance(eval_outputs, Mapping):
         return None
     has_error = False
@@ -816,7 +818,12 @@ def _eval_outcome(
         judgement = judge_stored_eval(eval_data, live.spec)
         if judgement.outcome == "failed":
             return "failed"
-        if judgement.outcome == "error":
+        if judgement.outcome == "error" or (
+            use_required
+            and isinstance(eval_data, Mapping)
+            and str(eval_data.get("status") or "").strip().lower()
+            in SKIPPED_EVAL_STATUSES
+        ):
             has_error = True
     return "error" if has_error else None
 
