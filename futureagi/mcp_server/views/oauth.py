@@ -19,6 +19,7 @@ from mcp_server.models.connection import MCPConnection
 from mcp_server.models.oauth_client import MCPOAuthClient
 from mcp_server.models.oauth_code import MCPOAuthCode
 from mcp_server.models.tool_config import MCPToolGroupConfig
+from mcp_server.oauth_provider import _principal_is_active
 from mcp_server.oauth_utils import (
     SCOPED_REFRESH_TOKEN_TYPE,
     generate_authorization_code,
@@ -53,6 +54,21 @@ from mcp_server.throttles import (
 from tfc.utils.api_contracts import validated_request
 
 logger = structlog.get_logger(__name__)
+
+
+def _refresh_grant_usable(user_id, org_id, workspace_id) -> bool:
+    """Whether an access token minted for this grant would be accepted at /mcp:
+    the user is active and still a member of the grant's organization, and a
+    grant bound to a workspace still names an active workspace of it."""
+    from accounts.models.workspace import Workspace
+
+    if not _principal_is_active(user_id, org_id):
+        return False
+    if workspace_id is None:
+        return True
+    return Workspace.objects.filter(
+        id=workspace_id, organization_id=org_id, is_active=True
+    ).exists()
 
 
 def _client_registry_unavailable_response(protocol="management"):
@@ -680,13 +696,29 @@ class MCPOAuthTokenView(APIView):
             )
         clear_invalid_token_attempts(request)
 
+        # A token /mcp would refuse is not minted: the client is told to
+        # authorize again, and the stored tokens stay as they are so the same
+        # refresh token works once the account is usable again.
+        workspace_id = str(connection.workspace_id) if connection.workspace_id else None
+        if not _refresh_grant_usable(user_id, org_id, workspace_id):
+            log_token_warning(
+                request,
+                "mcp_oauth_token_reauthorization_required",
+                reason="refresh_account_unusable",
+            )
+            return Response(
+                {
+                    "error": "invalid_grant",
+                    "error_description": "Authorize again to renew this grant",
+                },
+                status=400,
+            )
+
         # Generate new access token
         access_token, expires_at = generate_oauth_token(
             user_id=user_id,
             org_id=org_id,
-            workspace_id=(
-                str(connection.workspace_id) if connection.workspace_id else None
-            ),
+            workspace_id=workspace_id,
             client_id=client_id,
             scope=scope,
         )
