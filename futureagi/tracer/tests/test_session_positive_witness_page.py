@@ -27,6 +27,19 @@ PROJECT, OTHER, USER = (str(UUID(int=i)) for i in (1, 2, 3))
 START = datetime(2026, 8, 1, 12, 30, 0, 123456, tzinfo=UTC)
 
 
+@pytest.fixture(autouse=True)
+def _organization_without_simulation_calls(monkeypatch):
+    """The session list asks whether the request's organization has a
+    simulation call, which decides whether a page's traces are read for the
+    recording gate. The organization here has no database behind it, so the
+    lookup answers as for one with no call (and, as the lookup does, for an
+    unknown one)."""
+    monkeypatch.setattr(
+        "simulate.utils.recording_visibility.organization_has_calls",
+        lambda organization, memo=None: organization is None,
+    )
+
+
 def leaf(key="key", value=1, kind="number", op="equals", source="SPAN_ATTRIBUTE"):
     return {
         "column_id": key,

@@ -1255,16 +1255,41 @@ class BackendWorkflowTest(unittest.TestCase):
         control_job = self.workflow.split("\n  migrated-database:\n")[1].split(
             "\n  agentic-eval:"
         )[0]
-        # Never a merge group (it can hold a fork's pull request) nor a fork's
-        # pull request (internal is false); a pull request saves only the
-        # dump its own plan migrated, not a copy of one it reused.
+        # Never a fork's pull request (internal is false), nor a merge group
+        # into another branch or one that holds a fork's pull request; a pull
+        # request or a dev merge group saves only the dump its own plan
+        # migrated, not a copy of one it reused.
         self.assertIn(
             "save: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/dev')"
             " || (github.event_name == 'pull_request'"
             " && needs.changes.outputs.internal == 'true'"
-            " && needs.plan.outputs.db_reused != 'true') }}",
+            " && needs.plan.outputs.db_reused != 'true')"
+            " || (github.event_name == 'merge_group'"
+            " && github.event.merge_group.base_ref == 'refs/heads/dev'"
+            " && needs.plan.outputs.db_reused != 'true'"
+            " && steps.members.outputs.save == 'true') }}",
             control_job,
         )
+        # The fork check runs from the landed dev tip, before the save, and
+        # only its save=true lets a merge group save.
+        members = control_job.split("        id: members\n", 1)[1].split(
+            "\n      - ", 1
+        )[0]
+        self.assertIn("continue-on-error: true", members)
+        self.assertIn("BASE_REF: ${{ github.event.merge_group.base_ref }}", members)
+        self.assertIn(
+            'git fetch --no-tags --quiet --depth=1 origin "$BASE_REF"', members
+        )
+        self.assertIn(
+            'git show FETCH_HEAD:.github/scripts/merge_group_forks.py > "$check"',
+            members,
+        )
+        self.assertIn('python3 -I "$check" --save-gate', members)
+        self.assertLess(
+            control_job.index("id: members"),
+            control_job.index("uses: ./.github/actions/backend-test-packages/database"),
+        )
+        self.assertIn("pull-requests: read", control_job.split("    steps:\n", 1)[0])
         self.assertIn(
             'pull_request) if [[ $GITHUB_WORKFLOW == "Backend CI" && -n $PR_HEAD_REPO'
             ' && $PR_HEAD_REPO == "$GITHUB_REPOSITORY" ]]; then internal=true; fi ;;',
@@ -1379,6 +1404,7 @@ class BackendWorkflowTest(unittest.TestCase):
         )[0]
         for line in (
             "LITELLM_MODE: PRODUCTION",
+            'LITELLM_LOCAL_MODEL_COST_MAP: "True"',
             "CH25_DATABASE: test_tfc",
             "CH_DATABASE: test_tfc",
             'PYTHONHASHSEED: "0"',

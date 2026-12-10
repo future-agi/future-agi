@@ -20,6 +20,7 @@ from datetime import timedelta
 from typing import Any
 from urllib.parse import quote, urlparse, urlunparse
 
+import idna
 import requests
 import structlog
 from google.protobuf import json_format
@@ -30,6 +31,7 @@ from agentcc.services.url_safety import (
 )
 from tfc.utils.lazy_extras import load_extra
 from tfc.utils.ssrf_guard import (
+    METADATA_HOSTNAMES,
     BodyTooLarge,
     HostNotResolved,
     SsrfBlocked,
@@ -48,6 +50,9 @@ LIVEKIT_ALIASES = ("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET")
 LIVEKIT_PROBE_BUDGET_SECONDS = 40
 LIVEKIT_MAX_RESPONSE_BYTES = 1024 * 1024
 LIVEKIT_TOKEN_TTL = timedelta(seconds=60)
+LIVEKIT_URL_REFUSED_MESSAGE = "Use the https or wss URL of a public LiveKit server."
+LIVEKIT_CHECK_FAILED_MESSAGE = "Could not validate these LiveKit credentials."
+LIVEKIT_KEYS_REJECTED_MESSAGE = "LiveKit rejected LIVEKIT_API_KEY + LIVEKIT_API_SECRET"
 TRANSIENT_HTTP_STATUSES = frozenset({408, 425, 429})
 # The variables an SDK reads to reach the provider through a compatible gateway, first wins.
 OPENAI_BASE_ALIASES = ("OPENAI_BASE_URL", "OPENAI_API_BASE")
@@ -236,24 +241,37 @@ class LiveKitUnreadable(ValueError):
     pass
 
 
-def _livekit_base_url(url: str) -> str:
+def livekit_https_origin(url: str) -> str:
+    """Return the HTTPS origin. The caller must check its destination at lookup."""
+    url = str(url or "")
+    if "\\" in url or any(ord(char) < 32 or ord(char) == 127 for char in url):
+        raise SsrfBlocked(LIVEKIT_URL_REFUSED_MESSAGE)
     try:
-        parsed = urlparse(str(url or "").strip())
+        parsed = urlparse(url.strip())
         port = parsed.port
-    except ValueError as exc:
-        raise SsrfBlocked(f"LIVEKIT_URL is not a valid URL ({exc})") from None
+        host = parsed.hostname or ""
+        if not host.isascii():
+            host = idna.encode(host, uts46=True).decode("ascii")
+    except ValueError:
+        raise SsrfBlocked(LIVEKIT_URL_REFUSED_MESSAGE) from None
     if (
         parsed.scheme not in ("https", "wss")
-        or not parsed.hostname
-        or parsed.username
-        or parsed.password
+        or not host
+        or host.rstrip(".") in METADATA_HOSTNAMES
+        or parsed.username is not None
+        or parsed.password is not None
     ):
-        raise SsrfBlocked(
-            "LIVEKIT_URL must be an https:// or wss:// address with a host"
-        )
-    host = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
-    base = f"https://{host}" + (f":{port}" if port else "")
-    assert_url_host_public(base)
+        raise SsrfBlocked(LIVEKIT_URL_REFUSED_MESSAGE)
+    host = f"[{host}]" if ":" in host else host
+    return f"https://{host}" + (f":{port}" if port else "")
+
+
+def _livekit_base_url(url: str) -> str:
+    base = livekit_https_origin(url)
+    try:
+        assert_url_host_public(base)
+    except ValueError:
+        raise SsrfBlocked(LIVEKIT_URL_REFUSED_MESSAGE) from None
     return base
 
 
@@ -606,6 +624,34 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
     at = f" at {base_name}" if base_name else ""
     # A base that cannot be called or answers off the API is the base's fault, not the key's.
     base_fault = (base_name,) if base_name else spec.aliases
+
+    def failed(
+        aliases: tuple[str, ...],
+        message: str,
+        *,
+        retryable: bool = False,
+        rejected: bool = False,
+        url_refused: bool = False,
+        reason_code: str = "",
+    ) -> ProbeResult:
+        if provider == "livekit":
+            if url_refused:
+                message = LIVEKIT_URL_REFUSED_MESSAGE
+            elif rejected:
+                message = LIVEKIT_KEYS_REJECTED_MESSAGE
+            else:
+                message = LIVEKIT_CHECK_FAILED_MESSAGE
+        return ProbeResult(
+            provider,
+            spec.label,
+            aliases,
+            False,
+            message,
+            retryable=retryable,
+            rejected=rejected,
+            reason_code=reason_code,
+        )
+
     try:
         request = spec.build(values)
         response = _request(
@@ -619,20 +665,12 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
             allow_redirects=False,
         )
     except (BaseUrlRefused, ConnectionError) as exc:
-        return ProbeResult(
-            provider,
-            spec.label,
-            base_fault,
-            False,
-            f"{spec.label} check could not run: {exc}",
-        )
+        return failed(base_fault, f"{spec.label} check could not run: {exc}")
     except SsrfBlocked as exc:
-        return ProbeResult(
-            provider,
-            spec.label,
+        return failed(
             spec.aliases,
-            False,
             f"{spec.label} URL refused: {exc}",
+            url_refused=True,
         )
     except requests.RequestException as exc:
         logger.warning(
@@ -640,11 +678,8 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
             provider=provider,
             error=type(exc).__name__,
         )
-        return ProbeResult(
-            provider,
-            spec.label,
+        return failed(
             base_fault,
-            False,
             (
                 f"{spec.label} is unreachable{at} ({type(exc).__name__}); "
                 f"check {base_name}"
@@ -661,11 +696,8 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
             provider=provider,
             error=type(exc).__name__,
         )
-        return ProbeResult(
-            provider,
-            spec.label,
+        return failed(
             spec.aliases,
-            False,
             f"{spec.label} check could not run ({type(exc).__name__}); check {named}",
             reason_code="provider_error",
         )
@@ -692,11 +724,8 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
             )
             fallback_failed = type(exc).__name__
     if 300 <= response.status_code < 400:
-        return ProbeResult(
-            provider,
-            spec.label,
+        return failed(
             base_fault,
-            False,
             f"{spec.label}{at} redirected the check (HTTP {response.status_code});"
             f" check {base_name or named}",
             reason_code="provider_error",
@@ -707,11 +736,8 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
             provider=provider,
             status=response.status_code,
         )
-        return ProbeResult(
-            provider,
-            spec.label,
+        return failed(
             spec.aliases,
-            False,
             f"{spec.label}{at} rejected {named} (HTTP {response.status_code})",
             rejected=True,
             reason_code="auth_rejected",
@@ -722,11 +748,8 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
             provider=provider,
             status=response.status_code,
         )
-        return ProbeResult(
-            provider,
-            spec.label,
+        return failed(
             base_fault,
-            False,
             f"{spec.label}{at} returned HTTP {response.status_code}; try again",
             retryable=True,
             reason_code="provider_error",
@@ -747,11 +770,8 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
             provider, spec, values, base_name, named, at, response.status_code
         )
     if fallback_failed is not None:
-        return ProbeResult(
-            provider,
-            spec.label,
+        return failed(
             base_fault,
-            False,
             f"{spec.label}{at} returned HTTP {first_status} for its model list, and the chat-call check of"
             f" {named} could not run ({fallback_failed}); check {base_name}",
             retryable=True,
@@ -763,11 +783,8 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
             provider=provider,
             status=response.status_code,
         )
-        return ProbeResult(
-            provider,
-            spec.label,
+        return failed(
             base_fault,
-            False,
             f"{spec.label}{at} returned HTTP {response.status_code} for {named}",
             reason_code="provider_error",
         )
@@ -782,18 +799,13 @@ def _probe_timed_out(provider: str, values: Mapping[str, str]) -> ProbeResult:
     at = f" at {base_name}" if base_name else ""
     base_fault = (base_name,) if base_name else spec.aliases
     logger.warning("credential_probe_timed_out", provider=provider)
-    return ProbeResult(
-        provider,
-        spec.label,
-        base_fault,
-        False,
-        (
-            f"{spec.label}{at} did not answer in time; check {base_name}"
-            if base_name
-            else f"{spec.label} did not answer in time; try again"
-        ),
-        retryable=True,
-    )
+    if provider == "livekit":
+        message = LIVEKIT_CHECK_FAILED_MESSAGE
+    elif base_name:
+        message = f"{spec.label}{at} did not answer in time; check {base_name}"
+    else:
+        message = f"{spec.label} did not answer in time; try again"
+    return ProbeResult(provider, spec.label, base_fault, False, message, retryable=True)
 
 
 def probe_all(values: Mapping[str, str]) -> list[ProbeResult]:
@@ -830,15 +842,14 @@ def probe_all(values: Mapping[str, str]) -> list[ProbeResult]:
                     provider=name,
                     error=type(exc).__name__,
                 )
-                results.append(
-                    ProbeResult(
-                        name,
-                        spec.label,
-                        spec.aliases,
-                        False,
+                message = LIVEKIT_CHECK_FAILED_MESSAGE
+                if name != "livekit":
+                    message = (
                         f"{spec.label} check could not run ({type(exc).__name__}); "
-                        f"check {' + '.join(spec.aliases)}",
+                        f"check {' + '.join(spec.aliases)}"
                     )
+                results.append(
+                    ProbeResult(name, spec.label, spec.aliases, False, message)
                 )
         else:
             results.append(_probe_timed_out(name, values))
@@ -882,15 +893,15 @@ def probe_livekit_agent(
 
     try:
         livekit_api = load_extra("livekit.api", "voice")
-    except ImportError as exc:
+    except ImportError:
         logger.warning("livekit_agent_probe_unavailable", exc_info=True)
-        return result(False, str(exc))
+        return result(False, "Install the voice extra to check LiveKit.")
 
     room = f"_preflight_agent_{uuid.uuid4().hex[:8]}"
     try:
         base = _livekit_base_url(values["LIVEKIT_URL"])
-    except (SsrfBlocked, ValueError) as exc:
-        return result(False, f"LiveKit URL refused: {exc}")
+    except ValueError:
+        return result(False, LIVEKIT_URL_REFUSED_MESSAGE)
     token = (
         _livekit_token(livekit_api, values)
         .with_grants(
@@ -961,7 +972,7 @@ def probe_livekit_agent(
                 "LiveKit agent",
                 LIVEKIT_ALIASES,
                 False,
-                f"LiveKit rejected LIVEKIT_API_KEY + LIVEKIT_API_SECRET (HTTP {status})",
+                LIVEKIT_KEYS_REJECTED_MESSAGE,
                 rejected=True,
                 reason_code="auth_rejected",
             )
@@ -971,32 +982,31 @@ def probe_livekit_agent(
             "LiveKit agent",
             LIVEKIT_ALIASES,
             False,
-            f"LiveKit returned HTTP {status} while checking agent '{agent_name}'",
+            LIVEKIT_CHECK_FAILED_MESSAGE,
             retryable=_is_transient_status(status),
             reason_code="provider_error",
         )
-    except SsrfBlocked as exc:
-        return result(False, f"LiveKit URL refused: {exc}")
-    except (ValueError, json_format.ParseError) as exc:
+    except SsrfBlocked:
+        return result(False, LIVEKIT_URL_REFUSED_MESSAGE)
+    except (ValueError, json_format.ParseError):
         logger.warning("livekit_agent_probe_bad_response", exc_info=True)
         return ProbeResult(
             "livekit_target",
             "LiveKit agent",
             LIVEKIT_ALIASES,
             False,
-            f"LiveKit returned an unreadable response ({type(exc).__name__}); "
-            "retry Preflight",
+            LIVEKIT_CHECK_FAILED_MESSAGE,
             retryable=True,
             reason_code="provider_error",
         )
-    except requests.RequestException as exc:
+    except requests.RequestException:
         logger.warning("livekit_agent_probe_unreachable", exc_info=True)
         return ProbeResult(
             "livekit_target",
             "LiveKit agent",
             LIVEKIT_ALIASES,
             False,
-            f"Couldn't reach LiveKit ({type(exc).__name__}); try again",
+            LIVEKIT_CHECK_FAILED_MESSAGE,
             retryable=True,
             reason_code="unreachable",
         )
@@ -1176,14 +1186,14 @@ def probe_livekit_phone_routing(
 
     try:
         livekit_api = load_extra("livekit.api", "voice")
-    except ImportError as exc:
+    except ImportError:
         logger.warning("livekit_routing_probe_unavailable", exc_info=True)
-        return result(False, str(exc))
+        return result(False, "Install the voice extra to check LiveKit.")
 
     try:
         base = _livekit_base_url(values["LIVEKIT_URL"])
-    except (SsrfBlocked, ValueError) as exc:
-        return result(False, f"LiveKit URL refused: {exc}")
+    except ValueError:
+        return result(False, LIVEKIT_URL_REFUSED_MESSAGE)
     token = (
         _livekit_token(livekit_api, values)
         .with_sip_grants(livekit_api.SIPGrants(admin=True))
@@ -1222,34 +1232,17 @@ def probe_livekit_phone_routing(
     except requests.HTTPError as exc:
         status = exc.response.status_code if exc.response is not None else 0
         if status in {401, 403}:
-            return result(
-                False,
-                f"LiveKit rejected LIVEKIT_API_KEY + LIVEKIT_API_SECRET (HTTP {status})",
-                rejected=True,
-            )
+            return result(False, LIVEKIT_KEYS_REJECTED_MESSAGE, rejected=True)
         logger.warning("livekit_routing_probe_http_error", status=status, exc_info=True)
-        return result(
-            False,
-            f"LiveKit returned HTTP {status} while checking {phone_number}",
-            _is_transient_status(status),
-        )
-    except SsrfBlocked as exc:
-        return result(False, f"LiveKit URL refused: {exc}")
-    except (ValueError, json_format.ParseError) as exc:
+        return result(False, LIVEKIT_CHECK_FAILED_MESSAGE, _is_transient_status(status))
+    except SsrfBlocked:
+        return result(False, LIVEKIT_URL_REFUSED_MESSAGE)
+    except (ValueError, json_format.ParseError):
         logger.warning("livekit_routing_probe_bad_response", exc_info=True)
-        return result(
-            False,
-            f"LiveKit returned an unreadable response ({type(exc).__name__}); "
-            "retry Preflight",
-            True,
-        )
-    except requests.RequestException as exc:
+        return result(False, LIVEKIT_CHECK_FAILED_MESSAGE, retryable=True)
+    except requests.RequestException:
         logger.warning("livekit_routing_probe_unreachable", exc_info=True)
-        return result(
-            False,
-            f"Couldn't reach LiveKit ({type(exc).__name__}); try again",
-            True,
-        )
+        return result(False, LIVEKIT_CHECK_FAILED_MESSAGE, retryable=True)
     ok, message = _phone_routing_verdict(
         phone_number, agent_name, caller_number, cloud_numbers, trunks, rules
     )

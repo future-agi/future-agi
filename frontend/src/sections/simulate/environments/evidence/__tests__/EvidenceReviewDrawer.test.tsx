@@ -288,10 +288,41 @@ describe("EvidenceReviewDrawer", () => {
 
     fireEvent.click(within(row).getByText("Late refund call"));
 
+    const detail = await screen.findByTestId("draft-detail-b1");
     expect(
-      await screen.findByText("Drafting took too long and stopped."),
+      await within(detail).findByText(
+        "Drafting took too long and stopped. Import the evidence again to retry.",
+      ),
     ).toBeInTheDocument();
+    expect(
+      within(detail).queryByRole("link", { name: "Update environment" }),
+    ).toBeNull();
     expect(screen.queryByText(/timed_out/)).toBeNull();
+  });
+
+  it("hides Update environment and gives retry guidance on drafting_failed", async () => {
+    open(
+      routesFor(
+        review([
+          reviewCase({
+            id: "b-fail",
+            status: "blocked",
+            reason_code: "drafting_failed",
+            scenario_name: "",
+            name: "Failed batch call",
+          }),
+        ]),
+      ),
+    );
+    const detail = await screen.findByTestId("draft-detail-b-fail");
+    expect(
+      await within(detail).findByText(
+        "Drafting failed for this batch. Import the evidence again to retry.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(detail).queryByRole("link", { name: "Update environment" }),
+    ).toBeNull();
   });
 
   it("rejects a draft only with a reason, and keeps the reason", async () => {

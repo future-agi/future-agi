@@ -535,39 +535,49 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	}
 	flusher.Flush()
 
-	// fail ends a stream that stopped before message_stop, telling the client
-	// why unless the client is the one that left.
-	fail := func(err error) {
+	reportError := func(err error) {
 		if apiErr := streamEndError(ctx, err); apiErr != nil {
 			writeAnthropicStreamError(w, flusher, rc, apiErr)
 		}
-		finalize(ctx.Err() != nil)
 	}
 
 	// Relay the stream one event at a time, each as it arrived. The boundaries
 	// let the relay act on message_stop and on an error event the upstream sends.
 	events := streaming.NewEventReader(stream)
-	for {
-		ev, readErr := events.Next()
+	observeUsage := func(ev streaming.Event) {
 		if ev.Name == "message_start" || ev.Name == "message_delta" || ev.Name == "" {
 			usage.Observe(ev.Data())
 		}
-		if ev.Name == "content_block_delta" {
-			streamed.addEvent(ev.Data())
-		}
+	}
+	for {
+		ev, readErr := events.Next()
+		observeUsage(ev)
 		if readErr != nil && readErr != io.EOF {
 			// The event the error cut off is not forwarded: run into the error
 			// event, it would hide that event from the client's parser.
 			slog.Warn("error reading anthropic stream", "request_id", rc.RequestID, "error", readErr)
-			fail(readErr)
-			return
+			reportError(readErr)
+			break
 		}
-		if ev.Name == "message_stop" && (readErr == nil || json.Valid(ev.Data())) {
+		data := ev.Data()
+		if apiErr := nativeStreamError(ev.Name, data); apiErr != nil {
+			reportError(apiErr)
+			// Collect usage through message_stop; later bytes are only drained.
+			for ev.Name != "message_stop" && readErr == nil && ctx.Err() == nil {
+				ev, readErr = events.Next()
+				observeUsage(ev)
+			}
+			if ev.Name == "message_stop" && readErr == nil {
+				drain(stream)
+			}
+			break
+		}
+		if ev.Name == "content_block_delta" {
+			streamed.addEvent(data)
+		}
+		if ev.Name == "message_stop" && (readErr == nil || json.Valid(data)) {
 			endRelay(ctx, w, flusher, rc, ev, stream, finalize)
 			return
-		}
-		if ev.Name == "error" {
-			rc.AddError(upstreamStreamError(ev.Data()))
 		}
 		if len(ev.Raw) > 0 {
 			if _, writeErr := w.Write(ev.Raw); writeErr != nil {
@@ -578,15 +588,16 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 			}
 			flusher.Flush()
 		}
-		switch {
-		case readErr == io.EOF:
+		if readErr == io.EOF {
 			finalize(false)
 			return
-		case ctx.Err() != nil:
-			fail(ctx.Err())
-			return
+		}
+		if ctx.Err() != nil {
+			reportError(ctx.Err())
+			break
 		}
 	}
+	finalize(ctx.Err() != nil)
 }
 
 // writeAnthropicStreamError reports a failure inside a stream that has already

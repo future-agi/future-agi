@@ -7647,6 +7647,20 @@ export interface QueueRemoveLabelResponseApi {
   result: QueueRemoveLabelResultApi;
 }
 
+export interface QueueRemoveMemberRequestApi {
+  member_id: string;
+}
+
+export interface QueueRemoveMemberResultApi {
+  removed: boolean;
+  member_id: string;
+}
+
+export interface QueueRemoveMemberResponseApi {
+  status?: boolean;
+  result: QueueRemoveMemberResultApi;
+}
+
 export interface EmptyRequestApi {
   [key: string]: unknown;
 }
@@ -8694,6 +8708,13 @@ export interface ApiKeyResponseApi {
   provider: string;
   organization?: string;
   masked_actual_key?: ApiKeyResponseApiMaskedActualKey;
+  /** When the provider last rejected this key; null once it is accepted or replaced. */
+  auth_failed_at?: string;
+  /**
+   * The provider's error class for that rejection.
+   * @minLength 1
+   */
+  auth_error_class?: string;
 }
 
 export interface ApiKeyListResponseApi {
@@ -10726,6 +10747,8 @@ export interface ProviderStatusItemApi {
   /** @minLength 1 */
   type: string;
   id?: string;
+  /** When the provider last rejected the saved key; null once it is accepted or replaced, or when no key is saved. */
+  auth_failed_at?: string;
 }
 
 export interface ProviderStatusResultApi {
@@ -25821,6 +25844,8 @@ export type AgentVersionCheckFailureApi = {
   missing?: string[];
   invalid?: string[];
   files?: string[];
+  calls?: number;
+  limit?: number;
 } | null;
 
 export type AgentVersionSourceApi = {
@@ -31610,6 +31635,14 @@ export interface HarnessEnvironmentContractItemApi {
   sub_goal?: string;
 }
 
+export interface DesignUntestableRuleApi {
+  id?: string;
+  /** @minLength 1 */
+  text: string;
+  reason: string;
+  removed?: boolean;
+}
+
 export interface HarnessEnvironmentSchemaColumnApi {
   /** @minLength 1 */
   name: string;
@@ -32035,6 +32068,7 @@ export interface HarnessEnvironmentContractApi {
   real_use_case_details?: HarnessEnvironmentContractItemApi[];
   hard_constraints?: string[];
   hard_constraint_details?: HarnessEnvironmentContractItemApi[];
+  untestable_rules?: DesignUntestableRuleApi[];
   runtime?: HarnessEnvironmentContractApiRuntime;
   dependencies?: HarnessEnvironmentContractApiDependenciesItem[];
   /** Runtime dependencies with used_by containing only consumers identified by ALK. */
@@ -32813,6 +32847,7 @@ export interface HarnessEnvironmentContractV2Api {
   real_use_case_details?: HarnessEnvironmentContractItemApi[];
   hard_constraints: HarnessEnvironmentContractItemApi[];
   hard_constraint_details?: HarnessEnvironmentContractItemApi[];
+  untestable_rules?: DesignUntestableRuleApi[];
   runtime?: HarnessEnvironmentContractV2ApiRuntime;
   dependencies?: HarnessEnvironmentContractV2ApiDependenciesItem[];
   /** Runtime dependencies with used_by containing only consumers identified by ALK. */
@@ -33662,6 +33697,14 @@ export const HarnessVersionApiStatus = {
   discarded: "discarded",
 } as const;
 
+export type HarnessVersionApiSourceKind =
+  (typeof HarnessVersionApiSourceKind)[keyof typeof HarnessVersionApiSourceKind];
+
+export const HarnessVersionApiSourceKind = {
+  bundle: "bundle",
+  platform: "platform",
+} as const;
+
 /**
  * checks_pending until every release check has passed.
  */
@@ -33777,6 +33820,10 @@ export interface HarnessVersionApi {
   created_by: HarnessVersionPersonApi | null;
   /** @minLength 1 */
   origin: string | null;
+  source_kind?: HarnessVersionApiSourceKind | null;
+  /** @minLength 1 */
+  bundle_digest?: string | null;
+  built_at?: string | null;
   summary: string;
   /** @minLength 1 */
   hash: string | null;
@@ -35068,6 +35115,7 @@ export interface RunSummaryApi {
 export interface RunFixRunApi {
   id: string;
   label: string;
+  source_execution_id?: string;
 }
 
 export interface RunRegradeEvalChangeApi {
@@ -35982,6 +36030,7 @@ export interface DesignReviewApi {
   brief: DesignBriefApi;
   actors: DesignActorApi[];
   unsupported: DesignUnsupportedApi[];
+  untestable_rules?: DesignUntestableRuleApi[];
   edits: DesignEditApi[];
   /** @minLength 1 */
   revision: string;
@@ -36102,6 +36151,14 @@ export const HarnessDraftItemApiStatus = {
   discarded: "discarded",
 } as const;
 
+export type HarnessDraftItemApiSourceKind =
+  (typeof HarnessDraftItemApiSourceKind)[keyof typeof HarnessDraftItemApiSourceKind];
+
+export const HarnessDraftItemApiSourceKind = {
+  bundle: "bundle",
+  platform: "platform",
+} as const;
+
 /**
  * A version built by Validate: its validation while it waits to be saved, or why it was set aside; null for every other version.
  */
@@ -36148,6 +36205,10 @@ export interface HarnessDraftItemApi {
   created_by: HarnessVersionPersonApi | null;
   /** @minLength 1 */
   origin: string | null;
+  source_kind?: HarnessDraftItemApiSourceKind | null;
+  /** @minLength 1 */
+  bundle_digest?: string | null;
+  built_at?: string | null;
   summary: string;
   /** @minLength 1 */
   hash: string | null;
@@ -39056,6 +39117,16 @@ export interface HarnessStartingRecordReworkWriteApi {
   key: string;
 }
 
+export type HarnessSecretCompareApiValues = { [key: string]: string };
+
+export interface HarnessSecretCompareApi {
+  values: HarnessSecretCompareApiValues;
+}
+
+export interface HarnessSecretCompareResponseApi {
+  [key: string]: "new" | "unchanged" | "different";
+}
+
 export type HarnessSourceSummaryApiScenarioGeneration = {
   [key: string]: unknown;
 };
@@ -39715,6 +39786,7 @@ export type HarnessSourceApiKind =
 export const HarnessSourceApiKind = {
   github: "github",
   archive: "archive",
+  bundle: "bundle",
   remote: "remote",
   provider: "provider",
 } as const;
@@ -39758,6 +39830,7 @@ export interface HarnessSourceApi {
    */
   subfolder?: string;
   archive_artifact_id?: string;
+  bundle_artifact_id?: string;
   /** @minLength 1 */
   endpoint?: string;
   visibility?: HarnessSourceApiVisibility;
@@ -39891,6 +39964,16 @@ export interface HarnessJobCreateApi {
   credential_values?: HarnessJobCreateApiCredentialValues;
 }
 
+export interface HarnessBundleUploadResponseApi {
+  bundle_artifact_id: string;
+  /** @minLength 1 */
+  digest: string;
+  /** @minLength 1 */
+  source_digest: string;
+  /** @minLength 1 */
+  generator_version: string;
+}
+
 export type HarnessPreflightApiSchemaVersion =
   (typeof HarnessPreflightApiSchemaVersion)[keyof typeof HarnessPreflightApiSchemaVersion];
 
@@ -40015,7 +40098,7 @@ export interface HarnessSecretFileUploadResponseApi {
    */
   environment_name: string;
   secret_ref: SecretReferenceApi;
-  /** @minimum 1 */
+  /** @minimum 0 */
   size: number;
 }
 
@@ -41069,10 +41152,10 @@ export interface HarnessReleaseCustomizeRequestApi {
   name: string;
   /**
    * What should change in the copy, in the person's words.
-   * @minLength 1
    * @maxLength 4000
    */
-  change: string;
+  change?: string;
+  source_selection?: HarnessDesignSourceSelectionApi;
   /**
    * @minLength 1
    * @maxLength 255
@@ -42997,6 +43080,10 @@ export interface RlPolicyApi {
 export interface RlRunRequestApi {
   env_name?: string;
   task_specs?: string[];
+  /**
+   * @minimum 1
+   * @maximum 20
+   */
   trials?: number;
   policy: RlPolicyApi;
 }
@@ -47585,6 +47672,14 @@ export interface RunAnalyticsV3ResponseApi {
   trends: TrendApi[];
 }
 
+export type AskConfiguredEvalSummaryApiMapping = { [key: string]: string };
+
+export interface AskConfiguredEvalSummaryApi {
+  /** @minLength 1 */
+  name: string;
+  mapping: AskConfiguredEvalSummaryApiMapping;
+}
+
 export type AskRateApiLabels = { [key: string]: number };
 
 export interface AskRateApi {
@@ -47614,6 +47709,7 @@ export interface AskQuestionSummaryApi {
   answer_type: string;
   labels: string[];
   kinds: string[];
+  configured_eval: AskConfiguredEvalSummaryApi;
   counts: AskCountsApi;
 }
 
@@ -47685,26 +47781,41 @@ export const AskQuestionApiKindsItem = {
   agent_traces: "agent_traces",
 } as const;
 
+export interface AskConfiguredEvalRefApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name: string;
+  eval_config_id?: string;
+}
+
 export type AskQuestionApiDescriptions = { [key: string]: string };
+
+export type AskQuestionApiMapping = { [key: string]: string };
 
 export interface AskQuestionApi {
   /**
    * @minLength 1
    * @maxLength 2000
    */
-  question: string;
+  question?: string;
   answer_type?: AskQuestionApiAnswerType;
   /** @maxItems 8 */
   labels?: string[];
   descriptions?: AskQuestionApiDescriptions;
   /** @minItems 1 */
-  kinds: AskQuestionApiKindsItem[];
+  kinds?: AskQuestionApiKindsItem[];
+  configured_eval?: AskConfiguredEvalRefApi;
+  mapping?: AskQuestionApiMapping;
 }
 
 export interface AskAcceptedApi {
   /** @minimum 1 */
   requested: number;
   credits_estimate: number;
+  /** @minimum 0 */
+  answers?: number;
 }
 
 export interface AskLaunchRequestApi {
@@ -47764,9 +47875,40 @@ export interface AskCheckResponseApi {
   requested: number;
   questions: AskCheckedQuestionApi[];
   answers: number;
-  credits_estimate: number;
+  credits_estimate: number | null;
   priced_by_use?: string[];
-  refusal: AskRefusalApi;
+  refusal: AskRefusalApi | null;
+}
+
+export interface AskEvaluationInputApi {
+  /** @minLength 1 */
+  key: string;
+  /** @minLength 1 */
+  label: string;
+  kind:
+    | "transcript"
+    | "agent_instructions"
+    | "scenario"
+    | "tool_calls"
+    | "world_changes"
+    | "world_state_end"
+    | "world_state_start"
+    | "check_results"
+    | "agent_traces"
+    | null;
+}
+
+export interface AskEvaluationApi {
+  /** @minLength 1 */
+  name: string;
+  description: string;
+  eval_config_id: string | null;
+  inputs: AskEvaluationInputApi[];
+}
+
+export interface AskEvaluationsResponseApi {
+  evaluations: AskEvaluationApi[];
+  unavailable: AskRefusalApi | null;
 }
 
 export interface AskResultRowApi {
@@ -67011,6 +67153,11 @@ export const SimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageSp
 
 export type SimulateApiHarnessEnvironmentsVersionsVersionDiffParams = {
   against?: string;
+};
+
+export type SimulateApiHarnessJobsBundleUploadBody = {
+  /** Environment authoring archive. */
+  file: Blob;
 };
 
 export type SimulateApiHarnessJobsSecretFileUploadBody = {

@@ -19,12 +19,14 @@ import {
   COMPARE_COPY,
   lockedVersionSplitLabel,
 } from "../../workspace.constants";
-import { compareRunColorValue } from "./compareCells";
+import { compareRunColorValue, compareRunName } from "./compareCells";
 
 // A pill's label in three parts: the run and agent, the environment (muted),
 // then its pass rate and trials.
 const pillText = (run, showTrials) => {
-  const head = `${run.ordinal != null ? `${COMPARE_COPY.run(run.ordinal)} · ` : ""}${
+  const title =
+    run.ordinal != null || run.checkLabel ? compareRunName(run) : "";
+  const head = `${title ? `${title} · ` : ""}${
     run.agentLabel ? COMPARE_COPY.runLabel(run.agentLabel) : ""
   }`;
   const environment = run.agentLabel
@@ -134,7 +136,9 @@ export default function CompareRunPills({
                   <IconButton
                     size="small"
                     disabled={disabled}
-                    aria-label={COMPARE_COPY.makeRunBaseline(run.ordinal)}
+                    aria-label={COMPARE_COPY.makeRunBaseline(
+                      compareRunName(run),
+                    )}
                     onClick={() => onMakeBaseline(run.id)}
                   >
                     <Iconify
@@ -150,7 +154,7 @@ export default function CompareRunPills({
               <Tooltip arrow title={COMPARE_COPY.removeFromComparison}>
                 <IconButton
                   size="small"
-                  aria-label={COMPARE_COPY.removeRun(run.ordinal)}
+                  aria-label={COMPARE_COPY.removeRun(compareRunName(run))}
                   onClick={() => onRemove(run.id)}
                 >
                   <Iconify
@@ -224,6 +228,7 @@ CompareRunPills.propTypes = {
     PropTypes.shape({
       id: PropTypes.string,
       ordinal: PropTypes.number,
+      checkLabel: PropTypes.string,
       colorIndex: PropTypes.number,
       isBaseline: PropTypes.bool,
       agentLabel: PropTypes.string,
