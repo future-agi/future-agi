@@ -21,6 +21,7 @@ import { Events, trackEvent, PropertyName } from "src/utils/Mixpanel";
 // import { trackTwitterSignup } from "src/utils/twitterAds";
 import FormProvider from "src/components/hook-form";
 import { getRecaptchaToken } from "src/utils/recaptchaService";
+import { GOOGLE_SITE_KEY } from "src/config-global";
 import PasswordSentView from "./password-sent-view";
 import logger from "src/utils/logger";
 import RegionSelect from "src/components/RegionSelect";
@@ -265,9 +266,10 @@ export default function JwtRegisterView() {
     setRecaptchaFailed(false);
     // Progress shows at once: reCAPTCHA can take seconds to load.
     setLoading(true);
-    // No site key on self-hosted, and the backend skips verification there.
+    // Cloud sign-up always sends a proof. A self-hosted install sends one when
+    // it has a site key configured, and signs up without one otherwise.
     let token = "";
-    if (!isOSS) {
+    if (!isOSS || GOOGLE_SITE_KEY) {
       try {
         token = await getRecaptchaToken("signup");
       } catch (err) {

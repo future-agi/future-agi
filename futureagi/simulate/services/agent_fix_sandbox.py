@@ -24,7 +24,7 @@ from simulate.selectors.agent_fix import (
     queue_deadline,
     recent_lost_models,
 )
-from simulate.services.agent_fix_runs import close_fix_run
+from simulate.services.agent_fix_runs import close_fix_run, stop_if_budget_exhausted
 from simulate.services.harness_usage import effective_org_max_running
 from simulate.services.hosted_harness import HostedHarnessError, hash_secret
 from simulate.services.hosted_harness_diagnostics import (
@@ -382,6 +382,8 @@ def _look(fix_run_id: str, command_id: str) -> Observation:
     settled = _settled(fix_run)
     if settled is not None:
         return settled
+    if stop_if_budget_exhausted(fix_run):
+        return Observation.ENDED
     now = timezone.now()
     if now >= fix_deadline(fix_run):
         close_fix_run(
@@ -603,6 +605,8 @@ def claim(fix_run_id: str) -> Observation | None:
                     "updated_at",
                 ]
             )
+    if stop_if_budget_exhausted(fix_run):
+        return Observation.ENDED
     attempts = settings.AGENT_FIX_MAX_SANDBOX_ATTEMPTS
     if held_back:
         if timezone.now() < queue_deadline(fix_run):
