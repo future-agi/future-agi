@@ -27,6 +27,8 @@ FAILURE_FILE = f"{READING_DIR}/failure.json"
 AGENTS_MAX_BYTES = 1_048_576
 CONTRACT_MAX_BYTES = 5 * 1_048_576
 _READ_TIMEOUT_SECONDS = 30
+MODEL_ERROR = "agent_reading_model_error"
+_GATEWAY_RETRY_STATUSES = frozenset({401, 403, 429})
 
 
 class ReadingResultInvalid(Exception):
@@ -89,7 +91,18 @@ def _failure(sandbox) -> dict[str, Any] | None:
     failure = refusal_failure({"refusal_file": found})
     if failure is None:
         raise ReadingResultInvalid("reading_file_invalid", FAILURE_FILE)
+    if _our_gateway_failed(failure):
+        return {**failure, "retryable": True}
     return failure
+
+
+def _our_gateway_failed(failure: dict[str, Any]) -> bool:
+    if failure.get("code") != MODEL_ERROR:
+        return False
+    status = (failure.get("details") or {}).get("status")
+    if not isinstance(status, int) or isinstance(status, bool):
+        return False
+    return status in _GATEWAY_RETRY_STATUSES or 500 <= status < 600
 
 
 def _download(sandbox, path: str, max_bytes: int) -> bytes:

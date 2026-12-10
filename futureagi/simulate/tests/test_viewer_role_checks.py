@@ -48,6 +48,8 @@ VIEWER_REFUSALS = [
     ),
     ("post", f"{JOBS}secret-values/", "add or change secrets"),
     ("post", f"{JOBS}secret-files/", "add or change secrets"),
+    ("post", f"{JOBS}bundles/", "upload an environment bundle"),
+    ("post", f"{ENVIRONMENT}secrets/compare/", "compare secrets"),
     ("post", JOBS, "create an environment"),
     ("post", "/simulate/api/harness-environment-designs/", "create environment design"),
     (
@@ -164,6 +166,16 @@ VIEWER_REFUSALS = [
     ("post", f"{AGENT}tracing-pr/", "open a tracing pull request"),
     ("post", "/simulate/agents/scan/", "scan a source for agents"),
     ("post", "/simulate/agents/connect/", "connect an agent"),
+    (
+        "post",
+        "/simulate/api/harness-releases/catalogue/open-environments/",
+        "add an open environment",
+    ),
+    (
+        "post",
+        "/simulate/api/harness-releases/catalogue/interest/",
+        "request support for a catalogue environment",
+    ),
     (
         "post",
         "/simulate/api/harness-releases/fit/",

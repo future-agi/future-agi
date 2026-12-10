@@ -8,9 +8,12 @@ first on PATH stands in for ``python manage.py start_temporal_worker``.
 
 import os
 import signal
+import socket
 import stat
 import subprocess
 import sys
+import time
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
@@ -28,14 +31,15 @@ def _stub_python(directory: Path, body: str) -> dict:
     return {**os.environ, "PATH": f"{directory}{os.pathsep}{os.environ['PATH']}"}
 
 
-def _wrapper(env) -> subprocess.Popen:
+def _wrapper(env, *, stdout=subprocess.PIPE, **options) -> subprocess.Popen:
     return subprocess.Popen(
         ["bash", str(WRAPPER), "--task-queue", "tasks_s"],
         cwd=BACKEND,
         env=env,
-        stdout=subprocess.PIPE,
+        stdout=stdout,
         stderr=subprocess.STDOUT,
         text=True,
+        **options,
     )
 
 
@@ -62,30 +66,40 @@ def test_wrapper_exits_with_the_worker_status(tmp_path, child, expected):
         ("trap 'exit 0' TERM", 0),
         ("", 0),
         ("trap 'exit 3' TERM", 3),
+        ("trap 'exit 0' TERM\nsleep 120 &", 0),
     ],
-    ids=["graceful", "stops-on-the-signal", "fails-while-stopping"],
+    ids=[
+        "graceful",
+        "stops-on-the-signal",
+        "fails-while-stopping",
+        "descendant-inherits-stdout",
+    ],
 )
 def test_relayed_shutdown_reports_how_the_worker_stopped(tmp_path, on_term, expected):
-    # The stub says "ready" once its trap is set; signal only after that.
-    env = _stub_python(
-        tmp_path, f"{on_term}\necho ready\nwhile true; do sleep 0.1; done"
-    )
-    proc = _wrapper(env)
-    try:
-        started = []
-        for line in proc.stdout:  # ends at EOF if the stub dies first
-            started.append(line)
-            if line.strip() == "ready":
-                break
-        else:
-            pytest.fail("stub worker never started:\n" + "".join(started))
-        proc.send_signal(signal.SIGTERM)
-        output, _ = proc.communicate(timeout=60)
-        output = "".join(started) + output
-    finally:
-        if proc.poll() is None:
-            proc.kill()
-            proc.communicate()
+    log_path = tmp_path / "wrapper.log"
+    reader, writer = socket.socketpair()
+    with reader, writer, log_path.open("w") as log:
+        # Readiness is one byte sent after installing the trap. Output goes to
+        # a file so it can be read even while a descendant still has it open.
+        fd = writer.fileno()
+        env = _stub_python(
+            tmp_path, f"{on_term}\nprintf R >&{fd}\nwhile true; do sleep 0.1; done"
+        )
+        proc = _wrapper(env, stdout=log, pass_fds=(fd,), start_new_session=True)
+        try:
+            writer.close()
+            deadline = time.monotonic() + 60
+            reader.settimeout(60)
+            assert reader.recv(1) == b"R", f"stub not ready:\n{log_path.read_text()}"
+            proc.send_signal(signal.SIGTERM)
+            proc.wait(timeout=max(0, deadline - time.monotonic()))
+        except (TimeoutError, subprocess.TimeoutExpired):
+            pytest.fail(f"timed out waiting for worker:\n{log_path.read_text()}")
+        finally:
+            with suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait(timeout=5)
+    output = log_path.read_text()
     assert "Signaling worker to initiate graceful shutdown" in output, output
     assert proc.returncode == expected, output
 
