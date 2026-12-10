@@ -777,6 +777,17 @@ def test_daytona_preflight_leaves_credentials_optional_when_source_is_unclassifi
         ["LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"],
         ["RETELL_API_KEY"],
     ]
+    ambiguous_creds = next(
+        item for item in ambiguous.data["checks"] if item["id"] == "credentials_present"
+    )
+    assert (
+        ambiguous_creds["detail"]
+        == "Provide one of LIVEKIT_URL + LIVEKIT_API_KEY + LIVEKIT_API_SECRET or RETELL_API_KEY"
+    )
+    assert (
+        ambiguous_creds["fix"]
+        == "Add one of LIVEKIT_URL + LIVEKIT_API_KEY + LIVEKIT_API_SECRET or RETELL_API_KEY under target credentials"
+    )
 
 
 def test_daytona_preflight_requires_detected_vertex_credential_file(settings):

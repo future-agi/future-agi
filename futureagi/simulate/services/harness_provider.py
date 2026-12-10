@@ -13,7 +13,6 @@ import json
 import logging
 import re
 import uuid
-from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, NotRequired, TypedDict, cast
 
 from django.conf import settings
@@ -54,7 +53,7 @@ from simulate.services.hosted_harness_conversation import serialize_conversation
 from tfc.utils.api_errors import build_error_envelope
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable, Iterable, Mapping
 
     from accounts.models import Workspace
     from simulate.models import HarnessAgentVersionRuntime, HarnessSuiteVersion
@@ -1684,47 +1683,6 @@ def _dialer_check(connector):
     )
 
 
-def format_missing_credentials(
-    missing: Iterable[str],
-    credential_choices: Iterable[Mapping[str, Any]] = (),
-) -> list[str]:
-    """Human-readable missing credential clauses: strict names as-is, and each
-    unsatisfied OR choice collapsed to ``one of A or B``."""
-    missing_list = [str(name) for name in missing if name]
-    missing_set = set(missing_list)
-    unsatisfied = [
-        choice
-        for choice in credential_choices
-        if isinstance(choice, Mapping)
-        and not choice.get("satisfied")
-        and choice.get("options")
-        and any(
-            str(alias) in missing_set
-            for option in choice.get("options") or []
-            for alias in option
-        )
-    ]
-    if not unsatisfied:
-        return missing_list
-    choice_aliases = {
-        str(alias)
-        for choice in unsatisfied
-        for option in choice.get("options") or []
-        for alias in option
-    }
-    strict = [name for name in missing_list if name not in choice_aliases]
-    choice_clauses = [
-        "one of "
-        + " or ".join(
-            " + ".join(str(alias) for alias in option)
-            for option in choice["options"]
-            if option
-        )
-        for choice in unsatisfied
-    ]
-    return [*strict, *choice_clauses]
-
-
 def _preflight_checks(
     source_kind,
     source_error,
@@ -1735,6 +1693,8 @@ def _preflight_checks(
     connector="",
     credential_choices=(),
 ):
+    from simulate.services.agent_version_steps import format_missing_credentials
+
     checks = []
     if source_kind in {"remote", "provider"}:
         checks.append(
@@ -2012,7 +1972,6 @@ def _sandbox_preflight_body(payload, report):
         required_files,
         [],
         str((payload.get("agent") or {}).get("connector") or ""),
-        credential_choices=credentials.get("credential_choices") or (),
     )
     packaging = report.get("packaging") or {}
     checks.append(_packaging_check(packaging))
