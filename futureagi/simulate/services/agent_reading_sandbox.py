@@ -1173,14 +1173,17 @@ def scan_source(scan_id: UUID | str) -> None:
         "none": AgentScan.Status.NONE,
         "error": AgentScan.Status.ERROR,
     }[str(report["status"])]
-    enriched_report = (
-        {
-            **report,
-            "agents": enrich_scan_agents_required_env(source_archive, report["agents"]),
-        }
-        if report.get("agents")
-        else report
-    )
+    enriched_report = report
+    if report.get("agents"):
+        try:
+            enriched_report = {
+                **report,
+                "agents": enrich_scan_agents_required_env(
+                    source_archive, report["agents"]
+                ),
+            }
+        except Exception:
+            logger.exception("agent_scan_required_env_failed", scan_id=str(scan.id))
     stored_report = (
         {**enriched_report, "_diagnostics": diagnostics_meta}
         if diagnostics_meta is not None

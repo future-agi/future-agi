@@ -19,10 +19,9 @@ using the source archive the backend already acquired for the scan:
 from __future__ import annotations
 
 import ast
-import io
 import re
 import tarfile
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from typing import Any
@@ -31,13 +30,8 @@ from simulate.credential_validation import RUNNER_RESERVED_ENVIRONMENT
 from simulate.serializers.harness_job import CONNECTOR_ALIASES
 from simulate.services.harness_credential_probes import PROVIDER_PROBES
 from simulate.services.hosted_harness_gateway import (
-    _SOURCE_SCAN_MAX_FILE_BYTES,
-    _SOURCE_SCAN_MAX_FILES,
-    _SOURCE_SCAN_NAMES,
-    _SOURCE_SCAN_SKIP_DIRS,
-    _SOURCE_SCAN_SUFFIXES,
     _code_only,
-    _in_agent_reach,
+    _source_texts,
     detect_source_credentials,
 )
 
@@ -129,12 +123,8 @@ _BASE_LLM_PROVIDER_CREDENTIAL_NAMES = frozenset(
 
 LLM_PROVIDER_CREDENTIAL_NAMES: frozenset[str] = (
     _BASE_LLM_PROVIDER_CREDENTIAL_NAMES
-    | frozenset(
-        alias for probe in PROVIDER_PROBES.values() for alias in probe.aliases
-    )
-    | frozenset(
-        alias for aliases in CONNECTOR_ALIASES.values() for alias in aliases
-    )
+    | frozenset(alias for probe in PROVIDER_PROBES.values() for alias in probe.aliases)
+    | frozenset(alias for aliases in CONNECTOR_ALIASES.values() for alias in aliases)
 )
 
 _SCRIPT_SUFFIXES = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx")
@@ -154,9 +144,11 @@ _COMPOSE_REQUIRED_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*):?\?[^}]*\}")
 _JS_PROCESS_ENV_RE = re.compile(
     r"""(?<![\w$.])process\.env(?:\.([A-Za-z_][A-Za-z0-9_]*)|\[\s*(?:"([A-Za-z_][A-Za-z0-9_]*)"|'([A-Za-z_][A-Za-z0-9_]*)'|`([A-Za-z_][A-Za-z0-9_]*)`)\s*\])"""
 )
-_JS_FALLBACK_AFTER_RE = re.compile(r"^\s*(?:\|\||\?\?|\?(?!\.))")
-_JS_GUARD_BEFORE_RE = re.compile(
-    r"(?:typeof\s+|!\s*|\bif\s*\(\s*|\bBoolean\s*\(\s*)$"
+_JS_FALLBACK_AFTER_RE = re.compile(r"^\s*(?:\|\||\?\?|\?|=(?!=))")
+_JS_GUARD_BEFORE_RE = re.compile(r"(?:typeof\s+|!\s*|\bBoolean\s*\(\s*)$")
+_JS_CONDITION_OPEN_RE = re.compile(r"\b(?:if|while)\s*\(")
+_JS_GUARD_THROW_RE = re.compile(
+    r"""\bif\s*\(\s*!\s*process\.env(?:\.([A-Za-z_][A-Za-z0-9_]*)|\[\s*["']([A-Za-z_][A-Za-z0-9_]*)["']\s*\])\s*\)\s*\{?\s*throw\b"""
 )
 
 # Python SDK constructors -> (default env names, alternative env names already acceptable).
@@ -490,8 +482,12 @@ def _walk_guarded_getenv_raises(
                 found.add(checked)
             _walk_guarded_getenv_raises(stmt.body, getenv_names, env_vars, found)
             _walk_guarded_getenv_raises(stmt.orelse, getenv_names, env_vars, found)
+            for name in _assigned_names((*stmt.body, *stmt.orelse)):
+                env_vars.pop(name, None)
         elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            _walk_guarded_getenv_raises(stmt.body, getenv_names, env_vars, found)
+            params = _parameter_names(stmt.args)
+            scoped = {k: v for k, v in env_vars.items() if k not in params}
+            _walk_guarded_getenv_raises(stmt.body, getenv_names, scoped, found)
         elif isinstance(stmt, ast.ClassDef):
             _walk_guarded_getenv_raises(stmt.body, getenv_names, {}, found)
         elif isinstance(stmt, (ast.With, ast.AsyncWith)):
@@ -508,6 +504,39 @@ def _walk_guarded_getenv_raises(
         elif hasattr(ast, "Match") and isinstance(stmt, ast.Match):
             for case in stmt.cases:
                 _walk_guarded_getenv_raises(case.body, getenv_names, env_vars, found)
+
+
+def _parameter_names(args: ast.arguments) -> set[str]:
+    names = {a.arg for a in (*args.posonlyargs, *args.args, *args.kwonlyargs)}
+    if args.vararg is not None:
+        names.add(args.vararg.arg)
+    if args.kwarg is not None:
+        names.add(args.kwarg.arg)
+    return names
+
+
+def _assigned_names(stmts: Sequence[ast.stmt]) -> set[str]:
+    """Names bound by assignments in ``stmts``, nested blocks included but not nested
+    function or class bodies."""
+    names: set[str] = set()
+    pending = list(stmts)
+    while pending:
+        stmt = pending.pop()
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        if isinstance(stmt, ast.Assign):
+            names.update(t.id for t in stmt.targets if isinstance(t, ast.Name))
+        elif isinstance(stmt, (ast.AnnAssign, ast.AugAssign)) and isinstance(
+            stmt.target, ast.Name
+        ):
+            names.add(stmt.target.id)
+        for field in ("body", "orelse", "finalbody"):
+            pending.extend(getattr(stmt, field, None) or [])
+        for handler in getattr(stmt, "handlers", None) or []:
+            pending.extend(handler.body)
+        for case in getattr(stmt, "cases", None) or []:
+            pending.extend(case.body)
+    return names
 
 
 def _is_optional_annotation(annotation: ast.AST) -> bool:
@@ -530,15 +559,23 @@ def _is_none_expr(expr: ast.AST) -> bool:
     return isinstance(expr, ast.Constant) and expr.value is None
 
 
+def _assigns_model_config(stmt: ast.stmt) -> bool:
+    if isinstance(stmt, ast.Assign):
+        return any(
+            isinstance(target, ast.Name) and target.id == "model_config"
+            for target in stmt.targets
+        )
+    return (
+        isinstance(stmt, ast.AnnAssign)
+        and isinstance(stmt.target, ast.Name)
+        and stmt.target.id == "model_config"
+        and stmt.value is not None
+    )
+
+
 def _extract_settings_env_prefix(cls: ast.ClassDef) -> str:
     for stmt in cls.body:
-        if (
-            isinstance(stmt, ast.Assign)
-            and any(
-                isinstance(target, ast.Name) and target.id == "model_config"
-                for target in stmt.targets
-            )
-        ):
+        if _assigns_model_config(stmt):
             if isinstance(stmt.value, ast.Call):
                 for kw in stmt.value.keywords:
                     if (
@@ -548,7 +585,7 @@ def _extract_settings_env_prefix(cls: ast.ClassDef) -> str:
                     ):
                         return kw.value.value
             elif isinstance(stmt.value, ast.Dict):
-                for key, val in zip(stmt.value.keys, stmt.value.values):
+                for key, val in zip(stmt.value.keys, stmt.value.values, strict=True):
                     if (
                         isinstance(key, ast.Constant)
                         and key.value == "env_prefix"
@@ -571,7 +608,9 @@ def _extract_settings_env_prefix(cls: ast.ClassDef) -> str:
     return ""
 
 
-def _pydantic_field_required_and_alias(value: ast.AST | None) -> tuple[bool, str | None]:
+def _pydantic_field_required_and_alias(
+    value: ast.AST | None,
+) -> tuple[bool, str | None]:
     if value is None:
         return True, None
     if not isinstance(value, ast.Call):
@@ -593,9 +632,11 @@ def _pydantic_field_required_and_alias(value: ast.AST | None) -> tuple[bool, str
                 and kw.value.value is Ellipsis
             ):
                 has_default = True
-        elif kw.arg in {"alias", "validation_alias"} and isinstance(
-            kw.value, ast.Constant
-        ) and isinstance(kw.value.value, str):
+        elif (
+            kw.arg in {"alias", "validation_alias"}
+            and isinstance(kw.value, ast.Constant)
+            and isinstance(kw.value.value, str)
+        ):
             alias = kw.value.value
     return (not has_default), alias
 
@@ -658,6 +699,39 @@ def _guarded_env_names_in_test(
     return checked
 
 
+def _test_is_negated(test: ast.AST) -> bool:
+    if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+        return True
+    return (
+        isinstance(test, ast.Compare)
+        and len(test.ops) == 1
+        and isinstance(test.ops[0], ast.NotIn)
+    )
+
+
+def _env_conditional_calls(tree: ast.AST) -> set[int]:
+    """Ids of calls made only when an ``if`` on an env value picks their branch: the
+    provider a fallback or a switch reaches is not a credential every run needs."""
+    environ_names = {"os.environ"}
+    getenv_names = {"os.getenv", "os.environ.get"}
+    conditional: set[int] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.If, ast.IfExp)):
+            continue
+        if not _guarded_env_names_in_test(node.test, environ_names, getenv_names):
+            continue
+        branches = (
+            (node.body, node.orelse)
+            if isinstance(node, ast.IfExp)
+            else (*node.body, *node.orelse)
+        )
+        for branch in branches:
+            for sub in ast.walk(branch):
+                if isinstance(sub, ast.Call):
+                    conditional.add(id(sub))
+    return conditional
+
+
 def _condition_guarded_subscripts(
     tree: ast.AST,
     environ_names: AbstractSet[str],
@@ -672,7 +746,8 @@ def _condition_guarded_subscripts(
             names = _guarded_env_names_in_test(node.test, environ_names, getenv_names)
             if not names:
                 continue
-            for sub in ast.walk(node.body):
+            branch = node.orelse if _test_is_negated(node.test) else node.body
+            for sub in ast.walk(branch):
                 if (
                     isinstance(sub, ast.Subscript)
                     and _dotted_name(sub.value) in environ_names
@@ -684,7 +759,8 @@ def _condition_guarded_subscripts(
             names = _guarded_env_names_in_test(node.test, environ_names, getenv_names)
             if not names:
                 continue
-            for stmt in node.body:
+            branch = node.orelse if _test_is_negated(node.test) else node.body
+            for stmt in branch:
                 for sub in ast.walk(stmt):
                     if (
                         isinstance(sub, ast.Subscript)
@@ -696,17 +772,16 @@ def _condition_guarded_subscripts(
     return guarded
 
 
-def _python_strict_env_reads(text: str) -> set[str]:
-    try:
-        tree = ast.parse(text)
-    except SyntaxError:
-        code = _code_only("source.py", text)
-        return {
-            match.group(1)
-            for match in _PYTHON_STRICT_ENV_FALLBACK_RE.finditer(code)
-            if _is_user_env_name(match.group(1))
-        }
+def _python_strict_fallback(text: str) -> set[str]:
+    code = _code_only("source.py", text)
+    return {
+        match.group(1)
+        for match in _PYTHON_STRICT_ENV_FALLBACK_RE.finditer(code)
+        if _is_user_env_name(match.group(1))
+    }
 
+
+def _python_strict_env_reads(tree: ast.AST) -> set[str]:
     nodes = list(ast.walk(tree))
     environ_names = {"os.environ"}
     getenv_names = {"os.getenv", "os.environ.get"}
@@ -778,37 +853,32 @@ def _env_name_from_expr(expr: ast.AST) -> str | None:
         and isinstance(expr.slice.value, str)
     ):
         return expr.slice.value
-    if (
-        isinstance(expr, ast.Call)
-        and _dotted_name(expr.func) in {"os.getenv", "os.environ.get"}
-        and expr.args
-        and isinstance(expr.args[0], ast.Constant)
-        and isinstance(expr.args[0].value, str)
-    ):
-        return expr.args[0].value
-    return None
+    return _nullable_env_call_name(expr, {"os.getenv", "os.environ.get"})
 
 
 def _api_key_override(call: ast.Call) -> tuple[bool, str | None]:
     """Inspect ``api_key=...`` on a constructor call.
 
     Returns ``(handled, explicit_env_name)``:
-    - ``(True, None)`` when a non-empty literal key is hardcoded inline.
-    - ``(True, NAME)`` when ``api_key=os.getenv("NAME")`` / ``os.environ["NAME"]``.
-    - ``(False, None)`` when no ``api_key=`` is given or it cannot be resolved statically.
+    - ``(False, None)`` when no ``api_key=`` is given, or it is ``None`` or ``""``.
+    - ``(True, NAME)`` when ``api_key=os.getenv("NAME")`` / ``os.environ["NAME"]``
+      with no non-empty default.
+    - ``(True, None)`` for any other value: a literal, a defaulted env read, or a
+      key the agent loads some other way (settings, a vault, a function call).
     """
     for keyword in call.keywords:
         if keyword.arg != "api_key":
             continue
         value = keyword.value
-        if isinstance(value, ast.Constant) and isinstance(value.value, str):
-            if value.value.strip():
-                return True, None
+        if isinstance(value, ast.Constant) and (
+            value.value is None
+            or (isinstance(value.value, str) and not value.value.strip())
+        ):
             return False, None
         env_name = _env_name_from_expr(value)
         if env_name and _is_user_env_name(env_name):
             return True, env_name
-        return False, None
+        return True, None
     return False, None
 
 
@@ -864,13 +934,8 @@ def _router_call_spec(
 
 
 def _python_sdk_signals(
-    text: str,
+    tree: ast.AST,
 ) -> tuple[set[str], list[tuple[tuple[str, ...], tuple[str, ...]]]]:
-    try:
-        tree = ast.parse(text)
-    except SyntaxError:
-        return set(), []
-
     aliases: dict[str, str] = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -887,8 +952,9 @@ def _python_sdk_signals(
 
     direct: set[str] = set()
     specs: list[tuple[tuple[str, ...], tuple[str, ...]]] = []
+    conditional = _env_conditional_calls(tree)
     for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
+        if not isinstance(node, ast.Call) or id(node) in conditional:
             continue
         dotted = _dotted_name(node.func)
         if not dotted:
@@ -942,17 +1008,35 @@ def _python_sdk_signals(
     return direct, specs
 
 
+def _inside_js_condition(before: str) -> bool:
+    opened = None
+    for found in _JS_CONDITION_OPEN_RE.finditer(before):
+        opened = found.end()
+    if opened is None:
+        return False
+    tail = before[opened:]
+    return tail.count("(") >= tail.count(")")
+
+
 def _script_strict_env_reads(code: str) -> set[str]:
     found: set[str] = set()
     for match in _JS_PROCESS_ENV_RE.finditer(code):
         name = next((group for group in match.groups() if group), None)
         if not name or not _is_user_env_name(name):
             continue
-        before = code[max(0, match.start() - 32) : match.start()]
+        before = code[max(0, match.start() - 120) : match.start()]
         after = code[match.end() : match.end() + 16]
-        if _JS_GUARD_BEFORE_RE.search(before) or _JS_FALLBACK_AFTER_RE.match(after):
+        if (
+            _JS_GUARD_BEFORE_RE.search(before)
+            or _inside_js_condition(before)
+            or _JS_FALLBACK_AFTER_RE.match(after)
+        ):
             continue
         found.add(name)
+    for match in _JS_GUARD_THROW_RE.finditer(code):
+        name = match.group(1) or match.group(2)
+        if name and _is_user_env_name(name):
+            found.add(name)
     return found
 
 
@@ -982,63 +1066,43 @@ def _is_test_member_path(member_name: str) -> bool:
     if any(skip in path for skip in _TEST_PATH_SKIP_DIRS):
         return True
     filename = path.rsplit("/", 1)[-1]
-    return filename.startswith("test_") and filename.endswith(".py") or filename.endswith(
-        _TEST_FILE_SUFFIXES
+    return (
+        filename.startswith("test_")
+        and filename.endswith(".py")
+        or filename.endswith(_TEST_FILE_SUFFIXES)
     )
 
 
-def _iter_runtime_source_texts(
+def _python_signals(
+    text: str,
+) -> tuple[set[str], list[tuple[tuple[str, ...], tuple[str, ...]]]]:
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError):
+        return _python_strict_fallback(text), []
+    try:
+        strict = _python_strict_env_reads(tree)
+    except RecursionError:
+        strict = _python_strict_fallback(text)
+    try:
+        sdk_direct, specs = _python_sdk_signals(tree)
+    except RecursionError:
+        sdk_direct, specs = set(), []
+    return strict | sdk_direct, specs
+
+
+def _collect_source_signals(
     archive: bytes, subfolder: str | None
-) -> Iterator[tuple[str, str]]:
-    """Yield (basename, text) for non-test files inside the agent's reach."""
-    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
-        scanned = 0
-        for member in tar:
-            if not member.isfile() or member.size > _SOURCE_SCAN_MAX_FILE_BYTES:
-                continue
-            if not _in_agent_reach(member.name, subfolder):
-                continue
-            path = "/" + member.name.lower()
-            if any(skip in path for skip in _SOURCE_SCAN_SKIP_DIRS):
-                continue
-            if _is_test_member_path(member.name):
-                continue
-            name = path.rsplit("/", 1)[-1]
-            if name not in _SOURCE_SCAN_NAMES and not name.endswith(
-                _SOURCE_SCAN_SUFFIXES
-            ):
-                continue
-            handle = tar.extractfile(member)
-            if handle is None:
-                continue
-            scanned += 1
-            yield name, handle.read().decode("utf-8", "ignore")
-            if scanned >= _SOURCE_SCAN_MAX_FILES:
-                return
-
-
-def _scan_folder_signals(archive: bytes, subfolder: str | None) -> _FolderSignals:
+) -> tuple[set[str], list[tuple[tuple[str, ...], tuple[str, ...]]]]:
     direct: set[str] = set()
     specs: list[tuple[tuple[str, ...], tuple[str, ...]]] = []
-    if not archive:
-        return _FolderSignals(direct_names=frozenset(), sdk_specs=())
-
-    detected_connectors, _required_files, _scanned = detect_source_credentials(
-        archive, subfolder=subfolder
-    )
-    for connector in detected_connectors:
-        for alias in CONNECTOR_ALIASES.get(connector, ()):
-            if _is_user_env_name(alias):
-                direct.add(alias)
-
     try:
-        for name, text in _iter_runtime_source_texts(archive, subfolder):
+        for name, text in _source_texts(archive, subfolder, skip=_is_test_member_path):
             lower = name.lower()
             if lower.endswith(".py"):
-                direct.update(_python_strict_env_reads(text))
-                sdk_direct, sdk_specs = _python_sdk_signals(text)
-                direct.update(sdk_direct)
-                specs.extend(sdk_specs)
+                py_direct, py_specs = _python_signals(text)
+                direct.update(py_direct)
+                specs.extend(py_specs)
             elif lower.endswith(_SCRIPT_SUFFIXES):
                 code = _code_only(name, text)
                 direct.update(_script_strict_env_reads(code))
@@ -1047,10 +1111,41 @@ def _scan_folder_signals(archive: bytes, subfolder: str | None) -> _FolderSignal
                 direct.update(_compose_strict_env_reads(name, text))
     except (tarfile.TarError, OSError, EOFError):
         pass
+    return {name for name in direct if _is_user_env_name(name)}, list(
+        dict.fromkeys(specs)
+    )
 
+
+def _add_sdk_names(
+    required: set[str],
+    specs: Iterable[tuple[tuple[str, ...], tuple[str, ...]]],
+    existing_names: AbstractSet[str],
+) -> None:
+    for primary, alternatives in specs:
+        if any(name in required for name in (*primary, *alternatives)):
+            continue
+        for name in _choose_provider_names(primary, alternatives, existing_names):
+            if _is_user_env_name(name):
+                required.add(name)
+
+
+def _scan_folder_signals(archive: bytes, subfolder: str | None) -> _FolderSignals:
+    if not archive:
+        return _FolderSignals(direct_names=frozenset(), sdk_specs=())
+
+    detected_connectors, _required_files, _scanned = detect_source_credentials(
+        archive, subfolder=subfolder
+    )
+    direct = {
+        alias
+        for connector in detected_connectors
+        for alias in CONNECTOR_ALIASES.get(connector, ())
+        if _is_user_env_name(alias)
+    }
+    source_direct, specs = _collect_source_signals(archive, subfolder)
     return _FolderSignals(
-        direct_names=frozenset(name for name in direct if _is_user_env_name(name)),
-        sdk_specs=tuple(dict.fromkeys(specs)),
+        direct_names=frozenset(direct | source_direct),
+        sdk_specs=tuple(specs),
     )
 
 
@@ -1065,31 +1160,8 @@ def detect_preflight_required_env_names(
     ``BaseSettings``, SDK constructors, and model routers)."""
     if not archive:
         return []
-    direct: set[str] = set()
-    specs: list[tuple[tuple[str, ...], tuple[str, ...]]] = []
-    try:
-        for name, text in _iter_runtime_source_texts(archive, subfolder):
-            lower = name.lower()
-            if lower.endswith(".py"):
-                direct.update(_python_strict_env_reads(text))
-                sdk_direct, sdk_specs = _python_sdk_signals(text)
-                direct.update(sdk_direct)
-                specs.extend(sdk_specs)
-            elif lower.endswith(_SCRIPT_SUFFIXES):
-                code = _code_only(name, text)
-                direct.update(_script_strict_env_reads(code))
-                specs.extend(_script_sdk_signals(code))
-            elif lower in _COMPOSE_FILENAMES:
-                direct.update(_compose_strict_env_reads(name, text))
-    except (tarfile.TarError, OSError, EOFError):
-        return []
-
-    existing = {str(n) for n in existing_names if n}
-    required: set[str] = {name for name in direct if _is_user_env_name(name)}
-    for primary, alternatives in dict.fromkeys(specs):
-        for name in _choose_provider_names(primary, alternatives, existing):
-            if _is_user_env_name(name):
-                required.add(name)
+    required, specs = _collect_source_signals(archive, subfolder)
+    _add_sdk_names(required, specs, {str(name) for name in existing_names if name})
     return sorted(required)[:_MAX_ENV_NAMES]
 
 
@@ -1111,12 +1183,7 @@ def _resolve_required_names(
                 if drop not in kept:
                     known_in_existing.discard(drop)
     required.update(known_in_existing)
-    for primary, alternatives in signals.sdk_specs:
-        if any(name in required for name in (*primary, *alternatives)):
-            continue
-        for name in _choose_provider_names(primary, alternatives, existing_names):
-            if _is_user_env_name(name):
-                required.add(name)
+    _add_sdk_names(required, signals.sdk_specs, existing_names)
     return sorted(required)[:_MAX_ENV_NAMES]
 
 
@@ -1147,7 +1214,7 @@ def enrich_scan_agents_required_env(
         preset_required = {
             str(n)
             for n in (agent.get("required_env_names") or [])
-            if _is_user_env_name(str(n), allow_file_name=True)
+            if _is_user_env_name(str(n))
         }
 
         signals = by_folder.get(subfolder)

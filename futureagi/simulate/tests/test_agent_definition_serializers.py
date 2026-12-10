@@ -853,9 +853,7 @@ class TestAgentConnectRequestSerializer:
                 "simulate.services.agent_versions.branch_head_of",
                 return_value="a" * 40,
             ),
-            patch.object(
-                agent_connect, "uploaded_fingerprint", return_value="fp-1"
-            ),
+            patch.object(agent_connect, "uploaded_fingerprint", return_value="fp-1"),
             patch.object(
                 agent_connect,
                 "connect_checked_source",

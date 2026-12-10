@@ -96,7 +96,7 @@ export const preflightMissingFileNames = (result) =>
 export const preflightRejectedNames = (result) => {
   const names = new Set((result?.rejected || []).map(String).filter(Boolean));
   (result?.credentials?.probe || []).forEach((probe) => {
-    if (probe?.rejected || (probe && !probe.ok && !probe.retryable)) {
+    if (probe?.rejected) {
       (probe.aliases || []).forEach((alias) => {
         if (alias) names.add(String(alias));
       });

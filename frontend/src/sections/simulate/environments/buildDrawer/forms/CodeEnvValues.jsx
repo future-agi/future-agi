@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import {
   Box,
   Button,
@@ -47,6 +47,7 @@ export default function CodeEnvValues({
   onSecretFiles,
   credentialFileMissing = false,
 }) {
+  const errorIdBase = useId();
   const [pasting, setPasting] = useState(false);
   const [text, setText] = useState("");
   const [draftName, setDraftName] = useState("");
@@ -320,6 +321,7 @@ export default function CodeEnvValues({
                     {required && (
                       <Box
                         component="span"
+                        role="img"
                         aria-label="Required"
                         sx={{
                           color: "status.danger.fg",
@@ -346,6 +348,10 @@ export default function CodeEnvValues({
                       inputProps={{
                         spellCheck: false,
                         "aria-label": name,
+                        "aria-required": required || undefined,
+                        "aria-describedby": rowError
+                          ? `${errorIdBase}-${name}`
+                          : undefined,
                         "data-testid": `env-value-${name}`,
                       }}
                       sx={monoInputSx}
@@ -356,7 +362,7 @@ export default function CodeEnvValues({
                     alignItems="center"
                     justifyContent="flex-end"
                     sx={{
-                      width: 28,
+                      width: 56,
                       flexShrink: 0,
                       display:
                         !scanned || rowError
@@ -393,6 +399,7 @@ export default function CodeEnvValues({
                 {rowRejected && (
                   <Typography
                     role="alert"
+                    id={`${errorIdBase}-${name}`}
                     data-testid={`env-error-${name}`}
                     sx={{
                       ...T12,
@@ -407,6 +414,7 @@ export default function CodeEnvValues({
                 {rowMissing && !rowRejected && (
                   <Typography
                     role="alert"
+                    id={`${errorIdBase}-${name}`}
                     data-testid={`env-error-${name}`}
                     sx={{
                       ...T12,

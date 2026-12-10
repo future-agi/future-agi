@@ -78,7 +78,13 @@ export default function DrawerEnvValues({
       setEnvError("A .env file up to 5 MiB.");
       return;
     }
-    const text = await file.text();
+    let text;
+    try {
+      text = await file.text();
+    } catch {
+      setEnvError("Couldn't read that file.");
+      return;
+    }
     if (text.includes("\u0000")) {
       setEnvError("Choose a plain text .env file.");
       return;
@@ -141,7 +147,10 @@ export default function DrawerEnvValues({
             multiline
             minRows={3}
             value={envText}
-            onChange={(e) => onEnvText(e.target.value)}
+            onChange={(e) => {
+              setEnvError("");
+              onEnvText(e.target.value);
+            }}
             placeholder={"OPENAI_API_KEY=…\nLOG_LEVEL=info"}
             inputProps={{
               "aria-label": "Environment values",
@@ -251,13 +260,15 @@ export default function DrawerEnvValues({
                   <IconButton
                     size="small"
                     aria-label={`Remove ${f.name}`}
-                    onClick={() =>
+                    onClick={() => {
+                      setFileError("");
+                      upload.reset();
                       onSecretFiles((prev) =>
                         (prev ?? []).filter(
                           (x) => secretFileKey(x) !== secretFileKey(f),
                         ),
-                      )
-                    }
+                      );
+                    }}
                   >
                     <Iconify icon="solar:close-linear" width={16} />
                   </IconButton>

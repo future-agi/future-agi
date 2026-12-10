@@ -188,7 +188,6 @@ class AgentConnectView(_ConnectView):
     )
     def post(self, request, *args, **kwargs):
         from simulate.services.harness_agent_versions import staged_credential_files
-        from simulate.services.harness_credentials import request_scope
 
         organization, workspace = self._scope(request)
         data = dict(request.validated_data)
@@ -197,9 +196,8 @@ class AgentConnectView(_ConnectView):
         staged = data.pop("files", None)
         secret_files = None
         if staged:
-            scope_org, scope_workspace = request_scope(request)
             secret_files = staged_credential_files(
-                scope_org, staged, workspace=scope_workspace
+                organization, staged, workspace=workspace
             )
         project_selection = extract_project_selection(data, request.data)
         for field_name in PRODUCTION_PROJECT_FIELD_NAMES:

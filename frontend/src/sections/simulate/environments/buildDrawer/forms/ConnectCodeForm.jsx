@@ -128,14 +128,18 @@ export default function ConnectCodeForm({
     saveBuildDraft(formKey, { picked, form: kept });
   }, [formKey, picked, form]);
 
+  const resetPreflight = build.resetPreflight;
   useEffect(() => {
     if (!picked || !onBackStep || layerAt == null) return undefined;
     onBackStep(layerAt, () => {
+      resetPreflight();
+      setPreflightRequired([]);
+      setPreflightFeedback({ missing: [], missingFiles: [], rejected: [] });
       setPicked(null);
       setForm(null);
     });
     return () => onBackStep(layerAt, null);
-  }, [picked, onBackStep, layerAt]);
+  }, [picked, onBackStep, layerAt, resetPreflight]);
 
   if (!picked) {
     const Flow = kind === "upload" ? UploadConnectFlow : GitHubConnectFlow;
@@ -147,10 +151,10 @@ export default function ConnectCodeForm({
           build.resetPreflight();
           setPreflightRequired([]);
           setPreflightFeedback({
-              missing: [],
-              missingFiles: [],
-              rejected: [],
-            });
+            missing: [],
+            missingFiles: [],
+            rejected: [],
+          });
           setPicked(next);
           setForm(formFor(next));
         }}
@@ -235,6 +239,7 @@ export default function ConnectCodeForm({
         {" · "}
         <TextLink
           onClick={() => {
+            build.resetPreflight();
             setPreflightRequired([]);
             setPreflightFeedback({
               missing: [],

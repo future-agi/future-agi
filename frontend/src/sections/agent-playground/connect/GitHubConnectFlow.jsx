@@ -242,7 +242,7 @@ function PickFromGitHub({
   const hasSelectedBranch = branchOptions.some((item) => item.name === branch);
   const displayedBranches =
     repository && branch && !hasSelectedBranch
-      ? [{ name: branch, is_default: true }, ...branchOptions]
+      ? [{ name: branch }, ...branchOptions]
       : branchOptions;
 
   return (
@@ -262,7 +262,10 @@ function PickFromGitHub({
             <Typography sx={{ typography: "s3", fontWeight: 600 }}>
               Repository
             </Typography>
-            <Typography noWrap sx={{ typography: "s3", color: "text.secondary" }}>
+            <Typography
+              noWrap
+              sx={{ typography: "s3", color: "text.secondary" }}
+            >
               {`· from GitHub (${connection.display_name})`}
             </Typography>
           </Stack>
@@ -309,11 +312,17 @@ function PickFromGitHub({
               <TextField
                 {...params}
                 // The row above names the field.
-                inputProps={{ ...params.inputProps, "aria-label": "Repository" }}
+                inputProps={{
+                  ...params.inputProps,
+                  "aria-label": "Repository",
+                }}
                 placeholder="Choose a repository"
                 sx={{
                   "& .MuiInputBase-root": { height: 40, py: 0 },
-                  "& .MuiInputBase-input": { typography: "s1", fontFamily: MONO },
+                  "& .MuiInputBase-input": {
+                    typography: "s1",
+                    fontFamily: MONO,
+                  },
                 }}
               />
             )}
@@ -584,7 +593,11 @@ export default function GitHubConnectFlow({
   const [subfolder, setSubfolder] = useState(draft.subfolder || "");
   const [name, setName] = useState(draft.name || "");
   const [named, setNamed] = useState(draft.named || null);
-  const [held, setHeld] = useState(null);
+  const [held, setHeld] = useState(() =>
+    draft.heldFiles?.secretFiles?.length
+      ? { ...draft.heldFiles, values: {}, extra: [] }
+      : null,
+  );
   const [preflightRequired, setPreflightRequired] = useState({
     key: "",
     names: [],
@@ -595,6 +608,7 @@ export default function GitHubConnectFlow({
     missingFiles: [],
     rejected: [],
   });
+  const [checkedFor, setCheckedFor] = useState(null);
   const [scanFailed, setScanFailed] = useState(null);
   const scannedKey = useRef(resumable ? JSON.stringify(draft.scanSource) : "");
   const [tracingProject, setTracingProject] = useState(() =>
@@ -624,6 +638,9 @@ export default function GitHubConnectFlow({
       name,
       named,
       tracingProject,
+      heldFiles: held?.secretFiles?.length
+        ? { key: held.key, secretFiles: held.secretFiles }
+        : null,
     };
     if (!keepsDraft) return;
     if (draftHasProgress(next)) {
@@ -648,6 +665,7 @@ export default function GitHubConnectFlow({
     name,
     named,
     tracingProject,
+    held,
   ]);
   const startScan = useStartScan();
   const scan = useAgentScan(scanId);
@@ -765,7 +783,7 @@ export default function GitHubConnectFlow({
         ? learnedEnv.names
         : [];
   }
-  const checkResult = check.result;
+  const checkResult = checkedFor === selection ? check.result : null;
   useEffect(() => {
     if (!manual || folderEnvNames.length || !checkResult) return;
     const names = requirementNames(checkResult);
@@ -779,8 +797,8 @@ export default function GitHubConnectFlow({
   }, [manual, folderEnvNames.length, checkResult, selection]);
   const scanRequiredEnvNames = manual ? [] : picked?.requiredEnvNames || [];
   useEffect(() => {
-    if (!check.result) return;
-    const found = preflightRequiredNames(check.result);
+    if (!checkResult) return;
+    const found = preflightRequiredNames(checkResult);
     if (found.length) {
       setPreflightRequired((prev) => ({
         key: selection,
@@ -791,24 +809,24 @@ export default function GitHubConnectFlow({
     }
     setPreflightFeedback({
       key: selection,
-      missing: preflightMissingNames(check.result),
-      missingFiles: preflightMissingFileNames(check.result),
-      rejected: preflightRejectedNames(check.result),
+      missing: preflightMissingNames(checkResult),
+      missingFiles: preflightMissingFileNames(checkResult),
+      rejected: preflightRejectedNames(checkResult),
     });
-  }, [check.result, selection]);
+  }, [checkResult, selection]);
   const rememberedRequired =
     preflightRequired.key === selection ? preflightRequired.names : [];
   const requiredEnvNames = [
     ...new Set([
       ...scanRequiredEnvNames,
       ...rememberedRequired,
-      ...preflightRequiredNames(check.result),
+      ...preflightRequiredNames(checkResult),
     ]),
   ];
   const missingEnvNames = [
     ...new Set([
       ...(preflightFeedback.key === selection ? preflightFeedback.missing : []),
-      ...preflightMissingNames(check.result),
+      ...preflightMissingNames(checkResult),
     ]),
   ];
   const missingFileNames = [
@@ -816,7 +834,7 @@ export default function GitHubConnectFlow({
       ...(preflightFeedback.key === selection
         ? preflightFeedback.missingFiles
         : []),
-      ...preflightMissingFileNames(check.result),
+      ...preflightMissingFileNames(checkResult),
     ]),
   ];
   const rejectedEnvNames = [
@@ -824,7 +842,7 @@ export default function GitHubConnectFlow({
       ...(preflightFeedback.key === selection
         ? preflightFeedback.rejected
         : []),
-      ...preflightRejectedNames(check.result),
+      ...preflightRejectedNames(checkResult),
     ]),
   ];
   const allEnvNames = [...new Set([...envNames, ...requiredEnvNames])];
@@ -1209,7 +1227,10 @@ export default function GitHubConnectFlow({
           status={check.status}
           canRun={!!name.trim() && canConnect}
           blockedReason={name.trim() ? null : "Name the agent first."}
-          onRun={() => check.run(checkSource())}
+          onRun={() => {
+            setCheckedFor(selection);
+            check.run(checkSource());
+          }}
           result={check.result}
           error={check.error}
         />

@@ -319,10 +319,10 @@ class TestDetectScanRequiredEnvNames:
                         '    model_config = SettingsConfigDict(env_prefix="APP_")',
                         "    crm_api_key: str",
                         '    webhook_secret: str = Field(..., alias="CUSTOM_WEBHOOK_SECRET")',
-                        '    timeout_s: int = 30',
-                        '    opt_key: Optional[str] = None',
-                        '    maybe_key: str | None',
-                        '    retry_limit: int = Field(default=3)',
+                        "    timeout_s: int = 30",
+                        "    opt_key: Optional[str] = None",
+                        "    maybe_key: str | None",
+                        "    retry_limit: int = Field(default=3)",
                         '    label: ClassVar[str] = "agent"',
                     ]
                 )
@@ -561,7 +561,11 @@ class TestDetectScanRequiredEnvNames:
                         },
                         "confidence": "high",
                         "evidence": ["agent.py"],
-                        "env_names": ["LOG_LEVEL", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+                        "env_names": [
+                            "LOG_LEVEL",
+                            "ANTHROPIC_API_KEY",
+                            "OPENAI_API_KEY",
+                        ],
                         "required_env_names": ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
                         "estimates": {"tools": 1, "prompt_files": 0},
                     },

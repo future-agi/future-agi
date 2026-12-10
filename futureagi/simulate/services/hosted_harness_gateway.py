@@ -2094,7 +2094,12 @@ def _in_agent_reach(member_name: str, subfolder: str | None) -> bool:
     return parent in {"/".join(parts[:depth]) for depth in range(len(parts))}
 
 
-def _source_texts(archive: bytes, subfolder: str | None) -> Iterator[tuple[str, str]]:
+def _source_texts(
+    archive: bytes,
+    subfolder: str | None,
+    *,
+    skip: Callable[[str], bool] | None = None,
+) -> Iterator[tuple[str, str]]:
     with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
         scanned = 0
         for member in tar:
@@ -2103,7 +2108,9 @@ def _source_texts(archive: bytes, subfolder: str | None) -> Iterator[tuple[str, 
             if not _in_agent_reach(member.name, subfolder):
                 continue
             path = "/" + member.name.lower()
-            if any(skip in path for skip in _SOURCE_SCAN_SKIP_DIRS):
+            if any(skip_dir in path for skip_dir in _SOURCE_SCAN_SKIP_DIRS):
+                continue
+            if skip is not None and skip(member.name):
                 continue
             name = path.rsplit("/", 1)[-1]
             if name not in _SOURCE_SCAN_NAMES and not name.endswith(

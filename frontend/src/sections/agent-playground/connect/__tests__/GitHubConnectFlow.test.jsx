@@ -144,6 +144,9 @@ const continueButton = () => screen.getByRole("button", { name: /^Continue/ });
 const back = () =>
   fireEvent.click(screen.getByRole("button", { name: /^Back/ }));
 
+const runPreflight = () =>
+  fireEvent.click(screen.getByRole("button", { name: /^Run preflight/ }));
+
 const connectBody = () => {
   fireEvent.click(screen.getByRole("button", { name: /^Connect agent/ }));
   return mockConnect.mock.calls[0][0];
@@ -286,6 +289,7 @@ describe("GitHubConnectFlow", () => {
     expect(screen.getByPlaceholderText("Support agent")).toHaveValue("billing");
     expect(screen.queryByTestId("env-value-BILLING_KEY")).toBeNull();
 
+    runPreflight();
     checkState.status = "done";
     checkState.ready = false;
     checkState.result = {
@@ -819,6 +823,7 @@ describe("GitHubConnectFlow", () => {
       name: "resilient",
       named: JSON.stringify([SCANNED, "scan-req", "", "agent.py", false]),
     });
+    runPreflight();
 
     expect(
       within(screen.getByTestId("env-row-ANTHROPIC_API_KEY")).getByLabelText(
@@ -916,6 +921,7 @@ describe("GitHubConnectFlow", () => {
       name: "resilient",
       named: JSON.stringify([SCANNED, "scan-rej", "", "agent.py", false]),
     });
+    runPreflight();
 
     expect(screen.getByTestId("env-error-OPENAI_API_KEY")).toHaveTextContent(
       "The provider rejected this value. Paste a new one.",
@@ -980,14 +986,19 @@ describe("GitHubConnectFlow", () => {
       name: "vertex-agent",
       named: JSON.stringify([SCANNED, "scan-vertex", "", "agent.py", false]),
     });
+    runPreflight();
 
     expect(screen.getByTestId("credential-file-error")).toHaveTextContent(
       "Missing required credential file",
     );
 
-    const file = new File(['{"type":"service_account"}'], "service-account.json", {
-      type: "application/json",
-    });
+    const file = new File(
+      ['{"type":"service_account"}'],
+      "service-account.json",
+      {
+        type: "application/json",
+      },
+    );
     fireEvent.change(screen.getByTestId("credential-file-input"), {
       target: { files: [file] },
     });

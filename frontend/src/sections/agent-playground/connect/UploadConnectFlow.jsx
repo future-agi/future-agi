@@ -88,7 +88,11 @@ export default function UploadConnectFlow({
   const [manual, setManual] = useState(!!draft.manual);
   const [name, setName] = useState(draft.name || "");
   const [named, setNamed] = useState(draft.named || null);
-  const [held, setHeld] = useState(null);
+  const [held, setHeld] = useState(() =>
+    draft.heldFiles?.secretFiles?.length
+      ? { ...draft.heldFiles, values: {}, extra: [] }
+      : null,
+  );
   const [preflightRequired, setPreflightRequired] = useState({
     key: "",
     names: [],
@@ -99,6 +103,7 @@ export default function UploadConnectFlow({
     missingFiles: [],
     rejected: [],
   });
+  const [checkedFor, setCheckedFor] = useState(null);
   const [scanFailed, setScanFailed] = useState(null);
   const scannedFor = useRef(draft.scanId ? draft.folder?.sourceId : null);
   const [tracingProject, setTracingProject] = useState(() =>
@@ -132,6 +137,9 @@ export default function UploadConnectFlow({
       name,
       named,
       tracingProject,
+      heldFiles: held?.secretFiles?.length
+        ? { key: held.key, secretFiles: held.secretFiles }
+        : null,
     };
     if (draftHasProgress(next)) {
       saveConnectDraft(next, UPLOAD_SOURCE, draftKey);
@@ -149,6 +157,7 @@ export default function UploadConnectFlow({
     name,
     named,
     tracingProject,
+    held,
   ]);
 
   const source = folder?.sourceId
@@ -214,9 +223,10 @@ export default function UploadConnectFlow({
   const scanRequiredEnvNames = manual ? [] : picked?.requiredEnvNames || [];
   const chosenEntry = manual ? "" : picked?.entry || "";
   const selection = selectionKey(source, scanId, chosenEntry, manual);
+  const checkResult = checkedFor === selection ? check.result : null;
   useEffect(() => {
-    if (!check.result) return;
-    const found = preflightRequiredNames(check.result);
+    if (!checkResult) return;
+    const found = preflightRequiredNames(checkResult);
     if (found.length) {
       setPreflightRequired((prev) => ({
         key: selection,
@@ -227,24 +237,24 @@ export default function UploadConnectFlow({
     }
     setPreflightFeedback({
       key: selection,
-      missing: preflightMissingNames(check.result),
-      missingFiles: preflightMissingFileNames(check.result),
-      rejected: preflightRejectedNames(check.result),
+      missing: preflightMissingNames(checkResult),
+      missingFiles: preflightMissingFileNames(checkResult),
+      rejected: preflightRejectedNames(checkResult),
     });
-  }, [check.result, selection]);
+  }, [checkResult, selection]);
   const rememberedRequired =
     preflightRequired.key === selection ? preflightRequired.names : [];
   const requiredEnvNames = [
     ...new Set([
       ...scanRequiredEnvNames,
       ...rememberedRequired,
-      ...preflightRequiredNames(check.result),
+      ...preflightRequiredNames(checkResult),
     ]),
   ];
   const missingEnvNames = [
     ...new Set([
       ...(preflightFeedback.key === selection ? preflightFeedback.missing : []),
-      ...preflightMissingNames(check.result),
+      ...preflightMissingNames(checkResult),
     ]),
   ];
   const missingFileNames = [
@@ -252,7 +262,7 @@ export default function UploadConnectFlow({
       ...(preflightFeedback.key === selection
         ? preflightFeedback.missingFiles
         : []),
-      ...preflightMissingFileNames(check.result),
+      ...preflightMissingFileNames(checkResult),
     ]),
   ];
   const rejectedEnvNames = [
@@ -260,7 +270,7 @@ export default function UploadConnectFlow({
       ...(preflightFeedback.key === selection
         ? preflightFeedback.rejected
         : []),
-      ...preflightRejectedNames(check.result),
+      ...preflightRejectedNames(checkResult),
     ]),
   ];
   const allEnvNames = [...new Set([...envNames, ...requiredEnvNames])];
@@ -538,7 +548,10 @@ export default function UploadConnectFlow({
           status={check.status}
           canRun={!!name.trim() && canConnect}
           blockedReason={name.trim() ? null : "Name the agent first."}
-          onRun={() => check.run(checkSource())}
+          onRun={() => {
+            setCheckedFor(selection);
+            check.run(checkSource());
+          }}
           result={check.result}
           error={check.error}
         />

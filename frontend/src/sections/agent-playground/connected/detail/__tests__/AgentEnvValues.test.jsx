@@ -177,6 +177,8 @@ describe("AgentEnvValues", () => {
     fireEvent.change(input, { target: { files: [envDev] } });
 
     expect(await screen.findByText("Filled 2 values.")).toBeInTheDocument();
-    expect(screen.getByTestId("agent-env-row-anthropic_key")).toBeInTheDocument();
+    expect(
+      screen.getByTestId("agent-env-row-anthropic_key"),
+    ).toBeInTheDocument();
   });
 });

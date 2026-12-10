@@ -64,7 +64,6 @@ export default function EnvValueRows({
   files,
   onFiles,
   expectedNames = [],
-  requiredNames = [],
   egress,
   onEgress,
   sample = false,
@@ -78,15 +77,8 @@ export default function EnvValueRows({
   const envFileRef = useRef(null);
 
   const byName = new Map(values.map((v) => [v.name, v]));
-  const requiredSet = new Set(requiredNames);
-  const baseExpected = [...new Set([...requiredNames, ...expectedNames])];
   const names = [
-    ...new Set([
-      ...baseExpected.filter((n) => requiredSet.has(n)),
-      ...baseExpected.filter((n) => !requiredSet.has(n)),
-      ...values.map((v) => v.name),
-      ...extraNames,
-    ]),
+    ...new Set([...expectedNames, ...values.map((v) => v.name), ...extraNames]),
   ];
   const missing = names.filter((n) => !byName.get(n)?.value);
 
@@ -304,8 +296,7 @@ export default function EnvValueRows({
           {names.map((name, i) => {
             const v = byName.get(name);
             const secret = isSecretName(name);
-            const expected = baseExpected.includes(name);
-            const required = requiredSet.has(name);
+            const expected = expectedNames.includes(name);
             return (
               <Stack
                 key={name}
@@ -331,19 +322,6 @@ export default function EnvValueRows({
                   >
                     {name}
                   </Typography>
-                  {required && (
-                    <Box
-                      component="span"
-                      aria-label="Required"
-                      sx={{
-                        color: "status.danger.fg",
-                        typography: "s2",
-                        flexShrink: 0,
-                      }}
-                    >
-                      *
-                    </Box>
-                  )}
                 </Stack>
                 <Box flex={1} minWidth={0}>
                   <TextField
@@ -493,7 +471,6 @@ EnvValueRows.propTypes = {
     .isRequired,
   onFiles: PropTypes.func.isRequired,
   expectedNames: PropTypes.arrayOf(PropTypes.string),
-  requiredNames: PropTypes.arrayOf(PropTypes.string),
   egress: PropTypes.string,
   onEgress: PropTypes.func.isRequired,
   sample: PropTypes.bool,

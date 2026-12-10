@@ -1439,16 +1439,18 @@ def _preflight_source_connectors(organization, payload, workspace_id=None):
     api_keys, optional_api_keys = detect_source_api_key_reads(
         archive, subfolder=subfolder
     )
-    inferred_required = detect_preflight_required_env_names(
-        archive,
-        subfolder=subfolder,
-        existing_names=(*api_keys, *optional_api_keys),
+    try:
+        inferred_required = detect_preflight_required_env_names(
+            archive,
+            subfolder=subfolder,
+            existing_names=(*api_keys, *optional_api_keys),
+        )
+    except Exception:
+        logger.exception("preflight_required_env_detection_failed")
+        inferred_required = []
+    merged_api_keys = sorted(
+        set(api_keys) | (set(inferred_required) - set(optional_api_keys))
     )
-    merged_api_keys = sorted(set(api_keys) | set(inferred_required))
-    merged_set = set(merged_api_keys)
-    merged_optional_api_keys = [
-        name for name in optional_api_keys if name not in merged_set
-    ]
     if payload["agent"]["connector"] != "auto":
         detected = []
     return (
@@ -1456,7 +1458,7 @@ def _preflight_source_connectors(organization, payload, workspace_id=None):
         required_files,
         scanned,
         merged_api_keys,
-        merged_optional_api_keys,
+        optional_api_keys,
     )
 
 
