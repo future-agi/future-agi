@@ -7654,9 +7654,14 @@ export type accountsTokenRefreshCreateResponse500 = {
   status: 500;
 };
 
+export type accountsTokenRefreshCreateResponse503 = {
+  data: AccountsErrorResponseApi;
+  status: 503;
+};
+
 export type accountsTokenRefreshCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 500 | 503>;
 };
 
 export type accountsTokenRefreshCreateResponseSuccess =
@@ -7669,6 +7674,7 @@ export type accountsTokenRefreshCreateResponseError = (
   | accountsTokenRefreshCreateResponse403
   | accountsTokenRefreshCreateResponse404
   | accountsTokenRefreshCreateResponse500
+  | accountsTokenRefreshCreateResponse503
   | accountsTokenRefreshCreateResponseDefault
 ) & {
   headers: ApiResponseHeaders;
