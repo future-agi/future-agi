@@ -22,6 +22,8 @@ def test_native_workflows_and_activities_registered_on_tasks_l():
         "reconcile_skills_jobs",
         "purge_skills_payloads",
         "record_skill_label_consequences",
+        "deliver_skills_webhooks",
+        "purge_skills_webhook_events",
     } <= names
     assert "model_hub.tasks.skills_hub_v11" in registry.TEMPORAL_ACTIVITY_MODULES
 
@@ -41,3 +43,8 @@ def test_maintenance_schedules_and_standalone_polling():
     assert schedules["purge_skills_payloads"].interval_seconds == 86400
     assert schedules["record_skill_label_consequences"].queue == "tasks_l"
     assert schedules["record_skill_label_consequences"].interval_seconds == 900
+    assert schedules["deliver_skills_webhooks"].queue == "tasks_l"
+    assert schedules["deliver_skills_webhooks"].interval_seconds == 15
+    # Retention runs often enough, with a drain loop, to keep up with intake.
+    assert schedules["purge_skills_webhook_events"].queue == "tasks_l"
+    assert schedules["purge_skills_webhook_events"].interval_seconds == 900

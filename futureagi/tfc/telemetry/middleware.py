@@ -85,6 +85,9 @@ SENSITIVE_BODY_PATH_PREFIXES = (
     # An agent step's detail carries its raw port payloads and error message,
     # and is polled while the step runs.
     "/agent-playground/executions/*/nodes/",
+    # Skills webhook settings: the destination URL can carry a receiver token,
+    # and a create response returns the one-time signing secret.
+    "/model-hub/skills/webhooks/",
 )
 # Collection paths whose bodies are never recorded, matched as the path itself
 # only: the list and query actions routed below each one are still recorded.

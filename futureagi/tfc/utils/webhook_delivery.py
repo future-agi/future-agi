@@ -1,21 +1,61 @@
 """Deliver one webhook to a public, DNS-pinned destination without redirects."""
 
 import json as json_module
+from collections.abc import Callable
+from contextlib import nullcontext
 from urllib.parse import urlsplit
 
-from tfc.utils.ssrf_guard import SsrfBlocked, _open_pinned_pool, _resolve_pinned_ip
+from tfc.utils.ssrf_guard import (
+    SsrfBlocked,
+    _DeadlineHTTPConnection,
+    _DeadlineHTTPSConnection,
+    _open_pinned_pool,
+    _resolve_before_deadline,
+    _resolve_pinned_ip,
+)
 
 
-def validate_webhook_url(url: str) -> None:
-    """Validate stored destinations; delivery must resolve and pin them again."""
-    _destination(url)
+class WebhookRejected(ValueError):
+    """The destination answered with a non-2xx status. Carries only the status."""
+
+    def __init__(self, status: int):
+        super().__init__("Webhook destination did not accept the notification.")
+        self.status = status
 
 
-def _destination(url):
+def _untraced_http():
+    """Keep HTTP client instrumentation off this send.
+
+    The request target can hold a receiver's token in its path or query, and an
+    instrumented client copies the URL (and exception text that may repeat it)
+    onto its span. Suppressing the client span keeps both out of traces. Without
+    the instrumentation package nothing is instrumented, so nothing is needed.
+    """
+    try:
+        from opentelemetry.instrumentation.utils import suppress_instrumentation
+    except ImportError:
+        return nullcontext()
+    return suppress_instrumentation()
+
+
+def validate_webhook_url(
+    url: str, *, require_https: bool = False, deadline: float | None = None
+) -> None:
+    """Validate stored destinations; delivery must resolve and pin them again.
+
+    ``require_https`` refuses plain HTTP. ``deadline`` (a time.monotonic()
+    value) bounds the DNS lookup; past it, TimeoutError is raised. The defaults
+    keep the original behaviour for existing callers.
+    """
+    _destination(url, require_https=require_https, deadline=deadline)
+
+
+def _destination(url, *, require_https=False, deadline=None):
+    schemes = ("https",) if require_https else ("http", "https")
     try:
         parsed = urlsplit(url)
         if (
-            parsed.scheme not in ("http", "https")
+            parsed.scheme not in schemes
             or not parsed.hostname
             or parsed.username is not None
             or parsed.password is not None
@@ -29,7 +69,11 @@ def _destination(url):
             port = 443 if parsed.scheme == "https" else 80
         if not 1 <= port <= 65535:
             raise ValueError
-        address = _resolve_pinned_ip(parsed.hostname)
+        address = (
+            _resolve_pinned_ip(parsed.hostname)
+            if deadline is None
+            else _resolve_before_deadline(parsed.hostname, deadline)
+        )
     except (ValueError, UnicodeError):
         # Neither credentials in a URL nor DNS diagnostics belong in API errors.
         raise SsrfBlocked(
@@ -38,14 +82,33 @@ def _destination(url):
     return parsed, port, address
 
 
-def post_webhook(url: str, *, json: dict, headers: dict, timeout: float) -> None:
+def post_webhook(
+    url: str,
+    *,
+    json: dict,
+    headers: dict,
+    timeout: float,
+    signer: Callable[[bytes], dict] | None = None,
+    require_https: bool = False,
+    deadline: float | None = None,
+) -> int:
     """POST once, refusing every redirect so the payload cannot change audience.
 
     Reuse the same public-address classification, DNS pinning, TLS hostname
     verification and proxy-independent connection pool as safe_fetch. Responses
     are not consumed; their contents are not part of the notification contract.
+    ``signer`` receives the exact body bytes sent and returns extra headers.
+    ``require_https`` refuses plain HTTP before any lookup. ``deadline`` (a
+    time.monotonic() value) bounds DNS, connection setup, TLS, sending and
+    reading the response headers together, as safe_fetch's deadline does; past
+    it a timeout is raised. Without it, ``timeout`` applies per operation only.
+    Returns the accepted 2xx status; any other status raises WebhookRejected.
+    The request runs with HTTP client tracing suppressed, so no client span
+    records its target or a failure's text.
     """
-    parsed, port, address = _destination(url)
+    parsed, port, address = _destination(
+        url, require_https=require_https, deadline=deadline
+    )
     host = parsed.hostname
     host_header = f"[{host}]" if ":" in host else host
     default_port = 443 if parsed.scheme == "https" else 80
@@ -55,20 +118,32 @@ def post_webhook(url: str, *, json: dict, headers: dict, timeout: float) -> None
     if parsed.query:
         path += f"?{parsed.query}"
     body = json_module.dumps(json, allow_nan=False).encode("utf-8")
+    if signer is not None:
+        headers = {**headers, **signer(body)}
     pool = _open_pinned_pool(parsed.scheme, address, host, port, timeout)
+    if deadline is not None:
+        pool.ConnectionCls = (
+            _DeadlineHTTPSConnection
+            if parsed.scheme == "https"
+            else _DeadlineHTTPConnection
+        )
+        pool.conn_kw["deadline"] = deadline
     response = None
     try:
-        response = pool.request(
-            "POST",
-            path,
-            body=body,
-            headers={**headers, "Host": host_header},
-            redirect=False,
-            retries=False,
-            preload_content=False,
-        )
-        if not 200 <= response.status < 300:
-            raise ValueError("Webhook destination did not accept the notification.")
+        with _untraced_http():
+            response = pool.request(
+                "POST",
+                path,
+                body=body,
+                headers={**headers, "Host": host_header},
+                redirect=False,
+                retries=False,
+                preload_content=False,
+            )
+        status = response.status
+        if not 200 <= status < 300:
+            raise WebhookRejected(status)
+        return status
     finally:
         if response is not None:
             response.close()
