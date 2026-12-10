@@ -75,6 +75,7 @@ def gateway_key_payload(key):
         "models": key.allowed_models or [],
         "providers": key.allowed_providers or [],
         "metadata": metadata,
+        "metadata_enforcement": key.metadata_enforcement,
         "expires_at": key.expires_at.isoformat() if key.expires_at else None,
     }
 
@@ -102,6 +103,7 @@ def provision_key(
     providers=None,
     metadata=None,
     organization=None,
+    metadata_enforcement="off",
 ):
     """
     Create an API key on the Go gateway and store the reference locally.
@@ -109,6 +111,10 @@ def provision_key(
     """
     org = organization or (user.organization if user else None)
 
+    if metadata_enforcement != "off" and org is not None:
+        from agentcc.services.org_config_service import get_or_create_org_config
+
+        get_or_create_org_config(org)
     gw_metadata = platform_key_metadata(metadata, org.id if org else None)
 
     client = get_gateway_client()
@@ -118,6 +124,7 @@ def provision_key(
         models=models,
         providers=providers,
         metadata=gw_metadata,
+        metadata_enforcement=metadata_enforcement,
     )
 
     raw_key = result.get("key", "")
@@ -156,6 +163,7 @@ def provision_key(
                 "allowed_models": result.get("models") or [],
                 "allowed_providers": result.get("providers") or [],
                 "metadata": gw_metadata,
+                "metadata_enforcement": metadata_enforcement,
                 "deleted": False,
             },
         )
@@ -199,6 +207,7 @@ def update_key(api_key, **kwargs):
         "allowed_models": "models",
         "allowed_providers": "providers",
         "metadata": "metadata",
+        "metadata_enforcement": "metadata_enforcement",
     }
     for local_field, gw_field in field_map.items():
         if local_field in kwargs:
@@ -206,12 +215,24 @@ def update_key(api_key, **kwargs):
     if "metadata" in kwargs:
         gw_kwargs["metadata"] = gw_metadata
 
+    if kwargs.get("metadata_enforcement", "off") != "off" and api_key.organization_id:
+        from agentcc.services.org_config_service import get_or_create_org_config
+
+        get_or_create_org_config(api_key.organization)
+
     if gw_kwargs:
         client.update_key(api_key.gateway_key_id, **gw_kwargs)
 
     # Update local DB fields
     update_fields = ["updated_at"]
-    for field in ("name", "owner", "allowed_models", "allowed_providers", "metadata"):
+    for field in (
+        "name",
+        "owner",
+        "allowed_models",
+        "allowed_providers",
+        "metadata",
+        "metadata_enforcement",
+    ):
         if field in kwargs:
             setattr(api_key, field, kwargs[field])
             update_fields.append(field)
@@ -354,6 +375,7 @@ def sync_keys(org=None):
                     "allowed_models": gk.get("models") or [],
                     "allowed_providers": gk.get("providers") or [],
                     "metadata": gk.get("metadata") or {},
+                    "metadata_enforcement": gk.get("metadata_enforcement") or "off",
                     "deleted": False,
                 },
             )

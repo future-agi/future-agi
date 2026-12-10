@@ -1,3 +1,4 @@
+import MetadataEnforcementField from "./MetadataEnforcementField";
 import React, { useState, useEffect } from "react";
 import PropTypes from "prop-types";
 import {
@@ -18,6 +19,7 @@ import { useUpdateApiKey } from "./hooks/useApiKeys";
 const EditKeyDialog = ({ open, onClose, keyData }) => {
   const [name, setName] = useState("");
   const [owner, setOwner] = useState("");
+  const [metadataEnforcement, setMetadataEnforcement] = useState("off");
   const [allowedModels, setAllowedModels] = useState([]);
   const [allowedProviders, setAllowedProviders] = useState([]);
 
@@ -27,6 +29,9 @@ const EditKeyDialog = ({ open, onClose, keyData }) => {
     if (keyData && open) {
       setName(keyData.name || "");
       setOwner(keyData.owner || "");
+      setMetadataEnforcement(
+        keyData.metadataEnforcement || keyData.metadata_enforcement || "off",
+      );
       setAllowedModels(keyData.allowedModels || []);
       setAllowedProviders(keyData.allowedProviders || []);
     }
@@ -38,6 +43,7 @@ const EditKeyDialog = ({ open, onClose, keyData }) => {
         keyId: keyData.id,
         name,
         owner,
+        metadata_enforcement: metadataEnforcement,
         allowed_models: allowedModels,
         allowed_providers: allowedProviders,
       },
@@ -78,6 +84,10 @@ const EditKeyDialog = ({ open, onClose, keyData }) => {
             size="small"
             value={owner}
             onChange={(e) => setOwner(e.target.value)}
+          />
+          <MetadataEnforcementField
+            value={metadataEnforcement}
+            onChange={setMetadataEnforcement}
           />
           <Autocomplete
             multiple

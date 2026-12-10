@@ -165,11 +165,15 @@ func (registration RouteInspection) contractFor(r *http.Request) models.Inspecti
 	return contract
 }
 
-// configureInspection installs a declaration-only preflight. It does not run
+// configureInspection installs metadata validation and declaration preflight. It does not run
 // billing, cache or org/static checks; the handler retains its normal access
 // checks. Identity comes only from the actual authenticated credential, never
 // caller headers describing org/key IDs or stored creator metadata.
-func (rt *Router) configureInspection(engine *pipeline.Engine, keys *auth.KeyStore, ipcfg config.IPACLConfig, tenants *tenant.Store) {
+func (rt *Router) configureInspection(engine *pipeline.Engine, keys *auth.KeyStore, ipcfg config.IPACLConfig, tenants *tenant.Store, bodyLimits ...int64) {
+	maxBodySize := int64(50 * 1024 * 1024)
+	if len(bodyLimits) > 0 {
+		maxBodySize = bodyLimits[0]
+	}
 	rt.dispatch = func(w http.ResponseWriter, r *http.Request, registration RouteInspection, handler http.HandlerFunc) {
 		state := models.NewInspectionState(registration.contractFor(r))
 		r = r.WithContext(models.WithInspection(r.Context(), state))
@@ -194,14 +198,18 @@ func (rt *Router) configureInspection(engine *pipeline.Engine, keys *auth.KeySto
 			if orgID != "" {
 				state.BindPrincipal(orgID, key.ID)
 			}
-			var err *models.APIError
-			if engine != nil {
+			reason, err := enforceCallerMetadata(r, registration, key, tenants, rc, maxBodySize)
+			if reason != "" {
+				w.Header().Set("x-agentcc-metadata-error", reason)
+				r = r.WithContext(models.WithMetadataValidationError(r.Context(), reason))
+			}
+			if err == nil && engine != nil {
 				err = engine.AdmitSelectedOperation(r.Context(), rc)
 			}
 			// Preflight computes only declarations. Apply access gates before
 			// returning its refusal, but do not move unselected/Monitor access
 			// failures out of the handler's existing native/RPC error envelope.
-			if state.Required(models.InspectionInput) || state.Required(models.InspectionOutput) {
+			if (err == nil || err.Code != "metadata_required") && (state.Required(models.InspectionInput) || state.Required(models.InspectionOutput)) {
 				access := authplugin.New(keys, true).ProcessRequest(r.Context(), rc)
 				if access.Error == nil {
 					access = ipaclplugin.New(ipcfg, tenants).ProcessRequest(r.Context(), rc)

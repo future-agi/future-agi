@@ -511,6 +511,7 @@ class OrgConfig(GatewayAdminContractModel):
     a2a: A2AOrgConfig | None = None
     model_database: ModelDatabaseOrgConfig | None = Field(None, validation_alias=AliasChoices('model_database', 'modelDatabase'))
     model_map: dict[str, str] | None = Field(None, validation_alias=AliasChoices('model_map', 'modelMap'))
+    metadata_schema: MetadataSchema | None = Field(None, validation_alias=AliasChoices('metadata_schema', 'metadataSchema'))
 
 
 class CreateKeyRequest(GatewayAdminContractModel):
@@ -519,6 +520,7 @@ class CreateKeyRequest(GatewayAdminContractModel):
     models: list[str] | None = None
     providers: list[str] | None = None
     metadata: dict[str, str] | None = None
+    metadata_enforcement: str | None = Field(None, validation_alias=AliasChoices('metadata_enforcement', 'metadataEnforcement'))
 
 
 class UpdateKeyRequest(GatewayAdminContractModel):
@@ -527,6 +529,7 @@ class UpdateKeyRequest(GatewayAdminContractModel):
     models: list[str] | None = None
     providers: list[str] | None = None
     metadata: dict[str, str] | None = None
+    metadata_enforcement: str | None = Field(None, validation_alias=AliasChoices('metadata_enforcement', 'metadataEnforcement'))
 
 
 class KeyResponse(GatewayAdminContractModel):
@@ -563,6 +566,7 @@ class SyncedKey(GatewayAdminContractModel):
     providers: list[str] | None = None
     metadata: dict[str, str] | None = None
     expires_at: str | None = Field(None, validation_alias=AliasChoices('expires_at', 'expiresAt'))
+    metadata_enforcement: str | None = Field(None, validation_alias=AliasChoices('metadata_enforcement', 'metadataEnforcement'))
 
 
 class ImportKeysRequest(GatewayAdminContractModel):
@@ -585,3 +589,14 @@ class OrgConfigListResponse(GatewayAdminContractModel):
     object: str | None = None
     count: int | None = None
     data: dict[str, OrgConfig] | None = None
+
+
+class MetadataPropertySchema(GatewayAdminContractModel):
+    name: str
+    property_type: str = Field(..., validation_alias=AliasChoices('property_type', 'propertyType'))
+    required: bool
+    allowed_values: list[Any] | None = Field(None, validation_alias=AliasChoices('allowed_values', 'allowedValues'))
+
+
+class MetadataSchema(GatewayAdminContractModel):
+    properties: list[MetadataPropertySchema]

@@ -1389,8 +1389,23 @@ def _transport_key_configs(org_id, payload, key_policies):
     return _serialize_org_payload(org_id, payload)
 
 
+def _load_metadata_properties(org_id):
+    from agentcc.models.custom_property import AgentccCustomPropertySchema
+
+    try:
+        org_id = str(uuid.UUID(str(org_id)))
+    except ValueError:
+        return []
+    return list(
+        AgentccCustomPropertySchema.no_workspace_objects.filter(
+            organization_id=org_id, deleted=False
+        ).values("name", "property_type", "required", "allowed_values")
+    )
+
+
 def _build_payload(org_id, config):
     """Build the config payload for the gateway, assembling providers from credentials."""
+    properties = _load_metadata_properties(org_id)
     policies = _load_guardrail_policies(org_id)
     guardrails = _transform_guardrails(
         config.guardrails, org_id=org_id, policies=policies
@@ -1399,6 +1414,7 @@ def _build_payload(org_id, config):
     if key_policies:
         guardrails = {**(guardrails or {"checks": {}}), "key_policies": key_policies}
     payload = {
+        "metadata_schema": {"properties": properties},
         "providers": _assemble_providers(org_id),
         "guardrails": guardrails,
         # config.routing stays as saved; active policies apply only here.

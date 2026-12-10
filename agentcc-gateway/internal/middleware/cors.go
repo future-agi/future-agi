@@ -35,6 +35,7 @@ var defaultExposedHeaders = []string{
 	"X-Agentcc-Model-Used",
 	"X-Agentcc-Latency-Ms",
 	"X-Agentcc-Cost",
+	"X-Agentcc-Metadata-Error",
 	"X-Agentcc-Cache",
 	"X-Agentcc-Timeout-Ms",
 	"X-RateLimit-Limit",

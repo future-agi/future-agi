@@ -390,6 +390,10 @@ providers:
 #     - name: "prod-key"
 #       key: "sk-agentcc-prod-key-unrestricted"
 #       owner: "production"
+#       metadata_enforcement: "log_only" # off (default), log_only, reject
+#       metadata:
+#         org_id: "your-org-id" # schemas come from this org
+#       # Missing synced schema fails open; key defaults do not satisfy required tags.
 #       # no models = unrestricted access to all models
 
 # Load balancing across multiple providers for the same model.
