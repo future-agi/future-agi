@@ -24,6 +24,7 @@ from simulate.models import (
     HostedHarnessScenario,
     RlEvaluation,
     RlSession,
+    RlTrainingRun,
     RunTest,
     Scenarios,
     TestExecution,
@@ -206,7 +207,7 @@ def test_support_not_locked_other_org_and_trainer_refused(
     other_user = User.objects.create_user(
         email="other@example.com", password="pw", organization=other_org
     )
-    other_ws = Workspace.objects.create(
+    Workspace.objects.create(
         organization=other_org, name="Other WS", created_by=other_user
     )
     other_client = APIClient()
@@ -410,7 +411,9 @@ def test_lock_too_few_test_and_ready_test_details(
 def test_scenarios_pass_rules_attempts_and_leak_prevention(
     lock, user, workspace, monkeypatch
 ):
-    from simulate.services.harness_versioning.locked_versions import locked_version_splits
+    from simulate.services.harness_versioning.locked_versions import (
+        locked_version_splits,
+    )
 
     environment = lock.environment
     client = _user_client(workspace, user)
@@ -652,7 +655,9 @@ def test_scenarios_pass_rules_attempts_and_leak_prevention(
 
 
 def test_hosted_attempt_replay_and_logs(lock, user, workspace):
-    from simulate.services.harness_versioning.locked_versions import locked_version_splits
+    from simulate.services.harness_versioning.locked_versions import (
+        locked_version_splits,
+    )
 
     environment = lock.environment
     client = _user_client(workspace, user)
@@ -718,3 +723,140 @@ def test_hosted_attempt_replay_and_logs(lock, user, workspace):
     assert run_logs.status_code == 200
     assert run_logs.json()["count"] == 1
     assert run_logs.json()["results"][0]["errors"] == 1
+
+
+def test_labelled_run_filters_and_checkpoint_narrowing(
+    lock, user, workspace
+):
+    from simulate.services.harness_versioning.locked_versions import (
+        locked_version_splits,
+    )
+
+    environment = lock.environment
+    client = _user_client(workspace, user)
+    base = f"/simulate/api/rl-ui/{environment.id}"
+    splits = locked_version_splits(lock.id).splits
+    train_keys = [k for k, v in splits.items() if v == TaskSplit.TRAIN]
+    sc_a, sc_b = train_keys[0], train_keys[1]
+
+    now = timezone.now()
+    prev_tr = RlTrainingRun.no_workspace_objects.create(
+        organization=workspace.organization,
+        workspace=workspace,
+        environment=environment,
+        target_key=f"env:{environment.id}",
+        name="run-dec09",
+        trains=RlTrainingRun.Trains.MODEL,
+    )
+    RlTrainingRun.no_workspace_objects.filter(id=prev_tr.id).update(
+        created_at=now - timedelta(hours=2)
+    )
+    prev_tr.refresh_from_db()
+
+    tr = RlTrainingRun.no_workspace_objects.create(
+        organization=workspace.organization,
+        workspace=workspace,
+        environment=environment,
+        target_key=f"env:{environment.id}",
+        name="run-dec10",
+        trains=RlTrainingRun.Trains.MODEL,
+    )
+
+    # Previous run failed rule_g1; current run ckpt-1 failed rule_g1, ckpt-2 passed rule_g1.
+    RlSession.no_workspace_objects.create(
+        organization=workspace.organization,
+        workspace=workspace,
+        locked_version=lock,
+        training_run=prev_tr,
+        round=1,
+        checkpoint="ckpt-0",
+        sandbox_token="tok",
+        last_seen_at=now - timedelta(hours=2),
+        expires_at=now + timedelta(hours=1),
+        task=sc_a,
+        split=TaskSplit.TRAIN,
+        finished_at=now - timedelta(hours=2),
+        reward=0.0,
+        grading={"graded": True, "observations": {"sub_goals": {"rule_g1": False}}},
+    )
+    s_ckpt1 = RlSession.no_workspace_objects.create(
+        organization=workspace.organization,
+        workspace=workspace,
+        locked_version=lock,
+        training_run=tr,
+        round=1,
+        checkpoint="ckpt-1",
+        sandbox_token="tok",
+        last_seen_at=now - timedelta(minutes=10),
+        expires_at=now + timedelta(hours=1),
+        task=sc_a,
+        split=TaskSplit.TRAIN,
+        finished_at=now - timedelta(minutes=9),
+        reward=0.0,
+        grading={"graded": True, "observations": {"sub_goals": {"rule_g1": False}}},
+    )
+    s_ckpt2 = RlSession.no_workspace_objects.create(
+        organization=workspace.organization,
+        workspace=workspace,
+        locked_version=lock,
+        training_run=tr,
+        round=2,
+        checkpoint="ckpt-2",
+        sandbox_token="tok",
+        last_seen_at=now - timedelta(minutes=5),
+        expires_at=now + timedelta(hours=1),
+        task=sc_b,
+        split=TaskSplit.TRAIN,
+        finished_at=now - timedelta(minutes=4),
+        reward=1.0,
+        grading={"graded": True, "observations": {"sub_goals": {"rule_g1": True}}},
+    )
+    s_untagged = RlSession.no_workspace_objects.create(
+        organization=workspace.organization,
+        workspace=workspace,
+        locked_version=lock,
+        sandbox_token="tok",
+        last_seen_at=now - timedelta(minutes=1),
+        expires_at=now + timedelta(hours=1),
+        task=sc_b,
+        split=TaskSplit.TRAIN,
+        finished_at=now,
+        reward=1.0,
+        grading={"graded": True, "observations": {"sub_goals": {"rule_g1": True}}},
+    )
+
+    # untagged excludes labelled sessions.
+    untagged_res = client.get(f"{base}/attempts/?run=untagged")
+    assert untagged_res.status_code == 200
+    assert [r["attempt_ref"] for r in untagged_res.json()["results"]] == [
+        f"s_{s_untagged.id}"
+    ]
+
+    # tr_<uuid> includes both checkpoints and computes change_vs_previous.
+    tr_attempts = client.get(f"{base}/attempts/?run=tr_{tr.id}")
+    assert tr_attempts.status_code == 200
+    refs = {r["attempt_ref"]: r for r in tr_attempts.json()["results"]}
+    assert set(refs.keys()) == {f"s_{s_ckpt1.id}", f"s_{s_ckpt2.id}"}
+    assert refs[f"s_{s_ckpt2.id}"]["round"] == 2
+    assert refs[f"s_{s_ckpt2.id}"]["checkpoint"] == "ckpt-2"
+
+    # ?checkpoint= narrows to ckpt-2 only.
+    ckpt_res = client.get(f"{base}/attempts/?run=tr_{tr.id}&checkpoint=ckpt-2")
+    assert ckpt_res.status_code == 200
+    assert [r["attempt_ref"] for r in ckpt_res.json()["results"]] == [
+        f"s_{s_ckpt2.id}"
+    ]
+
+    # pass-rules change_vs_previous: prev_tr had 0.0, tr has 0.5 -> +0.5.
+    pr_res = client.get(f"{base}/pass-rules/?run=tr_{tr.id}")
+    assert pr_res.status_code == 200
+    assert pr_res.json()["results"][0]["pass_rate"] == 0.5
+    assert pr_res.json()["results"][0]["change_vs_previous"] == 0.5
+
+    # attempt_detail returns round, checkpoint, and tr_ run_ref.
+    det = client.get(f"{base}/attempts/s_{s_ckpt2.id}/")
+    assert det.status_code == 200
+    assert det.json()["round"] == 2
+    assert det.json()["checkpoint"] == "ckpt-2"
+    assert det.json()["run_ref"] == f"tr_{tr.id}"
+

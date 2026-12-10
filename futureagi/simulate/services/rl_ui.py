@@ -19,6 +19,7 @@ from simulate.models import (
     HostedHarnessJob,
     HostedHarnessScenario,
     RlSession,
+    RlTrainingRun,
 )
 from simulate.models.harness_versioning import HarnessLockedVersion, TaskSplit
 from simulate.selectors import rl_ready
@@ -174,15 +175,12 @@ class _RunFilter:
 
 
 def _resolve_run_filter(
+    request,
     target: _UiTarget,
     run_ref: str | None,
     checkpoint: str | None = None,
 ) -> _RunFilter:
-    """Resolve ``?run=<run_ref>&checkpoint=<label>`` into a scoped filter.
-
-    Extension point: once PR #1 (``RlTrainingRun``) is merged, ``tr_<uuid>``
-    resolves against ``RlTrainingRun`` here.
-    """
+    """Resolve ``?run=<run_ref>&checkpoint=<label>`` into a scoped filter."""
     clean_ref = (run_ref or "").strip()
     clean_ckpt = (checkpoint or "").strip() or None
     if not clean_ref:
@@ -202,8 +200,30 @@ def _resolve_run_filter(
             raise _run_not_found()
         return _RunFilter(kind="hosted", hosted_run=hosted, checkpoint=clean_ckpt)
     if clean_ref.startswith("tr_"):
-        # Labelled training runs are wired once PR #1's RlTrainingRun lands.
-        raise _run_not_found()
+        run_id = _parse_uuid(clean_ref[3:])
+        if run_id is None:
+            raise _run_not_found()
+        qs = RlTrainingRun.no_workspace_objects.filter(id=run_id)
+        if target.environment is not None:
+            qs = qs.filter(
+                organization=target.environment.organization,
+                environment=target.environment,
+            )
+        elif target.suite_release is not None:
+            org = getattr(request, "organization", None) or getattr(
+                request.user, "organization", None
+            )
+            if org is None:
+                raise _run_not_found()
+            qs = qs.filter(organization=org, suite_release=target.suite_release)
+        else:
+            raise _run_not_found()
+        training_run = qs.first()
+        if training_run is None:
+            raise _run_not_found()
+        return _RunFilter(
+            kind="labelled", training_run=training_run, checkpoint=clean_ckpt
+        )
     raise _run_not_found()
 
 
@@ -241,13 +261,25 @@ def _filtered_sessions_and_runs(
     if run_filter.kind == "untagged":
         if run_filter.checkpoint is not None:
             return [], []
-        return list(sessions_qs), []
+        return list(sessions_qs.filter(training_run__isnull=True)), []
     if run_filter.kind == "hosted":
         if run_filter.checkpoint is not None or run_filter.hosted_run is None:
             return [], []
         return [], [run_filter.hosted_run]
+    if run_filter.kind == "labelled" and run_filter.training_run is not None:
+        tr_sessions = sessions_qs.filter(training_run=run_filter.training_run)
+        tr_runs = runs_qs.filter(
+            payload__metadata__training_run_id=str(run_filter.training_run.id)
+        )
+        if run_filter.checkpoint is not None:
+            tr_sessions = tr_sessions.filter(checkpoint=run_filter.checkpoint)
+            tr_runs = tr_runs.filter(
+                payload__metadata__checkpoint=run_filter.checkpoint
+            )
+        return list(tr_sessions), list(tr_runs)
     if run_filter.checkpoint is not None:
-        return [], []
+        sessions_qs = sessions_qs.filter(checkpoint=run_filter.checkpoint)
+        runs_qs = runs_qs.filter(payload__metadata__checkpoint=run_filter.checkpoint)
     return list(sessions_qs), list(runs_qs)
 
 
@@ -545,6 +577,7 @@ def scenarios(
         request, environment_id=environment_id, suite_release_id=suite_release_id
     )
     run_filter = _resolve_run_filter(
+        request,
         target,
         request.query_params.get("run"),
         request.query_params.get("checkpoint"),
@@ -726,6 +759,39 @@ def _previous_run_rule_rates(
             for rule, bucket in prev_stats.items()
             if bucket["checked"] > 0
         }
+    if run_filter.kind == "labelled" and run_filter.training_run is not None:
+        tr = run_filter.training_run
+        prev_tr = (
+            RlTrainingRun.no_workspace_objects.filter(
+                organization=tr.organization,
+                target_key=tr.target_key,
+                trains=tr.trains,
+                created_at__lt=tr.created_at,
+            )
+            .order_by("-created_at")
+            .first()
+        )
+        if prev_tr is None:
+            return {}
+        prev_sessions = list(_base_sessions_qs(target).filter(training_run=prev_tr))
+        prev_runs = (
+            list(
+                rl_runs._path_b_runs().filter(
+                    locked_version=target.lock,
+                    payload__metadata__training_run_id=str(prev_tr.id),
+                )
+            )
+            if target.lock is not None
+            else []
+        )
+        prev_stats = _aggregate_rules(
+            prev_sessions, _executions_for_runs(prev_runs), train_keys
+        )
+        return {
+            rule: bucket["passed"] / bucket["checked"]
+            for rule, bucket in prev_stats.items()
+            if bucket["checked"] > 0
+        }
     return {}
 
 
@@ -740,6 +806,7 @@ def pass_rules(
         request, environment_id=environment_id, suite_release_id=suite_release_id
     )
     run_filter = _resolve_run_filter(
+        request,
         target,
         request.query_params.get("run"),
         request.query_params.get("checkpoint"),
@@ -818,6 +885,7 @@ def attempts(
         request, environment_id=environment_id, suite_release_id=suite_release_id
     )
     run_filter = _resolve_run_filter(
+        request,
         target,
         request.query_params.get("run"),
         request.query_params.get("checkpoint"),
@@ -830,12 +898,14 @@ def attempts(
     train_keys = _train_scenario_keys(target)
 
     # Number 1-based within each run by opened_at ascending.
-    session_ordered = sorted(
-        sessions, key=lambda s: (s.created_at or 0, str(s.id))
-    )
-    session_numbers: dict[uuid.UUID, int] = {
-        s.id: idx for idx, s in enumerate(session_ordered, start=1)
-    }
+    sessions_by_group: dict[Any, list[RlSession]] = {}
+    for s in sessions:
+        sessions_by_group.setdefault(s.training_run_id, []).append(s)
+    session_numbers: dict[uuid.UUID, int] = {}
+    for group in sessions_by_group.values():
+        group.sort(key=lambda s: (s.created_at or 0, str(s.id)))
+        for idx, s in enumerate(group, start=1):
+            session_numbers[s.id] = idx
 
     exec_numbers: dict[uuid.UUID, int] = {}
     by_run: dict[uuid.UUID, list[HostedHarnessExecution]] = {}
@@ -872,8 +942,8 @@ def attempts(
                 "attempt_ref": f"s_{session.id}",
                 "kind": "outside_agent",
                 "number": session_numbers[session.id],
-                "round": None,
-                "checkpoint": None,
+                "round": session.round,
+                "checkpoint": session.checkpoint or None,
                 "scenario": session.task,
                 "title": title,
                 "result": result_label,
@@ -917,13 +987,14 @@ def attempts(
             else None
         )
         title, _ = meta.get(key, (key, None))
+        run_meta = (run.payload or {}).get("metadata") or {}
         rows.append(
             {
                 "attempt_ref": f"e_{execution.call_execution_id}",
                 "kind": "hosted_agent",
                 "number": exec_numbers[execution.id],
-                "round": None,
-                "checkpoint": None,
+                "round": run_meta.get("round"),
+                "checkpoint": run_meta.get("checkpoint") or None,
                 "scenario": key,
                 "title": title,
                 "result": result_label,
@@ -1138,9 +1209,13 @@ def attempt_detail(
             "reward_version": grading.get("reward_definition")
             or (session.release or {}).get("reward_version"),
             "credits": rl_credits.format_credits(credits_map.get(session.id)),
-            "round": None,
-            "checkpoint": None,
-            "run_ref": "untagged",
+            "round": session.round,
+            "checkpoint": session.checkpoint or None,
+            "run_ref": (
+                f"tr_{session.training_run_id}"
+                if session.training_run_id
+                else "untagged"
+            ),
             "rules": rules,
             "replay": _outside_replay(session),
             "not_scored_reason": not_scored_reason,
@@ -1171,6 +1246,7 @@ def attempt_detail(
             call_execution_id=execution.call_execution_id
         ).exists()
     )
+    run_meta = (run.payload or {}).get("metadata") or {}
     return {
         "attempt_ref": f"e_{execution.call_execution_id}",
         "kind": "hosted_agent",
@@ -1180,9 +1256,13 @@ def attempt_detail(
         "reward": value,
         "reward_version": rl_runs.REWARD_DEFINITION,
         "credits": rl_credits.format_credits(credits_map.get(execution.id)),
-        "round": None,
-        "checkpoint": None,
-        "run_ref": f"hr_{run.id}",
+        "round": run_meta.get("round"),
+        "checkpoint": run_meta.get("checkpoint") or None,
+        "run_ref": (
+            f"tr_{run_meta['training_run_id']}"
+            if run_meta.get("training_run_id")
+            else f"hr_{run.id}"
+        ),
         "rules": rules,
         "replay": _hosted_replay(execution),
         "not_scored_reason": not_scored_reason,
@@ -1290,7 +1370,7 @@ def run_logs(
     target = _resolve_target(
         request, environment_id=environment_id, suite_release_id=suite_release_id
     )
-    run_filter = _resolve_run_filter(target, run_ref)
+    run_filter = _resolve_run_filter(request, target, run_ref)
     if run_filter.kind == "all":
         raise _run_not_found()
     sessions, runs = _filtered_sessions_and_runs(target, run_filter)
