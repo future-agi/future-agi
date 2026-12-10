@@ -6130,11 +6130,16 @@ def test_a_container_the_stack_still_needs_is_not_offered_for_removal(
     )
 
     assert code == 0, stderr
+    # The installer prints its warnings after a "  ! " marker.
     warning = next(
-        line
-        for line in stderr.splitlines()
-        if line.startswith("Containers with telemetry on or not confirmed off")
+        (
+            line
+            for line in stderr.splitlines()
+            if "Containers with telemetry on or not confirmed off" in line
+        ),
+        None,
     )
+    assert warning is not None, stderr
     assert "app, worker" in warning
     assert "docker rm -f futureagi-worker-1." in warning
     assert "futureagi-app-1" not in warning
@@ -6196,6 +6201,9 @@ def test_bash_tracing_never_shows_the_render_or_the_containers(tmp_path: Path) -
         check=False,
         capture_output=True,
         text=True,
+        # The trace shows the installer's raw-byte constants (a BOM among
+        # them), which are not UTF-8; SENTINEL is ASCII either way.
+        errors="replace",
         stdin=subprocess.DEVNULL,
         timeout=300,
     )
