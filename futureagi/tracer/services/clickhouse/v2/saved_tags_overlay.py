@@ -1,0 +1,94 @@
+"""saved_tags_overlay — the one rule readers share for saved span/trace tags.
+
+A span or trace shows its SAVED tags when a live ``saved_tags`` row exists for
+it, and otherwise the tags it was ingested with. An explicit empty list in the
+saved row is a real value (the tags were cleared), so it wins over ingested
+tags like any other list.
+
+This module holds the two halves of the rule so every reader applies it the
+same way: the SQL that fetches the latest saved row per entity, and the Python
+merge. The row is picked by ``argMax(tags, version)`` and is dropped when the
+latest row is a tombstone, which keeps the result right before background
+merges have collapsed duplicates and without ``FINAL``.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterable, Mapping
+from typing import Any
+
+from tracer.services.clickhouse.v2.saved_tags_writer import ENTITY_TYPES
+
+
+def build_saved_tags_query(
+    *, project_id: Any, entity_type: str, entity_ids: Iterable[Any]
+) -> tuple[str, dict[str, Any]]:
+    """SQL and parameters returning ``(entity_id, tags_json)`` for each of
+    ``entity_ids`` that has a live saved row in the project.
+
+    Entities with no saved row, or whose latest row is a tombstone, are absent.
+    The parameter names are prefixed ``saved_`` so the statement can be
+    embedded in a reader query."""
+    if entity_type not in ENTITY_TYPES:
+        raise ValueError(f"unknown entity_type {entity_type!r}")
+    ids = tuple(dict.fromkeys(str(entity_id) for entity_id in entity_ids))
+    sql = (
+        "SELECT entity_id, argMax(tags, version) AS latest_tags,"
+        " argMax(is_deleted, version) AS latest_is_deleted"
+        " FROM saved_tags"
+        " WHERE project_id = %(saved_project_id)s"
+        " AND entity_type = %(saved_entity_type)s"
+        " AND entity_id IN %(saved_entity_ids)s"
+        " GROUP BY entity_id"
+        " HAVING latest_is_deleted = 0"
+    )
+    params = {
+        "saved_project_id": str(project_id),
+        "saved_entity_type": entity_type,
+        "saved_entity_ids": ids,
+    }
+    return sql, params
+
+
+def parse_tags(value: Any) -> list[str] | None:
+    """A tag list from a stored JSON array or an already-parsed list; ``None``
+    when the value is not a list of strings."""
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return None
+    if isinstance(value, list) and all(isinstance(tag, str) for tag in value):
+        return list(value)
+    return None
+
+
+def saved_tags_from_rows(rows: Iterable[Iterable[Any]]) -> dict[str, list[str]]:
+    """``{entity_id: tags}`` from the first two columns of the query's rows. A
+    row whose tags are not a JSON list of strings is skipped, so the ingested
+    tags show instead of a broken value."""
+    saved: dict[str, list[str]] = {}
+    for row in rows:
+        entity_id, raw_tags, *_ = row
+        tags = parse_tags(raw_tags)
+        if tags is not None:
+            saved[str(entity_id)] = tags
+    return saved
+
+
+def overlay_tags(
+    ingested: Mapping[str, Any], saved: Mapping[str, list[str]]
+) -> dict[str, list[str]]:
+    """Tags to show per entity: the saved list when one exists (including an
+    explicit empty list), otherwise the ingested tags.
+
+    ``ingested`` maps entity id to its ingested tags (a list or a stored JSON
+    array; anything else reads as no tags). Ids that only appear in ``saved``
+    are included too."""
+    merged: dict[str, list[str]] = {}
+    for entity_id, raw in ingested.items():
+        merged[str(entity_id)] = parse_tags(raw) or []
+    for entity_id, tags in saved.items():
+        merged[str(entity_id)] = list(tags)
+    return merged

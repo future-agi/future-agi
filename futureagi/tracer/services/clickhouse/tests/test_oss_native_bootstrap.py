@@ -19,7 +19,7 @@ DEFAULT_NAMES = (
     "traces end_users trace_sessions end_user_id_remap trace_session_id_remap "
     "trace_dict end_users_dict trace_sessions_dict spans spans_per_session "
     "spans_hourly_rollup trace_count_rollup spans_per_session_mv "
-    "spans_hourly_rollup_mv trace_count_rollup_mv"
+    "spans_hourly_rollup_mv trace_count_rollup_mv saved_tags"
 ).split()
 # Independent expected aggregate result headers, not inferred by production code.
 DT = "DateTime('UTC')"
@@ -292,7 +292,7 @@ def test_fresh_then_retained_complete_is_zero_writes():
     assert native.inspect_native(client, database=DATABASE) == tuple(DEFAULT_NAMES)
     assert not client.writes
     assert native.bootstrap_native(client, database=DATABASE) == tuple(DEFAULT_NAMES)
-    assert len(client.writes) == 15
+    assert len(client.writes) == 16
     before = (
         copy.deepcopy(client.tables),
         copy.deepcopy(client.columns),
@@ -340,7 +340,15 @@ def test_empty_partial_prefix_can_be_explicitly_resumed():
     assert native.bootstrap_native(client, database=DATABASE) == tuple(
         DEFAULT_NAMES[8:]
     )
-    assert len(client.writes) == 7
+    assert len(client.writes) == 8
+
+
+def test_missing_saved_tags_alone_is_added_over_retained_rows():
+    client = MemoryClient(complete=True)
+    client.remove("saved_tags")
+    client.data["spans"] = True
+    assert native.bootstrap_native(client, database=DATABASE) == ("saved_tags",)
+    assert len(client.writes) == 1
 
 
 @pytest.mark.parametrize("field,value", [(0, "String"), (1, "DEFAULT"), (2, "'wrong'")])
@@ -554,7 +562,7 @@ def test_silent_create_failure_is_not_success_or_replayed():
     client.ignore_create = "trace_count_rollup_mv"
     with pytest.raises(native.NativeBootstrapError, match="postflight incomplete"):
         native.bootstrap_native(client, database=DATABASE)
-    assert len(client.writes) == 15
+    assert len(client.writes) == 16
 
 
 @pytest.mark.parametrize(
@@ -669,7 +677,7 @@ def test_silent_late_corruption_fails_postflight_without_retry():
     client.command = corrupt
     with pytest.raises(native.NativeBootstrapError, match="traces: incompatible"):
         native.bootstrap_native(client, database=DATABASE)
-    assert len(client.writes) == 15
+    assert len(client.writes) == 16
 
 
 def test_late_incompatible_object_precedes_any_retained_row_scan():
@@ -771,7 +779,7 @@ def test_all_optional_fresh_tables_have_final_no_ttl_but_retained_ttl_is_untouch
                 include_dashboard_rollup=True,
             )
         )
-        == 19
+        == 20
     )
     row = client.tables["spans_v2_dead_letter"]
     client.tables["spans_v2_dead_letter"] = (
