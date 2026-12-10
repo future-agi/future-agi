@@ -754,11 +754,15 @@ def ingest_result_receipt(
                 publish_live_run_resync(execution_id)
         if replay_usage:
             transaction.on_commit(lambda: replay_harness_usage(attempt))
+        job = attempt.job
     if live_view_active and execution_id is not None:
         clear_trial_listen_url(
             execution_id=execution_id,
             scenario_key=body["scenario_key"],
         )
+    from simulate.services.rl_runs import fail_fast_if_policy_not_routed
+
+    fail_fast_if_policy_not_routed(job)
     return receipt, not duplicate_receipt
 
 

@@ -347,26 +347,21 @@ def scenario_interval(clusters: list[tuple[int, int]]) -> dict[str, Any] | None:
     """95% range for pass^1 with scenarios, not trials, as the sampling unit.
 
     Trials of one scenario share its script, persona and world, so they are not
-    independent draws. The spread of per-scenario rates (the variance a resample
-    of whole scenarios would show) sets the effective sample size, and a Wilson
-    interval on that keeps its width at 0% and 100%, where a percentile bootstrap
-    collapses to a point. ``clusters`` holds (passed, evaluated) per scenario;
-    scenarios with no conclusive trial are left out.
+    independent draws. Each scenario counts as one sample, weighted by its pass
+    rate, and a Wilson interval on that keeps its width at 0% and 100%, where a
+    percentile bootstrap collapses to a point. ``clusters`` holds (passed,
+    evaluated) per scenario; scenarios with no conclusive trial are left out.
     """
     clusters = [(passed, evaluated) for passed, evaluated in clusters if evaluated]
     scenarios = len(clusters)
     if scenarios < MIN_INTERVAL_SCENARIOS:
         return None
     evaluated = sum(n for _, n in clusters)
-    rates = [passed / n for passed, n in clusters]
-    p = sum(rates) / scenarios
-    variance = sum((rate - p) ** 2 for rate in rates) / (scenarios - 1) / scenarios
-    # Identical scenario rates carry no spread to measure, so fall back to one
-    # independent verdict per scenario. The tolerance absorbs float residue
-    # (e.g. ten 2/3 rates), which would otherwise read as near-infinite n.
+    p = sum(passed / n for passed, n in clusters) / scenarios
+    # The sample size stays at the scenario count whatever the spread of rates.
+    # Sizing it from that spread let one more failed trial narrow the range and
+    # lift its floor; at a fixed size the floor only falls as the rate falls.
     effective_n = float(scenarios)
-    if variance > 1e-12 and 0 < p < 1:
-        effective_n = min(float(evaluated), max(1.0, p * (1 - p) / variance))
     low, high = wilson(p * effective_n, effective_n)
     return {
         "low": round(low, 2),

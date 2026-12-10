@@ -1529,6 +1529,7 @@ export default function EnvironmentWorkspace() {
           step={liveStep}
           stopping={stopping}
           startedAt={buildStartedAt}
+          attempt={jobStatus?.attempt}
           readsAgent={readsAgent}
           onOpenLogs={backed ? () => openBuildLogs(null) : undefined}
         />
@@ -1711,6 +1712,8 @@ export default function EnvironmentWorkspace() {
           log={buildLog}
           loading={buildLogsQuery.isLoading}
           error={buildLogsQuery.error}
+          onRetry={buildLogsQuery.refetch}
+          retrying={Boolean(buildLogsQuery.isFetching)}
           title={buildLog?.title || "Build log"}
           subtitle={
             buildLog?.live || building

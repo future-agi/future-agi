@@ -907,6 +907,17 @@ def test_daytona_preflight_leaves_credentials_optional_when_source_is_unclassifi
         ["LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"],
         ["RETELL_API_KEY"],
     ]
+    ambiguous_creds = next(
+        item for item in ambiguous.data["checks"] if item["id"] == "credentials_present"
+    )
+    assert (
+        ambiguous_creds["detail"]
+        == "Provide one of LIVEKIT_URL + LIVEKIT_API_KEY + LIVEKIT_API_SECRET or RETELL_API_KEY"
+    )
+    assert (
+        ambiguous_creds["fix"]
+        == "Add one of LIVEKIT_URL + LIVEKIT_API_KEY + LIVEKIT_API_SECRET or RETELL_API_KEY under target credentials"
+    )
 
 
 def test_daytona_preflight_requires_detected_vertex_credential_file(settings):
@@ -2005,7 +2016,13 @@ def test_daytona_preflight_lists_six_checks_in_order(settings):
     assert by_id["credentials_valid"]["status"] == "skipped"
 
 
-def _preflight_with_api_keys(secret_refs, api_keys, source=None, optional_api_keys=()):
+def _preflight_with_api_keys(
+    secret_refs,
+    api_keys,
+    source=None,
+    optional_api_keys=(),
+    nullable_api_keys=(),
+):
     payload = _v1_payload()
     payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": secret_refs}
     if source is not None:
@@ -2017,7 +2034,14 @@ def _preflight_with_api_keys(secret_refs, api_keys, source=None, optional_api_ke
     )
     with patch(
         "simulate.services.harness_provider._preflight_source_connectors",
-        return_value=([], [], 4, api_keys, list(optional_api_keys)),
+        return_value=(
+            [],
+            [],
+            4,
+            api_keys,
+            list(optional_api_keys),
+            list(nullable_api_keys),
+        ),
     ):
         response = HostedHarnessProvider().preflight(request)
     return response, {item["id"]: item for item in response.data["checks"]}
@@ -2105,6 +2129,265 @@ def test_a_voice_provider_key_keeps_its_own_rule(settings):
         for item in response.data["credentials"]["requirements"]
         if item["purpose"] == "API key the agent's code reads"
     ]
+
+
+def test_one_model_key_satisfies_code_that_reads_several(settings):
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+    settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+
+    response, by_id = _preflight_with_api_keys(
+        {"OPENAI_API_KEY": agent_version_secret_ref("OPENAI_API_KEY")},
+        ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+        nullable_api_keys=["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+    )
+
+    assert response.data["ready_to_submit"] is True
+    assert by_id["credentials_present"]["status"] == "passed"
+    requirements = {
+        item["environment_name"]: item
+        for item in response.data["credentials"]["requirements"]
+        if item["purpose"] == "API key the agent's code reads"
+    }
+    assert requirements["OPENAI_API_KEY"] == {
+        "environment_name": "OPENAI_API_KEY",
+        "purpose": "API key the agent's code reads",
+        "required": True,
+        "status": "configured",
+    }
+    assert requirements["ANTHROPIC_API_KEY"] == {
+        "environment_name": "ANTHROPIC_API_KEY",
+        "purpose": "API key the agent's code reads",
+        "required": False,
+        "status": "optional",
+    }
+    assert response.data["credentials"]["credential_choices"] == [
+        {
+            "id": "model_provider",
+            "purpose": "Model provider API key",
+            "satisfied": True,
+            "options": [["ANTHROPIC_API_KEY"], ["OPENAI_API_KEY"]],
+        }
+    ]
+
+
+def test_code_reading_several_model_keys_fails_until_one_is_given(settings):
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+    settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+
+    response, by_id = _preflight_with_api_keys(
+        {},
+        ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+        nullable_api_keys=["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+    )
+
+    assert response.data["ready_to_submit"] is False
+    assert by_id["credentials_present"]["status"] == "failed"
+    assert by_id["credentials_present"]["missing"] == [
+        "ANTHROPIC_API_KEY",
+        "OPENAI_API_KEY",
+    ]
+    assert (
+        by_id["credentials_present"]["detail"]
+        == "Provide one of ANTHROPIC_API_KEY or OPENAI_API_KEY"
+    )
+    assert (
+        by_id["credentials_present"]["fix"]
+        == "Add one of ANTHROPIC_API_KEY or OPENAI_API_KEY under target credentials"
+    )
+    api_rows = [
+        item
+        for item in response.data["credentials"]["requirements"]
+        if item["purpose"] == "API key the agent's code reads"
+    ]
+    assert all(
+        item["required"] is False and item["status"] == "optional" for item in api_rows
+    )
+    assert response.data["credentials"]["credential_choices"] == [
+        {
+            "id": "model_provider",
+            "purpose": "Model provider API key",
+            "satisfied": False,
+            "options": [["ANTHROPIC_API_KEY"], ["OPENAI_API_KEY"]],
+        }
+    ]
+
+
+def test_hard_python_reads_of_several_model_keys_stay_strictly_required(settings):
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+    settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+
+    response, by_id = _preflight_with_api_keys(
+        {"OPENAI_API_KEY": agent_version_secret_ref("OPENAI_API_KEY")},
+        ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+        nullable_api_keys=[],
+    )
+
+    assert response.data["ready_to_submit"] is False
+    assert by_id["credentials_present"]["status"] == "failed"
+    assert by_id["credentials_present"]["missing"] == ["ANTHROPIC_API_KEY"]
+    assert response.data["credentials"]["credential_choices"] == []
+    requirements = {
+        item["environment_name"]: item
+        for item in response.data["credentials"]["requirements"]
+        if item["purpose"] == "API key the agent's code reads"
+    }
+    assert requirements["ANTHROPIC_API_KEY"]["required"] is True
+    assert requirements["ANTHROPIC_API_KEY"]["status"] == "missing"
+
+
+def test_gemini_and_agentcc_nullable_keys_form_an_or_choice(settings):
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+    settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+
+    response, by_id = _preflight_with_api_keys(
+        {"GEMINI_API_KEY": agent_version_secret_ref("GEMINI_API_KEY")},
+        ["AGENTCC_API_KEY", "GEMINI_API_KEY"],
+        nullable_api_keys=["AGENTCC_API_KEY", "GEMINI_API_KEY"],
+    )
+
+    assert response.data["ready_to_submit"] is True
+    assert by_id["credentials_present"]["status"] == "passed"
+    assert response.data["credentials"]["credential_choices"] == [
+        {
+            "id": "model_provider",
+            "purpose": "Model provider API key",
+            "satisfied": True,
+            "options": [["AGENTCC_API_KEY"], ["GEMINI_API_KEY"]],
+        }
+    ]
+
+
+def test_a_voice_service_key_stays_required_beside_model_alternatives(settings):
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+    settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+
+    response, by_id = _preflight_with_api_keys(
+        {"OPENAI_API_KEY": agent_version_secret_ref("OPENAI_API_KEY")},
+        ["ANTHROPIC_API_KEY", "DEEPGRAM_API_KEY", "OPENAI_API_KEY"],
+        nullable_api_keys=["ANTHROPIC_API_KEY", "DEEPGRAM_API_KEY", "OPENAI_API_KEY"],
+    )
+
+    assert response.data["ready_to_submit"] is False
+    assert by_id["credentials_present"]["missing"] == ["DEEPGRAM_API_KEY"]
+
+    empty_response, empty_by_id = _preflight_with_api_keys(
+        {},
+        ["ANTHROPIC_API_KEY", "DEEPGRAM_API_KEY", "OPENAI_API_KEY"],
+        nullable_api_keys=["ANTHROPIC_API_KEY", "DEEPGRAM_API_KEY", "OPENAI_API_KEY"],
+    )
+
+    assert empty_response.data["ready_to_submit"] is False
+    assert (
+        empty_by_id["credentials_present"]["detail"]
+        == "Missing required credentials: DEEPGRAM_API_KEY, one of ANTHROPIC_API_KEY or OPENAI_API_KEY"
+    )
+    assert (
+        empty_by_id["credentials_present"]["fix"]
+        == "Add DEEPGRAM_API_KEY, one of ANTHROPIC_API_KEY or OPENAI_API_KEY under target credentials"
+    )
+
+
+def test_a_model_key_the_code_does_not_read_does_not_satisfy_the_choice(settings):
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+    settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+
+    response, by_id = _preflight_with_api_keys(
+        {"GEMINI_API_KEY": agent_version_secret_ref("GEMINI_API_KEY")},
+        ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+        nullable_api_keys=["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+    )
+
+    assert response.data["ready_to_submit"] is False
+    assert by_id["credentials_present"]["missing"] == [
+        "ANTHROPIC_API_KEY",
+        "OPENAI_API_KEY",
+    ]
+
+
+def test_check_creation_credentials_enforces_nullable_choice_and_hard_reads(settings):
+    from simulate.services.harness_agent_versions import (
+        CredentialSet,
+        SubmittedCredentials,
+        check_creation_credentials,
+    )
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+    settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+
+    def _payload(refs):
+        payload = _v1_payload()
+        payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": refs}
+        return payload
+
+    nullable_scan = (
+        [],
+        [],
+        4,
+        ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+        [],
+        ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+    )
+    hard_scan = (
+        [],
+        [],
+        4,
+        ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+        [],
+        [],
+    )
+    with patch(
+        "simulate.services.harness_provider._preflight_credential_probe",
+        return_value=[],
+    ):
+        # Supplying one nullable LLM key passes creation and records only that key as required.
+        ok = check_creation_credentials(
+            None,
+            _payload({"OPENAI_API_KEY": agent_version_secret_ref("OPENAI_API_KEY")}),
+            SubmittedCredentials(
+                secret_set=CredentialSet(env={"OPENAI_API_KEY": "sk-test"}),
+                provider_secrets={},
+            ),
+            nullable_scan,
+        )
+        assert ok.required_variable_names == ["OPENAI_API_KEY"]
+        assert ok.report["source_scan"]["nullable_api_keys"] == [
+            "ANTHROPIC_API_KEY",
+            "OPENAI_API_KEY",
+        ]
+
+        # Supplying no LLM key fails creation with OR-phrased 422 error.
+        with pytest.raises(HostedHarnessError) as missing_choice:
+            check_creation_credentials(
+                None,
+                _payload({}),
+                SubmittedCredentials(
+                    secret_set=CredentialSet(env={}),
+                    provider_secrets={},
+                ),
+                nullable_scan,
+            )
+        assert missing_choice.value.status_code == 422
+        assert (
+            missing_choice.value.message
+            == "Missing credentials: one of ANTHROPIC_API_KEY or OPENAI_API_KEY"
+        )
+
+        # Hard Python reads still require both LLM keys at creation.
+        with pytest.raises(HostedHarnessError) as missing_hard:
+            check_creation_credentials(
+                None,
+                _payload(
+                    {"OPENAI_API_KEY": agent_version_secret_ref("OPENAI_API_KEY")}
+                ),
+                SubmittedCredentials(
+                    secret_set=CredentialSet(env={"OPENAI_API_KEY": "sk-test"}),
+                    provider_secrets={},
+                ),
+                hard_scan,
+            )
+        assert missing_hard.value.status_code == 422
+        assert missing_hard.value.message == "Missing credentials: ANTHROPIC_API_KEY"
 
 
 @pytest.mark.django_db
