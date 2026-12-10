@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import functools
 import json
+import re
 import uuid
 from collections.abc import Iterator
 from dataclasses import asdict
@@ -78,6 +79,13 @@ from simulate.services.harness_evals import runnable_eval_config_ids
 from simulate.services.harness_trial_routes import TrialNotCompared
 from simulate.services.harness_versioning.read import run_version_labels
 from simulate.services.harness_versioning.versions import actors_enabled
+from simulate.services.hosted_harness_ingestion import (
+    extract_bot_challenge_step,
+    extract_live_web_health,
+    extract_surface_measurement_status,
+    live_web_run_metrics,
+    sanitize_remote_browser_metadata,
+)
 from simulate.services.run_call_match import MATCH_FILTERS
 from simulate.services.run_dashboard_v3 import GOAL_OUTCOMES
 from simulate.services.run_regrade import regrade_drift_for_execution
@@ -119,7 +127,12 @@ from simulate.services.run_results_v3_queries import (
     run_calls_queryset,
 )
 from simulate.services.run_results_v3_scan import scan_call_values
-from simulate.services.run_results_v3_scoring import LiveEvals, live_eval_specs
+from simulate.services.run_results_v3_scoring import (
+    HARNESS_FAILED,
+    HARNESS_PASSED,
+    LiveEvals,
+    live_eval_specs,
+)
 from simulate.services.run_traces_v3 import CallNotInRun, list_run_traces
 from simulate.services.scoring_status import (
     CSAT_STATUSES,
@@ -133,15 +146,18 @@ from simulate.utils.recording_visibility import (
     RECORDINGS_KEPT_CONTEXT_KEY,
     call_recording_source,
     call_recordings_kept,
+    run_test_recordings_kept,
     withhold_call_recordings,
     withhold_every_url,
     without_urls,
 )
 from simulate.views.scoping import run_test_workspace_filter
+from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.serializer_fields import JsonValueField
+from tfc.utils.storage_client import PRIVATE_PREFIXES, get_storage_client
 from tracer.services.clickhouse.client import CHError
 
 logger = structlog.get_logger(__name__)
@@ -307,7 +323,20 @@ class RunCallsV3QuerySerializer(RunCallFiltersSerializer):
 
 
 class RunExportV3RequestSerializer(RunCallFiltersSerializer):
-    pass
+    format = serializers.ChoiceField(
+        choices=["csv", "rlds_jsonl", "sft_jsonl"],
+        default="csv",
+        required=False,
+        help_text="Export format: csv (default), rlds_jsonl, or sft_jsonl.",
+    )
+    include_unmeasured = serializers.BooleanField(
+        default=False,
+        required=False,
+        help_text=(
+            "Include unmeasured live-web calls (bot_challenge, provider_error) "
+            "in rlds_jsonl and sft_jsonl exports; excluded by default."
+        ),
+    )
 
 
 class MetricStatsSerializer(serializers.Serializer):
@@ -358,8 +387,23 @@ class ScoringCountsSerializer(serializers.Serializer):
         ref_name = "SimulateRunV3ScoringCounts"
 
 
+class LiveWebRunMetricsSerializer(serializers.Serializer):
+    total_calls = serializers.IntegerField(min_value=0)
+    measured_calls = serializers.IntegerField(min_value=0)
+    bot_challenge_count = serializers.IntegerField(min_value=0)
+    provider_error_count = serializers.IntegerField(min_value=0)
+    agent_induced_block_count = serializers.IntegerField(min_value=0)
+    bot_challenge_rate = serializers.FloatField()
+    provider_error_rate = serializers.FloatField()
+    measured_pass_rate = serializers.FloatField(allow_null=True)
+
+    class Meta:
+        ref_name = "SimulateRunV3LiveWebMetrics"
+
+
 class RunCallsSummarySerializer(RunSummarySerializer):
     scoring = ScoringCountsSerializer()
+    live_web_metrics = LiveWebRunMetricsSerializer(allow_null=True, required=False)
 
     class Meta:
         ref_name = "SimulateRunV3CallsSummary"
@@ -823,6 +867,7 @@ class AnalyticsSummarySerializer(RunSummarySerializer, TrialPassFieldsSerializer
         choices=OUTCOME_STATUSES,
         help_text="The run's verdict from its calls: no_score when it completed with only unscored calls.",
     )
+    live_web_metrics = LiveWebRunMetricsSerializer(allow_null=True, required=False)
 
 
 class RiskSerializer(RunSummarySerializer):
@@ -1379,6 +1424,9 @@ class RunCallsV3View(APIView):
                     now=now,
                     derived={row["id"]: row["scoring_status"] for row in page_rows},
                 ),
+                "live_web_metrics": live_web_run_metrics(
+                    execution, only_if_present=True
+                ),
             },
             "rows": "scenarios" if scenarios is not None else "calls",
             "count": count,
@@ -1430,7 +1478,34 @@ class RunCallsV3View(APIView):
 def _visual_evidence_for_call(call: CallExecution) -> dict[str, Any] | None:
     from simulate.services.browser_surface import build_visual_evidence
 
-    return build_visual_evidence(call)
+    evidence = build_visual_evidence(call)
+    if evidence is None:
+        return None
+    enriched = dict(evidence)
+    meta = call.call_metadata if isinstance(call.call_metadata, dict) else {}
+    visual = (
+        meta.get("alk_visual_artifacts")
+        if isinstance(meta.get("alk_visual_artifacts"), dict)
+        else {}
+    )
+    raw_remote = visual.get("remote_browser")
+    if raw_remote is None and isinstance(visual.get("timeline"), dict):
+        raw_remote = visual["timeline"].get("remote_browser")
+    remote_browser = sanitize_remote_browser_metadata(raw_remote)
+    if remote_browser is not None:
+        enriched["remote_browser"] = remote_browser
+
+    measurement_status = getattr(
+        call, "surface_measurement_status", None
+    ) or extract_surface_measurement_status(meta)
+    if measurement_status is not None:
+        enriched["surface_measurement_status"] = measurement_status
+
+    bot_challenge_step = extract_bot_challenge_step(meta)
+    if bot_challenge_step is not None:
+        enriched["bot_challenge_step"] = bot_challenge_step
+
+    return enriched
 
 
 def build_call_execution_detail(
@@ -1690,7 +1765,18 @@ class RunAnalyticsV3View(APIView):
     )
     def get(self, request, test_execution_id, *args, **kwargs):
         execution = _execution_for_request(request, test_execution_id)
-        return Response(build_run_analytics(execution))
+        analytics = build_run_analytics(execution)
+        if isinstance(analytics, dict) and isinstance(analytics.get("summary"), dict):
+            analytics = {
+                **analytics,
+                "summary": {
+                    **analytics["summary"],
+                    "live_web_metrics": live_web_run_metrics(
+                        execution, only_if_present=True
+                    ),
+                },
+            }
+        return Response(analytics)
 
 
 class RunReliabilityV3View(APIView):
@@ -1888,25 +1974,563 @@ def _csv_rows_from_queryset(execution: TestExecution, queryset) -> Iterator[str]
         yield from chunk_rows
 
 
+_UNMEASURED_SURFACE_STATUSES = (
+    CallExecution.SurfaceMeasurementStatus.BOT_CHALLENGE,
+    CallExecution.SurfaceMeasurementStatus.PROVIDER_ERROR,
+)
+
+_PRIVATE_URL_QUERY_SIGNATURES = (
+    "x-amz-signature=",
+    "x-goog-signature=",
+    "signature=",
+    "awsaccesskeyid=",
+    "googleaccessid=",
+)
+
+_INLINE_URL_RE = re.compile(r"https?://[^\s\"'<>]+", re.IGNORECASE)
+
+
+def _is_private_storage_url(value: str) -> bool:
+    lowered = value.lower()
+    if not lowered.startswith(("http://", "https://")):
+        return False
+    if any(prefix.lower() in lowered for prefix in PRIVATE_PREFIXES):
+        return True
+    return any(sig in lowered for sig in _PRIVATE_URL_QUERY_SIGNATURES)
+
+
+def _scrub_inline_private_storage_urls(value: str) -> str:
+    if "http://" not in value.lower() and "https://" not in value.lower():
+        return value
+    return _INLINE_URL_RE.sub(
+        lambda m: "" if _is_private_storage_url(m.group(0)) else m.group(0),
+        value,
+    )
+
+
+def _strip_private_storage_urls(value: Any) -> Any:
+    """Walk a JSON-like payload iteratively and drop raw private/presigned storage URLs."""
+    if isinstance(value, str):
+        return (
+            None
+            if _is_private_storage_url(value)
+            else _scrub_inline_private_storage_urls(value)
+        )
+    if not isinstance(value, (dict, list)):
+        return value
+
+    root: Any = {} if isinstance(value, dict) else []
+    stack: list[tuple[Any, Any]] = [(value, root)]
+    while stack:
+        src, dst = stack.pop()
+        if isinstance(src, dict):
+            for key, item in src.items():
+                if isinstance(item, str):
+                    if _is_private_storage_url(item):
+                        continue
+                    dst[key] = _scrub_inline_private_storage_urls(item)
+                elif isinstance(item, dict):
+                    child_dict: dict[str, Any] = {}
+                    dst[key] = child_dict
+                    stack.append((item, child_dict))
+                elif isinstance(item, list):
+                    child_list: list[Any] = []
+                    dst[key] = child_list
+                    stack.append((item, child_list))
+                else:
+                    dst[key] = item
+        else:
+            for item in src:
+                if isinstance(item, str):
+                    if _is_private_storage_url(item):
+                        continue
+                    dst.append(_scrub_inline_private_storage_urls(item))
+                elif isinstance(item, dict):
+                    child_dict = {}
+                    dst.append(child_dict)
+                    stack.append((item, child_dict))
+                elif isinstance(item, list):
+                    child_list = []
+                    dst.append(child_list)
+                    stack.append((item, child_list))
+                else:
+                    dst.append(item)
+    return root
+
+
+def _execution_recordings_kept(execution: TestExecution) -> bool:
+    """Fail-closed check whether the run's environment keeps recordings."""
+    try:
+        return run_test_recordings_kept(execution.run_test_id, {})
+    except Exception as error:  # noqa: BLE001 - fail closed when unresolved
+        logger.warning(
+            "run_export_recordings_unresolved",
+            test_execution_id=str(execution.id),
+            error_type=type(error).__name__,
+        )
+        return False
+
+
+def _scrub_export_record(
+    record: dict[str, Any], *, recordings_kept: bool
+) -> dict[str, Any]:
+    cleaned = _strip_private_storage_urls(record)
+    if not recordings_kept:
+        return without_urls(cleaned)
+    return cleaned
+
+
+def _call_export_outcome(call: CallExecution, measurement_status: str | None) -> str:
+    if (
+        measurement_status
+        == CallExecution.SurfaceMeasurementStatus.AGENT_INDUCED_BLOCK
+    ):
+        return "failed"
+    annotated = getattr(call, "result_outcome", None)
+    if isinstance(annotated, str) and annotated:
+        return annotated
+    meta = call.call_metadata if isinstance(call.call_metadata, dict) else {}
+    harness_outcome = str(meta.get("harness_outcome_status") or "").strip().lower()
+    if harness_outcome in HARNESS_PASSED:
+        return "passed"
+    if harness_outcome in HARNESS_FAILED:
+        return "failed"
+    if harness_outcome:
+        return harness_outcome
+    if call.status == CallExecution.CallStatus.FAILED:
+        return "failed"
+    if call.status == CallExecution.CallStatus.CANCELLED:
+        return "cancelled"
+    return str(call.status or "unknown")
+
+
+def _call_export_scenario_name(call: CallExecution) -> str:
+    annotated = getattr(call, "result_scenario", None)
+    if isinstance(annotated, str) and annotated.strip():
+        return annotated.strip()
+    meta = call.call_metadata if isinstance(call.call_metadata, dict) else {}
+    scenario_key = meta.get("harness_scenario_key")
+    if isinstance(scenario_key, str) and scenario_key.strip():
+        return scenario_key.strip()
+    scenario = getattr(call, "scenario", None)
+    name = getattr(scenario, "name", None)
+    if isinstance(name, str) and name.strip():
+        return name.strip()
+    return str(getattr(call, "scenario_id", "") or call.id)
+
+
+def _call_export_task_prompt(call: CallExecution, scenario_name: str) -> str:
+    meta = call.call_metadata if isinstance(call.call_metadata, dict) else {}
+    visual = (
+        meta.get("alk_visual_artifacts")
+        if isinstance(meta.get("alk_visual_artifacts"), dict)
+        else {}
+    )
+    timeline = (
+        visual.get("timeline") if isinstance(visual.get("timeline"), dict) else {}
+    )
+    row_data = meta.get("row_data") if isinstance(meta.get("row_data"), dict) else {}
+    scenario = getattr(call, "scenario", None)
+    for candidate in (
+        visual.get("task"),
+        timeline.get("task"),
+        meta.get("goal"),
+        row_data.get("task"),
+        row_data.get("goal"),
+        getattr(scenario, "prompt", None),
+        getattr(scenario, "description", None),
+        scenario_name,
+    ):
+        if isinstance(candidate, str) and candidate.strip():
+            return candidate.strip()
+    return scenario_name
+
+
+def _synthesize_steps_from_timeline(visual: dict[str, Any]) -> list[dict[str, Any]]:
+    timeline = visual.get("timeline")
+    raw_steps = (
+        timeline.get("steps")
+        if isinstance(timeline, dict)
+        else (timeline if isinstance(timeline, list) else [])
+    )
+    if not isinstance(raw_steps, list):
+        return []
+    steps: list[dict[str, Any]] = []
+    for idx, step_obj in enumerate(raw_steps):
+        if not isinstance(step_obj, dict):
+            continue
+        raw_step_num = step_obj.get("step")
+        step_num = (
+            raw_step_num
+            if isinstance(raw_step_num, int) and not isinstance(raw_step_num, bool)
+            else idx + 1
+        )
+        entry: dict[str, Any] = {
+            "step": step_num,
+            "action": step_obj.get("action"),
+        }
+        for key in (
+            "url",
+            "at",
+            "t_s",
+            "before_frame",
+            "after_frame",
+            "changed",
+            "observation",
+            "dom_text",
+            "thought",
+            "reasoning",
+            "reward",
+            "is_terminal",
+        ):
+            if key in step_obj and step_obj[key] is not None:
+                entry[key] = step_obj[key]
+        steps.append(entry)
+    return steps
+
+
+def _read_call_rlds_steps(call: CallExecution) -> tuple[list[dict[str, Any]], str]:
+    meta = call.call_metadata if isinstance(call.call_metadata, dict) else {}
+    visual = (
+        meta.get("alk_visual_artifacts")
+        if isinstance(meta.get("alk_visual_artifacts"), dict)
+        else {}
+    )
+    rlds_meta = (
+        visual.get("rlds_trajectory")
+        if isinstance(visual.get("rlds_trajectory"), dict)
+        else {}
+    )
+    schema_version = str(rlds_meta.get("schema_version") or "alk.rlds-verl.v1")
+    object_key = rlds_meta.get("object_key")
+    rlds_format = str(rlds_meta.get("format") or "jsonl").lower()
+
+    if isinstance(object_key, str) and object_key.strip() and rlds_format == "jsonl":
+        response = None
+        try:
+            response = get_storage_client().get_object(
+                UPLOAD_BUCKET_NAME, object_key.strip()
+            )
+            raw = response.read().decode("utf-8")
+            parsed_steps: list[dict[str, Any]] = []
+            for line in raw.splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    row = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(row, dict):
+                    parsed_steps.append(row)
+            if parsed_steps:
+                return parsed_steps, schema_version
+        except Exception as error:  # noqa: BLE001 - fall back to timeline synthesis
+            logger.warning(
+                "rlds_artifact_read_failed_falling_back",
+                call_execution_id=str(call.id),
+                error_type=type(error).__name__,
+            )
+        finally:
+            if response is not None:
+                try:
+                    response.close()
+                    response.release_conn()
+                except Exception:  # noqa: BLE001 - best-effort cleanup
+                    pass
+
+    return _synthesize_steps_from_timeline(visual), schema_version
+
+
+def _call_export_reward(steps: list[dict[str, Any]], outcome: str) -> float | None:
+    for step in reversed(steps):
+        val = step.get("reward")
+        if isinstance(val, (int, float)) and not isinstance(val, bool):
+            return float(val)
+    if outcome == "passed":
+        return 1.0
+    if outcome == "failed":
+        return 0.0
+    return None
+
+
+def _build_rlds_record(
+    execution: TestExecution,
+    call: CallExecution,
+    *,
+    measurement_status: str | None,
+    recordings_kept: bool,
+) -> dict[str, Any]:
+    meta = call.call_metadata if isinstance(call.call_metadata, dict) else {}
+    visual = (
+        meta.get("alk_visual_artifacts")
+        if isinstance(meta.get("alk_visual_artifacts"), dict)
+        else {}
+    )
+    steps, schema_version = _read_call_rlds_steps(call)
+    outcome = _call_export_outcome(call, measurement_status)
+    reward = _call_export_reward(steps, outcome)
+    scenario_name = _call_export_scenario_name(call)
+    live_web_health = extract_live_web_health(meta)
+    raw_remote = visual.get("remote_browser")
+    if raw_remote is None and isinstance(visual.get("timeline"), dict):
+        raw_remote = visual["timeline"].get("remote_browser")
+    remote_browser = sanitize_remote_browser_metadata(raw_remote)
+    if remote_browser is not None and not recordings_kept:
+        remote_browser = {k: v for k, v in remote_browser.items() if k != "viewer_url"}
+
+    record: dict[str, Any] = {
+        "schema_version": schema_version,
+        "call_id": str(call.id),
+        "test_execution_id": str(execution.id),
+        "scenario": scenario_name,
+        "surface_measurement_status": measurement_status,
+        "live_web_health": live_web_health,
+        "outcome": outcome,
+        "reward": reward,
+        "remote_browser": remote_browser,
+        "steps": steps,
+    }
+    return _scrub_export_record(record, recordings_kept=recordings_kept)
+
+
+def _format_step_observation(step: dict[str, Any], index: int) -> str:
+    parts: list[str] = []
+    step_num = step.get("step")
+    label = (
+        step_num
+        if isinstance(step_num, int) and not isinstance(step_num, bool)
+        else index + 1
+    )
+    parts.append(f"Step {label}")
+    url = step.get("url")
+    if isinstance(url, str) and url.strip():
+        parts.append(f"URL: {url.strip()}")
+    obs = step.get("observation")
+    if isinstance(obs, str) and obs.strip():
+        parts.append(obs.strip())
+    elif isinstance(obs, dict) and obs:
+        obs_url = obs.get("url")
+        if isinstance(obs_url, str) and obs_url.strip() and not url:
+            parts.append(f"URL: {obs_url.strip()}")
+        obs_text = obs.get("dom_text") or obs.get("text") or obs.get("summary")
+        if isinstance(obs_text, str) and obs_text.strip():
+            parts.append(obs_text.strip()[:2000])
+    dom_text = step.get("dom_text")
+    if isinstance(dom_text, str) and dom_text.strip():
+        parts.append(dom_text.strip()[:2000])
+    before_frame = step.get("before_frame")
+    if isinstance(before_frame, str) and before_frame.strip():
+        parts.append(f"Frame: {before_frame.strip()}")
+    return "\n".join(parts)
+
+
+def _format_step_action(step: dict[str, Any]) -> str:
+    thought = step.get("thought") or step.get("reasoning")
+    action = step.get("action")
+    if isinstance(action, (dict, list)):
+        action_text = json.dumps(action, sort_keys=True, default=str)
+    elif action is not None:
+        action_text = str(action)
+    else:
+        action_text = json.dumps({"action": "noop"}, sort_keys=True)
+    if isinstance(thought, str) and thought.strip():
+        return f"Thought: {thought.strip()}\nAction: {action_text}"
+    return action_text
+
+
+def _build_sft_record(
+    execution: TestExecution,
+    call: CallExecution,
+    *,
+    measurement_status: str | None,
+    recordings_kept: bool,
+) -> dict[str, Any]:
+    rlds = _build_rlds_record(
+        execution,
+        call,
+        measurement_status=measurement_status,
+        recordings_kept=recordings_kept,
+    )
+    meta = call.call_metadata if isinstance(call.call_metadata, dict) else {}
+    visual = (
+        meta.get("alk_visual_artifacts")
+        if isinstance(meta.get("alk_visual_artifacts"), dict)
+        else {}
+    )
+    allowed_sites = visual.get("allowed_sites")
+    system_content = (
+        "You are an autonomous browser agent executing a live-web task. "
+        "Respond with the next structured browser action based on the current observation."
+    )
+    if isinstance(allowed_sites, list) and allowed_sites:
+        sites_csv = ", ".join(str(s) for s in allowed_sites if str(s).strip())
+        if sites_csv:
+            system_content = f"{system_content} Allowed sites: {sites_csv}."
+
+    task_prompt = _call_export_task_prompt(call, rlds["scenario"])
+    messages: list[dict[str, str]] = [{"role": "system", "content": system_content}]
+    steps = rlds.get("steps") or []
+    if steps:
+        for idx, step in enumerate(steps):
+            if not isinstance(step, dict):
+                continue
+            obs_text = _format_step_observation(step, idx)
+            if idx == 0:
+                user_content = (
+                    f"Task: {task_prompt}\n\n{obs_text}"
+                    if obs_text
+                    else f"Task: {task_prompt}"
+                )
+            else:
+                user_content = obs_text or f"Step {idx + 1} observation."
+            messages.append({"role": "user", "content": user_content})
+            messages.append(
+                {"role": "assistant", "content": _format_step_action(step)}
+            )
+    if len(messages) == 1:
+        messages.append({"role": "user", "content": f"Task: {task_prompt}"})
+        messages.append(
+            {
+                "role": "assistant",
+                "content": json.dumps(
+                    {"action": "finish", "outcome": rlds["outcome"]}, sort_keys=True
+                ),
+            }
+        )
+
+    sft_metadata: dict[str, Any] = {
+        "call_id": rlds["call_id"],
+        "test_execution_id": rlds["test_execution_id"],
+        "scenario": rlds["scenario"],
+        "surface_measurement_status": measurement_status,
+        "outcome": rlds["outcome"],
+        "reward": rlds["reward"],
+        "step_count": len(steps),
+    }
+    if rlds.get("live_web_health") is not None:
+        sft_metadata["live_web_health"] = rlds["live_web_health"]
+    if rlds.get("remote_browser") is not None:
+        sft_metadata["remote_browser"] = rlds["remote_browser"]
+
+    return _scrub_export_record(
+        {"messages": messages, "metadata": sft_metadata},
+        recordings_kept=recordings_kept,
+    )
+
+
+def _iter_export_calls(
+    queryset: QuerySet[CallExecution], *, include_unmeasured: bool
+) -> Iterator[tuple[CallExecution, str | None]]:
+    scoped = queryset
+    if not include_unmeasured:
+        scoped = scoped.exclude(
+            surface_measurement_status__in=_UNMEASURED_SURFACE_STATUSES
+        )
+    for call in scoped.iterator(chunk_size=200):
+        measurement_status = call.surface_measurement_status or (
+            extract_surface_measurement_status(call.call_metadata)
+        )
+        if not include_unmeasured and measurement_status in _UNMEASURED_SURFACE_STATUSES:
+            continue
+        yield call, measurement_status
+
+
+def _rlds_jsonl_from_queryset(
+    execution: TestExecution,
+    queryset: QuerySet[CallExecution],
+    *,
+    include_unmeasured: bool = False,
+) -> Iterator[str]:
+    recordings_kept = _execution_recordings_kept(execution)
+    for call, measurement_status in _iter_export_calls(
+        queryset, include_unmeasured=include_unmeasured
+    ):
+        record = _build_rlds_record(
+            execution,
+            call,
+            measurement_status=measurement_status,
+            recordings_kept=recordings_kept,
+        )
+        yield json.dumps(record, separators=(",", ":"), default=str) + "\n"
+
+
+def _sft_jsonl_from_queryset(
+    execution: TestExecution,
+    queryset: QuerySet[CallExecution],
+    *,
+    include_unmeasured: bool = False,
+) -> Iterator[str]:
+    recordings_kept = _execution_recordings_kept(execution)
+    for call, measurement_status in _iter_export_calls(
+        queryset, include_unmeasured=include_unmeasured
+    ):
+        if not include_unmeasured:
+            outcome = _call_export_outcome(call, measurement_status)
+            if (
+                measurement_status
+                == CallExecution.SurfaceMeasurementStatus.AGENT_INDUCED_BLOCK
+                or outcome in ("failed", "error", "cancelled")
+                or call.status
+                in (
+                    CallExecution.CallStatus.FAILED,
+                    CallExecution.CallStatus.CANCELLED,
+                )
+            ):
+                continue
+        record = _build_sft_record(
+            execution,
+            call,
+            measurement_status=measurement_status,
+            recordings_kept=recordings_kept,
+        )
+        yield json.dumps(record, separators=(",", ":"), default=str) + "\n"
+
+
 class RunExportV3View(APIView):
     permission_classes = [IsAuthenticated]
 
     @validated_request(
         request_serializer=RunExportV3RequestSerializer,
-        responses={200: openapi.Response("Filtered simulation calls CSV")},
+        responses={
+            200: openapi.Response(
+                "Filtered simulation calls export (CSV, RLDS JSONL, or SFT JSONL)"
+            )
+        },
         operation_id="simulate_v3_test_execution_export",
     )
     def post(self, request, test_execution_id, *args, **kwargs):
         execution = _execution_for_request(request, test_execution_id)
-        queryset = apply_run_call_query(
-            run_calls_queryset(execution), request.validated_data
-        )
+        data = request.validated_data
+        export_format = data.get("format") or "csv"
+        queryset = apply_run_call_query(run_calls_queryset(execution), data)
+        if export_format == "csv":
+            response = StreamingHttpResponse(
+                _csv_rows_from_queryset(execution, queryset),
+                content_type="text/csv; charset=utf-8",
+                status=status.HTTP_200_OK,
+            )
+            response["Content-Disposition"] = (
+                f'attachment; filename="simulation-run-{execution.id}.csv"'
+            )
+            return response
+
+        include_unmeasured = bool(data.get("include_unmeasured", False))
+        if export_format == "rlds_jsonl":
+            stream = _rlds_jsonl_from_queryset(
+                execution, queryset, include_unmeasured=include_unmeasured
+            )
+            filename = f"simulation-run-{execution.id}.rlds.jsonl"
+        else:
+            stream = _sft_jsonl_from_queryset(
+                execution, queryset, include_unmeasured=include_unmeasured
+            )
+            filename = f"simulation-run-{execution.id}.sft.jsonl"
+
         response = StreamingHttpResponse(
-            _csv_rows_from_queryset(execution, queryset),
-            content_type="text/csv; charset=utf-8",
+            stream,
+            content_type="application/x-ndjson; charset=utf-8",
             status=status.HTTP_200_OK,
         )
-        response["Content-Disposition"] = (
-            f'attachment; filename="simulation-run-{execution.id}.csv"'
-        )
+        response["Content-Disposition"] = f'attachment; filename="{filename}"'
         return response

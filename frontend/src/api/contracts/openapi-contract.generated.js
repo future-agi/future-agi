@@ -108588,6 +108588,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
           ],
           default: "-started_at",
         },
+        format: {
+          title: "Format",
+          description:
+            "Export format: csv (default), rlds_jsonl, or sft_jsonl.",
+          type: "string",
+          enum: ["csv", "rlds_jsonl", "sft_jsonl"],
+          default: "csv",
+        },
+        include_unmeasured: {
+          title: "Include unmeasured",
+          description:
+            "Include unmeasured live-web calls (bot_challenge, provider_error) in rlds_jsonl and sft_jsonl exports; excluded by default.",
+          type: "boolean",
+          default: false,
+        },
       },
     },
     RunLimitRefusal: {
@@ -158758,6 +158773,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           enum: ["running", "cancelled", "passed", "failed", "no_score"],
         },
+        live_web_metrics: {
+          $ref: "#/definitions/SimulateRunV3LiveWebMetrics",
+        },
       },
     },
     CostComponents: {
@@ -160053,6 +160071,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         scoring: {
           $ref: "#/definitions/SimulateRunV3ScoringCounts",
+        },
+        live_web_metrics: {
+          $ref: "#/definitions/SimulateRunV3LiveWebMetrics",
         },
       },
     },
@@ -190377,6 +190398,60 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
         },
       },
+    },
+    SimulateRunV3LiveWebMetrics: {
+      required: [
+        "total_calls",
+        "measured_calls",
+        "bot_challenge_count",
+        "provider_error_count",
+        "agent_induced_block_count",
+        "bot_challenge_rate",
+        "provider_error_rate",
+        "measured_pass_rate",
+      ],
+      type: "object",
+      properties: {
+        total_calls: {
+          title: "Total calls",
+          type: "integer",
+          minimum: 0,
+        },
+        measured_calls: {
+          title: "Measured calls",
+          type: "integer",
+          minimum: 0,
+        },
+        bot_challenge_count: {
+          title: "Bot challenge count",
+          type: "integer",
+          minimum: 0,
+        },
+        provider_error_count: {
+          title: "Provider error count",
+          type: "integer",
+          minimum: 0,
+        },
+        agent_induced_block_count: {
+          title: "Agent induced block count",
+          type: "integer",
+          minimum: 0,
+        },
+        bot_challenge_rate: {
+          title: "Bot challenge rate",
+          type: "number",
+        },
+        provider_error_rate: {
+          title: "Provider error rate",
+          type: "number",
+        },
+        measured_pass_rate: {
+          title: "Measured pass rate",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
     },
     TotalMetricStats: {
       required: [

@@ -4919,6 +4919,7 @@ class HostedHarnessGateway:
             release.runtime["image_name"],
             release.runtime["image_digest"],
         ) != (selected_snapshot, registered_snapshot_digest):
+            _release_remote_browser_semaphore_best_effort(job)
             raise HostedHarnessError(
                 "run_manifest_runtime_changed",
                 "the sandbox runtime changed since this run was submitted; submit it again",
@@ -4934,6 +4935,7 @@ class HostedHarnessGateway:
                 and capacity.snapshot_digest != self.client.runtime_digest
             )
         ):
+            _release_remote_browser_semaphore_best_effort(job)
             raise HostedHarnessError(
                 "sandbox_capacity_unavailable",
                 "configured resource profile does not match the selected sandbox runtime",
@@ -4954,7 +4956,10 @@ class HostedHarnessGateway:
             # stopped job with no attempt has none to hand back: the launch fails
             # (non-retryable) and the workflow's recovery finishes the stop.
             if settled.attempt is None:
+                _release_remote_browser_semaphore_best_effort(job)
                 raise
+            if getattr(settled.attempt.job, "state", None) in _ENDED_JOB_STATES:
+                _release_remote_browser_semaphore_best_effort(settled.attempt.job)
             return settled.attempt
         attempt = capability.attempt
         # The document was built before registration, which may have dropped calls whose
@@ -5599,6 +5604,8 @@ class HostedHarnessGateway:
                     retry_pending=retry_pending,
                     details={"provider": self.client.name, "sandbox_created": False},
                 )
+                if job.state in _ENDED_JOB_STATES or retry_pending:
+                    _release_remote_browser_semaphore_best_effort(job)
             else:
                 job = self._delete_and_record(attempt, retry_pending=retry_pending)
             forget_attempt_redaction_values(attempt.id)
@@ -5684,6 +5691,7 @@ class HostedHarnessGateway:
             verified_absent=True,
             details={"provider": self.client.name, "sandbox_created": False},
         )
+        _release_remote_browser_semaphore_best_effort(attempt.job)
         return attempt
 
     def _start_chat_in_sandbox(
@@ -7309,6 +7317,8 @@ class HostedHarnessGateway:
         )
 
         job, hang_up_failed = self._cancel(job, reason=reason, await_seal=await_seal)
+        if job.state in _ENDED_JOB_STATES:
+            _release_remote_browser_semaphore_best_effort(job)
         if not hang_up_failed:
             confirm_cancel(job)
         elif stop_pending(job):
@@ -7760,6 +7770,7 @@ class HostedHarnessGateway:
             # result in when it registered: there is nothing left to inspect or record.
             # A guest ending that landed since puts the attempt back to finalizing, and
             # that is reconciled below as before.
+            _release_remote_browser_semaphore_best_effort(job)
             return job
         # An attempt that completed without a sandbox settled its job the same way.
         if not attempt.provider_ref and (
@@ -7774,6 +7785,7 @@ class HostedHarnessGateway:
                 and job.state == HostedHarnessJob.State.RETRY_WAIT
             )
         ):
+            _release_remote_browser_semaphore_best_effort(job)
             return job
 
         from simulate.services.harness_releases import (
@@ -7817,13 +7829,16 @@ class HostedHarnessGateway:
                 and self._should_retry(attempt, "infrastructure")
             )
             forget_attempt_redaction_values(attempt.id)
-            return record_cleanup(
+            settled = record_cleanup(
                 attempt.id,
                 provider_ref=str(attempt.provider_ref),
                 verified_absent=True,
                 retry_pending=retry_pending,
                 details={"provider": self.client.name, "already_absent": True},
             )
+            if settled.state in _ENDED_JOB_STATES or retry_pending:
+                _release_remote_browser_semaphore_best_effort(settled)
+            return settled
         except SandboxProviderError as exc:
             # A seeded build's wait still ends at its own limit, whatever the
             # grace below.
@@ -8685,6 +8700,8 @@ class HostedHarnessGateway:
                 "deleted_at": timezone.now().isoformat(),
             },
         )
+        if job.state in _ENDED_JOB_STATES or retry_pending:
+            _release_remote_browser_semaphore_best_effort(job)
         self._cleanup_conversation_runtime(job)
         return job
 
@@ -9297,6 +9314,24 @@ def guest_job_document(payload: dict[str, Any]) -> dict[str, Any]:
     return document
 
 
+def _release_remote_browser_semaphore_best_effort(job: Any) -> None:
+    """Idempotently release any remote-browser semaphore lease for a settled job."""
+    if job is None:
+        return
+    try:
+        from simulate.services.remote_browser_ops import (
+            release_remote_browser_semaphore_for_job,
+        )
+
+        release_remote_browser_semaphore_for_job(job)
+    except Exception:  # noqa: BLE001 - best-effort; never block terminal persistence
+        logger.warning(
+            "remote_browser_semaphore_release_failed job=%s",
+            getattr(job, "id", ""),
+            exc_info=True,
+        )
+
+
 def prepare_dispatch_payload(
     payload: dict[str, Any],
     secrets_map: dict[str, str],
@@ -9374,6 +9409,15 @@ def prepare_dispatch_payload(
             metadata = dict(dispatched.get("metadata") or {})
             metadata["available_evals"] = offered
             dispatched["metadata"] = metadata
+    if isinstance((dispatched.get("metadata") or {}).get("remote_browser"), Mapping):
+        from simulate.services.remote_browser_ops import (
+            acquire_remote_browser_semaphore_for_job,
+            check_live_web_run_budget_for_dispatch,
+        )
+
+        check_live_web_run_budget_for_dispatch(dispatched, job=job)
+        if job is not None:
+            acquire_remote_browser_semaphore_for_job(dispatched, job=job)
     return dispatched
 
 
