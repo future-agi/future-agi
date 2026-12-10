@@ -7,7 +7,9 @@ POST   /tracer/insights/runs/<id>/evals/        eval results for the run's sessi
 A report run has read at most 1,000 units. Narrowing it by Observe filters
 reads only those units' sessions, inside the window the run read, with the
 Sessions list's own filter compiler; the rest of the project is never walked.
-Its eval results are read the same way: only its sessions, inside its window.
+Its eval results are read for its sessions inside its window: an eval of one
+of those sessions counts when it was written up to
+run_session_evals.EVAL_LATE_DAYS days after the window ends.
 These reads are on only while Topics explore is on for the organization.
 """
 
@@ -472,7 +474,7 @@ class InsightRunSliceView(InsightsLicenseRequired, APIView):
             return self._gm.custom_error_response(
                 status.HTTP_503_SERVICE_UNAVAILABLE, TOO_SLOW, code="slice_too_slow"
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - request boundary; helper logs unknown errors
             return insight_views._population_error(self._gm, exc)
         return self._result([u for u in unit_ids if u in found], unit_ids)
 
@@ -500,7 +502,9 @@ class InsightRunEvalsView(InsightsLicenseRequired, APIView):
         """Eval results for the sessions a report run kept, inside the
         window it read: per eval, the pass rate (pass/fail evals) or the mean
         score (score evals) in percent, over all of them, per session and
-        per UTC day."""
+        per UTC day. A kept session's evals count when written up to
+        run_session_evals.EVAL_LATE_DAYS days after the window's end, so a
+        day can fall after the window."""
         run = _readable_run(request, run_id)
         if run is None:
             return self._gm.not_found("Report run not found")

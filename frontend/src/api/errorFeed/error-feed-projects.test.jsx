@@ -129,8 +129,14 @@ describe("Observe project catalog", () => {
     await waitFor(() => expect(result.current.catalog.isSuccess).toBe(true));
     await waitFor(() => expect(result.current.list.isSuccess).toBe(true));
 
+    // The picker's select adds each project's activity, null where unread.
     expect(result.current.list.data).toEqual([
-      { value: "project-1", label: "Only fixture" },
+      {
+        value: "project-1",
+        label: "Only fixture",
+        last30DaysVol: 0,
+        lastActive: null,
+      },
     ]);
     expect(result.current.catalog.data[0].last_30_days_vol).toBe(0);
     expect(fetchAllObserveProjects).toHaveBeenCalledOnce();

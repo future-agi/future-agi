@@ -57,7 +57,10 @@ import {
 // topics from its newest Insights report, labelled as a sample on every
 // state. With no ?lens it opens the first lens that has a finished report.
 // ?sort= orders the rows, client-side. Find filters topics by name; its
-// text is held in the page, not the URL.
+// text is not in the URL. Every edit and Clear stores it in session
+// storage, one key per project, so Back from a topic, or any later visit in
+// the same tab, opens with the search as it was last left. Editing never
+// changes the router location.
 // Find belongs to one project. A link from when its text was kept as ?q=
 // still opens with it, and drops ?q=.
 // ?state=loading|error|empty previews those states.
@@ -87,6 +90,34 @@ const MENU_WIDTH = "32px";
 // A row's ⋯ shows while the row is hovered or holds keyboard focus.
 const SHOW_MENU = `&:hover .${ROW_MENU_CLASS}, &:focus-within .${ROW_MENU_CLASS}`;
 const NUMBER = { textAlign: "right", fontVariantNumeric: "tabular-nums" };
+// The session storage key of a project's Find text. Storage can be missing
+// or throw (blocked site data); Find then still works in the page, and the
+// page opens with no search.
+const findKey = (projectId) => `insights-topics-find:${projectId}`;
+// The Find text stored for a project, or null.
+const readFind = (projectId) => {
+  try {
+    return window.sessionStorage.getItem(findKey(projectId));
+  } catch {
+    return null;
+  }
+};
+// Stores a project's Find text; an empty text removes it.
+const writeFind = (projectId, text) => {
+  try {
+    if (text) window.sessionStorage.setItem(findKey(projectId), text);
+    else window.sessionStorage.removeItem(findKey(projectId));
+  } catch {
+    // Not stored (storage full or blocked): the search stays in the page for
+    // this visit only. An older stored text is removed, so the page never
+    // opens with a search that was since changed.
+    try {
+      window.sessionStorage.removeItem(findKey(projectId));
+    } catch {
+      // Storage is unavailable; leave it as it is.
+    }
+  }
+};
 // "1 topic", "3 topics".
 const counted = (n, word) => `${formatCount(n)} ${word}${n === 1 ? "" : "s"}`;
 
@@ -228,15 +259,24 @@ function ProjectTopics({ observeId }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const [finding, setFinding] = useState(false);
   // The Find text, kept across lens switches. A link that carries it as ?q=
-  // opens with it.
-  const [q, setQuery] = useState(() => searchParams.get("q") ?? "");
+  // opens with it; otherwise the page opens with the text stored for this
+  // project, if any.
+  const [q, setQuery] = useState(
+    () => searchParams.get("q") ?? readFind(observeId) ?? "",
+  );
   const linkedQuery = searchParams.get("q");
+  // Stores the text, then shows it; the router location stays as it is.
+  const changeFind = (text) => {
+    writeFind(observeId, text);
+    setQuery(text);
+  };
 
-  // The text then stays in the page: ?q= leaves the URL, in place of this
+  // The text then stays out of the URL: ?q= leaves it, in place of this
   // entry, keeping its lens and sort, so a later lens or sort change never
   // carries it on. A link followed while the page is open brings its text.
   useEffect(() => {
     if (linkedQuery === null) return;
+    writeFind(observeId, linkedQuery);
     setQuery(linkedQuery);
     setSearchParams(
       (prev) => {
@@ -246,7 +286,7 @@ function ProjectTopics({ observeId }) {
       },
       { replace: true },
     );
-  }, [linkedQuery, setSearchParams]);
+  }, [linkedQuery, observeId, setSearchParams]);
 
   const projects = useObserveProjectList();
   const preview = searchParams.get("state");
@@ -273,6 +313,7 @@ function ProjectTopics({ observeId }) {
   const layout = { measured, trended: topics.some(hasTrend) };
   const topicPath = (topic) =>
     paths.dashboard.insightsHub.topic(observeId, lens.id, topic.id);
+  const openTopic = (topic) => navigate(topicPath(topic));
   const loading = preview === "loading" || (!preview && query.isLoading);
   const failed = preview === "error" || (!preview && query.isError);
   // The report is on screen: not loading, not failed (a cached overview
@@ -307,11 +348,11 @@ function ProjectTopics({ observeId }) {
   // An emptied box stays open; only Escape or × closes it.
   const typeQuery = (value) => {
     setFinding(true);
-    setQuery(value);
+    changeFind(value);
   };
   const clearSearch = () => {
     setFinding(false);
-    setQuery("");
+    changeFind("");
   };
 
   // The open lens counts the topics it shows, as its title does.
@@ -398,11 +439,7 @@ function ProjectTopics({ observeId }) {
               <Typography variant="m3" sx={NUMBER}>
                 {formatCount(topic.sessions)}
               </Typography>
-              <OutcomeBar
-                topic={topic}
-                max={max}
-                onOpen={(t) => navigate(topicPath(t))}
-              />
+              <OutcomeBar topic={topic} max={max} onOpen={openTopic} />
               <Typography variant="m3" sx={NUMBER}>
                 {formatPercent(topic.share)}
               </Typography>
@@ -420,7 +457,7 @@ function ProjectTopics({ observeId }) {
                 topic={topic}
                 busy={handoffs.busy}
                 askDenied={askDenied}
-                onOpen={(t) => navigate(topicPath(t))}
+                onOpen={openTopic}
                 onExplain={handoffs.explain}
                 onCheck={handoffs.check}
               />
@@ -541,7 +578,7 @@ function ProjectTopics({ observeId }) {
 ProjectTopics.propTypes = { observeId: PropTypes.string.isRequired };
 
 // One per project: the picker can open another project's tab in place, and
-// that one starts with no search, rather than filtering by this one's.
+// that one opens with its own stored search, if any, never this one's.
 export default function TopicsOverview() {
   const { observeId } = useParams();
   return <ProjectTopics key={observeId} observeId={observeId} />;

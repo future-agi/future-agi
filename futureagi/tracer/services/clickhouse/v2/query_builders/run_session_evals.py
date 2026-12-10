@@ -2,13 +2,16 @@
 mean score per session, per day and over all of them, in one bounded read.
 
 The eval table comes from ``eval_logger_source()``. Each read is bounded by
-the eval config and by the run's window on ``created_at``, and only the
-run's sessions count: session-level rows match on ``trace_session_id``, and
-trace- and span-level rows reach their session through the project's spans,
-bounded by project, the same window and the same session ids. The eval table
-has no project column, so the caller checks each config belongs to the run's
-project first.
+the eval config and, on ``created_at``, from the run's window start to
+``EVAL_LATE_DAYS`` past its end, so an eval written after the window of a
+session inside it still counts. Only the run's sessions count: session-level
+rows match on ``trace_session_id``, and trace- and span-level rows reach
+their session through the project's spans, bounded by project, the run's
+window itself and the same session ids. The eval table has no project
+column, so the caller checks each config belongs to the run's project first.
 """
+
+from datetime import timedelta
 
 from tracer.services.clickhouse.eval_logger_table import (
     eval_completed_predicate,
@@ -21,6 +24,20 @@ from tracer.services.clickhouse.v2.query_builders.why_events import naive_utc
 # Ceilings for one read: the application read policy clears client-side caps.
 MAX_READ_BYTES = 2 * 1024**3
 MAX_RESULT_ROWS = 50_000
+
+# An eval is often written after the window of the session it answers: a
+# session answered once it goes quiet, or an eval run later over a report's
+# sessions. Eval rows are read up to this many days past the window's end; an
+# eval written later is not counted. The session and span bounds keep the
+# rows to the run's own sessions.
+# What the bound saves depends on the eval table. tracer_eval_logger_v2 is
+# ordered by config, then created_at, so there it limits the rows scanned.
+# The default tracer_eval_logger is ordered by trace first and partitioned by
+# month of created_at, so there it skips whole months only, and the extra
+# days can add a month's partition to a read. A larger value reads more and
+# makes the MAX_READ_BYTES cap, which the view answers with a 503, more likely
+# to stop the read.
+EVAL_LATE_DAYS = 30
 
 # Eval output type -> the value the dashboard's eval graph plots, in percent.
 # A copy of the change explanations' series expressions, which live on
@@ -48,10 +65,13 @@ def run_session_evals_query(
 ) -> tuple[str, dict]:
     """One eval config over a run's sessions, in ``[start, end)``.
 
+    The sessions and their spans are those of ``[start, end)``; their eval
+    rows are read from ``start`` to ``EVAL_LATE_DAYS`` past ``end``.
     ``value`` is the pass rate of a pass/fail eval, or the mean score of a
     score eval, in percent; ``units`` counts every live row, as the
     dashboard does. Rows come out per session (``day`` NULL), per UTC day
-    (``session_id`` NULL) and once over all (both NULL).
+    of the eval row (``session_id`` NULL; a late eval's day can fall after
+    ``end``) and once over all (both NULL).
 
     The newest version of each eval row is kept without ``FINAL``: the
     config and window prune first, then ``LIMIT 1 BY id``; the live and
@@ -96,7 +116,7 @@ def run_session_evals_query(
                 ({live}) AS row_live, ({completed}) AS row_completed
             FROM {table}
             PREWHERE custom_eval_config_id = toUUID(%(config_id)s)
-              AND created_at >= %(start)s AND created_at < %(end)s
+              AND created_at >= %(start)s AND created_at < %(evals_end)s
             WHERE (target_type = 'session'
                    AND trace_session_id IN {_SESSION_IDS})
                OR (target_type IN ('span', 'trace')
@@ -115,6 +135,7 @@ def run_session_evals_query(
         "session_ids": [str(session_id) for session_id in session_ids],
         "start": naive_utc(start),
         "end": naive_utc(end),
+        "evals_end": naive_utc(end + timedelta(days=EVAL_LATE_DAYS)),
         "read_bytes": MAX_READ_BYTES,
         "result_rows": MAX_RESULT_ROWS,
     }

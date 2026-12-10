@@ -11,11 +11,12 @@ import {
   Route,
   Routes,
   useLocation,
+  useNavigate,
   useNavigationType,
   useParams,
 } from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 import configsFixture from "src/sections/projects/Insights/__tests__/fixtures/configs.json";
@@ -170,6 +171,12 @@ beforeEach(() => {
     source: { config, run },
     overview: topicsOverview("short", config, run),
   });
+  // Find text is stored per tab; no test starts with another's.
+  window.sessionStorage.clear();
+});
+
+afterEach(() => {
+  window.sessionStorage.clear();
 });
 
 describe("TopicsOverview", () => {
@@ -676,11 +683,12 @@ describe("TopicsOverview", () => {
 
 // The page's URL search, shown so a test can read what the page wrote.
 // data-navigation is how it last got there: PUSH, REPLACE or POP.
+// data-key changes with every new location, a replace of the same URL too.
 function UrlProbe() {
-  const { search } = useLocation();
+  const { search, key } = useLocation();
   const navigationType = useNavigationType();
   return (
-    <output data-testid="url" data-navigation={navigationType}>
+    <output data-testid="url" data-navigation={navigationType} data-key={key}>
       {search}
     </output>
   );
@@ -1139,6 +1147,324 @@ describe("TopicsOverview toolbar", () => {
     expect(container.querySelectorAll(".MuiButton-contained")).toHaveLength(
       count,
     );
+  });
+});
+
+// A topic page whose button goes Back, as the browser's Back button does.
+function TopicWithBack() {
+  const navigate = useNavigate();
+  const { topicId } = useParams();
+  return (
+    <button type="button" onClick={() => navigate(-1)}>
+      {`Back from ${topicId}`}
+    </button>
+  );
+}
+
+// The hub's Reports, a page that is not a topic, with a button that goes Back.
+function ReportsWithBack() {
+  const navigate = useNavigate();
+  return (
+    <button type="button" onClick={() => navigate(-1)}>
+      Back from reports
+    </button>
+  );
+}
+
+// Beside the overview, a button that goes Back, as the browser's Back does.
+function OverviewBack() {
+  const navigate = useNavigate();
+  return (
+    <button type="button" onClick={() => navigate(-1)}>
+      Back from topics
+    </button>
+  );
+}
+
+const renderWithBack = (search) =>
+  render(
+    <ThemeProvider theme={theme}>
+      <MemoryRouter initialEntries={[`${HUB}/p1/topics${search}`]}>
+        <Routes>
+          <Route
+            path={`${HUB}/:observeId/topics`}
+            element={
+              <>
+                <TopicsOverview />
+                <UrlProbe />
+                <OverviewBack />
+              </>
+            }
+          />
+          <Route
+            path={`${HUB}/:observeId/topics/:lens/:topicId`}
+            element={<TopicWithBack />}
+          />
+          <Route
+            path={`${HUB}/:observeId/reports`}
+            element={<ReportsWithBack />}
+          />
+        </Routes>
+      </MemoryRouter>
+    </ThemeProvider>,
+  );
+
+// The row link of a topic of the want lens.
+const rowLink = (id) =>
+  screen
+    .getAllByRole("link")
+    .find((a) => a.getAttribute("href") === `${HUB}/p1/topics/want/${id}`);
+
+// Finds "ref", opens Refunds by its row link, and comes Back to the search.
+const backToRef = () => {
+  find("ref");
+  fireEvent.click(rowLink("r"));
+  fireEvent.click(screen.getByRole("button", { name: "Back from r" }));
+  expect(screen.getByRole("textbox", { name: FIND })).toHaveValue("ref");
+  expect(rowIds()).toEqual(["r"]);
+};
+
+// Leaves for the hub's Reports by the sample label, then comes Back.
+const reportsAndBack = () => {
+  fireEvent.click(
+    screen.getByRole("link", { name: sampleText(toolbarOverview.sample) }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Back from reports" }));
+};
+
+// The session storage key the page keeps project p1's Find text under.
+const STORED_FIND = "insights-topics-find:p1";
+// Clears the search with the box's ×.
+const clearBox = () =>
+  fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+// Changes the open box's text to "bil".
+const typeBil = () =>
+  fireEvent.change(screen.getByRole("textbox", { name: FIND }), {
+    target: { value: "bil" },
+  });
+
+describe("TopicsOverview Back from a topic", () => {
+  beforeEach(() => {
+    state.query = query({ source: { config, run }, overview: toolbarOverview });
+  });
+
+  it.each([
+    ["its row link", () => fireEvent.click(rowLink("r"))],
+    [
+      "a segment of its bar",
+      () => fireEvent.click(barOf(/^Refunds/).firstChild),
+    ],
+    [
+      "its row menu",
+      () => {
+        fireEvent.click(
+          screen.getByRole("button", { name: "Refunds actions" }),
+        );
+        fireEvent.click(screen.getByRole("menuitem", { name: "Open topic" }));
+      },
+    ],
+  ])(
+    "keeps the search when a topic opened from %s is left with Back",
+    (_, open) => {
+      renderWithBack("?lens=want&sort=name");
+      find("ref");
+      expect(rowIds()).toEqual(["r"]);
+      open();
+      // The topic page is its own entry.
+      fireEvent.click(screen.getByRole("button", { name: "Back from r" }));
+      expect(screen.getByRole("textbox", { name: FIND })).toHaveValue("ref");
+      expect(rowIds()).toEqual(["r"]);
+      // Still not in the URL; lens and sort as they were.
+      expect(screen.getByTestId("url").textContent).toBe(
+        "?lens=want&sort=name",
+      );
+      expect(screen.getByTestId("url")).toHaveAttribute(
+        "data-navigation",
+        "POP",
+      );
+    },
+  );
+
+  it("never brings back a search cleared after Back when the page is left another way", () => {
+    renderWithBack("?lens=want&sort=name");
+    backToRef();
+    clearBox();
+    // Changed in the page; the URL is as it was.
+    expect(screen.getByTestId("url").textContent).toBe("?lens=want&sort=name");
+    reportsAndBack();
+    expect(screen.queryByRole("textbox", { name: FIND })).toBeNull();
+    expect(rowIds()).toEqual(["a", "b", "r"]);
+  });
+
+  it("brings back a search edited after Back, not the one before, when the page is left another way", () => {
+    renderWithBack("?lens=want&sort=name");
+    backToRef();
+    typeBil();
+    expect(screen.getByTestId("url").textContent).toBe("?lens=want&sort=name");
+    reportsAndBack();
+    expect(screen.getByRole("textbox", { name: FIND })).toHaveValue("bil");
+    expect(rowIds()).toEqual(["b"]);
+  });
+
+  it.each([
+    ["edited", typeBil],
+    ["cleared", clearBox],
+  ])(
+    "keeps the location as it is when the search is %s after Back",
+    (_, change) => {
+      renderWithBack("?lens=want&sort=name");
+      backToRef();
+      expect(screen.getByTestId("url")).toHaveAttribute(
+        "data-navigation",
+        "POP",
+      );
+      const key = screen.getByTestId("url").getAttribute("data-key");
+      change();
+      // No new location, not even a replace of the same URL.
+      expect(screen.getByTestId("url")).toHaveAttribute("data-key", key);
+      expect(screen.getByTestId("url")).toHaveAttribute(
+        "data-navigation",
+        "POP",
+      );
+      expect(screen.getByTestId("url").textContent).toBe(
+        "?lens=want&sort=name",
+      );
+    },
+  );
+
+  it.each([
+    [
+      "sort",
+      async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Sort: Name A–Z" }));
+        fireEvent.click(
+          screen.getByRole("menuitem", { name: "Most sessions" }),
+        );
+        expect(screen.getByTestId("url").textContent).toBe("?lens=want");
+        // Found once the menu has closed and the page is readable again.
+        await screen.findByRole("button", { name: "Sort: Most sessions" });
+      },
+    ],
+    [
+      "lens",
+      async () => {
+        fireEvent.click(screen.getByRole("button", { name: /^How it feels/ }));
+        expect(screen.getByTestId("url").textContent).toBe(
+          "?lens=feel&sort=name",
+        );
+      },
+    ],
+  ])(
+    "never brings back a search cleared after Back and a %s change, however the page is reached again",
+    async (_, change) => {
+      renderWithBack("?lens=want&sort=name");
+      backToRef();
+      await change();
+      clearBox();
+      expect(window.sessionStorage.getItem(STORED_FIND)).toBeNull();
+      // Back to the entry Refunds was opened from: the search stays cleared.
+      fireEvent.click(screen.getByRole("button", { name: "Back from topics" }));
+      expect(screen.getByTestId("url").textContent).toBe(
+        "?lens=want&sort=name",
+      );
+      expect(screen.queryByRole("textbox", { name: FIND })).toBeNull();
+      // Away to Reports and Back to that entry: still cleared, every row.
+      reportsAndBack();
+      expect(screen.getByTestId("url").textContent).toBe(
+        "?lens=want&sort=name",
+      );
+      expect(screen.queryByRole("textbox", { name: FIND })).toBeNull();
+      expect(rowIds()).toEqual(["a", "b", "r"]);
+    },
+  );
+
+  it("keeps a search edited after Back when it opens the next topic", () => {
+    renderWithBack("?lens=want&sort=name");
+    backToRef();
+    fireEvent.change(screen.getByRole("textbox", { name: FIND }), {
+      target: { value: "bil" },
+    });
+    expect(rowIds()).toEqual(["b"]);
+    fireEvent.click(rowLink("b"));
+    fireEvent.click(screen.getByRole("button", { name: "Back from b" }));
+    expect(screen.getByRole("textbox", { name: FIND })).toHaveValue("bil");
+    expect(rowIds()).toEqual(["b"]);
+  });
+
+  it("keeps a linked search, over an older stored one, when the page is left and Back", () => {
+    window.sessionStorage.setItem(STORED_FIND, "ref");
+    renderWithBack("?lens=want&sort=name&q=bill");
+    expect(screen.getByRole("textbox", { name: FIND })).toHaveValue("bill");
+    expect(rowIds()).toEqual(["b"]);
+    expect(screen.getByTestId("url").textContent).toBe("?lens=want&sort=name");
+    reportsAndBack();
+    expect(screen.getByRole("textbox", { name: FIND })).toHaveValue("bill");
+    expect(rowIds()).toEqual(["b"]);
+  });
+
+  it("finds topics in the page when session storage throws", () => {
+    const blocked = () => {
+      throw new Error("storage blocked");
+    };
+    const getItem = vi
+      .spyOn(Storage.prototype, "getItem")
+      .mockImplementation(blocked);
+    const setItem = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(blocked);
+    const removeItem = vi
+      .spyOn(Storage.prototype, "removeItem")
+      .mockImplementation(blocked);
+    try {
+      renderWithBack("?lens=want&sort=name");
+      expect(getItem).toHaveBeenCalledWith(STORED_FIND);
+      find("ref");
+      expect(setItem).toHaveBeenCalledWith(STORED_FIND, "ref");
+      expect(screen.getByRole("textbox", { name: FIND })).toHaveValue("ref");
+      expect(rowIds()).toEqual(["r"]);
+      // The failed write above also tried a removal; only Clear's counts.
+      removeItem.mockClear();
+      clearBox();
+      expect(removeItem).toHaveBeenCalledWith(STORED_FIND);
+      expect(rowIds()).toEqual(["a", "b", "r"]);
+      // With nothing stored, Back from a topic opens the page unfiltered.
+      find("bil");
+      expect(rowIds()).toEqual(["b"]);
+      fireEvent.click(rowLink("b"));
+      fireEvent.click(screen.getByRole("button", { name: "Back from b" }));
+      expect(rowIds()).toEqual(["a", "b", "r"]);
+    } finally {
+      getItem.mockRestore();
+      setItem.mockRestore();
+      removeItem.mockRestore();
+    }
+  });
+
+  it("never brings back an older stored search when storing an edit fails", () => {
+    window.sessionStorage.setItem(STORED_FIND, "ref");
+    // Storage still reads, but a write fails, as when it is full.
+    const setItem = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(() => {
+        throw new DOMException("Quota exceeded", "QuotaExceededError");
+      });
+    try {
+      renderWithBack("?lens=want&sort=name");
+      expect(screen.getByRole("textbox", { name: FIND })).toHaveValue("ref");
+      expect(rowIds()).toEqual(["r"]);
+      typeBil();
+      expect(setItem).toHaveBeenCalledWith(STORED_FIND, "bil");
+      expect(screen.getByRole("textbox", { name: FIND })).toHaveValue("bil");
+      expect(rowIds()).toEqual(["b"]);
+      expect(window.sessionStorage.getItem(STORED_FIND)).toBeNull();
+      // Back from a topic opens the page unfiltered, not with "ref".
+      fireEvent.click(rowLink("b"));
+      fireEvent.click(screen.getByRole("button", { name: "Back from b" }));
+      expect(screen.queryByRole("textbox", { name: FIND })).toBeNull();
+      expect(rowIds()).toEqual(["a", "b", "r"]);
+    } finally {
+      setItem.mockRestore();
+    }
   });
 });
 

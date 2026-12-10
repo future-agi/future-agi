@@ -122,9 +122,10 @@ def test_each_read_is_bounded_by_the_config_the_window_and_the_sessions():
     sql, params = run_session_evals.run_session_evals_query(
         project_id, config_id, PASS_FAIL, SESSIONS, START, END
     )
-    # The eval rows: one config, the window on created_at.
+    # The eval rows: one config, from the window's start to the late-eval
+    # bound on created_at.
     assert "PREWHERE custom_eval_config_id = toUUID(%(config_id)s)" in sql
-    assert "AND created_at >= %(start)s AND created_at < %(end)s" in sql
+    assert "AND created_at >= %(start)s AND created_at < %(evals_end)s" in sql
     # Session rows match the run's sessions directly.
     session_ids = "(SELECT arrayJoin(CAST(%(session_ids)s, 'Array(UUID)')))"
     assert "(target_type = 'session'\n" in sql
@@ -152,9 +153,33 @@ def test_each_read_is_bounded_by_the_config_the_window_and_the_sessions():
         "session_ids": SESSIONS,
         "start": datetime(2026, 10, 1),
         "end": datetime(2026, 10, 8),
+        "evals_end": datetime(2026, 11, 7),
         "read_bytes": run_session_evals.MAX_READ_BYTES,
         "result_rows": run_session_evals.MAX_RESULT_ROWS,
     }
+
+
+def test_an_eval_written_after_the_window_of_a_session_in_it_is_read():
+    """A session of the window answered after the window ends still counts;
+    the sessions and spans stay those of the window."""
+    sql, params = run_session_evals.run_session_evals_query(
+        uuid.uuid4(), uuid.uuid4(), PASS_FAIL, SESSIONS, START, END
+    )
+    eval_rows = sql.split("PREWHERE custom_eval_config_id", 1)[1]
+    created_at = eval_rows.split("WHERE (target_type", 1)[0]
+    # The eval rows' upper bound is the late-eval bound, not the window's end.
+    assert "created_at < %(evals_end)s" in created_at
+    assert "%(end)s" not in created_at
+    # The window's end bounds the spans only.
+    assert sql.count("%(end)s") == 1
+    assert "AND start_time >= %(start)s AND start_time < %(end)s" in sql
+    # An eval written a day after the window ends is inside the read...
+    late = datetime(2026, 10, 9)
+    assert late >= params["end"]
+    assert params["start"] <= late < params["evals_end"]
+    # ...up to EVAL_LATE_DAYS past the end.
+    assert run_session_evals.EVAL_LATE_DAYS == 30
+    assert params["evals_end"] == datetime(2026, 11, 7)
 
 
 def test_the_value_expressions_are_the_dashboard_eval_graphs():

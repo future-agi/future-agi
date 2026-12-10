@@ -154,6 +154,20 @@ const ASK_ERRORS = new Set([
 ]);
 const UNCONFIRMED =
   "Creation unconfirmed. Check Tasks before creating another.";
+const CREATED = { text: "Eval created", variant: "success" };
+
+// The create hands back { id, matchedStatus }. matchedStatus is set when the
+// server returned a matching live task instead of saving a new one; a paused
+// match answers nothing until it is resumed (as in KeepAnswering).
+function createdNotice(matchedStatus) {
+  if (matchedStatus === undefined) return CREATED;
+  if (matchedStatus === "paused")
+    return {
+      text: "A matching eval is saved but paused. Resume it to keep answering.",
+      variant: "warning",
+    };
+  return { text: "A matching eval is already saved.", variant: "info" };
+}
 
 /** Why a Create eval confirm failed, by how far it got. */
 function stepError(error, phase) {
@@ -239,24 +253,27 @@ function CreateEvalStep({ n, projectId, topic, run, sample, step }) {
         userId: user?.id,
       });
       let taskId = found?.id;
+      let notice = CREATED;
       if (!found) {
         phase = "create";
-        taskId = await createContinuousTask({
+        const created = await createContinuousTask({
           projectId,
           items: ran.questions,
           scopeFilters: scope.filters,
           unit: UNIT,
           userId: user?.id,
         });
+        taskId = created?.id;
         if (typeof taskId !== "string" || !isUUID(taskId)) {
           setError(UNCONFIRMED);
           return;
         }
+        notice = createdNotice(created.matchedStatus);
       }
       setOpen(false);
       setStarted(null);
-      enqueueSnackbar("Eval created", {
-        variant: "success",
+      enqueueSnackbar(notice.text, {
+        variant: notice.variant,
         action: () => (
           <Button
             color="inherit"

@@ -24,6 +24,8 @@ const state = vi.hoisted(() => ({
   failCreate: null,
   failList: null,
   estimate: null,
+  // The status of a matching live task the create hands back, if any.
+  matched: null,
 }));
 const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 
@@ -154,9 +156,17 @@ function serve() {
           row_type: body.row_type,
           run_type: body.run_type,
           evals_applied: ["cfg-1"],
+          ...(state.matched ? { status: state.matched } : {}),
         }),
       );
-      return Promise.resolve(ok({ id: TASK_ID }));
+      // A matching task saved by another start is handed back, not saved.
+      return Promise.resolve(
+        ok(
+          state.matched
+            ? { id: TASK_ID, matched_status: state.matched }
+            : { id: TASK_ID },
+        ),
+      );
     }
     return Promise.reject(new Error(`unexpected POST ${url}`));
   });
@@ -221,6 +231,7 @@ beforeEach(() => {
   state.failCreate = null;
   state.failList = null;
   state.estimate = ESTIMATE;
+  state.matched = null;
   serve();
 });
 
@@ -484,6 +495,49 @@ describe("CloseLoop", () => {
       expect(evalTile()).toHaveTextContent("Done");
     });
 
+    it.each([
+      [
+        "paused",
+        "A matching eval is saved but paused. Resume it to keep answering.",
+        "warning",
+      ],
+      ["running", "A matching eval is already saved.", "info"],
+    ])(
+      "says so when the create hands back a matching %s task, linking to it",
+      async (status, text, variant) => {
+        state.matched = status;
+        renderCard();
+        const drawer = await openDrawer();
+        await within(drawer).findByText("1,000 of 4,210 sessions");
+        await act(async () => {
+          fireEvent.click(
+            within(drawer).getByRole("button", { name: "Create eval" }),
+          );
+        });
+        expect(posts("/task")).toHaveLength(1);
+        expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+        expect(enqueueSnackbar).toHaveBeenCalledWith(
+          text,
+          expect.objectContaining({ variant }),
+        );
+        await waitFor(() =>
+          expect(screen.queryByRole("presentation")).toBeNull(),
+        );
+        expect(
+          screen.queryByText(
+            "Creation unconfirmed. Check Tasks before creating another.",
+          ),
+        ).toBeNull();
+        // View task opens the task the server handed back.
+        const [[, { action }]] = vi.mocked(enqueueSnackbar).mock.calls;
+        render(<ThemeProvider theme={theme}>{action()}</ThemeProvider>);
+        fireEvent.click(screen.getByRole("button", { name: "View task" }));
+        expect(screen.getByTestId("location")).toHaveTextContent(
+          `/dashboard/tasks/${TASK_ID}`,
+        );
+      },
+    );
+
     it("starts nothing when a task was saved since the page read the list", async () => {
       renderCard();
       const drawer = await openDrawer();
@@ -549,6 +603,19 @@ describe("CloseLoop", () => {
       });
       expect(posts("/start")).toHaveLength(1);
       expect(posts("/task")).toHaveLength(2);
+      // The retry saved the task: the drawer and its error are gone.
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Eval created",
+        expect.objectContaining({ variant: "success" }),
+      );
+      await waitFor(() =>
+        expect(screen.queryByRole("presentation")).toBeNull(),
+      );
+      expect(
+        screen.queryByText(
+          "Creation unconfirmed. Check Tasks before creating another.",
+        ),
+      ).toBeNull();
       expect(await screen.findByText("1/4 done")).toBeInTheDocument();
     });
   });
