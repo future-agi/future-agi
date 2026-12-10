@@ -119,13 +119,14 @@ def retire_removed_builtins(skill_model=None) -> int:
         from ee.falcon_ai.models import Skill as skill_model  # noqa: N813
 
     on_disk = {skill["slug"] for skill in load_builtin_skills()}
-    return (
+    retired: int = (
         skill_model.objects.filter(
             is_builtin=True, organization__isnull=True, is_active=True
         )
         .exclude(slug__in=on_disk)
         .update(is_active=False)
     )
+    return retired
 
 
 def sync_builtin_skills(skill_model=None) -> tuple[int, int, int]:
