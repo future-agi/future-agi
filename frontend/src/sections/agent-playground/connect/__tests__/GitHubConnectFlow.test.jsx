@@ -238,6 +238,87 @@ describe("GitHubConnectFlow", () => {
     expect(continueButton()).toBeDisabled();
   });
 
+  const SUPPORT_AND_BILLING = {
+    status: "found",
+    commitSha: null,
+    agents: [
+      {
+        name: "support",
+        subfolder: "agents/support",
+        entry: "agents/support/agent.py",
+        envNames: ["SUPPORT_API_KEY", "SUPPORT_DB_URL"],
+        requiredEnvNames: ["SUPPORT_API_KEY"],
+      },
+      {
+        name: "billing",
+        subfolder: "agents/billing",
+        entry: "agents/billing/agent.py",
+        envNames: ["BILLING_API_KEY", "BILLING_DB_URL"],
+        requiredEnvNames: ["BILLING_API_KEY"],
+      },
+    ],
+  };
+
+  const scanTwoAgents = () => {
+    startAt({ mode: "link", link: "acme/one", stage: "pick" });
+    scanState.data = SUPPORT_AND_BILLING;
+    act(() => mockStartScan.mock.calls[0][1].onSuccess({ id: "scan-1" }));
+  };
+
+  it("lists both agents a repository folder holds, picks neither and keeps Continue off", () => {
+    scanTwoAgents();
+
+    expect(screen.getByTestId("found-agent-support")).toBeInTheDocument();
+    expect(screen.getByTestId("found-agent-billing")).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "support" })).not.toBeChecked();
+    expect(screen.getByRole("radio", { name: "billing" })).not.toBeChecked();
+    expect(continueButton()).toBeDisabled();
+    expect(screen.getByText("Pick the agent to connect")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Run preflight" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Connect agent/ })).toBeNull();
+  });
+
+  it("preflights and connects the second of two agents once picked, with its own required keys", () => {
+    scanTwoAgents();
+
+    pick("billing");
+    expect(screen.getByRole("radio", { name: "support" })).not.toBeChecked();
+    next();
+
+    expect(
+      within(screen.getByTestId("env-row-BILLING_API_KEY")).getByTestId(
+        "required-mark",
+      ),
+    ).toHaveTextContent("*");
+    expect(
+      within(screen.getByTestId("env-row-BILLING_DB_URL")).queryByTestId(
+        "required-mark",
+      ),
+    ).toBeNull();
+    expect(screen.queryByTestId("env-row-SUPPORT_API_KEY")).toBeNull();
+    expect(screen.queryByTestId("env-row-SUPPORT_DB_URL")).toBeNull();
+
+    fireEvent.change(screen.getByTestId("env-value-BILLING_API_KEY"), {
+      target: { value: "sk-billing" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Run preflight" }));
+    expect(checkState.run).toHaveBeenCalledTimes(1);
+    expect(checkState.run.mock.calls[0][0]).toMatchObject({
+      kind: "repo",
+      value: "acme/one",
+      subfolder: "agents/billing",
+      entry: "agents/billing/agent.py",
+      envValues: { BILLING_API_KEY: "sk-billing" },
+    });
+
+    expect(connectBody()).toMatchObject({
+      repository: "acme/one",
+      subfolder: "agents/billing",
+      entry: "agents/billing/agent.py",
+      env_values: { BILLING_API_KEY: "sk-billing" },
+    });
+  });
+
   it("says leaving the link field also finds its agents", () => {
     startAt({ mode: "link", link: "", stage: "pick" });
 

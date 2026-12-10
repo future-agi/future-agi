@@ -365,6 +365,92 @@ describe("UploadConnectFlow", () => {
     expect(screen.getByRole("button", { name: /^Continue/ })).toBeDisabled();
   });
 
+  const SUPPORT_AND_BILLING = {
+    status: "completed",
+    agents: [
+      {
+        name: "support",
+        subfolder: "",
+        entry: "support.py",
+        envNames: ["SUPPORT_API_KEY", "SUPPORT_DB_URL"],
+        requiredEnvNames: ["SUPPORT_API_KEY"],
+      },
+      {
+        name: "billing",
+        subfolder: "",
+        entry: "billing.py",
+        envNames: ["BILLING_API_KEY", "BILLING_DB_URL"],
+        requiredEnvNames: ["BILLING_API_KEY"],
+      },
+    ],
+  };
+
+  const scanTwoAgents = async () => {
+    mockUpload.mockResolvedValueOnce({ source_id: "src-9" });
+    renderUpload();
+    pickFolder("support-desk");
+    await waitFor(() => expect(startScanState.mutate).toHaveBeenCalledTimes(1));
+    scanState.data = SUPPORT_AND_BILLING;
+    act(() =>
+      startScanState.mutate.mock.calls[0][1].onSuccess({ id: "scan-9" }),
+    );
+  };
+
+  it("lists both agents an upload holds, picks neither and keeps Continue off", async () => {
+    await scanTwoAgents();
+
+    expect(screen.getByTestId("found-agent-support")).toBeInTheDocument();
+    expect(screen.getByTestId("found-agent-billing")).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "support" })).not.toBeChecked();
+    expect(screen.getByRole("radio", { name: "billing" })).not.toBeChecked();
+    expect(screen.getByRole("button", { name: /^Continue/ })).toBeDisabled();
+    expect(screen.getByText("Pick the agent to connect")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Run preflight" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Connect agent/ })).toBeNull();
+  });
+
+  it("preflights and connects the second of two agents once picked, with its own required keys", async () => {
+    checkState.run.mockClear();
+    await scanTwoAgents();
+
+    pick("billing");
+    expect(screen.getByRole("radio", { name: "support" })).not.toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: /^Continue/ }));
+
+    expect(
+      within(screen.getByTestId("env-row-BILLING_API_KEY")).getByTestId(
+        "required-mark",
+      ),
+    ).toHaveTextContent("*");
+    expect(
+      within(screen.getByTestId("env-row-BILLING_DB_URL")).queryByTestId(
+        "required-mark",
+      ),
+    ).toBeNull();
+    expect(screen.queryByTestId("env-row-SUPPORT_API_KEY")).toBeNull();
+    expect(screen.queryByTestId("env-row-SUPPORT_DB_URL")).toBeNull();
+
+    fireEvent.change(screen.getByTestId("env-value-BILLING_API_KEY"), {
+      target: { value: "sk-billing" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Run preflight" }));
+    expect(checkState.run).toHaveBeenCalledTimes(1);
+    expect(checkState.run.mock.calls[0][0]).toMatchObject({
+      kind: "upload",
+      archive_artifact_id: "src-9",
+      entry: "billing.py",
+      envValues: { BILLING_API_KEY: "sk-billing" },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /^Connect agent/ }));
+    expect(mockConnect.mock.calls[0][0]).toMatchObject({
+      kind: "archive",
+      archive_artifact_id: "src-9",
+      entry: "billing.py",
+      env_values: { BILLING_API_KEY: "sk-billing" },
+    });
+  });
+
   it("connects with a warning when only the keys failed preflight", () => {
     startAt({
       status: "completed",

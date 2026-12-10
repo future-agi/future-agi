@@ -384,6 +384,48 @@ describe("code build entry selection", () => {
       expect(result.payload.metadata).not.toHaveProperty("agent_entry");
     },
   );
+
+  const twoFound = [
+    { name: "support", subfolder: "agents", entry: "agents/support.py" },
+    { name: "billing", subfolder: "agents", entry: "agents/billing.py" },
+  ];
+
+  it.each([
+    repoDraft({ subfolder: "agents" }),
+    { kind: "upload", archive_artifact_id: "art_1" },
+  ])(
+    "sends the picked one of two found agents on a $kind source, not the first",
+    (source) => {
+      const [support, billing] = twoFound;
+      const result = draftToPreflightPayload({
+        ...source,
+        entry: billing.entry,
+      });
+
+      expect(result.skipped).toBeUndefined();
+      expect(result.payload.metadata.agent_entry).toBe("agents/billing.py");
+      expect(result.payload.metadata.agent_entry).not.toBe(support.entry);
+    },
+  );
+
+  it.each([
+    repoDraft({ subfolder: "agents" }),
+    { kind: "upload", archive_artifact_id: "art_1" },
+  ])(
+    "builds either of two found agents on a $kind source without refusing",
+    (source) => {
+      const sent = twoFound.map((agent) => {
+        const result = draftToPreflightPayload({
+          ...source,
+          entry: agent.entry,
+        });
+        expect(result.skipped).toBeUndefined();
+        return result.payload.metadata.agent_entry;
+      });
+
+      expect(sent).toEqual(["agents/support.py", "agents/billing.py"]);
+    },
+  );
 });
 
 describe("draftToPreflightPayload — upload", () => {

@@ -717,6 +717,98 @@ describe("BuildEnvironmentDrawer setup", () => {
   );
 
   it.each(["upload", "github"])(
+    "picks neither of two agents a fresh %s scan finds, then builds the one picked with its own keys",
+    async (way) => {
+      startScan.mockClear();
+      startScan.mockImplementation((_source, handlers) =>
+        handlers.onSuccess({ id: "scan-1" }),
+      );
+      scan.data = {
+        status: "found",
+        truncated: false,
+        commitSha: "a".repeat(40),
+        agents: [
+          {
+            name: "support",
+            entry: "support.py",
+            subfolder: "",
+            envNames: ["SUPPORT_API_KEY"],
+            requiredEnvNames: ["SUPPORT_API_KEY"],
+          },
+          {
+            name: "billing",
+            entry: "billing.py",
+            subfolder: "",
+            envNames: ["BILLING_API_KEY"],
+            requiredEnvNames: ["BILLING_API_KEY"],
+          },
+        ],
+      };
+      sessionStorage.setItem(
+        `environments.build.${way}.flow`,
+        JSON.stringify({
+          stage: "pick",
+          mode: "link",
+          link: "acme/agent",
+          linkBranch: "main",
+          folder: { name: "agents", files: 2, sourceId: "archive-1" },
+        }),
+      );
+      preflightHarnessJob.mockResolvedValue({
+        ready_to_submit: true,
+        credentials: { scanned_files: 2, requirements: [], probe: [] },
+      });
+      createHarnessJob.mockReturnValue(new Promise(() => {}));
+      render({ way });
+
+      await screen.findByTestId("found-agent-billing");
+      expect(startScan).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId("found-agent-support")).toBeInTheDocument();
+      expect(screen.getByRole("radio", { name: "support" })).not.toBeChecked();
+      expect(screen.getByRole("radio", { name: "billing" })).not.toBeChecked();
+      expect(screen.getByRole("button", { name: /^Continue/ })).toBeDisabled();
+      expect(screen.getByText("Pick the agent to connect")).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Run preflight" }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: /Connect and build environment/ }),
+      ).not.toBeInTheDocument();
+
+      fireEvent.click(
+        within(screen.getByTestId("found-agent-billing")).getByRole("radio"),
+      );
+      fireEvent.click(screen.getByRole("button", { name: /^Continue/ }));
+
+      expect(
+        within(screen.getByTestId("env-row-BILLING_API_KEY")).getByTestId(
+          "required-mark",
+        ),
+      ).toHaveTextContent("*");
+      expect(screen.queryByTestId("env-row-SUPPORT_API_KEY")).toBeNull();
+      fireEvent.change(screen.getByTestId("env-value-BILLING_API_KEY"), {
+        target: { value: "sk-billing" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Run preflight" }));
+      await screen.findByText("Ready to build");
+      expect(preflightHarnessJob).toHaveBeenCalledTimes(1);
+      expect(preflightHarnessJob.mock.calls[0][0].metadata.agent_entry).toBe(
+        "billing.py",
+      );
+
+      fireEvent.click(
+        screen.getByRole("button", { name: /Connect and build environment/ }),
+      );
+      await waitFor(() => expect(createHarnessJob).toHaveBeenCalledOnce());
+      const created = createHarnessJob.mock.calls[0][0];
+      expect(created.metadata.agent_entry).toBe("billing.py");
+      expect(created.credential_values).toEqual({
+        BILLING_API_KEY: "sk-billing",
+      });
+    },
+  );
+
+  it.each(["upload", "github"])(
     "allows a %s build for the sole scanned entry",
     (way) => {
       expect(chooseScannedAgent(way, ["support"], "support")).toBeEnabled();
