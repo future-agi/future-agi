@@ -876,7 +876,7 @@ def _read_session_user_ids(
                 settings={},
                 server_execution_cap_ms=cap_ms,
             )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - every failure is re-raised as one of two errors that carry no query text
         if (
             not isinstance(exc, TimeoutError)
             and not is_read_budget_error(exc)

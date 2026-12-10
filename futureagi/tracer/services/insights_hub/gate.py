@@ -41,7 +41,7 @@ def enabled_for(organization, user=None) -> bool:
                 groups={ORGANIZATION_GROUP: str(organization.pk)},
             )
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 - any flag service failure turns the hub off for this request
         logger.warning(
             "insights_hub_flag_unavailable", organization_id=str(organization.pk)
         )

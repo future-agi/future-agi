@@ -1510,7 +1510,7 @@ def _continuous_scope_key(filters, row_type):
             bounded_trace_root=True,
             include_legacy_date_range=False,
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 - saved filters of any shape that cannot be read match nothing
         # Unreadable saved filters match nothing; a new task is saved instead.
         return None
     return tuple(

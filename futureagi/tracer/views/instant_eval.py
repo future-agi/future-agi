@@ -311,12 +311,12 @@ class InstantEvalRunsView(InstantEvalLicenseRequired, APIView):
             tasks = tasks.filter(id=params["task_id"])
         if params.get("search"):
             tasks = tasks.filter(name__icontains=params["search"])
-        tasks = list(
+        scanned = list(
             tasks.order_by("-created_at").prefetch_related("evals")[:HISTORY_SCAN]
         )
         runs = [
             entry
-            for entry in _history_entries(tasks)
+            for entry in _history_entries(scanned)
             if not params.get("unit") or entry[1] == params["unit"]
         ]
         start = params["page_number"] * params["page_size"]
@@ -558,8 +558,10 @@ def _recent_projects(project_ids: list) -> list:
     question = KeyTransform(
         "question", KeyTransform("instant_eval", "customevalconfig__config")
     )
+    # mypy's Django plugin does not see the question_type alias the second
+    # filter reads, so it reports that keyword on the first line of the chain.
     asked = (
-        EvalTask.evals.through.objects.filter(
+        EvalTask.evals.through.objects.filter(  # type: ignore[misc]
             evaltask_id=OuterRef("pk"), customevalconfig__deleted=False
         )
         .alias(

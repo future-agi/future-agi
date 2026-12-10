@@ -855,7 +855,7 @@ TOPICS_EXPLORE = topics_explore_setting()
 
 # The Insights hub on a self-hosted install: the reads only the hub makes
 # (recent Instant eval questions across projects) answer 404 unless this is
-# on. The frontend build has its own switch, VITE_INSIGHTS_HUB; set both. A
+# on. The web app has its own switch, VITE_INSIGHTS_HUB; set both. A
 # hosted deployment (CLOUD_DEPLOYMENT names a region) ignores this and reads
 # the insightsHub PostHog flag for the organization instead.
 INSIGHTS_HUB = os.environ.get("INSIGHTS_HUB", "off").strip().lower() in (

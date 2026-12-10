@@ -19,15 +19,35 @@
     "futureagi/saml2_auth/views.py"
   ],
   "summary": {
-    "doc_only_input_contract_decorators": 0,
+    "doc_only_input_contract_decorators": 1,
     "broad_request_contract_decorators": 0
   },
   "app_wide_summary": {
-    "doc_only_input_contract_decorators": 0,
+    "doc_only_input_contract_decorators": 1,
     "broad_request_contract_decorators": 0
   },
-  "doc_only_input_contract_decorators": [],
+  "doc_only_input_contract_decorators": [
+    {
+      "path": "futureagi/tracer/views/dataset.py",
+      "line": 96,
+      "class": "DatasetView",
+      "function": "add_to_new_dataset",
+      "serializers": [
+        "AddToNewDatasetObserveSerializer"
+      ]
+    }
+  ],
   "broad_request_contract_decorators": [],
-  "app_wide_doc_only_input_contract_decorators": [],
+  "app_wide_doc_only_input_contract_decorators": [
+    {
+      "path": "futureagi/tracer/views/dataset.py",
+      "line": 96,
+      "class": "DatasetView",
+      "function": "add_to_new_dataset",
+      "serializers": [
+        "AddToNewDatasetObserveSerializer"
+      ]
+    }
+  ],
   "app_wide_broad_request_contract_decorators": []
 }

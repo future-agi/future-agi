@@ -151,8 +151,7 @@ def _answered(task, labels, **run):
 def _listed(response):
     assert response.status_code == status.HTTP_200_OK, response.content
     return [
-        (row["project_id"], row["task_id"])
-        for row in response.json()["result"]["runs"]
+        (row["project_id"], row["task_id"]) for row in response.json()["result"]["runs"]
     ]
 
 

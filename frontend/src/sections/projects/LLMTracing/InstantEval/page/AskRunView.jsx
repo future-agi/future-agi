@@ -114,9 +114,10 @@ const LIVE_STATES = new Set(["running", "preparing", "loading"]);
 const PAUSED_STATES = new Set(["paused", "pausing"]);
 // Jev reading the run's rows; "loading" is the page, not the run.
 const ANSWERING_STATES = new Set(["running", "preparing", "pausing"]);
-// A live task that is answering new rows, or about to.
+// A live task that is answering new rows, or about to. This reads the status
+// only; useInstantEval's isLiveTask also checks the run type and name.
 const LIVE_TASK_STATES = new Set(["running", "pending"]);
-const isLiveTask = (task) => LIVE_TASK_STATES.has(task?.status ?? "");
+const hasLiveStatus = (task) => LIVE_TASK_STATES.has(task?.status ?? "");
 // Runs whose finish the hub has said, so a run started here says it once,
 // even when it is already done by the time its page first reads it.
 const finishAnnounced = new Set();
@@ -1407,12 +1408,12 @@ export default function AskRunView({
         unit,
         userId: user?.id,
         bound: liveFiltersBound,
-        accept: isLiveTask,
+        accept: hasLiveStatus,
       })) ?? null,
     staleTime: 60_000,
     retry: false,
   });
-  const answeredLive = inHub && isLiveTask(liveTask.data);
+  const answeredLive = inHub && hasLiveStatus(liveTask.data);
 
   // Inside the hub, a run seen answering, or started here, says so once when
   // it finishes. A run opened already finished, or one that answered
