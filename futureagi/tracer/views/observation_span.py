@@ -1712,32 +1712,36 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         # A deleted or superseded stored row of the trace is not served, yet
         # the recording verdict of the trace detail and the lists reads every
         # stored row: read their evidence, not their content, as the trace
-        # detail does. A read that fails leaves the span unavailable.
-        span_evidence = TraceSpanEvidence()
-        if getattr(detail_read, "has_unserved_span_rows", False):
-            evidence_key = simulation_recordings.trace_evidence_key(
-                row["project_id"], row["trace_id"]
-            )
-            try:
-                evidence = simulation_recordings.read_trace_evidence(
-                    [evidence_key],
-                    execute=simulation_recordings.evidence_execute,
-                    deadline=read_deadline,
-                )
-            except simulation_recordings.TraceEvidenceUnavailable as exc:
-                from tracer.services.clickhouse.v2.trace_detail_reads import (
-                    TraceDetailReadUnavailable,
-                )
-
-                raise TraceDetailReadUnavailable(
-                    "recording_evidence_unavailable"
-                ) from exc
-            if evidence_key in evidence.strict:
-                span_evidence = TraceSpanEvidence(strict=True)
-            else:
-                span_evidence = TraceSpanEvidence(
-                    elements=tuple(evidence.elements.get(evidence_key, ()))
-                )
+        # detail does, but only where a stored row of the trace can link a
+        # call of the organization (the same gate as the trace detail and the
+        # voice call detail, ``read_detail_trace_evidence``). A read that
+        # fails leaves the span unavailable.
+        gate_rows = [
+            (
+                observation_span.get("span_attributes"),
+                observation_span.get("metadata"),
+                span_resource,
+            ),
+            *(
+                (other["span_attributes"], other["metadata"], other["resource_marks"])
+                for other in trace_spans
+            ),
+        ]
+        if trace_metadata is not None:
+            # One more row with no attributes, as the gate below reads it.
+            gate_rows.append(({}, trace_metadata, None))
+        trace_evidence = simulation_recordings.read_detail_trace_evidence(
+            organization,
+            gate_rows,
+            row["project_id"],
+            row["trace_id"],
+            unserved_rows=bool(getattr(detail_read, "has_unserved_span_rows", False)),
+            deadline=read_deadline,
+            memo=recording_memo,
+        )
+        span_evidence = TraceSpanEvidence(
+            elements=trace_evidence.elements, strict=trace_evidence.strict
+        )
         # Where the evidence read serves the trace in strict mode, or the
         # organization is unknown and a stored row names anything, the span is
         # served with no URL at all, as ``span_for_run`` serves it.

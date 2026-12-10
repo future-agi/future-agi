@@ -64,7 +64,10 @@ withheld. Every withheld trace is served in strict mode: no URL at all
 (``strict_mode_payload``). The read runs only where the organization has any
 simulation call, or is unknown, or a row of the page names a call or a
 simulation mark (``spans_may_link_a_call``); elsewhere each row is gated by
-its own links. A read that fails or runs out of time raises
+its own links. The trace detail, the span detail by its bare id and the voice
+call detail read the evidence of their one trace by that same gate, and only
+where the trace has a stored row they do not serve
+(``read_detail_trace_evidence``). A read that fails or runs out of time raises
 ``TraceEvidenceUnavailable``: no verdict is reached, and the read it serves
 is unavailable rather than served.
 
@@ -1979,6 +1982,75 @@ def read_trace_evidence(
     except Exception as exc:  # noqa: BLE001 - no verdict: the read is unavailable
         logger.warning("trace_evidence_unavailable", error_type=type(exc).__name__)
         raise TraceEvidenceUnavailable("trace evidence unavailable") from exc
+
+
+@dataclass(frozen=True)
+class DetailTraceEvidence:
+    """What the evidence read decided for the one trace of a detail
+    (``read_detail_trace_evidence``).
+
+    ``elements`` are the distinct span tuples of every stored row of the trace
+    (``SpanEvidence``), none where the read did not run or no row names
+    anything; ``strict`` is set where the trace is served in strict mode
+    without a gate verdict (over the evidence bounds, a cap overrun, or more
+    tuples than the read keeps).
+    """
+
+    elements: tuple[SpanEvidence, ...] = ()
+    strict: bool = False
+
+
+def read_detail_trace_evidence(
+    organization,
+    spans: Iterable[tuple[Any, ...]],
+    project_id: Any,
+    trace_id: Any,
+    *,
+    unserved_rows: bool,
+    deadline: ReadDeadline | Callable[[], ReadDeadline],
+    memo: dict | None = None,
+) -> DetailTraceEvidence:
+    """The evidence of every stored row of one trace, for a detail that serves
+    only the latest version of each span: the trace detail, the span detail by
+    its bare id and the voice call detail.
+
+    The read runs only where the trace has a superseded or deleted stored row
+    (``unserved_rows``) and a stored row of it can link a call of
+    ``organization``: ``spans`` are the ``(attributes, metadata)`` pairs or
+    ``(attributes, metadata, resources)`` triples of the rows the detail
+    serves, with the trace row's metadata where it adds one, and one of them
+    names a call or a simulation mark, or else the organization has any
+    simulation run or hosted job, or is unknown (``spans_may_link_a_call``,
+    as the trace lists gate their read; its one query is kept in ``memo``).
+    Elsewhere no statement is sent and nothing is returned.
+
+    ``deadline`` is what is left of the detail's wall, or a function that
+    starts it, called only where the read runs. A read that fails, runs out of
+    time or finds no row of the trace raises ``TraceDetailReadUnavailable``
+    (``recording_evidence_unavailable``), and a lookup of the organization's
+    runs that fails raises ``RecordingLookupUnavailable``: the detail is
+    unavailable either way, never served without the verdict.
+    """
+    if not unserved_rows:
+        return DetailTraceEvidence()
+    if not spans_may_link_a_call(organization, list(spans), memo):
+        return DetailTraceEvidence()
+    from tracer.services.clickhouse.v2.trace_detail_reads import (
+        TraceDetailReadUnavailable,
+    )
+
+    key = trace_evidence_key(project_id, trace_id)
+    try:
+        evidence = read_trace_evidence(
+            [key],
+            execute=evidence_execute,
+            deadline=deadline() if callable(deadline) else deadline,
+        )
+    except TraceEvidenceUnavailable as exc:
+        raise TraceDetailReadUnavailable("recording_evidence_unavailable") from exc
+    if key in evidence.strict:
+        return DetailTraceEvidence(strict=True)
+    return DetailTraceEvidence(elements=tuple(evidence.elements.get(key, ())))
 
 
 def spans_name_a_link(
