@@ -185,9 +185,9 @@ ENVIRONMENT_OWNED_SCENARIO_MESSAGE = (
 
 def _environment_owned(scenario) -> bool:
     """True when a live RL environment registration points at the scenario."""
-    return scenario.hosted_registrations.filter(
-        deleted=False, job__deleted=False
-    ).exists()
+    return bool(
+        scenario.hosted_registrations.filter(deleted=False, job__deleted=False).exists()
+    )
 
 
 def _request_workspace(request):
