@@ -1196,7 +1196,7 @@ def accept_invitation_mail(request, uidb64, token):
                 .filter(organization_id=user.organization_id)
                 .first()
             )
-            if invite is None or user.organization_id != org.pk:
+            if invite is None or org is None or user.organization_id != org.pk:
                 return _gm.bad_request("This invitation has been cancelled or expired.")
             if not invite_token_generator.check_token(user, token, offer=invite):
                 return _gm.bad_request("Invitation link is invalid or has expired.")

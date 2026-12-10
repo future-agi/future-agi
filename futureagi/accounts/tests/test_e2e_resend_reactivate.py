@@ -2118,7 +2118,7 @@ class TestResendAccountIdentity:
 
         assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
         mail.assert_not_called()
-        for offer, level in zip(offers, (Level.MEMBER, Level.OWNER)):
+        for offer, level in zip(offers, (Level.MEMBER, Level.OWNER), strict=True):
             offer.refresh_from_db()
             assert offer.level == level
             assert offer.invited_by == owner

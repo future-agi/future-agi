@@ -380,7 +380,7 @@ class InviteCreateAPIView(APIView):
                         get_error_message("INVITE_WS_ACCESS_FORBIDDEN")
                     )
 
-        targets = {}
+        targets: dict[str, tuple[str, User | None]] = {}
         outcomes = {}
         try:
             for address in dict.fromkeys(e.strip() for e in data["emails"]):
@@ -467,7 +467,7 @@ class InviteCreateAPIView(APIView):
                 )
             return gm.forbidden_response(exc.message)
 
-        result = {"invited": []}
+        result: dict[str, list[str | dict[str, str]]] = {"invited": []}
         for key in targets:
             if key not in outcomes:
                 continue
@@ -536,9 +536,12 @@ class InviteCreateAPIView(APIView):
             and not offers.filter(**offer_key, accepted_by=recipient).exists()
         ):
             raise InviteAddressRefused
-        if recipient.is_active and OrganizationMembership.all_objects.filter(
-            user=recipient, organization=organization, is_active=True, deleted=False
-        ).exists():
+        if (
+            recipient.is_active
+            and OrganizationMembership.all_objects.filter(
+                user=recipient, organization=organization, is_active=True, deleted=False
+            ).exists()
+        ):
             if not allow_active_grant:
                 raise InviteAddressRefused
             if below_admin and not _still_a_member(organization, recipient):
@@ -621,9 +624,12 @@ class InviteCreateAPIView(APIView):
             awaiting_accept=not created,
             allow_active_grant=allow_active_grant,
         )
-        if account.is_active and OrganizationMembership.all_objects.filter(
-            user=account, organization=organization, is_active=True, deleted=False
-        ).exists():
+        if (
+            account.is_active
+            and OrganizationMembership.all_objects.filter(
+                user=account, organization=organization, is_active=True, deleted=False
+            ).exists()
+        ):
             invite.status = InviteStatus.ACCEPTED
             invite.accepted_by = account
             invite.save(update_fields=["status", "accepted_by"])

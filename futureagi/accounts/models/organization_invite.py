@@ -131,7 +131,7 @@ class OrganizationInvite(BaseModel):
             | (
                 ~models.Exists(siblings)
                 & ~models.Exists(other_offers.exclude(pk=models.OuterRef("pk")))
-            )
+            ),
         )
 
     def accept(self, user):

@@ -1069,9 +1069,7 @@ class TestRemovedMemberInvite:
                     django_capture_on_commit_callbacks(execute=True),
                 ):
                     answers[address] = client.post(INVITE_URL, payload, format="json")
-                resend_mails[address] = [
-                    call.args[3] for call in mail.call_args_list
-                ]
+                resend_mails[address] = [call.args[3] for call in mail.call_args_list]
         finally:
             client.stop_workspace_injection()
 
