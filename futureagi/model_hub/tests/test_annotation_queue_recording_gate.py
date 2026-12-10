@@ -48,6 +48,7 @@ from simulate.models import RunTest
 from tracer.models.trace import Trace
 from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
 from tracer.services.clickhouse.v2.span_reader import CHSpan
+from tracer.services.simulation_recordings import TraceEvidence
 from tracer.services.simulation_visibility import (
     RESOURCE_MARK_KEY,
     SIMULATION_RUN_ID_KEY,
@@ -347,6 +348,34 @@ def test_an_item_with_no_recording_verdict_is_not_served(
         raise RuntimeError("trace store unavailable")
 
     monkeypatch.setattr("tracer.services.simulation_recordings.evidence_execute", down)
+
+    if surface == "content":
+        with pytest.raises(SourceRecordingsUnavailable):
+            helpers.resolve_source_content(item)
+        return
+    url = (
+        f"{QUEUE_URL}{queue.id}/export/"
+        if surface == "export"
+        else f"{QUEUE_URL}{queue.id}/items/{item.id}/annotate-detail/"
+    )
+    response = auth_client.get(url)
+
+    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    for recording in ALL_URLS:
+        assert recording not in response.content.decode()
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+def test_a_trace_item_whose_evidence_read_decides_nothing_is_not_served(
+    seed, auth_client, organization, workspace, monkeypatch, surface
+):
+    # The read answers without the trace, neither read nor set aside: the item
+    # has no verdict, as a span's own read of the same answer has none.
+    queue, item, _, _ = seed("trace", _with_docs(linked_attributes(None)))
+    monkeypatch.setattr(
+        "tracer.services.simulation_recordings.read_trace_evidence",
+        lambda *_args, **_kwargs: TraceEvidence(),
+    )
 
     if surface == "content":
         with pytest.raises(SourceRecordingsUnavailable):

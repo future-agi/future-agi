@@ -2013,6 +2013,7 @@ class SourceRecordingGate:
         resource attributes) the trace is read whatever the root names."""
         from model_hub.utils.eval_playground_span_context import (
             TraceSpanEvidence,
+            TraceSpansUnavailable,
             read_trace_spans,
         )
         from tracer.services.simulation_recordings import (
@@ -2038,13 +2039,16 @@ class SourceRecordingGate:
                 execute=evidence_execute,
                 deadline=self._read_deadline(),
             )
-            evidence = (
-                TraceSpanEvidence(strict=True)
-                if evidence_key in read.strict
-                else TraceSpanEvidence(
-                    elements=tuple(read.elements.get(evidence_key, ()))
+            if evidence_key in read.strict:
+                evidence = TraceSpanEvidence(strict=True)
+            elif evidence_key in read.elements:
+                evidence = TraceSpanEvidence(
+                    elements=tuple(read.elements[evidence_key])
                 )
-            )
+            else:
+                # The read decided nothing of the trace: no verdict is reached,
+                # as ``read_trace_spans`` answers the same read.
+                raise TraceSpansUnavailable("span_limit_exceeded")
             self._evidence[key] = evidence
         if evidence is None:
             pairs = [(gated.get("span_attributes"), gated.get("metadata"))]
