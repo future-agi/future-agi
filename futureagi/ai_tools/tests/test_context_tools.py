@@ -238,7 +238,7 @@ class TestReadTaxonomyTool:
     def _eval_template(self, name, owner, organization=None, workspace=None, **extra):
         from model_hub.models.evals_metric import EvalTemplate
 
-        return EvalTemplate.no_workspace_objects.create(
+        template = EvalTemplate.no_workspace_objects.create(
             name=name,
             owner=owner,
             organization=organization,
@@ -246,6 +246,12 @@ class TestReadTaxonomyTool:
             eval_tags=["carry-test"],
             **extra,
         )
+        # save() fills a missing organization and workspace from the active
+        # context; keep the scope each case is about.
+        EvalTemplate._base_manager.filter(pk=template.pk).update(
+            organization=organization, workspace=workspace
+        )
+        return template
 
     def _seed_eval_templates(self, tool_context):
         other_workspace = Workspace.objects.create(
@@ -284,9 +290,7 @@ class TestReadTaxonomyTool:
         assert "zz-system-visible" in result.content
         assert "zz-workspace-visible" in result.content
 
-    def test_read_schema_does_not_include_other_workspace_templates(
-        self, tool_context
-    ):
+    def test_read_schema_does_not_include_other_workspace_templates(self, tool_context):
         self._seed_eval_templates(tool_context)
 
         result = run_tool("read_schema", {"entity_type": "evaluations"}, tool_context)
@@ -315,9 +319,7 @@ class TestReadTaxonomyTool:
         assert "zz-system-visible" in result.content
         assert "zz-workspace-visible" in result.content
 
-    def test_taxonomy_eval_types_excludes_other_workspace_templates(
-        self, tool_context
-    ):
+    def test_taxonomy_eval_types_excludes_other_workspace_templates(self, tool_context):
         self._seed_eval_templates(tool_context)
 
         result = run_tool("read_taxonomy", {"category": "eval_types"}, tool_context)
