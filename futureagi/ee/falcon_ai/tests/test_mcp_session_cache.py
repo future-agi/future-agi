@@ -20,6 +20,7 @@ from ee.falcon_ai.models import MCPConnector
 from ee.falcon_ai.oauth_client import _encode_token
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
+    restored_workspace_context,
     set_workspace_context,
 )
 
@@ -235,6 +236,49 @@ class TestDeclaredConnectorToolNames:
         assert not result.is_error
         calls = [c[2] for c in mcp_server.calls if c[1] == "tools/call"]
         assert calls == ["remember"]
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("use_async", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"enabled_tool_names": ["recall"]},
+        {"discovered_tools": [TOOLS[1]]},
+        {"is_active": False},
+        {"is_verified": False},
+    ],
+    ids=["deselected", "not-discovered", "inactive", "unverified"],
+)
+def test_loaded_tool_checks_current_settings(
+    user, workspace, mcp_server, use_async, change
+):
+    org = user.organization
+    with restored_workspace_context(workspace=workspace, organization=org, user=user):
+        connector = MCPConnector.objects.create(
+            organization=org,
+            workspace=workspace,
+            name="Notes",
+            server_url=SERVER_URL,
+            created_by=user,
+            is_verified=True,
+            discovered_tools=TOOLS,
+            enabled_tool_names=[],
+        )
+        tools = load_mcp_tools(org, workspace)
+        tool = next(t for t in tools if t.name == "mcp_notes_remember")
+        execute = async_to_sync(tool.async_execute) if use_async else tool.execute
+        params = tool.input_model(value=MARKER)
+        context = ToolContext(user=user, organization=org, workspace=workspace)
+
+        assert execute(params, context).content == "stored"
+        mcp_server.calls.clear()
+        MCPConnector.objects.filter(pk=connector.pk).update(**change)
+
+        result = execute(params, context)
+        assert result.is_error
+        assert "no longer available" in result.content
+        assert mcp_server.calls == []
 
 
 @pytest.mark.django_db(transaction=True)
