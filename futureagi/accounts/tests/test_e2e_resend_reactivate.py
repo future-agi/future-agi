@@ -8,7 +8,7 @@ End-to-end tests for:
 """
 
 from datetime import timedelta
-from unittest.mock import DEFAULT, patch
+from unittest.mock import DEFAULT, call, patch
 
 import pytest
 from django.contrib.admin.sites import AdminSite
@@ -1246,9 +1246,13 @@ class TestResendAccountIdentity:
                 INVITE_RESEND_URL, {"invite_id": str(invite.pk)}, format="json"
             )
             build_link.assert_called_once()
-            # The link is the one bound to this offer.
-            assert build_link.call_args.args == (account,)
-            assert build_link.call_args.kwargs["offer"] == invite
+            # The link is bound to the offer when the offer names the
+            # account's own spelling; another spelling gets the plain link.
+            if invite.target_email == account.email:
+                assert build_link.call_args.args == (account,)
+                assert build_link.call_args.kwargs["offer"] == invite
+            else:
+                assert build_link.call_args == call(account)
             mail.assert_not_called()
 
         assert response.status_code == status.HTTP_200_OK
@@ -1892,6 +1896,93 @@ class TestResendAccountIdentity:
             InviteStatus.PENDING,
             sibling.pk,
         )
+
+    def test_sibling_offer_does_not_make_a_never_active_account_wait(
+        self, pending_account, org, owner, default_ws
+    ):
+        admin = self._workspace_admin(org, default_ws)
+        waiting = pending_account("Reader@example.com")
+        sibling = pending_account("reader@example.com")
+        OrganizationMembership.all_objects.create(
+            user=waiting,
+            organization=org,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            is_active=False,
+        )
+        offer = _pending_invite(org, owner, default_ws, sibling.email)
+        OrganizationInvite.objects.filter(pk=offer.pk).update(
+            level=Level.VIEWER, accepted_by=sibling
+        )
+        client = _make_client(admin, default_ws)
+        try:
+            with (
+                patch("accounts.utils.email_helper") as mail,
+                TestCase.captureOnCommitCallbacks(execute=True),
+            ):
+                response = _invite_user(client, [waiting.email], Level.VIEWER)
+        finally:
+            client.stop_workspace_injection()
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+        assert get_error_message("INVITE_MEMBERSHIP_REMOVED") in str(response.json())
+        mail.assert_not_called()
+        membership = OrganizationMembership.all_objects.get(
+            user=waiting, organization=org
+        )
+        assert membership.is_active is False
+        assert not OrganizationInvite.objects.filter(accepted_by=waiting).exists()
+        offer.refresh_from_db()
+        assert (offer.status, offer.accepted_by_id) == (
+            InviteStatus.PENDING,
+            sibling.pk,
+        )
+
+    def test_removal_between_membership_read_and_recheck_is_refused(
+        self, org, default_ws
+    ):
+        from accounts.views import rbac_views
+
+        admin = self._workspace_admin(org, default_ws)
+        member = _make_user(org, "member-race@example.com", "Member", Level.MEMBER)
+        real_lock = rbac_views.lock_account_and_membership
+
+        def removed_before_recheck(organization, account):
+            # An org Admin's removal lands after the active-member read and
+            # before the account lock that re-checks it.
+            OrganizationMembership.all_objects.filter(
+                user=member, organization=organization
+            ).update(is_active=False)
+            return real_lock(organization, account)
+
+        client = _make_client(admin, default_ws)
+        try:
+            with (
+                patch(
+                    "accounts.views.rbac_views.lock_account_and_membership",
+                    side_effect=removed_before_recheck,
+                ),
+                patch("accounts.utils.email_helper") as mail,
+                TestCase.captureOnCommitCallbacks(execute=True),
+            ):
+                response = _invite_user(
+                    client, [member.email], Level.VIEWER, _member_access(default_ws)
+                )
+        finally:
+            client.stop_workspace_injection()
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        result = response.json()["result"]
+        assert member.email not in result["invited"]
+        assert member.email not in result.get("already_members", [])
+        mail.assert_not_called()
+        membership = OrganizationMembership.all_objects.get(
+            user=member, organization=org
+        )
+        assert membership.is_active is False
+        assert not WorkspaceMembership._base_manager.filter(
+            user=member, workspace=default_ws, is_active=True
+        ).exists()
 
     def test_own_offer_keeps_a_waiting_account_invitable_below_admin(
         self, pending_account, org, owner, default_ws
