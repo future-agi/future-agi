@@ -483,9 +483,59 @@ def test_workspace_update_by_a_bound_key_is_refused_before_the_lookup():
     _refused(response)
 
 
-def test_workspace_list_without_an_id_is_unchanged_for_a_bound_key():
-    tenant = Tenant()
+@pytest.fixture(params=["bound", "unbound", "system", "session"])
+def list_caller(request):
+    tenant, client = _caller("bound" if request.param == "session" else request.param)
+    if request.param == "session":
+        client = _session_client(tenant.owner)
+    return request.param, tenant, client
 
-    response = _key_client(tenant.key).get("/accounts/workspaces/")
+
+def test_workspace_list_by_a_bound_key_holds_only_its_own_workspace(list_caller):
+    caller, tenant, client = list_caller
+
+    response = client.get("/accounts/workspaces/")
 
     assert response.status_code == status.HTTP_200_OK, response.data
+    result = response.data["result"]
+    listed = {row["id"] for row in result["workspaces"]}
+    assert result["total"] == len(listed)
+    if caller == "bound":
+        assert listed == {str(tenant.own.id)}
+    else:
+        assert listed == {str(tenant.own.id), str(tenant.other.id)}
+
+
+def test_workspace_list_page_by_a_bound_key_holds_only_its_own_workspace(
+    list_caller,
+):
+    caller, tenant, client = list_caller
+
+    response = client.get("/accounts/workspace/list/")
+
+    assert response.status_code == status.HTTP_200_OK, response.data
+    body = response.content.decode()
+    assert str(tenant.own.id) in body
+    assert (str(tenant.other.id) in body) == (caller != "bound")
+
+
+def test_workspace_create_by_a_bound_key_is_refused(list_caller):
+    caller, tenant, client = list_caller
+    before = tenant.snapshot()
+
+    response = client.post(
+        "/accounts/workspaces/", {"name": "Created workspace"}, format="json"
+    )
+
+    created = Workspace.no_workspace_objects.filter(name="Created workspace")
+    if caller == "bound":
+        _refused(response)
+        # No workspace, and no membership or admin seat in one, was written.
+        assert tenant.snapshot() == before
+        assert not created.exists()
+        assert not WorkspaceMembership._base_manager.filter(
+            workspace__name="Created workspace"
+        ).exists()
+        return
+    assert response.status_code == status.HTTP_201_CREATED, response.data
+    assert created.count() == 1
