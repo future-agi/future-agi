@@ -1,10 +1,6 @@
 import posthog from "posthog-js";
 import logger from "../logger";
-import {
-  CURRENT_ENVIRONMENT,
-  POSTHOG_KEY,
-  POSTHOG_HOST,
-} from "src/config-global";
+import * as configGlobal from "src/config-global";
 import * as sessionReplayPolicy from "src/utils/sessionReplayPolicy";
 import { scrubEmbedSecrets } from "src/sections/omega/embed/telemetry/guard";
 
@@ -46,10 +42,11 @@ import {
   markOrganizationFlagsPending,
 } from "./organizationFlags";
 
-const posthogHost = POSTHOG_HOST || "https://us.i.posthog.com";
-
-// Read at call time: some test suites mock the config module without this value.
-const recordingEnabledByConfig = () => CURRENT_ENVIRONMENT !== "local";
+// Read at call time: some test suites mock the config module without these values.
+const getPosthogHost = () =>
+  configGlobal.POSTHOG_HOST || "https://us.i.posthog.com";
+const recordingEnabledByConfig = () =>
+  configGlobal.CURRENT_ENVIRONMENT !== "local";
 let initialized = false;
 let replayBlocked = false;
 
@@ -79,8 +76,9 @@ export const syncPostHogReplay = (pathname) => {
 };
 
 export const initPostHog = () => {
-  if (initialized || !POSTHOG_KEY) {
-    if (!POSTHOG_KEY) {
+  const posthogKey = configGlobal.POSTHOG_KEY;
+  if (initialized || !posthogKey) {
+    if (!posthogKey) {
       logger.debug(
         "PostHog: VITE_POSTHOG_KEY not set, skipping initialization",
       );
@@ -96,8 +94,8 @@ export const initPostHog = () => {
       typeof window !== "undefined"
         ? isBlockedReplayPath(window.location.pathname)
         : false;
-    posthog.init(POSTHOG_KEY, {
-      api_host: posthogHost,
+    posthog.init(posthogKey, {
+      api_host: getPosthogHost(),
       // 1.360.2 logs/conversations send raw URLs outside before_send. Remote
       // logs config can override its local off switch; veto their script loads.
       prepare_external_dependency_script: (script) =>

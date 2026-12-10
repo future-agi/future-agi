@@ -12,6 +12,8 @@ logger = structlog.get_logger(__name__)
 STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
     {
         "check",
+        # Pricing V2 go-live environment and Stripe read-only check; writes nothing.
+        "check_billing_v2_env",
         "collectstatic",
         # Counts evaluations whose organization does not fit their owner (reads only).
         "count_eval_version_org_stamps",
@@ -72,6 +74,7 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         # release that masks credential headers (a dry-run report of the keys
         # to rotate; --apply masks the stored rows).
         "agentcc_check_key_org",
+        "agentcc_console_run_signer_keys",
         "hosted_gateway_migrate",
         # Post-migration, guarded release DDL for the first prism 0108 body.
         "update_safety_0108",
@@ -137,6 +140,15 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "replace_unedited_demo_rows",
         "register_temporal_schedules",
         "seed_system_evals",
+        # Pricing V2 / ee.cloud billing operator commands (hosted bootstrap/operator mode).
+        "backfill_usage_summary",
+        "create_stripe_products",
+        "generate_invoices",
+        "grandfather_autoreload_consent",
+        "reconcile_usage_from_event_log",
+        "start_usage_consumer",
+        "sync_v2_retention",
+        "update_usage_entries",
         # The one-shot MCP secret migration: --apply writes credentials and
         # config versions, the bare form is a dry run. The deploy step runs
         # --apply, then --check.

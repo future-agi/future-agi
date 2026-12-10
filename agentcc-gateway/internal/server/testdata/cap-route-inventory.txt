@@ -84,7 +84,7 @@ unsupported GET /v1/files/{file_id}
 unsupported GET /v1/files/{file_id}/content
 discovery GET /v1/key
 discovery GET /v1/models
-unsupported GET /v1/models/{model}
+unsupported GET /v1/models/{model...}
 unsupported GET /v1/realtime
 unsupported GET /v1/responses/{id}
 unsupported GET /v1/scheduled

@@ -556,6 +556,6 @@ def restore_composite_as_new_version(
             ),
             choices=copy.deepcopy(locked_version.choices),
             multi_choice=locked_version.multi_choice,
-            make_default=True,
+            set_default=True,
         )
         return new_version

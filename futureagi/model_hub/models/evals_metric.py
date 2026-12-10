@@ -694,6 +694,7 @@ class EvalTemplateVersionManager(models.Manager):
         previous_default_version_id=None,
         restore=False,
         set_default=True,
+        make_default=None,
     ):
         """
         Create a new version for an eval template.
@@ -710,7 +711,10 @@ class EvalTemplateVersionManager(models.Manager):
 
         ``set_default=False`` creates a non-default version (for example, a
         binding-only pin) without replacing the template's active default.
+        ``make_default`` is accepted as a legacy alias for ``set_default``.
         """
+        if make_default is not None:
+            set_default = bool(make_default)
 
         # Resolve snapshot columns from template defaults when caller didn't
         # pass them. Done outside the atomic block — these are just attribute

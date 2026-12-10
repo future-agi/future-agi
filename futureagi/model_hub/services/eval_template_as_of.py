@@ -300,6 +300,6 @@ def save_row_as_first_version(
             user=user,
             organization=template.organization,
             workspace=getattr(template, "workspace", None),
-            make_default=True,
+            set_default=True,
         )
         return version

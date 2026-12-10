@@ -3774,7 +3774,7 @@ class EvalTemplateCreateV2View(APIView):
                         user=request.user,
                         organization=organization,
                         workspace=workspace,
-                        make_default=True,
+                        set_default=True,
                     )
 
             # 9. Return response
@@ -4233,7 +4233,7 @@ def _maybe_save_update_version(
         user=user,
         organization=template.organization,
         workspace=getattr(template, "workspace", None),
-        make_default=True,
+        set_default=True,
     )
 
 
@@ -4837,7 +4837,7 @@ class EvalTemplateVersionCreateView(APIView):
                     user=request.user,
                     organization=organization,
                     workspace=getattr(template, "workspace", None),
-                    make_default=True,
+                    set_default=True,
                 )
 
                 update_fields = _apply_version_snapshot_to_template(template, version)
@@ -5311,7 +5311,7 @@ class RestoreVersionView(APIView):
                         ),
                         choices=copy.deepcopy(source_version.choices),
                         multi_choice=source_version.multi_choice,
-                        make_default=True,
+                        set_default=True,
                     )
 
                     EvalTemplateVersion.objects.filter(
@@ -5724,7 +5724,7 @@ class CompositeEvalCreateView(APIView):
                     user=request.user,
                     organization=organization,
                     workspace=workspace,
-                    make_default=True,
+                    set_default=True,
                 )
 
             response = CompositeCreateResponse(
@@ -6141,7 +6141,7 @@ class CompositeEvalDetailView(APIView):
                     user=request.user,
                     organization=organization,
                     workspace=workspace,
-                    make_default=True,
+                    set_default=True,
                 )
             child_items = [
                 CompositeChildItem(

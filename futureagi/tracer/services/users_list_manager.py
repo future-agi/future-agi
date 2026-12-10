@@ -738,6 +738,23 @@ class UsersListManager:
             }
         )
 
+    def bind_current_facts(self, read: Any) -> None:
+        """Borrow BL01-Q's pin; this manager never issues source authority.
+
+        The owner must retain the pin across the entire request and validate
+        source/remap freshness through publication. Native exact remains default.
+        """
+        from tracer.services.derived_metrics.base_list_current import CurrentFactsRead
+
+        if read is not None and not isinstance(read, CurrentFactsRead):
+            raise TypeError("expected a qualified current-fact read")
+        self._current_facts = read
+
+    def _bind_current_facts(self, builder: UserListQueryBuilderV2) -> None:
+        read = getattr(self, "_current_facts", None)
+        if read is not None:
+            builder.bind_current_facts(read)
+
     def _analytics(self) -> Any:
         """The ClickHouse service for one statement, capped by ``read_wall``.
 

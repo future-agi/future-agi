@@ -32,15 +32,25 @@ class Command(BaseCommand):
         parser.add_argument("--deployment")
         parser.add_argument("--kid")
         parser.add_argument("--public-key", dest="public_key")
+        parser.add_argument("--public-key-file", dest="public_key_file")
         parser.add_argument("--operator")
 
     def handle(self, *args, **options):
         try:
             if options["add"]:
+                public_key = options["public_key"]
+                if not public_key and options.get("public_key_file"):
+                    try:
+                        with open(options["public_key_file"], encoding="utf-8") as fh:
+                            public_key = fh.read()
+                    except OSError as exc:
+                        raise SignerKeyRefused(
+                            f"Could not read public key file: {exc}"
+                        ) from None
                 row = add_key(
                     deployment=options["deployment"],
                     kid=options["kid"],
-                    public_key=options["public_key"],
+                    public_key=public_key,
                     operator=options["operator"],
                 )
                 self.stdout.write(f"added {row.kid} for {row.deployment}")

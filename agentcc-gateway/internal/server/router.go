@@ -27,8 +27,9 @@ type Route struct {
 
 // routePart is a pre-parsed segment of a URL pattern.
 type routePart struct {
-	value   string // literal value, or param name if isParam
-	isParam bool
+	value      string // literal value, or param name if isParam
+	isParam    bool
+	isWildcard bool // true for trailing {name...}, matching one or more segments
 }
 
 // paramRoute is a parametric route with pre-parsed parts.
@@ -52,6 +53,10 @@ type Router struct {
 
 	// Parametric routes indexed by (segment count, method) for fast narrowing.
 	paramIndex map[paramKey][]paramRoute
+
+	// Wildcard parametric routes ending in {name...} (matched after exact
+	// static and fixed-segment parametric routes).
+	wildcardRoutes []paramRoute
 
 	// Routes that opt in to escaped segments are never matched on URL.Path.
 	escapedRoutes []paramRoute
@@ -101,12 +106,16 @@ func (rt *Router) handle(method, pattern, escapedParam string, handler http.Hand
 		return
 	}
 
-	// Parametric route — pre-parse and index by segment count.
+	// Parametric route — pre-parse and index by segment count (or wildcard slice).
 	trimmed := strings.Trim(pattern, "/")
 	rawParts := strings.Split(trimmed, "/")
 	parts := make([]routePart, len(rawParts))
+	hasWildcard := false
 	for i, p := range rawParts {
-		if len(p) > 1 && p[0] == '{' && p[len(p)-1] == '}' {
+		if i == len(rawParts)-1 && len(p) > 4 && p[0] == '{' && strings.HasSuffix(p, "...}") {
+			parts[i] = routePart{value: p[1 : len(p)-4], isParam: true, isWildcard: true}
+			hasWildcard = true
+		} else if len(p) > 1 && p[0] == '{' && p[len(p)-1] == '}' {
 			parts[i] = routePart{value: p[1 : len(p)-1], isParam: true}
 		} else {
 			parts[i] = routePart{value: p}
@@ -116,6 +125,10 @@ func (rt *Router) handle(method, pattern, escapedParam string, handler http.Hand
 	route := paramRoute{method: method, parts: parts, handler: handler, escapedParam: escapedParam}
 	if escapedParam != "" {
 		rt.escapedRoutes = append(rt.escapedRoutes, route)
+		return
+	}
+	if hasWildcard {
+		rt.wildcardRoutes = append(rt.wildcardRoutes, route)
 		return
 	}
 	pk := paramKey{segments: len(parts), method: method}
@@ -194,6 +207,25 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			dispatchParamRoute(route, w, r, params)
 			return
 		}
+	}
+
+	// Phase 2b: Try trailing wildcard parametric routes ({param...}) after
+	// static and exact-segment routes so sibling routes take precedence.
+	for i := range rt.wildcardRoutes {
+		route := &rt.wildcardRoutes[i]
+		if route.method != method {
+			continue
+		}
+		params, ok := matchWildcardParts(route.parts, pathParts)
+		if !ok {
+			continue
+		}
+		if hasUnsafePathParam(params) {
+			models.WriteError(w, models.ErrBadRequest("invalid_path_param", "Path parameter contains disallowed characters"))
+			return
+		}
+		dispatchParamRoute(route, w, r, params)
+		return
 	}
 
 	// Phase 3: Check for method-not-allowed (path matches but different method).
@@ -322,6 +354,11 @@ func (rt *Router) ServesPath(path string) bool {
 			}
 		}
 	}
+	for i := range rt.wildcardRoutes {
+		if _, ok := matchWildcardParts(rt.wildcardRoutes[i].parts, pathParts); ok {
+			return true
+		}
+	}
 	return false
 }
 
@@ -370,7 +407,46 @@ func (rt *Router) isMethodNotAllowed(path, method string, pathParts []string, se
 		}
 	}
 
+	// Check wildcard parametric routes for other methods.
+	for i := range rt.wildcardRoutes {
+		if rt.wildcardRoutes[i].method == method {
+			continue
+		}
+		if _, ok := matchWildcardParts(rt.wildcardRoutes[i].parts, pathParts); ok {
+			return true
+		}
+	}
+
 	return false
+}
+
+// matchWildcardParts matches route parts ending in a trailing wildcard param
+// ({name...}) against one or more path segments.
+func matchWildcardParts(parts []routePart, pathParts []string) (map[string]string, bool) {
+	if len(pathParts) < len(parts) {
+		return nil, false
+	}
+	var params map[string]string
+	for i, part := range parts {
+		if part.isWildcard {
+			if params == nil {
+				params = make(map[string]string, 2)
+			}
+			params[part.value] = strings.Join(pathParts[i:], "/")
+			return params, true
+		}
+		if part.isParam {
+			if params == nil {
+				params = make(map[string]string, 2)
+			}
+			params[part.value] = pathParts[i]
+			continue
+		}
+		if part.value != pathParts[i] {
+			return nil, false
+		}
+	}
+	return params, len(pathParts) == len(parts)
 }
 
 // matchParts matches pre-parsed route parts against path segments.

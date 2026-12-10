@@ -249,9 +249,10 @@ class LangfuseIngestionView(APIView):
 
         # ---- Process all traces ----
         refused = {}
+        failed_trace_ids: set[str] = set()
         if trace_bodies:
             try:
-                refused = _process_traces(
+                refused, failed_trace_ids = _process_traces(
                     trace_bodies=trace_bodies,
                     observation_bodies=observation_bodies,
                     score_bodies=score_bodies,
@@ -271,6 +272,7 @@ class LangfuseIngestionView(APIView):
                 )
             except Exception as e:
                 logger.exception("langfuse_ingestion_processing_failed", error=str(e))
+                failed_trace_ids = set(trace_bodies.keys())
 
         # An event whose id another project already holds was not stored: it
         # moves from successes to errors. The batch keeps its 207 and the
@@ -278,20 +280,39 @@ class LangfuseIngestionView(APIView):
         refused_events = _refused_event_messages(
             refused, trace_events, observation_events, score_events
         )
-        if refused_events:
+        failed_event_ids: set[str] = set()
+        for failed_tid in failed_trace_ids:
+            failed_event_ids.update(trace_events.get(failed_tid, ()))
+            for (tid, _obs_id), eids in observation_events.items():
+                if tid == failed_tid:
+                    failed_event_ids.update(eids)
+            for (tid, _score_id), eids in score_events.items():
+                if tid == failed_tid:
+                    failed_event_ids.update(eids)
+
+        if refused_events or failed_event_ids:
             stored = []
             for success in successes:
-                message = refused_events.get(success["id"])
-                if message is None:
-                    stored.append(success)
-                else:
+                event_id = success["id"]
+                message = refused_events.get(event_id)
+                if message is not None:
                     errors.append(
                         {
-                            "id": success["id"],
+                            "id": event_id,
                             "status": REFUSED_EVENT_STATUS,
                             "message": message,
                         }
                     )
+                elif event_id in failed_event_ids:
+                    errors.append(
+                        {
+                            "id": event_id,
+                            "status": 500,
+                            "message": "Failed to persist trace event.",
+                        }
+                    )
+                else:
+                    stored.append(success)
             successes = stored
 
         return Response({"successes": successes, "errors": errors}, status=207)
@@ -308,18 +329,19 @@ def _process_traces(
 ):
     """Persist grouped trace events into the database.
 
-    Returns ``{langfuse trace id: RefusedRows}`` for every trace with rows the
-    upsert did not store because their ids are already in another project.
+    Returns ``({langfuse trace id: RefusedRows}, failed_trace_ids)`` for every
+    trace with rows the upsert refused or failed to store.
 
     Raises ``SpanIdCheckUnavailable`` at the first trace whose span ids could
     not be checked: nothing of that trace or of the traces after it is stored,
     and the traces before it are.
     """
     refused = {}
+    failed_trace_ids: set[str] = set()
     project = _resolve_project(org, workspace, workspace_id, user)
     if not project:
         logger.error("langfuse_ingestion_no_project", org_id=str(org.id))
-        return refused
+        return refused, set(trace_bodies.keys())
 
     project_id = str(project.id)
 
@@ -330,7 +352,6 @@ def _process_traces(
         trace_count=len(trace_bodies),
     )
 
-    assembled_traces: list[dict] = []
     for langfuse_trace_id, trace_body in trace_bodies.items():
         try:
             # Merge create + update events for the same observation ID so
@@ -360,9 +381,10 @@ def _process_traces(
             # after this one are not tried: each would wait on the same read.
             raise
         except Exception as exc:
+            failed_trace_ids.add(langfuse_trace_id)
             logger.exception(
                 "langfuse_ingestion_trace_failed",
-                trace_id=assembled["id"],
+                trace_id=trace_body.get("id", langfuse_trace_id),
                 error_type=type(exc).__name__,
             )
-    return refused
+    return refused, failed_trace_ids

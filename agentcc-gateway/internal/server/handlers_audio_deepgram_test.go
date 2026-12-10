@@ -57,7 +57,7 @@ func newDeepgramAudioTestServer(t *testing.T, upstream http.HandlerFunc) *Server
 	cost := costplugin.New(true, db.Load, nil, nil)
 	engine := pipeline.NewEngine(authplugin.New(keyStore, true), cost)
 	srv := New(cfg, "", registry, engine, keyStore, nil, nil, nil, db, nil, nil)
-	cost.SetPriceTables(srv.ServedPriceTableName)
+	cost.SetPriceTables(srv.PriceTableName)
 	srv.ready.Store(true)
 	return srv
 }

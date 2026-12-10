@@ -81,6 +81,19 @@ func keyAuthRegisteredRoutes(rt *Router) [][2]string {
 			routes = append(routes, [2]string{route.method, "/" + strings.Join(segments, "/")})
 		}
 	}
+	for _, route := range rt.wildcardRoutes {
+		segments := make([]string, len(route.parts))
+		for i, part := range route.parts {
+			if part.isWildcard {
+				segments[i] = "probe/sub"
+			} else if part.isParam {
+				segments[i] = "probe"
+			} else {
+				segments[i] = part.value
+			}
+		}
+		routes = append(routes, [2]string{route.method, "/" + strings.Join(segments, "/")})
+	}
 	sort.Slice(routes, func(i, j int) bool { return routes[i][1]+routes[i][0] < routes[j][1]+routes[j][0] })
 	return routes
 }

@@ -1798,8 +1798,10 @@ def _ensure_min_duration(audio_bytes: bytes, min_duration_seconds: float) -> byt
         sf.write(wav_buf, y_padded, sr, format="WAV", subtype="PCM_16")
         wav_bytes = wav_buf.getvalue()
 
-        # Explicitly delete large arrays before conversion to free memory
-        del y, y_padded, silence
+        # Explicitly release large arrays before conversion to free memory
+        y = None
+        y_padded = None
+        silence = None
 
         mp3_bytes, _ = convert_to_mp3(wav_bytes)
         return mp3_bytes
@@ -1822,16 +1824,10 @@ def _ensure_min_duration(audio_bytes: bytes, min_duration_seconds: float) -> byt
             except Exception:
                 pass
 
-        # Explicitly delete numpy arrays if they still exist
-        try:
-            if y is not None:
-                del y
-            if y_padded is not None:
-                del y_padded
-            if silence is not None:
-                del silence
-        except Exception:
-            pass
+        # Explicitly release numpy arrays if they still exist
+        y = None
+        y_padded = None
+        silence = None
 
 
 def upload_audio_to_s3(

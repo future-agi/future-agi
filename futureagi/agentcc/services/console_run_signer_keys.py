@@ -10,6 +10,7 @@ import base64
 import re
 
 import structlog
+from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from django.db import connection, transaction
 from django.utils import timezone
@@ -29,9 +30,27 @@ class SignerKeyRefused(ValueError):
 
 
 def _public_key_bytes(encoded):
-    if not isinstance(encoded, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", encoded):
-        raise SignerKeyRefused("The public key must be 32 bytes, base64url.")
-    raw = base64.urlsafe_b64decode(encoded + "=")
+    if not isinstance(encoded, str) or not encoded.strip():
+        raise SignerKeyRefused(
+            "The public key must be 32 bytes base64url or an Ed25519 SPKI PEM."
+        )
+    text = encoded.strip()
+    if "-----BEGIN PUBLIC KEY-----" in text:
+        try:
+            key = serialization.load_pem_public_key(text.encode("ascii"))
+        except (UnicodeEncodeError, ValueError, TypeError):
+            raise SignerKeyRefused("The public key is not a valid PEM Ed25519 key.") from None
+        if not isinstance(key, Ed25519PublicKey):
+            raise SignerKeyRefused("The public key is not an Ed25519 key.")
+        return key.public_bytes(
+            encoding=serialization.Encoding.Raw,
+            format=serialization.PublicFormat.Raw,
+        )
+    if not re.fullmatch(r"[A-Za-z0-9_-]{43}", text):
+        raise SignerKeyRefused(
+            "The public key must be 32 bytes base64url or an Ed25519 SPKI PEM."
+        )
+    raw = base64.urlsafe_b64decode(text + "=")
     try:
         Ed25519PublicKey.from_public_bytes(raw)
     except ValueError:

@@ -126,6 +126,24 @@ func TestCappedUnsupportedSurfacesNeverDispatch(t *testing.T) {
 				}
 			}
 		}
+		for i := range srv.router.wildcardRoutes {
+			if srv.router.wildcardRoutes[i].method != rt.Method {
+				continue
+			}
+			pattern := ""
+			for _, part := range srv.router.wildcardRoutes[i].parts {
+				if part.isWildcard {
+					pattern += "/{" + part.value + "...}"
+				} else if part.isParam {
+					pattern += "/{" + part.value + "}"
+				} else {
+					pattern += "/" + part.value
+				}
+			}
+			if pattern == rt.Pattern {
+				srv.router.wildcardRoutes[i].handler = spy
+			}
+		}
 	}
 	for _, rt := range routes {
 		class := classes[rt.Method+" "+rt.Pattern]

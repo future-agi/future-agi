@@ -38,5 +38,13 @@ func (rt *Router) hasRoute(method, path string) bool {
 			return true
 		}
 	}
+	for i := range rt.wildcardRoutes {
+		if rt.wildcardRoutes[i].method != method {
+			continue
+		}
+		if _, ok := matchWildcardParts(rt.wildcardRoutes[i].parts, pathParts); ok {
+			return true
+		}
+	}
 	return false
 }

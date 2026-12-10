@@ -2270,7 +2270,9 @@ def check_if_dataset_creation_is_allowed(organization, config=None):
 
 
 def check_if_row_limit_reached(organization, row_count):
-    pass
+    # Self-hosted (OSS/EE) has no cloud SaaS subscription row cap.
+    if not DeploymentMode.is_cloud():
+        return True, {}
 
     try:
         create_organization_subscription_if_not_exists(organization)

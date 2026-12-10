@@ -266,7 +266,7 @@ func (h *Handlers) orgScopedModels(r *http.Request) ([]models.ModelObject, bool)
 	return result, true
 }
 
-// GetModel handles GET /v1/models/{model}.
+// GetModel handles GET /v1/models/{model...}.
 func (h *Handlers) GetModel(w http.ResponseWriter, r *http.Request) {
 	modelID := r.URL.Query().Get("model")
 	if modelID == "" {
@@ -275,8 +275,17 @@ func (h *Handlers) GetModel(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if key, orgCfg, scoped := h.modelsScope(r); scoped {
-		for _, m := range h.orgModelObjects(key, orgCfg) {
+		orgModels := h.orgModelObjects(key, orgCfg)
+		for _, m := range orgModels {
 			if m.ID == modelID {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusOK)
+				json.NewEncoder(w).Encode(models.ModelObject{ID: m.ID, Object: m.Object, Created: m.Created, OwnedBy: m.OwnedBy})
+				return
+			}
+		}
+		for _, m := range orgModels {
+			if m.OwnedBy != "" && m.OwnedBy+"/"+m.ID == modelID {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusOK)
 				json.NewEncoder(w).Encode(models.ModelObject{ID: m.ID, Object: m.Object, Created: m.Created, OwnedBy: m.OwnedBy})
@@ -296,12 +305,28 @@ func (h *Handlers) GetModel(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		for _, m := range scopedModels {
+			if m.OwnedBy != "" && m.OwnedBy+"/"+m.ID == modelID {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusOK)
+				json.NewEncoder(w).Encode(m)
+				return
+			}
+		}
 	}
 
 	// Check global registry for non-tenant deployments.
 	allModels := h.registry.ListAllModels()
 	for _, m := range allModels {
 		if m.ID == modelID {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			json.NewEncoder(w).Encode(m)
+			return
+		}
+	}
+	for _, m := range allModels {
+		if m.OwnedBy != "" && m.OwnedBy+"/"+m.ID == modelID {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusOK)
 			json.NewEncoder(w).Encode(m)
