@@ -569,8 +569,11 @@ def validate_declaration(value, risks, registry, path):
     tables = sorted({r["table"] for r in risks if "table" in r})
     classes = sorted({r["risk_class"] for r in risks})
     update = f"{path} UPDATE_SAFETY (see deploy/update/UPDATE_SAFETY.md)"
+    # Name the parent-table locks so the mitigation can plan for them.
+    locks = sorted({f"{r['table']} {r['lock']} (FK from {r['via']})" for r in risks if "lock" in r})
+    locks = f"; locks taken: {locks}" if locks else ""
     if value is None:
-        require(not risks, f"{path}: reviewed declaration required for {classes} on {tables}; safe patterns: {SAFE_PATTERNS}", update)
+        require(not risks, f"{path}: reviewed declaration required for {classes} on {tables}; safe patterns: {SAFE_PATTERNS}{locks}", update)
         return
     fields = {"schema_version", "risk_classes", "tables", "mitigation", "review", "reviewer", "large_volume_rehearsal"}
     closed(value, fields, update)
@@ -585,7 +588,7 @@ def validate_declaration(value, risks, registry, path):
     require(all(re.fullmatch(r"(?:postgres|clickhouse):[A-Za-z_][A-Za-z_0-9]*", table)
                 for table in value["tables"]), f"{path}: invalid tables", update)
     require(set(classes) <= set(value["risk_classes"]) and set(tables) <= set(value["tables"]),
-            f"{path}: declaration does not cover detected tables/classes {tables}/{classes}; safe patterns: {SAFE_PATTERNS}", update)
+            f"{path}: declaration does not cover detected tables/classes {tables}/{classes}; safe patterns: {SAFE_PATTERNS}{locks}", update)
     require(isinstance(value["mitigation"], str) and 30 <= len(value["mitigation"].strip()) <= 2000 and
             isinstance(value["review"], str) and
             re.fullmatch(r"https://github\.com/future-agi/future-agi/pull/[1-9][0-9]*#discussion_r[1-9][0-9]*", value["review"]) and
@@ -606,6 +609,43 @@ def model_table(state, app, model):
     return state.models[key].options.get("db_table", f"{app}_{model.lower()}")
 
 
+# PostgreSQL takes this on the referenced table to add an FK and holds it until
+# the (atomic) migration commits; a new or empty child table does not shorten it.
+FK_PARENT_LOCK = "SHARE ROW EXCLUSIVE"
+
+
+def fk_parents(state, app, model, table, name, field):
+    """(parent table, constraint table) pairs for the FK constraints a new field adds.
+
+    Reads the unrendered ModelState: rendering per CreateModel would slow calibration.
+    """
+    from django.db import connection
+    from django.db.backends.utils import strip_quotes, truncate_name
+    from django.db.migrations.utils import resolve_relation
+    remote = getattr(field, "remote_field", None)
+    if remote is None:
+        return []
+
+    def target(reference):
+        to_app, to_model = resolve_relation(reference, app, model)
+        found = model_table(state, to_app, to_model)  # unresolvable targets fail closed
+        # model_table would name the proxy's own (nonexistent) table, not its concrete one.
+        require(not state.models[(to_app, to_model.lower())].options.get("proxy", False),
+                f"{app}.{model}.{name}: foreign key to proxy model {to_app}.{to_model}",
+                "the migration (target the concrete model) or scripts/check_update_safety.py")
+        return found
+    if getattr(field, "many_to_many", False):
+        # M2M keeps db_constraint on remote_field. An explicit through model's own
+        # CreateModel reports its FKs; an auto-created one references both ends.
+        if remote.through is not None or not getattr(remote, "db_constraint", True):
+            return []
+        through = field.db_table or truncate_name(f"{strip_quotes(table)}_{name}", connection.ops.max_name_length())
+        return [(table, through), (target(remote.model), through)]
+    if not getattr(field, "db_constraint", False):
+        return []
+    return [(target(remote.model), table)]
+
+
 def operation_risks(operation, app, state, registry, fresh=None):
     """Use real Django operation objects + historical ProjectState table options."""
     from django.db import migrations
@@ -619,8 +659,8 @@ def operation_risks(operation, app, state, registry, fresh=None):
             f"unclassified custom migration operation {module}.{kind}", "the migration and scripts/check_update_safety.py (explicit classifier)")
     risks = []
 
-    def add(table, risk):
-        row = {"table": "postgres:" + table, "risk_class": risk, "operation": kind}
+    def add(table, risk, **detail):
+        row = {"table": "postgres:" + table, "risk_class": risk, "operation": kind, **detail}
         if table in pg and table not in fresh and row not in risks:
             risks.append(row)
 
@@ -640,7 +680,17 @@ def operation_risks(operation, app, state, registry, fresh=None):
         if (operation.options.get("managed", True) and not operation.options.get("proxy", False)
                 and table not in historical):
             fresh.add(table)
-        return []
+        if operation.options.get("managed", True) and not operation.options.get("proxy", False):
+            # Shallow state plus the new model resolves self/forward references
+            # without cloning (and re-rendering) the historical apps.
+            from django.db.migrations.state import ProjectState
+            after = ProjectState(dict(state.models), state.real_apps)
+            operation.state_forwards(app, after)
+            for name, field in operation.fields:
+                for parent, via in fk_parents(after, app, operation.name, table, name, field):
+                    # A self-FK or a parent created earlier in this migration is fresh; add() skips it.
+                    add(parent, "constraint", lock=FK_PARENT_LOCK, via="postgres:" + via)
+        return risks
     if isinstance(operation, (migrations.RunPython, migrations.RunSQL)):
         # Both directions must be positively identified as Django's own no-op.
         # Subclasses can override behavior/equality, so are not exempt.
@@ -742,6 +792,12 @@ def operation_risks(operation, app, state, registry, fresh=None):
                             "update the migration/field implementation and scripts/check_update_safety.py") from exc
         if check or getattr(field, "db_constraint", False) or field.primary_key:
             add(table, "constraint")
+        # Outside the try above, so a proxy target keeps its own message. An
+        # unmanaged or proxy model gets no DDL, so its new FK takes no lock.
+        owner = after.models[(app, model.lower())].options
+        if owner.get("managed", True) and not owner.get("proxy", False):
+            for parent, via in fk_parents(after, app, model, table, operation.name, field):
+                add(parent, "constraint", lock=FK_PARENT_LOCK, via="postgres:" + via)
         if getattr(field, "generated", False):
             add(table, "table_rewrite")
         if not field.null and getattr(field, "db_default", NOT_PROVIDED) is NOT_PROVIDED:
