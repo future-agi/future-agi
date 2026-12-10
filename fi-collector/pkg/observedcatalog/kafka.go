@@ -337,7 +337,7 @@ func (c *Consumer) noteHighWatermarks(fetches kgo.Fetches) {
 	}
 	c.lagMu.Lock()
 	defer c.lagMu.Unlock()
-	fetches.EachPartition(func(p kgo.FetchPartition) {
+	fetches.EachPartition(func(p kgo.FetchTopicPartition) {
 		if p.Err != nil || p.HighWatermark < 0 {
 			return
 		}
