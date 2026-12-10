@@ -38,7 +38,7 @@ class ExpectedRefusal(ValueError):
     """
 
 
-def _expected_refusal_reason(error: BaseException) -> Optional[str]:
+def _expected_refusal_reason(error: BaseException) -> str | None:
     """The refusal reason when ``error`` is an expected refusal, else None."""
     if isinstance(error, ExpectedRefusal):
         return str(error)
