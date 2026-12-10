@@ -2,9 +2,9 @@
  * Settings › Plans › Add-ons
  *
  * Two calm horizontal cards under the plan ladder: the Security Pack
- * (Business) and the Sandbox Burst Pack (+50 concurrent sandboxes, Team &
- * Business). Each card shows whether the add-on is on, its price, and one
- * action. Nothing is charged or removed until the user confirms in a dialog.
+ * (Business) and the Dedicated Warm Pool (Team & Business). Each card shows
+ * whether the add-on is on, its price, and one action. Nothing is charged or
+ * removed until the user confirms in a dialog.
  */
 
 import React from "react";
@@ -24,6 +24,7 @@ import CustomDialog from "src/sections/develop-detail/Common/CustomDialog/Custom
 import { resolveCatalogAddons } from "./hostedSandboxPricing";
 
 const TABULAR = { fontVariantNumeric: "tabular-nums" };
+const DEFAULT_WARM_POOL_NAME = "Dedicated Warm Pool";
 
 const PLAN_NAMES = {
   developer: "Developer",
@@ -41,12 +42,40 @@ function securityPackStateFor(plan, active) {
   return "info";
 }
 
-function burstPackStateFor(plan, packs, eligiblePlans) {
+function warmPoolStateFor(plan, pools, eligiblePlans) {
   if (plan === "enterprise") return "included";
   if (plan && eligiblePlans.includes(plan)) {
-    return packs > 0 ? "active" : "available";
+    return pools > 0 ? "active" : "available";
   }
   return "info";
+}
+
+/**
+ * Resolves Pricing V2 add-on catalog metadata with truthful Dedicated Warm
+ * Pool wording matching billing/pricing_v2.py (warm_pools / warm_pool_microvms;
+ * elastic burst concurrency is included on Team & Business at $0 slot fee).
+ */
+function resolveAddonsForDisplay(pricingV2) {
+  const { securityPack, burstPack } = resolveCatalogAddons(pricingV2);
+  const addons = Array.isArray(pricingV2?.addons) ? pricingV2.addons : [];
+  const liveWarmPool = addons.find((a) => a?.key === "sandbox_burst") || null;
+  const liveName =
+    typeof liveWarmPool?.display_name === "string"
+      ? liveWarmPool.display_name.trim()
+      : "";
+  const warmPoolName =
+    liveName && !/concurrent sandboxes/i.test(liveName)
+      ? liveName
+      : DEFAULT_WARM_POOL_NAME;
+
+  return {
+    securityPack,
+    warmPool: {
+      ...burstPack,
+      name: warmPoolName,
+      microVmsPerPool: burstPack.sandboxesPerPack,
+    },
+  };
 }
 
 // ── One add-on card ────────────────────────────────────────────────────────
@@ -205,28 +234,27 @@ export default function AddOnsSection({
   pricingV2,
   onRequest,
 }) {
-  const { securityPack, burstPack } = resolveCatalogAddons(pricingV2);
-  const packCount = warmPools ?? burstPacks ?? 0;
+  const { securityPack, warmPool } = resolveAddonsForDisplay(pricingV2);
+  const poolCount = warmPools ?? burstPacks ?? 0;
   const securityState = securityPackStateFor(plan, securityPackActive);
-  const burstPackState = burstPackStateFor(
+  const warmPoolState = warmPoolStateFor(
     plan,
-    packCount,
-    burstPack.eligiblePlans,
+    poolCount,
+    warmPool.eligiblePlans,
   );
-  const extraSandboxes = packCount * burstPack.sandboxesPerPack;
+  const warmPoolMicroVms = poolCount * warmPool.microVmsPerPool;
 
   let securityStatus = null;
   if (securityState === "included") securityStatus = "Included on Enterprise";
   else if (securityState === "info") securityStatus = "Business add-on";
 
-  let burstPackStatus = null;
-  if (burstPackState === "included")
-    burstPackStatus = "Custom capacity on Enterprise";
-  else if (burstPackState === "info")
-    burstPackStatus = "Team & Business add-on";
-  else if (burstPackState === "active")
-    burstPackStatus = `${packCount} ${packCount === 1 ? "pack" : "packs"} · +${extraSandboxes} concurrent sandboxes · $${(
-      packCount * burstPack.monthlyFeeUsd
+  let warmPoolStatus = null;
+  if (warmPoolState === "included")
+    warmPoolStatus = "Custom capacity on Enterprise";
+  else if (warmPoolState === "info") warmPoolStatus = "Team & Business add-on";
+  else if (warmPoolState === "active")
+    warmPoolStatus = `${poolCount} ${poolCount === 1 ? "pool" : "pools"} · ${warmPoolMicroVms} warm-pool microVMs · $${(
+      poolCount * warmPool.monthlyFeeUsd
     ).toLocaleString("en-US")}/mo`;
 
   return (
@@ -272,18 +300,18 @@ export default function AddOnsSection({
         <AddOnCard
           testId="burst-pack-card"
           icon="solar:layers-linear"
-          name={burstPack.name}
-          description={`Adds +${burstPack.sandboxesPerPack} concurrent sandboxes to your plan's concurrency limit`}
-          priceLabel={burstPack.priceLabel}
-          state={burstPackState}
-          activeLabel={packCount > 1 ? `Active × ${packCount}` : "Active"}
+          name={warmPool.name}
+          description={`Reserves ${warmPool.microVmsPerPool} warm-pool microVMs per pack · elastic burst concurrency is included on your plan ($0 slot fee)`}
+          priceLabel={warmPool.priceLabel}
+          state={warmPoolState}
+          activeLabel={poolCount > 1 ? `Active × ${poolCount}` : "Active"}
           statusText={
-            burstPackStatus ||
-            `Team & Business · stackable up to ${burstPack.maxPacks} packs`
+            warmPoolStatus ||
+            `Team & Business · stackable up to ${warmPool.maxPacks} packs`
           }
-          addLabel="Add Sandbox Burst Pack"
-          removeLabel="Remove Sandbox Burst Pack"
-          canAddMore={packCount < burstPack.maxPacks}
+          addLabel={`Add ${warmPool.name}`}
+          removeLabel={`Remove ${warmPool.name}`}
+          canAddMore={poolCount < warmPool.maxPacks}
           onAdd={() =>
             onRequest({ addon: "concurrency_burst_pack", action: "add" })
           }
@@ -320,12 +348,12 @@ export function AddOnDialog({
   onClose,
   onConfirm,
 }) {
-  const { securityPack, burstPack } = resolveCatalogAddons(pricingV2);
+  const { securityPack, warmPool } = resolveAddonsForDisplay(pricingV2);
   const open = Boolean(request);
   const isSecurity = request?.addon === "security_pack";
   const adding = request?.action === "add";
   const planName = PLAN_NAMES[plan] || "current";
-  const packCount = warmPools ?? burstPacks ?? 0;
+  const poolCount = warmPools ?? burstPacks ?? 0;
 
   let title = "";
   let action = "";
@@ -340,18 +368,18 @@ export function AddOnDialog({
     body =
       "SSO, SCIM, the HIPAA BAA and the other Security Pack controls turn off now, and the pack is no longer on your next invoice.";
   } else if (adding) {
-    const next = packCount + 1;
-    title = `Add Sandbox Burst Pack (${usd(burstPack.monthlyFeeUsd).replace(".00", "")}/mo)`;
-    action = `Add for ${usd(burstPack.monthlyFeeUsd)}/mo`;
-    body = `Adds +${burstPack.sandboxesPerPack} concurrent sandboxes to your ${planName} plan. You'll have ${next} ${next === 1 ? "pack" : "packs"} (+${next * burstPack.sandboxesPerPack} concurrent sandboxes), ${usd(next * burstPack.monthlyFeeUsd)}/mo on your next invoice.`;
+    const next = poolCount + 1;
+    title = `Add ${warmPool.name} (${usd(warmPool.monthlyFeeUsd).replace(".00", "")}/mo)`;
+    action = `Add for ${usd(warmPool.monthlyFeeUsd)}/mo`;
+    body = `Reserves ${warmPool.microVmsPerPool} warm-pool microVMs on your ${planName} plan (elastic burst concurrency is already included at $0 slot fee). You'll have ${next} ${next === 1 ? "pool" : "pools"} (${next * warmPool.microVmsPerPool} warm-pool microVMs), ${usd(next * warmPool.monthlyFeeUsd)}/mo on your next invoice.`;
   } else {
-    const next = Math.max(0, packCount - 1);
-    title = "Remove Sandbox Burst Pack?";
+    const next = Math.max(0, poolCount - 1);
+    title = `Remove ${warmPool.name}?`;
     action = "Remove";
-    body = `Your sandbox concurrency limit drops by ${burstPack.sandboxesPerPack} concurrent sandboxes now. ${
+    body = `Your dedicated warm pool drops by ${warmPool.microVmsPerPool} microVMs now (elastic burst concurrency remains included at $0 slot fee). ${
       next > 0
-        ? `You'll keep ${next} ${next === 1 ? "pack" : "packs"} (+${next * burstPack.sandboxesPerPack} concurrent sandboxes, ${usd(next * burstPack.monthlyFeeUsd)}/mo).`
-        : "No Sandbox Burst Packs will be on your next invoice."
+        ? `You'll keep ${next} ${next === 1 ? "pool" : "pools"} (${next * warmPool.microVmsPerPool} warm-pool microVMs, ${usd(next * warmPool.monthlyFeeUsd)}/mo).`
+        : "No Dedicated Warm Pools will be on your next invoice."
     }`;
   }
 
@@ -382,6 +410,7 @@ AddOnDialog.propTypes = {
     addon: PropTypes.oneOf([
       "security_pack",
       "concurrency_burst_pack",
+      "dedicated_warm_pool",
       "warm_pools",
     ]),
     action: PropTypes.oneOf(["add", "remove"]),

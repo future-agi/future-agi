@@ -7,7 +7,11 @@ import Typography from "@mui/material/Typography";
 import CopyableCommand from "./CopyableCommand";
 import StudioIcon from "./StudioIcon";
 import StudioInstallStep from "./StudioInstallStep";
-import { cliInstallCommand, studioDocsUrl } from "./release-config";
+import {
+  cliInstallCommand,
+  cliNpxDevCommand,
+  studioDocsUrl,
+} from "./release-config";
 import { START, omegaDevCommand } from "./studio-copy";
 
 function Step({ number, children }) {
@@ -46,6 +50,7 @@ Step.propTypes = { number: PropTypes.number, children: PropTypes.node };
 // prints. The Studio guide is linked only once the release sets its address.
 export default function StartOmegaDev({ origin }) {
   const install = cliInstallCommand();
+  const npxCommand = cliNpxDevCommand();
   const docs = studioDocsUrl();
   const first = install ? 2 : 1;
   return (
@@ -62,7 +67,7 @@ export default function StartOmegaDev({ origin }) {
       <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
         {install && (
           <Step number={1}>
-            <StudioInstallStep command={install} />
+            <StudioInstallStep command={install} npxCommand={npxCommand} />
           </Step>
         )}
         <Step number={first}>

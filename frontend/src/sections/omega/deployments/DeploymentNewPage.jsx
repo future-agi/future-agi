@@ -85,23 +85,41 @@ function Wizard({ base, initialBundle = null }) {
   const navigate = useNavigate();
   const [step, setStep] = useHubDraftState("wizard.step", 0);
   const [bundle, setBundle] = useHubDraftState("wizard.bundle", initialBundle);
-  const [settings, setSettings] = useHubDraftState("wizard.settings", () =>
-    base
-      ? {
-          name: base.name,
-          rows: rowsFromEnv(base.env),
-          secretRefs: [...(base.secretRefs || [])],
-          studio: base.studio !== false,
-          scaling: normalizeScaling(base.scaling),
-          tracing: normalizeTracing(base.tracing, base.observe),
-        }
-      : {
-          ...EMPTY_SETTINGS,
-          scaling: { ...DEFAULT_SCALING },
-          tracing: { ...DEFAULT_TRACING },
-          name: initialBundle ? deploymentNameFrom(initialBundle.manifest.name) : "",
-        },
-  );
+  const [settings, setSettings] = useHubDraftState("wizard.settings", () => {
+    if (!base) {
+      return {
+        ...EMPTY_SETTINGS,
+        scaling: { ...DEFAULT_SCALING },
+        tracing: { ...DEFAULT_TRACING },
+        name: initialBundle
+          ? deploymentNameFrom(initialBundle.manifest.name)
+          : "",
+      };
+    }
+    const baseScaling = normalizeScaling(base.scaling);
+    const studio =
+      typeof base.studio === "boolean"
+        ? base.studio
+        : baseScaling.minReplicas >= 1;
+    // Studio runs on replica 0, so reconcile any redeploy state where Studio
+    // is enabled without a warm replica to avoid 409 studio_unreachable.
+    const scaling =
+      studio && baseScaling.minReplicas < 1
+        ? {
+            ...baseScaling,
+            minReplicas: 1,
+            maxReplicas: Math.max(1, baseScaling.maxReplicas),
+          }
+        : baseScaling;
+    return {
+      name: base.name,
+      rows: rowsFromEnv(base.env),
+      secretRefs: [...(base.secretRefs || [])],
+      studio,
+      scaling,
+      tracing: normalizeTracing(base.tracing, base.observe),
+    };
+  });
   const [tracked, setTracked] = useHubDraftState("wizard.tracked", null);
   const canManage = useCanManageDeployments();
   const list = useDeploymentList();

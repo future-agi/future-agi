@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import PropTypes from "prop-types";
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import FormControlLabel from "@mui/material/FormControlLabel";
@@ -167,8 +168,44 @@ export default function SettingsStep({
   existing,
   onChange,
 }) {
+  const [studioNote, setStudioNote] = useState("");
   const set = (patch) => onChange({ ...value, ...patch });
   const noDowntime = useOmegaPart(OMEGA_PART.DEPLOY_NO_DOWNTIME);
+
+  const handleScalingChange = (scaling) => {
+    if (value.studio && (scaling?.minReplicas ?? 0) < 1) {
+      setStudioNote(
+        "Studio page was turned off because scale-to-zero (0 min replicas) stops replica 0. Re-enable Studio to keep 1 warm replica.",
+      );
+      set({ scaling, studio: false });
+      return;
+    }
+    if ((scaling?.minReplicas ?? 0) >= 1 && studioNote.includes("turned off")) {
+      setStudioNote("");
+    }
+    set({ scaling });
+  };
+
+  const handleStudioToggle = (checked) => {
+    const currentScaling = value.scaling || DEFAULT_SCALING;
+    if (checked && (currentScaling.minReplicas ?? 0) < 1) {
+      setStudioNote(
+        "Minimum replicas was raised to 1 because Studio is served by replica 0 and cannot run with scale-to-zero (~$28/mo for 1 warm replica).",
+      );
+      set({
+        studio: true,
+        scaling: {
+          ...currentScaling,
+          minReplicas: 1,
+          maxReplicas: Math.max(1, currentScaling.maxReplicas ?? 1),
+        },
+      });
+      return;
+    }
+    setStudioNote("");
+    set({ studio: checked });
+  };
+
   return (
     <Box
       sx={{ display: "flex", flexDirection: "column", gap: 3, maxWidth: 720 }}
@@ -218,7 +255,7 @@ export default function SettingsStep({
       <ScalingControlsSection
         value={value.scaling || DEFAULT_SCALING}
         problems={checks.scalingProblems}
-        onChange={(scaling) => set({ scaling })}
+        onChange={handleScalingChange}
       />
       <ObserveTracingSection
         value={value.tracing || DEFAULT_TRACING}
@@ -226,42 +263,45 @@ export default function SettingsStep({
         problems={checks.tracingProblems}
         onChange={(tracing) => set({ tracing })}
       />
-      <FormControlLabel
-        control={
-          <Switch
-            checked={value.studio}
-            onChange={(e) => {
-              const checked = e.target.checked;
-              if (checked && (value.scaling?.minReplicas ?? 0) < 1) {
-                set({
-                  studio: true,
-                  scaling: { ...value.scaling, minReplicas: 1 },
-                });
-              } else {
-                set({ studio: checked });
-              }
-            }}
-            inputProps={{ "aria-label": "Serve the Studio page" }}
-          />
-        }
-        label={
-          <Box>
-            <Typography typography="s1" fontWeight="fontWeightMedium">
-              Serve the Studio page
-            </Typography>
-            <Typography typography="s2" color="text.secondary">
-              A page at the deployment&apos;s address where you can run its
-              entries. It asks for the access token.
-            </Typography>
-          </Box>
-        }
-        sx={{
-          alignItems: "flex-start",
-          m: 0,
-          gap: 1,
-          "& .MuiSwitch-root": { mt: -0.5 },
-        }}
-      />
+      <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
+        <FormControlLabel
+          control={
+            <Switch
+              checked={value.studio}
+              onChange={(e) => handleStudioToggle(e.target.checked)}
+              inputProps={{ "aria-label": "Serve the Studio page" }}
+            />
+          }
+          label={
+            <Box>
+              <Typography typography="s1" fontWeight="fontWeightMedium">
+                Serve the Studio page
+              </Typography>
+              <Typography typography="s2" color="text.secondary">
+                A page at the deployment&apos;s address where you can run its
+                entries. It asks for the access token. Requires at least 1 warm
+                replica (enabling Studio raises min replicas from 0 to 1).
+              </Typography>
+            </Box>
+          }
+          sx={{
+            alignItems: "flex-start",
+            m: 0,
+            gap: 1,
+            "& .MuiSwitch-root": { mt: -0.5 },
+          }}
+        />
+        {studioNote && (
+          <Alert severity="info" data-testid="studio-min-replicas-note">
+            {studioNote}
+          </Alert>
+        )}
+        {checks.studioError && (
+          <Alert severity="error" data-testid="studio-scaling-error">
+            {checks.studioError}
+          </Alert>
+        )}
+      </Box>
     </Box>
   );
 }

@@ -105,12 +105,27 @@ export function secretRefsProblem(secretRefs = []) {
   return `Untick ${blocked.join(", ")} to continue: a deployment cannot receive ${blocked.length === 1 ? "it" : "them"}.`;
 }
 
-export function settingsProblems({ name, rows, secretRefs, scaling, tracing }) {
+export function studioProblem(studio, scaling) {
+  if (studio === true && scaling && Number(scaling.minReplicas) < 1) {
+    return "Studio is served by replica 0 and requires at least 1 warm replica. Raise min replicas to 1 or turn Studio off.";
+  }
+  return null;
+}
+
+export function settingsProblems({
+  name,
+  rows,
+  secretRefs,
+  studio,
+  scaling,
+  tracing,
+}) {
   const { env, problems } = envFromRows(rows, secretRefs);
   const nameError = nameProblem(name);
   const secretError = secretRefsProblem(secretRefs);
   const scalingErrors = scaling ? scalingProblems(scaling) : {};
   const tracingErrors = tracing ? tracingProblems(tracing) : {};
+  const studioError = studioProblem(studio, scaling);
   return {
     env,
     nameError,
@@ -118,11 +133,13 @@ export function settingsProblems({ name, rows, secretRefs, scaling, tracing }) {
     secretError,
     scalingProblems: scalingErrors,
     tracingProblems: tracingErrors,
+    studioError,
     ok:
       !nameError &&
       Object.keys(problems).length === 0 &&
       !secretError &&
       Object.keys(scalingErrors).length === 0 &&
-      Object.keys(tracingErrors).length === 0,
+      Object.keys(tracingErrors).length === 0 &&
+      !studioError,
   };
 }

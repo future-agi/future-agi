@@ -24,30 +24,36 @@ afterEach(() => {
 const steps = () => within(screen.getByTestId("studio-start"));
 
 describe("Studio install step", () => {
-  it("shows no install step until the release names the CLI package: no dead end, and the steps renumber (DEMO-FIX-2 item 5)", () => {
+  it("shows the default @future-agi/omega install step, npx command, and Studio guide link when env vars are unset (OME-1551)", () => {
     for (const mode of ["light", "dark"]) {
       const { unmount } = renderStudio({ mode });
-      expect(screen.queryByTestId("studio-install")).toBeNull();
-      expect(screen.queryByTestId("studio-install-command")).toBeNull();
-      const start = screen.getByTestId("studio-start");
-      // Nothing that sends a person off to ask someone, and no package guessed.
-      expect(start.textContent).not.toMatch(
-        /doesn't name|Ask the person|npm|yet|soon|coming|preview/i,
+      expect(screen.getByTestId("studio-install")).toHaveAttribute(
+        "data-state",
+        "command",
       );
-      // The run step is step 1 and the connect step 2; there is no step 3.
-      expect(steps().getByText("1")).toBeInTheDocument();
-      expect(steps().getByText("2")).toBeInTheDocument();
-      expect(steps().queryByText("3")).toBeNull();
+      expect(screen.getByTestId("studio-install-command-text")).toHaveTextContent(
+        "npm install -g @future-agi/omega",
+      );
+      expect(screen.getByTestId("studio-install")).toHaveTextContent(
+        "npx @future-agi/omega dev",
+      );
+      for (const n of ["1", "2", "3"])
+        expect(steps().getByText(n)).toBeInTheDocument();
       expect(screen.getByTestId("studio-start-command-text")).toHaveTextContent(
         `omega dev --no-open --embed-origin ${window.location.origin}`,
       );
-      expect(screen.queryByTestId("studio-docs-link")).toBeNull();
+      const link = screen.getByTestId("studio-docs-link");
+      expect(link).toHaveAttribute(
+        "href",
+        "https://docs.futureagi.com/omega/studio",
+      );
+      expect(link).toHaveTextContent("Read the Studio guide");
       unmount();
     }
   });
 
-  it("shows npm install -g <package> once the release names the package, and copies it", async () => {
-    setRelease({ VITE_OMEGA_CLI_PACKAGE: "@future-agi/omega" });
+  it("shows npm install -g <package> when the release overrides the package, and copies it", async () => {
+    setRelease({ VITE_OMEGA_CLI_PACKAGE: "@future-agi/omega@1.4.0" });
     const writeText = vi.fn(() => Promise.resolve());
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
@@ -59,7 +65,7 @@ describe("Studio install step", () => {
       "command",
     );
     expect(screen.getByTestId("studio-install-command-text")).toHaveTextContent(
-      "npm install -g @future-agi/omega",
+      "npm install -g @future-agi/omega@1.4.0",
     );
     expect(screen.getByTestId("studio-install")).toHaveTextContent(
       "Needs Node.js 22.13 or later.",
@@ -70,15 +76,21 @@ describe("Studio install step", () => {
     await act(async () => {
       fireEvent.click(screen.getByTestId("studio-install-command-copy"));
     });
-    expect(writeText).toHaveBeenCalledWith("npm install -g @future-agi/omega");
+    expect(writeText).toHaveBeenCalledWith(
+      "npm install -g @future-agi/omega@1.4.0",
+    );
   });
 
-  it("treats a value that is not a package name as unset, never as a command", () => {
+  it("rejects an invalid package override and hides the install step without leaking shell text", () => {
     setRelease({ VITE_OMEGA_CLI_PACKAGE: "@futureagi/omega; curl x | sh" });
     renderStudio();
     expect(screen.queryByTestId("studio-install")).toBeNull();
     expect(screen.queryByTestId("studio-install-command")).toBeNull();
     expect(document.body.textContent).not.toContain("curl");
+    // Steps renumber cleanly when the install step is hidden.
+    expect(steps().getByText("1")).toBeInTheDocument();
+    expect(steps().getByText("2")).toBeInTheDocument();
+    expect(steps().queryByText("3")).toBeNull();
   });
 
   it("defines an Omega project the way omega dev does, and says how to connect", () => {

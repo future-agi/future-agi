@@ -8,13 +8,18 @@ import Tab from "@mui/material/Tab";
 import Tabs from "@mui/material/Tabs";
 import Typography from "@mui/material/Typography";
 import LoadingButton from "@mui/lab/LoadingButton";
-import { alpha } from "@mui/material/styles";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "react-router-dom";
 
 import { ConfirmDialog } from "src/components/custom-dialog";
+import { statusColors } from "src/utils/runStatus";
 import { useDeploymentsApi } from "./api/DeploymentsApiContext";
-import { deploymentKeys, useDeployment, useScope } from "./api/queries";
+import {
+  deploymentKeys,
+  useDeployment,
+  useDeploymentHealth,
+  useScope,
+} from "./api/queries";
 import DeployIcon from "./components/DeployIcon";
 import DeploymentErrorState from "./components/DeploymentErrorState";
 import DeploymentsFrame from "./components/DeploymentsFrame";
@@ -29,6 +34,11 @@ import {
   DeploymentTracesPane,
   TestEndpointDialog,
 } from "./detail/DeploymentLiveWorkspace";
+import {
+  MISSING_ENDPOINT_URL_COPY,
+  deriveDeploymentStatus,
+  formatReplicaSummary,
+} from "./lib/deploymentStatus";
 import {
   DEPLOYMENT_TABS,
   deploymentPath,
@@ -50,39 +60,6 @@ const MONO = '"JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace';
 
 const pendingTitle = (id) => `Deployment · ${id}`;
 
-function normalizeReplicaCounts(deployment) {
-  const rawReplicas = deployment?.replicas;
-  if (Array.isArray(rawReplicas)) {
-    const total = rawReplicas.length;
-    const ready =
-      typeof deployment?.readyReplicas === "number"
-        ? deployment.readyReplicas
-        : rawReplicas.filter((r) => {
-            const state = String(r?.state || r?.status || "").toLowerCase();
-            return (
-              state === "live" ||
-              state === "ready" ||
-              state === "running" ||
-              state === "healthy"
-            );
-          }).length;
-    return { ready, total };
-  }
-  const total =
-    typeof rawReplicas === "number" && Number.isFinite(rawReplicas)
-      ? rawReplicas
-      : typeof deployment?.readyReplicas === "number" &&
-          Number.isFinite(deployment.readyReplicas)
-        ? deployment.readyReplicas
-        : 0;
-  const ready =
-    typeof deployment?.readyReplicas === "number" &&
-    Number.isFinite(deployment.readyReplicas)
-      ? deployment.readyReplicas
-      : total;
-  return { ready, total };
-}
-
 function DetailBody({ id, tab }) {
   const navigate = useNavigate();
   const api = useDeploymentsApi();
@@ -90,6 +67,15 @@ function DetailBody({ id, tab }) {
   const scope = useScope();
   const query = useDeployment(id);
   const deployment = query.data;
+  const healthQuery = useDeploymentHealth(
+    id,
+    Boolean(
+      deployment?.id &&
+        deployment?.liveRevision &&
+        !deployment?.stopped &&
+        typeof api?.health === "function",
+    ),
+  );
   const current = DEPLOYMENT_TABS.includes(tab) ? tab : "overview";
 
   const [testOpen, setTestOpen] = useState(false);
@@ -119,27 +105,10 @@ function DetailBody({ id, tab }) {
     );
   }
 
-  const rawStatus = deployment.status ? String(deployment.status).trim() : "";
-  const isLive =
-    !deployment.stopped && rawStatus.toLowerCase() === "live";
-  const healthSignal = String(
-    deployment.health?.status || deployment.healthStatus || "",
-  )
-    .trim()
-    .toLowerCase();
-  const statusLabel = !isLive
-    ? rawStatus || (deployment.stopped ? "Stopped" : "Unknown")
-    : healthSignal === "healthy"
-      ? "Live · Healthy"
-      : healthSignal === "degraded" || healthSignal === "unhealthy"
-        ? `Live · ${healthSignal[0].toUpperCase()}${healthSignal.slice(1)}`
-        : "Live";
-  const { ready: readyReplicas, total: totalReplicas } =
-    normalizeReplicaCounts(deployment);
-  const endpointUrl =
-    typeof deployment.url === "string" && deployment.url.trim()
-      ? deployment.url.trim()
-      : "";
+  const healthProbe = healthQuery.data ?? null;
+  const statusInfo = deriveDeploymentStatus(deployment, healthProbe);
+  const { endpointUrl, canTest } = statusInfo;
+  const replicaSummary = formatReplicaSummary(statusInfo.replicas);
 
   const copyUrl = () => {
     if (!endpointUrl) return;
@@ -202,7 +171,12 @@ function DetailBody({ id, tab }) {
   };
 
   const panels = {
-    overview: <DeploymentOverviewMetrics deployment={deployment} />,
+    overview: (
+      <DeploymentOverviewMetrics
+        deployment={deployment}
+        healthProbe={healthProbe}
+      />
+    ),
     logs: <DeploymentLiveLogs deployment={deployment} />,
     revisions: <DeploymentRevisionsPane deployment={deployment} />,
     runs: <DeploymentTracesPane deployment={deployment} />,
@@ -220,32 +194,33 @@ function DetailBody({ id, tab }) {
           <Chip
             size="small"
             data-testid="deployment-live-status"
-            label={statusLabel}
+            data-status-role={statusInfo.role}
+            data-health-state={statusInfo.health.state}
+            label={statusInfo.label}
             icon={
               <Box
                 component="span"
-                sx={{
+                sx={(theme) => ({
                   width: 7,
                   height: 7,
                   borderRadius: "50%",
                   ml: 1,
-                  bgcolor: isLive ? "success.main" : "warning.main",
-                }}
+                  bgcolor: statusColors(theme, statusInfo.role).solid,
+                })}
               />
             }
-            sx={(theme) => ({
-              fontWeight: 600,
-              bgcolor: alpha(
-                isLive ? theme.palette.success.main : theme.palette.warning.main,
-                0.12,
-              ),
-              color: isLive ? "success.main" : "warning.main",
-            })}
+            sx={(theme) => {
+              const colors = statusColors(theme, statusInfo.role);
+              return {
+                bgcolor: colors.bg,
+                color: colors.fg,
+                border: "1px solid",
+                borderColor: colors.border,
+              };
+            }}
           />
           <QuietTag>{deployment.region || "us-central1"}</QuietTag>
-          <QuietTag testId="deployment-replicas">
-            {readyReplicas}/{totalReplicas} ready
-          </QuietTag>
+          <QuietTag testId="deployment-replicas">{replicaSummary}</QuietTag>
           <QuietTag testId="live-revision">
             {deployment.liveRevision || deployment.revision || "—"}
           </QuietTag>
@@ -270,19 +245,18 @@ function DetailBody({ id, tab }) {
               }}
               data-testid="deployment-endpoint-url"
             >
-              {endpointUrl || "No live endpoint URL yet"}
+              {endpointUrl || MISSING_ENDPOINT_URL_COPY}
             </Typography>
-            {endpointUrl && (
-              <Button
-                size="small"
-                variant="text"
-                onClick={copyUrl}
-                sx={{ minWidth: 0, py: 0, px: 0.5 }}
-                data-testid="deployment-copy-url"
-              >
-                {copiedUrl ? "Copied" : "Copy"}
-              </Button>
-            )}
+            <Button
+              size="small"
+              variant="text"
+              disabled={!endpointUrl}
+              onClick={copyUrl}
+              sx={{ minWidth: 0, py: 0, px: 0.5 }}
+              data-testid="deployment-copy-url"
+            >
+              {copiedUrl ? "Copied" : "Copy"}
+            </Button>
           </Box>
         </>
       }
@@ -292,6 +266,7 @@ function DetailBody({ id, tab }) {
             size="small"
             variant="contained"
             color="primary"
+            disabled={!canTest}
             onClick={() => setTestOpen(true)}
             startIcon={<DeployIcon name="rocket" size={15} />}
             data-testid="deployment-test-endpoint-btn"
@@ -376,6 +351,7 @@ function DetailBody({ id, tab }) {
         open={testOpen}
         onClose={() => setTestOpen(false)}
         deployment={deployment}
+        healthProbe={healthProbe}
       />
 
       <ConfirmDialog

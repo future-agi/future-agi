@@ -33,6 +33,11 @@ import ObserveTracingSection, {
 } from "../components/ObserveTracingSection";
 import ScalingControlsSection from "../components/ScalingControlsSection";
 import { relativeTime } from "../lib/format";
+import {
+  MISSING_ENDPOINT_URL_COPY,
+  deriveDeploymentStatus,
+  formatReplicaSummary,
+} from "../lib/deploymentStatus";
 import { deploymentPath } from "../lib/links";
 import {
   autoInjectedOtlpVars,
@@ -52,7 +57,11 @@ const SAMPLE_PROMPTS = [
   "Draft a concise root-cause update for an enterprise customer.",
 ];
 
-export function TestEndpointPanel({ deployment, compact = false }) {
+export function TestEndpointPanel({
+  deployment,
+  compact = false,
+  healthProbe = null,
+}) {
   const api = useDeploymentsApi();
   const queryClient = useQueryClient();
   const scope = useScope();
@@ -60,10 +69,12 @@ export function TestEndpointPanel({ deployment, compact = false }) {
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
+  const statusInfo = deriveDeploymentStatus(deployment, healthProbe);
+  const { endpointUrl, canTest } = statusInfo;
 
   const invoke = async (overridePrompt) => {
     const text = String(overridePrompt ?? prompt).trim();
-    if (!text || running) return;
+    if (!canTest || !text || running) return;
     setRunning(true);
     setError("");
     const started = performance.now();
@@ -127,17 +138,23 @@ export function TestEndpointPanel({ deployment, compact = false }) {
               Live Endpoint Tester
             </Typography>
             <Typography typography="s3" color="text.secondary">
-              Send a real request to{" "}
-              <Box component="span" sx={{ fontFamily: MONO }}>
-                {deployment.url
-                  ? `POST ${deployment.url}/v1/invoke`
-                  : "Invoke via workspace deployment API (no public URL assigned yet)"}
-              </Box>
+              {endpointUrl ? (
+                <>
+                  Send a real request to{" "}
+                  <Box component="span" sx={{ fontFamily: MONO }}>
+                    {`POST ${endpointUrl}/v1/invoke`}
+                  </Box>
+                </>
+              ) : (
+                MISSING_ENDPOINT_URL_COPY
+              )}
             </Typography>
           </Box>
           <Chip
             size="small"
-            color="success"
+            data-testid="deployment-active-revision-chip"
+            data-status-role={statusInfo.role}
+            color={statusInfo.muiColor}
             variant="outlined"
             label={`Active: ${deployment.liveRevision || deployment.revision || "—"}`}
           />
@@ -150,12 +167,14 @@ export function TestEndpointPanel({ deployment, compact = false }) {
             key={idx}
             size="small"
             variant="outlined"
+            disabled={!canTest || running}
             label={sample.length > 48 ? `${sample.slice(0, 48)}…` : sample}
             onClick={() => {
+              if (!canTest || running) return;
               setPrompt(sample);
               invoke(sample);
             }}
-            sx={{ cursor: "pointer" }}
+            sx={{ cursor: canTest ? "pointer" : "default" }}
           />
         ))}
       </Box>
@@ -174,6 +193,7 @@ export function TestEndpointPanel({ deployment, compact = false }) {
           minRows={2}
           label="Request payload / prompt"
           value={prompt}
+          disabled={!canTest}
           onChange={(e) => setPrompt(e.target.value)}
           inputProps={{ "data-testid": "deployment-invoke-input" }}
           fullWidth
@@ -182,9 +202,10 @@ export function TestEndpointPanel({ deployment, compact = false }) {
           <LoadingButton
             type="submit"
             variant="contained"
+            color="primary"
             size="small"
             loading={running}
-            disabled={!prompt.trim()}
+            disabled={!canTest || !prompt.trim()}
             data-testid="deployment-invoke-submit"
           >
             Send live request
@@ -262,23 +283,36 @@ export function TestEndpointPanel({ deployment, compact = false }) {
 TestEndpointPanel.propTypes = {
   deployment: PropTypes.object.isRequired,
   compact: PropTypes.bool,
+  healthProbe: PropTypes.object,
 };
 
-export function TestEndpointDialog({ open, onClose, deployment }) {
+export function TestEndpointDialog({
+  open,
+  onClose,
+  deployment,
+  healthProbe = null,
+}) {
+  const { endpointUrl } = deriveDeploymentStatus(deployment, healthProbe);
   return (
     <ClosableDialog open={open} onClose={onClose} maxWidth="md" fullWidth>
       <DialogTitle>
         <Typography typography="m1" fontWeight={600}>
           Test Endpoint · {deployment.name}
         </Typography>
-        <Typography typography="s3" color="text.secondary" sx={{ fontFamily: MONO }}>
-          {deployment.url
-            ? `POST ${deployment.url}/v1/invoke`
-            : "Workspace deployment invoke endpoint (no public URL assigned yet)"}
+        <Typography
+          typography="s3"
+          color="text.secondary"
+          sx={{ fontFamily: endpointUrl ? MONO : undefined }}
+        >
+          {endpointUrl ? `POST ${endpointUrl}/v1/invoke` : MISSING_ENDPOINT_URL_COPY}
         </Typography>
       </DialogTitle>
       <DialogContent sx={{ pt: 1 }}>
-        <TestEndpointPanel deployment={deployment} compact />
+        <TestEndpointPanel
+          deployment={deployment}
+          healthProbe={healthProbe}
+          compact
+        />
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2 }}>
         <Button onClick={onClose} variant="outlined" color="inherit" size="small">
@@ -293,44 +327,13 @@ TestEndpointDialog.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
   deployment: PropTypes.object.isRequired,
+  healthProbe: PropTypes.object,
 };
 
-function normalizeReplicaCounts(deployment) {
-  const rawReplicas = deployment?.replicas;
-  if (Array.isArray(rawReplicas)) {
-    const total = rawReplicas.length;
-    const ready =
-      typeof deployment?.readyReplicas === "number"
-        ? deployment.readyReplicas
-        : rawReplicas.filter((r) => {
-            const state = String(r?.state || r?.status || "").toLowerCase();
-            return (
-              state === "live" ||
-              state === "ready" ||
-              state === "running" ||
-              state === "healthy"
-            );
-          }).length;
-    return { ready, total };
-  }
-  const total =
-    typeof rawReplicas === "number" && Number.isFinite(rawReplicas)
-      ? rawReplicas
-      : typeof deployment?.readyReplicas === "number" &&
-          Number.isFinite(deployment.readyReplicas)
-        ? deployment.readyReplicas
-        : 0;
-  const ready =
-    typeof deployment?.readyReplicas === "number" &&
-    Number.isFinite(deployment.readyReplicas)
-      ? deployment.readyReplicas
-      : total;
-  return { ready, total };
-}
-
-export function DeploymentOverviewMetrics({ deployment }) {
+export function DeploymentOverviewMetrics({ deployment, healthProbe = null }) {
   const metrics = deployment.metrics || {};
-  const { ready, total } = normalizeReplicaCounts(deployment);
+  const statusInfo = deriveDeploymentStatus(deployment, healthProbe);
+  const replicaSummary = formatReplicaSummary(statusInfo.replicas);
   const scaling = normalizeScaling(deployment.scaling);
   const tracing = normalizeTracing(deployment.tracing, deployment.observe);
 
@@ -369,7 +372,7 @@ export function DeploymentOverviewMetrics({ deployment }) {
     {
       label: "Active Revision",
       value: String(deployment.liveRevision || deployment.revision || "—"),
-      sub: `${ready}/${total} replicas ready · ${deployment.strategy || "zero-downtime"}`,
+      sub: `${replicaSummary} · ${deployment.strategy || "zero-downtime"}`,
     },
   ];
 
@@ -510,13 +513,14 @@ export function DeploymentOverviewMetrics({ deployment }) {
       </Box>
 
       {/* Inline live Test Endpoint panel */}
-      <TestEndpointPanel deployment={deployment} />
+      <TestEndpointPanel deployment={deployment} healthProbe={healthProbe} />
     </Box>
   );
 }
 
 DeploymentOverviewMetrics.propTypes = {
   deployment: PropTypes.object.isRequired,
+  healthProbe: PropTypes.object,
 };
 
 export function DeploymentLiveLogs({ deployment }) {

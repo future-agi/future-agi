@@ -173,13 +173,16 @@ describe("PricingPage — Plans", () => {
       "+$250/mo",
     );
     expect(within(addons).getByTestId("burst-pack-card")).toHaveTextContent(
-      "Sandbox Burst Pack (+50 concurrent sandboxes)",
+      "Dedicated Warm Pool",
     );
     expect(within(addons).getByTestId("burst-pack-card")).toHaveTextContent(
-      "Adds +50 concurrent sandboxes",
+      "Reserves 50 warm-pool microVMs per pack",
+    );
+    expect(within(addons).getByTestId("burst-pack-card")).toHaveTextContent(
+      "$0 slot fee",
     );
     expect(within(addons).getByTestId("burst-pack-card")).not.toHaveTextContent(
-      /<100ms|always-warm|pinned regional/i,
+      /\+50 concurrent sandboxes|<100ms|always-warm|pinned regional/i,
     );
     expect(within(addons).getByTestId("burst-pack-card")).toHaveTextContent(
       "+$200/mo",
@@ -425,9 +428,8 @@ describe("PricingPage — Plans", () => {
     expect(teamCard).toHaveTextContent("45-day trace history");
 
     const burstCard = screen.getByTestId("burst-pack-card");
-    expect(burstCard).toHaveTextContent(
-      "Sandbox Burst Pack (+75 concurrent sandboxes)",
-    );
+    expect(burstCard).toHaveTextContent("Dedicated Warm Pool");
+    expect(burstCard).toHaveTextContent("Reserves 75 warm-pool microVMs per pack");
     expect(burstCard).toHaveTextContent("+$250/mo");
   });
 
@@ -572,22 +574,22 @@ describe("PricingPage — Plans", () => {
     ).toBeNull();
   });
 
-  it("adds a Sandbox Burst Pack on Team only after confirmation", async () => {
+  it("adds a Dedicated Warm Pool on Team only after confirmation", async () => {
     const { default: PricingPage } = await import("../PricingPage");
     renderWithQuery(<PricingPage />);
 
     const row = await screen.findByTestId("burst-pack-card");
     fireEvent.click(
-      within(row).getByRole("button", { name: "Add Sandbox Burst Pack" }),
+      within(row).getByRole("button", { name: "Add Dedicated Warm Pool" }),
     );
     expect(
-      await screen.findByText("Add Sandbox Burst Pack ($200/mo)"),
+      await screen.findByText("Add Dedicated Warm Pool ($200/mo)"),
     ).toBeInTheDocument();
     expect(screen.getByTestId("addon-dialog")).toHaveTextContent(
-      "Adds +50 concurrent sandboxes to your Team plan",
+      "Reserves 50 warm-pool microVMs on your Team plan",
     );
     expect(screen.getByTestId("addon-dialog")).not.toHaveTextContent(
-      /<100ms|always-warm|pinned regional/i,
+      /\+50 concurrent sandboxes|<100ms|always-warm|pinned regional/i,
     );
     expect(mockPost).not.toHaveBeenCalled();
 
@@ -600,7 +602,7 @@ describe("PricingPage — Plans", () => {
     });
   });
 
-  it("shows active Sandbox Burst Packs via burst_packs alias with a confirmed Remove", async () => {
+  it("shows active Dedicated Warm Pools via burst_packs alias with a confirmed Remove", async () => {
     mockGet.mockResolvedValue(
       withPlan({ current_plan: "business", burst_packs: 2 }),
     );
@@ -609,12 +611,12 @@ describe("PricingPage — Plans", () => {
 
     const row = await screen.findByTestId("burst-pack-card");
     expect(row).toHaveTextContent("Active × 2");
-    expect(row).toHaveTextContent("+100 concurrent sandboxes");
+    expect(row).toHaveTextContent("100 warm-pool microVMs");
     fireEvent.click(
-      within(row).getByRole("button", { name: "Remove Sandbox Burst Pack" }),
+      within(row).getByRole("button", { name: "Remove Dedicated Warm Pool" }),
     );
     expect(
-      await screen.findByText("Remove Sandbox Burst Pack?"),
+      await screen.findByText("Remove Dedicated Warm Pool?"),
     ).toBeInTheDocument();
     expect(mockPost).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
@@ -635,7 +637,7 @@ describe("PricingPage — Plans", () => {
 
     const row = await screen.findByTestId("burst-pack-card");
     expect(row).toHaveTextContent("Active × 3");
-    expect(row).toHaveTextContent("+150 concurrent sandboxes");
+    expect(row).toHaveTextContent("150 warm-pool microVMs");
   });
 
   it("offers no Sandbox Burst Pack action on Developer", async () => {

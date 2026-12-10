@@ -5,8 +5,11 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import {
   CLI_PACKAGE_KEY,
+  DEFAULT_CLI_PACKAGE,
+  DEFAULT_STUDIO_DOCS_URL,
   STUDIO_DOCS_URL_KEY,
   cliInstallCommand,
+  cliNpxDevCommand,
   cliPackageSpec,
   readReleaseValue,
   studioDocsUrl,
@@ -85,15 +88,24 @@ describe("the install command", () => {
     }
   });
 
-  it("reads VITE_OMEGA_CLI_PACKAGE from the runtime config by default", () => {
-    expect(cliInstallCommand()).toBeNull();
-    window.__FUTURE_AGI_CONFIG__ = { [CLI_PACKAGE_KEY]: "@future-agi/omega" };
+  it("defaults to @future-agi/omega when VITE_OMEGA_CLI_PACKAGE is unset and honors runtime overrides (OME-1551)", () => {
+    expect(DEFAULT_CLI_PACKAGE).toBe("@future-agi/omega");
     expect(cliInstallCommand()).toBe("npm install -g @future-agi/omega");
+    expect(cliNpxDevCommand()).toBe("npx @future-agi/omega dev");
+    window.__FUTURE_AGI_CONFIG__ = {
+      [CLI_PACKAGE_KEY]: "@future-agi/omega@1.4.0",
+    };
+    expect(cliInstallCommand()).toBe("npm install -g @future-agi/omega@1.4.0");
+    expect(cliNpxDevCommand()).toBe("npx @future-agi/omega@1.4.0 dev");
   });
 });
 
 describe("the Studio guide link", () => {
-  it("is the https address the release sets", () => {
+  it("defaults to the public Studio guide when unset and honors runtime https overrides (OME-1551)", () => {
+    expect(DEFAULT_STUDIO_DOCS_URL).toBe(
+      "https://docs.futureagi.com/omega/studio",
+    );
+    expect(studioDocsUrl()).toBe("https://docs.futureagi.com/omega/studio");
     expect(studioDocsUrl("https://docs.futureagi.com/studio")).toBe(
       "https://docs.futureagi.com/studio",
     );
