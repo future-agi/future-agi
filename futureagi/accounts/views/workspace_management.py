@@ -105,6 +105,7 @@ from tfc.permissions.utils import can_invite_at_level
 from tfc.settings import settings
 from tfc.settings.settings import ssl
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.base_viewset import has_no_workspace_access
 from tfc.utils.email import email_helper
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
@@ -803,7 +804,9 @@ class UserListAPIView(APIView):
                     )
             else:
                 current_workspace = get_current_workspace()
-                if not current_workspace:
+                # A request authentication marked (no seat in any workspace)
+                # is never placed in the default workspace.
+                if not current_workspace and not has_no_workspace_access(request):
                     try:
                         current_workspace = Workspace.objects.get(
                             organization=organization, is_default=True, is_active=True

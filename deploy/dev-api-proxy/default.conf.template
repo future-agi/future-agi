@@ -57,6 +57,27 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
     }
 
+    # Epoch improvement model calls are non-streaming blocking completions
+    # (AGENT_FIX_MODEL_TIMEOUT_SECONDS defaults to 900s). The generic 30s DEV
+    # timeout cuts Diagnose and Propose calls mid-flight while spending
+    # credits. Only this exact UUID route gets the 960s read window; never
+    # replay this paid POST onto another upstream.
+    location ~ "^/simulate/api/agent-fix-engine/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/v1/chat/completions$" {
+        client_max_body_size 0;
+
+        proxy_pass http://dev_backend;
+        proxy_connect_timeout ${DEV_API_PROXY_CONNECT_TIMEOUT};
+        proxy_read_timeout 960s;
+        proxy_send_timeout ${DEV_API_PROXY_SEND_TIMEOUT};
+        proxy_next_upstream off;
+
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
     location / {
         # Preserve the backend's existing request-size behavior. The bounded
         # edge limit above applies only to OTLP/HTTP ingestion.
