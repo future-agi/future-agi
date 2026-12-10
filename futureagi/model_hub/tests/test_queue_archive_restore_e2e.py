@@ -981,9 +981,7 @@ def test_resolve_default_queue_refuses_archived_and_reuses_as_annotator(
 
 
 @pytest.mark.django_db
-def test_resolve_default_queue_creator_of_new_queue_is_manager(
-    organization, workspace
-):
+def test_resolve_default_queue_creator_of_new_queue_is_manager(organization, workspace):
     project = _create_project(organization, workspace, name="New Default Creator")
     creator = create_workspace_member(organization, workspace, email_prefix="lc-new")
     queue = resolve_default_queue_for_source(

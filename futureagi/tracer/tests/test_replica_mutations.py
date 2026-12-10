@@ -324,12 +324,9 @@ def test_annotate_with_archived_default_queue_reports_failed_label(
     assert response.data["result"]["success_labels"] == []
     queue = AnnotationQueue.all_objects.get(project=project, is_default=True)
     assert queue.deleted is True
-    assert (
-        Score.no_workspace_objects.using("default")
-        .get(observation_span_id=span_id, label=annotation_label, annotator=user)
-        .value
-        == {"text": "accepted"}
-    )
+    assert Score.no_workspace_objects.using("default").get(
+        observation_span_id=span_id, label=annotation_label, annotator=user
+    ).value == {"text": "accepted"}
 
 
 def test_bulk_annotation_annotates_span_created_after_freeze(
