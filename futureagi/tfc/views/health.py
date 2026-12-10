@@ -112,7 +112,8 @@ def _auth_stack_failure() -> str | None:
         if checked_at is None or now - checked_at >= _AUTH_PROBE_RESULT_SECONDS:
             _auth_probe_result["failure"] = _probe_auth_stack()
             _auth_probe_result["checked_at"] = time.monotonic()
-        return _auth_probe_result["failure"]
+        failure: str | None = _auth_probe_result["failure"]
+        return failure
 
 
 class HealthCheckView(APIView):
@@ -151,14 +152,14 @@ class AuthStackHealthView(APIView):
     Returns 200 with the ``auth-stack-ok`` marker when every probe passes,
     and 503 with a fixed body when any fails. Which probe failed is logged,
     never returned. The path does not end in ``login/``, ``token/`` or
-    ``signup/``, so the sign-in IP limits never count or block it. A probe
-    result answers every request to the same process for a few seconds, so
-    a burst of requests costs one round of probes.
+    ``signup/``, so the sign-in IP limits never count or block it.
     """
 
     # authentication_classes is left at the project default on purpose: with
     # no credentials it authenticates no one, as it does for sign-up.
     permission_classes = [AllowAny]
+    # Unthrottled: a probe result answers every request to the same process
+    # for a few seconds, so a burst of requests costs one round of probes.
     throttle_classes = []
     _gm = GeneralMethods()
 
