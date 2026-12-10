@@ -46,6 +46,8 @@ export default function EvaluateTab({
   disabledReason = null,
   canStop = !disabledReason,
   onOpenCall,
+  askFor = null,
+  onAskCallsUsed,
 }) {
   const queryClient = useQueryClient();
   const {
@@ -71,17 +73,35 @@ export default function EvaluateTab({
   const detail = useRunAsk(executionId, openId);
   const open = detail.data?.id === openId ? detail.data : null;
 
+  // Calls ticked in the run's table and handed over open a fresh composer on
+  // them, once: leaving that composer any way (Cancel, a saved result, Ask
+  // again, a launch) lets them go, so coming back to the tab shows the results.
+  const letHandOffGo = () => {
+    if (askFor) onAskCallsUsed?.();
+  };
   const openAsk = (id) => {
+    letHandOffGo();
     setPicked(id);
     setComposing(false);
   };
   // A new composer opens on the mode asked for; asking again from a result
   // opens the mode that made it.
   const compose = (from = null, next = MODES.ASK) => {
+    if (from) letHandOffGo();
     setSeed(from);
     setMode(next);
     setComposing(true);
   };
+  useEffect(() => {
+    if (askFor?.callIds?.length) {
+      setSeed(null);
+      // Ticked calls are asked about with a question, not an evaluation.
+      setMode(MODES.ASK);
+      setComposing(true);
+    }
+  }, [askFor]);
+  // "Ask again" (a seed) never gets the handed-over calls.
+  const selectedIds = seed ? null : askFor?.callIds ?? null;
   const launched = (id) => {
     queryClient.invalidateQueries({ queryKey: runAsksKey(executionId) });
     setSeed(null);
@@ -145,7 +165,10 @@ export default function EvaluateTab({
       {/* ── saved results ── */}
       <Box
         sx={{
-          borderRight: { xs: 0, md: "1px solid" },
+          // Width and style only: a responsive border shorthand resets the colour to the text colour.
+          borderStyle: "solid",
+          borderWidth: 0,
+          borderRightWidth: { md: 1 },
           borderColor: "divider",
           pr: { xs: 0, md: 1.5 },
           minHeight: { md: "calc(100vh - 142px)" },
@@ -267,13 +290,22 @@ export default function EvaluateTab({
             />
           ) : (
             <AskTrialsComposer
-              key={`ask-${seed?.id || "new"}`}
+              key={`ask-${seed?.id || "new"}-${askFor?.seq ?? 0}`}
               executionId={executionId}
               runLabel={runLabel}
               calls={calls}
               initial={seed}
               disabledReason={disabledReason}
-              onCancel={asks.length ? () => setComposing(false) : undefined}
+              onCancel={
+                asks.length
+                  ? () => {
+                      letHandOffGo();
+                      setComposing(false);
+                    }
+                  : undefined
+              }
+              selectedIds={selectedIds}
+              onSelectionUsed={onAskCallsUsed}
               onLaunched={launched}
               onMaybeLaunched={maybeLaunched}
             />
@@ -314,4 +346,12 @@ EvaluateTab.propTypes = {
   // Whether the person may stop an ask. Stopping doesn't wait for the run.
   canStop: PropTypes.bool,
   onOpenCall: PropTypes.func,
+  // Calls ticked in the run's table ({ callIds, seq }); a new seq opens a fresh composer.
+  askFor: PropTypes.shape({
+    callIds: PropTypes.arrayOf(PropTypes.string).isRequired,
+    seq: PropTypes.number.isRequired,
+  }),
+  // Called when the person leaves the hand-off's composer: Cancel, a saved
+  // result, Ask again, or any launch.
+  onAskCallsUsed: PropTypes.func,
 };

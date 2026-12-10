@@ -5,11 +5,20 @@ import re
 import traceback
 import uuid
 from collections import defaultdict
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
 import structlog
-from django.db import IntegrityError, connection, models, transaction
+from django.db import (
+    DatabaseError,
+    IntegrityError,
+    InterfaceError,
+    OperationalError,
+    connection,
+    models,
+    transaction,
+)
 from django.utils import timezone
 
 from model_hub.models.prompt_label import PromptLabel
@@ -28,7 +37,10 @@ from tracer.services.clickhouse.v2.deterministic_id import (
 )
 from tracer.services.trace_investigation import record_trace_notifications
 from tracer.utils.adapters import normalize_span_attributes
-from tracer.utils.otel import bulk_convert_otel_spans_to_observation_spans
+from tracer.utils.otel import (
+    SpanAttributes,
+    bulk_convert_otel_spans_to_observation_spans,
+)
 from tracer.utils.parsers import deserialize_trace_payload
 from tracer.utils.pii_scrubber import PIIScrubError, scrub_pii_in_span_batch
 from tracer.utils.pii_settings import get_pii_settings_for_projects
@@ -78,6 +90,34 @@ def _attribute_value(value: dict[str, Any], int_values: bool) -> Any:
     ):
         return int(raw)
     return raw
+
+
+def _convert_span_attributes(attributes: list[dict[str, Any]]) -> dict[str, Any]:
+    """Convert span attributes, keeping an int ``session.id`` of 0 as an int.
+
+    OTLP JSON (and ``MessageToDict``) carries int64 values as strings, so an
+    int ``session.id`` of 0 would reach the converted dict as ``"0"``, which
+    is a real session id. The shared no-session rule
+    (``tracer.utils.otel.is_no_session``) treats the number 0 as no session,
+    as the collector does for an int attribute, so the int 0 is put back.
+    Every other value keeps the form ``_convert_attributes`` gives it.
+    """
+    converted = _convert_attributes(attributes)
+    # The dict comprehension keeps the last usable entry for a repeated key.
+    for item in reversed(attributes or []):
+        if item.get("key") != SpanAttributes.SESSION_ID or not item.get("value"):
+            continue
+        value = item["value"]
+        type_key = next(iter(value))
+        if type_key in _INT_VALUE_FIELDS:
+            try:
+                is_zero = int(value[type_key]) == 0
+            except (TypeError, ValueError):
+                is_zero = False
+            if is_zero:
+                converted[SpanAttributes.SESSION_ID] = 0
+        break
+    return converted
 
 
 def _format_id(id_str: str) -> str:
@@ -231,7 +271,7 @@ def _is_pk_unique_violation(exc: BaseException, table_name: str) -> bool:
     return constraint == f"{table_name}_pkey"
 
 
-def _bulk_create_with_copy(model: models.Model, objects: list[models.Model]):
+def _bulk_create_with_copy(model: type[models.Model], objects: Sequence[models.Model]):
     """Bulk creates model instances using PostgreSQL's fast COPY command."""
     if not objects:
         return
@@ -527,7 +567,7 @@ def _parse_otel_request(request_data: dict[str, Any]) -> list[dict[str, Any]]:
                     "name": span.get("name"),
                     "start_time": start_time_unix_nano,
                     "end_time": end_time_unix_nano,
-                    "attributes": _convert_attributes(span.get("attributes")),
+                    "attributes": _convert_span_attributes(span.get("attributes")),
                     "events": [
                         {
                             "name": event.get("name"),
@@ -770,6 +810,95 @@ def _prepare_observation_spans_and_trace_updates(
     return spans_to_create, traces_to_update
 
 
+def _database_error_codes(exc: BaseException) -> dict[str, str | None]:
+    """The error's class, SQLSTATE and the column or constraint it names.
+
+    The server's message and context quote the failing value (span input,
+    output or attributes), so neither the message nor the exception is logged.
+    """
+    source = exc if getattr(exc, "diag", None) is not None else exc.__cause__
+    diag = getattr(source, "diag", None)
+    return {
+        "error": type(exc).__name__,
+        "sqlstate": getattr(source, "sqlstate", None),
+        "column": getattr(diag, "column_name", None),
+        "constraint": getattr(diag, "constraint_name", None),
+    }
+
+
+def _insert_spans_with_row_isolation(
+    spans_to_create: list[ObservationSpan],
+    original_exc: BaseException,
+) -> int:
+    """Insert spans after a batch failure, dropping only the unwritable rows.
+
+    COPY is all-or-nothing, so one bad row would otherwise drop the whole
+    batch. The batch is bisected: a chunk that inserts cleanly is kept, a chunk
+    that fails is split and retried, down to the individual bad rows.
+
+    * Every attempt runs in its own savepoint so a failed statement does not
+      abort the caller's transaction.
+    * Only database errors are isolated. Connection-level failures and
+      non-database exceptions propagate unchanged with their traceback.
+    * Each dropped row is logged by its id and its error's codes, never its
+      values.
+    * If no row could be written, ``original_exc`` is re-raised.
+
+    Returns the number of spans persisted.
+    """
+    from psycopg import Error as PgError
+    from psycopg import InterfaceError as PgInterfaceError
+    from psycopg import OperationalError as PgOperationalError
+    from psycopg.errors import UniqueViolation as PgUniqueViolation
+
+    systemic = (
+        OperationalError,
+        InterfaceError,
+        PgOperationalError,
+        PgInterfaceError,
+    )
+    dropped: list[tuple[ObservationSpan, BaseException]] = []
+
+    def _insert_chunk(chunk: list[ObservationSpan]) -> int:
+        try:
+            with transaction.atomic():
+                _bulk_create_with_copy(ObservationSpan, chunk)
+            return len(chunk)
+        except systemic:
+            raise
+        except (DatabaseError, PgError) as e:
+            if len(chunk) > 1:
+                mid = len(chunk) // 2
+                return _insert_chunk(chunk[:mid]) + _insert_chunk(chunk[mid:])
+            if isinstance(
+                e, (IntegrityError, PgUniqueViolation)
+            ) and _is_pk_unique_violation(e, "tracer_observation_span"):
+                # Already stored: nothing to write for this row.
+                return 1
+            dropped.append((chunk[0], e))
+            return 0
+
+    inserted = _insert_chunk(spans_to_create)
+
+    if dropped and inserted == 0:
+        raise original_exc
+
+    for span, exc in dropped:
+        logger.error(
+            "observation_span_dropped_unwritable_row",
+            span_id=str(span.id),
+            **_database_error_codes(exc),
+        )
+    if dropped:
+        logger.error(
+            "observation_span_batch_partially_dropped",
+            dropped_count=len(dropped),
+            inserted_count=inserted,
+            batch_size=len(spans_to_create),
+        )
+    return inserted
+
+
 def _bulk_insert_observation_spans(spans_to_create: list[ObservationSpan]):
     """Sets timestamps and bulk inserts observation spans.
 
@@ -777,6 +906,10 @@ def _bulk_insert_observation_spans(spans_to_create: list[ObservationSpan]):
     a client double-submitting an OTLP batch), the savepoint rolls back and we
     re-insert via bulk_create(ignore_conflicts=True), which emits
     INSERT ... ON CONFLICT DO NOTHING and skips only the duplicate rows.
+
+    Any other database failure falls back to a row-isolating insert so one
+    unwritable span does not drop the rest of the batch. Non-database
+    exceptions propagate unchanged.
     """
     if not spans_to_create:
         return
@@ -789,23 +922,33 @@ def _bulk_insert_observation_spans(spans_to_create: list[ObservationSpan]):
         if not span.updated_at:
             span.updated_at = now
 
+    from psycopg import Error as PgError
     from psycopg.errors import UniqueViolation as PgUniqueViolation
 
     try:
         with transaction.atomic():
             _bulk_create_with_copy(ObservationSpan, spans_to_create)
-    except (IntegrityError, PgUniqueViolation) as e:
-        if not _is_pk_unique_violation(e, "tracer_observation_span"):
-            raise
+    except (DatabaseError, PgError) as e:
+        if not (
+            isinstance(e, (IntegrityError, PgUniqueViolation))
+            and _is_pk_unique_violation(e, "tracer_observation_span")
+        ):
+            _insert_spans_with_row_isolation(spans_to_create, e)
+            return
         logger.warning(
             "observation_span_copy_pk_violation_falling_back",
             batch_size=len(spans_to_create),
         )
-        ObservationSpan.objects.bulk_create(
-            spans_to_create,
-            ignore_conflicts=True,
-            batch_size=500,
-        )
+        try:
+            with transaction.atomic():
+                ObservationSpan.objects.bulk_create(
+                    spans_to_create,
+                    ignore_conflicts=True,
+                    batch_size=500,
+                )
+        except (DatabaseError, PgError) as e2:
+            # Duplicates plus an unwritable row: ON CONFLICT cannot rescue it.
+            _insert_spans_with_row_isolation(spans_to_create, e2)
 
 
 def _bulk_update_traces(

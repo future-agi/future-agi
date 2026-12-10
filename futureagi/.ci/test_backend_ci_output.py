@@ -10,6 +10,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -38,6 +39,233 @@ class BackendOutputTest(unittest.TestCase):
         self.assertIn("--junitxml=junit-${{ matrix.group }}.xml", shard)
 
 
+# A fake `uv run pytest`. The first pass (it has --ci-failed-ids) writes
+# `failed` ids, or no file when `failed` is null, and exits `first`. The retry
+# writes `rows` terminal rows, all of them by default, and exits `retry`. Its
+# rows' labels are cut short, as the receipt cuts long ids.
+FAKE_UV = """\
+import json, os, sys
+
+args = sys.argv[1:]
+assert args[:2] == ["run", "pytest"], args
+case = json.loads(os.environ["FAKE_UV_CASE"])
+with open(os.environ["FAKE_UV_LOG"], "a") as log:
+    log.write(json.dumps(args) + "\\n")
+opts = dict(a.split("=", 1) for a in args if a.startswith("--") and "=" in a)
+if "--ci-failed-ids" in opts:
+    if case["failed"] is not None:
+        with open(opts["--ci-failed-ids"], "w") as out:
+            out.writelines(f"t.py::test_{i}\\n" for i in range(case["failed"]))
+    sys.exit(case["first"])
+ids = open(next(a[1:] for a in args if a.startswith("@"))).read().splitlines()
+rows = case.get("rows", len(ids))
+if rows is not None:
+    with open(opts["--ci-terminal-ids"], "w") as out:
+        out.writelines(
+            json.dumps([f"k{i}", nodeid[:4], [["call", "passed"]]]) + "\\n"
+            for i, nodeid in enumerate(ids[:rows])
+        )
+sys.exit(case["retry"])
+"""
+
+
+class ShardRetryTest(unittest.TestCase):
+    """Runs the Run shard step's own bash against a fake uv, git and sha256sum."""
+
+    # The step's only expressions, with the values of a hosted main shard.
+    EXPRESSIONS = {
+        "matrix.group": "1",
+        "matrix.suite == 'metrics' && 1500 || 600": "600",
+        "github.event_name == 'push' && github.ref == 'refs/heads/dev' && "
+        "'--store-durations' || ''": "",
+    }
+
+    @classmethod
+    def setUpClass(cls):
+        workflow = (ROOT / ".github/workflows/backend-ci.yml").read_text()
+        step = workflow.split("      - name: Run shard\n", 1)[1]
+        block = re.search(r"^        run: \|\n((?:(?:          .*)?\n)+)", step, re.M)
+        cls.script = re.sub(
+            r"\$\{\{ (.*?) \}\}",
+            lambda found: cls.EXPRESSIONS[found.group(1)],
+            textwrap.dedent(block.group(1)),
+        )
+
+    def run_step(self, env=None, **case):
+        temp = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        bin_dir, work, runner = temp / "bin", temp / "work", temp / "runner"
+        for path in (bin_dir, work, runner):
+            path.mkdir()
+        (bin_dir / "uv").write_text(f"#!{sys.executable} -I\n{FAKE_UV}")
+        (bin_dir / "git").write_text('#!/bin/sh\necho "$GITHUB_SHA"\n')
+        (bin_dir / "sha256sum").write_text("#!/bin/sh\necho '0  -'\n")
+        for stub in bin_dir.iterdir():
+            stub.chmod(0o755)
+        (runner / "backend-setup-start").write_text("0\n")
+        (work / "step.sh").write_text(self.script)
+        env = {
+            "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            "FAKE_UV_CASE": json.dumps(case),
+            "FAKE_UV_LOG": str(temp / "uv.log"),
+            "RUNNER_TEMP": str(runner),
+            "GITHUB_STEP_SUMMARY": str(temp / "summary"),
+            "GITHUB_SHA": "c" * 40,
+            "GITHUB_RUN_ID": "1",
+            "GITHUB_RUN_ATTEMPT": "1",
+            "IS_INTERNAL_RUN": "false",
+            "TEMPORAL_TEST_SERVER": "temporal",
+            "PYTEST_MARKERS": "not e2e",
+            "SUITE": "main",
+            "GROUP": "1",
+            "SHARDS": "{}",
+            "SUITE_MARKERS": "not metrics",
+            "SUITE_SPLITS": "2",
+            "DB_KEY": "db",
+            "PYTHONPATH": ".ci",
+            **(env or {}),
+        }
+        # The runner's own shell: bash --noprofile --norc -eo pipefail {0}.
+        result = subprocess.run(
+            ["bash", "--noprofile", "--norc", "-eo", "pipefail", "step.sh"],
+            cwd=work,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        calls = [
+            json.loads(line) for line in (temp / "uv.log").read_text().splitlines()
+        ]
+        flaky = work / "flaky-tests-main-1.json"
+        summary = temp / "summary"
+        return (
+            result,
+            calls,
+            json.loads(flaky.read_text()) if flaky.exists() else None,
+            summary.read_text() if summary.exists() else "",
+        )
+
+    def test_a_first_pass_that_passes_is_not_retried(self):
+        result, calls, flaky, _ = self.run_step(first=0, failed=0, retry=0)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(calls), 1)
+        self.assertIsNone(flaky)
+
+    def test_pytest_workers_run_only_the_first_pass(self):
+        for workers, expected in (("", []), ("0", []), ("4", ["-n", "4"])):
+            with self.subTest(workers=workers):
+                result, calls, _flaky, summary = self.run_step(
+                    env={"WORKERS": workers}, first=1, failed=1, retry=0
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                first, retry = calls
+                at = first.index("-n") if "-n" in first else len(first)
+                self.assertEqual(first[at : at + 2], expected)
+                if expected:
+                    self.assertEqual(
+                        first[at + 2 : at + 5],
+                        ["--max-worker-restart=0", "--dist", "worksteal"],
+                    )
+                    self.assertIn("Pytest workers: 4\n", summary)
+                self.assertEqual(retry[retry.index("-n") + 1], "0")
+                self.assertEqual(retry.count("-n"), 1)
+
+    def test_failed_tests_that_pass_on_retry_pass_the_shard_and_are_recorded(self):
+        for failed in (1, 10):
+            with self.subTest(failed=failed):
+                result, calls, flaky, summary = self.run_step(
+                    first=1, failed=failed, retry=0
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                ids = [f"t.py::test_{i}" for i in range(failed)]
+                retry = calls[1]
+                self.assertEqual(len(calls), 2)
+                self.assertEqual(retry[retry.index("-n") + 1], "0")
+                self.assertNotIn("--splits", retry)
+                self.assertEqual(
+                    flaky,
+                    {
+                        "suite": "main",
+                        "group": 1,
+                        "sha": "c" * 40,
+                        "passed_on_retry": ids,
+                    },
+                )
+                self.assertIn(f"### Passed on retry (flaky): {failed}\n", summary)
+                self.assertIn("\n".join(ids), summary)
+
+    def test_the_shard_fails_unless_every_retried_test_passes(self):
+        cases = {
+            "the retry fails": {"first": 1, "failed": 2, "retry": 1},
+            "the retry selects fewer tests": {
+                "first": 1,
+                "failed": 2,
+                "retry": 0,
+                "rows": 1,
+            },
+            "the retry records nothing": {
+                "first": 1,
+                "failed": 2,
+                "retry": 0,
+                "rows": None,
+            },
+        }
+        for name, case in cases.items():
+            with self.subTest(name):
+                result, calls, flaky, summary = self.run_step(**case)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(len(calls), 2)
+                self.assertIsNone(flaky)
+                self.assertNotIn("Passed on retry", summary)
+
+    def test_impact_data_is_recorded_only_when_asked_and_only_on_the_first_pass(self):
+        def impact_args(call):
+            return [arg for arg in call if arg.startswith("--ci-impact-map")]
+
+        _result, calls, _flaky, _summary = self.run_step(first=1, failed=1, retry=1)
+        self.assertEqual([impact_args(call) for call in calls], [[], []])
+        result, calls, _flaky, _summary = self.run_step(
+            env={"CI_IMPACT_MAP": "record"}, first=1, failed=1, retry=1
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        first, retry = (impact_args(call) for call in calls)
+        self.assertEqual(len(first), 1)
+        self.assertTrue(first[0].endswith("/impact-data/impact.json"), first)
+        self.assertEqual(retry, [])
+        # The step asks for it on dev pushes only.
+        step = self.script_step()
+        self.assertIn(
+            "CI_IMPACT_MAP: ${{ github.event_name == 'push' && github.ref == "
+            "'refs/heads/dev' && 'record' || '' }}\n",
+            step,
+        )
+
+    @staticmethod
+    def script_step():
+        workflow = (ROOT / ".github/workflows/backend-ci.yml").read_text()
+        return workflow.split("      - name: Run shard\n", 1)[1].split(
+            "        run: |", 1
+        )[0]
+
+    def test_only_a_finished_session_with_one_to_ten_failures_is_retried(self):
+        cases = {
+            # More failures are a break, not a flake.
+            "11 failures": ({"first": 1, "failed": 11, "retry": 0}, 1),
+            # The hang watchdog ends the process before the file is written.
+            "no failed-ids file": ({"first": 1, "failed": None, "retry": 0}, 1),
+            # Exit 1 with nothing failed (a collection error) has nothing to retry.
+            "no failed tests": ({"first": 1, "failed": 0, "retry": 0}, 1),
+            # Interrupted, internal or usage errors keep their own exit code.
+            "exit 2": ({"first": 2, "failed": 1, "retry": 0}, 2),
+        }
+        for name, (case, code) in cases.items():
+            with self.subTest(name):
+                result, calls, flaky, _ = self.run_step(**case)
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertEqual(len(calls), 1)
+                self.assertIsNone(flaky)
+
+
 class QueueRunnerTest(unittest.TestCase):
     # The GCE pool's runner group admits only the trusted reusable workflow
     # (future-agi/ci-runner-workflows) at one full commit SHA. No job defined
@@ -62,6 +290,7 @@ class QueueRunnerTest(unittest.TestCase):
     HOSTED = (
         "!cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && "
         "needs.changes.outputs.backend == 'true' && "
+        "(github.event_name != 'pull_request' || !github.event.pull_request.draft) && "
         "(needs.gce.result == 'skipped' || needs.gce.result == 'success' && needs.gce.outputs.leg == 'hosted')"
     )
 
@@ -435,12 +664,113 @@ class QueueRunnerTest(unittest.TestCase):
                 # The backend shards' off-pool guard also runs on any
                 # self-hosted runner: a check of where it runs, not a request.
                 text = text.replace("runner.environment == 'self-hosted'", "")
+                # A YAML comment requests nothing. devflow-train.yml documents its
+                # runner variable in comments; that variable never applies to a
+                # pull request (test_devflow_train.py RunnerChoice pins the guard).
+                text = "\n".join(
+                    line
+                    for line in text.splitlines()
+                    if not line.lstrip().startswith("#")
+                )
                 # A runner label, not prose (release notes mention self-hosted installs).
                 self.assertNotRegex(
                     text,
                     r"runs-on:[^\n]*self-hosted|['\"]self-hosted['\"]|\[\s*self-hosted",
                     path.name,
                 )
+
+
+class ImpactMapTest(unittest.TestCase):
+    """Coverage-based selection in log mode: nothing it adds decides a check."""
+
+    jobs = QueueRunnerTest.jobs
+    text = staticmethod(QueueRunnerTest.text)
+    condition = staticmethod(QueueRunnerTest.condition)
+    permissions = staticmethod(QueueRunnerTest.permissions)
+
+    def steps(self, job):
+        return {
+            re.search(r"name: ([^\n]+)", step)[1]: step
+            for step in re.split(r"(?m)^      - ", self.jobs()[job])[1:]
+            if re.search(r"name: ([^\n]+)", step)
+        }
+
+    def test_no_required_job_needs_the_impact_jobs(self):
+        jobs = self.jobs()
+        gate = jobs["backend-tests"]
+        self.assertNotIn("impact", gate)
+        self.assertNotIn("timings", gate)
+        for job, body in jobs.items():
+            needs = re.search(r"^    needs:([^\n]*(?:\n      [^\n]*)*)", body, re.M)
+            if needs:
+                self.assertNotIn("impact-log", needs[1], job)
+        # The job sits before the gate, whose script runs to the end of the file.
+        names = list(jobs)
+        self.assertLess(names.index("impact-log"), names.index("backend-tests"))
+
+    def test_the_log_job_runs_only_in_log_mode_and_never_fails_the_run(self):
+        body = self.jobs()["impact-log"]
+        self.assertIn("\n    continue-on-error: true\n", body)
+        condition = self.condition(body)
+        for term in (
+            "!cancelled()",
+            "vars.BACKEND_IMPACT_MODE == 'log'",
+            "github.event_name == 'pull_request'",
+            "github.base_ref == 'dev'",
+            "github.event.pull_request.head.repo.full_name == github.repository",
+            "github.workflow == 'Backend CI'",
+        ):
+            self.assertIn(term, condition)
+        self.assertEqual(
+            self.permissions(body), {"contents": "read", "actions": "read"}
+        )
+        # The base's blob of the rule, never the pull request's.
+        log = self.steps("impact-log")["Log what each selection arm would skip"]
+        self.assertIn('git show "$policy:.github/scripts/ci_impact.py"', log)
+        # It imports the same base's ci_scope.py, written beside it.
+        self.assertIn(
+            'git show "$policy:.github/scripts/ci_scope.py"'
+            ' > "$RUNNER_TEMP/impact-policy/ci_scope.py"\n',
+            log,
+        )
+        self.assertIn(
+            'python3 -I "$RUNNER_TEMP/impact-policy/ci_impact.py" log \\\n', log
+        )
+        self.assertNotIn("python3 -I .github/scripts/ci_impact.py", log)
+
+    def test_the_shards_record_and_upload_on_dev_pushes_only(self):
+        upload = self.steps("test")["Upload impact data (dev pushes only)"]
+        self.assertIn(
+            "if: github.event_name == 'push' && github.ref == 'refs/heads/dev'\n",
+            upload,
+        )
+        # A recorder that wrote nothing never fails the shard.
+        self.assertIn("if-no-files-found: ignore\n", upload)
+        self.assertIn(
+            "name: impact-data-${{ matrix.suite }}-${{ matrix.group }}\n", upload
+        )
+
+    def test_the_map_is_published_after_the_timings_and_never_fails_the_job(self):
+        steps = self.steps("timings")
+        names = list(steps)
+        impact = names[
+            names.index("Save merged timings for refs outside the dev cache scope")
+            + 1 :
+        ]
+        self.assertEqual(
+            impact,
+            [
+                "Fetch the shards' impact data",
+                "Merge the impact map (every planned leg or none)",
+                "Save the impact map",
+            ],
+        )
+        for name in impact:
+            self.assertIn("continue-on-error: true\n", steps[name], name)
+        self.assertIn("if: needs.test.result == 'success'\n", steps[impact[0]])
+        self.assertIn("futureagi/.ci/merge_impact_map.py", steps[impact[1]])
+        self.assertIn("name: test-impact-map\n", steps[impact[2]])
+        self.assertIn("retention-days: 14\n", steps[impact[2]])
 
 
 class MetricsShardTest(unittest.TestCase):
@@ -547,7 +877,8 @@ class ExtendedOverlayTest(unittest.TestCase):
     def test_internal_backend_runs_select_the_whole_directory(self):
         self.assertIn(
             "    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success'"
-            " && needs.changes.outputs.backend == 'true' && needs.changes.outputs.internal == 'true' }}\n",
+            " && needs.changes.outputs.backend == 'true' && needs.changes.outputs.internal == 'true'"
+            " && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}\n",
             self.job,
         )
         self.assertNotIn("        extended-overlay,\n", self.gate.split("    if:")[0])

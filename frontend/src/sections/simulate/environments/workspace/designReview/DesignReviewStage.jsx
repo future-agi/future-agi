@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
 import {
+  Alert,
   Box,
   Button,
   Stack,
@@ -37,6 +38,7 @@ import ReviewSection from "./ReviewSection";
 import ReviewLine from "./ReviewLine";
 import ReviewBrief, { ReviewBanner } from "./ReviewBrief";
 import ReviewSources from "./ReviewSources";
+import { sourceAcceptanceErrorMessage } from "../sources/importSourceReview";
 import ToolChip from "./ToolChip";
 import RuleEditor from "./RuleEditor";
 import RemovedList, { undoActionSx as actionSx } from "./RemovedList";
@@ -177,6 +179,7 @@ export default function DesignReviewStage({ envId, sources = null }) {
   const actors = review.actors || [];
   const pending = kept(review.unsupported);
   const leftOut = (review.unsupported || []).filter((one) => one.removed);
+  const untestableRules = kept(review.untestable_rules);
   const removed = removedItems(review);
   const pendingNames = new Set(pending.map((one) => one.tool));
   const mapTools = tools.filter((tool) => !pendingNames.has(tool.name));
@@ -569,6 +572,12 @@ export default function DesignReviewStage({ envId, sources = null }) {
 
       {blocker && <ReviewBanner {...blocker} />}
 
+      {sourceReview?.acceptance_error && (waiting || retryAccept) && (
+        <Alert severity="error" sx={{ mt: 2 }}>
+          {sourceAcceptanceErrorMessage(sourceReview.acceptance_error)}
+        </Alert>
+      )}
+
       <ReviewBrief
         brief={review.brief}
         sourceCount={sources?.items?.length || 0}
@@ -619,6 +628,55 @@ export default function DesignReviewStage({ envId, sources = null }) {
               );
             })}
           </ReviewSection>
+        </Box>
+      )}
+
+      {untestableRules.length > 0 && (
+        <Box
+          role="alert"
+          sx={{
+            mt: 3,
+            border: "1px solid",
+            borderColor: "status.warning.border",
+            borderRadius: 1,
+            bgcolor: "status.warning.bg",
+            px: 1.5,
+            py: 1.25,
+          }}
+        >
+          <Stack
+            direction="row"
+            alignItems="center"
+            spacing={1}
+            sx={{ mb: 0.75 }}
+          >
+            <Iconify
+              icon="solar:danger-triangle-linear"
+              width={16}
+              sx={{ color: "status.warning.fg", flexShrink: 0 }}
+            />
+            <Typography sx={{ typography: "m3", fontWeight: 500 }}>
+              {REVIEW_COPY.untestableRulesNotice(untestableRules.length)}
+            </Typography>
+          </Stack>
+          <Stack spacing={0.5} sx={{ pl: 3 }}>
+            {untestableRules.map((one, idx) => (
+              <Box key={one.id || `${one.text}-${idx}`}>
+                <Typography
+                  component="span"
+                  sx={{ typography: "s1", fontWeight: 500 }}
+                >
+                  {one.text}
+                </Typography>
+                <Typography
+                  component="span"
+                  sx={{ typography: "s1", color: "text.secondary", ml: 0.75 }}
+                >
+                  {one.reason || REVIEW_COPY.untestableReasonFallback}
+                </Typography>
+              </Box>
+            ))}
+          </Stack>
         </Box>
       )}
 
