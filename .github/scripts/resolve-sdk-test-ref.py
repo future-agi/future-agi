@@ -26,7 +26,7 @@ PACKAGE_JSON = "typescript/futureagi/package.json"
 # release-please uses this head in every repository, so the SDK has its own,
 # unrelated pending release branch of the same name.
 RELEASE_HEAD = re.compile(r"release-please--\S+")
-POINTER = re.compile(r"release/dev-[0-9a-f]{9}")
+POINTER = re.compile(r"release/dev-[0-9a-f]{9}|release/v[0-9]+\.[0-9]+")
 Mode = Literal["named", "explicit", "pinned"]
 Probe = Callable[[str, Mode], tuple[str, list[str]] | None]
 
