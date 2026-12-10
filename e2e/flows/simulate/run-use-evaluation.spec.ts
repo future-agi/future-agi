@@ -1,13 +1,14 @@
 import type { Response } from '@playwright/test';
-import { test, expect } from '../../lib/fixtures';
+import { test, expect, signInThroughPage } from '../../lib/page-sign-in';
 import { POLL } from '../../lib/state-probe';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { seedHarnessEnvironment } from '../../lib/simulate-seed';
 
-// Use an evaluation, in the browser: on a finished run's Evaluate tab, pick one of the organisation's saved
-// evaluations, say what its one input reads, pick the failed trials, read the check, evaluate, and find the result
-// kept beside the run. The run holds three chat calls: a and b failed by the run's task checks, both with a
-// transcript; c passed.
+// Use an evaluation, reached as a customer reaches it: sign in on the sign-in page, then Environment in the sidebar,
+// the seeded environment, its Runs tab and the run. On the finished run's Evaluate tab, pick one of the
+// organisation's saved evaluations, say what its one input reads, pick the failed trials, read the check, evaluate,
+// and find the result kept beside the run. The run holds three chat calls: a and b failed by the run's task
+// checks, both with a transcript; c passed.
 //
 // This flow does NOT claim a verdict. The stack's grading transport is not the mock model (the agent evaluator
 // reaches an outside provider with a stub key), so the ask closes without a label, as SIM-E2E-059 says. The close
@@ -38,10 +39,21 @@ const evaluationsRoute = (run: string) => `${asks(run)}evaluations/`;
 // frontend/src/utils/axios.js endpoints, as run-ask-evaluation.spec.ts reaches create-v2.
 const TEMPLATES = '/model-hub/eval-templates/';
 
-// The run page, pinned from frontend/src/routes/sections/dashboard.jsx (environments/:envId/runs/:testId/:executionId);
-// its tab "Evaluate" from frontend/src/sections/simulate/environments/workspace/runs/detail/RunDetail.jsx.
-const runPage = (env: string, runTest: string, run: string) =>
-  `/dashboard/simulate/environments/${env}/runs/${runTest}/${run}`;
+// The environment's detail, pinned from frontend/src/api/simulate-environments/harnessEnvironments.js; its
+// overview.name is the name the environments list shows (e2e/lib/harness_environment_seed.py sets it).
+const environmentDetail = (env: string) => `/simulate/api/harness-environments/${env}/`;
+// The way in, as SIM-E2E-096 pins it. frontend/src/layouts/dashboard/config-navigation.jsx: the sidebar's
+// "Environment" link; environments/components/EnvironmentFilters.jsx: the list's search box (the worker's org is
+// shared with other specs, so the list is searched by the seeded name rather than paged).
+const NAV_ENVIRONMENT = 'Environment';
+const ENV_SEARCH = 'Search by name, agent or status';
+// workspace/workspace.constants.js: the Runs tab ("Runs" and a count badge); workspace/runs/summary/SummaryTable.jsx:
+// a run's row opens the run, its box is "Select <run label>", and the label's text is clicked.
+const RUNS_TAB = /^Runs\b/;
+const RUN_BOX_PREFIX = 'Select ';
+const RUN_ROW_BOX = new RegExp(`^${RUN_BOX_PREFIX}`);
+// The run page's tab "Evaluate", pinned from
+// frontend/src/sections/simulate/environments/workspace/runs/detail/RunDetail.jsx.
 const EVALUATE_TAB = 'Evaluate';
 // The rest are pinned from frontend/src/sections/simulate/environments/workspace/runs/detail/evaluate/, written
 // evaluate/ below.
@@ -93,6 +105,7 @@ const TERMINAL_STATES = [
 ] as const;
 
 interface Created { result: { id: string } }
+interface EnvironmentDetail { overview: { name: string } }
 interface Listed {
   name: string;
   description: string;
@@ -147,7 +160,11 @@ test(
         'seed a finished run of three chat calls (lib/simulate-seed.ts, seedHarnessEnvironment with chatCalls): a and b failed by the run\'s task checks, both with a transcript; c passed',
         'create an agent eval with a Yes/No choice and one input through the endpoint the eval form uses',
         'read the run\'s call and run rows (the "before" copy)',
-        'open the run\'s page, its Evaluate tab, and Use an evaluation',
+        'read the environment\'s name through the API',
+        'sign in on the sign-in page with the actor\'s email and password',
+        'open Environment in the sidebar, search the list for the environment\'s name and open it',
+        'open its Runs tab and the one run there',
+        'open the run\'s Evaluate tab and Use an evaluation',
         'pick Which trials = "Failed trials · 2"',
         'pick the minted evaluation by name; its one input shows no read yet',
         'set the input\'s read to Conversation',
@@ -167,9 +184,11 @@ test(
     }),
   },
   async ({ page, actor, probe }, testInfo) => {
-    // seedHarnessEnvironment 60 s + template 5 s + six UI waits at UI_READY (navigate and tabs, listing, scope, pick
-    // and map, check, launch: 360 s) + EVAL_RESULT 90 s + API and Postgres reads 15 s = 530 s, plus 10 s headroom.
-    test.setTimeout(540_000);
+    // seedHarnessEnvironment 60 s + template 5 s + the environment's name 5 s + sign in 120 s + three navigation
+    // steps at UI_READY (environments list, the environment, the run: 180 s) + six UI waits at UI_READY (tabs,
+    // listing, scope, pick and map, check, launch: 360 s) + EVAL_RESULT 90 s + API and Postgres reads 15 s = 835 s,
+    // plus 35 s headroom.
+    test.setTimeout(870_000);
     const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
     const tpl = `e2e-sim073-${suffix}`;
     // The e2e_input_ prefix is one the server has no name or kind for (SIM-E2E-064 pins that), so the input is
@@ -229,10 +248,39 @@ test(
     expect(before.run).toEqual([{ id: runId, status: 'completed' }]);
     expect(await asksHolding()).toEqual([]);
 
-    // Step 4: the composer reads the listing when it opens, so the wait is set before the mode tab is clicked.
+    // Step 4. The seed returns no name; the list is searched by the name the environment's detail gives.
+    const envName = (await actor.api.get<EnvironmentDetail>(environmentDetail(seed.environmentId))).overview.name;
+    await testInfo.attach('environment-name', { contentType: 'text/plain', body: envName });
+    expect(envName).toMatch(/^e2e-harness-/);
+
+    // Steps 5-7: the sign-in page once, then only clicks and typing, as SIM-E2E-099 reaches the run.
+    await test.step('sign in', async () => {
+      await signInThroughPage(page, actor, { timeout: UI_READY });
+      // Wait out the redirect after sign-in before the first sidebar click.
+      await expect(page).toHaveURL(/\/dashboard\//, { timeout: UI_READY });
+    }, { timeout: 2 * UI_READY });
+    await test.step('open the environments list', async () => {
+      await page.getByRole('link', { name: NAV_ENVIRONMENT, exact: true }).click({ timeout: UI_READY });
+      await expect(page).toHaveURL(/\/dashboard\/simulate\/environments\b/, { timeout: UI_READY });
+    }, { timeout: UI_READY });
+    await test.step('search for the environment and open it', async () => {
+      await page.getByPlaceholder(ENV_SEARCH).fill(envName, { timeout: UI_READY });
+      await page.getByRole('row').filter({ hasText: envName }).getByText(envName, { exact: true })
+        .click({ timeout: UI_READY });
+      await expect(page).toHaveURL(new RegExp(`/environments/${seed.environmentId}\\b`), { timeout: UI_READY });
+    }, { timeout: UI_READY });
+    await test.step('open its run', async () => {
+      await page.getByRole('tab', { name: RUNS_TAB }).click({ timeout: UI_READY });
+      const runBox = page.getByRole('checkbox', { name: RUN_ROW_BOX });
+      await expect(runBox).toHaveCount(1, { timeout: UI_READY });
+      const runLabel = (await runBox.getAttribute('aria-label', { timeout: UI_READY }))!.slice(RUN_BOX_PREFIX.length);
+      await page.getByRole('row').filter({ has: runBox }).getByText(runLabel).click({ timeout: UI_READY });
+      await expect(page).toHaveURL(new RegExp(`/runs/${seed.runTestId}/${runId}\\b`), { timeout: UI_READY });
+    }, { timeout: UI_READY });
+
+    // Step 8: the composer reads the listing when it opens, so the wait is set before the mode tab is clicked.
     let listing: Listing | undefined;
-    await test.step('open the run, its Evaluate tab and Use an evaluation', async () => {
-      await page.goto(runPage(seed.environmentId, seed.runTestId!, runId));
+    await test.step('open the run\'s Evaluate tab and Use an evaluation', async () => {
       await page.getByRole('tab', { name: EVALUATE_TAB, exact: true }).click({ timeout: UI_READY });
       await expect(page.getByTestId(RESULTS_RAIL).getByRole('button')).toHaveCount(0, { timeout: UI_READY });
       const listed = page.waitForResponse(
@@ -256,7 +304,7 @@ test(
       name: tpl, eval_config_id: null, inputs: [{ key: inputKey, label: inputKey, kind: null }],
     })]);
 
-    // Step 5: the run's calls are loaded once All trials counts three; only then are the other scopes offered.
+    // Step 9: the run's calls are loaded once All trials counts three; only then are the other scopes offered.
     const scope = page.getByRole('combobox', { name: WHICH_TRIALS });
     await test.step('pick the failed trials', async () => {
       await expect(scope).toHaveText(ALL_TRIALS_3, { timeout: UI_READY });
@@ -265,7 +313,7 @@ test(
       await expect(scope).toHaveText(FAILED_TRIALS_2, { timeout: UI_READY });
     });
 
-    // Step 6: the picker starts on the first listed eval (the shared organisation holds others), so the minted
+    // Step 10: the picker starts on the first listed eval (the shared organisation holds others), so the minted
     // one is picked by its name. An option's text is its name and its description, so the name is matched alone.
     const picker = page.getByRole('combobox', { name: EVALUATION_PICKER });
     const reads = page.getByRole('combobox', { name: readsOf(inputKey) });
@@ -276,7 +324,7 @@ test(
       await expect(reads).toHaveText(UNCHOSEN, { timeout: UI_READY });
     });
 
-    // Step 7: the last change that makes the body whole, so the check for it is the one waited for. Earlier checks
+    // Step 11: the last change that makes the body whole, so the check for it is the one waited for. Earlier checks
     // (the first listed eval, if its inputs had reads) carry another body and are passed over.
     const checkSeen = page.waitForResponse(response => {
       if (!postTo(checkRoute(runId))(response)) return false;
@@ -294,7 +342,7 @@ test(
       request: checkBody, status: checked.status(), response: checkResult,
     }) });
 
-    // Check 2 (step 8): the check on the failed trials with the mapped eval, and what the page reads from it.
+    // Check 2 (step 12): the check on the failed trials with the mapped eval, and what the page reads from it.
     await test.step('read the check', async () => {
       expect({ ...checkBody.selection, call_ids: [...checkBody.selection.call_ids].sort() })
         .toEqual({ kind: 'calls', call_ids: [a, b].sort(), note: FAILED_NOTE });
@@ -313,7 +361,7 @@ test(
       expect(await asksHolding()).toEqual([]);
     });
 
-    // Step 9.
+    // Step 13.
     const launchSeen = page.waitForResponse(postTo(asks(runId)), { timeout: UI_READY });
     await page.getByRole('button', { name: EVALUATE_2, exact: true }).click({ timeout: UI_READY });
     const launched = await launchSeen;
@@ -343,8 +391,9 @@ test(
       expect((await asksHolding()).map(one => one.id)).toEqual([askId]);
     });
 
-    // Check 4 (step 10): wait for pending 0 and the ask no longer running together (a stopped ask keeps landing
-    // rows, so the status alone is not the end), then read the detail (run_ask.py AskDetailResponseSerializer).
+    // Check 4 (steps 14 and 15): wait for pending 0 and the ask no longer running together (a stopped ask keeps
+    // landing rows, so the status alone is not the end), then read the detail (run_ask.py
+    // AskDetailResponseSerializer) and the page.
     let detail: Detail | undefined;
     await expect.poll(async () => {
       detail = await actor.api.get<Detail>(askRoute(runId, askId));
@@ -382,7 +431,7 @@ test(
       timeout: UI_READY,
     });
 
-    // Check 5 (step 11): the run's own rows equal the copy read before the launch.
+    // Check 5 (step 16): the run's own rows equal the copy read before the launch.
     expect(await ownRows()).toEqual(before);
   },
 );
