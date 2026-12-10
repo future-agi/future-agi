@@ -311,12 +311,10 @@ def _load_scenario_docs(bundle_dir: Path, authoring_dir: Path) -> list[dict[str,
 
     def _sort_key(doc: dict[str, Any]) -> tuple[int, int, str]:
         num = doc.get("number")
-        has_num = isinstance(num, int) and not isinstance(num, bool)
-        return (
-            0 if has_num else 1,
-            num if has_num else 0,
-            str(doc.get("scenario_key") or ""),
-        )
+        key = str(doc.get("scenario_key") or "")
+        if isinstance(num, int) and not isinstance(num, bool):
+            return (0, num, key)
+        return (1, 0, key)
 
     docs.sort(key=_sort_key)
     return docs
@@ -605,10 +603,9 @@ def _infer_surface(bundle: LoadedBundle, explicit_surface: str | None) -> str | 
             kind = str(surface_block.get("kind") or "").strip().lower()
             if kind in _SURFACE_CHOICES:
                 return kind
-    manifest_meta = (
-        bundle.manifest.get("metadata")
-        if isinstance(bundle.manifest.get("metadata"), Mapping)
-        else {}
+    raw_manifest_meta = bundle.manifest.get("metadata")
+    manifest_meta: Mapping[str, Any] = (
+        raw_manifest_meta if isinstance(raw_manifest_meta, Mapping) else {}
     )
     raw_surface = str(manifest_meta.get("surface") or "").strip().lower()
     if raw_surface in _SURFACE_CHOICES:
@@ -651,13 +648,19 @@ def _extract_simulated_sites(bundle: LoadedBundle) -> list[dict[str, Any]]:
         entry: dict[str, Any] = {"host": host}
         if isinstance(item.get("name"), str) and item["name"].strip():
             entry["name"] = item["name"].strip()
-        seed = item.get("seed") if isinstance(item.get("seed"), str) else item.get("seed_label")
+        seed = (
+            item.get("seed")
+            if isinstance(item.get("seed"), str)
+            else item.get("seed_label")
+        )
         if isinstance(seed, str) and seed.strip():
             entry["seed"] = seed.strip()
         pages = item.get("pages")
         if isinstance(pages, list) and 1 <= len(pages) <= 500:
             entry["pages"] = len(pages)
-        elif isinstance(pages, int) and not isinstance(pages, bool) and 1 <= pages <= 500:
+        elif (
+            isinstance(pages, int) and not isinstance(pages, bool) and 1 <= pages <= 500
+        ):
             entry["pages"] = pages
         reset_s = item.get("reset_seconds")
         if (
@@ -668,10 +671,9 @@ def _extract_simulated_sites(bundle: LoadedBundle) -> list[dict[str, Any]]:
             entry["reset_seconds"] = float(reset_s)
         sites.append(entry)
 
-    manifest_meta = (
-        bundle.manifest.get("metadata")
-        if isinstance(bundle.manifest.get("metadata"), Mapping)
-        else {}
+    raw_manifest_meta = bundle.manifest.get("metadata")
+    manifest_meta: Mapping[str, Any] = (
+        raw_manifest_meta if isinstance(raw_manifest_meta, Mapping) else {}
     )
     for raw_list in (
         [bundle.site] if isinstance(bundle.site, Mapping) else None,

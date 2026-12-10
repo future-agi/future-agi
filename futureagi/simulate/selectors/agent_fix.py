@@ -105,6 +105,7 @@ from simulate.services.agent_fix_agents import (
     not_editable,
     pickable_kind,
 )
+from simulate.services.agent_fix_tree import TreeCheck, run_tree, tree_blocker
 from simulate.services.harness_environment import (
     environment_menu,
     environment_name,
@@ -132,6 +133,7 @@ from simulate.services.run_results_v3_scoring import (
     HARNESS_ERROR,
     HARNESS_INCONCLUSIVE,
     HARNESS_NO_SCORE,
+    SKIPPED_EVAL_STATUSES,
     LiveEvals,
     judge_stored_eval,
     judged_by_required_evals,
@@ -796,7 +798,8 @@ def _eval_outcome(
     use_required: bool,
 ) -> str | None:
     """Platform-eval verdict for one call execution: ``"failed"`` when any governing
-    live eval failed, ``"error"`` when none failed but one errored, else ``None``."""
+    live eval failed, ``"error"`` when none failed but one errored or a required
+    eval was skipped, else ``None``."""
     if not live_evals or not isinstance(eval_outputs, Mapping):
         return None
     has_error = False
@@ -810,7 +813,12 @@ def _eval_outcome(
         judgement = judge_stored_eval(eval_data, live.spec)
         if judgement.outcome == "failed":
             return "failed"
-        if judgement.outcome == "error":
+        if judgement.outcome == "error" or (
+            use_required
+            and isinstance(eval_data, Mapping)
+            and str(eval_data.get("status") or "").strip().lower()
+            in SKIPPED_EVAL_STATUSES
+        ):
             has_error = True
     return "error" if has_error else None
 
@@ -2239,7 +2247,11 @@ def default_max_minutes(cases: int) -> int:
 
 
 def launch_blocker(
-    source_run: HostedHarnessJob, *, usage: bool = True
+    source_run: HostedHarnessJob,
+    *,
+    usage: bool = True,
+    tree_check: TreeCheck | None = None,
+    defer_tree: bool = False,
 ) -> HostedHarnessError | None:
     """What would refuse a fix from this run now, in the order launch checks it; None
     when nothing would. Launch checks usage itself, to answer with the usage refusal."""
@@ -2307,6 +2319,14 @@ def launch_blocker(
                 decision.get("reason") or "AI credits are used up",
                 status_code=402,
             )
+    # The form reads metadata only. Direct launches check the tree once, after
+    # local validation; a job that already checked must still match its source.
+    if tree_check is not None:
+        if blocked := tree_check.blocker(run_tree(source_run)):
+            return blocked
+    elif not defer_tree:
+        if blocked := tree_blocker(source_run):
+            return blocked
     return None
 
 

@@ -373,6 +373,38 @@ def values_made_by_environment(names: Iterable[str], generated: set[str]) -> Non
         )
 
 
+# What a reading records for an agent that drives a web browser: a chat agent whose
+# contract needs a browser, and nothing here can name the sites it would visit.
+BROWSER_NEED = "browser"
+
+
+def browser_gate(runtime: HarnessAgentVersionRuntime | None) -> None:
+    """Before a build or rebuild spends anything: refuse a version whose stored
+    reading says its agent needs a browser. The kit refuses such a build only after
+    its sandbox started and read the agent again. A version with no stored reading
+    is let through."""
+    from simulate.services.agent_setup import stored_agent
+
+    if runtime is None:
+        return
+    document = stored_agent(
+        runtime.agent_version_id, with_raw_setup=True, include_stale=True
+    )
+    extension = (document or {}).get("extension")
+    contract = extension.get("contract") if isinstance(extension, Mapping) else None
+    if not isinstance(contract, Mapping):
+        return
+    needs = contract.get("environment_needs")
+    if isinstance(needs, list) and BROWSER_NEED in needs:
+        raise HostedHarnessError(
+            "agent_type_unsupported",
+            "Browser agents aren't supported yet, so this version can't be built"
+            " into an environment.",
+            status_code=409,
+            details={"environment_needs": [BROWSER_NEED]},
+        )
+
+
 # The bounds the scan path puts on names it takes from the sandbox
 # (FoundAgentSerializer.env_names): only a name the credentials form can save, and a list a
 # warning can carry.
@@ -2194,6 +2226,7 @@ def _report(
     probe: Iterable[Mapping[str, Any]],
     error: str | None,
     scan: Mapping[str, Any] | None = None,
+    credential_choices: Iterable[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
     """Names, statuses and closed-set reason codes only: check details and probe messages are not stored."""
     probe_items = list(probe)
@@ -2213,9 +2246,24 @@ def _report(
             code = "unreachable"
         return {"reason_code": str(code)} if code in _SAFE_REASON_CODES else {}
 
+    choices = [
+        {
+            "id": str(choice.get("id") or ""),
+            "purpose": str(choice.get("purpose") or ""),
+            "satisfied": bool(choice.get("satisfied")),
+            "options": [
+                [str(alias) for alias in option]
+                for option in choice.get("options") or []
+            ],
+        }
+        for choice in credential_choices
+        if isinstance(choice, Mapping)
+    ]
+
     return {
         # What the source scan found, by name, so a credentials-only child reuses it.
         **({"source_scan": dict(scan)} if scan is not None else {}),
+        **({"credential_choices": choices} if choices else {}),
         "checks": [
             {
                 "id": check["id"],
@@ -2273,6 +2321,7 @@ def _run_preflight(
             int(scan.get("scanned_files") or 0),
             list(scan.get("api_keys") or []),
             list(scan.get("optional_api_keys") or []),
+            list(scan.get("nullable_api_keys") or []),
         )
         if scan is not None
         else None
@@ -2282,7 +2331,14 @@ def _run_preflight(
             organization, secret_payload, analysis, workspace_id=workspace_id
         )
     )
-    detected, required_files, scanned, api_keys, optional_api_keys = analysis
+    (
+        detected,
+        required_files,
+        scanned,
+        api_keys,
+        optional_api_keys,
+        nullable_api_keys,
+    ) = analysis
     passed = not any(check["status"] == "failed" for check in secret_checks)
     error = source_error.code if source_error is not None else None
     found = (
@@ -2292,12 +2348,22 @@ def _run_preflight(
             "scanned_files": int(scanned or 0),
             "api_keys": sorted(str(name) for name in api_keys),
             "optional_api_keys": sorted(str(name) for name in optional_api_keys),
+            **(
+                {"nullable_api_keys": sorted(str(name) for name in nullable_api_keys)}
+                if nullable_api_keys
+                else {}
+            ),
         }
         if source_error is None
         else None
     )
     return passed, _report(
-        secret_checks, secret_readiness["missing"], secret_probe, error, found
+        secret_checks,
+        secret_readiness["missing"],
+        secret_probe,
+        error,
+        found,
+        credential_choices=secret_readiness["report"].get("credential_choices") or (),
     )
 
 
@@ -4107,11 +4173,18 @@ def check_creation_credentials(
         scan_parts,
     )
 
-    detected, required_files, scanned, api_keys, optional_api_keys = scan_parts(
+    (
+        detected,
+        required_files,
+        scanned,
+        api_keys,
+        optional_api_keys,
+        nullable_api_keys,
+    ) = scan_parts(
         source_analysis
         if isinstance(source_analysis, tuple | list)
-        and len(source_analysis) in (3, 4, 5)
-        else ([], [], 0, [], [])
+        and len(source_analysis) in (3, 4, 5, 6)
+        else ([], [], 0, [], [], [])
     )
     scan = {
         "detected_connectors": sorted(str(name) for name in detected or []),
@@ -4119,16 +4192,22 @@ def check_creation_credentials(
         "scanned_files": int(scanned or 0),
         "api_keys": sorted(str(name) for name in api_keys or []),
         "optional_api_keys": sorted(str(name) for name in optional_api_keys or []),
+        **(
+            {"nullable_api_keys": sorted(str(name) for name in nullable_api_keys)}
+            if nullable_api_keys
+            else {}
+        ),
+    }
+    submitted_values = {
+        **submitted.secret_set.env,
+        **submitted.provider_secrets,
     }
     try:
         passed, report = _run_preflight(
             organization,
             {
                 **payload,
-                "credential_values": {
-                    **submitted.secret_set.env,
-                    **submitted.provider_secrets,
-                },
+                "credential_values": submitted_values,
             },
             scan=scan,
         )
@@ -4150,6 +4229,9 @@ def check_creation_credentials(
         scan["scanned_files"],
         scan["required_files"],
         scan["api_keys"],
+        scan["optional_api_keys"],
+        scan.get("nullable_api_keys") or (),
+        values=submitted_values,
     )
     agent = payload["agent"]
     # A name public config meets (a LiveKit URL) is never asked of the credentials.

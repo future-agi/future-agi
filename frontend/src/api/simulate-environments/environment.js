@@ -366,6 +366,7 @@ const EARLY_DETAIL_FIELDS = [
   "source",
   "agentMode",
   "connector",
+  "containerImage",
   "benchmarkRelease",
   "upstreamUpdate",
 ];

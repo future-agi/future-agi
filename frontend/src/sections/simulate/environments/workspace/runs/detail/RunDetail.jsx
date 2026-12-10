@@ -1,7 +1,7 @@
 import PropTypes from "prop-types";
 import { useEffect, useRef, useState } from "react";
 import { enqueueSnackbar } from "notistack";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { alpha } from "@mui/material/styles";
 import {
@@ -34,12 +34,13 @@ import {
   useRunDetail,
   useOptimizationRuns,
 } from "src/api/simulate-environments/runDetail";
-import { runSummaryKey } from "src/api/simulate-environments/runCalls";
+import { countsWholeRun } from "src/api/simulate-environments/runCalls";
 import { exportRunResults } from "src/api/simulate-environments/runAnalytics";
 import {
   callDetailKeyPrefix,
   compareRunsKeyPrefix,
   runAnalyticsKey,
+  runResultsKey,
 } from "src/api/simulate-environments/runEvals";
 import {
   useRerunCallsInRun,
@@ -156,6 +157,8 @@ BenchmarkRunOfficialScore.propTypes = {
  * `RunResults` chrome — the identity header and tab strip — over real run-level
  * data (`useRunDetail`).
  */
+const RUN_TAB_PARAM = "runTab";
+
 export default function RunDetail({
   env,
   envState,
@@ -169,7 +172,42 @@ export default function RunDetail({
 }) {
   const navigate = useNavigate();
   const location = useLocation();
-  const [tab, setTab] = useState("tasks");
+  // The past self-improvement (optimization) runs for this execution — REAL,
+  // scoped by test_execution_id. The Trials tab only appears once at least one
+  // exists, so a run that was never optimized doesn't carry an empty tab.
+  const { runs: optimizationRuns, isLoading: optimizationsLoading } =
+    useOptimizationRuns(executionId);
+  const hasTrials = optimizationRuns.length > 0;
+  const selfImprovementOpen = useSelfImprovementOpen();
+  const showReportTab = Boolean(env?.composition || env?.benchmarkRelease);
+  // The open tab lives in `?runTab=` (the workspace keeps its own in `?tab=`),
+  // so a reload or a shared link lands on it. Test runs is the bare URL; a tab
+  // this run doesn't offer falls back to it.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const linkedTab = searchParams.get(RUN_TAB_PARAM);
+  // A Trials link waits on its tab while the runs load, instead of opening Test
+  // runs and then jumping. A closed beta keeps the tab disabled, so not offered.
+  const showTrials =
+    hasTrials || (optimizationsLoading && linkedTab === "trials");
+  const offered = {
+    tasks: true,
+    trials: showTrials && selfImprovementOpen,
+    analytics: true,
+    evaluate: backed,
+    report: showReportTab,
+    logs: true,
+  };
+  const tab = offered[linkedTab] ? linkedTab : "tasks";
+  const setTab = (next) =>
+    setSearchParams(
+      (current) => {
+        const params = new URLSearchParams(current);
+        if (next === "tasks") params.delete(RUN_TAB_PARAM);
+        else params.set(RUN_TAB_PARAM, next);
+        return params;
+      },
+      { replace: true, state: location.state },
+    );
   // Filters handed to the calls table from elsewhere on the page (an analytics
   // tile, a diagnosis issue). `seq` remounts the table so a repeat hand-off
   // re-applies even after the table's own filters were changed.
@@ -189,8 +227,8 @@ export default function RunDetail({
     setTab("evaluate");
   };
   const [addingEvals, setAddingEvals] = useState(false);
-  // The calls table's failed load. On "Test runs" the table feeds the header,
-  // so the header's own read is off and can't fail.
+  // The calls table's failed load. On "Test runs" a table counting the whole
+  // run feeds the header, so the header's own read is off and can't fail.
   const [callsError, setCallsError] = useState(null);
   const [allEvalsOpen, setAllEvalsOpen] = useState(false);
   // Bumped on each open so the drawer's list starts unticked.
@@ -221,7 +259,9 @@ export default function RunDetail({
     error: runError,
   } = useRunDetail(testId, executionId, {
     envName: env?.name,
-    callsShown: tab === "tasks",
+    // A filter that narrows the table's counts would hide the rest of the
+    // run's grading, so the header then reads the run itself.
+    callsShown: tab === "tasks" && countsWholeRun(tableQuery),
   });
   const liveWebMetrics =
     runLiveWebMetrics ??
@@ -258,13 +298,6 @@ export default function RunDetail({
   const rerunInRun = useRerunCallsInRun(executionId);
   const access = useSimulationAccess();
 
-  // The past self-improvement (optimization) runs for this execution — REAL,
-  // scoped by test_execution_id. The Trials tab only appears once at least one
-  // exists, so a run that was never optimized doesn't carry an empty tab.
-  const { runs: optimizationRuns, isLoading: optimizationsLoading } =
-    useOptimizationRuns(executionId);
-  const hasTrials = optimizationRuns.length > 0;
-  const selfImprovementOpen = useSelfImprovementOpen();
   const { allowed: fixAllowed } = useFeatureAllowed(CAPABILITY.FIX_MY_AGENT);
   // Keep the client bound: `useQueryClient().invalidateQueries` detached from
   // the client throws on `this.#queryCache` in react-query v5.
@@ -285,7 +318,9 @@ export default function RunDetail({
       (was.executionStatus === "evaluating" ||
         ["completed", "failed", "cancelled"].includes(executionStatus));
     if (finished || gradingChanged || (was.scoringPending && !scoringPending)) {
-      queryClient.invalidateQueries({ queryKey: runSummaryKey(executionId) });
+      // The header and every calls page: a filtered page that stopped polling
+      // can now match calls whose verdicts just landed.
+      queryClient.invalidateQueries({ queryKey: runResultsKey(executionId) });
       queryClient.invalidateQueries({ queryKey: runAnalyticsKey(executionId) });
       queryClient.invalidateQueries({
         queryKey: kpisQueryOptions(executionId).queryKey,
@@ -320,7 +355,6 @@ export default function RunDetail({
       ? "Wait for this run to finish before asking about its trials."
       : null;
   const hasBenchmarkReport = Boolean(env?.benchmarkRelease);
-  const showReportTab = Boolean(env?.composition || env?.benchmarkRelease);
   const stopNotice = stopNoticeOf(identity, live);
   // A new diagnosis needs enough connected calls and a failing one; the server
   // refuses the rest. Judged once the run has loaded; until then the server's refusal
@@ -1030,7 +1064,19 @@ export default function RunDetail({
       <Box sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
         {/* The tabs sit close under the header's divider; 16px above them
             read as an empty band. */}
-        <Box sx={{ px: 2, pb: 2, pt: 0.5 }}>
+        <Box
+          sx={{
+            px: 2,
+            pb: 2,
+            pt: 0.5,
+            // Logs scroll inside their list, which takes the height left below the tabs.
+            ...(tab === "logs" && {
+              height: "100%",
+              display: "flex",
+              flexDirection: "column",
+            }),
+          }}
+        >
           {hasBenchmarkReport && (
             <BenchmarkRunOfficialScore
               envId={env?.id}
@@ -1052,13 +1098,15 @@ export default function RunDetail({
               value="tasks"
               label={identity ? `Test runs (${stats.total})` : "Test runs"}
             />
-            {hasTrials && (
+            {showTrials && (
               <Tab
                 value="trials"
                 disabled={!selfImprovementOpen}
                 label={
                   <>
-                    Trials ({optimizationRuns.length})
+                    {hasTrials
+                      ? `Trials (${optimizationRuns.length})`
+                      : "Trials"}
                     {!selfImprovementOpen && <BetaChip />}
                   </>
                 }
@@ -1149,7 +1197,7 @@ export default function RunDetail({
             </>
           )}
 
-          {tab === "trials" && hasTrials && (
+          {tab === "trials" && showTrials && (
             <SectionCard
               title="Self-improvement runs"
               subtitle="Optimizations launched against this run"

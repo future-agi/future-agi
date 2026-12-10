@@ -178,7 +178,8 @@ export function buildRunStats(kpis, row) {
  * @param {string} runTestId   The run-test id (owns the executions list).
  * @param {string} executionId The execution row to detail.
  * @param {{ envName?: string, callsShown?: boolean }} [opts]  `callsShown`:
- *   the calls table is (or is about to be) mounted and feeds this read.
+ *   the calls table is (or is about to be) mounted, counts the whole run and
+ *   feeds this read.
  * @returns {{ identity: ?RunIdentity, stats: RunStats, isLoading: boolean }}
  */
 export function useRunDetail(
@@ -195,7 +196,7 @@ export function useRunDetail(
       const current = queryClient.getQueryData(runSummaryKey(executionId));
       return current?.requestedAt > data.requestedAt ? current : data;
     },
-    // The calls table's own polls keep this fresh while it's shown.
+    // The calls table's own polls keep this fresh while it feeds it.
     enabled: !!executionId && !callsShown,
     // Like the calls table, a finished run is read again while calls are scoring.
     refetchInterval: (query) =>
@@ -271,12 +272,18 @@ export function useRunDetail(
                   : summary?.outcomes?.passed > 0
                     ? "passed"
                     : "failed",
-      runState: runStateFor(runStateStatus, execution.stop, {
-        errored: summary?.outcomes?.error ?? 0,
-        passed: summary?.outcomes?.passed ?? 0,
-        failed: summary?.outcomes?.failed ?? 0,
-        connectedCalls: execution?.connected_calls ?? 0,
-      }),
+      runState: runStateFor(
+        runStateStatus,
+        execution.stop,
+        {
+          errored: summary?.outcomes?.error ?? 0,
+          passed: summary?.outcomes?.passed ?? 0,
+          failed: summary?.outcomes?.failed ?? 0,
+          connectedCalls: execution?.connected_calls ?? 0,
+        },
+        execution.status_reason,
+      ),
+      statusReason: execution.status_reason ?? null,
       stop: execution.stop ?? null,
       voice: execution.agent_type === "voice",
       stoppable:
@@ -987,6 +994,9 @@ export function useCallTraces(executionId, callExecutionId) {
       return response.data;
     },
     enabled: !!executionId && !!callExecutionId,
+    // No meta.errorHandled, so a failed read gets the app's usual error toast. The drawer reads this on every tab
+    // (the Participants trace links use it too); the Traces panel, which also shows the failure with a Retry, is on
+    // one tab only.
   });
   const traces = useMemo(
     () => (query.data?.traces ?? []).map(traceRow),
@@ -996,6 +1006,11 @@ export function useCallTraces(executionId, callExecutionId) {
     projectId: query.data?.project_id ?? null,
     traces,
     isError: query.isError,
+    // A read in flight while this call has no successful result yet; a read after one keeps it and only fetches.
+    isLoading: query.isLoading,
+    isFetching: query.isFetching,
+    // Reads this call's traces again, under the same key.
+    refetch: query.refetch,
   };
 }
 

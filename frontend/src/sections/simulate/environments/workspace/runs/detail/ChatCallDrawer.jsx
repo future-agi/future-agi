@@ -511,6 +511,8 @@ export default function ChatCallDrawer({
                 focusLineId={logFocus}
                 loading={Boolean(trialLogQuery?.isLoading)}
                 error={trialLogQuery?.error ?? null}
+                onRetry={trialLogQuery?.refetch}
+                retrying={Boolean(trialLogQuery?.isFetching)}
                 onDownload={trialLog ? trialLogQuery?.download : undefined}
                 onLoadMore={
                   trialLogQuery?.hasMore ? trialLogQuery.loadMore : undefined
@@ -550,6 +552,9 @@ export default function ChatCallDrawer({
                   projectId={callTraces.projectId}
                   testExecutionId={executionId}
                   isError={callTraces.isError}
+                  isLoading={callTraces.isLoading}
+                  isFetching={callTraces.isFetching}
+                  onRetry={callTraces.refetch}
                   onMountedChange={onTracePanelMountedChange}
                   openTrace={openStep}
                 />

@@ -328,7 +328,11 @@ def test_rl_sessions_boot_sends_desktop_label_and_cua_serve_fields_for_built_and
                 "simulate.services.hosted_harness_gateway._alk_source_overlay",
                 return_value=None,
             ),
-            patch.object(rl_sessions, "_wait_until_up"),
+            patch.object(
+                rl_sessions,
+                "_wait_until_up",
+                return_value={"status": "ok", "isolation": "per_user"},
+            ),
             patch.object(rl_sessions.requests, "post", side_effect=_fake_post),
         ):
             rl_sessions._boot("sess-cua-1")

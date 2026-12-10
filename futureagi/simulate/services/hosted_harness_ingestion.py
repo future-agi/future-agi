@@ -6,6 +6,7 @@ import logging
 import math
 import re
 import tempfile
+from collections.abc import Mapping
 from datetime import datetime, timedelta
 from typing import Any, BinaryIO, cast
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -126,6 +127,30 @@ _TRIAL_FAILURE_COPY = {
     "agent_exited_before_ready": "The agent stopped before it was ready.",
     "target_agent_stalled": "The agent stopped responding during the trial.",
 }
+
+
+def format_check_broken_message(failure: Mapping[str, Any] | None) -> str | None:
+    """User-facing grading error when a scenario's sub-goal check itself is broken."""
+    if not isinstance(failure, Mapping) or failure.get("code") != "check_broken":
+        return None
+    detail = str(failure.get("message") or "").strip()
+    if detail:
+        return f"This scenario can't be graded: {detail}. Fix the scenario's sub-goals."
+    return "This scenario can't be graded. Fix the scenario's sub-goals."
+
+
+def _normalized_receipt_for_storage(body: dict[str, Any]) -> dict[str, Any]:
+    """Normalize known failure domains at ingest so stored receipts never blame the simulator for broken checks."""
+    failure = body.get("failure")
+    if (
+        isinstance(failure, dict)
+        and failure.get("code") == "check_broken"
+        and failure.get("domain") != "grading"
+    ):
+        return {**body, "failure": {**failure, "domain": "grading"}}
+    return body
+
+
 _ARTIFACT_KINDS = {
     "recording_combined",
     "recording_stereo",
@@ -450,7 +475,11 @@ def ingest_result_receipt(
         update_execution_counts(attempt.job)
         if replay_usage:
             transaction.on_commit(lambda: replay_harness_usage(attempt))
-        return receipt, True
+        job = attempt.job
+    from simulate.services.rl_runs import fail_fast_if_policy_not_routed
+
+    fail_fast_if_policy_not_routed(job)
+    return receipt, True
 
 
 def ingest_artifact(
@@ -1058,7 +1087,7 @@ def _merge_recovered_call_artifacts(artifacts, recovered):
 
 def _sanitize_receipt_for_storage(body: dict[str, Any]) -> Any:
     """Return a JSON-safe receipt copy with held-out benchmark ground truth scrubbed."""
-    ready = _json_ready(body)
+    ready = _json_ready(_normalized_receipt_for_storage(body))
     if not isinstance(ready, dict):
         return ready
     needs_copy = isinstance(ready.get("benchmark_verdict"), dict) or any(
@@ -1156,7 +1185,11 @@ def _apply_receipt_to_call(
     metadata["harness_outcome_status"] = receipt_outcome_status(graded)
     coverage = _receipt_evaluation_coverage(graded)
     metadata["harness_eval_coverage"] = coverage
-    if coverage["complete"]:
+    check_broken_message = format_check_broken_message(body.get("failure"))
+    if check_broken_message is not None:
+        metadata["harness_grading_status"] = "failed"
+        metadata["harness_grading_error"] = check_broken_message
+    elif coverage["complete"]:
         metadata["harness_grading_status"] = "completed"
         metadata.pop("harness_grading_error", None)
     else:
@@ -1309,6 +1342,26 @@ def _apply_receipt_to_call(
             update_fields.append("provider_call_data")
         _ingest_hosted_visual_artifacts(artifacts, metadata)
         record_harness_target(metadata, call, job=job)
+        if (
+            call.status == CallExecution.CallStatus.COMPLETED
+            and transcript is None
+            and not metadata.get("alk_visual_artifacts")
+            and body.get("status") not in {"skipped", "errored"}
+            and isinstance(call_data.get("turns"), int)
+            and not isinstance(call_data.get("turns"), bool)
+            and call_data["turns"] > 0
+        ):
+            logger.warning(
+                "hosted receipt completed with turns but no transcript artifact",
+                extra={
+                    "job_id": str(job.id),
+                    "call_execution_id": str(call.id),
+                    "scenario_key": scenario_key,
+                    "modality": call.simulation_call_type,
+                    "turns": call_data["turns"],
+                    "receipt_status": body.get("status"),
+                },
+            )
     call.call_metadata = metadata
     call.surface_measurement_status = extract_surface_measurement_status(metadata)
     update_fields.append("surface_measurement_status")

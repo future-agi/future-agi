@@ -64,10 +64,11 @@ CSAT_MAX_RETRIES = 2
 WORKERS_MAX_RETRIES = 2
 
 _CSAT_RULE_PROMPT = (
-    CSAT_SCORE_PROMPT["criteria"] + "\n\n## Inputs\n\n<output>{{output}}</output>"
+    str(CSAT_SCORE_PROMPT["criteria"]) + "\n\n## Inputs\n\n<output>{{output}}</output>"
 )
 _CUA_CSAT_RULE_PROMPT = (
-    CUA_CSAT_SCORE_PROMPT["criteria"] + "\n\n## Inputs\n\n<output>{{output}}</output>"
+    str(CUA_CSAT_SCORE_PROMPT["criteria"])
+    + "\n\n## Inputs\n\n<output>{{output}}</output>"
 )
 _CSAT_CHOICES = list(CSAT_SCORE_PROMPT["choices"])
 

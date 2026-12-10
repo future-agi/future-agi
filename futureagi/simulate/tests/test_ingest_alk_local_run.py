@@ -770,7 +770,12 @@ def test_infer_surface_returns_none_for_chat_only_bundle(tmp_path: Path) -> None
         authoring_dir=tmp_path,
         manifest={"name": "chat-only-agent", "metadata": {"generic_harness": "v1"}},
         scenarios=({"scenario_key": "s-1"},),
-        contract={"agent": "chat_only", "modality": "chat", "environment_needs": None, "surface": None},
+        contract={
+            "agent": "chat_only",
+            "modality": "chat",
+            "environment_needs": None,
+            "surface": None,
+        },
         environment=None,
         sub_goals=None,
         actors=None,
@@ -798,4 +803,3 @@ def test_infer_surface_returns_none_for_chat_only_bundle(tmp_path: Path) -> None
     assert "surface" not in payload["metadata"]
     assert "browser_local_world" not in payload["metadata"]
     assert "desktop_environment" not in payload["metadata"]
-

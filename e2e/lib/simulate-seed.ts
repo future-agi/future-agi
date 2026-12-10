@@ -827,6 +827,102 @@ export function seedSourceAgentModels(opts: { organizationId: string; workspaceI
 }
 
 /**
+ * Seeds a connected agent read from its code whose reading found three agents, stored through the product's own
+ * `store_agent` (`futureagi/simulate/services/agent_setup.py`) the way the kit's reading arrives: `main` starts the
+ * conversation and hands off to `researcher` and `writer`, `researcher` hands back to `main`, and `writer` has no
+ * prompt. The agent's name and the two prompts carry a suffix minted per call, so the page can only show this seed's.
+ * With `handoffsFound: false` the reading found no hand-offs: every agent's transitions are empty and its gaps are
+ * `flow_not_described`, as a reading that could not follow the hand-offs stores them.
+ * Built through the ORM for the same reason as `seedSourceAgentModels`: no reader runs on this stack.
+ */
+export interface MultiAgentReadingSeed {
+  agentId: string;
+  versionId: string;
+  agentName: string;
+  mainPrompt: string;
+  researcherPrompt: string;
+}
+
+const multiAgentReadingSeedScript = (handoffsFound: boolean) => `
+import json
+import os
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.settings")
+import django
+django.setup()
+
+from accounts.models import Organization
+from accounts.models.workspace import Workspace
+from simulate.models import AgentDefinition
+from simulate.services.agent_setup import store_agent
+
+HANDOFFS_FOUND = ${handoffsFound ? 'True' : 'False'}
+
+
+def handoffs(*targets):
+    return list(targets) if HANDOFFS_FOUND else []
+
+
+def main():
+    organization = Organization.objects.get(id=os.environ["SEED_ORG_ID"])
+    workspace = Workspace.objects.get(id=os.environ["SEED_WORKSPACE_ID"])
+    suffix = os.environ["SEED_SUFFIX"]
+    name = f"e2e-multi-agent-{suffix}"
+    main_prompt = f"Route each question to the right agent {suffix}."
+    researcher_prompt = f"Find sources for the question {suffix}."
+    document = {
+        "schema_version": "1.0", "type": "chat", "kind": "source", "name": f"e2e_multi_agent_{suffix}",
+        "provider_ref": None,
+        "behaviour": [
+            {"id": "main", "shape": "external", "instructions": main_prompt, "tools": [],
+             "transitions": handoffs("researcher", "writer")},
+            {"id": "researcher", "shape": "external", "instructions": researcher_prompt, "tools": ["web_search"],
+             "transitions": handoffs("main")},
+            {"id": "writer", "shape": "external", "instructions": None, "tools": ["write_report"],
+             "transitions": []},
+        ],
+        "tools": [
+            {"name": "web_search", "description": "Search the web.", "kind": "builtin", "parameters": None,
+             "endpoint": None},
+            {"name": "write_report", "description": "Write the report.", "kind": "builtin", "parameters": None,
+             "endpoint": None},
+        ],
+        "model": {"provider": None, "name": "gpt-4.1", "temperature": None, "max_tokens": None},
+        "voice": None, "telephony": [], "supports": [], "direction_answer": None,
+        "gaps": [] if HANDOFFS_FOUND else ["flow_not_described"],
+        "instrumentation": "none", "extension": {}, "setup_hash": "sh1:" + "e" * 64,
+    }
+    agent = AgentDefinition.objects.create(
+        agent_name=name,
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        inbound=True,
+        description="e2e multi-agent reading seed",
+        organization=organization,
+        workspace=workspace,
+        languages=["en"],
+    )
+    version = agent.create_version(description="", commit_message="first", status="active")
+    store_agent(agent_version_id=version.id, agent=document, sdk_version="0.4.0")
+    print(json.dumps({
+        "agentId": str(agent.id),
+        "versionId": str(version.id),
+        "agentName": name,
+        "mainPrompt": main_prompt,
+        "researcherPrompt": researcher_prompt,
+    }))
+
+
+main()
+`;
+
+export function seedMultiAgentReading(opts: {
+  organizationId: string;
+  workspaceId: string;
+  handoffsFound?: boolean;
+}): MultiAgentReadingSeed {
+  return runInlineSeed<MultiAgentReadingSeed>('e2e-multi-agent-', multiAgentReadingSeedScript(opts.handoffsFound ?? true), opts);
+}
+
+/**
  * Seeds a connected agent whose production version holds two values, one the agent's reading lists as required, for
  * the agent page's Values tab (`simulate/agent-definitions/{id}/versions/{vid}/values/`). The values are saved through
  * the product's own `create_agent_version`, so they are encrypted as the agent page stores them; the version is made

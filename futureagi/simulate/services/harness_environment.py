@@ -1611,13 +1611,25 @@ def environment_detail(
 
 
 def _container_image_provenance(job: HostedHarnessJob) -> dict[str, Any] | None:
-    """Container-image provenance when this environment's composition release was sealed from an image."""
+    """Container-image provenance when this environment (design or composition) came from an image."""
     from simulate.models import HarnessEnvironmentRelease
+    from simulate.services.harness_designs import is_design
     from simulate.services.harness_releases import (
         _visible,
         composition_of,
         container_image_provenance,
     )
+
+    metadata = (job.payload or {}).get("metadata") or {}
+    if is_design(metadata):
+        ref = (metadata.get("design") or {}).get("container_image")
+        if isinstance(ref, dict):
+            return {
+                "image_ref": ref.get("image_ref"),
+                "resolved_image_digest": ref.get("resolved_image_digest"),
+                "runtime": ref.get("runtime"),
+                "inspected_at": ref.get("inspected_at"),
+            }
 
     composition = composition_of(job)
     if composition is not None:
@@ -1936,6 +1948,7 @@ def _catalogue_index(catalogue: Any) -> dict[str, dict[str, Any]]:
             "claim": str(entry.get("judged") or ""),
             "output": str(entry.get("output") or "pass_fail"),
             "overlay": str(entry.get("overlay") or ""),
+            "subject": str(entry.get("subject") or "task"),
         }
     return index
 
