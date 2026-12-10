@@ -91,6 +91,9 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         # --to-legacy --confirm, reverses the encryption of model-hub keys at
         # rest that migration 0125 does.
         "model_hub_keys_at_rest",
+        # OME-194: re-encrypts stored integration credentials under the newest
+        # INTEGRATION_ENCRYPTION_KEYS / INTEGRATION_ENCRYPTION_KEY entry.
+        "integrations_reencrypt",
         "ch25_apply_schema",
         "ch25_remove_pg",
         "backfill_harness_agent_prompts",

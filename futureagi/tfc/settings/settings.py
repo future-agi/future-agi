@@ -2233,14 +2233,25 @@ ACCOUNT_REACTIVATE_UNSOURCED = os.getenv(
     "ACCOUNT_REACTIVATE_UNSOURCED", "false"
 ).lower() in ("true", "1", "yes")
 
-# Integration encryption key (Fernet) for storing external platform credentials
+# Integration encryption key(s) (Fernet) for storing external platform credentials.
+# Supports multi-key rotation (newest key first): INTEGRATION_ENCRYPTION_KEYS
+# (comma-separated), comma-separated INTEGRATION_ENCRYPTION_KEY, or
+# INTEGRATION_ENCRYPTION_KEY + INTEGRATION_ENCRYPTION_PREVIOUS_KEYS.
 INTEGRATION_ENCRYPTION_KEY = os.getenv("INTEGRATION_ENCRYPTION_KEY", "")
+INTEGRATION_ENCRYPTION_KEYS = os.getenv("INTEGRATION_ENCRYPTION_KEYS", "")
+INTEGRATION_ENCRYPTION_PREVIOUS_KEYS = os.getenv(
+    "INTEGRATION_ENCRYPTION_PREVIOUS_KEYS", ""
+)
 # True when the key below is made up for this process (lost on restart, and
 # different in every process): model_hub's key migration never encrypts
 # stored keys with it.
 INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = False
 _EXPLICIT_LOCAL_ENV = os.environ.get("ENV_TYPE", "").strip().lower() == "local"
-if not INTEGRATION_ENCRYPTION_KEY and _EXPLICIT_LOCAL_ENV:
+if (
+    not INTEGRATION_ENCRYPTION_KEY
+    and not INTEGRATION_ENCRYPTION_KEYS
+    and _EXPLICIT_LOCAL_ENV
+):
     # Generate a throwaway key only when ENV_TYPE=local is explicitly set in the
     # process environment. Data encrypted with this key is lost on restart —
     # production MUST set INTEGRATION_ENCRYPTION_KEY as an env var.
@@ -2275,7 +2286,23 @@ _PUBLISHED_CATALOG_PASSWORDS = frozenset(
 _MIN_API_SECRET_PEPPER_LENGTH = 32
 # System API keys are stored encrypted under the integration key; only a key
 # given in the environment counts (the local throwaway above changes per process).
-API_SECRET_ENCRYPTION_KEY = os.getenv("INTEGRATION_ENCRYPTION_KEY", "")
+_ENV_INTEGRATION_KEYS_LIST = [
+    part.strip()
+    for part in os.getenv("INTEGRATION_ENCRYPTION_KEYS", "").split(",")
+    if part.strip()
+] or [
+    part.strip()
+    for part in os.getenv("INTEGRATION_ENCRYPTION_KEY", "").split(",")
+    if part.strip()
+]
+_ENV_INTEGRATION_PREVIOUS_KEYS_LIST = [
+    part.strip()
+    for part in os.getenv("INTEGRATION_ENCRYPTION_PREVIOUS_KEYS", "").split(",")
+    if part.strip()
+]
+API_SECRET_ENCRYPTION_KEY = (
+    _ENV_INTEGRATION_KEYS_LIST[0] if _ENV_INTEGRATION_KEYS_LIST else ""
+)
 
 
 def _api_secret_start_problem():
@@ -2327,13 +2354,27 @@ def _api_secret_start_problem():
             f"FI_API_SECRET_PEPPER is shorter than {_MIN_API_SECRET_PEPPER_LENGTH} "
             "characters."
         )
-    if not API_SECRET_ENCRYPTION_KEY and _IS_LOCAL:
-        return None  # accounts/api_secrets.py derives one from SECRET_KEY
-    if API_SECRET_ENCRYPTION_KEY:
+    if not _ENV_INTEGRATION_KEYS_LIST and _IS_LOCAL:
+        if _ENV_INTEGRATION_PREVIOUS_KEYS_LIST:
+            from cryptography.fernet import Fernet
+
+            try:
+                for _k in _ENV_INTEGRATION_PREVIOUS_KEYS_LIST:
+                    Fernet(_k.encode("utf-8"))
+                return None
+            except ValueError:
+                problem = "INTEGRATION_ENCRYPTION_KEY is not a Fernet key"
+        else:
+            return None  # accounts/api_secrets.py derives one from SECRET_KEY
+    elif _ENV_INTEGRATION_KEYS_LIST:
         from cryptography.fernet import Fernet
 
         try:
-            Fernet(API_SECRET_ENCRYPTION_KEY.encode("utf-8"))
+            for _k in (
+                *_ENV_INTEGRATION_KEYS_LIST,
+                *_ENV_INTEGRATION_PREVIOUS_KEYS_LIST,
+            ):
+                Fernet(_k.encode("utf-8"))
             return None
         except ValueError:
             problem = "INTEGRATION_ENCRYPTION_KEY is not a Fernet key"
