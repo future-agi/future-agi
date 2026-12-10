@@ -34,7 +34,7 @@ from simulate.services.agent_fix_runs import (
     continue_fix_run,
     retry_fix_run,
 )
-from simulate.services.agent_fix_sandbox import _has_room
+from simulate.services.agent_fix_sandbox import promote_queued_fix_runs
 from simulate.services.agent_fix_verify import (
     start_recheck_fix_run,
     start_verify_change,
@@ -583,7 +583,7 @@ def test_verify_change_and_recheck_enforce_spend_and_rate_and_do_not_consume_eng
         assert resp.status_code == 201, resp.content
         verify_id = resp.json()["id"]
 
-        # Verify-change is RUNNING, yet ENGINE_SLOT_Q excludes it from _has_room().
+        # Verify-change is RUNNING, yet ENGINE_SLOT_Q excludes it from promote_queued_fix_runs().
         queued_engine_run = AgentFixRun.no_workspace_objects.create(
             organization=user.organization,
             workspace=workspace,
@@ -592,7 +592,8 @@ def test_verify_change_and_recheck_enforce_spend_and_rate_and_do_not_consume_eng
             state=AgentFixRun.State.QUEUED,
             request=_req(),
         )
-        assert _has_room(queued_engine_run) is True
+        with patch("simulate.services.agent_fix_sandbox._send_admit_signals"):
+            assert promote_queued_fix_runs() == [queued_engine_run.id]
 
         close_fix_run(verify_id, AgentFixRun.State.STOPPED)
         candidate2 = _add_candidate_version(source_run.environment)
@@ -639,7 +640,7 @@ def test_verify_change_and_recheck_enforce_spend_and_rate_and_do_not_consume_eng
         assert recheck_exc.value.code == "fix_org_spend_cap_exceeded"
 
 
-def test_sandbox_has_room_uses_effective_org_max_running(
+def test_sandbox_promote_uses_effective_org_max_running(
     user, workspace, monkeypatch, settings
 ):
     settings.AGENT_FIX_MAX_RUNNING = 2
@@ -664,7 +665,7 @@ def test_sandbox_has_room_uses_effective_org_max_running(
         state=AgentFixRun.State.QUEUED,
         request=_req(),
     )
-    assert _has_room(queued) is False
+    assert promote_queued_fix_runs() == []
 
     # Cloud plan raising epoch_max_running to -1 clamps to AGENT_FIX_MAX_RUNNING (2).
     monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
@@ -675,7 +676,8 @@ def test_sandbox_has_room_uses_effective_org_max_running(
             side_effect=lambda _org, feat: -1 if feat == "epoch_max_running" else None,
         ),
     ):
-        assert _has_room(queued) is True
+        with patch("simulate.services.agent_fix_sandbox._send_admit_signals"):
+            assert promote_queued_fix_runs() == [queued.id]
 
 
 def test_run_issue_job_prechecks_quotas_without_consuming_start_rate(

@@ -13,6 +13,7 @@ import {
   endingSpent,
   fixName,
   formatCredits,
+  formatWaitTime,
   headline,
   heldBackCountOf,
   heldToRows,
@@ -26,6 +27,7 @@ import {
   noSafeNumbers,
   originOf,
   outcomeLabel,
+  queueBanner,
   rejectionChecks,
   shipLabel,
   STATE_LABEL,
@@ -1219,6 +1221,50 @@ describe("verify-change candidate grouping and verdict cards", () => {
       request: { ...base.request, held_back_scenario_keys: [] },
     };
     expect(heldBackCountOf(fix)).toBe(0);
+  });
+});
+
+describe("queue banner helpers", () => {
+  it("formats estimated wait times", () => {
+    expect(formatWaitTime(null)).toBeNull();
+    expect(formatWaitTime(-1)).toBeNull();
+    expect(formatWaitTime(30)).toBe("Est. <1 min wait");
+    expect(formatWaitTime(900)).toBe("Est. ~15 min wait");
+  });
+
+  it("builds queueBanner for queued runs and returns null otherwise", () => {
+    expect(queueBanner(byId("fix-search"))).toBeNull();
+    expect(
+      queueBanner({
+        ...byId("fix-queued"),
+        queue: {
+          position: 1,
+          ahead: 0,
+          reason: "platform_capacity",
+          estimated_wait_seconds: 900,
+        },
+      }),
+    ).toEqual({
+      headline: "Next in line",
+      subline:
+        "Waiting for platform capacity. Your epoch starts automatically when a slot opens.",
+      wait: "Est. ~15 min wait",
+    });
+    expect(
+      queueBanner({
+        ...byId("fix-queued"),
+        queue: {
+          position: 3,
+          ahead: 2,
+          reason: "org_limit",
+          estimated_wait_seconds: null,
+        },
+      }),
+    ).toEqual({
+      headline: "Queued · #3 in line",
+      subline: "Waiting for one of your running epochs to finish.",
+      wait: null,
+    });
   });
 });
 
