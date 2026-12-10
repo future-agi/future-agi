@@ -3,6 +3,7 @@ package models
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 )
 
 // ContainsRegisteredValue reports whether body holds a credential registered
@@ -14,14 +15,46 @@ func ContainsRegisteredValue(body []byte) bool {
 		return false
 	}
 	for _, secret := range registeredSecrets() {
-		if bytes.Contains(body, []byte(secret.raw)) {
-			return true
-		}
-		if escaped := jsonEscapedSpelling(secret.raw); escaped != "" && bytes.Contains(body, []byte(escaped)) {
+		if containsSpelling(body, secret.raw) {
 			return true
 		}
 	}
 	return false
+}
+
+// ContainsSecret reports whether body holds a credential registered with
+// AddConfigSecrets, or one of the provider credentials recorded for this
+// request with AddLogSecrets, such as an org's own provider key. Each is
+// matched as supplied or as encoding/json writes it inside a string, and only
+// when it is at least minSecretLen bytes long once trimmed. A handler that
+// relays an upstream's error body as it came answers with a fixed error
+// instead when the body quotes one.
+func (rc *RequestContext) ContainsSecret(body []byte) bool {
+	if len(body) == 0 {
+		return false
+	}
+	if ContainsRegisteredValue(body) {
+		return true
+	}
+	for _, secret := range rc.secretsForLog() {
+		if secret = strings.TrimSpace(secret); len(secret) < minSecretLen {
+			continue
+		}
+		if containsSpelling(body, secret) {
+			return true
+		}
+	}
+	return false
+}
+
+// containsSpelling reports whether body holds value as supplied or as
+// encoding/json writes it inside a string.
+func containsSpelling(body []byte, value string) bool {
+	if bytes.Contains(body, []byte(value)) {
+		return true
+	}
+	escaped := jsonEscapedSpelling(value)
+	return escaped != "" && bytes.Contains(body, []byte(escaped))
 }
 
 // jsonEscapedSpelling is value as encoding/json writes it inside a string, or

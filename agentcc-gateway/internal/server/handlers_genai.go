@@ -273,11 +273,11 @@ func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWrit
 	}
 
 	// If upstream returned an error, forward as-is, unless it quotes a
-	// registered credential: then the caller gets the same status with a
-	// fixed message.
+	// credential (see withholdUpstreamError): then the caller gets the same
+	// status with a fixed message.
 	if statusCode >= 400 {
 		h.setAgentccHeaders(w, rc)
-		if models.ContainsRegisteredValue(respBody) {
+		if withholdUpstreamError(rc, statusCode, respBody) {
 			genaifmt.WriteError(w, statusCode, genaifmt.MapStatusToGoogleStatus(statusCode), upstreamErrorWithheld)
 			return
 		}
@@ -331,14 +331,14 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	}
 
 	// If upstream returned an error status, read and forward, unless the body
-	// quotes a registered credential: then the caller gets the same status
-	// with a fixed message. Still finalised either way: the non-streaming path
-	// records a 4xx through Process, and a streamed one that skipped it would
-	// be missing from the log and the trace.
+	// quotes a credential (see withholdUpstreamError): then the caller gets
+	// the same status with a fixed message. Still finalised either way: the
+	// non-streaming path records a 4xx through Process, and a streamed one
+	// that skipped it would be missing from the log and the trace.
 	if statusCode >= 400 {
 		errBody, _ := io.ReadAll(io.LimitReader(stream, 1024*1024))
 		h.setAgentccHeaders(w, rc)
-		if models.ContainsRegisteredValue(errBody) {
+		if withholdUpstreamError(rc, statusCode, errBody) {
 			genaifmt.WriteError(w, statusCode, genaifmt.MapStatusToGoogleStatus(statusCode), upstreamErrorWithheld)
 			finalize(false)
 			return
@@ -528,7 +528,10 @@ func (h *Handlers) writeGenAIShortCircuit(w http.ResponseWriter, rc *models.Requ
 
 // handleGenAINativeOnly serves countTokens and embedContent. They have no
 // canonical form, but still go through the pipeline: without it the key is
-// never authenticated, and the call is neither rate-limited nor logged.
+// never authenticated, and the call is neither rate-limited nor logged. An
+// upstream error is forwarded as-is, unless it quotes a credential (see
+// withholdUpstreamError): then the caller gets the same status with a fixed
+// message.
 func (h *Handlers) handleGenAINativeOnly(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, call func(context.Context) ([]byte, int, error)) {
 	var respBody []byte
 	var statusCode int
@@ -536,7 +539,7 @@ func (h *Handlers) handleGenAINativeOnly(ctx context.Context, w http.ResponseWri
 		var callErr error
 		respBody, statusCode, callErr = call(ctx)
 		if callErr == nil && statusCode >= http.StatusBadRequest {
-			// Relayed as sent, and logged as the failure it is.
+			// Relayed, and logged as the failure it is.
 			rc.AddError(models.ErrUpstreamProvider(statusCode, fmt.Sprintf("genai error (HTTP %d)", statusCode)))
 		}
 		return callErr
@@ -550,6 +553,10 @@ func (h *Handlers) handleGenAINativeOnly(ctx context.Context, w http.ResponseWri
 	}
 
 	h.setAgentccHeaders(w, rc)
+	if statusCode >= 400 && withholdUpstreamError(rc, statusCode, respBody) {
+		genaifmt.WriteError(w, statusCode, genaifmt.MapStatusToGoogleStatus(statusCode), upstreamErrorWithheld)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	if statusCode < 400 {
 		statusCode = http.StatusOK

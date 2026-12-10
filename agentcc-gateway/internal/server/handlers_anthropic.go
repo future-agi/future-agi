@@ -314,15 +314,7 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 				anthropicHeaders[key] = v
 			}
 		}
-		respBody, statusCode, err := ap.CountAnthropicTokens(ctx, body, anthropicHeaders)
-		if err != nil {
-			writeAnthropicErrorFromError(w, err)
-			return
-		}
-		h.setAgentccHeaders(w, rc)
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(statusCode)
-		w.Write(respBody)
+		h.handleAnthropicCountTokens(ctx, w, rc, ap, body, anthropicHeaders)
 		return
 	}
 
@@ -332,6 +324,26 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 	anthropicfmt.WriteError(w, http.StatusNotImplemented, "not_supported_error",
 		fmt.Sprintf("count_tokens is not supported for provider %q (api_format is not anthropic). "+
 			"Use /v1/messages — token counts are in the response usage block.", rc.Provider))
+}
+
+// handleAnthropicCountTokens relays a count_tokens call to a native Anthropic
+// provider. The upstream's answer is forwarded as-is, unless it is an error
+// that quotes a credential (see withholdUpstreamError): then the caller gets
+// the same status with a fixed message.
+func (h *Handlers) handleAnthropicCountTokens(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, ap providers.AnthropicNativeProvider, body []byte, headers map[string]string) {
+	respBody, statusCode, err := ap.CountAnthropicTokens(ctx, body, headers)
+	if err != nil {
+		writeAnthropicErrorFromError(w, err)
+		return
+	}
+	h.setAgentccHeaders(w, rc)
+	if statusCode >= 400 && withholdUpstreamError(rc, statusCode, respBody) {
+		anthropicfmt.WriteError(w, statusCode, anthropicfmt.MapStatusToErrorType(statusCode), upstreamErrorWithheld)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(statusCode)
+	w.Write(respBody)
 }
 
 // rewriteRequestModel changes only the routed model while preserving every
@@ -353,9 +365,22 @@ func rewriteRequestModel(body []byte, model string) ([]byte, error) {
 
 // upstreamErrorWithheld is the message a caller gets, in its route's own error
 // format and with the upstream's status, in place of an upstream error body
-// that quotes a credential registered with models.AddConfigSecrets. Nothing
-// else from that body is sent.
+// that withholdUpstreamError holds back. Nothing else from that body is sent.
 const upstreamErrorWithheld = "The provider returned an error whose details are not shown."
+
+// withholdUpstreamError reports whether an upstream error body a handler would
+// relay as it came must not reach the caller: it quotes a credential
+// registered with models.AddConfigSecrets, or one of the provider credentials
+// recorded for this request, such as the org's own provider key, as supplied
+// or JSON-escaped. When it does, the operator log records the request id, the
+// route and the upstream status, and nothing of the body.
+func withholdUpstreamError(rc *models.RequestContext, statusCode int, body []byte) bool {
+	if !rc.ContainsSecret(body) {
+		return false
+	}
+	slog.Warn("upstream error body withheld", "request_id", rc.RequestID, "route", rc.EndpointType, "upstream_status", statusCode)
+	return true
+}
 
 func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, ap providers.AnthropicNativeProvider, body []byte, headers map[string]string) {
 	var respBody []byte
@@ -387,11 +412,11 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 	}
 
 	// If upstream returned an error, forward as-is, unless it quotes a
-	// registered credential: then the caller gets the same status with a
-	// fixed message.
+	// credential (see withholdUpstreamError): then the caller gets the same
+	// status with a fixed message.
 	if statusCode >= 400 {
 		h.setAgentccHeaders(w, rc)
-		if models.ContainsRegisteredValue(respBody) {
+		if withholdUpstreamError(rc, statusCode, respBody) {
 			anthropicfmt.WriteError(w, statusCode, anthropicfmt.MapStatusToErrorType(statusCode), upstreamErrorWithheld)
 			return
 		}
@@ -499,14 +524,14 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	}
 
 	// If upstream returned an error status, read and forward, unless the body
-	// quotes a registered credential: then the caller gets the same status
-	// with a fixed message. Still finalised either way: the non-streaming path
-	// records a 4xx through Process, and a streamed one that skipped it would
-	// be missing from the log and the trace.
+	// quotes a credential (see withholdUpstreamError): then the caller gets
+	// the same status with a fixed message. Still finalised either way: the
+	// non-streaming path records a 4xx through Process, and a streamed one
+	// that skipped it would be missing from the log and the trace.
 	if statusCode >= 400 {
 		errBody, _ := io.ReadAll(io.LimitReader(stream, 1024*1024))
 		h.setAgentccHeaders(w, rc)
-		if models.ContainsRegisteredValue(errBody) {
+		if withholdUpstreamError(rc, statusCode, errBody) {
 			anthropicfmt.WriteError(w, statusCode, anthropicfmt.MapStatusToErrorType(statusCode), upstreamErrorWithheld)
 			finalize(false)
 			return

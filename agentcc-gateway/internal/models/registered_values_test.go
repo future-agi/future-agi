@@ -44,3 +44,41 @@ func TestJSONEscapedSpelling(t *testing.T) {
 		}
 	}
 }
+
+// A provider credential recorded for a request with AddLogSecrets, and never
+// registered, counts for that request only: as supplied or JSON-escaped, and
+// not when the body quotes only part of it, nothing of it, or is empty. A
+// credential registered with AddConfigSecrets counts for every request.
+func TestRequestContextContainsSecret(t *testing.T) {
+	registered := "contains-secret-registered&fixture-" + strings.Repeat("3", 16)
+	AddConfigSecrets(registered)
+	orgKey := "contains-secret-org-key&fixture-" + strings.Repeat("4", 16)
+	// encoding/json writes '&' as a backslash, then u0026.
+	escaped := strings.ReplaceAll(orgKey, "&", `\`+"u0026")
+
+	rc := AcquireRequestContext()
+	defer rc.Release()
+	rc.AddLogSecrets(orgKey)
+	other := AcquireRequestContext()
+	defer other.Release()
+
+	for _, tc := range []struct {
+		name string
+		rc   *RequestContext
+		body []byte
+		want bool
+	}{
+		{"org key as supplied", rc, []byte(`{"error":{"message":"key ` + orgKey + ` was refused"}}`), true},
+		{"org key JSON-escaped", rc, []byte(`{"error":{"message":"key ` + escaped + ` was refused"}}`), true},
+		{"part of the org key", rc, []byte(`{"error":{"message":"key ` + orgKey[:len(orgKey)-1] + `"}}`), false},
+		{"none of it", rc, []byte(`{"error":{"message":"key was refused"}}`), false},
+		{"empty", rc, nil, false},
+		{"registered value", rc, []byte(`{"error":{"message":"key ` + registered + ` was refused"}}`), true},
+		{"org key on another request", other, []byte(`{"error":{"message":"key ` + orgKey + ` was refused"}}`), false},
+		{"registered value on another request", other, []byte(`{"error":{"message":"key ` + registered + ` was refused"}}`), true},
+	} {
+		if got := tc.rc.ContainsSecret(tc.body); got != tc.want {
+			t.Errorf("%s: ContainsSecret = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

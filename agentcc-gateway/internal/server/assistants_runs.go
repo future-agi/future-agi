@@ -40,7 +40,7 @@ func (h *Handlers) proxyRunCall(w http.ResponseWriter, ctx context.Context, rc *
 			return callErr
 		}
 		if status >= http.StatusBadRequest {
-			// Relayed as sent, and logged as the failure it is.
+			// Relayed by writeAssistantsResponse, and logged as the failure it is.
 			callRC.AddError(models.ErrUpstreamProvider(status, fmt.Sprintf("assistants error (HTTP %d)", status)))
 			return nil
 		}
@@ -240,8 +240,8 @@ func assistantsStreamErrorEvent(apiErr *models.APIError) []byte {
 }
 
 // writeAssistantsResponse writes a relayed Assistants response. An error body
-// that quotes a registered credential is not relayed: the caller gets the
-// same status with a fixed message.
+// that quotes a credential (see withholdUpstreamError) is not relayed: the
+// caller gets the same status with a fixed message.
 func (h *Handlers) writeAssistantsResponse(w http.ResponseWriter, rc *models.RequestContext, respBody []byte, statusCode int, respHeaders http.Header) {
 	h.setAgentccHeaders(w, rc)
 	forwardAssistantsHeaders(w, rc, respHeaders)
@@ -249,7 +249,7 @@ func (h *Handlers) writeAssistantsResponse(w http.ResponseWriter, rc *models.Req
 	if statusCode == 0 {
 		statusCode = http.StatusOK
 	}
-	if statusCode >= http.StatusBadRequest && models.ContainsRegisteredValue(respBody) {
+	if statusCode >= http.StatusBadRequest && withholdUpstreamError(rc, statusCode, respBody) {
 		models.WriteError(w, &models.APIError{
 			Status:  statusCode,
 			Type:    assistantsErrorType(statusCode),
