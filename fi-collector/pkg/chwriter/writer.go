@@ -34,7 +34,11 @@
 //     so ClickHouse skips the reason field instead of refusing the row, and
 //     input_format_null_as_default=1, so it stores a column's default for each
 //     null instead of refusing it. The other rows of the batch are inserted
-//     as usual.
+//     as usual. In a pointer batch the line is in pointer form (pointer
+//     columns, no inline content); if the batch is then refused under
+//     InsertOptions.HoldSchemaRefusals, the held rows are sent again inline
+//     but this line is not rewritten, so a replay into a table without the
+//     pointer columns would drop its content (see the README).
 //   - No silent drops. Dead-letter writes are flushed before the error
 //     surface back to the caller — at-least-once semantics are violated only
 //     if the disk write fails too, which itself is a hard error, counted in
@@ -960,7 +964,9 @@ func newUnencodableRow(r map[string]any, pos int) unencodableRow {
 // one write with the values that could not be encoded as null. Each is logged
 // once that write is done: as dead-lettered, or as lost with the write's
 // failure. The rest of the batch is sent as usual. The returned error names
-// positions and columns only.
+// positions and columns only. The write happens before the insert is sent, so
+// a pointer-form row stays in pointer form even if the table then refuses the
+// batch and the caller resends the held rows inline.
 func (w *Writer) excludeUnencodable(excluded []unencodableRow) error {
 	atomic.AddUint64(&w.stats.RowsUnencodable, uint64(len(excluded)))
 	safe := make([]map[string]any, len(excluded))
