@@ -4120,3 +4120,49 @@ def test_runs_of_filters_env_name_and_slices_in_sql(
     limited = rl_runs.runs_of(object(), env_name=target_name, limit=1)
     assert len(limited) == 1
     assert len(seen_ids) == 1
+
+
+def test_episodes_page_transcript_uses_prefetch_without_n_plus_one(
+    trainer, chat_agent, started, monkeypatch
+):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from simulate.models import CallExecution, CallTranscript, ChatMessageModel
+
+    run = HostedHarnessJob.no_workspace_objects.get(id=_start(trainer).json()["run_id"])
+    execs = list(
+        run.scenario_executions.select_related("call_execution").order_by("id")
+    )
+    assert len(execs) >= 2
+    for idx, ex in enumerate(execs):
+        call = ex.call_execution
+        if call is None:
+            call = CallExecution.objects.create(
+                organization=run.organization,
+                workspace=run.workspace,
+            )
+            ex.call_execution = call
+            ex.save(update_fields=["call_execution", "updated_at"])
+        CallTranscript.objects.create(
+            call_execution=call,
+            speaker_role="user",
+            content=f"hello {idx}",
+            start_time_ms=100,
+        )
+        ChatMessageModel.objects.create(
+            organization=run.organization,
+            workspace=run.workspace,
+            call_execution=call,
+            role="assistant",
+            content=[{"role": "assistant", "content": f"reply {idx}"}],
+        )
+
+    with CaptureQueriesContext(connection) as q_one:
+        page_one = rl_runs.episodes_page(run, limit=1, offset=0)
+    with CaptureQueriesContext(connection) as q_many:
+        page_many = rl_runs.episodes_page(run, limit=len(execs), offset=0)
+
+    assert len(page_one["episodes"]) == 1
+    assert len(page_many["episodes"]) == len(execs)
+    assert len(q_many) == len(q_one)

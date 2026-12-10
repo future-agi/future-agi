@@ -787,7 +787,7 @@ def attempts(
     result_filter = (request.query_params.get("result") or "").strip() or None
 
     sessions, runs = _filtered_sessions_and_runs(
-        target, run_filter, defer_fields=("first_message", "grading")
+        target, run_filter, defer_fields=("first_message",)
     )
     executions = _executions_for_runs(runs)
 
@@ -1199,15 +1199,7 @@ def _read_session_log_lines(log_key: str) -> list[dict[str, Any]]:
             lines.append({"at": None, "level": "info", "text": raw_line})
             continue
         if isinstance(row, Mapping):
-            lines.append(
-                {
-                    "at": row.get("at") or row.get("timestamp"),
-                    "level": str(row.get("level") or "info").lower(),
-                    "text": str(
-                        row.get("text") or row.get("message") or row.get("msg") or ""
-                    ),
-                }
-            )
+            lines.append(rl_sessions.normalize_episode_log_row(row))
         else:
             lines.append({"at": None, "level": "info", "text": str(row)})
     return lines
@@ -1286,7 +1278,7 @@ def run_logs(
     if run_filter.kind == "all":
         raise _run_not_found()
     sessions, runs = _filtered_sessions_and_runs(
-        target, run_filter, defer_fields=("moves", "first_message", "grading")
+        target, run_filter, defer_fields=("moves", "first_message")
     )
     executions = _executions_for_runs(runs)
 

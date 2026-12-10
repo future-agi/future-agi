@@ -746,14 +746,24 @@ def _episode(
 def _transcript(call, *, include_tool_calls: bool = False) -> list[dict[str, Any]]:
     """The episode's conversation. A hosted chat run stores it as chat messages, one row per
     exchange with each turn in ``content``; a spoken one as transcript lines."""
+    prefetched = getattr(call, "_prefetched_objects_cache", {})
+    transcripts_qs = (
+        call.transcripts.all()
+        if "transcripts" in prefetched
+        else call.transcripts.order_by("start_time_ms", "id")
+    )
     lines = [
-        {"role": line.speaker_role, "content": line.content}
-        for line in call.transcripts.order_by("start_time_ms", "id")
+        {"role": line.speaker_role, "content": line.content} for line in transcripts_qs
     ]
     if lines:
         return lines
     out: list[dict[str, Any]] = []
-    for row in call.chat_messages.order_by("created_at", "id"):
+    chat_qs = (
+        call.chat_messages.all()
+        if "chat_messages" in prefetched
+        else call.chat_messages.order_by("created_at", "id")
+    )
+    for row in chat_qs:
         saw_tool_calls = False
         for item in row.content or []:
             if not isinstance(item, dict):

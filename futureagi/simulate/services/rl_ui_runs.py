@@ -221,7 +221,7 @@ def paginate_queryset(qs, page: int, page_size: int) -> tuple[int, int, int, lis
 def target_sessions_qs(
     target: UiTarget,
     *,
-    defer_fields: tuple[str, ...] = ("moves", "first_message", "grading"),
+    defer_fields: tuple[str, ...] = ("moves", "first_message"),
 ):
     """Every RlSession read filters test_evaluation__isnull=True, split='train', and task!=''."""
     base = RlSession.no_workspace_objects.filter(

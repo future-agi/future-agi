@@ -854,3 +854,74 @@ def test_delete_view_returns_200_when_fetch_episode_log_raises_value_error(
     assert res.status_code == 200
     session.refresh_from_db()
     assert session.log_key == ""
+
+
+def test_fetch_episode_log_maps_alk_tool_trace_rows_and_counts_errors(
+    lock, organization, workspace, monkeypatch
+):
+    """ALK /episode_log emits _alk_tool_trace rows (name/ok/error/at); fetch_episode_log
+    must count ok=False / error rows in log_error_count."""
+    now = timezone.now()
+    session = RlSession.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        locked_version=lock,
+        state=RlSession.State.READY,
+        provider_ref="sbx-alk-trace",
+        sandbox_session_id="sbx-sess-alk-trace",
+        task="s1",
+        split="train",
+        last_seen_at=now,
+        expires_at=now + timedelta(hours=1),
+    )
+
+    class FakePreview:
+        url = "http://sandbox.local"
+        headers = {}
+
+    class FakeResp:
+        status_code = 200
+
+        def json(self):
+            return {
+                "rows": [
+                    {
+                        "name": "lookup_order",
+                        "ok": True,
+                        "at": 1733840000.0,
+                        "outcome": "committed",
+                    },
+                    {
+                        "name": "cancel_order",
+                        "ok": False,
+                        "error": "order not found",
+                        "at": 1733840001.5,
+                        "outcome": "refused",
+                    },
+                ]
+            }
+
+    class FakeStorage:
+        def bucket_exists(self, *args, **kwargs):
+            return True
+
+        def put_object(self, *args, **kwargs):
+            return None
+
+    monkeypatch.setattr(rl_sessions, "_preview", lambda ref: FakePreview())
+    monkeypatch.setattr(
+        "simulate.services.rl_sessions.requests.get",
+        lambda *args, **kwargs: FakeResp(),
+    )
+    monkeypatch.setattr(
+        "tfc.utils.storage_client.get_storage_client",
+        lambda: FakeStorage(),
+    )
+    monkeypatch.setattr(
+        "tfc.utils.storage_client.ensure_bucket",
+        lambda *args, **kwargs: None,
+    )
+
+    assert rl_sessions.fetch_episode_log(session.id) is True
+    session.refresh_from_db()
+    assert session.log_error_count == 1

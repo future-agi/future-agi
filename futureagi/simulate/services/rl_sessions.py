@@ -35,7 +35,7 @@ import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import requests
@@ -2994,6 +2994,58 @@ def _allows_failure_sentences(session: RlSession) -> bool:
     return allows_failure_sentences_for_lock(locked_version)
 
 
+def normalize_episode_log_row(row: Mapping[str, Any]) -> dict[str, Any]:
+    """Normalize an ALK ``_alk_tool_trace`` or structured log row into ``{at, level, text}``."""
+    raw_at = row.get("at")
+    if raw_at in (None, ""):
+        raw_at = row.get("timestamp")
+    if raw_at in (None, ""):
+        at_val: str | None = None
+    elif isinstance(raw_at, (int, float)) and not isinstance(raw_at, bool):
+        try:
+            at_val = datetime.fromtimestamp(raw_at, tz=UTC).isoformat()
+        except (OverflowError, OSError, ValueError):
+            at_val = str(raw_at)
+    else:
+        at_val = str(raw_at)
+
+    raw_level = row.get("level")
+    if raw_level is not None and str(raw_level).strip():
+        level = str(raw_level).strip().lower()
+    elif row.get("ok") is False or bool(row.get("error")):
+        level = "error"
+    else:
+        outcome = row.get("outcome")
+        if outcome is not None and str(outcome).strip().lower() not in (
+            "",
+            "committed",
+            "ok",
+            "success",
+        ):
+            level = "error"
+        else:
+            level = "info"
+
+    raw_text = row.get("text") or row.get("message") or row.get("msg")
+    if raw_text is not None and str(raw_text).strip():
+        text = str(raw_text)
+    else:
+        name = str(row.get("name") or "").strip()
+        error = row.get("error")
+        error_str = str(error).strip() if error not in (None, "") else ""
+        if name and error_str:
+            text = f"{name}: {error_str}"
+        elif name:
+            status = "failed" if level == "error" else "ok"
+            text = f"{name} ({status})"
+        elif error_str:
+            text = error_str
+        else:
+            text = ""
+
+    return {"at": at_val, "level": level, "text": text}
+
+
 def fetch_episode_log(session_id) -> bool:
     """Fetch the episode log and train-only sub-goal failure sentences from the sandbox.
 
@@ -3065,7 +3117,7 @@ def fetch_episode_log(session_id) -> bool:
         1
         for row in rows
         if isinstance(row, Mapping)
-        and str(row.get("level") or "info").lower() in ("error", "critical", "fatal")
+        and normalize_episode_log_row(row)["level"] in ("error", "critical", "fatal")
     )
     key = f"rl-logs/{session.organization_id}/{session.id}.jsonl"
     try:

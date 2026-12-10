@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import timedelta
+from datetime import UTC, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -1681,3 +1681,143 @@ def test_empty_roster_fails_closed_across_all_endpoints(
     assert client.get(f"{base}/attempts/e_{ex.call_execution_id}/").status_code == 404
     assert client.get(f"{base}/runs/untagged/logs/").json()["count"] == 0
     assert client.get(f"{base}/runs/hr_{run.id}/logs/").json()["count"] == 0
+
+
+def test_attempt_log_and_run_logs_map_alk_tool_trace_rows(
+    lock, user, workspace, monkeypatch
+):
+    from datetime import datetime
+
+    from simulate.services.harness_versioning.locked_versions import (
+        locked_version_splits,
+    )
+
+    splits = locked_version_splits(lock.id).splits
+    train_key = next(k for k, v in splits.items() if v == TaskSplit.TRAIN)
+    now = timezone.now()
+    s = RlSession.no_workspace_objects.create(
+        organization=workspace.organization,
+        workspace=workspace,
+        locked_version=lock,
+        sandbox_token="tok",
+        last_seen_at=now,
+        expires_at=now + timedelta(hours=1),
+        task=train_key,
+        split=TaskSplit.TRAIN,
+        finished_at=now,
+        reward=0.0,
+        grading={"graded": True, "passed": False},
+        log_key=f"rl-logs/{workspace.organization_id}/alk-trace.jsonl",
+        log_error_count=1,
+    )
+    log_payload = (
+        json.dumps(
+            {
+                "name": "lookup_order",
+                "ok": True,
+                "at": 1733840000.0,
+                "outcome": "committed",
+            }
+        )
+        + "\n"
+        + json.dumps(
+            {
+                "name": "cancel_order",
+                "ok": False,
+                "error": "order not found",
+                "at": 1733840001.5,
+                "outcome": "refused",
+            }
+        )
+        + "\n"
+    ).encode()
+    monkeypatch.setattr(
+        "tfc.utils.storage_client.get_storage_client",
+        lambda: _FakeLogStorage(log_payload),
+    )
+
+    client = _user_client(workspace, user)
+    base = f"/simulate/api/rl-ui/{lock.environment_id}"
+
+    log_res = client.get(f"{base}/attempts/s_{s.id}/log/")
+    assert log_res.status_code == 200
+    assert log_res.json() == {
+        "lines": [
+            {
+                "at": datetime.fromtimestamp(1733840000.0, tz=UTC).isoformat(),
+                "level": "info",
+                "text": "lookup_order (ok)",
+            },
+            {
+                "at": datetime.fromtimestamp(1733840001.5, tz=UTC).isoformat(),
+                "level": "error",
+                "text": "cancel_order: order not found",
+            },
+        ],
+        "truncated": False,
+    }
+
+    run_logs_res = client.get(f"{base}/runs/untagged/logs/")
+    assert run_logs_res.status_code == 200
+    assert run_logs_res.json()["count"] == 1
+    assert run_logs_res.json()["results"][0]["errors"] == 1
+
+
+def test_rl_ui_sessions_do_not_n_plus_one_on_grading(lock, user, workspace):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from simulate.services.harness_versioning.locked_versions import (
+        locked_version_splits,
+    )
+
+    splits = locked_version_splits(lock.id).splits
+    train_key = next(k for k, v in splits.items() if v == TaskSplit.TRAIN)
+    client = _user_client(workspace, user)
+    base = f"/simulate/api/rl-ui/{lock.environment_id}"
+
+    def _make_session(idx: int) -> None:
+        now = timezone.now()
+        RlSession.no_workspace_objects.create(
+            organization=workspace.organization,
+            workspace=workspace,
+            locked_version=lock,
+            sandbox_token=f"tok-{idx}",
+            last_seen_at=now,
+            expires_at=now + timedelta(hours=1),
+            task=train_key,
+            split=TaskSplit.TRAIN,
+            finished_at=now,
+            reward=1.0,
+            grading={"graded": True, "passed": True},
+            log_key=f"rl-logs/{workspace.organization_id}/s-{idx}.jsonl",
+            log_error_count=0,
+        )
+
+    _make_session(1)
+    # Warm up per-lock/org caches before measuring query counts.
+    assert client.get(f"{base}/runs/").status_code == 200
+    with CaptureQueriesContext(connection) as q_runs_1:
+        assert client.get(f"{base}/runs/").status_code == 200
+    assert client.get(f"{base}/attempts/").status_code == 200
+    assert client.get(f"{base}/runs/untagged/logs/").status_code == 200
+
+    for idx in range(2, 6):
+        _make_session(idx)
+
+    with CaptureQueriesContext(connection) as q_runs_5:
+        assert client.get(f"{base}/runs/").status_code == 200
+    with CaptureQueriesContext(connection) as q_att_5:
+        assert client.get(f"{base}/attempts/").status_code == 200
+    with CaptureQueriesContext(connection) as q_logs_5:
+        assert client.get(f"{base}/runs/untagged/logs/").status_code == 200
+
+    assert len(q_runs_5) == len(q_runs_1)
+    for queries in (q_runs_5, q_att_5, q_logs_5):
+        lazy_grading = [
+            q["sql"]
+            for q in queries
+            if '"simulate_rlsession"."grading"' in q["sql"]
+            and 'WHERE "simulate_rlsession"."id" =' in q["sql"]
+        ]
+        assert lazy_grading == []
