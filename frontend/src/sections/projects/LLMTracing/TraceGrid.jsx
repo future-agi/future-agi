@@ -499,16 +499,29 @@ const TraceGrid = React.forwardRef(
         }),
       [setExtraFilters],
     );
+    // `reloadList` lets LLMTracingView re-read the list after a bulk action
+    // (src/utils/gridApi reloadServerSideGrid): a bare refreshServerSide() is
+    // answered from the cursor pagination's page memory, which only
+    // refreshGrid clears.
+    const refreshGridLatestRef = useRef(refreshGrid);
+    useEffect(() => {
+      refreshGridLatestRef.current = refreshGrid;
+    }, [refreshGrid]);
+    const reloadList = useCallback(
+      (purge) => refreshGridLatestRef.current(purge),
+      [],
+    );
     const gridContext = useMemo(
       () => ({
         entityType: "trace",
         canEditTags,
+        reloadList,
         traceSkills,
         onAddSkillFilters: addSkillFilters,
         onOpenAgent: ({ agent_key: [projectId, service, agentName], agent: name }) =>
           setOpenAgent({ projectId, service, agentName, name }),
       }),
-      [canEditTags, traceSkills, addSkillFilters],
+      [canEditTags, reloadList, traceSkills, addSkillFilters],
     );
     // Cell renderers read the page's skills from the grid context; redraw the
     // Skills cells when that hydration settles.

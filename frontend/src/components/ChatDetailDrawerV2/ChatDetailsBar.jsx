@@ -11,11 +11,12 @@ import Iconify from "src/components/iconify";
 import TagChip from "src/components/traceDetail/TagChip";
 import TagInput from "src/components/traceDetail/TagInput";
 import { normalizeTags } from "src/components/traceDetail/tagUtils";
-import { useGetTraceDetail } from "src/api/project/trace-detail";
+import { traceTagsBody } from "src/components/traceDetail/traceTagPayload";
+import { useCallTraceTags } from "src/components/traceDetail/useCallTraceTags";
 import VoiceActionsDropdown, {
   VOICE_ACTIONS,
 } from "src/components/VoiceDetailDrawerV2/VoiceActionsDropdown";
-import { DRAWER_MODULE, TAG_INVALIDATION_QUERY_KEYS } from "./constants";
+import { TAG_INVALIDATION_QUERY_KEYS } from "./constants";
 
 // Chat top bar — chip strip + actions dropdown + inline tags row.
 // Mirrors the voice CallDetailsBar, minus voice-only fields.
@@ -115,7 +116,7 @@ const formatCost = (cost) => {
  * row's underlying trace record via the same `/tracer/trace/{id}/tags/`
  * PATCH that voice uses.
  */
-const InlineTagsRow = ({ tags = [], traceId }) => {
+const InlineTagsRow = ({ tags = [], traceId, projectId, canEdit = true }) => {
   const [isAdding, setIsAdding] = useState(false);
   const queryClient = useQueryClient();
 
@@ -123,9 +124,10 @@ const InlineTagsRow = ({ tags = [], traceId }) => {
 
   const { mutate: saveTags, isPending } = useMutation({
     mutationFn: (newTags) =>
-      axios.patch(apiPath("/tracer/trace/{id}/tags/", { id: traceId }), {
-        tags: newTags,
-      }),
+      axios.patch(
+        apiPath("/tracer/trace/{id}/tags/", { id: traceId }),
+        traceTagsBody(newTags, projectId),
+      ),
     onSuccess: () => {
       TAG_INVALIDATION_QUERY_KEYS.forEach((queryKey) =>
         queryClient.invalidateQueries({ queryKey }),
@@ -152,12 +154,10 @@ const InlineTagsRow = ({ tags = [], traceId }) => {
           name={tag.name}
           color={tag.color}
           size="small"
+          // A save replaces the trace's whole list, so edits wait until it
+          // is known. Trace tags are names only: no colour picker.
+          readOnly={!canEdit}
           onRemove={() => saveTags(normalized.filter((_, i) => i !== idx))}
-          onColorChange={(c) =>
-            saveTags(
-              normalized.map((t, i) => (i === idx ? { ...t, color: c } : t)),
-            )
-          }
           onRename={(n) => {
             if (normalized.some((t, i) => i !== idx && t.name === n)) return;
             saveTags(
@@ -166,7 +166,7 @@ const InlineTagsRow = ({ tags = [], traceId }) => {
           }}
         />
       ))}
-      {isAdding ? (
+      {!canEdit ? null : isAdding ? (
         <Box
           sx={{ minWidth: 130 }}
           onBlur={(e) => {
@@ -200,6 +200,8 @@ const InlineTagsRow = ({ tags = [], traceId }) => {
 InlineTagsRow.propTypes = {
   tags: PropTypes.array,
   traceId: PropTypes.string,
+  projectId: PropTypes.string,
+  canEdit: PropTypes.bool,
 };
 
 const ChatDetailsBar = ({ data, onAction }) => {
@@ -248,19 +250,14 @@ const ChatDetailsBar = ({ data, onAction }) => {
   // Tags persist on the trace record so we need a real `trace_id`
   // (CallExecution ids 404 against the tag endpoint). For the
   // simulate module we read tags from the data payload directly; for
-  // observe (project) we fall back to fetching the canonical trace
-  // detail so the chip row stays in sync.
+  // observe (project) they come from the project-scoped trace detail,
+  // shared with the drawer's Add tags popover.
   const traceId = data?.trace_id;
-  const isObserve = data?.module === DRAWER_MODULE.OBSERVE;
-  const { data: traceDetail } = useGetTraceDetail(isObserve ? traceId : null, {
-    projectId: data?.project_id,
-  });
-  const tags =
-    traceDetail?.trace?.tags ||
-    traceDetail?.tags ||
-    data?.tags ||
-    data?.trace?.tags ||
-    [];
+  const {
+    tags,
+    known: tagsKnown,
+    projectId: tagsProjectId,
+  } = useCallTraceTags(data);
 
   if (chips.length === 0 && !onAction && !traceId) return null;
 
@@ -309,7 +306,12 @@ const ChatDetailsBar = ({ data, onAction }) => {
 
       {traceId && (
         <Box sx={{ mt: 0.75 }}>
-          <InlineTagsRow tags={tags} traceId={traceId} />
+          <InlineTagsRow
+            tags={tags}
+            traceId={traceId}
+            projectId={tagsProjectId}
+            canEdit={tagsKnown}
+          />
         </Box>
       )}
     </Box>

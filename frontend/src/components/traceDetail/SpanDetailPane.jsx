@@ -71,6 +71,7 @@ import { isOpenAIMessages } from "./ChatMessageView";
 import useSearchHighlight from "./useSearchHighlight";
 import ScoresListSection from "src/components/ScoresListSection/ScoresListSection";
 import { normalizeTags } from "./tagUtils";
+import { traceTagsBody } from "./traceTagPayload";
 import TagChip from "./TagChip";
 import TagInput from "./TagInput";
 import EvalsTabView, { collectAllEvalsFromEntry } from "./EvalsTabView";
@@ -1194,7 +1195,13 @@ LogViewTable.propTypes = {
 
 /* ── InlineTagsRow — always-visible tag chips with add/remove ── */
 
-const InlineTagsRow = ({ tags = [], traceId, spanId, readOnly = false }) => {
+const InlineTagsRow = ({
+  tags = [],
+  traceId,
+  spanId,
+  projectId,
+  readOnly = false,
+}) => {
   const [isAdding, setIsAdding] = useState(false);
   const queryClient = useQueryClient();
 
@@ -1208,9 +1215,10 @@ const InlineTagsRow = ({ tags = [], traceId, spanId, readOnly = false }) => {
           tags: newTags,
         });
       }
-      return axios.patch(apiPath("/tracer/trace/{id}/tags/", { id: traceId }), {
-        tags: newTags,
-      });
+      return axios.patch(
+        apiPath("/tracer/trace/{id}/tags/", { id: traceId }),
+        traceTagsBody(newTags, projectId),
+      );
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["trace-detail"] });
@@ -1241,10 +1249,16 @@ const InlineTagsRow = ({ tags = [], traceId, spanId, readOnly = false }) => {
           size="small"
           readOnly={readOnly}
           onRemove={() => persist(normalized.filter((_, i) => i !== idx))}
-          onColorChange={(c) =>
-            persist(
-              normalized.map((t, i) => (i === idx ? { ...t, color: c } : t)),
-            )
+          // Trace tags are stored as names only: a colour would not be saved.
+          onColorChange={
+            spanId
+              ? (c) =>
+                  persist(
+                    normalized.map((t, i) =>
+                      i === idx ? { ...t, color: c } : t,
+                    ),
+                  )
+              : undefined
           }
           onRename={(n) => {
             if (normalized.some((t, i) => i !== idx && t.name === n)) return;
@@ -1293,6 +1307,7 @@ InlineTagsRow.propTypes = {
   tags: PropTypes.array,
   traceId: PropTypes.string,
   spanId: PropTypes.string,
+  projectId: PropTypes.string,
   readOnly: PropTypes.bool,
 };
 
@@ -2239,6 +2254,7 @@ const SpanDetailPane = ({
           tags={span?.tags || []}
           traceId={span?.trace}
           spanId={span?.id}
+          projectId={projectId}
           readOnly={readOnly}
         />
       </Box>
