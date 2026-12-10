@@ -391,6 +391,7 @@ describe("harnessJobToEnvironment", () => {
     expect(harnessJobToEnvironment(design).env.versioning).toEqual({
       enabled: false,
       nudges_enabled: true,
+      untilAgent: true,
     });
 
     design.job.metadata.release_composition = { suite: { id: "suite-1" } };

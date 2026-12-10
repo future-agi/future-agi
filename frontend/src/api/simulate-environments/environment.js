@@ -341,8 +341,9 @@ export function harnessJobToEnvironment(item) {
     stageOutputs: item?.stage_outputs,
     parallelism: item?.parallelism || null,
     // Whether this environment shows its version history ({enabled, nudges_enabled}).
+    // A design has no versions until an agent is connected onto it.
     versioning: designOf(job.metadata)
-      ? { ...item?.versioning, enabled: false }
+      ? { ...item?.versioning, enabled: false, untilAgent: true }
       : item?.versioning || null,
     tools: world.tools,
     rules: world.rules,
