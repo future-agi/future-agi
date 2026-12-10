@@ -103011,6 +103011,482 @@ export const SimulateApiPersonasDuplicateBody = zod.object({
   name: zod.string().min(1).max(simulateApiPersonasDuplicateBodyNameMax),
 });
 
+export const SimulateApiRlUiReadyCompareListParams = zod.object({
+  suite_release_id: zod.string(),
+});
+
+export const SimulateApiRlUiReadyCompareListResponse = zod.object({
+  runs: zod.array(
+    zod.object({
+      run_ref: zod.string().min(1),
+      name: zod.string().min(1),
+      held_out: zod.object({
+        checkpoint: zod.string().min(1),
+        pass_rate: zod.number(),
+        ci95: zod.array(zod.number()),
+      }),
+      training_pass_rate: zod.number(),
+    }),
+  ),
+  headline: zod.object({
+    basis: zod.string().min(1),
+    baseline: zod.string().min(1),
+    delta: zod.number(),
+    verdict: zod.string().min(1),
+  }),
+  counts: zod.object({
+    better: zod.number(),
+    worse: zod.number(),
+    same: zod.number(),
+    too_few: zod.number(),
+  }),
+  scenarios: zod.array(
+    zod.object({
+      scenario: zod.string().min(1),
+      title: zod.string().min(1),
+      by_run: zod.array(
+        zod.object({
+          run_ref: zod.string().min(1),
+          pass_rate: zod.number(),
+          scored: zod.number(),
+        }),
+      ),
+    }),
+  ),
+});
+
+export const SimulateApiRlUiReadyHeldOutListParams = zod.object({
+  suite_release_id: zod.string(),
+});
+
+export const SimulateApiRlUiReadyHeldOutListResponse = zod.object({
+  count: zod.number(),
+  page: zod.number(),
+  page_size: zod.number(),
+  results: zod.array(
+    zod.object({
+      evaluation_id: zod.string().uuid(),
+      checkpoint: zod.string().min(1),
+      trains: zod.string().min(1),
+      run_ref: zod.string().min(1),
+      state: zod.string().min(1),
+      auto_started: zod.boolean(),
+      total: zod.number(),
+      graded: zod.number(),
+      running: zod.number(),
+      waiting: zod.number(),
+      ungraded: zod.number(),
+      eta_seconds: zod.number(),
+      pass_rate: zod.number(),
+      ci95: zod.array(zod.number()),
+      coverage_too_low: zod.boolean(),
+      started_at: zod.string().datetime({ offset: true }),
+      ended_at: zod.string().datetime({ offset: true }),
+    }),
+  ),
+});
+
+export const SimulateApiRlUiReadyHeldOutCreateParams = zod.object({
+  suite_release_id: zod.string(),
+});
+
+export const simulateApiRlUiReadyHeldOutCreateBodyCheckpointMax = 128;
+
+export const simulateApiRlUiReadyHeldOutCreateBodyTrialsDefault = 1;
+export const simulateApiRlUiReadyHeldOutCreateBodyTrialsMax = 3;
+
+export const simulateApiRlUiReadyHeldOutCreateBodyPolicyBaseUrlMax = 2048;
+
+export const simulateApiRlUiReadyHeldOutCreateBodyPolicyModelMax = 200;
+
+export const simulateApiRlUiReadyHeldOutCreateBodyAgentPromptMax = 8000;
+
+export const SimulateApiRlUiReadyHeldOutCreateBody = zod.object({
+  checkpoint: zod
+    .string()
+    .min(1)
+    .max(simulateApiRlUiReadyHeldOutCreateBodyCheckpointMax),
+  trains: zod.enum(["model", "agent"]),
+  trials: zod
+    .number()
+    .min(1)
+    .max(simulateApiRlUiReadyHeldOutCreateBodyTrialsMax)
+    .default(simulateApiRlUiReadyHeldOutCreateBodyTrialsDefault),
+  run_ref: zod.string().optional(),
+  policy: zod.object({
+    base_url: zod
+      .string()
+      .min(1)
+      .max(simulateApiRlUiReadyHeldOutCreateBodyPolicyBaseUrlMax),
+    api_key: zod.string().min(1),
+    model: zod
+      .string()
+      .max(simulateApiRlUiReadyHeldOutCreateBodyPolicyModelMax)
+      .optional(),
+  }),
+  agent_prompt: zod
+    .string()
+    .max(simulateApiRlUiReadyHeldOutCreateBodyAgentPromptMax)
+    .optional(),
+});
+
+export const SimulateApiRlUiReadyHeldOutReadParams = zod.object({
+  suite_release_id: zod.string(),
+  evaluation_id: zod.string(),
+});
+
+export const SimulateApiRlUiReadyHeldOutReadResponse = zod.object({
+  evaluation_id: zod.string().uuid(),
+  checkpoint: zod.string().min(1),
+  trains: zod.string().min(1),
+  run_ref: zod.string().min(1),
+  state: zod.string().min(1),
+  auto_started: zod.boolean(),
+  total: zod.number(),
+  graded: zod.number(),
+  running: zod.number(),
+  waiting: zod.number(),
+  ungraded: zod.number(),
+  eta_seconds: zod.number(),
+  pass_rate: zod.number(),
+  ci95: zod.array(zod.number()),
+  coverage_too_low: zod.boolean(),
+  started_at: zod.string().datetime({ offset: true }),
+  ended_at: zod.string().datetime({ offset: true }),
+});
+
+export const SimulateApiRlUiReadyRunsListParams = zod.object({
+  suite_release_id: zod.string(),
+});
+
+export const SimulateApiRlUiReadyRunsListResponse = zod.object({
+  count: zod.number(),
+  page: zod.number(),
+  page_size: zod.number(),
+  results: zod.array(
+    zod.object({
+      run_ref: zod.string().min(1),
+      kind: zod.string().min(1),
+      trains: zod.string().min(1),
+      name: zod.string().min(1),
+      state: zod.string().min(1),
+      rounds: zod.number(),
+      last_checkpoint: zod.string().min(1),
+      attempts: zod.number(),
+      scored: zod.number(),
+      passed: zod.number(),
+      not_scored: zod.number(),
+      training_pass_rate: zod.number(),
+      trend: zod.array(zod.number()),
+      change_vs_previous: zod.number(),
+      credits: zod.string().min(1),
+      credits_partial: zod.boolean(),
+      held_out: zod.object({
+        evaluation_id: zod.string().uuid(),
+        state: zod.string().min(1),
+        checkpoint: zod.string().min(1),
+        pass_rate: zod.number(),
+        ci95: zod.array(zod.number()),
+        coverage_too_low: zod.boolean(),
+        change_vs_previous: zod.number(),
+      }),
+      started_at: zod.string().datetime({ offset: true }),
+      ended_at: zod.string().datetime({ offset: true }),
+    }),
+  ),
+});
+
+export const SimulateApiRlUiReadyRunsReadParams = zod.object({
+  suite_release_id: zod.string(),
+  run_ref: zod.string(),
+});
+
+export const SimulateApiRlUiReadyRunsReadResponse = zod.object({
+  run_ref: zod.string().min(1),
+  kind: zod.string().min(1),
+  trains: zod.string().min(1),
+  name: zod.string().min(1),
+  state: zod.string().min(1),
+  tiles: zod.object({
+    training_pass_rate: zod.number(),
+    change_vs_previous: zod.number(),
+    attempts: zod.number(),
+    not_scored: zod.number(),
+    credits: zod.string().min(1),
+    credits_partial: zod.boolean(),
+  }),
+  by_round: zod.array(
+    zod.object({
+      round: zod.number(),
+      date: zod.string().min(1),
+      attempts: zod.number(),
+      scored: zod.number(),
+      passed: zod.number(),
+      pass_rate: zod.number(),
+      checkpoint: zod.string().min(1),
+    }),
+  ),
+  previous_run: zod.object({
+    run_ref: zod.string().min(1),
+    name: zod.string().min(1),
+    by_round: zod.array(
+      zod.object({
+        round: zod.number(),
+        date: zod.string().min(1),
+        pass_rate: zod.number(),
+      }),
+    ),
+  }),
+  held_out: zod.array(
+    zod.object({
+      evaluation_id: zod.string().uuid(),
+      checkpoint: zod.string().min(1),
+      state: zod.string().min(1),
+      pass_rate: zod.number(),
+      ci95: zod.array(zod.number()),
+      coverage_too_low: zod.boolean(),
+    }),
+  ),
+});
+
+export const SimulateApiRlUiCompareListParams = zod.object({
+  environment_id: zod.string(),
+});
+
+export const SimulateApiRlUiCompareListResponse = zod.object({
+  runs: zod.array(
+    zod.object({
+      run_ref: zod.string().min(1),
+      name: zod.string().min(1),
+      held_out: zod.object({
+        checkpoint: zod.string().min(1),
+        pass_rate: zod.number(),
+        ci95: zod.array(zod.number()),
+      }),
+      training_pass_rate: zod.number(),
+    }),
+  ),
+  headline: zod.object({
+    basis: zod.string().min(1),
+    baseline: zod.string().min(1),
+    delta: zod.number(),
+    verdict: zod.string().min(1),
+  }),
+  counts: zod.object({
+    better: zod.number(),
+    worse: zod.number(),
+    same: zod.number(),
+    too_few: zod.number(),
+  }),
+  scenarios: zod.array(
+    zod.object({
+      scenario: zod.string().min(1),
+      title: zod.string().min(1),
+      by_run: zod.array(
+        zod.object({
+          run_ref: zod.string().min(1),
+          pass_rate: zod.number(),
+          scored: zod.number(),
+        }),
+      ),
+    }),
+  ),
+});
+
+export const SimulateApiRlUiHeldOutListParams = zod.object({
+  environment_id: zod.string(),
+});
+
+export const SimulateApiRlUiHeldOutListResponse = zod.object({
+  count: zod.number(),
+  page: zod.number(),
+  page_size: zod.number(),
+  results: zod.array(
+    zod.object({
+      evaluation_id: zod.string().uuid(),
+      checkpoint: zod.string().min(1),
+      trains: zod.string().min(1),
+      run_ref: zod.string().min(1),
+      state: zod.string().min(1),
+      auto_started: zod.boolean(),
+      total: zod.number(),
+      graded: zod.number(),
+      running: zod.number(),
+      waiting: zod.number(),
+      ungraded: zod.number(),
+      eta_seconds: zod.number(),
+      pass_rate: zod.number(),
+      ci95: zod.array(zod.number()),
+      coverage_too_low: zod.boolean(),
+      started_at: zod.string().datetime({ offset: true }),
+      ended_at: zod.string().datetime({ offset: true }),
+    }),
+  ),
+});
+
+export const SimulateApiRlUiHeldOutCreateParams = zod.object({
+  environment_id: zod.string(),
+});
+
+export const simulateApiRlUiHeldOutCreateBodyCheckpointMax = 128;
+
+export const simulateApiRlUiHeldOutCreateBodyTrialsDefault = 1;
+export const simulateApiRlUiHeldOutCreateBodyTrialsMax = 3;
+
+export const simulateApiRlUiHeldOutCreateBodyPolicyBaseUrlMax = 2048;
+
+export const simulateApiRlUiHeldOutCreateBodyPolicyModelMax = 200;
+
+export const simulateApiRlUiHeldOutCreateBodyAgentPromptMax = 8000;
+
+export const SimulateApiRlUiHeldOutCreateBody = zod.object({
+  checkpoint: zod
+    .string()
+    .min(1)
+    .max(simulateApiRlUiHeldOutCreateBodyCheckpointMax),
+  trains: zod.enum(["model", "agent"]),
+  trials: zod
+    .number()
+    .min(1)
+    .max(simulateApiRlUiHeldOutCreateBodyTrialsMax)
+    .default(simulateApiRlUiHeldOutCreateBodyTrialsDefault),
+  run_ref: zod.string().optional(),
+  policy: zod.object({
+    base_url: zod
+      .string()
+      .min(1)
+      .max(simulateApiRlUiHeldOutCreateBodyPolicyBaseUrlMax),
+    api_key: zod.string().min(1),
+    model: zod
+      .string()
+      .max(simulateApiRlUiHeldOutCreateBodyPolicyModelMax)
+      .optional(),
+  }),
+  agent_prompt: zod
+    .string()
+    .max(simulateApiRlUiHeldOutCreateBodyAgentPromptMax)
+    .optional(),
+});
+
+export const SimulateApiRlUiHeldOutReadParams = zod.object({
+  environment_id: zod.string(),
+  evaluation_id: zod.string(),
+});
+
+export const SimulateApiRlUiHeldOutReadResponse = zod.object({
+  evaluation_id: zod.string().uuid(),
+  checkpoint: zod.string().min(1),
+  trains: zod.string().min(1),
+  run_ref: zod.string().min(1),
+  state: zod.string().min(1),
+  auto_started: zod.boolean(),
+  total: zod.number(),
+  graded: zod.number(),
+  running: zod.number(),
+  waiting: zod.number(),
+  ungraded: zod.number(),
+  eta_seconds: zod.number(),
+  pass_rate: zod.number(),
+  ci95: zod.array(zod.number()),
+  coverage_too_low: zod.boolean(),
+  started_at: zod.string().datetime({ offset: true }),
+  ended_at: zod.string().datetime({ offset: true }),
+});
+
+export const SimulateApiRlUiRunsListParams = zod.object({
+  environment_id: zod.string(),
+});
+
+export const SimulateApiRlUiRunsListResponse = zod.object({
+  count: zod.number(),
+  page: zod.number(),
+  page_size: zod.number(),
+  results: zod.array(
+    zod.object({
+      run_ref: zod.string().min(1),
+      kind: zod.string().min(1),
+      trains: zod.string().min(1),
+      name: zod.string().min(1),
+      state: zod.string().min(1),
+      rounds: zod.number(),
+      last_checkpoint: zod.string().min(1),
+      attempts: zod.number(),
+      scored: zod.number(),
+      passed: zod.number(),
+      not_scored: zod.number(),
+      training_pass_rate: zod.number(),
+      trend: zod.array(zod.number()),
+      change_vs_previous: zod.number(),
+      credits: zod.string().min(1),
+      credits_partial: zod.boolean(),
+      held_out: zod.object({
+        evaluation_id: zod.string().uuid(),
+        state: zod.string().min(1),
+        checkpoint: zod.string().min(1),
+        pass_rate: zod.number(),
+        ci95: zod.array(zod.number()),
+        coverage_too_low: zod.boolean(),
+        change_vs_previous: zod.number(),
+      }),
+      started_at: zod.string().datetime({ offset: true }),
+      ended_at: zod.string().datetime({ offset: true }),
+    }),
+  ),
+});
+
+export const SimulateApiRlUiRunsReadParams = zod.object({
+  environment_id: zod.string(),
+  run_ref: zod.string(),
+});
+
+export const SimulateApiRlUiRunsReadResponse = zod.object({
+  run_ref: zod.string().min(1),
+  kind: zod.string().min(1),
+  trains: zod.string().min(1),
+  name: zod.string().min(1),
+  state: zod.string().min(1),
+  tiles: zod.object({
+    training_pass_rate: zod.number(),
+    change_vs_previous: zod.number(),
+    attempts: zod.number(),
+    not_scored: zod.number(),
+    credits: zod.string().min(1),
+    credits_partial: zod.boolean(),
+  }),
+  by_round: zod.array(
+    zod.object({
+      round: zod.number(),
+      date: zod.string().min(1),
+      attempts: zod.number(),
+      scored: zod.number(),
+      passed: zod.number(),
+      pass_rate: zod.number(),
+      checkpoint: zod.string().min(1),
+    }),
+  ),
+  previous_run: zod.object({
+    run_ref: zod.string().min(1),
+    name: zod.string().min(1),
+    by_round: zod.array(
+      zod.object({
+        round: zod.number(),
+        date: zod.string().min(1),
+        pass_rate: zod.number(),
+      }),
+    ),
+  }),
+  held_out: zod.array(
+    zod.object({
+      evaluation_id: zod.string().uuid(),
+      checkpoint: zod.string().min(1),
+      state: zod.string().min(1),
+      pass_rate: zod.number(),
+      ci95: zod.array(zod.number()),
+      coverage_too_low: zod.boolean(),
+    }),
+  ),
+});
+
 /**
  * Start a blind evaluation of a checkpoint on the environment's whole test split.
  */

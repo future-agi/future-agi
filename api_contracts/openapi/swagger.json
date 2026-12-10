@@ -86809,6 +86809,426 @@
                 }
             ]
         },
+        "/simulate/api/rl-ui/ready/{suite_release_id}/compare/": {
+            "get": {
+                "operationId": "simulate_api_rl-ui_ready_compare_list",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RlUiCompare"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "suite_release_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/rl-ui/ready/{suite_release_id}/held-out/": {
+            "get": {
+                "operationId": "simulate_api_rl-ui_ready_held-out_list",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RlUiHeldOutList"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "post": {
+                "operationId": "simulate_api_rl-ui_ready_held-out_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/RlUiHeldOutStartRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RlUiHeldOut"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "suite_release_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/rl-ui/ready/{suite_release_id}/held-out/{evaluation_id}/": {
+            "get": {
+                "operationId": "simulate_api_rl-ui_ready_held-out_read",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RlUiHeldOut"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "suite_release_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "evaluation_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/rl-ui/ready/{suite_release_id}/runs/": {
+            "get": {
+                "operationId": "simulate_api_rl-ui_ready_runs_list",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RlUiRunList"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "suite_release_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/rl-ui/ready/{suite_release_id}/runs/{run_ref}/": {
+            "get": {
+                "operationId": "simulate_api_rl-ui_ready_runs_read",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RlUiRunDetail"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "suite_release_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "run_ref",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/rl-ui/{environment_id}/compare/": {
+            "get": {
+                "operationId": "simulate_api_rl-ui_compare_list",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RlUiCompare"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "environment_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/rl-ui/{environment_id}/held-out/": {
+            "get": {
+                "operationId": "simulate_api_rl-ui_held-out_list",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RlUiHeldOutList"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "post": {
+                "operationId": "simulate_api_rl-ui_held-out_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/RlUiHeldOutStartRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RlUiHeldOut"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "environment_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/rl-ui/{environment_id}/held-out/{evaluation_id}/": {
+            "get": {
+                "operationId": "simulate_api_rl-ui_held-out_read",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RlUiHeldOut"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "environment_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "evaluation_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/rl-ui/{environment_id}/runs/": {
+            "get": {
+                "operationId": "simulate_api_rl-ui_runs_list",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RlUiRunList"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "environment_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/rl-ui/{environment_id}/runs/{run_ref}/": {
+            "get": {
+                "operationId": "simulate_api_rl-ui_runs_read",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RlUiRunDetail"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "environment_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "run_ref",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/api/rl/v1/evaluations/": {
             "post": {
                 "operationId": "simulate_api_rl_v1_evaluations_create",
@@ -230790,6 +231210,335 @@
                 }
             }
         },
+        "RlUiCompareHeldOut": {
+            "required": [
+                "checkpoint",
+                "pass_rate",
+                "ci95"
+            ],
+            "type": "object",
+            "properties": {
+                "checkpoint": {
+                    "title": "Checkpoint",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "pass_rate": {
+                    "title": "Pass rate",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "ci95": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    },
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
+        "RlUiCompareRun": {
+            "required": [
+                "run_ref",
+                "name",
+                "held_out",
+                "training_pass_rate"
+            ],
+            "type": "object",
+            "properties": {
+                "run_ref": {
+                    "title": "Run ref",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "held_out": {
+                    "$ref": "#/definitions/RlUiCompareHeldOut"
+                },
+                "training_pass_rate": {
+                    "title": "Training pass rate",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            }
+        },
+        "RlUiCompareHeadline": {
+            "required": [
+                "basis",
+                "baseline",
+                "delta",
+                "verdict"
+            ],
+            "type": "object",
+            "properties": {
+                "basis": {
+                    "title": "Basis",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "baseline": {
+                    "title": "Baseline",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "delta": {
+                    "title": "Delta",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "verdict": {
+                    "title": "Verdict",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "RlUiCompareCounts": {
+            "required": [
+                "better",
+                "worse",
+                "same",
+                "too_few"
+            ],
+            "type": "object",
+            "properties": {
+                "better": {
+                    "title": "Better",
+                    "type": "integer"
+                },
+                "worse": {
+                    "title": "Worse",
+                    "type": "integer"
+                },
+                "same": {
+                    "title": "Same",
+                    "type": "integer"
+                },
+                "too_few": {
+                    "title": "Too few",
+                    "type": "integer"
+                }
+            }
+        },
+        "RlUiCompareScenarioRun": {
+            "required": [
+                "run_ref",
+                "pass_rate",
+                "scored"
+            ],
+            "type": "object",
+            "properties": {
+                "run_ref": {
+                    "title": "Run ref",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "pass_rate": {
+                    "title": "Pass rate",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "scored": {
+                    "title": "Scored",
+                    "type": "integer"
+                }
+            }
+        },
+        "RlUiCompareScenario": {
+            "required": [
+                "scenario",
+                "title",
+                "by_run"
+            ],
+            "type": "object",
+            "properties": {
+                "scenario": {
+                    "title": "Scenario",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "title": {
+                    "title": "Title",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "by_run": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/RlUiCompareScenarioRun"
+                    }
+                }
+            }
+        },
+        "RlUiCompare": {
+            "required": [
+                "runs",
+                "headline",
+                "counts",
+                "scenarios"
+            ],
+            "type": "object",
+            "properties": {
+                "runs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/RlUiCompareRun"
+                    }
+                },
+                "headline": {
+                    "$ref": "#/definitions/RlUiCompareHeadline"
+                },
+                "counts": {
+                    "$ref": "#/definitions/RlUiCompareCounts"
+                },
+                "scenarios": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/RlUiCompareScenario"
+                    }
+                }
+            }
+        },
+        "RlUiHeldOut": {
+            "required": [
+                "evaluation_id",
+                "checkpoint",
+                "trains",
+                "run_ref",
+                "state",
+                "auto_started",
+                "total",
+                "graded",
+                "running",
+                "waiting",
+                "ungraded",
+                "eta_seconds",
+                "pass_rate",
+                "ci95",
+                "coverage_too_low",
+                "started_at",
+                "ended_at"
+            ],
+            "type": "object",
+            "properties": {
+                "evaluation_id": {
+                    "title": "Evaluation id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "checkpoint": {
+                    "title": "Checkpoint",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "trains": {
+                    "title": "Trains",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "run_ref": {
+                    "title": "Run ref",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "auto_started": {
+                    "title": "Auto started",
+                    "type": "boolean"
+                },
+                "total": {
+                    "title": "Total",
+                    "type": "integer"
+                },
+                "graded": {
+                    "title": "Graded",
+                    "type": "integer"
+                },
+                "running": {
+                    "title": "Running",
+                    "type": "integer"
+                },
+                "waiting": {
+                    "title": "Waiting",
+                    "type": "integer"
+                },
+                "ungraded": {
+                    "title": "Ungraded",
+                    "type": "integer"
+                },
+                "eta_seconds": {
+                    "title": "Eta seconds",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "pass_rate": {
+                    "title": "Pass rate",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "ci95": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    },
+                    "x-nullable": true
+                },
+                "coverage_too_low": {
+                    "title": "Coverage too low",
+                    "type": "boolean"
+                },
+                "started_at": {
+                    "title": "Started at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "ended_at": {
+                    "title": "Ended at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                }
+            }
+        },
+        "RlUiHeldOutList": {
+            "required": [
+                "count",
+                "page",
+                "page_size",
+                "results"
+            ],
+            "type": "object",
+            "properties": {
+                "count": {
+                    "title": "Count",
+                    "type": "integer"
+                },
+                "page": {
+                    "title": "Page",
+                    "type": "integer"
+                },
+                "page_size": {
+                    "title": "Page size",
+                    "type": "integer"
+                },
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/RlUiHeldOut"
+                    }
+                }
+            }
+        },
         "RlEvaluationPolicy": {
             "required": [
                 "base_url",
@@ -230812,6 +231561,492 @@
                     "title": "Model",
                     "type": "string",
                     "maxLength": 200
+                }
+            }
+        },
+        "RlUiHeldOutStartRequest": {
+            "required": [
+                "checkpoint",
+                "trains",
+                "policy"
+            ],
+            "type": "object",
+            "properties": {
+                "checkpoint": {
+                    "title": "Checkpoint",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1
+                },
+                "trains": {
+                    "title": "Trains",
+                    "type": "string",
+                    "enum": [
+                        "model",
+                        "agent"
+                    ]
+                },
+                "trials": {
+                    "title": "Trials",
+                    "type": "integer",
+                    "default": 1,
+                    "maximum": 3,
+                    "minimum": 1
+                },
+                "run_ref": {
+                    "title": "Run ref",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "policy": {
+                    "$ref": "#/definitions/RlEvaluationPolicy"
+                },
+                "agent_prompt": {
+                    "title": "Agent prompt",
+                    "type": "string",
+                    "maxLength": 8000
+                }
+            }
+        },
+        "RlUiHeldOutSummary": {
+            "required": [
+                "evaluation_id",
+                "state",
+                "checkpoint",
+                "pass_rate",
+                "ci95",
+                "coverage_too_low",
+                "change_vs_previous"
+            ],
+            "type": "object",
+            "properties": {
+                "evaluation_id": {
+                    "title": "Evaluation id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "checkpoint": {
+                    "title": "Checkpoint",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "pass_rate": {
+                    "title": "Pass rate",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "ci95": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    },
+                    "x-nullable": true
+                },
+                "coverage_too_low": {
+                    "title": "Coverage too low",
+                    "type": "boolean"
+                },
+                "change_vs_previous": {
+                    "title": "Change vs previous",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
+        "RlUiRunRow": {
+            "required": [
+                "run_ref",
+                "kind",
+                "trains",
+                "name",
+                "state",
+                "rounds",
+                "last_checkpoint",
+                "attempts",
+                "scored",
+                "passed",
+                "not_scored",
+                "training_pass_rate",
+                "trend",
+                "change_vs_previous",
+                "credits",
+                "credits_partial",
+                "held_out",
+                "started_at",
+                "ended_at"
+            ],
+            "type": "object",
+            "properties": {
+                "run_ref": {
+                    "title": "Run ref",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "trains": {
+                    "title": "Trains",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "rounds": {
+                    "title": "Rounds",
+                    "type": "integer"
+                },
+                "last_checkpoint": {
+                    "title": "Last checkpoint",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "attempts": {
+                    "title": "Attempts",
+                    "type": "integer"
+                },
+                "scored": {
+                    "title": "Scored",
+                    "type": "integer"
+                },
+                "passed": {
+                    "title": "Passed",
+                    "type": "integer"
+                },
+                "not_scored": {
+                    "title": "Not scored",
+                    "type": "integer"
+                },
+                "training_pass_rate": {
+                    "title": "Training pass rate",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "trend": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    }
+                },
+                "change_vs_previous": {
+                    "title": "Change vs previous",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "credits": {
+                    "title": "Credits",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "credits_partial": {
+                    "title": "Credits partial",
+                    "type": "boolean"
+                },
+                "held_out": {
+                    "$ref": "#/definitions/RlUiHeldOutSummary"
+                },
+                "started_at": {
+                    "title": "Started at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "ended_at": {
+                    "title": "Ended at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                }
+            }
+        },
+        "RlUiRunList": {
+            "required": [
+                "count",
+                "page",
+                "page_size",
+                "results"
+            ],
+            "type": "object",
+            "properties": {
+                "count": {
+                    "title": "Count",
+                    "type": "integer"
+                },
+                "page": {
+                    "title": "Page",
+                    "type": "integer"
+                },
+                "page_size": {
+                    "title": "Page size",
+                    "type": "integer"
+                },
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/RlUiRunRow"
+                    }
+                }
+            }
+        },
+        "RlUiRunTiles": {
+            "required": [
+                "training_pass_rate",
+                "change_vs_previous",
+                "attempts",
+                "not_scored",
+                "credits",
+                "credits_partial"
+            ],
+            "type": "object",
+            "properties": {
+                "training_pass_rate": {
+                    "title": "Training pass rate",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "change_vs_previous": {
+                    "title": "Change vs previous",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "attempts": {
+                    "title": "Attempts",
+                    "type": "integer"
+                },
+                "not_scored": {
+                    "title": "Not scored",
+                    "type": "integer"
+                },
+                "credits": {
+                    "title": "Credits",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "credits_partial": {
+                    "title": "Credits partial",
+                    "type": "boolean"
+                }
+            }
+        },
+        "RlUiByRound": {
+            "required": [
+                "round",
+                "date",
+                "attempts",
+                "scored",
+                "passed",
+                "pass_rate",
+                "checkpoint"
+            ],
+            "type": "object",
+            "properties": {
+                "round": {
+                    "title": "Round",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "date": {
+                    "title": "Date",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "attempts": {
+                    "title": "Attempts",
+                    "type": "integer"
+                },
+                "scored": {
+                    "title": "Scored",
+                    "type": "integer"
+                },
+                "passed": {
+                    "title": "Passed",
+                    "type": "integer"
+                },
+                "pass_rate": {
+                    "title": "Pass rate",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "checkpoint": {
+                    "title": "Checkpoint",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "RlUiPreviousByRound": {
+            "required": [
+                "round",
+                "date",
+                "pass_rate"
+            ],
+            "type": "object",
+            "properties": {
+                "round": {
+                    "title": "Round",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "date": {
+                    "title": "Date",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "pass_rate": {
+                    "title": "Pass rate",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            }
+        },
+        "RlUiPreviousRun": {
+            "required": [
+                "run_ref",
+                "name",
+                "by_round"
+            ],
+            "type": "object",
+            "properties": {
+                "run_ref": {
+                    "title": "Run ref",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "by_round": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/RlUiPreviousByRound"
+                    }
+                }
+            },
+            "x-nullable": true
+        },
+        "RlUiRunHeldOutItem": {
+            "required": [
+                "evaluation_id",
+                "checkpoint",
+                "state",
+                "pass_rate",
+                "ci95",
+                "coverage_too_low"
+            ],
+            "type": "object",
+            "properties": {
+                "evaluation_id": {
+                    "title": "Evaluation id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "checkpoint": {
+                    "title": "Checkpoint",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "pass_rate": {
+                    "title": "Pass rate",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "ci95": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    },
+                    "x-nullable": true
+                },
+                "coverage_too_low": {
+                    "title": "Coverage too low",
+                    "type": "boolean"
+                }
+            }
+        },
+        "RlUiRunDetail": {
+            "required": [
+                "run_ref",
+                "kind",
+                "trains",
+                "name",
+                "state",
+                "tiles",
+                "by_round",
+                "previous_run",
+                "held_out"
+            ],
+            "type": "object",
+            "properties": {
+                "run_ref": {
+                    "title": "Run ref",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "trains": {
+                    "title": "Trains",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "tiles": {
+                    "$ref": "#/definitions/RlUiRunTiles"
+                },
+                "by_round": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/RlUiByRound"
+                    }
+                },
+                "previous_run": {
+                    "$ref": "#/definitions/RlUiPreviousRun"
+                },
+                "held_out": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/RlUiRunHeldOutItem"
+                    }
                 }
             }
         },

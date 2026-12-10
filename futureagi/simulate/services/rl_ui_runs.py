@@ -1,0 +1,1008 @@
+"""RL UI read & action services for runs, run page, held-out evaluations, and compare."""
+
+from __future__ import annotations
+
+import uuid
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+from django.db.models import Prefetch
+
+from accounts.models.user import OrgApiKey
+from simulate.models import (
+    HarnessLockedVersion,
+    HostedHarnessJob,
+    RlEvaluation,
+    RlSession,
+    RlTrainingRun,
+)
+from simulate.models.hosted_harness import (
+    HostedHarnessExecution,
+    TaskSplit,
+)
+from simulate.selectors import rl_ready
+from simulate.services import (
+    rl_evaluations,
+    rl_runs,
+    rl_sessions,
+    rl_ui_credits,
+)
+from simulate.services.harness_environment import environment_name
+from simulate.services.hosted_harness import HostedHarnessError
+
+
+def _refuse(
+    code: str,
+    message: str,
+    status_code: int = 400,
+    *,
+    details: dict[str, Any] | None = None,
+) -> HostedHarnessError:
+    return HostedHarnessError(code, message, status_code=status_code, details=details)
+
+
+@dataclass(frozen=True)
+class UiTarget:
+    organization: Any
+    workspace: Any
+    environment: HostedHarnessJob | None
+    lock: HarnessLockedVersion | None
+    suite_release: Any
+    env_name: str
+    target_key: str
+    run_target_key: str
+    roster: dict[str, str]
+
+
+def resolve_ui_target(
+    request,
+    *,
+    environment_id: uuid.UUID | None = None,
+    suite_release_id: uuid.UUID | None = None,
+) -> UiTarget:
+    """Resolve and scope an authored environment or ready catalogue release."""
+    if environment_id is not None:
+        environment = (
+            rl_sessions._rl_environments(request).filter(id=environment_id).first()
+        )
+        if environment is None:
+            raise _refuse("environment_not_found", "No such environment.", 404)
+        lock = (
+            HarnessLockedVersion.no_workspace_objects.filter(
+                environment=environment, unlocked_at__isnull=True
+            )
+            .select_related("environment", "environment_version", "suite_version")
+            .order_by("-locked_at")
+            .first()
+        )
+        if lock is None:
+            raise _refuse("not_locked", "This environment has no active lock.", 409)
+        playable = rl_sessions.Playable.of(lock)
+        return UiTarget(
+            organization=environment.organization,
+            workspace=environment.workspace,
+            environment=environment,
+            lock=lock,
+            suite_release=None,
+            env_name=playable.public_name or environment_name(environment),
+            target_key=f"lock:{lock.id}",
+            run_target_key=f"env:{environment.id}",
+            roster=dict(playable.roster),
+        )
+
+    if suite_release_id is not None:
+        found = rl_ready.ready_access_release(request, suite_release_id)
+        if found is None:
+            raise _refuse("environment_not_found", "No such environment.", 404)
+        suite, _ = found
+        playable = rl_sessions.Playable.of_release(suite)
+        org = rl_sessions.request_organization(request)
+        ws = getattr(getattr(request, "org_api_key", None), "workspace", None)
+        return UiTarget(
+            organization=org,
+            workspace=ws,
+            environment=None,
+            lock=None,
+            suite_release=suite,
+            env_name=playable.public_name,
+            target_key=f"release:{suite.id}",
+            run_target_key=f"release:{suite.id}",
+            roster=dict(playable.roster),
+        )
+
+    raise _refuse("environment_not_found", "No such environment.", 404)
+
+
+def _paginate(
+    items: list[Any], page: int, page_size: int
+) -> tuple[int, int, int, list[Any]]:
+    page = max(1, page)
+    page_size = max(1, min(200, page_size))
+    total = len(items)
+    start = (page - 1) * page_size
+    return total, page, page_size, items[start : start + page_size]
+
+
+def _target_sessions_qs(target: UiTarget):
+    """Every RlSession read filters test_evaluation__isnull=True and split='train'."""
+    base = RlSession.no_workspace_objects.filter(
+        organization=target.organization,
+        test_evaluation__isnull=True,
+        split=TaskSplit.TRAIN,
+    ).exclude(task="", state__in=(RlSession.State.CLOSED, RlSession.State.EXPIRED))
+    if target.environment is not None:
+        return base.filter(locked_version__environment=target.environment)
+    return base.filter(suite_release=target.suite_release, locked_version__isnull=True)
+
+
+def _target_hosted_jobs_qs(target: UiTarget):
+    """Train-split hosted runs for this target, excluding blind test evaluations."""
+    if target.environment is None:
+        return HostedHarnessJob.no_workspace_objects.none()
+    return (
+        rl_runs._path_b_runs()
+        .filter(
+            organization=target.organization,
+            locked_version__environment=target.environment,
+        )
+        .exclude(payload__metadata__has_key="rl_test_eval")
+        .prefetch_related(
+            "attempts",
+            Prefetch(
+                "scenario_executions",
+                queryset=HostedHarnessExecution.objects.select_related(
+                    "source_scenario", "receipt", "call_execution"
+                ),
+            ),
+        )
+    )
+
+
+def _job_ui_state(state: str) -> str:
+    if state == "completed":
+        return "finished"
+    if state in ("failed", "canceled", "cancelled"):
+        return "cancelled"
+    return "running"
+
+
+def _eval_ui_state(state: str) -> str:
+    if state == RlEvaluation.State.COMPLETED:
+        return "finished"
+    if state == RlEvaluation.State.FAILED:
+        return "failed"
+    if state == RlEvaluation.State.CANCELED:
+        return "cancelled"
+    return "running"
+
+
+@dataclass
+class _AttemptPoint:
+    scenario: str
+    round_num: int | None
+    checkpoint: str
+    scored: bool
+    passed: bool
+    finished: bool
+    opened_at: datetime
+
+
+def _session_point(session: RlSession) -> _AttemptPoint:
+    scored = (
+        session.outcome in ("complete", "step_limit") and session.reward is not None
+    )
+    passed = scored and float(session.reward or 0.0) >= 1.0
+    finished = session.finished_at is not None or session.state in (
+        RlSession.State.CLOSED,
+        RlSession.State.EXPIRED,
+        RlSession.State.FAILED,
+    )
+    return _AttemptPoint(
+        scenario=session.task or "",
+        round_num=session.round,
+        checkpoint=session.checkpoint or "",
+        scored=scored,
+        passed=passed,
+        finished=finished,
+        opened_at=session.created_at,
+    )
+
+
+def _job_points(job: HostedHarnessJob) -> list[_AttemptPoint]:
+    metadata = (job.payload or {}).get("metadata") or {}
+    round_num = metadata.get("round")
+    checkpoint = str(metadata.get("checkpoint") or "")
+    points: list[_AttemptPoint] = []
+    for execution in job.scenario_executions.all():
+        receipt = getattr(execution, "receipt", None)
+        call_exec = getattr(execution, "call_execution", None)
+        scored = False
+        passed = False
+        if receipt is not None:
+            reward_val, _ = rl_runs.reward(
+                receipt.status,
+                getattr(call_exec, "policy_calls", None) if call_exec else None,
+            )
+            if reward_val is not None:
+                scored = True
+                passed = float(reward_val) >= 1.0
+        opened_at = (
+            getattr(call_exec, "started_at", None)
+            or getattr(call_exec, "created_at", None)
+            or job.created_at
+        )
+        points.append(
+            _AttemptPoint(
+                scenario=execution.source_scenario.scenario_key,
+                round_num=round_num if isinstance(round_num, int) else None,
+                checkpoint=checkpoint,
+                scored=scored,
+                passed=passed,
+                finished=receipt is not None,
+                opened_at=opened_at,
+            )
+        )
+    return points
+
+
+def _eval_summary(
+    ev: RlEvaluation, *, prev_rate: float | None = None
+) -> dict[str, Any]:
+    view = rl_evaluations.evaluation_view(ev)
+    pass_rate = view["pass_rate"]
+    delta = (
+        round(pass_rate - prev_rate, 4)
+        if pass_rate is not None and prev_rate is not None
+        else None
+    )
+    return {
+        "evaluation_id": str(ev.id),
+        "state": _eval_ui_state(ev.state),
+        "checkpoint": ev.checkpoint_id,
+        "pass_rate": pass_rate,
+        "ci95": view["pass_rate_wilson_95"],
+        "coverage_too_low": view["coverage_too_low"],
+        "change_vs_previous": delta,
+    }
+
+
+def _eta_seconds(ev: RlEvaluation, view: dict[str, Any]) -> int | None:
+    if ev.state != RlEvaluation.State.RUNNING or view["graded"] == 0:
+        return None
+    remaining = max(0, view["total"] - view["graded"] - view["ungraded"])
+    if remaining == 0:
+        return 0
+    if ev.mode == RlEvaluation.Mode.POLICY_ONLY:
+        finished = [
+            (c, f)
+            for c, f in RlSession.no_workspace_objects.filter(
+                test_evaluation=ev, finished_at__isnull=False
+            ).values_list("created_at", "finished_at")
+            if c is not None and f is not None
+        ]
+        if not finished:
+            return None
+        avg_sec = sum((f - c).total_seconds() for c, f in finished) / len(finished)
+        return max(0, int(round(remaining * avg_sec / max(view["running"], 1))))
+
+    if ev.run is None:
+        return None
+    timings = [
+        (s, e)
+        for s, e in ev.run.scenario_executions.filter(
+            call_execution__started_at__isnull=False,
+            call_execution__ended_at__isnull=False,
+        ).values_list("call_execution__started_at", "call_execution__ended_at")
+        if s is not None and e is not None
+    ]
+    if not timings:
+        return None
+    avg_sec = sum((e - s).total_seconds() for s, e in timings) / len(timings)
+    parallelism = int((ev.run.payload or {}).get("parallelism") or 1)
+    return max(0, int(round(remaining * avg_sec / max(parallelism, 1))))
+
+
+def held_out_view(ev: RlEvaluation, *, run_ref: str | None = None) -> dict[str, Any]:
+    view = rl_evaluations.evaluation_view(ev)
+    resolved_ref = run_ref
+    if resolved_ref is None:
+        if ev.training_run_id is not None:
+            resolved_ref = f"tr_{ev.training_run_id}"
+        elif ev.run_id is not None:
+            resolved_ref = f"hr_{ev.run_id}"
+    trains = "agent" if ev.mode == RlEvaluation.Mode.HOSTED_AGENT else "model"
+    return {
+        "evaluation_id": str(ev.id),
+        "checkpoint": ev.checkpoint_id,
+        "trains": trains,
+        "run_ref": resolved_ref,
+        "state": _eval_ui_state(ev.state),
+        "auto_started": ev.auto_started,
+        "total": view["total"],
+        "graded": view["graded"],
+        "running": view["running"],
+        "waiting": view["waiting"],
+        "ungraded": view["ungraded"],
+        "eta_seconds": _eta_seconds(ev, view),
+        "pass_rate": view["pass_rate"],
+        "ci95": view["pass_rate_wilson_95"],
+        "coverage_too_low": view["coverage_too_low"],
+        "started_at": (ev.started_at or ev.created_at).isoformat(),
+        "ended_at": ev.ended_at.isoformat() if ev.ended_at else None,
+    }
+
+
+def _by_round_points(points: list[_AttemptPoint]) -> list[dict[str, Any]]:
+    has_rounds = any(p.round_num is not None for p in points)
+    buckets: dict[Any, list[_AttemptPoint]] = defaultdict(list)
+    for p in points:
+        key = p.round_num if has_rounds else p.opened_at.date().isoformat()
+        if has_rounds and key is None:
+            continue
+        buckets[key].append(p)
+    rows: list[dict[str, Any]] = []
+    for key in sorted(buckets):
+        grp = buckets[key]
+        attempts = len(grp)
+        scored = sum(1 for p in grp if p.scored)
+        passed = sum(1 for p in grp if p.passed)
+        pass_rate = round(passed / scored, 4) if scored > 0 else None
+        checkpoints = [p.checkpoint for p in grp if p.checkpoint]
+        rows.append(
+            {
+                "round": key if has_rounds else None,
+                "date": None if has_rounds else key,
+                "attempts": attempts,
+                "scored": scored,
+                "passed": passed,
+                "pass_rate": pass_rate,
+                "checkpoint": checkpoints[-1] if checkpoints else None,
+            }
+        )
+    return rows
+
+
+def _build_run_entries(
+    target: UiTarget,
+) -> list[dict[str, Any]]:
+    sessions = list(
+        _target_sessions_qs(target)
+        .select_related("training_run")
+        .order_by("created_at")
+    )
+    jobs = list(_target_hosted_jobs_qs(target).order_by("created_at"))
+    training_runs = list(
+        RlTrainingRun.no_workspace_objects.filter(
+            organization=target.organization,
+            target_key=target.run_target_key,
+        ).order_by("-created_at")
+    )
+    evals = list(
+        RlEvaluation.no_workspace_objects.filter(
+            organization=target.organization,
+            target_key=target.target_key,
+        ).order_by("-created_at")
+    )
+
+    priced = rl_ui_credits.resolve_ui_credits(sessions, jobs)
+    sessions_by_tr: dict[uuid.UUID, list[RlSession]] = defaultdict(list)
+    untagged_sessions: list[RlSession] = []
+    for s in sessions:
+        if s.training_run_id is not None:
+            sessions_by_tr[s.training_run_id].append(s)
+        else:
+            untagged_sessions.append(s)
+
+    jobs_by_tr: dict[uuid.UUID, list[HostedHarnessJob]] = defaultdict(list)
+    standalone_jobs: list[HostedHarnessJob] = []
+    for j in jobs:
+        tr_id_raw = ((j.payload or {}).get("metadata") or {}).get("training_run_id")
+        if tr_id_raw:
+            try:
+                jobs_by_tr[uuid.UUID(str(tr_id_raw))].append(j)
+                continue
+            except ValueError:
+                pass
+        standalone_jobs.append(j)
+
+    evals_by_tr: dict[uuid.UUID, list[RlEvaluation]] = defaultdict(list)
+    evals_by_job: dict[uuid.UUID, list[RlEvaluation]] = defaultdict(list)
+    for ev in evals:
+        if ev.training_run_id is not None:
+            evals_by_tr[ev.training_run_id].append(ev)
+        if ev.run_id is not None:
+            evals_by_job[ev.run_id].append(ev)
+
+    entries: list[dict[str, Any]] = []
+
+    for tr in training_runs:
+        tr_sessions = sessions_by_tr.get(tr.id, [])
+        tr_jobs = jobs_by_tr.get(tr.id, [])
+        points = [_session_point(s) for s in tr_sessions]
+        for j in tr_jobs:
+            points.extend(_job_points(j))
+        event_ids = [rl_ui_credits.session_event_id(s) for s in tr_sessions]
+        for j in tr_jobs:
+            event_ids.extend(rl_ui_credits.hosted_job_event_ids(j))
+        expected = sum(1 for p in points if p.finished)
+        credits_str, credits_partial = rl_ui_credits.sum_credits(
+            event_ids, priced, expected_count=expected
+        )
+        entries.append(
+            {
+                "run_ref": f"tr_{tr.id}",
+                "kind": "labelled",
+                "trains": tr.trains,
+                "name": tr.name,
+                "state": tr.state,
+                "last_checkpoint": tr.last_checkpoint or None,
+                "points": points,
+                "credits": credits_str,
+                "credits_partial": credits_partial,
+                "evals": evals_by_tr.get(tr.id, []),
+                "started_at": tr.created_at,
+                "ended_at": tr.finished_at,
+                "training_run": tr,
+                "hosted_job": None,
+                "sessions": tr_sessions,
+            }
+        )
+
+    for j in standalone_jobs:
+        points = _job_points(j)
+        metadata = (j.payload or {}).get("metadata") or {}
+        event_ids = rl_ui_credits.hosted_job_event_ids(j)
+        expected = sum(1 for p in points if p.finished)
+        credits_str, credits_partial = rl_ui_credits.sum_credits(
+            event_ids, priced, expected_count=expected
+        )
+        entries.append(
+            {
+                "run_ref": f"hr_{j.id}",
+                "kind": "hosted",
+                "trains": "agent",
+                "name": f"run {str(j.id)[:4]}",
+                "state": _job_ui_state(j.state),
+                "last_checkpoint": metadata.get("checkpoint") or None,
+                "points": points,
+                "credits": credits_str,
+                "credits_partial": credits_partial,
+                "evals": evals_by_job.get(j.id, []),
+                "started_at": j.created_at,
+                "ended_at": j.updated_at
+                if _job_ui_state(j.state) != "running"
+                else None,
+                "training_run": None,
+                "hosted_job": j,
+                "sessions": [],
+            }
+        )
+
+    if untagged_sessions:
+        points = [_session_point(s) for s in untagged_sessions]
+        event_ids = [rl_ui_credits.session_event_id(s) for s in untagged_sessions]
+        expected = sum(1 for p in points if p.finished)
+        credits_str, credits_partial = rl_ui_credits.sum_credits(
+            event_ids, priced, expected_count=expected
+        )
+        any_live = any(s.state in rl_sessions.LIVE_STATES for s in untagged_sessions)
+        entries.append(
+            {
+                "run_ref": "untagged",
+                "kind": "untagged",
+                "trains": "model",
+                "name": "Untagged attempts",
+                "state": "running" if any_live else "finished",
+                "last_checkpoint": None,
+                "points": points,
+                "credits": credits_str,
+                "credits_partial": credits_partial,
+                "evals": [],
+                "started_at": untagged_sessions[0].created_at,
+                "ended_at": None,
+                "training_run": None,
+                "hosted_job": None,
+                "sessions": untagged_sessions,
+            }
+        )
+
+    entries.sort(key=lambda e: e["started_at"], reverse=True)
+
+    # Compute per-entry metrics and previous-run deltas within each trains kind.
+    prev_by_trains: dict[str, dict[str, Any]] = {}
+    for entry in reversed(entries):
+        pts: list[_AttemptPoint] = entry["points"]
+        attempts = len(pts)
+        scored = sum(1 for p in pts if p.scored)
+        passed = sum(1 for p in pts if p.passed)
+        pass_rate = round(passed / scored, 4) if scored > 0 else None
+        by_round = _by_round_points(pts)
+        round_rows = [r for r in by_round if r["round"] is not None]
+        trend = [r["pass_rate"] for r in round_rows[-10:] if r["pass_rate"] is not None]
+
+        prev = prev_by_trains.get(entry["trains"])
+        prev_rate = prev["training_pass_rate"] if prev else None
+        delta = (
+            round(pass_rate - prev_rate, 4)
+            if pass_rate is not None and prev_rate is not None
+            else None
+        )
+        prev_eval_rate = None
+        if prev and prev["evals"]:
+            prev_finished = [
+                rl_evaluations.evaluation_view(ev)["pass_rate"]
+                for ev in prev["evals"]
+                if ev.state == RlEvaluation.State.COMPLETED
+            ]
+            prev_finished = [r for r in prev_finished if r is not None]
+            if prev_finished:
+                prev_eval_rate = prev_finished[0]
+
+        held_out_latest = (
+            _eval_summary(entry["evals"][0], prev_rate=prev_eval_rate)
+            if entry["evals"]
+            else None
+        )
+        entry["attempts"] = attempts
+        entry["scored"] = scored
+        entry["passed"] = passed
+        entry["not_scored"] = attempts - scored
+        entry["training_pass_rate"] = pass_rate
+        entry["rounds"] = len(round_rows)
+        entry["trend"] = trend
+        entry["by_round"] = by_round
+        entry["change_vs_previous"] = delta
+        entry["previous_entry"] = prev
+        entry["held_out_latest"] = held_out_latest
+        prev_by_trains[entry["trains"]] = entry
+
+    return entries
+
+
+def list_runs(
+    request, target: UiTarget, *, page: int = 1, page_size: int = 50
+) -> dict[str, Any]:
+    entries = _build_run_entries(target)
+    count, page, page_size, page_entries = _paginate(entries, page, page_size)
+    return {
+        "count": count,
+        "page": page,
+        "page_size": page_size,
+        "results": [
+            {
+                "run_ref": e["run_ref"],
+                "kind": e["kind"],
+                "trains": e["trains"],
+                "name": e["name"],
+                "state": e["state"],
+                "rounds": e["rounds"],
+                "last_checkpoint": e["last_checkpoint"],
+                "attempts": e["attempts"],
+                "scored": e["scored"],
+                "passed": e["passed"],
+                "not_scored": e["not_scored"],
+                "training_pass_rate": e["training_pass_rate"],
+                "trend": e["trend"],
+                "change_vs_previous": e["change_vs_previous"],
+                "credits": e["credits"],
+                "credits_partial": e["credits_partial"],
+                "held_out": e["held_out_latest"],
+                "started_at": e["started_at"].isoformat(),
+                "ended_at": e["ended_at"].isoformat() if e["ended_at"] else None,
+            }
+            for e in page_entries
+        ],
+    }
+
+
+def _find_entry(entries: list[dict[str, Any]], run_ref: str) -> dict[str, Any]:
+    for entry in entries:
+        if entry["run_ref"] == run_ref:
+            return entry
+    raise _refuse("run_not_found", f"No run '{run_ref}'.", 404)
+
+
+def get_run(request, target: UiTarget, run_ref: str) -> dict[str, Any]:
+    entries = _build_run_entries(target)
+    e = _find_entry(entries, run_ref)
+    prev = e["previous_entry"]
+    previous_run = (
+        {
+            "run_ref": prev["run_ref"],
+            "name": prev["name"],
+            "by_round": [
+                {
+                    "round": r["round"],
+                    "date": r["date"],
+                    "pass_rate": r["pass_rate"],
+                }
+                for r in prev["by_round"]
+            ],
+        }
+        if prev is not None
+        else None
+    )
+    return {
+        "run_ref": e["run_ref"],
+        "kind": e["kind"],
+        "trains": e["trains"],
+        "name": e["name"],
+        "state": e["state"],
+        "tiles": {
+            "training_pass_rate": e["training_pass_rate"],
+            "change_vs_previous": e["change_vs_previous"],
+            "attempts": e["attempts"],
+            "not_scored": e["not_scored"],
+            "credits": e["credits"],
+            "credits_partial": e["credits_partial"],
+        },
+        "by_round": e["by_round"],
+        "previous_run": previous_run,
+        "held_out": [
+            {
+                "evaluation_id": str(ev.id),
+                "checkpoint": ev.checkpoint_id,
+                "state": _eval_ui_state(ev.state),
+                "pass_rate": rl_evaluations.evaluation_view(ev)["pass_rate"],
+                "ci95": rl_evaluations.evaluation_view(ev)["pass_rate_wilson_95"],
+                "coverage_too_low": rl_evaluations.evaluation_view(ev)[
+                    "coverage_too_low"
+                ],
+            }
+            for ev in e["evals"]
+        ],
+    }
+
+
+def list_held_out(
+    request,
+    target: UiTarget,
+    *,
+    run_ref: str | None = None,
+    page: int = 1,
+    page_size: int = 50,
+) -> dict[str, Any]:
+    qs = RlEvaluation.no_workspace_objects.filter(
+        organization=target.organization,
+        target_key=target.target_key,
+    ).order_by("-created_at")
+    if run_ref:
+        entries = _build_run_entries(target)
+        entry = _find_entry(entries, run_ref)
+        if entry["training_run"] is not None:
+            qs = qs.filter(training_run=entry["training_run"])
+        elif entry["hosted_job"] is not None:
+            qs = qs.filter(run=entry["hosted_job"])
+        else:
+            qs = qs.none()
+    items = [held_out_view(ev, run_ref=run_ref) for ev in qs]
+    count, page, page_size, page_items = _paginate(items, page, page_size)
+    return {
+        "count": count,
+        "page": page,
+        "page_size": page_size,
+        "results": page_items,
+    }
+
+
+def get_held_out(request, target: UiTarget, evaluation_id: uuid.UUID) -> dict[str, Any]:
+    ev = RlEvaluation.no_workspace_objects.filter(
+        id=evaluation_id,
+        organization=target.organization,
+        target_key=target.target_key,
+    ).first()
+    if ev is None:
+        raise _refuse("evaluation_not_found", "No such held-out evaluation.", 404)
+    return held_out_view(ev)
+
+
+def start_held_out(request, target: UiTarget, body: dict[str, Any]) -> dict[str, Any]:
+    trains = body["trains"]
+    run_ref = body.get("run_ref") or None
+    entries = _build_run_entries(target)
+
+    training_run_obj = None
+    run_key = None
+    if run_ref is not None:
+        entry = _find_entry(entries, run_ref)
+        if entry["trains"] != trains:
+            raise _refuse(
+                "compare_mixed",
+                f"Run '{run_ref}' trains {entry['trains']}, not {trains}.",
+                400,
+            )
+        training_run_obj = entry["training_run"]
+        if training_run_obj is not None:
+            run_key = training_run_obj.api_key
+        elif entry["hosted_job"] is not None:
+            key_id = ((entry["hosted_job"].payload or {}).get("metadata") or {}).get(
+                "rl_api_key_id"
+            )
+            if key_id:
+                run_key = OrgApiKey.no_workspace_objects.filter(id=key_id).first()
+        elif entry["sessions"]:
+            run_key = entry["sessions"][-1].api_key
+    else:
+        matching = [e for e in entries if e["trains"] == trains]
+        for entry in matching:
+            if entry["training_run"] is not None and entry["training_run"].api_key:
+                run_key = entry["training_run"].api_key
+                break
+            if entry["sessions"] and entry["sessions"][-1].api_key:
+                run_key = entry["sessions"][-1].api_key
+                break
+
+    if run_key is None or not run_key.enabled or run_key.deleted:
+        raise _refuse(
+            "run_key_revoked",
+            "Start it from your trainer.",
+            409,
+        )
+
+    mode = (
+        rl_evaluations.HOSTED_AGENT if trains == "agent" else rl_evaluations.POLICY_ONLY
+    )
+    eval_body: dict[str, Any] = {
+        "env_name": target.env_name,
+        "checkpoint_id": body["checkpoint"],
+        "mode": mode,
+        "policy": body["policy"],
+        "trials": body.get("trials", 1),
+    }
+    if body.get("agent_prompt"):
+        eval_body["agent_prompt"] = body["agent_prompt"]
+
+    ev, _ = rl_evaluations.start_evaluation(
+        eval_body,
+        organization=target.organization,
+        workspace=target.workspace,
+        api_key=run_key,
+        started_by=request.user,
+        training_run=training_run_obj,
+        auto_started=False,
+        env_name=target.env_name,
+        request=None,
+    )
+    return held_out_view(ev, run_ref=run_ref)
+
+
+def _scenario_stats(
+    points: list[_AttemptPoint],
+) -> dict[str, tuple[int, int]]:
+    by_scenario: dict[str, list[_AttemptPoint]] = defaultdict(list)
+    for p in points:
+        if p.scenario:
+            by_scenario[p.scenario].append(p)
+    stats: dict[str, tuple[int, int]] = {}
+    for scenario, grp in by_scenario.items():
+        scored = sum(1 for p in grp if p.scored)
+        passed = sum(1 for p in grp if p.passed)
+        stats[scenario] = (scored, passed)
+    return stats
+
+
+def _scenario_title_map(target: UiTarget) -> dict[str, str]:
+    if target.environment is None:
+        return {}
+    from simulate.models import HostedHarnessScenario
+
+    return {
+        s.scenario_key: s.name or s.scenario_key
+        for s in HostedHarnessScenario.no_workspace_objects.filter(
+            job=target.environment
+        )
+    }
+
+
+def compare_runs(
+    request,
+    target: UiTarget,
+    *,
+    runs_param: str | None = None,
+    checkpoints_param: str | None = None,
+    run_param: str | None = None,
+) -> dict[str, Any]:
+    entries = _build_run_entries(target)
+
+    compared: list[dict[str, Any]] = []
+    if checkpoints_param:
+        ckpts = [c.strip() for c in checkpoints_param.split(",") if c.strip()]
+        if len(ckpts) < 2 or len(ckpts) > 5 or not run_param:
+            raise _refuse(
+                "compare_invalid",
+                "Provide 2 to 5 checkpoints and a run parameter.",
+                400,
+            )
+        entry = _find_entry(entries, run_param)
+        if entry["kind"] != "labelled":
+            raise _refuse(
+                "compare_invalid",
+                "Checkpoint comparison requires a labelled training run.",
+                400,
+            )
+        for ckpt in ckpts:
+            pts = [p for p in entry["points"] if p.checkpoint == ckpt]
+            scored = sum(1 for p in pts if p.scored)
+            passed = sum(1 for p in pts if p.passed)
+            matching_eval = next(
+                (
+                    ev
+                    for ev in entry["evals"]
+                    if ev.checkpoint_id == ckpt
+                    and ev.state == RlEvaluation.State.COMPLETED
+                ),
+                None,
+            )
+            held_out = (
+                {
+                    "checkpoint": matching_eval.checkpoint_id,
+                    "pass_rate": rl_evaluations.evaluation_view(matching_eval)[
+                        "pass_rate"
+                    ],
+                    "ci95": rl_evaluations.evaluation_view(matching_eval)[
+                        "pass_rate_wilson_95"
+                    ],
+                }
+                if matching_eval is not None
+                else None
+            )
+            compared.append(
+                {
+                    "run_ref": ckpt,
+                    "name": ckpt,
+                    "held_out": held_out,
+                    "training_pass_rate": round(passed / scored, 4)
+                    if scored > 0
+                    else None,
+                    "points": pts,
+                }
+            )
+    else:
+        refs = [r.strip() for r in (runs_param or "").split(",") if r.strip()]
+        if len(refs) < 2 or len(refs) > 5:
+            raise _refuse("compare_invalid", "Provide 2 to 5 runs to compare.", 400)
+        selected = [_find_entry(entries, ref) for ref in refs]
+        kinds = {e["trains"] for e in selected}
+        if len(kinds) > 1:
+            raise _refuse(
+                "compare_mixed",
+                "Cannot compare model runs with agent runs.",
+                400,
+            )
+        for e in selected:
+            finished_eval = next(
+                (
+                    ev
+                    for ev in e["evals"]
+                    if ev.state == RlEvaluation.State.COMPLETED
+                    and rl_evaluations.evaluation_view(ev)["pass_rate"] is not None
+                ),
+                None,
+            )
+            held_out = (
+                {
+                    "checkpoint": finished_eval.checkpoint_id,
+                    "pass_rate": rl_evaluations.evaluation_view(finished_eval)[
+                        "pass_rate"
+                    ],
+                    "ci95": rl_evaluations.evaluation_view(finished_eval)[
+                        "pass_rate_wilson_95"
+                    ],
+                }
+                if finished_eval is not None
+                else None
+            )
+            compared.append(
+                {
+                    "run_ref": e["run_ref"],
+                    "name": e["name"],
+                    "held_out": held_out,
+                    "training_pass_rate": e["training_pass_rate"],
+                    "points": e["points"],
+                }
+            )
+
+    baseline = compared[0]
+    target_item = compared[-1]
+    base_ho = baseline["held_out"]
+    tgt_ho = target_item["held_out"]
+    if (
+        base_ho is not None
+        and tgt_ho is not None
+        and base_ho["pass_rate"] is not None
+        and tgt_ho["pass_rate"] is not None
+        and base_ho["ci95"] is not None
+        and tgt_ho["ci95"] is not None
+    ):
+        delta = round(tgt_ho["pass_rate"] - base_ho["pass_rate"], 4)
+        if tgt_ho["ci95"][0] > base_ho["ci95"][1]:
+            verdict = "improved"
+        elif tgt_ho["ci95"][1] < base_ho["ci95"][0]:
+            verdict = "worse"
+        else:
+            verdict = "too_close_to_call"
+        headline = {
+            "basis": "held_out",
+            "baseline": baseline["run_ref"],
+            "delta": delta,
+            "verdict": verdict,
+        }
+    else:
+        base_tr = baseline["training_pass_rate"]
+        tgt_tr = target_item["training_pass_rate"]
+        headline = {
+            "basis": "training",
+            "baseline": baseline["run_ref"],
+            "delta": round(tgt_tr - base_tr, 4)
+            if base_tr is not None and tgt_tr is not None
+            else None,
+            "verdict": "no_held_out",
+        }
+
+    stats_by_item = [_scenario_stats(c["points"]) for c in compared]
+    train_scenarios = sorted(
+        {k for k, split in target.roster.items() if split == TaskSplit.TRAIN}
+        | {k for st in stats_by_item for k in st}
+    )
+    titles = _scenario_title_map(target)
+    counts = {"better": 0, "worse": 0, "same": 0, "too_few": 0}
+    scenarios_out: list[dict[str, Any]] = []
+    for scenario in train_scenarios:
+        by_run = []
+        for idx, c in enumerate(compared):
+            scored, passed = stats_by_item[idx].get(scenario, (0, 0))
+            by_run.append(
+                {
+                    "run_ref": c["run_ref"],
+                    "pass_rate": round(passed / scored, 4) if scored > 0 else None,
+                    "scored": scored,
+                }
+            )
+        b_scored = by_run[0]["scored"]
+        b_rate = by_run[0]["pass_rate"]
+        t_scored = by_run[-1]["scored"]
+        t_rate = by_run[-1]["pass_rate"]
+        if b_scored < 3 or t_scored < 3 or b_rate is None or t_rate is None:
+            counts["too_few"] += 1
+        elif t_rate - b_rate >= 0.10:
+            counts["better"] += 1
+        elif b_rate - t_rate >= 0.10:
+            counts["worse"] += 1
+        else:
+            counts["same"] += 1
+        scenarios_out.append(
+            {
+                "scenario": scenario,
+                "title": titles.get(scenario, scenario),
+                "by_run": by_run,
+            }
+        )
+
+    return {
+        "runs": [
+            {
+                "run_ref": c["run_ref"],
+                "name": c["name"],
+                "held_out": c["held_out"],
+                "training_pass_rate": c["training_pass_rate"],
+            }
+            for c in compared
+        ],
+        "headline": headline,
+        "counts": counts,
+        "scenarios": scenarios_out,
+    }
+
+
+__all__ = [
+    "compare_runs",
+    "get_held_out",
+    "get_run",
+    "held_out_view",
+    "list_held_out",
+    "list_runs",
+    "resolve_ui_target",
+    "start_held_out",
+]

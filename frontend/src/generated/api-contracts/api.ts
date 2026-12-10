@@ -1375,6 +1375,12 @@ import type {
   RlRunRequestApi,
   RlTrainingRunFinishApi,
   RlTrainingRunFinishRequestApi,
+  RlUiCompareApi,
+  RlUiHeldOutApi,
+  RlUiHeldOutListApi,
+  RlUiHeldOutStartRequestApi,
+  RlUiRunDetailApi,
+  RlUiRunListApi,
   RollbackPlanRequestApi,
   RootSpansResponseApi,
   RunAnalyticsV3ResponseApi,
@@ -96719,6 +96725,514 @@ export const simulateApiPersonasDuplicate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(personaDuplicateRequestApi),
+    },
+  );
+};
+
+export type simulateApiRlUiReadyCompareListResponse200 = {
+  data: RlUiCompareApi;
+  status: 200;
+};
+
+export type simulateApiRlUiReadyCompareListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiRlUiReadyCompareListResponseSuccess =
+  simulateApiRlUiReadyCompareListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlUiReadyCompareListResponseError =
+  simulateApiRlUiReadyCompareListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlUiReadyCompareListResponse =
+  | simulateApiRlUiReadyCompareListResponseSuccess
+  | simulateApiRlUiReadyCompareListResponseError;
+
+export const getSimulateApiRlUiReadyCompareListUrl = (
+  suiteReleaseId: string,
+) => {
+  return `/simulate/api/rl-ui/ready/${suiteReleaseId}/compare/`;
+};
+
+export const simulateApiRlUiReadyCompareList = async (
+  suiteReleaseId: string,
+  options?: RequestInit,
+): Promise<simulateApiRlUiReadyCompareListResponse> => {
+  return apiMutator<simulateApiRlUiReadyCompareListResponse>(
+    getSimulateApiRlUiReadyCompareListUrl(suiteReleaseId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiRlUiReadyHeldOutListResponse200 = {
+  data: RlUiHeldOutListApi;
+  status: 200;
+};
+
+export type simulateApiRlUiReadyHeldOutListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiRlUiReadyHeldOutListResponseSuccess =
+  simulateApiRlUiReadyHeldOutListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlUiReadyHeldOutListResponseError =
+  simulateApiRlUiReadyHeldOutListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlUiReadyHeldOutListResponse =
+  | simulateApiRlUiReadyHeldOutListResponseSuccess
+  | simulateApiRlUiReadyHeldOutListResponseError;
+
+export const getSimulateApiRlUiReadyHeldOutListUrl = (
+  suiteReleaseId: string,
+) => {
+  return `/simulate/api/rl-ui/ready/${suiteReleaseId}/held-out/`;
+};
+
+export const simulateApiRlUiReadyHeldOutList = async (
+  suiteReleaseId: string,
+  options?: RequestInit,
+): Promise<simulateApiRlUiReadyHeldOutListResponse> => {
+  return apiMutator<simulateApiRlUiReadyHeldOutListResponse>(
+    getSimulateApiRlUiReadyHeldOutListUrl(suiteReleaseId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiRlUiReadyHeldOutCreateResponse201 = {
+  data: RlUiHeldOutApi;
+  status: 201;
+};
+
+export type simulateApiRlUiReadyHeldOutCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201>;
+};
+
+export type simulateApiRlUiReadyHeldOutCreateResponseSuccess =
+  simulateApiRlUiReadyHeldOutCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlUiReadyHeldOutCreateResponseError =
+  simulateApiRlUiReadyHeldOutCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlUiReadyHeldOutCreateResponse =
+  | simulateApiRlUiReadyHeldOutCreateResponseSuccess
+  | simulateApiRlUiReadyHeldOutCreateResponseError;
+
+export const getSimulateApiRlUiReadyHeldOutCreateUrl = (
+  suiteReleaseId: string,
+) => {
+  return `/simulate/api/rl-ui/ready/${suiteReleaseId}/held-out/`;
+};
+
+export const simulateApiRlUiReadyHeldOutCreate = async (
+  suiteReleaseId: string,
+  rlUiHeldOutStartRequestApi: RlUiHeldOutStartRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiRlUiReadyHeldOutCreateResponse> => {
+  return apiMutator<simulateApiRlUiReadyHeldOutCreateResponse>(
+    getSimulateApiRlUiReadyHeldOutCreateUrl(suiteReleaseId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(rlUiHeldOutStartRequestApi),
+    },
+  );
+};
+
+export type simulateApiRlUiReadyHeldOutReadResponse200 = {
+  data: RlUiHeldOutApi;
+  status: 200;
+};
+
+export type simulateApiRlUiReadyHeldOutReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiRlUiReadyHeldOutReadResponseSuccess =
+  simulateApiRlUiReadyHeldOutReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlUiReadyHeldOutReadResponseError =
+  simulateApiRlUiReadyHeldOutReadResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlUiReadyHeldOutReadResponse =
+  | simulateApiRlUiReadyHeldOutReadResponseSuccess
+  | simulateApiRlUiReadyHeldOutReadResponseError;
+
+export const getSimulateApiRlUiReadyHeldOutReadUrl = (
+  suiteReleaseId: string,
+  evaluationId: string,
+) => {
+  return `/simulate/api/rl-ui/ready/${suiteReleaseId}/held-out/${evaluationId}/`;
+};
+
+export const simulateApiRlUiReadyHeldOutRead = async (
+  suiteReleaseId: string,
+  evaluationId: string,
+  options?: RequestInit,
+): Promise<simulateApiRlUiReadyHeldOutReadResponse> => {
+  return apiMutator<simulateApiRlUiReadyHeldOutReadResponse>(
+    getSimulateApiRlUiReadyHeldOutReadUrl(suiteReleaseId, evaluationId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiRlUiReadyRunsListResponse200 = {
+  data: RlUiRunListApi;
+  status: 200;
+};
+
+export type simulateApiRlUiReadyRunsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiRlUiReadyRunsListResponseSuccess =
+  simulateApiRlUiReadyRunsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlUiReadyRunsListResponseError =
+  simulateApiRlUiReadyRunsListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlUiReadyRunsListResponse =
+  | simulateApiRlUiReadyRunsListResponseSuccess
+  | simulateApiRlUiReadyRunsListResponseError;
+
+export const getSimulateApiRlUiReadyRunsListUrl = (suiteReleaseId: string) => {
+  return `/simulate/api/rl-ui/ready/${suiteReleaseId}/runs/`;
+};
+
+export const simulateApiRlUiReadyRunsList = async (
+  suiteReleaseId: string,
+  options?: RequestInit,
+): Promise<simulateApiRlUiReadyRunsListResponse> => {
+  return apiMutator<simulateApiRlUiReadyRunsListResponse>(
+    getSimulateApiRlUiReadyRunsListUrl(suiteReleaseId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiRlUiReadyRunsReadResponse200 = {
+  data: RlUiRunDetailApi;
+  status: 200;
+};
+
+export type simulateApiRlUiReadyRunsReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiRlUiReadyRunsReadResponseSuccess =
+  simulateApiRlUiReadyRunsReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlUiReadyRunsReadResponseError =
+  simulateApiRlUiReadyRunsReadResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlUiReadyRunsReadResponse =
+  | simulateApiRlUiReadyRunsReadResponseSuccess
+  | simulateApiRlUiReadyRunsReadResponseError;
+
+export const getSimulateApiRlUiReadyRunsReadUrl = (
+  suiteReleaseId: string,
+  runRef: string,
+) => {
+  return `/simulate/api/rl-ui/ready/${suiteReleaseId}/runs/${runRef}/`;
+};
+
+export const simulateApiRlUiReadyRunsRead = async (
+  suiteReleaseId: string,
+  runRef: string,
+  options?: RequestInit,
+): Promise<simulateApiRlUiReadyRunsReadResponse> => {
+  return apiMutator<simulateApiRlUiReadyRunsReadResponse>(
+    getSimulateApiRlUiReadyRunsReadUrl(suiteReleaseId, runRef),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiRlUiCompareListResponse200 = {
+  data: RlUiCompareApi;
+  status: 200;
+};
+
+export type simulateApiRlUiCompareListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiRlUiCompareListResponseSuccess =
+  simulateApiRlUiCompareListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlUiCompareListResponseError =
+  simulateApiRlUiCompareListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlUiCompareListResponse =
+  | simulateApiRlUiCompareListResponseSuccess
+  | simulateApiRlUiCompareListResponseError;
+
+export const getSimulateApiRlUiCompareListUrl = (environmentId: string) => {
+  return `/simulate/api/rl-ui/${environmentId}/compare/`;
+};
+
+export const simulateApiRlUiCompareList = async (
+  environmentId: string,
+  options?: RequestInit,
+): Promise<simulateApiRlUiCompareListResponse> => {
+  return apiMutator<simulateApiRlUiCompareListResponse>(
+    getSimulateApiRlUiCompareListUrl(environmentId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiRlUiHeldOutListResponse200 = {
+  data: RlUiHeldOutListApi;
+  status: 200;
+};
+
+export type simulateApiRlUiHeldOutListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiRlUiHeldOutListResponseSuccess =
+  simulateApiRlUiHeldOutListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlUiHeldOutListResponseError =
+  simulateApiRlUiHeldOutListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlUiHeldOutListResponse =
+  | simulateApiRlUiHeldOutListResponseSuccess
+  | simulateApiRlUiHeldOutListResponseError;
+
+export const getSimulateApiRlUiHeldOutListUrl = (environmentId: string) => {
+  return `/simulate/api/rl-ui/${environmentId}/held-out/`;
+};
+
+export const simulateApiRlUiHeldOutList = async (
+  environmentId: string,
+  options?: RequestInit,
+): Promise<simulateApiRlUiHeldOutListResponse> => {
+  return apiMutator<simulateApiRlUiHeldOutListResponse>(
+    getSimulateApiRlUiHeldOutListUrl(environmentId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiRlUiHeldOutCreateResponse201 = {
+  data: RlUiHeldOutApi;
+  status: 201;
+};
+
+export type simulateApiRlUiHeldOutCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201>;
+};
+
+export type simulateApiRlUiHeldOutCreateResponseSuccess =
+  simulateApiRlUiHeldOutCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlUiHeldOutCreateResponseError =
+  simulateApiRlUiHeldOutCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlUiHeldOutCreateResponse =
+  | simulateApiRlUiHeldOutCreateResponseSuccess
+  | simulateApiRlUiHeldOutCreateResponseError;
+
+export const getSimulateApiRlUiHeldOutCreateUrl = (environmentId: string) => {
+  return `/simulate/api/rl-ui/${environmentId}/held-out/`;
+};
+
+export const simulateApiRlUiHeldOutCreate = async (
+  environmentId: string,
+  rlUiHeldOutStartRequestApi: RlUiHeldOutStartRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiRlUiHeldOutCreateResponse> => {
+  return apiMutator<simulateApiRlUiHeldOutCreateResponse>(
+    getSimulateApiRlUiHeldOutCreateUrl(environmentId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(rlUiHeldOutStartRequestApi),
+    },
+  );
+};
+
+export type simulateApiRlUiHeldOutReadResponse200 = {
+  data: RlUiHeldOutApi;
+  status: 200;
+};
+
+export type simulateApiRlUiHeldOutReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiRlUiHeldOutReadResponseSuccess =
+  simulateApiRlUiHeldOutReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlUiHeldOutReadResponseError =
+  simulateApiRlUiHeldOutReadResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlUiHeldOutReadResponse =
+  | simulateApiRlUiHeldOutReadResponseSuccess
+  | simulateApiRlUiHeldOutReadResponseError;
+
+export const getSimulateApiRlUiHeldOutReadUrl = (
+  environmentId: string,
+  evaluationId: string,
+) => {
+  return `/simulate/api/rl-ui/${environmentId}/held-out/${evaluationId}/`;
+};
+
+export const simulateApiRlUiHeldOutRead = async (
+  environmentId: string,
+  evaluationId: string,
+  options?: RequestInit,
+): Promise<simulateApiRlUiHeldOutReadResponse> => {
+  return apiMutator<simulateApiRlUiHeldOutReadResponse>(
+    getSimulateApiRlUiHeldOutReadUrl(environmentId, evaluationId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiRlUiRunsListResponse200 = {
+  data: RlUiRunListApi;
+  status: 200;
+};
+
+export type simulateApiRlUiRunsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiRlUiRunsListResponseSuccess =
+  simulateApiRlUiRunsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlUiRunsListResponseError =
+  simulateApiRlUiRunsListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlUiRunsListResponse =
+  | simulateApiRlUiRunsListResponseSuccess
+  | simulateApiRlUiRunsListResponseError;
+
+export const getSimulateApiRlUiRunsListUrl = (environmentId: string) => {
+  return `/simulate/api/rl-ui/${environmentId}/runs/`;
+};
+
+export const simulateApiRlUiRunsList = async (
+  environmentId: string,
+  options?: RequestInit,
+): Promise<simulateApiRlUiRunsListResponse> => {
+  return apiMutator<simulateApiRlUiRunsListResponse>(
+    getSimulateApiRlUiRunsListUrl(environmentId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiRlUiRunsReadResponse200 = {
+  data: RlUiRunDetailApi;
+  status: 200;
+};
+
+export type simulateApiRlUiRunsReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiRlUiRunsReadResponseSuccess =
+  simulateApiRlUiRunsReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlUiRunsReadResponseError =
+  simulateApiRlUiRunsReadResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlUiRunsReadResponse =
+  | simulateApiRlUiRunsReadResponseSuccess
+  | simulateApiRlUiRunsReadResponseError;
+
+export const getSimulateApiRlUiRunsReadUrl = (
+  environmentId: string,
+  runRef: string,
+) => {
+  return `/simulate/api/rl-ui/${environmentId}/runs/${runRef}/`;
+};
+
+export const simulateApiRlUiRunsRead = async (
+  environmentId: string,
+  runRef: string,
+  options?: RequestInit,
+): Promise<simulateApiRlUiRunsReadResponse> => {
+  return apiMutator<simulateApiRlUiRunsReadResponse>(
+    getSimulateApiRlUiRunsReadUrl(environmentId, runRef),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };
