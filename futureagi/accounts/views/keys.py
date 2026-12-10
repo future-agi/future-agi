@@ -150,6 +150,15 @@ class GetKeysView(APIView):
             )
 
 
+# A session support started for the user may not change the organization's keys.
+SUPPORT_REFUSED_ACTIONS = (
+    "generate_secret_key",
+    "enable_key",
+    "disable_key",
+    "delete_secret_key",
+)
+
+
 class SecretKeyAPIViewSet(ViewSet):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated, IsNotViewer]
@@ -157,7 +166,7 @@ class SecretKeyAPIViewSet(ViewSet):
 
     def get_permissions(self):
         permission_classes = list(self.permission_classes)
-        if self.action == "generate_secret_key":
+        if self.action in SUPPORT_REFUSED_ACTIONS:
             permission_classes.append(RequiresIndependentAuth)
         return [permission() for permission in permission_classes]
 

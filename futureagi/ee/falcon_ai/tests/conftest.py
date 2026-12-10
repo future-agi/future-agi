@@ -44,6 +44,8 @@ def falcon_context(user, workspace):
     """ToolContext for Falcon AI tests."""
     org = user.organization
     set_workspace_context(workspace=workspace, organization=org, user=user)
-    ctx = ToolContext(user=user, organization=org, workspace=workspace)
+    ctx = ToolContext(
+        user=user, organization=org, workspace=workspace, support_session=False
+    )
     yield ctx
     clear_workspace_context()

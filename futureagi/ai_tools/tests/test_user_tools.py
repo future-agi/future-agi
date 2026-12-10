@@ -77,6 +77,7 @@ class TestGetUserTool:
             user=target,
             organization=tool_context.organization,
             workspace=tool_context.workspace,
+            support_session=False,
         )
         own_list = run_tool("list_organizations", {}, as_target)
         assert not own_list.is_error, own_list.content
@@ -250,6 +251,7 @@ def _acting_context(tool_context, *, legacy_role, level):
         user=actor,
         organization=tool_context.organization,
         workspace=tool_context.workspace,
+        support_session=False,
     )
 
 
@@ -377,6 +379,36 @@ def test_a_support_session_cannot_create_an_api_key_through_the_assistant(
 
     assert not own.is_error, own.content
     assert OrgApiKey.no_workspace_objects.filter(name=name).exists()
+
+
+@pytest.mark.parametrize(
+    "tool_name",
+    [
+        "create_api_key",
+        "revoke_api_key",
+        "update_user_role",
+        "remove_user",
+        "deactivate_user",
+        "add_workspace_member",
+        "invite_users",
+    ],
+)
+def test_a_context_that_does_not_say_is_refused_by_member_and_key_tools(
+    tool_context, tool_name
+):
+    import dataclasses
+
+    params_for = dict(USER_WRITE_TOOLS)[tool_name]
+    target = _member_in_the_organization(tool_context)
+    params = params_for(tool_context, target)
+    unknown = dataclasses.replace(tool_context, support_session=None)
+    before = _members_and_keys(tool_context.organization)
+
+    refused = run_tool(tool_name, params, unknown)
+
+    assert refused.is_error, refused.content
+    assert refused.error_code == "PERMISSION_DENIED", refused.content
+    assert _members_and_keys(tool_context.organization) == before
 
 
 def _members_and_keys(organization):
@@ -2933,7 +2965,10 @@ def test_an_invite_into_an_organization_the_caller_cannot_manage_is_refused(
         created_by=tool_context.user,
     )
     outside = ToolContext(
-        user=tool_context.user, organization=other_org, workspace=other_workspace
+        user=tool_context.user,
+        organization=other_org,
+        workspace=other_workspace,
+        support_session=False,
     )
     email = f"invited-{uuid.uuid4().hex[:8]}@example.com"
 
@@ -3209,6 +3244,7 @@ def test_a_demotion_through_the_assistant_takes_away_admin_access(tool_context):
         user=target,
         organization=tool_context.organization,
         workspace=tool_context.workspace,
+        support_session=False,
     )
     refused = run_tool("create_api_key", {"name": "after demotion"}, as_target)
     assert refused.error_code == "PERMISSION_DENIED", refused.content

@@ -475,6 +475,44 @@ def test_a_support_session_cannot_mint_a_key(account, signed_in_client):
     assert keys.filter(name="own-sign-in-mints").exists()
 
 
+@pytest.mark.parametrize(
+    ("action", "method", "start_enabled", "after"),
+    [
+        ("enable_key", "post", False, {"enabled": True, "deleted": False}),
+        ("disable_key", "post", True, {"enabled": False, "deleted": False}),
+        ("delete_secret_key", "delete", True, {"enabled": True, "deleted": True}),
+    ],
+)
+def test_a_support_session_cannot_switch_or_delete_a_key(
+    account, signed_in_client, action, method, start_enabled, after
+):
+    """Turning a key on or off, or deleting it, answers only the user's own
+    sign-in, as minting one does."""
+    path = f"/accounts/key/{action}/"
+    key = OrgApiKey.no_workspace_objects.create(
+        name=f"synthetic-{action}",
+        organization=account.organization,
+        workspace=account.workspace,
+        type="user",
+        user=account.user,
+        enabled=start_enabled,
+    )
+    body = {"key_id": str(key.id)}
+    before = {"enabled": start_enabled, "deleted": False}
+
+    refused = getattr(_support_client(account), method)(path, body, format="json")
+
+    _assert_refused(refused, (SUPPORT_REFUSED_CODE,))
+    key.refresh_from_db()
+    assert {"enabled": key.enabled, "deleted": key.deleted} == before
+
+    allowed = getattr(signed_in_client, method)(path, body, format="json")
+
+    assert allowed.status_code == status.HTTP_200_OK, allowed.content
+    key.refresh_from_db()
+    assert {"enabled": key.enabled, "deleted": key.deleted} == after
+
+
 def test_a_support_session_cannot_read_the_organization_key_pair(
     account, signed_in_client
 ):
