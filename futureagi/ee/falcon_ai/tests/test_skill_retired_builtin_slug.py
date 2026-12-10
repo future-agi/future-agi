@@ -1,21 +1,30 @@
 import pytest
 
 from ee.falcon_ai.models import Skill
+from tfc.middleware.workspace_context import restored_workspace_context
 
 URL = "/falcon-ai/skills/"
 
 
 def _global_builtin(slug, name, *, is_active):
-    skill, _ = Skill.no_workspace_objects.update_or_create(
-        organization=None,
-        slug=slug,
-        defaults={
-            "name": name,
-            "instructions": "Built-in instructions.",
-            "is_builtin": True,
-            "is_active": is_active,
-        },
-    )
+    # The fixtures leave an organization and workspace bound, and the
+    # tfc.utils.signals save receivers would stamp them on a new row, turning
+    # the global built-in into an organization skill. Build it with no context.
+    with restored_workspace_context(workspace=None, organization=None, user=None):
+        skill, _ = Skill.no_workspace_objects.update_or_create(
+            organization=None,
+            slug=slug,
+            defaults={
+                "name": name,
+                "instructions": "Built-in instructions.",
+                "is_builtin": True,
+                "is_active": is_active,
+                "workspace": None,
+            },
+        )
+    skill.refresh_from_db()
+    assert skill.organization_id is None
+    assert skill.workspace_id is None
     return skill
 
 
