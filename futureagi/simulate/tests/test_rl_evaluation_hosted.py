@@ -12,8 +12,9 @@ from simulate.models import (
     HostedHarnessJob,
     HostedHarnessSecret,
     RlEvaluation,
+    RlEvaluationTrial,
 )
-from simulate.services import rl_evaluations, rl_runs
+from simulate.services import rl_built, rl_evaluations, rl_runs
 from simulate.services.hosted_harness import HostedHarnessError, register_attempt
 from simulate.tests.test_rl_front_door import BASE, ENV
 from simulate.tests.test_rl_path_b import _receipt
@@ -710,3 +711,49 @@ def test_hosted_evaluation_returns_per_task_counts_for_held_out_tasks_only(
     assert [row["task_id"] for row in body2["per_task"]] == [
         row["task_id"] for row in final_body["per_task"]
     ]
+
+
+def test_path_a_unserved_cache_does_not_block_hosted_agent_evaluation(
+    trainer, chat_agent, started, settings, monkeypatch
+):
+    settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = True
+    monkeypatch.setattr(rl_built, "refusal", lambda lock: None)
+    test_tasks = _test_tasks(chat_agent)
+    assert test_tasks
+    all_tasks = list(
+        HarnessLockedVersionMember.no_workspace_objects.filter(
+            locked_version=chat_agent
+        ).values_list("scenario__scenario_key", flat=True)
+    )
+    rl_built.remember_unserved(
+        chat_agent, dict.fromkeys(all_tasks, "tools run in-process")
+    )
+
+    hosted_res = _start(trainer, {"checkpoint_id": "ckpt-hosted-unserved"})
+    assert hosted_res.status_code == 202, hosted_res.content
+    hosted_eval, hosted_run = _run_of(hosted_res)
+    assert hosted_eval.state == RlEvaluation.State.RUNNING
+    assert (
+        sorted(hosted_run.payload["metadata"]["selected_scenario_keys"]) == test_tasks
+    )
+
+    policy_res = _start(
+        trainer,
+        {
+            "checkpoint_id": "ckpt-policy-unserved",
+            "mode": "policy_only",
+            "policy": {**POLICY, "model": "my-policy"},
+        },
+    )
+    assert policy_res.status_code == 202, policy_res.content
+    trials = list(
+        RlEvaluationTrial.no_workspace_objects.filter(
+            evaluation_id=policy_res.json()["evaluation_id"]
+        )
+    )
+    assert len(trials) == len(test_tasks)
+    assert all(
+        trial.state == RlEvaluationTrial.State.UNGRADED
+        and trial.ungraded_code == "task_unservable"
+        for trial in trials
+    )
