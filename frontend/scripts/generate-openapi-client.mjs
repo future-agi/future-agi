@@ -187,6 +187,7 @@ const EPOCH_NULLABLE_REFS = [
   "checked_version",
   "current_agent_version",
   "closed_by",
+  "queue",
 ];
 const AGENT_FIX_ISSUE_NULLABLE_REFS = {
   SimulationEvidenceCall: ["goals"],
@@ -240,6 +241,7 @@ const AGENT_FIX_ISSUE_NULLABLE_REFS = {
   // has no agent. An attempt's verdict has no ending or failure before it ends.
   AgentFixCodingAgentBrief: ["agent", "blocked"],
   AgentFixAttemptVerdict: ["failure"],
+  AgentFixQueue: [],
 };
 // A locked version's locker and unlocker, and a lock preview's refusal, are sent as null,
 // as is the ready release of a lock that takes no ready release's split.
@@ -337,6 +339,8 @@ const NULLABLE_REFS = {
   AgentDefinitionListPaginatedResponse: [],
   // An agent without linked observability has no Observe project.
   AgentDefinitionListResponse: ["observe_project"],
+  // Tracing setup hints omit entry when absent.
+  AgentTracingSetup: [],
   // Global sample folders have no organization, workspace, parent or creator.
   // No nested refs; listed so those fields' x-nullable keeps null.
   PromptFolder: [],
@@ -2060,7 +2064,10 @@ export type ${jsonAlias} = JsonValueApi;`,
       [`"piece": zod.enum(['agent', 'environment', 'suite'])`, "piece"],
       ['"bundle_cached": zod.boolean()', "bundle_cached"],
       [`"split": zod.enum(['train', 'test'])`, "split"],
-      [`"blocked_code": zod.enum(['production_only', 'all_cases_blocked'])`, "blocked_code"],
+      [
+        `"blocked_code": zod.enum(['production_only', 'all_cases_blocked'])`,
+        "blocked_code",
+      ],
     ]) {
       zod = assertReplaceInNamedBlock(
         zod,
