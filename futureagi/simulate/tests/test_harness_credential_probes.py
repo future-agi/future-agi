@@ -531,6 +531,11 @@ def provider_request():
             {"ANTHROPIC_API_KEY": "k"},
             "https://api.anthropic.com/v1/models?limit=1",
         ),
+        (
+            "gemini",
+            {"GEMINI_API_KEY": "k"},
+            "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1",
+        ),
     ],
 )
 def test_probe_without_a_base_calls_the_provider(
@@ -611,6 +616,245 @@ def test_anthropic_probe_honours_the_agent_base(provider_request, base):
         "x-api-key": "gateway-key",
         "anthropic-version": "2023-06-01",
     }
+
+
+@pytest.mark.usefixtures("gateway_dns")
+@pytest.mark.parametrize(
+    ("base_values", "url"),
+    [
+        (
+            {"GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com"},
+            "https://gateway.example.com/v1beta/models?pageSize=1",
+        ),
+        (
+            {"GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com/"},
+            "https://gateway.example.com/v1beta/models?pageSize=1",
+        ),
+        (
+            {"GEMINI_BASE_URL": "https://gateway.example.com"},
+            "https://gateway.example.com/v1beta/models?pageSize=1",
+        ),
+        (
+            {"GEMINI_BASE_URL": "https://gateway.example.com/"},
+            "https://gateway.example.com/v1beta/models?pageSize=1",
+        ),
+        (
+            {
+                "GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com",
+                "GEMINI_BASE_URL": "https://other.example.com",
+            },
+            "https://gateway.example.com/v1beta/models?pageSize=1",
+        ),
+    ],
+)
+def test_gemini_probe_honours_the_agent_base(provider_request, base_values, url):
+    result = probe("gemini", {"GEMINI_API_KEY": "gateway-key", **base_values})
+
+    assert result.ok is True
+    name = next(iter(base_values))
+    assert result.message == f"Gemini at {name} accepted GEMINI_API_KEY"
+    assert provider_request.call_args.args[1] == url
+    assert provider_request.call_args.kwargs["headers"] == {
+        "x-goog-api-key": "gateway-key"
+    }
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_gemini_gateway_without_model_list_passes_via_generate_content(
+    provider_request,
+):
+    from simulate.services.harness_credential_probes import (
+        GEMINI_FALLBACK_MODEL,
+        INVALID_PROBE_KEY,
+    )
+
+    provider_request.side_effect = [
+        Mock(status_code=404),
+        Mock(
+            status_code=400,
+            json=Mock(return_value={"error": {"status": "INVALID_ARGUMENT"}}),
+        ),
+        Mock(status_code=401),
+    ]
+
+    result = probe(
+        "gemini",
+        {
+            "GEMINI_API_KEY": "gateway-key",
+            "GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com",
+        },
+    )
+
+    assert result.ok is True
+    assert result.rejected is False
+    assert provider_request.call_count == 3
+    assert provider_request.call_args_list[1].args == (
+        "POST",
+        f"https://gateway.example.com/v1beta/models/{GEMINI_FALLBACK_MODEL}:generateContent",
+    )
+    assert (
+        provider_request.call_args_list[2].kwargs["headers"]["x-goog-api-key"]
+        == INVALID_PROBE_KEY
+    )
+    for call in provider_request.call_args_list:
+        assert "googleapis.com" not in call.args[1]
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_gemini_gateway_fallback_prefers_configured_model(provider_request):
+    provider_request.side_effect = [Mock(status_code=404), Mock(status_code=200)]
+
+    result = probe(
+        "gemini",
+        {
+            "GEMINI_API_KEY": "gateway-key",
+            "GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com",
+            "GOOGLE_GENAI_MODEL": "vertex_ai/gemini-2.5-pro",
+        },
+    )
+
+    assert result.ok is True
+    assert provider_request.call_args_list[1].args == (
+        "POST",
+        "https://gateway.example.com/v1beta/models/gemini-2.5-pro:generateContent",
+    )
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_gemini_gateway_refusing_key_on_fallback_is_rejected(provider_request):
+    provider_request.side_effect = [Mock(status_code=404), Mock(status_code=401)]
+
+    result = probe(
+        "gemini",
+        {
+            "GEMINI_API_KEY": "bad-key",
+            "GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com",
+        },
+    )
+
+    assert result.ok is False
+    assert result.rejected is True
+    assert result.reason_code == "auth_rejected"
+    assert result.aliases == ("GEMINI_API_KEY",)
+    assert (
+        result.message
+        == "Gemini at GOOGLE_GEMINI_BASE_URL rejected GEMINI_API_KEY (HTTP 401)"
+    )
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_gemini_gateway_passes_when_invalid_key_control_returns_api_key_invalid(
+    provider_request,
+):
+    provider_request.side_effect = [
+        Mock(status_code=404),
+        Mock(
+            status_code=400,
+            json=Mock(return_value={"error": {"status": "INVALID_ARGUMENT"}}),
+        ),
+        _google_error("API_KEY_INVALID"),
+    ]
+
+    result = probe(
+        "gemini",
+        {
+            "GEMINI_API_KEY": "gateway-key",
+            "GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com",
+        },
+    )
+
+    assert result.ok is True
+    assert result.rejected is False
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_gemini_gateway_unverified_when_invalid_key_also_returns_400(provider_request):
+    bad_req = Mock(
+        status_code=400,
+        json=Mock(return_value={"error": {"status": "INVALID_ARGUMENT"}}),
+    )
+    provider_request.side_effect = [Mock(status_code=404), bad_req, bad_req]
+
+    result = probe(
+        "gemini",
+        {
+            "GEMINI_API_KEY": "gateway-key",
+            "GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com",
+        },
+    )
+
+    assert result.unverified is True
+    assert result.rejected is False
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_gemini_gateway_api_key_invalid_on_first_call_stops_immediately(
+    provider_request,
+):
+    provider_request.return_value = _google_error("API_KEY_INVALID")
+
+    result = probe(
+        "gemini",
+        {
+            "GEMINI_API_KEY": "bad-key",
+            "GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com",
+        },
+    )
+
+    assert result.ok is False
+    assert result.rejected is True
+    assert provider_request.call_count == 1
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_gemini_gateway_handles_ssrf_response_without_json_method(provider_request):
+    from tfc.utils.ssrf_guard import SsrfResponse
+
+    provider_request.side_effect = [
+        SsrfResponse(404, {}, b"", "https://gateway.example.com/v1beta/models"),
+        SsrfResponse(
+            400,
+            {},
+            b'{"error":{"status":"INVALID_ARGUMENT"}}',
+            "https://gateway.example.com/v1beta/models/gemini-3.7-flash:generateContent",
+        ),
+        SsrfResponse(
+            401,
+            {},
+            b'{"error":{"code":"invalid_api_key"}}',
+            "https://gateway.example.com/v1beta/models/gemini-3.7-flash:generateContent",
+        ),
+    ]
+
+    result = probe(
+        "gemini",
+        {
+            "GEMINI_API_KEY": "gateway-key",
+            "GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com",
+        },
+    )
+
+    assert result.ok is True
+    assert result.rejected is False
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_gemini_refused_base_is_not_called(provider_request):
+    result = probe(
+        "gemini",
+        {
+            "GEMINI_API_KEY": "k",
+            "GOOGLE_GEMINI_BASE_URL": "https://metadata.example.com",
+        },
+    )
+
+    assert result.ok is False
+    assert result.rejected is False
+    assert result.aliases == ("GOOGLE_GEMINI_BASE_URL",)
+    assert result.message.startswith(
+        "Gemini check could not run: GOOGLE_GEMINI_BASE_URL "
+    )
+    provider_request.assert_not_called()
 
 
 @pytest.mark.usefixtures("gateway_dns")
@@ -1687,6 +1931,7 @@ def test_a_provider_that_cannot_be_called_is_not_a_rejection(provider_request, e
     [
         ("openai", "OPENAI_API_KEY", "OPENAI_BASE_URL"),
         ("anthropic", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"),
+        ("gemini", "GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL"),
     ],
 )
 def test_a_base_that_does_not_resolve_is_not_a_rejection(provider, key, base_key):

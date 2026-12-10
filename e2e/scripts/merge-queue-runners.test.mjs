@@ -67,7 +67,6 @@ const MOVED = {
   "e2e-ci": [
     "changes",
     "skill-packages",
-    "application-wheels",
     "lock-wheels",
     "skills-receipts",
     "report",
@@ -120,7 +119,6 @@ const EXPLICIT_SUCCESS = {
   "e2e-ci": [
     "changes",
     "skill-packages",
-    "application-wheels",
     "lock-wheels",
     "campaign-executor",
     "skills-journeys",
@@ -684,11 +682,8 @@ test("all eligible backend, E2E and Python types queue jobs use the selected poo
           followsRunsOn(step.with["cache-key-prefix"], "mq-bs-", "");
         }
         if (step.uses?.startsWith("astral-sh/setup-uv@")) {
-          // These E2E steps already skip this cache on either pool.
-          const neverCached = [
-            "e2e-ci/skill-packages",
-            "e2e-ci/application-wheels",
-          ].includes(key);
+          // This E2E job already skips this cache on either pool.
+          const neverCached = key === "e2e-ci/skill-packages";
           assert.equal(
             step.with?.["enable-cache"],
             neverCached ? false : `\${{ ${STEP_HOSTED} }}`,

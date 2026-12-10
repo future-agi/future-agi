@@ -188,6 +188,20 @@ export function getMonthAndYear(input) {
   return { month, year };
 }
 
+// Request config for one workspace's evaluation summary. The summary reads
+// the workspace its workspace_id names, which may not be the tab's current
+// workspace, so the request names that same workspace in its X-Workspace-Id
+// header and the two agree.
+export function workspaceEvalSummaryConfig(workspaceId, selectedMonth) {
+  return {
+    params: {
+      workspace_id: workspaceId,
+      ...getMonthAndYear(selectedMonth),
+    },
+    headers: { "X-Workspace-Id": workspaceId },
+  };
+}
+
 const months = [
   "january",
   "february",
