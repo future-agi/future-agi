@@ -102,12 +102,14 @@ def _tool_roles(
     if not named:
         return frozenset(), named, True
     held: dict[str, _Tools] = {}
+    assigned: dict[str, int] = {}
     for node in ast.walk(check):
         if (
             isinstance(node, ast.Assign)
             and len(node.targets) == 1
             and isinstance(node.targets[0], ast.Name)
         ):
+            assigned[node.targets[0].id] = assigned.get(node.targets[0].id, 0) + 1
             tools = _tools_in(node.value, held)
             known = held.get(node.targets[0].id, _Tools(frozenset(), False))
             held[node.targets[0].id] = _Tools(
@@ -126,6 +128,14 @@ def _tool_roles(
                 _guard(when.test, True, held, roles)
             elif _failure(when.orelse) and not _failure(when.body):
                 _guard(when.test, False, held, roles)
+    # A name assigned more than once holds the tools of every assignment, whichever
+    # reaches a guard, so what it holds cannot be told apart: leave it unread.
+    for name, count in assigned.items():
+        if count > 1 and name in held:
+            mixed = held[name].names
+            roles.required -= mixed
+            roles.placed -= mixed
+            roles.unclear |= mixed
     clear = named <= roles.placed and not (roles.unclear - roles.placed)
     return frozenset(roles.required), named, clear
 
