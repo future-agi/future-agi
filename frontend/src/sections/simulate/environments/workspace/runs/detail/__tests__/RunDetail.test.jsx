@@ -17,7 +17,11 @@ import {
   useNavigate,
   useNavigationType,
 } from "react-router-dom";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  QueryClient,
+  QueryClientProvider,
+  useQuery,
+} from "@tanstack/react-query";
 import axios from "src/utils/axios";
 
 const useRunDetail = vi.fn();
@@ -256,6 +260,8 @@ const TABLE_QUERY = {
   groupBy: "goal",
 };
 
+// The query the stubbed table reports it reads.
+let stubQuery = TABLE_QUERY;
 // The stubbed table's calls-request error, as it reports it up.
 let stubLoadError = null;
 
@@ -278,7 +284,7 @@ function RunTraceTableStub({
   askDisabledReason,
 }) {
   useEffect(() => {
-    onQueryChange?.(TABLE_QUERY);
+    onQueryChange?.(stubQuery);
     return () => onQueryChange?.(null);
   }, [onQueryChange]);
   useEffect(() => {
@@ -429,6 +435,9 @@ vi.mock(
 );
 
 const { default: RunDetail } = await import("../RunDetail");
+const { runCallsQueryOptions } = await import(
+  "src/api/simulate-environments/runCalls"
+);
 
 const IDENTITY = {
   id: "ex1",
@@ -594,6 +603,7 @@ const navArgs = () => callListNavigation.mock.calls.at(-1)[0];
 
 beforeEach(() => {
   stubLoadError = null;
+  stubQuery = TABLE_QUERY;
   fixLaunchOptions.mockReset();
   fixLaunchOptions.mockReturnValue({ options: undefined });
   useSelfImprovementOpen.mockReturnValue(true);
@@ -1572,6 +1582,10 @@ describe("RunDetail", () => {
         isLoading: false,
       });
       rerender(tree());
+      // The header and every calls page, filtered ones included.
+      expect(invalidate).toHaveBeenCalledWith({
+        queryKey: ["simulation-run-results-v3", "ex1"],
+      });
       expect(invalidate).toHaveBeenCalledWith({
         queryKey: ["test-execution-detail", "KPIS", "ex1"],
       });
@@ -1586,6 +1600,65 @@ describe("RunDetail", () => {
       });
     },
   );
+
+  it("reloads a filtered calls page once the whole run's grading finishes", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    // The table filtered to Failed. None of its calls was grading, so it
+    // stopped polling; its next read finds a call whose verdict just failed.
+    const { queryKey } = runCallsQueryOptions("ex1", {
+      ...TABLE_QUERY,
+      filters: { status: ["failed"] },
+      unit: "scenario",
+    });
+    const readFailed = vi
+      .fn()
+      .mockResolvedValueOnce([])
+      .mockResolvedValue(["c7"]);
+    function FailedCalls() {
+      const { data } = useQuery({
+        queryKey,
+        queryFn: readFailed,
+        staleTime: Infinity,
+      });
+      return <div>{`failed-calls:${(data ?? []).join(",")}`}</div>;
+    }
+    const tree = () => (
+      <ThemeProvider theme={theme}>
+        <QueryClientProvider client={client}>
+          <MemoryRouter>
+            <FailedCalls />
+            <RunDetail
+              env={ENV}
+              envState={{ evals: [] }}
+              backed
+              testId="rt1"
+              executionId="ex1"
+            />
+          </MemoryRouter>
+        </QueryClientProvider>
+      </ThemeProvider>
+    );
+    const grading = (scoringPending) =>
+      useRunDetail.mockReturnValue({
+        identity: { ...IDENTITY, executionStatus: "completed", scoringPending },
+        stats: STATS,
+        isLoading: false,
+      });
+
+    grading(true);
+    const { rerender } = render(tree());
+    await waitFor(() =>
+      expect(client.getQueryState(queryKey)?.status).toBe("success"),
+    );
+    expect(screen.getByText("failed-calls:")).toBeInTheDocument();
+
+    grading(false);
+    rerender(tree());
+    expect(await screen.findByText("failed-calls:c7")).toBeInTheDocument();
+    expect(readFailed).toHaveBeenCalledTimes(2);
+  });
 
   it("falls back to the store-only picker for a non-backed environment reached via ?mockRuns=1", async () => {
     useRunDetail.mockReturnValue({
@@ -2289,6 +2362,26 @@ describe("RunDetail", () => {
       "rt1",
       "ex1",
       expect.objectContaining({ callsShown: false }),
+    );
+  });
+
+  it("has the header read the run itself while a filter narrows the calls table", () => {
+    stubQuery = { ...TABLE_QUERY, filters: { status: ["failed"] } };
+    renderDetail();
+    expect(useRunDetail).toHaveBeenLastCalledWith(
+      "rt1",
+      "ex1",
+      expect.objectContaining({ callsShown: false }),
+    );
+  });
+
+  it("keeps the calls table feeding the header under a scenario result chip", () => {
+    stubQuery = { ...TABLE_QUERY, filters: { scenario_result: ["failed"] } };
+    renderDetail();
+    expect(useRunDetail).toHaveBeenLastCalledWith(
+      "rt1",
+      "ex1",
+      expect.objectContaining({ callsShown: true }),
     );
   });
 
