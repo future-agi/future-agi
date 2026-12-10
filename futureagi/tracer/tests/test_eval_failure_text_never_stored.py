@@ -439,6 +439,20 @@ def test_an_input_too_large_refusal_keeps_its_text():
     assert _run_failure_text(_InputTooLarge(text)) == text
 
 
+def test_an_error_wrapping_a_refusal_records_only_the_refusal_text():
+    text = "The input is too large to grade."
+    try:
+        try:
+            raise _InputTooLarge(text)
+        except _InputTooLarge as refusal:
+            raise RuntimeError(f"provider replied 500: {MARKER}") from refusal
+    except RuntimeError as wrapped:
+        reason = _run_failure_text(wrapped)
+
+    assert reason == text
+    assert MARKER not in reason
+
+
 def test_a_judge_error_gives_the_fixed_reason():
     error = RuntimeError(f"provider replied 500: {MARKER}")
 

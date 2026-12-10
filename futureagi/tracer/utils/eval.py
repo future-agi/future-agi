@@ -1390,11 +1390,12 @@ def _run_failure_text(error: BaseException) -> str:
     """
     from model_hub.views.utils.evals import failed_evaluation_reason
 
-    if (
-        isinstance(error, EvalInputError)
-        or str(error) == _SAFE_FILTER_MAPPING_ERROR
-        or input_too_large_refusal(error) is not None
-    ):
+    # The refusal can sit anywhere in the cause chain: keep its own text, never
+    # the text of the error that wraps it.
+    refusal = input_too_large_refusal(error)
+    if refusal is not None:
+        return str(refusal)
+    if isinstance(error, EvalInputError) or str(error) == _SAFE_FILTER_MAPPING_ERROR:
         return str(error)
     return failed_evaluation_reason(error)
 
