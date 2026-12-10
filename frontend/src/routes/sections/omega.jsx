@@ -3,7 +3,6 @@ import React, { Suspense } from "react";
 import { Navigate } from "react-router-dom";
 
 import { AuthGuard } from "src/auth/guard";
-import RoleProtection from "src/routes/components/role-protection";
 import { LoadingScreen } from "src/components/loading-screen";
 import lazyWithRetry from "src/utils/lazyWithRetry";
 import { paths } from "src/routes/paths";
@@ -76,9 +75,6 @@ const SandboxesListPage = lazyWithRetry(
 );
 const SandboxDetailPage = lazyWithRetry(
   () => import("src/sections/omega/sandboxes/SandboxDetailPage"),
-);
-const SandboxSettingsPage = lazyWithRetry(
-  () => import("src/sections/omega/sandboxes/settings/SandboxSettingsPage"),
 );
 const EarlyAccessPage = lazyWithRetry(
   () => import("src/sections/omega/shell/EarlyAccessPage"),
@@ -185,7 +181,8 @@ export function omegaDashboardRoutes({
   ]);
 }
 
-// Children of the "settings" route (inside SettingsLayout): Settings → Sandboxes.
+// Children of the "settings" route (inside SettingsLayout): deprecated
+// Settings → Sandboxes redirects to canonical /dashboard/sandboxes.
 export function omegaSettingsRoutes({
   enabled = isOmegaConsoleEnabled(),
   pending = isProbePending(),
@@ -193,12 +190,7 @@ export function omegaSettingsRoutes({
   return switched(enabled, pending, [
     {
       path: "sandboxes",
-      element: gated(
-        OMEGA_PRODUCT.SANDBOXES,
-        <RoleProtection allowedRoles={SANDBOX_SETTINGS_ROLES}>
-          <SandboxSettingsPage />
-        </RoleProtection>,
-      ),
+      element: <Navigate to={paths.dashboard.sandboxes.root} replace />,
     },
     // Settings → Early access: the waitlist for the hosted Omega products.
     {

@@ -187,9 +187,6 @@ const _DeveloperSettingsPage = lazyWithRetry(
 const MCPServerPage = lazyWithRetry(
   () => import("src/pages/dashboard/settings/MCPServer"),
 );
-const FalconAIConnectorsPage = lazyWithRetry(
-  () => import("src/pages/dashboard/settings/FalconAIConnectors"),
-);
 const IntegrationDetailPage = lazyWithRetry(
   () => import("src/sections/settings/integrations/IntegrationDetail"),
 );
@@ -557,12 +554,6 @@ const WorkspaceIntegrations = lazyWithRetry(
       "src/pages/dashboard/settings/WorkspaceSettings/WorkspaceIntegrations"
     ),
 );
-const WorkspaceAIProviders = lazyWithRetry(
-  () =>
-    import(
-      "src/pages/dashboard/settings/WorkspaceSettings/WorkspaceAIProviders"
-    ),
-);
 // Workspace audit uses the same scoped read as the dataset drawer.
 const WorkspaceAuditLog = lazyWithRetry(
   () =>
@@ -895,7 +886,7 @@ const DashboardRoutes = () => {
 export const dashboardRoutes = (
   user,
   workspaceRole,
-  { isCloud = false, falconAI = "denied", omega } = {},
+  { isCloud = false, falconAI: _falconAI = "denied", omega } = {},
 ) => {
   const userOrgRole = user?.organization_role;
   const userDefaultWsRole = user?.default_workspace_role;
@@ -1060,7 +1051,15 @@ export const dashboardRoutes = (
     },
     {
       path: "developer",
-      element: <Navigate to="/dashboard/gateway/providers" replace />,
+      element: <Navigate to="/dashboard/gateway/keys" replace />,
+    },
+    {
+      path: "falcon-ai-connectors",
+      element: <Navigate to="/dashboard/gateway/connectors" replace />,
+    },
+    {
+      path: "connectors",
+      element: <Navigate to="/dashboard/gateway/connectors" replace />,
     },
     {
       path: "mcp-server",
@@ -1071,37 +1070,6 @@ export const dashboardRoutes = (
       ),
     },
   ];
-
-  // Connectors (was "Falcon AI Connectors"), with the same roles as
-  // Integrations, where the deployment allows Falcon AI ("allowed"), and while
-  // that answer is still coming ("pending": the page's capability gate shows
-  // loading or retry). Where it is not allowed the URL is no route, so the
-  // app's 404 answers.
-  if (falconAI === "allowed" || falconAI === "pending") {
-    settingsRoute.push(
-      // Old address of Connectors (was "Falcon AI Connectors"); keeps saved links working.
-      {
-        path: "falcon-ai-connectors",
-        element: <Navigate to="/dashboard/settings/connectors" replace />,
-      },
-      {
-        path: "connectors",
-        element: (
-          <RoleProtection
-            allowedRoles={[
-              "Owner",
-              "Admin",
-              "Member",
-              "workspace_admin",
-              "workspace_member",
-            ]}
-          >
-            <FalconAIConnectorsPage />
-          </RoleProtection>
-        ),
-      },
-    );
-  }
 
   // Billing routes, role-gated:
   // - Billing is the one central billing page. It registers in every mode and
@@ -1281,13 +1249,7 @@ export const dashboardRoutes = (
             },
             {
               path: "ai-providers",
-              element: (
-                <WorkspaceRoleProtection
-                  allowedRoles={["workspace_admin", "workspace_member"]}
-                >
-                  <WorkspaceAIProviders />
-                </WorkspaceRoleProtection>
-              ),
+              element: <Navigate to="/dashboard/gateway/providers" replace />,
             },
           ],
         },

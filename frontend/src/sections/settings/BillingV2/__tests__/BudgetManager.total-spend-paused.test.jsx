@@ -141,7 +141,7 @@ const SPEND_WARN_TODAY =
 const SPEND_NOTIFY_TODAY =
   "Total spend noticeTotal Spend: $2,500.00 → NotifyNotifyTriggered Oct 2026";
 const AI_PAUSE_TODAY =
-  "AI credits hard stopAI Credits: 750 credits → Pause UsagePause UsageTriggered Oct 2026";
+  "AI credits hard stopCredits: 750 credits → Pause UsagePause UsageTriggered Oct 2026";
 const SPEND_PAUSE_OFF_TEXT = `Old total spend stopTotal Spend: $2,500.00 → Pause Usage${OFF_LINE}Pause UsageInactiveTriggered Oct 2026`;
 
 const state = vi.hoisted(() => ({

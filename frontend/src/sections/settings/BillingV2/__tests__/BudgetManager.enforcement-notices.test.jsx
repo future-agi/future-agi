@@ -33,11 +33,11 @@ const NOT_SENT = "Email notices are not sent for this budget.";
 const NOT_CHECKED =
   "Couldn't check whether budgets are enforced. Reload the page.";
 const COUNTS =
-  "Total spend is this billing period's usage charges so far, AI Credits usage included: the same figure as Usage charges (MTD) on the Usage summary page. Your platform fee and AI Gateway model spend paid with Future AGI credits are not part of it; limit AI Gateway model spend in AI Gateway → Budgets.";
+  "Total spend is this billing period's usage charges so far, Credits usage included: the same figure as Usage charges (MTD) on the Usage summary page. Your platform fee and AI Gateway model spend paid with AI Gateway credits are not part of it; limit AI Gateway model spend in AI Gateway → Budgets.";
 const THRESHOLD_INVALID = "Enter a positive number";
 // Every Scope option other than Total Spend, as the dialog names them.
 const OTHER_SCOPES = [
-  "AI Credits",
+  "Credits",
   "Storage",
   "Gateway Requests",
   "Cache Hits",
@@ -159,17 +159,17 @@ const SPEND_NOTIFY_TODAY =
 const SPEND_WARN_TODAY =
   "Total spend warningTotal Spend: $2,500.00 → WarnWarnTriggered Oct 2026";
 const AI_NOTIFY_TODAY =
-  "Monthly AI credits capAI Credits: 500 credits → NotifyNotifyTriggered Oct 2026";
+  "Monthly AI credits capCredits: 500 credits → NotifyNotifyTriggered Oct 2026";
 const STORAGE_WARN_TODAY =
   "Storage warningStorage: 50 GB → WarnWarnTriggered Oct 2026";
 const AI_NOTIFY_LISTED_TODAY =
-  "AI credits finance noticeAI Credits: 800 credits → NotifyNotifyTriggered Oct 2026";
+  "AI credits finance noticeCredits: 800 credits → NotifyNotifyTriggered Oct 2026";
 const STORAGE_WARN_LISTED_TODAY =
   "Storage finance warningStorage: 80 GB → WarnWarnTriggered Oct 2026";
 const AI_PAUSE_TODAY =
-  "AI credits hard stopAI Credits: 750 credits → Pause UsagePause UsageTriggered Oct 2026";
+  "AI credits hard stopCredits: 750 credits → Pause UsagePause UsageTriggered Oct 2026";
 const AI_PAUSE_LISTED_TODAY =
-  "AI credits finance stopAI Credits: 900 credits → Pause UsagePause UsageTriggered Oct 2026";
+  "AI credits finance stopCredits: 900 credits → Pause UsagePause UsageTriggered Oct 2026";
 
 // The Action menu's options in the budget dialog.
 const ACTION_OPTIONS = { notify: /^Notify/, warn: /^Warn/, pause: /^Pause/ };
@@ -655,8 +655,8 @@ describe("A notify, warn or pause budget says when its e-mail notices are not se
     [
       "an AI credits",
       AI_PAUSE,
-      "AI Credits: 750 credits → Pause Usage",
-      `AI credits hard stopAI Credits: 750 credits → Pause Usage${NOT_SENT}Pause UsageTriggered Oct 2026`,
+      "Credits: 750 credits → Pause Usage",
+      `AI credits hard stopCredits: 750 credits → Pause Usage${NOT_SENT}Pause UsageTriggered Oct 2026`,
     ],
     [
       "a total-spend",

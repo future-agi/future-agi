@@ -87,13 +87,13 @@ const AI_PAUSE_ON = {
 };
 
 // Each row's text: name, threshold line, any line under it, then its chips.
-const AI_NOTIFY_OFF_TEXT = `Old AI credits noticeAI Credits: 500 credits → Notify${OFF_LINE}NotifyInactiveTriggered Oct 2026`;
+const AI_NOTIFY_OFF_TEXT = `Old AI credits noticeCredits: 500 credits → Notify${OFF_LINE}NotifyInactiveTriggered Oct 2026`;
 const STORAGE_WARN_OFF_TEXT = `Old storage warningStorage: 50 GB → Warn${OFF_LINE}WarnInactive`;
 const SPEND_PAUSE_OFF_TEXT = `Old total spend stopTotal Spend: $2,500.00 → Pause Usage${OFF_LINE}Pause UsageInactiveTriggered Oct 2026`;
 const SPEND_PAUSE_TODAY =
   "Total spend hard stopTotal Spend: $2,500.00 → Pause UsagePause UsageTriggered Oct 2026";
 const AI_PAUSE_ON_TODAY =
-  "AI credits hard stopAI Credits: 750 credits → Pause UsagePause UsageTriggered Oct 2026";
+  "AI credits hard stopCredits: 750 credits → Pause UsagePause UsageTriggered Oct 2026";
 
 const state = vi.hoisted(() => ({
   get: vi.fn(),
@@ -180,7 +180,7 @@ describe("A budget that is turned off says so on its row", () => {
     [
       "notify",
       AI_NOTIFY_OFF,
-      "AI Credits: 500 credits → Notify",
+      "Credits: 500 credits → Notify",
       "Notify",
       AI_NOTIFY_OFF_TEXT,
     ],

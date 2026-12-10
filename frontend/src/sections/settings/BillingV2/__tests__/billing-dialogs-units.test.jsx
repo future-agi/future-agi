@@ -354,7 +354,7 @@ describe("Usage budgets say their unit", () => {
   it("shows each dimension row's amount with its unit and a named month, and a total-spend row in grouped dollars", async () => {
     mount(<BudgetManager />);
     expect(
-      await screen.findByText("AI Credits: 500 credits → Notify"),
+      await screen.findByText("Credits: 500 credits → Notify"),
     ).toBeInTheDocument();
     expect(
       screen.getByText("Total Spend: $2,500.00 → Pause Usage"),

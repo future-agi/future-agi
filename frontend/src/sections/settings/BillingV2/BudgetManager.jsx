@@ -67,10 +67,10 @@ const ACTION_LABELS = {
 // display_unit: credits, GB, requests, hits, tokens, minutes, events). A
 // total-spend threshold is in US dollars: budget enforcement compares it with
 // this billing period's usage charges so far, the Usage charges figure on the
-// Usage summary page, which includes AI Credits usage and leaves out the
+// Usage summary page, which includes Credits usage and leaves out the
 // platform fee and AI Gateway model spend paid with Future AGI credits.
 const SCOPE_OPTIONS = [
-  { value: "ai_credits", label: "AI Credits", unit: "credits" },
+  { value: "ai_credits", label: "Credits", unit: "credits" },
   { value: "storage", label: "Storage", unit: "GB" },
   { value: "gateway_requests", label: "Gateway Requests", unit: "requests" },
   { value: "gateway_cache_hits", label: "Cache Hits", unit: "hits" },
@@ -162,7 +162,7 @@ const TOTAL_SPEND_PAUSED =
 // description. AI Gateway → Budgets is the gateway's own Budgets page, as the
 // AI Gateway rail names it.
 const TOTAL_SPEND_COUNTS =
-  "Total spend is this billing period's usage charges so far, AI Credits usage included: the same figure as Usage charges (MTD) on the Usage summary page. Your platform fee and AI Gateway model spend paid with Future AGI credits are not part of it; limit AI Gateway model spend in AI Gateway → Budgets.";
+  "Total spend is this billing period's usage charges so far, Credits usage included: the same figure as Usage charges (MTD) on the Usage summary page. Your platform fee and AI Gateway model spend paid with AI Gateway credits are not part of it; limit AI Gateway model spend in AI Gateway → Budgets.";
 
 const totalSpendNotEnforcedText = (action) =>
   action === "pause" ? TOTAL_SPEND_NOT_PAUSED : TOTAL_SPEND_NOT_RAISED;
@@ -590,7 +590,7 @@ export default function BudgetManager() {
               onChange={(e) =>
                 setNewBudget({ ...newBudget, name: e.target.value })
               }
-              placeholder="e.g., AI Credits monthly cap"
+              placeholder="e.g., Credits monthly cap"
             />
             <FormControl fullWidth size="small">
               <InputLabel>Scope</InputLabel>
