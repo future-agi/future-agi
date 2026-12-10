@@ -1337,9 +1337,7 @@ class TestAgentccAPIKeyAPI:
         mock_logger.error.assert_called_once()
         kwargs = mock_logger.error.call_args.kwargs
         assert kwargs["error_type"] == "RuntimeError"
-        assert kwargs["exception_traceback"][0]["error_type"] == (
-            "RuntimeError"
-        )
+        assert kwargs["exception_traceback"][0]["error_type"] == "RuntimeError"
         assert "synthetic-internal-detail" not in str(kwargs)
 
     @patch("agentcc.services.auth_bridge.get_gateway_client")
