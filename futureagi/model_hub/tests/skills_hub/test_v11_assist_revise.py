@@ -641,7 +641,8 @@ def test_outbound_failures_omit_deterministic_expectations_and_record_exposure(
     run, failing, _ = make_source_run()
     proposal, _, _ = accept_revision(revise_request(run, [failing["id"]]))
     assert proposal.kind == "revise"
-    assert proposal.source_run_id == run.pk
+    # The proposal is built from the request's string id; compare as text.
+    assert str(proposal.source_run_id) == str(run.pk)
     assert proposal.selected_case_ids == [failing["id"]]
     assert proposal.exposed_source_group_ids == ["refund-amount"]
     messages = json.dumps(proposal.input["messages"])
