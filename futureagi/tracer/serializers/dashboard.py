@@ -680,8 +680,7 @@ class DashboardQuerySerializer(StrictInputSerializer):
 
         for breakdown in attrs.get("breakdowns") or []:
             if (
-                dataset_workflow
-                or breakdown.get("source") in DATASET_DIMENSION_SOURCES
+                dataset_workflow or breakdown.get("source") in DATASET_DIMENSION_SOURCES
             ) and (
                 breakdown.get("type") != "system_metric"
                 or breakdown.get("name") not in _DATASET_BREAKDOWN_DIMENSIONS
