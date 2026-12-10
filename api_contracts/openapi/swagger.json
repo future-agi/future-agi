@@ -196498,6 +196498,42 @@
             },
             "x-nullable": true
         },
+        "AgentFixQueue": {
+            "required": [
+                "position",
+                "ahead",
+                "reason",
+                "estimated_wait_seconds"
+            ],
+            "type": "object",
+            "properties": {
+                "position": {
+                    "title": "Position",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "ahead": {
+                    "title": "Ahead",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "enum": [
+                        "org_limit",
+                        "platform_capacity"
+                    ]
+                },
+                "estimated_wait_seconds": {
+                    "title": "Estimated wait seconds",
+                    "type": "integer",
+                    "minimum": 0,
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
         "HarnessVersionPerson": {
             "required": [
                 "id",
@@ -196698,42 +196734,6 @@
                     "readOnly": true
                 }
             }
-        },
-        "AgentFixQueue": {
-            "required": [
-                "position",
-                "ahead",
-                "reason",
-                "estimated_wait_seconds"
-            ],
-            "type": "object",
-            "properties": {
-                "position": {
-                    "title": "Position",
-                    "type": "integer",
-                    "minimum": 1
-                },
-                "ahead": {
-                    "title": "Ahead",
-                    "type": "integer",
-                    "minimum": 0
-                },
-                "reason": {
-                    "title": "Reason",
-                    "type": "string",
-                    "enum": [
-                        "org_limit",
-                        "platform_capacity"
-                    ]
-                },
-                "estimated_wait_seconds": {
-                    "title": "Estimated wait seconds",
-                    "type": "integer",
-                    "minimum": 0,
-                    "x-nullable": true
-                }
-            },
-            "x-nullable": true
         },
         "AgentFixRun": {
             "required": [
