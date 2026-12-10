@@ -331,6 +331,10 @@ TRACE_NAVIGATION_CANDIDATE_LIMIT = settings.OBSERVABILITY_NAVIGATION_CANDIDATE_L
 TRACE_NAVIGATION_SCAN_PAGE_SIZE = settings.OBSERVABILITY_NAVIGATION_SCAN_PAGE_SIZE
 TRACE_NAVIGATION_MAX_QUERIES = settings.OBSERVABILITY_NAVIGATION_MAX_QUERIES
 TRACE_NAVIGATION_WALL_DEADLINE_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
+# The wall of the voice call detail's reads: the detail read and, where a span
+# of the call has stored rows the detail does not serve, its recording
+# evidence read.
+VOICE_CALL_DETAIL_DEADLINE_MS = 6000
 _CLICKHOUSE_ERROR_CODE_RE = re.compile(r"\bcode:\s*(\d+)\b", re.IGNORECASE)
 _OPTIONAL_USER_ENRICHMENT_ERROR_CODES = frozenset({497})
 
@@ -4338,6 +4342,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 eval_configs_by_project[str(selected_project_id)] = eval_configs
                 return eval_config_ids
 
+            read_deadline = ReadDeadline.start(VOICE_CALL_DETAIL_DEADLINE_MS)
             detail = read_trace_detail(
                 analytics=V2AnalyticsQueryService(),
                 project_ids=project_ids,
@@ -4348,7 +4353,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 # endpoint to the legacy score table (and spending an extra
                 # query) when annotations cannot affect the response.
                 include_annotations=False,
-                deadline_ms=6000,
+                deadline_ms=VOICE_CALL_DETAIL_DEADLINE_MS,
             )
             eval_configs = eval_configs_by_project.get(str(detail.project_id), [])
             return self._voice_call_detail_clickhouse(
@@ -4356,6 +4361,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 trace_id,
                 detail,
                 eval_configs,
+                read_deadline=read_deadline,
             )
         except TraceDetailNotFound:
             return self._gm.not_found("trace_id not found")
@@ -4381,8 +4387,14 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 code="server_error",
             )
 
-    def _voice_call_detail_clickhouse(self, request, trace_id, detail, eval_configs):
-        """Return heavy voice-call detail fields from ClickHouse."""
+    def _voice_call_detail_clickhouse(
+        self, request, trace_id, detail, eval_configs, *, read_deadline=None
+    ):
+        """Return heavy voice-call detail fields from ClickHouse.
+
+        ``read_deadline`` is the wall the detail read started; the recording
+        evidence read runs under what is left of it (a wall of its own where
+        none is given)."""
         # Eval navigation must prove its evaluated span in the exact snapshot
         # rendered below, on every load/retry. An earlier readiness read cannot
         # authorize a changed tree, and this payload omits some root ancestry.
@@ -4747,6 +4759,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         # organization is known and the links resolve, as the trace detail
         # serves a withheld trace.
         from simulate.utils.recording_visibility import withhold_every_url
+        from tracer.services import simulation_recordings
         from tracer.services.clickhouse.v2.query_builders.trace_detail import (
             _names_a_provider_call_id,
         )
@@ -4796,6 +4809,29 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             gate_attributes.append({})
             gate_metadata.append(trace_metadata)
             gate_resources.append(None)
+        # A deleted or superseded stored row of the trace is not served, yet
+        # the recording verdict of the trace detail and the lists reads every
+        # stored row: read their evidence, not their content, as the trace
+        # detail does. A read that fails leaves the detail unavailable.
+        span_evidence: tuple[simulation_recordings.SpanEvidence, ...] = ()
+        evidence_strict = False
+        if getattr(detail, "has_unserved_span_rows", False):
+            key = simulation_recordings.trace_evidence_key(project_id, trace_id)
+            if read_deadline is None:
+                read_deadline = ReadDeadline.start(VOICE_CALL_DETAIL_DEADLINE_MS)
+            try:
+                evidence = simulation_recordings.read_trace_evidence(
+                    [key],
+                    execute=simulation_recordings.evidence_execute,
+                    deadline=read_deadline,
+                )
+            except simulation_recordings.TraceEvidenceUnavailable as exc:
+                raise TraceDetailReadUnavailable(
+                    "recording_evidence_unavailable"
+                ) from exc
+            evidence_strict = key in evidence.strict
+            if not evidence_strict:
+                span_evidence = tuple(evidence.elements.get(key, ()))
         organization = request_organization(request)
         recording_gate = PageRecordingGate(
             organization,
@@ -4807,12 +4843,22 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             provider_call_ids=(provider_call_id,),
             span_metadata=gate_metadata,
             span_resources=gate_resources,
+            span_evidence=span_evidence,
         )
         # Without an organization a provider id matches no call, so serve the
-        # detail in strict mode just as the trace detail does.
-        strict_mode = organization is None and (
-            (provider_call_id is not None and bool(str(provider_call_id).strip()))
-            or _names_a_provider_call_id(gate_attributes, gate_metadata)
+        # detail in strict mode just as the trace detail does; so is a trace
+        # the evidence read serves in strict mode, and, where the
+        # organization is unknown, a trace with any evidence.
+        strict_mode = evidence_strict or (
+            organization is None
+            and (
+                bool(span_evidence)
+                or (
+                    provider_call_id is not None
+                    and bool(str(provider_call_id).strip())
+                )
+                or _names_a_provider_call_id(gate_attributes, gate_metadata)
+            )
         )
         if recording_gate.withholds_any or strict_mode:
             recording_gate.withhold_all(result, span_attrs)

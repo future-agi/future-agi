@@ -387,12 +387,17 @@ def span_for_run(
     trace_spans: Iterable[Any] | TraceSpanEvidence = (),
     trace_metadata=None,
     span_resource=None,
+    span_evidence: TraceSpanEvidence | None = None,
 ) -> dict:
     """``span`` as served where its run keeps no recordings.
 
     ``span_resource`` holds the mark and run fields of the span's resource
     attributes (``recording_resource_marks``), read by the gate and never
-    served.
+    served. ``span_evidence``, given with the spans of a trace read whole
+    (``trace_spans``) that holds stored rows not served (superseded or
+    deleted versions), is what the evidence read found in every row of it,
+    and decides the span as ``TraceSpanEvidence`` given as ``trace_spans``
+    does.
 
     A span linked to a simulation call of ``organization`` whose run keeps no
     recordings is returned without them (``without_span_recordings``), the
@@ -431,6 +436,8 @@ def span_for_run(
         evidence = trace_spans
     else:
         spans = list(trace_spans or ())
+        if span_evidence is not None:
+            evidence = span_evidence
     urls: set[str]
     if evidence.strict or (organization is None and evidence.elements):
         urls = set(EVERY_URL_KEYS)
