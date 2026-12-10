@@ -306,6 +306,8 @@ def test_message_render_propagates_character_limit() -> None:
 
 
 # Each JSON cell parses to one short item but prints its longer stored text.
+# The templates assign the joined value instead of printing it, so only the
+# join or "~" size check can refuse them.
 STORED_JSON_TEXT = {
     "padded": '{"a": 1}' + " " * 20,
     "long-float": '{"a": 1.' + "0" * 20 + "}",
@@ -317,9 +319,9 @@ STORED_JSON_TEXT = {
 @pytest.mark.parametrize(
     "template",
     [
-        pytest.param("{{ [cell] | join }}", id="join"),
-        pytest.param("{{ cell ~ '' }}", id="concatenated"),
-        pytest.param("{{ rows | join(attribute='c') }}", id="join-attribute"),
+        pytest.param("{% set x = [cell] | join %}ok", id="join"),
+        pytest.param("{% set x = cell ~ '' %}ok", id="concatenated"),
+        pytest.param("{% set x = rows | join(attribute='c') %}ok", id="join-attribute"),
     ],
 )
 def test_json_cell_counts_its_stored_text(raw: str, template: str) -> None:
