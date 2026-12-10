@@ -1434,6 +1434,8 @@ def test_a_tls_livekit_url_passes_without_resolution(url):
         ("http://localhost:7880", "127.0.0.1"),
         ("ws://localhost:7880", "::1"),
         ("ws://livekit.internal:7880", "192.168.1.20"),
+        ("ws://livekit:7880", "fd12:3456::5"),
+        ("ws://livekit:7880", "::ffff:10.0.0.8"),
     ],
 )
 def test_a_plaintext_livekit_url_to_a_private_address_passes(url, address):
@@ -1444,11 +1446,17 @@ def test_a_plaintext_livekit_url_to_a_private_address_passes(url, address):
 @pytest.mark.parametrize(
     ("url", "addresses"),
     [
-        ("ws://203.0.113.9:7880", ["8.8.8.8"]),
+        ("ws://8.8.8.8:7880", ["8.8.8.8"]),
         ("http://lk.example.com:7880", ["1.1.1.1"]),
         # One public address among private ones is still public.
         ("ws://lk.example.com:7880", ["10.0.0.8", "8.8.8.8"]),
         ("ws://lk.example.com:7880", ["2606:4700:4700::1111"]),
+        ("ws://lk.example.com:7880", ["::ffff:8.8.8.8"]),
+        # Not public, but not a private network either.
+        ("ws://lk.example.com:7880", ["169.254.169.254"]),
+        ("ws://lk.example.com:7880", ["100.64.0.1"]),
+        ("ws://lk.example.com:7880", ["0.0.0.0"]),
+        ("ws://lk.example.com:7880", ["fe80::1"]),
     ],
 )
 def test_a_plaintext_livekit_url_to_a_public_address_is_refused(url, addresses):
@@ -1456,7 +1464,7 @@ def test_a_plaintext_livekit_url_to_a_public_address_is_refused(url, addresses):
         assert_dispatch_url_safe(url)
 
     assert "lk.example.com" not in str(caught.value)
-    assert "203.0.113.9" not in str(caught.value)
+    assert "8.8.8.8" not in str(caught.value)
 
 
 @pytest.mark.parametrize("url", ["", "livekit:7880", "ftp://10.0.0.8", "ws://"])
@@ -1612,6 +1620,49 @@ def test_a_dispatch_whose_host_resolves_public_at_connect_is_never_sent():
     assert sent == []
     lookup.resolve.assert_awaited()
     assert "livekit.internal" not in str(caught.value)
+
+
+def test_a_dispatch_answered_with_a_redirect_is_not_followed():
+    # A private LiveKit endpoint, or a proxy in front of it, answers with a
+    # redirect to a public address: the request carrying the token is not sent
+    # again there.
+    _skip_without_voice()
+    from aiohttp import web
+    from livekit.api import CreateAgentDispatchRequest
+
+    requests_seen = []
+
+    async def redirect(request):
+        requests_seen.append(request.path)
+        raise web.HTTPTemporaryRedirect("http://8.8.8.8:7880/twirp/elsewhere")
+
+    async def dispatch():
+        app = web.Application()
+        app.router.add_route("*", "/{tail:.*}", redirect)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        await web.TCPSite(runner, "127.0.0.1", 0).start()
+        port = runner.addresses[0][1]
+        service = _livekit_service()
+        service.config = dataclasses.replace(
+            service.config, url=f"ws://127.0.0.1:{port}"
+        )
+        lkapi = service._create_api()
+        try:
+            await lkapi.agent_dispatch.create_dispatch(
+                CreateAgentDispatchRequest(
+                    agent_name="agent", room="room", metadata="call-token"
+                )
+            )
+        finally:
+            await lkapi.aclose()
+            await runner.cleanup()
+
+    with pytest.raises(InsecureDispatchUrlError) as caught:
+        asyncio.run(dispatch())
+
+    assert len(requests_seen) == 1
+    assert "8.8.8.8" not in str(caught.value)
 
 
 @pytest.mark.parametrize(

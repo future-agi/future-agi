@@ -76,14 +76,20 @@ async def _call_organization_id(call_id: str) -> str:
 
 class _PrivateAddressLiveKitAPI(LiveKitAPI):
     """A LiveKit client whose connections resolve through
-    ``PrivateAddressResolver``. It owns its session and closes it."""
+    ``PrivateAddressResolver`` and which follows no redirect. It owns its
+    session and closes it."""
 
     def __init__(self, *, url: str, api_key: str, api_secret: str) -> None:
-        from simulate.services.voice_call_tokens import PrivateAddressResolver
+        from simulate.services.voice_call_tokens import (
+            PrivateAddressResolver,
+            refuse_redirects,
+        )
 
         session = aiohttp.ClientSession(
-            timeout=aiohttp.ClientTimeout(total=10),
+            # The client's own default when it creates its session.
+            timeout=aiohttp.ClientTimeout(total=60),
             connector=aiohttp.TCPConnector(resolver=PrivateAddressResolver()),
+            trace_configs=[refuse_redirects()],
         )
         super().__init__(
             url=url, api_key=api_key, api_secret=api_secret, session=session

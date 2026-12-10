@@ -16,7 +16,7 @@ from collections.abc import Iterable
 from typing import Any, NamedTuple
 from urllib.parse import urlparse
 
-from aiohttp import ThreadedResolver
+from aiohttp import ThreadedResolver, TraceConfig, TraceRequestRedirectParams
 from aiohttp.abc import AbstractResolver, ResolveResult
 
 from django.conf import settings
@@ -100,9 +100,39 @@ def is_plaintext_url(url: str) -> bool:
         return False
 
 
+# The networks a plaintext LiveKit connection may reach: loopback, the
+# RFC 1918 private ranges and IPv6 unique local addresses. Anything else,
+# link-local and cloud metadata addresses included, is refused.
+PRIVATE_NETWORKS = tuple(
+    ipaddress.ip_network(network)
+    for network in (
+        "127.0.0.0/8",
+        "10.0.0.0/8",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "::1/128",
+        "fc00::/7",
+    )
+)
+
+
+def is_private_address(raw: str) -> bool:
+    """Whether ``raw`` is an address in ``PRIVATE_NETWORKS``."""
+    try:
+        address = ipaddress.ip_address(raw.split("%", 1)[0])
+    except ValueError:
+        return False
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+        address = address.ipv4_mapped
+    return any(
+        address.version == network.version and address in network
+        for network in PRIVATE_NETWORKS
+    )
+
+
 def assert_private_addresses(addresses: Iterable[str]) -> None:
     """Raise ``InsecureDispatchUrlError`` unless there is at least one address
-    and every one is loopback or private.
+    and every one is loopback or private (``PRIVATE_NETWORKS``).
 
     Plaintext dispatch checks the addresses before the request, and checks the
     addresses it connects to again (``PrivateAddressResolver``), so a name that
@@ -111,16 +141,25 @@ def assert_private_addresses(addresses: Iterable[str]) -> None:
     seen = False
     for raw in addresses:
         seen = True
-        try:
-            address = ipaddress.ip_address(raw.split("%", 1)[0])
-        except ValueError as exc:
-            raise InsecureDispatchUrlError("livekit host does not resolve") from exc
-        if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
-            address = address.ipv4_mapped
-        if address.is_global:
+        if not is_private_address(raw):
             raise InsecureDispatchUrlError("plaintext livekit url to a public address")
     if not seen:
         raise InsecureDispatchUrlError("livekit host does not resolve")
+
+
+async def _refuse_redirect(
+    session: Any, trace_config_ctx: Any, params: TraceRequestRedirectParams
+) -> None:
+    params.response.close()
+    raise InsecureDispatchUrlError("livekit answered with a redirect")
+
+
+def refuse_redirects() -> TraceConfig:
+    """A trace that stops a request at any redirect, before it is followed, so
+    a request carrying a call token is never sent on to another address."""
+    trace = TraceConfig()
+    trace.on_request_redirect.append(_refuse_redirect)
+    return trace
 
 
 class PrivateAddressResolver(AbstractResolver):
