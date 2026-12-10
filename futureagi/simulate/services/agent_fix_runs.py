@@ -414,7 +414,7 @@ def retry_fix_run(failed: AgentFixRun, *, user: Any) -> AgentFixRun:
         raise _retry_refused(failed)
     original = failed.retried_from or failed
     source_run = original.source_run
-    if _source_gone(source_run):
+    if source_run is None or _source_gone(source_run):
         raise HostedHarnessError(
             "fix_source_deleted",
             "the run this epoch started from was deleted",
@@ -482,7 +482,7 @@ def continue_fix_run(
             status_code=409,
         )
     source_run = original.source_run
-    if _source_gone(source_run):
+    if source_run is None or _source_gone(source_run):
         raise HostedHarnessError(
             "fix_source_deleted",
             "the run this epoch started from was deleted",
