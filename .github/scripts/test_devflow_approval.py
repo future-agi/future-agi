@@ -565,7 +565,7 @@ class BackmergeTests(unittest.TestCase):
             ("another branch", lambda pr: pr["head"].update(ref="chore/backmerge-main-vx")),
             ("a longer branch", lambda pr: pr["head"].update(ref="chore/backmerge-main-v1670-x")),
             ("a prefixed branch", lambda pr: pr["head"].update(ref="x/chore/backmerge-main-v1670")),
-            ("a non-ASCII digit", lambda pr: pr["head"].update(ref="chore/backmerge-main-v١٢")),
+            ("a non-ASCII digit", lambda pr: pr["head"].update(ref="chore/backmerge-main-v" + chr(0x661) + chr(0x662))),
             ("a fork", lambda pr: pr["head"].update(repo={"full_name": "fork/repo"})),
             ("no head repo", lambda pr: pr["head"].update(repo=None)),
             ("another base", lambda pr: pr["base"].update(ref="main")),
@@ -594,7 +594,7 @@ class BackmergeTests(unittest.TestCase):
         self.assertEqual(da.dotless("v1.67.0"), "1670")
         self.assertEqual(da.dotless("v16.7.0"), "1670")
         self.assertEqual(da.dotless("v1.6.70"), "1670")
-        for tag in ("1.67.0", "v1.67", "v1.67.0-rc1", "v1.67.0\n", "v١.0.0", "", None):
+        for tag in ("1.67.0", "v1.67", "v1.67.0-rc1", "v1.67.0\n", "v" + chr(0x661) + ".0.0", "", None):
             with self.subTest(tag=tag):
                 self.assertIsNone(da.dotless(tag))
 
