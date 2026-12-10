@@ -72,6 +72,9 @@ PROPERTY_CATALOG_METRIC_SOURCES = (
 )
 DASHBOARD_GRANULARITIES = ("minute", "hour", "day", "week", "month")
 DASHBOARD_QUERY_MODES = ("time_series", "distribution")
+DISTRIBUTION_CHART_NEEDS_QUERY = (
+    "chart_type distribution needs a query_config with query_mode distribution."
+)
 DASHBOARD_TIME_RANGE_PRESETS = (
     "30m",
     "6h",
@@ -428,6 +431,32 @@ class DashboardWidgetSerializer(serializers.ModelSerializer):
                 f"chart_type must be one of: {', '.join(valid_types)}"
             )
         return value
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        # A distribution chart draws the histogram a distribution query
+        # returns; with any other query the card would draw a line of
+        # averages. A partial update is checked against the stored side.
+        if "chart_config" not in attrs and "query_config" not in attrs:
+            return attrs
+        instance = self.instance
+        chart_config = attrs.get(
+            "chart_config", getattr(instance, "chart_config", None)
+        )
+        query_config = attrs.get(
+            "query_config", getattr(instance, "query_config", None)
+        )
+        chart_type = (
+            chart_config.get("chart_type") if isinstance(chart_config, dict) else None
+        )
+        query_mode = (
+            query_config.get("query_mode") if isinstance(query_config, dict) else None
+        )
+        if chart_type == "distribution" and query_mode != "distribution":
+            raise serializers.ValidationError(
+                {"chart_config": DISTRIBUTION_CHART_NEEDS_QUERY}
+            )
+        return attrs
 
 
 class DashboardSerializer(serializers.ModelSerializer):

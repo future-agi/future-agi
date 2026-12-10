@@ -7,7 +7,9 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from conftest import _ch_test_native_client, _ch_test_owned_database
+from tracer.models.dashboard import DashboardWidget
 from tracer.serializers.dashboard import (
+    DISTRIBUTION_CHART_NEEDS_QUERY,
     DashboardPreviewQuerySerializer,
     DashboardQuerySerializer,
     DashboardWidgetSerializer,
@@ -274,6 +276,43 @@ class TestDistributionValidation:
 
         assert not refused.is_valid()
         assert "query_mode" in str(refused.errors["query_config"])
+
+    def test_a_distribution_chart_needs_a_distribution_query(self):
+        time_series = {k: v for k, v in self._QUERY.items() if k != "query_mode"}
+        refused = DashboardWidgetSerializer(
+            data={
+                "name": "Scores",
+                "position": 0,
+                "width": 6,
+                "height": 4,
+                "query_config": time_series,
+                "chart_config": {"chart_type": "distribution"},
+            }
+        )
+
+        assert not refused.is_valid()
+        assert refused.errors["chart_config"] == [DISTRIBUTION_CHART_NEEDS_QUERY]
+
+    def test_a_partial_update_is_checked_against_the_stored_widget(self):
+        time_series = {k: v for k, v in self._QUERY.items() if k != "query_mode"}
+        stored = DashboardWidget(
+            name="Scores",
+            query_config=time_series,
+            chart_config={"chart_type": "column"},
+        )
+        distribution_chart = {"chart_config": {"chart_type": "distribution"}}
+
+        refused = DashboardWidgetSerializer(
+            stored, data=distribution_chart, partial=True
+        )
+        assert not refused.is_valid()
+        assert refused.errors["chart_config"] == [DISTRIBUTION_CHART_NEEDS_QUERY]
+
+        stored.query_config = self._QUERY
+        accepted = DashboardWidgetSerializer(
+            stored, data=distribution_chart, partial=True
+        )
+        assert accepted.is_valid(), accepted.errors
 
     def test_omitted_mode_adds_no_key_to_the_validated_config(self):
         data = dict(self._QUERY)
