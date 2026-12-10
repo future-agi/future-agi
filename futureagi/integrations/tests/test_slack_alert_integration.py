@@ -54,12 +54,20 @@ class TestSlackOAuthState:
             "chat:write",
         }
         state = parsed["state"][0]
-        consumed = slack_oauth.consume_slack_state(state)
+        browser = started["browser_value"]
+        with pytest.raises(ValueError, match="different browser"):
+            slack_oauth.consume_slack_state(state)
+        with pytest.raises(ValueError, match="different browser"):
+            slack_oauth.consume_slack_state(
+                state, browser_value=slack_oauth.new_browser_value()
+            )
+        consumed = slack_oauth.consume_slack_state(state, browser_value=browser)
         assert consumed["organization_id"] == str(organization.id)
         assert consumed["workspace_id"] == str(workspace.id)
         assert consumed["user_id"] == str(user.id)
+        assert browser not in str(consumed)
         with pytest.raises(ValueError, match="expired or was already used"):
-            slack_oauth.consume_slack_state(state)
+            slack_oauth.consume_slack_state(state, browser_value=browser)
 
     def test_exchange_rejects_rotating_or_incomplete_bot_installations(self, settings):
         settings.SLACK_CLIENT_ID = "client-id"
@@ -114,6 +122,11 @@ class TestSlackIntegrationAPI:
         assert authorization_url.startswith(slack_oauth.AUTHORIZE_URL)
         assert str(workspace.id) not in authorization_url
         assert str(user.id) not in authorization_url
+        cookie = response.cookies[slack_oauth.browser_cookie_name()]
+        assert cookie["httponly"]
+        assert cookie["samesite"] == "Lax"
+        assert cookie.value not in authorization_url
+        assert cookie.value not in str(response.json())
 
     def test_callback_exchanges_a_single_use_state_and_creates_action_connection(
         self, settings, api_client, organization, workspace, user
@@ -132,6 +145,23 @@ class TestSlackIntegrationAPI:
             "bot_user_id": "U-BOT",
             "scope": "channels:read,channels:join,groups:read,chat:write",
         }
+
+        # A browser that did not start the install cannot complete it, and the
+        # refused attempt leaves the state usable by the right browser.
+        with patch("integrations.views.slack.exchange_slack_code") as exchange:
+            other = api_client.get(
+                "/integrations/slack/callback/",
+                {"state": state_value, "code": "temporary-code"},
+            )
+        assert "slack=error" in other["Location"]
+        exchange.assert_not_called()
+        assert not IntegrationConnection.no_workspace_objects.filter(
+            organization=organization, platform=IntegrationPlatform.SLACK
+        ).exists()
+
+        api_client.cookies[slack_oauth.browser_cookie_name()] = started[
+            "browser_value"
+        ]
         with (
             patch(
                 "integrations.views.slack.exchange_slack_code", return_value=credentials
