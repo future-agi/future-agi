@@ -22,8 +22,9 @@ from django.http import QueryDict
 from rest_framework import serializers
 
 from tracer.utils import attribute_suggestion_contract as contract
+from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT =Path(__file__).resolve().parents[2]
 READS = "tracer/services/clickhouse/attribute_reads.py"
 LATEST = "tracer/services/clickhouse/query_builders/latest_filter_predicates.py"
 VALID = [
@@ -350,6 +351,56 @@ def test_ast_value_search_and_scope_guards_unchanged(read_wrappers):
     for bad in ["\0", "\x7f", "é" * 257]:
         with pytest.raises(read_wrappers["InvalidAttributeSearch"]):
             read_wrappers["validate_attribute_search"](bad)
+
+
+@pytest.mark.parametrize(
+    "serializer_name",
+    ["SpanAttributeValuesQuerySerializer", "SpanAttributeDetailQuerySerializer"],
+)
+@pytest.mark.parametrize(
+    "key",
+    [
+        "fi.skill.files_read",
+        "fi.skill.files_read.name",
+        "fi.skill.files_read.sha256",
+        "fi.skill.files_read.ordinal.0",
+        # The containers hold the evidence as a nested object or its JSON text.
+        "fi.skill",
+        "fi",
+    ],
+)
+def test_ast_value_endpoints_refuse_skill_file_evidence_keys(
+    read_wrappers, serializer_name, key
+):
+    namespace = selected_source(
+        "tracer/serializers/span_attributes.py", {serializer_name}, read_wrappers
+    )
+    project_id = "11111111-1111-4111-8111-111111111111"
+    query = namespace[serializer_name](data={"project_id": project_id, "key": key})
+    assert not query.is_valid()
+    assert query.errors == {"key": [RESERVED_KEY_MESSAGE]}
+
+
+def test_ast_key_search_and_neighbouring_keys_are_not_refused(read_wrappers):
+    # Key names stay discoverable: only reading the values back is refused.
+    namespace = selected_source(
+        "tracer/serializers/span_attributes.py",
+        {
+            "SpanAttributeValuesQuerySerializer",
+            "SpanAttributeProjectQuerySerializer",
+        },
+        read_wrappers,
+    )
+    project_id = "11111111-1111-4111-8111-111111111111"
+    search = namespace["SpanAttributeProjectQuerySerializer"](
+        data={"project_id": project_id, "q": "fi.skill.files_read.name"}
+    )
+    assert search.is_valid(), search.errors
+    for key in ("fi.skill.files_reader", "fi.skill.load.root_file"):
+        values = namespace["SpanAttributeValuesQuerySerializer"](
+            data={"project_id": project_id, "key": key}
+        )
+        assert values.is_valid(), values.errors
 
 
 def test_real_cursor_and_seen_binding_are_exact_and_fixed_size():

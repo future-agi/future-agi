@@ -19,7 +19,7 @@ from typing import Any
 
 from tracer.services.clickhouse.attribute_reads import (
     V2AttributeQueryExecutor,
-    validate_attribute_key,
+    validate_value_attribute_key,
 )
 
 EXACT_ATTRIBUTE_DETAIL_HORIZON_DAYS = 365
@@ -321,7 +321,7 @@ def read_exact_attribute_detail(
     """Compute one complete exact detail payload in one ClickHouse statement."""
 
     started = monotonic()
-    key = validate_attribute_key(attribute_key)
+    key = validate_value_attribute_key(attribute_key)
     end = _utc(window_end or datetime.now(UTC))
     start = end - timedelta(days=max(1, min(int(horizon_days), 365)))
     query_executor = executor or V2AttributeQueryExecutor()

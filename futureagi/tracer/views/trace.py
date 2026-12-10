@@ -5984,14 +5984,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 {},
             )
             apply_trace_rollup(row, content)
-            raw_meta = content.get("metadata", "{}")
-            if isinstance(raw_meta, str):
-                try:
-                    row["metadata"] = json.loads(raw_meta)
-                except (json.JSONDecodeError, TypeError):
-                    row["metadata"] = {}
-            else:
-                row["metadata"] = raw_meta or {}
+            # Call links stay for the recording gate; file-read evidence goes.
+            row["metadata"] = nonspan_attributes(content.get("metadata", "{}"))
 
         user_result = enrichment_results.get("users")
         user_id_map: dict[tuple[str, str], str] = {}
@@ -6128,7 +6122,13 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                         raise ValueError(
                             "trace attribute replay returned a duplicate identity"
                         )
-                    aggregated_attrs[attr_identity][key] = [value]
+                    # The container keys ("fi", "fi.skill") carry file-read
+                    # evidence too: serve the value only as it survives the
+                    # same cleaning every other read path applies.
+                    kept = stored_file_attributes({key: value})
+                    if key not in kept:
+                        continue
+                    aggregated_attrs[attr_identity][key] = [kept[key]]
                     continue
 
                 # Historical expanded/packed rows remain accepted by tests and
@@ -6969,6 +6969,9 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     parsed.setdefault(k, v)
                 for k, v in (arow.get("attrs_bool") or {}).items():
                     parsed.setdefault(k, bool(v))
+                # The list row and the CSV copy these scalars as the voice
+                # call detail serves them: without the file-read evidence.
+                parsed = stored_file_attributes(parsed, ch_numbers=True)
                 attrs_map[attr_identity] = {
                     "span_attributes": parsed,
                     "provider": arow.get("provider"),

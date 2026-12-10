@@ -65,6 +65,7 @@ from tracer.services.clickhouse.attribute_reads import (
     ATTRIBUTE_READ_METADATA_TIMEOUT_MS,
     AttributeReadSelector,
     InvalidAttributeKey,
+    ReservedAttributeKey,
 )
 from tracer.services.clickhouse.client import (
     get_clickhouse_client,
@@ -183,6 +184,7 @@ from tracer.utils.property_registry import (
     names_a_stored_definition,
     parse_property_registry_id,
 )
+from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE
 from tracer.utils.workspace_scope import (
     project_queryset_for_request,
     project_workspace_scope_q,
@@ -5516,6 +5518,8 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                         str(exc),
                         code=exc.code,
                     )
+                except ReservedAttributeKey:
+                    return self._gm.bad_request(RESERVED_KEY_MESSAGE)
                 except InvalidAttributeKey:
                     return self._gm.bad_request("Invalid attribute key")
                 except Exception as exc:

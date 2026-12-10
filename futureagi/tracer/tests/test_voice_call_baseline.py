@@ -755,6 +755,42 @@ def test_voice_list_row_matches_recording(baseline):
     _check_against_file("vapi_list_row.json", baseline.list_row)
 
 
+def test_voice_list_row_does_not_carry_skill_file_evidence(baseline, monkeypatch):
+    # The list copies the root span's scalar attributes into the row (and so
+    # into the CSV): the file-read evidence stays out of it, as of the detail.
+    private = "/Users/example/private/notes.md"
+    row = copy.deepcopy(baseline.row)
+    row["span_attributes"] = json.dumps(
+        {
+            **json.loads(row["span_attributes"]),
+            "fi.skill.files_read.sha256": private,
+            "fi.skill.files_read.unmanaged_count": 2,
+        }
+    )
+    row["attrs_string"] = {**row["attrs_string"], "fi.skill.files_read.name": private}
+    row["attrs_number"] = {
+        **row["attrs_number"],
+        "fi.skill.files_read.dropped_count": 1.0,
+        "fi.skill.files_read.size": 12.0,
+    }
+
+    entry = _run_list_row(monkeypatch, row, service_name="fi-provider")
+
+    assert private not in json.dumps(entry, default=str)
+    for key in (
+        "fi.skill.files_read.sha256",
+        "fi.skill.files_read.name",
+        "fi.skill.files_read.size",
+    ):
+        assert key not in entry
+    # The bounded counts are the only evidence a span attribute map keeps.
+    assert entry["fi.skill.files_read.unmanaged_count"] == 2
+    assert entry["fi.skill.files_read.dropped_count"] == 1
+    # Every other attribute of the list row is unchanged.
+    for key, value in baseline.list_row.items():
+        assert entry[key] == value, key
+
+
 def test_the_facts_the_readers_rely_on(baseline):
     span = baseline.top_span
     attributes = span["attributes"]

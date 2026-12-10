@@ -1,4 +1,5 @@
 import json
+from collections.abc import Iterable
 
 from rest_framework import serializers
 
@@ -33,6 +34,13 @@ from tracer.services.trace_source_navigation import is_span_id
 from tracer.services.user_attribute_contract import unsupported_user_attribute_keys
 from tracer.services.user_filter_capabilities import validate_users_filter_capabilities
 from tracer.utils.request_authority import project_queryset_for_request
+from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE, reserved_keys
+
+
+def _refuse_reserved_attribute_keys(keys: Iterable[str]) -> None:
+    """Skill file-read evidence is never served under a requested column."""
+    if reserved_keys(keys):
+        raise serializers.ValidationError({"attribute_keys": RESERVED_KEY_MESSAGE})
 
 
 class TraceSerializer(serializers.ModelSerializer):
@@ -238,6 +246,7 @@ class TraceObserveListQuerySerializer(StrictInputSerializer):
                     )
                 }
             )
+        _refuse_reserved_attribute_keys(attribute_keys)
         attrs["attribute_keys"] = list(attribute_keys)
         if attrs.get("sort_params"):
             from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
@@ -540,6 +549,7 @@ class TraceExportQuerySerializer(StrictInputSerializer):
                     )
                 }
             )
+        _refuse_reserved_attribute_keys(attribute_keys)
         attrs["attribute_keys"] = list(attribute_keys)
         return attrs
 
@@ -1109,6 +1119,7 @@ class UsersQuerySerializer(StrictInputSerializer):
                     )
                 }
             )
+        _refuse_reserved_attribute_keys(attribute_keys)
         unsupported_projection_keys = unsupported_user_attribute_keys(attribute_keys)
         if unsupported_projection_keys:
             raise serializers.ValidationError(
@@ -1132,6 +1143,12 @@ class UsersQuerySerializer(StrictInputSerializer):
                     )
                 }
             )
+        # A filter on a key reads it back into the rows like a requested one.
+        if reserved_keys(
+            item.get("column_id") or item.get("columnId")
+            for item in attrs.get("filters", [])
+        ):
+            raise serializers.ValidationError({"filters": RESERVED_KEY_MESSAGE})
         attrs["requested_columns"] = list(requested_columns)
         attrs["attribute_keys"] = list(attribute_keys)
         return validate_cursor_exclusivity(
