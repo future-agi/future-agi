@@ -748,13 +748,16 @@ class SamplingQuery:
         if self.task.row_type == "spans":
             # An explicit (trace, span) identifies that pair. Only a score
             # without a span uses the trace's root as its target.
-            return cte, f"""SELECT s.id FROM sampling_source AS s
+            return (
+                cte,
+                f"""SELECT s.id FROM sampling_source AS s
                 WHERE s.id IN ({untraced_spans})
                    OR (s.trace_id, s.id) IN (
                        SELECT score_trace, score_span FROM changed_scores
                        WHERE score_span != '')
                    OR (s.parent_span_id = '' AND s.trace_id IN (
-                       SELECT score_trace FROM changed_scores WHERE score_span = ''))"""
+                       SELECT score_trace FROM changed_scores WHERE score_span = ''))""",
+            )
 
         traces = """SELECT score_trace FROM changed_scores
             WHERE score_trace NOT IN ('', '00000000-0000-0000-0000-000000000000')"""
@@ -769,10 +772,13 @@ class SamplingQuery:
             WHERE sc.trace_session_id IS NOT NULL"""
         # A child identifies its trace even when only the root carries the
         # canonical session ID. Use the same roots as the session filter.
-        return cte, f"""SELECT toString(s.trace_session_id)
+        return (
+            cte,
+            f"""SELECT toString(s.trace_session_id)
             FROM sampling_source AS s WHERE s.parent_span_id = '' AND (
                 s.trace_session_id IN ({sessions}) OR s.trace_id IN ({traces})
-                OR s.trace_id IN ({span_traces}))"""
+                OR s.trace_id IN ({span_traces}))""",
+        )
 
     def live_member_decisions(self, unit_ids: list[str]) -> tuple[str, dict]:
         """Classify only new candidate units across their full eligible snapshot.

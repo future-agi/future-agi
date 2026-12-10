@@ -182,7 +182,7 @@ def _annotation_label_ids_for_filters(
 
 def _eval_config_ids_for_filters(
     project_id: str,
-    ui_filters: list[dict[str, Any]],
+    ui_filters: list[Any],
 ) -> tuple[str, ...] | None:
     """Resolve one authoritative project config set for eval membership.
 
