@@ -143,14 +143,19 @@ class StandardSTTHandler(BaseModelHandler):
                 metadata=value_info.get("metadata", {}),
             )
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the failure becomes this run's response
             # Expected user misconfiguration (text-only input to an STT eval)
             # is handled gracefully as a failed HandlerResponse; downgrade only
             # that case to warning so real STT failures stay as errors.
             if "No audio input found in messages for STT." in str(e):
                 self.logger.warning(f"Standard STT execution failed: {str(e)}")
             else:
-                self.logger.exception(f"Standard STT execution failed: {str(e)}")
+                # The provider's error text can quote the credentials it rejected.
+                self.logger.error(
+                    "Standard STT execution failed",
+                    error_type=type(e).__name__,
+                    status_code=getattr(e, "status_code", None),
+                )
             return self._build_handler_response(
                 response=None,
                 start_time=start_time,
@@ -192,14 +197,19 @@ class StandardSTTHandler(BaseModelHandler):
                 metadata=value_info.get("metadata", {}),
             )
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the failure becomes this run's response
             # Expected user misconfiguration (text-only input to an STT eval)
             # is handled gracefully as a failed HandlerResponse; downgrade only
             # that case to warning so real STT failures stay as errors.
             if "No audio input found in messages for STT." in str(e):
                 self.logger.warning(f"Standard STT async execution failed: {str(e)}")
             else:
-                self.logger.exception(f"Standard STT async execution failed: {str(e)}")
+                # The provider's error text can quote the credentials it rejected.
+                self.logger.error(
+                    "Standard STT async execution failed",
+                    error_type=type(e).__name__,
+                    status_code=getattr(e, "status_code", None),
+                )
             return self._build_handler_response(
                 response=None,
                 start_time=start_time,
@@ -287,14 +297,19 @@ class CustomSTTHandler(BaseModelHandler):
                 metadata=value_info.get("metadata", {}),
             )
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the failure becomes this run's response
             # Expected user misconfiguration (text-only input to an STT eval)
             # is handled gracefully as a failed HandlerResponse; downgrade only
             # that case to warning so real STT failures stay as errors.
             if "No audio input found in messages for STT." in str(e):
                 self.logger.warning(f"Custom STT execution failed: {str(e)}")
             else:
-                self.logger.exception(f"Custom STT execution failed: {str(e)}")
+                # The provider's error text can quote the credentials it rejected.
+                self.logger.error(
+                    "Custom STT execution failed",
+                    error_type=type(e).__name__,
+                    status_code=getattr(e, "status_code", None),
+                )
             return self._build_handler_response(
                 response=None,
                 start_time=start_time,
@@ -346,14 +361,19 @@ class CustomSTTHandler(BaseModelHandler):
                 metadata=value_info.get("metadata", {}),
             )
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the failure becomes this run's response
             # Expected user misconfiguration (text-only input to an STT eval)
             # is handled gracefully as a failed HandlerResponse; downgrade only
             # that case to warning so real STT failures stay as errors.
             if "No audio input found in messages for STT." in str(e):
                 self.logger.warning(f"Custom STT async execution failed: {str(e)}")
             else:
-                self.logger.exception(f"Custom STT async execution failed: {str(e)}")
+                # The provider's error text can quote the credentials it rejected.
+                self.logger.error(
+                    "Custom STT async execution failed",
+                    error_type=type(e).__name__,
+                    status_code=getattr(e, "status_code", None),
+                )
             return self._build_handler_response(
                 response=None,
                 start_time=start_time,

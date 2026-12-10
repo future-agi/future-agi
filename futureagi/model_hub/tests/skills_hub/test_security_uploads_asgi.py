@@ -1,6 +1,7 @@
 """Pre-parser body caps exercise Django's real ASGI spool and deployment wiring."""
 
 import asyncio
+import io
 import json
 import runpy
 import tempfile
@@ -107,6 +108,34 @@ async def test_declared_900_mib_never_enters_django_or_reads_body(path):
     await SkillsImportBodyLimit(app)(
         scope(path, [(b"content-length", str(900 * 1024**2).encode())]), receive, send
     )
+    app.assert_not_awaited()
+    receive.assert_not_awaited()
+    assert_413([call.args[0] for call in send.await_args_list])
+
+
+@pytest.mark.parametrize(
+    ("root_path", "path"),
+    [
+        ("/m", "/m/model-hub/skills/import/"),
+        # Django removes "/m/" verbatim, so "//" still routes to the import.
+        ("/m/", "/m//model-hub/skills/import/"),
+        ("/m/", "/m//model-hub/skills/import/preview"),
+    ],
+)
+async def test_mounted_import_is_limited_wherever_django_routes_it(root_path, path):
+    app = AsyncMock(
+        side_effect=AssertionError("Do not enter Django for a known oversized request")
+    )
+    receive = AsyncMock(side_effect=AssertionError("Do not read an oversized body"))
+    send = AsyncMock()
+    request_scope = scope(
+        path,
+        [(b"content-length", str(900 * 1024**2).encode())],
+        root_path=root_path,
+    )
+    route = django_asgi.ASGIRequest(request_scope, io.BytesIO()).path_info
+    assert route.startswith("/model-hub/skills/import")
+    await SkillsImportBodyLimit(app)(request_scope, receive, send)
     app.assert_not_awaited()
     receive.assert_not_awaited()
     assert_413([call.args[0] for call in send.await_args_list])

@@ -109,24 +109,31 @@ flows/observe/catalog-permission-boundaries.spec.ts	send req.post `${E2E.apiUrl}
 flows/observe/catalog-session-custom-filter.spec.ts	binding page,request,actor,probe	1	backendRequestContext
 flows/observe/catalog-session-parity.spec.ts	binding page,request,actor,probe	1	backendRequestContext
 flows/observe/catalog-trace-filter-parity.spec.ts	factory req=request	1	collector
-flows/observe/catalog-user-parity.spec.ts	factory context=browser	1	browser; not an API context
-flows/observe/catalog-user-parity.spec.ts	factory requestContext=request	1	collector
+flows/observe/catalog-user-parity.parts.ts	factory context=browser	1	browser; not an API context
+flows/observe/catalog-user-parity.parts.ts	factory requestContext=request	1	collector
 flows/observe/copilot-agent-usage-timing.spec.ts	binding page,request,actor,probe	1	backendRequestContext
 flows/observe/eval-count-tiles.spec.ts	factory req=request	1	collector
 flows/observe/graph-metric-scoping.spec.ts	factory req=request	1	collector
 flows/observe/insights-new-report.spec.ts	factory req=request	1	collector
-flows/observe/list-pagination.spec.ts	factory req=request	9	collector
+flows/observe/list-pagination-interaction.spec.ts	factory req=request	4	collector
+flows/observe/list-pagination.spec.ts	factory req=request	5	collector
 flows/observe/native-accounting-and-source-details.spec.ts	binding page,request,actor,probe	1	backendRequestContext
+flows/observe/native-accounting-filters-and-sorts.spec.ts	binding page,request,actor,probe	1	backendRequestContext
 flows/observe/native-session-accounting-navigation.spec.ts	binding page,request,actor,probe	1	backendRequestContext
 flows/observe/native-trace-desktop-detail.spec.ts	binding page,request,actor,probe	1	backendRequestContext
 flows/observe/observed-catalog.spec.ts	factory req=request	1	collector
 flows/observe/openrouter-usage.spec.ts	factory req=request	1	collector
+flows/observe/saved-view-bookmark-dates-session-user-compare.spec.ts	factory req=request	1	collector
+flows/observe/saved-view-bookmark-dates-trace-span.spec.ts	factory req=request	1	collector
 flows/observe/saved-view-duplicate-name.spec.ts	factory req=request	1	collector
-flows/observe/saved-view-preset-dates.spec.ts	factory req=request	7	collector
+flows/observe/saved-view-preset-dates-sessions-users.spec.ts	factory req=request	1	collector
+flows/observe/saved-view-preset-dates.spec.ts	factory req=request	3	collector
+flows/observe/saved-view-user-dates-trace-span-tabs.spec.ts	factory req=request	1	collector
+flows/observe/saved-view-user-dates-workspace-session.spec.ts	factory req=request	2	collector
 flows/observe/session-conversation.spec.ts	factory req=request	1	collector
 flows/observe/span-filter-parity.spec.ts	factory req=request	1	collector
 flows/observe/sql-workbench.spec.ts	factory req=request	1	collector
-flows/observe/trace-graph-as-it-ran.spec.ts	factory req=request	1	collector
+flows/observe/trace-graph-as-it-ran.spec.ts	factory req=request	2	collector
 flows/observe/trace-ingestion.spec.ts	factory req=request	1	collector
 flows/observe/user-code-literal.spec.ts	factory req=request	1	collector
 flows/sdk-ingestion/eval-structure-scope.spec.ts	binding browser,request,scopeActors:scopes,scopeProbe:probe	1	backendRequestContext
