@@ -782,7 +782,8 @@ def trajectory_read_state(source: Any = None) -> TrajectoryReadState:
 
     ``FI_TRAJECTORY_STORE_READ_ENABLED``: true still probes and stays
     NOT_READY when the columns are absent (logged); false is honoured only
-    while ``trajectory_items`` is known to have no rows; unset is auto.
+    while ``trajectory_items`` is known to have no rows; None (an explicit
+    ``auto``) probes; settings read unset or unrecognised values as false.
     ``FI_TRAJECTORY_HYDRATION_KILL`` turns READY into KILLED.
 
     Inside ``lazy_read_state_snapshot`` the first state read is kept and

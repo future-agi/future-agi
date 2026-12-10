@@ -386,7 +386,7 @@ def test_flag_false_with_empty_trajectory_items_projects_nothing(ch):
     for sql in (s for s in sent if "system." not in s):
         for column in TRAJECTORY_SPAN_COLUMNS:
             assert column not in sql
-    # Unset (auto) on the same database is READY: false is the only reason.
+    # An explicit auto (None) on the same database is READY: false is the only reason.
     trajectory_hydration.reset_read_state_cache()
     with override_settings(FI_TRAJECTORY_STORE_READ_ENABLED=None):
         assert trajectory_read_state(_reader(http, database)) is (

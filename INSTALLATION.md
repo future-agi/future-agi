@@ -38,6 +38,7 @@ If you just want to try it on your laptop, jump to [Quick start](#quick-start).
 - [Configuring LLM providers](#configuring-llm-providers)
 - [Email](#email)
 - [Upgrading](#upgrading)
+  - [Upgrading to this release](#upgrading-to-this-release)
   - [Automatic updates (opt-in)](#automatic-updates-opt-in)
 - [Backups](#backups)
 - [Troubleshooting](#troubleshooting)
@@ -1141,7 +1142,9 @@ The first update pins the version keys of an install that followed `:latest`;
 keep upgrading it with `./bin/update`. See
 [`deploy/update/README.md`](deploy/update/README.md) for the backup hook,
 production installs (a two-step update around the release's initialization
-jobs), rollback and exit codes.
+jobs), rollback and exit codes. A rollback puts back the previous versions,
+not the previous data: to go back to a release before v1.60, see
+[Upgrading to this release](#upgrading-to-this-release).
 
 > **Upgrading from a release where `docker-compose.yml` was the Distributed
 > stack.** The root `docker-compose.yml` is now Standalone, and the old
@@ -1226,8 +1229,57 @@ docker compose up -d
 
 Downtime is about the time the app (or backend) takes to restart. To roll
 back, set the bumped variable(s) to the previous tag and re-run the same two
-commands. To pin an exact image digest, use a `docker-compose.override.yml`,
-never `FUTURE_AGI_VERSION`; see [Verifying an image](https://docs.futureagi.com/docs/self-hosting/images#verifying-an-image).
+commands (once this release has run, a tag before v1.60 also needs a restore
+from backup: see [Upgrading to this release](#upgrading-to-this-release)). To
+pin an exact image
+digest, use a `docker-compose.override.yml`, never `FUTURE_AGI_VERSION`; see
+[Verifying an image](https://docs.futureagi.com/docs/self-hosting/images#verifying-an-image).
+
+### Upgrading to this release
+
+This release adds the trajectory item store to the ClickHouse schema and keeps
+it off. If you change no setting, the upgrade does the following:
+
+- **Schema.** The native ClickHouse bootstrap adds an empty `trajectory_items`
+  table and six columns to `spans` (`input_item_hashes`, `output_item_hashes`,
+  `tool_def_hashes`, `item_scope_id`, `payload_encoding`, `payload_envelope`).
+  Every column has a constant default, so this changes metadata only: no part
+  of `spans` is rewritten, no mutation is queued, and it takes about a second
+  at any table size. Existing spans read as before.
+- **Who applies it.** Standalone, Distributed (Compose) and Helm (in the
+  pre-upgrade bootstrap Job) apply it automatically when this release starts.
+  The production Compose overlay only inspects: its
+  `clickhouse-native-bootstrap` job reports `native:040_trajectory_store` as
+  pending and boot waits until you apply it once by hand with
+  `--phase native --apply`. See "Upgrading an existing install: the trajectory
+  store columns" in
+  [`deploy/README.md`](deploy/README.md#upgrading-an-existing-install-the-trajectory-store-columns).
+- **Your own ClickHouse.** With an external ClickHouse, the user the bootstrap
+  connects as needs CREATE on the database and ALTER on `spans` (at least
+  `CREATE TABLE` and `ALTER ADD COLUMN`), for example
+  `GRANT CREATE TABLE ON <database>.* TO <user>` and
+  `GRANT ALTER ADD COLUMN ON <database>.spans TO <user>`. Without them the
+  bootstrap stops with an error and the new release does not start.
+- **Nothing uses the store.** Readers stay off while
+  `FI_TRAJECTORY_STORE_READ_ENABLED` is unset; leave it unset (on Helm, leave
+  `backend.trajectoryStore.readMode` empty, its default; remove a
+  `readMode: auto` your values file copied from an earlier chart). No span
+  points into
+  `trajectory_items`, and nothing reads or writes its rows.
+- **Deduplication cannot be turned on.** The collector refuses to start when
+  `FI_TRAJECTORY_DEDUP_MODE` is anything other than `off`, or when
+  `FI_TRAJECTORY_DEDUP_PROJECTS`, `FI_COMPACT_SPAN_ATTRS` or
+  `FI_BILL_DEDUPED_BYTES=true` is set. Leave them all unset.
+- **Rolling back.** v1.60 and later releases accept `spans` with all six
+  columns and ignore `trajectory_items`, so you can roll back to them as
+  usual. Releases before v1.60 do not support the new columns (their schema
+  check refuses them): going back to one of them needs the backup taken
+  before the upgrade restored (see [Backups](#backups)); changing the version
+  keys, `./bin/update rollback` or `helm rollback` alone is not enough. Every
+  earlier release refuses
+  a partial set of the six columns, so if the upgrade was interrupted, let
+  this release's bootstrap finish (on the production overlay, run the same
+  `--apply` again until nothing is pending) before you roll back.
 
 ### Automatic updates (opt-in)
 
@@ -1367,6 +1419,13 @@ Standalone the stored files live in the `app-data` volume; back that volume up
 alongside Postgres.
 
 ### Trajectory item store: backup, restore and retention
+
+In this release the store is never in use: the `trajectory_items` table is
+empty, no span points into it, and the collector refuses to start with
+`FI_TRAJECTORY_DEDUP_MODE` other than `off` (see
+[Upgrading to this release](#upgrading-to-this-release)). Back the table up
+with the rest of ClickHouse as usual. The procedure below applies from the
+release that lets you turn deduplication on.
 
 When the trajectory item store is in use (ClickHouse schema `040` applied and
 the collector's `FI_TRAJECTORY_DEDUP_MODE` not `off`), a span may hold
