@@ -3026,7 +3026,7 @@
         "/accounts/organizations/": {
             "get": {
                 "operationId": "accounts_organizations_list",
-                "description": "Get all organizations the user has access to.",
+                "description": "List organizations available to this session or key.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -75945,7 +75945,9 @@
                         "type": "string",
                         "enum": [
                             "voice",
-                            "chat"
+                            "chat",
+                            "browser",
+                            "computer"
                         ]
                     }
                 ],
@@ -79135,7 +79137,7 @@
         "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/unreject/": {
             "post": {
                 "operationId": "simulate_api_harness-environments_unreject_evidence_cases",
-                "description": "Restore rejected cases back to drafted (or blocked) so Remove is reversible.",
+                "description": "Restore rejected cases back to drafted (or blocked), all of them or none.\nWhen a rejection made another import's copy of any of the cases the one to\ndraft, nothing is restored and the answer is 409 ``case_copy_promoted``.",
                 "parameters": [
                     {
                         "name": "data",
@@ -79151,6 +79153,12 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/EvidenceImportReview"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EvidenceImportRefusal"
                         }
                     },
                     "default": {
@@ -81079,6 +81087,55 @@
                     "multipart/form-data",
                     "application/x-www-form-urlencoded"
                 ],
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{id}/surface-sites/": {
+            "patch": {
+                "operationId": "simulate_api_harness-environments_surface_sites",
+                "description": "Update allowed/simulated sites and Browser/CUA surface overrides on an environment.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/HarnessEnvironmentSurfaceSites"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessEnvironmentSurfaceSitesResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
                 "tags": [
                     "simulate"
                 ],
@@ -86885,9 +86942,40 @@
             ]
         },
         "/simulate/api/rl/v1/runs/": {
+            "get": {
+                "operationId": "simulate_api_rl_v1_runs_list",
+                "description": "List or start train-split runs whose agent calls the trainer's model; the split is not a field.",
+                "parameters": [
+                    {
+                        "name": "env_name",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RlRuns"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
             "post": {
                 "operationId": "simulate_api_rl_v1_runs_create",
-                "description": "Start a train-split run whose agent calls the trainer's model; the split is not a field.",
+                "description": "List or start train-split runs whose agent calls the trainer's model; the split is not a field.",
                 "parameters": [
                     {
                         "name": "data",
@@ -86926,11 +87014,86 @@
             },
             "parameters": []
         },
+        "/simulate/api/rl/v1/runs/{run_id}/cancel/": {
+            "post": {
+                "operationId": "simulate_api_rl_v1_runs_cancel_create",
+                "description": "Cancel a live path-B run; idempotent if already cancelling or terminal.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/EmptyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RlRun"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "run_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/api/rl/v1/runs/{run_id}/episodes/": {
             "get": {
                 "operationId": "simulate_api_rl_v1_runs_episodes_list",
                 "description": "",
-                "parameters": [],
+                "parameters": [
+                    {
+                        "name": "finished",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "x-nullable": true
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 100,
+                        "maximum": 500,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "offset",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 0,
+                        "minimum": 0
+                    },
+                    {
+                        "name": "include_tool_calls",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "",
@@ -86948,6 +87111,7 @@
                 "tags": [
                     "simulate"
                 ],
+                "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
             },
             "parameters": [
@@ -198826,9 +198990,6 @@
         },
         "AgentPromptOptimiserRun": {
             "required": [
-                "agent_optimiser",
-                "agent_optimiser_run",
-                "test_execution",
                 "optimiser_type",
                 "model"
             ],
@@ -198843,17 +199004,20 @@
                 "agent_optimiser": {
                     "title": "Agent optimiser",
                     "type": "string",
-                    "format": "uuid"
+                    "format": "uuid",
+                    "readOnly": true
                 },
                 "agent_optimiser_run": {
                     "title": "Agent optimiser run",
                     "type": "string",
-                    "format": "uuid"
+                    "format": "uuid",
+                    "readOnly": true
                 },
                 "test_execution": {
                     "title": "Test execution",
                     "type": "string",
-                    "format": "uuid"
+                    "format": "uuid",
+                    "readOnly": true
                 },
                 "optimiser_type": {
                     "title": "Optimiser type",
@@ -198882,11 +199046,13 @@
                         "running",
                         "completed",
                         "failed"
-                    ]
+                    ],
+                    "readOnly": true
                 },
                 "result": {
                     "title": "Result",
                     "type": "object",
+                    "readOnly": true,
                     "x-nullable": true
                 },
                 "configuration": {
@@ -200346,7 +200512,8 @@
                         "phone",
                         "auto",
                         "hosted_agent",
-                        "mcp_client"
+                        "mcp_client",
+                        "cua_endpoint"
                     ]
                 },
                 "mode": {
@@ -200804,6 +200971,17 @@
                     "title": "Status",
                     "type": "string",
                     "minLength": 1,
+                    "x-nullable": true
+                },
+                "surface_kind": {
+                    "title": "Surface kind",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "surface_task": {
+                    "title": "Surface task",
+                    "type": "object",
+                    "readOnly": true,
                     "x-nullable": true
                 }
             }
@@ -203477,7 +203655,9 @@
                     "type": "string",
                     "enum": [
                         "voice",
-                        "chat"
+                        "chat",
+                        "browser",
+                        "computer"
                     ],
                     "x-nullable": true
                 },
@@ -204322,7 +204502,9 @@
                     "type": "string",
                     "enum": [
                         "voice",
-                        "chat"
+                        "chat",
+                        "browser",
+                        "computer"
                     ],
                     "x-nullable": true
                 },
@@ -204953,11 +205135,12 @@
                 },
                 "status": {
                     "title": "Status",
-                    "description": "simulated: the world's door stands in front of it; in_process: it runs inside the agent; unsupported: it reaches a system the test world has no copy of; unknown: the build read nothing about it.",
+                    "description": "simulated: the world's door stands in front of it; in_process: it runs inside the agent; surface: it drives the simulated browser or desktop surface; unsupported: it reaches a system the test world has no copy of; unknown: the build read nothing about it.",
                     "type": "string",
                     "enum": [
                         "simulated",
                         "in_process",
+                        "surface",
                         "unsupported",
                         "unknown"
                     ]
@@ -205844,6 +206027,16 @@
                     "title": "Total rows",
                     "description": "The seeded rows across `tables`.",
                     "type": "integer"
+                },
+                "surface": {
+                    "title": "Surface",
+                    "description": "Browser/desktop surface configuration when present.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "x-nullable": true
                 }
             },
             "x-nullable": true
@@ -206192,6 +206385,17 @@
                     "title": "Call execution id",
                     "type": "string",
                     "format": "uuid",
+                    "x-nullable": true
+                },
+                "surface_task": {
+                    "title": "Surface task",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
                     "x-nullable": true
                 }
             }
@@ -214383,7 +214587,9 @@
                         "infrastructure",
                         "grading",
                         "platform_sync",
-                        "artifact"
+                        "artifact",
+                        "policy",
+                        "trainer"
                     ],
                     "x-nullable": true
                 },
@@ -218946,6 +219152,31 @@
                 }
             }
         },
+        "EvidenceImportRefusal": {
+            "required": [
+                "error",
+                "message",
+                "retryable"
+            ],
+            "type": "object",
+            "properties": {
+                "error": {
+                    "title": "Error",
+                    "description": "case_copy_promoted: a rejection made another import's copy of a case the one to draft, so it can't be undone; evidence_case_not_reviewable: a case changed since it was read.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "retryable": {
+                    "title": "Retryable",
+                    "type": "boolean"
+                }
+            }
+        },
         "ErrorFeedProjectRef": {
             "required": [
                 "id",
@@ -222247,6 +222478,16 @@
             ],
             "type": "object",
             "properties": {
+                "kind": {
+                    "title": "Kind",
+                    "description": "row: a seeded database row. file: a workspace/downloads input file written by setup_code.",
+                    "type": "string",
+                    "enum": [
+                        "row",
+                        "file"
+                    ],
+                    "default": "row"
+                },
                 "path": {
                     "description": "Where the fact sits in the scenario's fixture, one segment per level (a list position as digits).",
                     "type": "array",
@@ -222263,19 +222504,16 @@
                 },
                 "table": {
                     "title": "Table",
-                    "type": "string",
-                    "minLength": 1
+                    "type": "string"
                 },
                 "key_field": {
                     "title": "Key field",
-                    "type": "string",
-                    "minLength": 1
+                    "type": "string"
                 },
                 "key": {
                     "title": "Key",
                     "description": "The fact's value, as text.",
-                    "type": "string",
-                    "minLength": 1
+                    "type": "string"
                 },
                 "status": {
                     "title": "Status",
@@ -222290,7 +222528,6 @@
                     "title": "Summary",
                     "description": "The row in one line: its key, then up to 2 of its other values; null when missing.",
                     "type": "string",
-                    "minLength": 1,
                     "x-nullable": true
                 },
                 "fields": {
@@ -222298,7 +222535,8 @@
                     "description": "The row as the world is seeded with it.",
                     "type": "object",
                     "additionalProperties": {
-                        "type": "object"
+                        "type": "object",
+                        "x-nullable": true
                     },
                     "x-nullable": true
                 },
@@ -222306,7 +222544,6 @@
                     "title": "Note",
                     "description": "Why the record is missing, in words to show.",
                     "type": "string",
-                    "minLength": 1,
                     "x-nullable": true
                 },
                 "choices": {
@@ -222839,6 +223076,93 @@
                 },
                 "capabilities": {
                     "$ref": "#/definitions/HarnessSourceCapabilities"
+                }
+            }
+        },
+        "HarnessEnvironmentSurfaceSites": {
+            "type": "object",
+            "properties": {
+                "browser_allowed_sites": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "browser_host_overrides": {
+                    "title": "Browser host overrides",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "browser_first_page": {
+                    "title": "Browser first page",
+                    "type": "string"
+                },
+                "browser_viewport": {
+                    "title": "Browser viewport",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                },
+                "browser_local_world": {
+                    "title": "Browser local world",
+                    "type": "boolean"
+                },
+                "browser_read_only_writes": {
+                    "title": "Browser read only writes",
+                    "type": "boolean"
+                },
+                "surface_works_by": {
+                    "title": "Surface works by",
+                    "type": "string",
+                    "enum": [
+                        "page",
+                        "screen"
+                    ]
+                },
+                "simulated_sites": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string",
+                            "x-nullable": true
+                        }
+                    }
+                },
+                "action_limit": {
+                    "title": "Action limit",
+                    "type": "integer",
+                    "maximum": 500,
+                    "minimum": 1
+                },
+                "max_parallel_browsers": {
+                    "title": "Max parallel browsers",
+                    "type": "integer",
+                    "maximum": 100,
+                    "minimum": 1
+                }
+            }
+        },
+        "HarnessEnvironmentSurfaceSitesResponse": {
+            "required": [
+                "surface"
+            ],
+            "type": "object",
+            "properties": {
+                "surface": {
+                    "title": "Surface",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "x-nullable": true
                 }
             }
         },
@@ -224168,6 +224492,23 @@
                 "allowed_egress_domains": []
             }
         },
+        "HarnessBrowser": {
+            "required": [
+                "allowed_sites"
+            ],
+            "type": "object",
+            "properties": {
+                "allowed_sites": {
+                    "description": "The sites the environment's browser may open, apart from the additional egress domains. List every host the site needs: its sign-in, its API, its files. Host names such as example.com, with no scheme, port, path or address. At least one, at most 10.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 253
+                    },
+                    "maxItems": 100
+                }
+            }
+        },
         "HarnessRetry": {
             "type": "object",
             "properties": {
@@ -224307,6 +224648,9 @@
                 "security": {
                     "$ref": "#/definitions/HarnessSecurity"
                 },
+                "browser": {
+                    "$ref": "#/definitions/HarnessBrowser"
+                },
                 "retry": {
                     "$ref": "#/definitions/HarnessRetry"
                 },
@@ -224426,6 +224770,9 @@
                 },
                 "security": {
                     "$ref": "#/definitions/HarnessSecurity"
+                },
+                "browser": {
+                    "$ref": "#/definitions/HarnessBrowser"
                 },
                 "retry": {
                     "$ref": "#/definitions/HarnessRetry"
@@ -225420,6 +225767,17 @@
                 "max_turns": {
                     "title": "Max turns",
                     "type": "integer",
+                    "x-nullable": true
+                },
+                "surface_kind": {
+                    "title": "Surface kind",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "surface_task": {
+                    "title": "Surface task",
+                    "type": "object",
+                    "readOnly": true,
                     "x-nullable": true
                 },
                 "status": {
@@ -228153,6 +228511,17 @@
                     "type": "integer",
                     "minimum": 0
                 },
+                "policy_attempted_calls": {
+                    "title": "Policy attempted calls",
+                    "type": "integer",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "attempt_id": {
+                    "title": "Attempt id",
+                    "type": "string",
+                    "x-nullable": true
+                },
                 "reward_definition": {
                     "title": "Reward definition",
                     "type": "string",
@@ -228182,7 +228551,9 @@
                         "infrastructure",
                         "grading",
                         "platform_sync",
-                        "artifact"
+                        "artifact",
+                        "policy",
+                        "trainer"
                     ]
                 },
                 "stage": {
@@ -228757,7 +229128,9 @@
                         "infrastructure",
                         "grading",
                         "artifact",
-                        "platform_sync"
+                        "platform_sync",
+                        "policy",
+                        "trainer"
                     ],
                     "x-nullable": true
                 }
@@ -231014,55 +231387,6 @@
                 }
             }
         },
-        "RlPolicy": {
-            "required": [
-                "base_url",
-                "api_key"
-            ],
-            "type": "object",
-            "properties": {
-                "base_url": {
-                    "title": "Base url",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "api_key": {
-                    "title": "Api key",
-                    "type": "string",
-                    "minLength": 1
-                }
-            }
-        },
-        "RlRunRequest": {
-            "required": [
-                "policy"
-            ],
-            "type": "object",
-            "properties": {
-                "env_name": {
-                    "title": "Env name",
-                    "type": "string"
-                },
-                "task_specs": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "minLength": 1
-                    },
-                    "x-nullable": true
-                },
-                "trials": {
-                    "title": "Trials",
-                    "type": "integer",
-                    "default": 1,
-                    "maximum": 20,
-                    "minimum": 1
-                },
-                "policy": {
-                    "$ref": "#/definitions/RlPolicy"
-                }
-            }
-        },
         "RlPolicyView": {
             "required": [
                 "base_url"
@@ -231073,8 +231397,34 @@
                     "title": "Base url",
                     "type": "string",
                     "minLength": 1
+                },
+                "model": {
+                    "title": "Model",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 }
             }
+        },
+        "RlRunError": {
+            "required": [
+                "code",
+                "message"
+            ],
+            "type": "object",
+            "properties": {
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
         },
         "RlRun": {
             "required": [
@@ -231083,9 +231433,12 @@
                 "split",
                 "task_specs",
                 "trials",
+                "parallelism",
                 "episodes",
                 "policy",
-                "state"
+                "state",
+                "cancel_reason",
+                "error"
             ],
             "type": "object",
             "properties": {
@@ -231115,6 +231468,10 @@
                     "title": "Trials",
                     "type": "integer"
                 },
+                "parallelism": {
+                    "title": "Parallelism",
+                    "type": "integer"
+                },
                 "episodes": {
                     "title": "Episodes",
                     "type": "integer"
@@ -231126,6 +231483,100 @@
                     "title": "State",
                     "type": "string",
                     "minLength": 1
+                },
+                "cancel_reason": {
+                    "title": "Cancel reason",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "error": {
+                    "$ref": "#/definitions/RlRunError"
+                }
+            }
+        },
+        "RlRuns": {
+            "required": [
+                "runs"
+            ],
+            "type": "object",
+            "properties": {
+                "runs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/RlRun"
+                    }
+                }
+            }
+        },
+        "RlPolicy": {
+            "required": [
+                "base_url",
+                "api_key"
+            ],
+            "type": "object",
+            "properties": {
+                "base_url": {
+                    "title": "Base url",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "api_key": {
+                    "title": "Api key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "url_mode": {
+                    "title": "Url mode",
+                    "type": "string",
+                    "enum": [
+                        "header",
+                        "path"
+                    ],
+                    "default": "header"
+                },
+                "model": {
+                    "title": "Model",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                }
+            }
+        },
+        "RlRunRequest": {
+            "required": [
+                "policy"
+            ],
+            "type": "object",
+            "properties": {
+                "env_name": {
+                    "title": "Env name",
+                    "type": "string"
+                },
+                "task_specs": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "x-nullable": true
+                },
+                "trials": {
+                    "title": "Trials",
+                    "type": "integer",
+                    "default": 1,
+                    "maximum": 20,
+                    "minimum": 1
+                },
+                "parallelism": {
+                    "title": "Parallelism",
+                    "type": "integer",
+                    "maximum": 8,
+                    "minimum": 1,
+                    "x-nullable": true
+                },
+                "policy": {
+                    "$ref": "#/definitions/RlPolicy"
                 }
             }
         },
@@ -231234,6 +231685,17 @@
                 "content": {
                     "title": "Content",
                     "type": "string"
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "tool_calls": {
+                    "type": "array",
+                    "items": {
+                        "type": "object"
+                    }
                 }
             },
             "x-nullable": true
@@ -231243,6 +231705,8 @@
                 "episode_id",
                 "task_spec",
                 "trial_index",
+                "attempt_number",
+                "attempt_id",
                 "finished",
                 "reward",
                 "grading",
@@ -231264,6 +231728,17 @@
                 "trial_index": {
                     "title": "Trial index",
                     "type": "integer"
+                },
+                "attempt_number": {
+                    "title": "Attempt number",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "attempt_id": {
+                    "title": "Attempt id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "finished": {
                     "title": "Finished",
@@ -231298,9 +231773,15 @@
                 "split",
                 "task_specs",
                 "trials",
+                "parallelism",
                 "episodes",
                 "policy",
-                "state"
+                "state",
+                "cancel_reason",
+                "error",
+                "total",
+                "has_more",
+                "next_offset"
             ],
             "type": "object",
             "properties": {
@@ -231330,6 +231811,10 @@
                     "title": "Trials",
                     "type": "integer"
                 },
+                "parallelism": {
+                    "title": "Parallelism",
+                    "type": "integer"
+                },
                 "episodes": {
                     "type": "array",
                     "items": {
@@ -231343,6 +231828,28 @@
                     "title": "State",
                     "type": "string",
                     "minLength": 1
+                },
+                "cancel_reason": {
+                    "title": "Cancel reason",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "error": {
+                    "$ref": "#/definitions/RlRunError"
+                },
+                "total": {
+                    "title": "Total",
+                    "type": "integer"
+                },
+                "has_more": {
+                    "title": "Has more",
+                    "type": "boolean"
+                },
+                "next_offset": {
+                    "title": "Next offset",
+                    "type": "integer",
+                    "x-nullable": true
                 }
             }
         },
@@ -243907,7 +244414,9 @@
                         "infrastructure",
                         "grading",
                         "platform_sync",
-                        "artifact"
+                        "artifact",
+                        "policy",
+                        "trainer"
                     ],
                     "x-nullable": true
                 },
