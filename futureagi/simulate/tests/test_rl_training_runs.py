@@ -340,3 +340,121 @@ def test_test_evaluation_sessions_are_isolated_from_trainer_reads(
     assert trainer.get(f"{BASE}/sessions/{test_session.id}").status_code == 404
     listed = trainer.get(f"{BASE}/sessions").json()["sessions"]
     assert all(row["session_id"] != str(test_session.id) for row in listed)
+
+
+def test_finish_training_run_4xx_does_not_mark_run_finished(
+    trainer, lock, provider, settings
+):
+    _open_with_headers(trainer, HTTP_X_FI_TRAINING_RUN="run-atomic")
+    no_ckpt = trainer.post(
+        f"{BASE}/training_runs/finish",
+        data=json.dumps(
+            {
+                "training_run": "run-atomic",
+                "policy": {
+                    "base_url": "https://checkpoint.example.com/v1",
+                    "api_key": KEY,
+                    "model": "qwen",
+                },
+            }
+        ),
+        content_type="application/json",
+    )
+    assert no_ckpt.status_code == 400
+    assert no_ckpt.json()["error"] == "label_invalid"
+    tr = RlTrainingRun.no_workspace_objects.get(name="run-atomic")
+    assert tr.state == RlTrainingRun.State.RUNNING
+    assert tr.finished_at is None
+
+    settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = False
+    mode_off = trainer.post(
+        f"{BASE}/training_runs/finish",
+        data=json.dumps(
+            {
+                "training_run": "run-atomic",
+                "checkpoint": "ckpt-1",
+                "policy": {
+                    "base_url": "https://checkpoint.example.com/v1",
+                    "api_key": KEY,
+                    "model": "qwen",
+                },
+            }
+        ),
+        content_type="application/json",
+    )
+    assert mode_off.status_code == 422
+    assert mode_off.json()["error"] == "evaluation_mode_unavailable"
+    tr.refresh_from_db()
+    assert tr.state == RlTrainingRun.State.RUNNING
+    assert tr.finished_at is None
+
+
+def test_start_evaluation_hosted_agent_with_request_none(
+    user, chat_agent, settings, started
+):
+    from simulate.services import rl_evaluations
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    settings.RL_TEST_EVALUATION_HOSTED_AGENT = True
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.com"
+
+    org = chat_agent.environment.organization
+    ws = chat_agent.environment.workspace
+    key = _key(org, ws, user, kind="rl_trainer")
+    tr = RlTrainingRun.no_workspace_objects.create(
+        organization=org,
+        workspace=ws,
+        environment=chat_agent.environment,
+        target_key=f"env:{chat_agent.environment_id}",
+        name="hosted-eval-run",
+        trains=RlTrainingRun.Trains.AGENT,
+        api_key=key,
+    )
+
+    ev, created = rl_evaluations.start_evaluation(
+        {
+            "env_name": ENV,
+            "checkpoint_id": "ckpt-1",
+            "mode": "hosted_agent",
+            "policy": {"base_url": "https://checkpoint.example.com/v1", "api_key": KEY},
+            "trials": 1,
+        },
+        organization=org,
+        workspace=ws,
+        api_key=key,
+        started_by=user,
+        training_run=tr,
+        auto_started=True,
+        request=None,
+    )
+    assert created is True
+    assert ev.state == RlEvaluation.State.RUNNING
+    assert ev.api_key_id == key.id
+    assert ev.started_by_id == user.id
+    assert ev.training_run_id == tr.id
+    assert ev.auto_started is True
+    assert ev.run is not None
+    assert ev.run.payload["metadata"]["rl_api_key_id"] == str(key.id)
+
+    settings.HARNESS_PUBLIC_BASE_URL = ""
+    with pytest.raises(HostedHarnessError) as exc_info:
+        rl_evaluations.start_evaluation(
+            {
+                "env_name": ENV,
+                "checkpoint_id": "ckpt-2",
+                "mode": "hosted_agent",
+                "policy": {
+                    "base_url": "https://checkpoint.example.com/v1",
+                    "api_key": KEY,
+                },
+                "trials": 1,
+            },
+            organization=org,
+            workspace=ws,
+            api_key=key,
+            started_by=user,
+            training_run=tr,
+            auto_started=True,
+            request=None,
+        )
+    assert exc_info.value.code == "scheduler_unavailable"

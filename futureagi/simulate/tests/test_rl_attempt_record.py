@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -258,24 +259,30 @@ def test_delete_sandbox_fetches_log_first_and_still_deletes_on_failure(
 def test_remember_unserved_persists_on_lock_and_checks_bundle_key(
     chat_agent, monkeypatch
 ):
-    monkeypatch.setattr(rl_built, "_bundle_key", lambda _lock: "bundle-v1")
+    monkeypatch.setattr(
+        rl_built, "active_bundle_identity", lambda _lock: ("bundle-v1", None)
+    )
+    monkeypatch.setattr(
+        rl_built, "_filter_unserved_to_lock", lambda _lock, raw: dict(raw)
+    )
     cache.clear()
     rl_built.remember_unserved(chat_agent, {"sc-1": "local_tool"})
 
     chat_agent.refresh_from_db()
-    assert chat_agent.unserved_scenarios == {"sc-1": "local_tool"}
-    assert chat_agent.unserved_bundle_key == "bundle-v1"
-    assert rl_built.unserved_known(chat_agent) is True
+    assert chat_agent.rl_unserved == {
+        "bundle_digest": "bundle-v1",
+        "unserved": {"sc-1": "local_tool"},
+    }
 
     # Cache miss still reads from the persisted lock field for the same bundle.
     cache.clear()
     assert rl_built.unserved(chat_agent) == {"sc-1": "local_tool"}
-    assert rl_built.unserved_known(chat_agent) is True
 
     # Bundle change invalidates the stored list.
-    monkeypatch.setattr(rl_built, "_bundle_key", lambda _lock: "bundle-v2")
+    monkeypatch.setattr(
+        rl_built, "active_bundle_identity", lambda _lock: ("bundle-v2", None)
+    )
     assert rl_built.unserved(chat_agent) == {}
-    assert rl_built.unserved_known(chat_agent) is False
 
 
 def test_terminal_hosted_run_starts_auto_evaluation_and_key_survives_sweep(
@@ -557,3 +564,99 @@ def test_hosted_execution_event_ids_avoids_multi_trial_double_count(
     assert by_exec[trial_1.id] == Decimal("2.000000")
     assert by_exec[trial_2.id] == Decimal("5.000000")
     assert by_exec[legacy.id] == Decimal("2.000000")
+
+
+def test_fetch_episode_log_and_delete_sandbox_skip_test_evaluation_sessions(
+    trainer, lock, provider, monkeypatch
+):
+    from tfc.utils import storage_client
+
+    eval_row = RlEvaluation.no_workspace_objects.create(
+        organization=lock.environment.organization,
+        workspace=lock.environment.workspace,
+        mode=RlEvaluation.Mode.POLICY_ONLY,
+        checkpoint_id="ckpt-skip-log",
+        env_name=ENV,
+        locked_version=lock,
+        target_key=f"lock:{lock.id}",
+        policy_base_url="https://policy.example.com/v1",
+        trials=1,
+        test_tasks=1,
+        total=1,
+        request_digest="e" * 64,
+    )
+    sid = _open(trainer)
+    RlSession.no_workspace_objects.filter(id=sid).update(
+        test_evaluation=eval_row,
+        provider_ref="sbx-ref-test-eval",
+        sandbox_session_id="sbx-test-eval",
+        split="test",
+        state=RlSession.State.CLOSED,
+    )
+
+    storage = _FakeStorage()
+    monkeypatch.setattr(storage_client, "get_storage_client", lambda: storage)
+    monkeypatch.setattr(storage_client, "ensure_bucket", lambda *_a, **_kw: None)
+
+    get_calls: list[str] = []
+
+    def _unexpected_get(url, *a, **kw):
+        get_calls.append(url)
+        raise AssertionError("requests.get should not be called for test_evaluation")
+
+    monkeypatch.setattr(rl_sessions.requests, "get", _unexpected_get)
+    assert rl_sessions.fetch_episode_log(sid) is True
+    assert get_calls == []
+    assert storage.objects == {}
+    session = RlSession.no_workspace_objects.get(id=sid)
+    assert session.log_key == ""
+
+    fetch_calls: list[str] = []
+    monkeypatch.setattr(
+        rl_sessions, "fetch_episode_log", lambda s: fetch_calls.append(str(s)) or True
+    )
+    assert rl_sessions._delete_sandbox(sid) is True
+    assert fetch_calls == []
+
+
+def test_auto_held_out_skips_expired_key_and_records_error(
+    trainer, chat_agent, started, settings
+):
+    from accounts.models.user import OrgApiKey
+
+    settings.RL_TEST_EVALUATION_HOSTED_AGENT = True
+
+    response = trainer.post(
+        f"{BASE}/runs",
+        json.dumps(
+            {
+                "env_name": ENV,
+                "trials": 1,
+                "policy": {
+                    "base_url": "https://policy.example.com/v1",
+                    "api_key": "sk-exp-secret",
+                },
+            }
+        ),
+        content_type="application/json",
+    )
+    assert response.status_code == 201, response.content
+    run = HostedHarnessJob.no_workspace_objects.get(id=response.json()["run_id"])
+    key_id = run.payload["metadata"]["rl_api_key_id"]
+    OrgApiKey.no_workspace_objects.filter(id=key_id).update(
+        expires_at=timezone.now() - timedelta(minutes=5)
+    )
+
+    run.state = HostedHarnessJob.State.COMPLETED
+    run.terminal_at = timezone.now()
+    run.save(update_fields=["state", "terminal_at"])
+    project_terminal_job_onto_run(run, timezone.now())
+
+    assert not RlEvaluation.no_workspace_objects.filter(
+        organization=run.organization, idempotency_key=f"rl-auto-eval:{run.id}"
+    ).exists()
+    run.refresh_from_db()
+    assert (
+        run.payload["metadata"]["auto_held_out_error"]
+        == "The training API key is missing, revoked, or expired."
+    )
