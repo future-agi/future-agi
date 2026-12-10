@@ -35,6 +35,21 @@ class CredentialValidationTests(unittest.TestCase):
         self.assertEqual(check_variable_values({"SIMULATOR_TOKEN": ""}), [])
         self.assertTrue(check_credential_values({"SIMULATOR_TOKEN": ""}))
 
+    def test_platform_managed_names_are_refused_as_credentials(self):
+        self.assertEqual(
+            check_credential_values({"ALK_HARNESS_MODEL": "x", "SIMULATOR_TOKEN": ""}),
+            [
+                "SIMULATOR_ and ALK_ names are reserved for platform-managed"
+                " credentials: ALK_HARNESS_MODEL, SIMULATOR_TOKEN"
+            ],
+        )
+
+    def test_the_runner_webhook_address_is_reserved(self):
+        for name in ("HARNESS_WEBHOOK_HOST", "HARNESS_WEBHOOK_PORT"):
+            with self.subTest(name=name):
+                self.assertTrue(is_reserved_environment_name(name))
+                self.assertTrue(check_credential_values({name: "x"}))
+
     def test_count_limit(self):
         values = {f"TOKEN_{number}": "" for number in range(100)}
         self.assertEqual(check_credential_values(values), [])

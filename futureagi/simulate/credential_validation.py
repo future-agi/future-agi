@@ -10,6 +10,8 @@ RUNNER_RESERVED_ENVIRONMENT = {
     "HARNESS_PLATFORM_API_KEY",
     "HARNESS_PLATFORM_SECRET_KEY",
     "HARNESS_PLATFORM_URL",
+    "HARNESS_WEBHOOK_HOST",
+    "HARNESS_WEBHOOK_PORT",
     "HOME",
     "PATH",
     "PYTHONPATH",
@@ -79,11 +81,15 @@ def check_variable_values(values: Mapping[str, object]) -> list[str]:
 def check_credential_values(values: Mapping[str, object]) -> list[str]:
     """Credential input problems by name, without exposing any values."""
     problems = check_variable_values(values)
-    reserved = sorted(name for name in values if str(name).startswith("SIMULATOR_"))
+    reserved = sorted(
+        name
+        for name in values
+        if str(name).startswith(PLATFORM_MANAGED_ENVIRONMENT_PREFIXES)
+    )
     if reserved:
         problems.append(
-            "SIMULATOR_ names are reserved for platform-managed credentials: "
-            f"{', '.join(reserved)}"
+            f"{' and '.join(PLATFORM_MANAGED_ENVIRONMENT_PREFIXES)} names are reserved"
+            f" for platform-managed credentials: {', '.join(reserved)}"
         )
     not_text = sorted(
         name for name, value in values.items() if not isinstance(value, str)

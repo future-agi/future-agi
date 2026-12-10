@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
@@ -10,6 +10,7 @@ import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import DatabaseError
 from django.test import override_settings
+from django.utils import timezone
 from rest_framework.response import Response
 from rest_framework.test import APIClient
 
@@ -1432,6 +1433,60 @@ def test_launch_guard_accepts_vertex_source_when_a_read_model_key_is_given(
         _validate_required_credential_files(
             SimpleNamespace(), payload, available_names=available_names
         )
+
+
+def test_launch_guard_waives_vertex_file_on_a_scan_required_model_key():
+    payload = _v1_payload()
+    payload["agent"] = {
+        "connector": "auto",
+        "config": {},
+        "secret_refs": {"OPENAI_API_KEY": agent_version_secret_ref("OPENAI_API_KEY")},
+    }
+    asked = {}
+
+    def scan_names(_organization, _payload, workspace_id=None):
+        asked["workspace"] = workspace_id
+        return ["OPENAI_API_KEY"]
+
+    with (
+        patch(
+            "simulate.services.harness_provider._preflight_source_connectors",
+            return_value=([], ["GOOGLE_APPLICATION_CREDENTIALS_JSON"], 7, [], [], []),
+        ),
+        patch(
+            "simulate.services.harness_provider._scan_required_env_names",
+            side_effect=scan_names,
+        ),
+    ):
+        _validate_required_credential_files(
+            SimpleNamespace(id="org-1"), payload, workspace_id="ws-1"
+        )
+
+    assert asked == {"workspace": "ws-1"}
+
+
+def test_launch_guard_keeps_vertex_file_when_the_scan_names_no_model_key():
+    payload = _v1_payload()
+    payload["agent"] = {
+        "connector": "auto",
+        "config": {},
+        "secret_refs": {"OPENAI_API_KEY": agent_version_secret_ref("OPENAI_API_KEY")},
+    }
+
+    with (
+        patch(
+            "simulate.services.harness_provider._preflight_source_connectors",
+            return_value=([], ["GOOGLE_APPLICATION_CREDENTIALS_JSON"], 7, [], [], []),
+        ),
+        patch(
+            "simulate.services.harness_provider._scan_required_env_names",
+            return_value=["SUPPORT_DB_URL"],
+        ),
+        pytest.raises(HostedHarnessError) as exc_info,
+    ):
+        _validate_required_credential_files(SimpleNamespace(id="org-1"), payload)
+
+    assert exc_info.value.code == "credential_file_required"
 
 
 def test_launch_guard_still_rejects_vertex_source_without_a_model_key():
@@ -2919,6 +2974,97 @@ def test_scan_required_names_take_no_agent_when_several_share_a_folder(
     assert harness_provider._scan_required_env_names(organization, payload) == []
 
 
+@pytest.mark.django_db
+def test_scan_required_names_find_the_branch_scan_past_ten_newer_scans(organization):
+    def scan(ref, commit, names):
+        return AgentScan.no_workspace_objects.create(
+            organization=organization,
+            status=AgentScan.Status.FOUND,
+            source={**_GITHUB_SOURCE, "ref": ref, "commit_sha": commit},
+            report={
+                "commit_sha": commit,
+                "agents": [
+                    {"subfolder": "", "entry": "a.py", "required_env_names": names}
+                ],
+            },
+        )
+
+    main = scan("main", "a" * 40, ["MAIN_DB_URL"])
+    AgentScan.no_workspace_objects.filter(id=main.id).update(
+        created_at=timezone.now() - timedelta(hours=1)
+    )
+    for index in range(10):
+        scan(f"feature-{index}", f"{index:040x}", [f"FEATURE_KEY_{index}"])
+    payload = {
+        "source": {**_GITHUB_SOURCE, "ref": "main", "commit_sha": "a" * 40},
+        "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        "metadata": {"agent_entry": "a.py"},
+    }
+
+    assert harness_provider._scan_required_env_names(organization, payload) == [
+        "MAIN_DB_URL"
+    ]
+
+
+@pytest.mark.django_db
+def test_scan_required_names_match_nothing_when_the_named_entry_is_not_listed(
+    organization,
+):
+    AgentScan.no_workspace_objects.create(
+        organization=organization,
+        status=AgentScan.Status.FOUND,
+        source=_GITHUB_SOURCE,
+        report={
+            "agents": [
+                {
+                    "subfolder": "agents/support",
+                    "entry": "agents/support/v1.py",
+                    "required_env_names": ["LEGACY_V1_KEY"],
+                }
+            ]
+        },
+    )
+    payload = {
+        "source": {**_GITHUB_SOURCE, "subfolder": "agents/support"},
+        "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        "metadata": {"agent_entry": "agents/support/v2.py"},
+    }
+
+    assert harness_provider._scan_required_env_names(organization, payload) == []
+
+
+@pytest.mark.django_db
+def test_scan_required_names_prefer_the_entry_in_the_picked_folder(organization):
+    AgentScan.no_workspace_objects.create(
+        organization=organization,
+        status=AgentScan.Status.FOUND,
+        source=_GITHUB_SOURCE,
+        report={
+            "agents": [
+                {
+                    "subfolder": "agents/billing",
+                    "entry": "agent.py",
+                    "required_env_names": ["BILLING_DB_URL"],
+                },
+                {
+                    "subfolder": "agents/support",
+                    "entry": "agent.py",
+                    "required_env_names": ["SUPPORT_DB_URL"],
+                },
+            ]
+        },
+    )
+    payload = {
+        "source": {**_GITHUB_SOURCE, "subfolder": "agents/support"},
+        "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        "metadata": {"agent_entry": "agent.py"},
+    }
+
+    assert harness_provider._scan_required_env_names(organization, payload) == [
+        "SUPPORT_DB_URL"
+    ]
+
+
 def test_a_failed_scan_lookup_is_logged(monkeypatch, caplog):
     class _BrokenManager:
         def filter(self, *_args, **_kwargs):
@@ -2947,14 +3093,16 @@ def test_a_failed_scan_lookup_is_logged(monkeypatch, caplog):
 
 
 def test_the_creation_check_requires_and_records_the_scan_names(monkeypatch):
-    asked = {}
+    asked = {"scans": 0}
 
     def scan_names(_organization, _payload, workspace_id=None):
         asked["scan"] = workspace_id
+        asked["scans"] += 1
         return ["SUPPORT_DB_URL"]
 
-    def preflight(*_args, workspace_id=None, **_kwargs):
+    def preflight(*_args, workspace_id=None, scan_required_envs=None, **_kwargs):
         asked["preflight"] = workspace_id
+        asked["handed"] = scan_required_envs
         return True, {}
 
     monkeypatch.setattr(harness_provider, "_scan_required_env_names", scan_names)
@@ -2973,7 +3121,12 @@ def test_the_creation_check_requires_and_records_the_scan_names(monkeypatch):
     )
 
     assert check.required_variable_names == ["SUPPORT_DB_URL"]
-    assert asked == {"scan": "ws-1", "preflight": "ws-1"}
+    assert asked == {
+        "scans": 1,
+        "scan": "ws-1",
+        "preflight": "ws-1",
+        "handed": ["SUPPORT_DB_URL"],
+    }
 
 
 def test_the_environment_maker_checks_the_creation_in_its_workspace(monkeypatch):

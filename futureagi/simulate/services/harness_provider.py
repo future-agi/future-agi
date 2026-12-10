@@ -1715,8 +1715,13 @@ def _validate_required_credential_files(
         str(name).upper()
         for name in (payload["source"].get("environment_values") or {})
     }
+    scan_required = _scan_required_env_names(
+        organization, payload, workspace_id=workspace_id
+    )
     required = _required_credential_files(
-        file_aliases, [*api_keys, *optional_api_keys, *nullable_api_keys], carried
+        file_aliases,
+        [*api_keys, *optional_api_keys, *nullable_api_keys, *scan_required],
+        carried,
     )
     required = set(
         _required_files_for(payload, required, values, stored_secrets=stored_secrets)
@@ -2064,6 +2069,12 @@ def _preflight_checks(
     return checks
 
 
+def is_key_probe(item: Mapping[str, Any]) -> bool:
+    """A probe of a provider key, not of an agent lookup or phone routing."""
+    provider = str(item.get("provider") or "")
+    return not provider.endswith("_target") and provider != "livekit_routing"
+
+
 def _check_connected_agent_keys(
     runtime: HarnessAgentVersionRuntime | None, checks: list[dict[str, Any]]
 ) -> list[str]:
@@ -2107,7 +2118,8 @@ def _scan_required_env_names(
 ) -> list[str]:
     """Return LLM-classified `required_env_names` from the latest completed AgentScan
     matching this source and selected subfolder/entry, or `[]` when no scan matches.
-    A repository scan matches on the payload's commit, else on the same ref."""
+    A repository scan matches on the payload's commit, else on the same ref. A named
+    entry the scan does not list matches nothing."""
     source = payload.get("source") or {}
     kind = str(source.get("kind") or "").strip().lower()
     if kind not in {"github", "archive"}:
@@ -2115,6 +2127,14 @@ def _scan_required_env_names(
     org_id = getattr(organization, "id", None)
     if not org_id:
         return []
+    wanted_commit = str(source.get("commit_sha") or "").strip().lower()
+    wanted_ref = str(source.get("ref") or "").strip()
+    wanted_subfolder = _normalize_scan_subfolder(source.get("subfolder"))
+    wanted_entry = _normalize_scan_subfolder(
+        (payload.get("metadata") or {}).get("agent_entry")
+        or ((payload.get("agent") or {}).get("config") or {}).get("entry")
+        or source.get("entry")
+    )
     try:
         qs = AgentScan.no_workspace_objects.filter(
             organization_id=org_id,
@@ -2136,7 +2156,20 @@ def _scan_required_env_names(
             repository = str(source.get("repository") or "").strip()
             if not repository:
                 return []
-            qs = qs.filter(source__kind="github", source__repository__iexact=repository)
+            matches = (
+                Q(source__ref=wanted_ref)
+                if wanted_ref
+                else Q(source__ref="") | Q(source__ref__isnull=True)
+            )
+            if wanted_commit:
+                matches |= Q(source__commit_sha__iexact=wanted_commit) | Q(
+                    report__commit_sha__iexact=wanted_commit
+                )
+            qs = qs.filter(
+                matches,
+                source__kind="github",
+                source__repository__iexact=repository,
+            )
         scans = list(qs.order_by("-created_at")[:10])
     except DatabaseError:
         logger.warning(
@@ -2147,15 +2180,6 @@ def _scan_required_env_names(
         return []
     if not scans:
         return []
-
-    wanted_commit = str(source.get("commit_sha") or "").strip().lower()
-    wanted_ref = str(source.get("ref") or "").strip()
-    wanted_subfolder = _normalize_scan_subfolder(source.get("subfolder"))
-    wanted_entry = _normalize_scan_subfolder(
-        (payload.get("metadata") or {}).get("agent_entry")
-        or ((payload.get("agent") or {}).get("config") or {}).get("entry")
-        or source.get("entry")
-    )
 
     if kind == "github":
 
@@ -2182,29 +2206,30 @@ def _scan_required_env_names(
         scans = [*by_commit, *by_ref]
 
     for scan in scans:
-        agents = (scan.report or {}).get("agents") or []
-        if not isinstance(agents, list) or not agents:
+        agents = [
+            item
+            for item in (scan.report or {}).get("agents") or []
+            if isinstance(item, Mapping)
+        ]
+        if not agents:
             continue
-        matched = None
+        in_folder = [
+            item
+            for item in agents
+            if _normalize_scan_subfolder(item.get("subfolder")) == wanted_subfolder
+        ]
         if wanted_entry:
-            matched = next(
-                (
-                    item
-                    for item in agents
-                    if isinstance(item, Mapping)
-                    and _normalize_scan_subfolder(item.get("entry")) == wanted_entry
-                ),
-                None,
-            )
-        if matched is None:
-            folder_matches = [
+            named = [
                 item
                 for item in agents
-                if isinstance(item, Mapping)
-                and _normalize_scan_subfolder(item.get("subfolder")) == wanted_subfolder
+                if _normalize_scan_subfolder(item.get("entry")) == wanted_entry
             ]
-            if len(folder_matches) == 1:
-                matched = folder_matches[0]
+            matched = next(
+                (item for item in named if item in in_folder),
+                named[0] if named else None,
+            )
+        else:
+            matched = in_folder[0] if len(in_folder) == 1 else None
         if matched is not None and isinstance(matched.get("required_env_names"), list):
             return filter_user_environment_names(matched["required_env_names"])
     return []
@@ -2217,9 +2242,11 @@ def run_preflight_checks(
     workspace_id=None,
     *,
     stored_secrets: Mapping[str, Any] | Callable[[], Mapping[str, Any]] | None = None,
+    scan_required_envs: list[str] | None = None,
 ):
     """The build preflight's checks of a payload; ``analysis`` (detected connectors,
-    required files, scanned files) stands for scanning its source again.
+    required files, scanned files) stands for scanning its source again, and
+    ``scan_required_envs`` for looking up the agent scan again.
 
     Returns the checks, the credential readiness, the probe, any source error and the
     analysis used.
@@ -2243,9 +2270,10 @@ def run_preflight_checks(
         optional_api_keys,
         nullable_api_keys,
     ) = scan_parts(analysis)
-    scan_required_envs = _scan_required_env_names(
-        organization, secret_payload, workspace_id=workspace_id
-    )
+    if scan_required_envs is None:
+        scan_required_envs = _scan_required_env_names(
+            organization, secret_payload, workspace_id=workspace_id
+        )
     secret_readiness = _connector_credential_readiness(
         secret_payload,
         detected,
