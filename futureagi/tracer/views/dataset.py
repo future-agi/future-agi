@@ -28,10 +28,8 @@ from tracer.serializers.dataset import (
     AddToNewDatasetObserveSerializer,
     ObserveDatasetSerializer,
 )
-# The reader is looked up through the module at each call, so a stub that a
-# test puts on ``v2.get_reader`` lasts only for that test.
-from tracer.services.clickhouse import v2 as clickhouse_v2
 from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
+from tracer.services.clickhouse.v2 import get_reader
 from tracer.services.dataset_export_scope import export_scope, workspace_scope_q
 from tracer.tasks import CHUNK_SIZE, process_spans_chunk_task
 
@@ -333,7 +331,7 @@ def _request_workspace(request):
 
 def _project_id_from_selected_ids(trace_ids, span_ids, organization, workspace):
     if trace_ids:
-        with clickhouse_v2.get_reader() as reader:
+        with get_reader() as reader:
             spans = reader.roots_by_trace_ids(
                 [str(trace_id) for trace_id in trace_ids],
                 org_id=str(organization.id),
@@ -343,7 +341,7 @@ def _project_id_from_selected_ids(trace_ids, span_ids, organization, workspace):
         )
 
     if span_ids:
-        with clickhouse_v2.get_reader() as reader:
+        with get_reader() as reader:
             spans = reader.list_by_ids(
                 [str(span_id) for span_id in span_ids],
                 org_id=str(organization.id),
@@ -391,7 +389,7 @@ def _root_span_ids_for_trace_ids(request, trace_ids, project_id=None):
 
     org = _request_organization(request)
     workspace = _request_workspace(request)
-    with clickhouse_v2.get_reader() as reader:
+    with get_reader() as reader:
         ch_spans = reader.roots_by_trace_ids(
             trace_id_list,
             project_id=str(project_id) if project_id else None,
@@ -419,7 +417,7 @@ def _span_ids_for_span_ids(request, span_ids, project_id=None):
 
     org = _request_organization(request)
     workspace = _request_workspace(request)
-    with clickhouse_v2.get_reader() as reader:
+    with get_reader() as reader:
         ch_spans = reader.list_by_ids(
             span_id_list,
             project_id=str(project_id) if project_id else None,
@@ -454,7 +452,7 @@ def _span_ids_for_select_all(request, project_id, trace_ids, span_ids, filters=N
     # the exclusions. The grid always sends its filters now, because this path
     # ignores the time window and filters the user's count was taken under.
     org = _request_organization(request)
-    with clickhouse_v2.get_reader() as reader:
+    with get_reader() as reader:
         if trace_ids is not None:
             ch_span_ids = reader.root_ids_by_project(
                 str(project_id),
@@ -584,7 +582,7 @@ def _first_root_span_id_per_trace(trace_ids, project_id):
     earliest root wins (``roots_by_trace_ids`` orders by start_time, id).
     """
     root_by_trace: dict[str, str] = {}
-    with clickhouse_v2.get_reader() as reader:
+    with get_reader() as reader:
         for start in range(0, len(trace_ids), _ROOT_SPAN_LOOKUP_CHUNK_SIZE):
             chunk = trace_ids[start : start + _ROOT_SPAN_LOOKUP_CHUNK_SIZE]
             for span in reader.roots_by_trace_ids(chunk, project_id=str(project_id)):
