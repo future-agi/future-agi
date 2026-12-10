@@ -1913,6 +1913,7 @@ class TestRetry:
             State.READY,
             State.NO_IMPROVEMENT,
             State.OUT_OF_BUDGET,
+            State.OUT_OF_TIME,
             State.STOPPED,
         ],
     )
@@ -3241,6 +3242,7 @@ class TestReport:
             (Ending.NO_IMPROVEMENT, State.NO_IMPROVEMENT),
             (Ending.NOT_REPRODUCED, State.NOT_REPRODUCED),
             (Ending.OUT_OF_BUDGET, State.OUT_OF_BUDGET),
+            (Ending.OUT_OF_TIME, State.OUT_OF_TIME),
             (Ending.FAILED, State.FAILED),
         ],
     )

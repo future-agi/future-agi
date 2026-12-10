@@ -221,7 +221,19 @@ function epochText(fix) {
     case "not_reproduced":
       return "The issue's scenarios did not fail often enough on the current version. It may already be fixed, or the scenarios miss what triggers it.";
     case "out_of_budget":
+      if (fix.continuable) {
+        if (winnerOf(fix))
+          return `${name} reached its budget with a candidate ready to ship. Add credits or time to continue, or open it to ship.`;
+        return `${name} reached its budget${whenEnded(fix)}. Nothing changed. Add credits or time to continue, or run a new epoch.`;
+      }
       return `${name} reached its budget${whenEnded(fix)}. Nothing changed. Run Epoch again with a larger budget.`;
+    case "out_of_time":
+      if (fix.continuable) {
+        if (winnerOf(fix))
+          return `${name} ran out of its time limit with a candidate ready to ship. Add time to continue, or open it to ship.`;
+        return `${name} ran out of its time limit${whenEnded(fix)}. Nothing changed. Add time to continue, or run a new epoch.`;
+      }
+      return `${name} ran out of its time limit${whenEnded(fix)}. Nothing changed. Run Epoch again with a longer time limit.`;
     case "stopped":
       return `${name} was stopped${whenEnded(fix)}. Nothing changed.`;
     case "too_few_cases":
@@ -290,6 +302,12 @@ export function primaryAction(status) {
       label: winner.pull_request_url ? "View pull request" : shipLabel(fix),
     };
   }
+  if ((key === "out_of_budget" || key === "out_of_time") && fix.continuable) {
+    return {
+      kind: "continue",
+      label: key === "out_of_time" ? "Extend & continue" : "Continue epoch",
+    };
+  }
   if (key === "failed" && fix.retryable)
     return { kind: "retry", label: "Retry" };
   return AGAIN;
@@ -328,6 +346,7 @@ const ICONS = {
   not_reproduced: ["solar:eye-closed-linear", "neutral"],
   too_few_cases: ["solar:minus-circle-linear", "neutral"],
   out_of_budget: ["solar:pause-circle-linear", "neutral"],
+  out_of_time: ["solar:clock-circle-linear", "neutral"],
   stopped: ["solar:stop-circle-linear", "neutral"],
   failed: ["solar:danger-triangle-linear", "danger"],
 };

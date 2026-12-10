@@ -352,6 +352,7 @@ describe("fix-run list", () => {
       "no_improvement",
       "not_reproduced",
       "out_of_budget",
+      "out_of_time",
       "stopped",
       "failed",
     ].forEach((state) => expect(fixPollInterval({ state })).toBe(false));

@@ -38,6 +38,11 @@ _STATE_COPY: dict[str, tuple[str, str, str]] = {
         "#f59e0b",
         "This epoch stopped at its budget cap. Review what ran or raise the budget to continue.",
     ),
+    AgentFixRun.State.OUT_OF_TIME: (
+        "Stopped at time limit",
+        "#f59e0b",
+        "This epoch stopped at its time limit. Review what ran or extend the time limit to continue.",
+    ),
     AgentFixRun.State.NO_IMPROVEMENT: (
         "No safe improvement",
         "#a1a1aa",
@@ -266,11 +271,17 @@ def notify_fix_run_completed(fix_run_id: Any) -> int:
             for c in fix_run.candidates.all()
         )
         summary = default_summary
-        if fix_run.state == AgentFixRun.State.OUT_OF_BUDGET and has_winner:
-            summary = (
-                "This epoch stopped at its budget with a verified candidate ready to"
-                " review, or you can raise the budget to continue."
-            )
+        if fix_run.state in AgentFixRun.PAUSE_STATES and has_winner:
+            if fix_run.state == AgentFixRun.State.OUT_OF_TIME:
+                summary = (
+                    "This epoch stopped at its time limit with a verified candidate"
+                    " ready to review, or you can extend the time limit to continue."
+                )
+            else:
+                summary = (
+                    "This epoch stopped at its budget with a verified candidate ready to"
+                    " review, or you can raise the budget to continue."
+                )
         number = AgentFixRun.no_workspace_objects.filter(
             environment_id=fix_run.environment_id,
             created_at__lte=fix_run.created_at,

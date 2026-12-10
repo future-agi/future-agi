@@ -118,7 +118,10 @@ def test_a_fix_past_its_deadline_ends_even_while_its_workflow_runs(
     }
 
     fix_run.refresh_from_db()
-    assert (fix_run.state, fix_run.failure["code"]) == (State.FAILED, "fix_deadline")
+    assert (fix_run.state, fix_run.failure["code"]) == (
+        State.OUT_OF_TIME,
+        "fix_deadline",
+    )
     # A stuck workflow can still describe itself as running; it is not asked.
     workflows.asked.assert_not_called()
 
@@ -401,3 +404,55 @@ def test_the_sweep_runs_every_five_minutes_as_a_registered_activity():
     assert sweep_lost_agent_fixes._metadata["max_retries"] == 0
     activities = registry.get_activities_for_queue("default")
     assert _ACTIVITY_WRAPPERS["sweep_lost_agent_fixes"] in activities
+
+
+def test_sweep_reads_engine_notes_for_resumed_queued_grace_and_segment_workflow(
+    source_run,
+):
+    now = timezone.now()
+    fix_run = _fix_run(source_run, state=State.QUEUED)
+    # Created hours ago (segment 1), resumed in-place 10 seconds ago as segment 1.
+    AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(
+        created_at=now - timedelta(hours=6),
+        started_at=now - timedelta(hours=5),
+        engine_notes={
+            "queued_at": (now - timedelta(seconds=10)).isoformat(),
+            "segment_max_minutes": 30,
+            "resume_segment": 1,
+        },
+    )
+    called_segments: list[tuple[str, int]] = []
+
+    def _running(fix_run_id, *, segment=0):
+        called_segments.append((fix_run_id, segment))
+        return True
+
+    with (
+        patch(f"{SWEEP}.agent_fix_workflow_running", side_effect=_running),
+        patch(f"{SWEEP}.release"),
+    ):
+        counts = sweep_lost_fix_runs()
+
+    fix_run.refresh_from_db()
+    # Resumed within START_GRACE from queued_at -> NOT swept.
+    assert counts["closed"] == 0
+    assert fix_run.state == State.QUEUED
+
+    # Once past START_GRACE from queued_at and running in segment 1, sweep queries segment=1!
+    AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(
+        state=State.RUNNING,
+        engine_notes={
+            "queued_at": (now - timedelta(minutes=10)).isoformat(),
+            "segment_started_at": (now - timedelta(minutes=8)).isoformat(),
+            "segment_max_minutes": 30,
+            "resume_segment": 1,
+        },
+    )
+    with (
+        patch(f"{SWEEP}.agent_fix_workflow_running", side_effect=_running),
+        patch(f"{SWEEP}.release"),
+    ):
+        counts2 = sweep_lost_fix_runs()
+
+    assert counts2["closed"] == 0
+    assert (str(fix_run.id), 1) in called_segments

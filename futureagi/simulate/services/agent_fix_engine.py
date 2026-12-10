@@ -20,6 +20,7 @@ from typing import Any, NamedTuple
 import structlog
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from minio.error import S3Error
 
@@ -74,6 +75,7 @@ _ENDING_STATES = {
     Ending.NO_IMPROVEMENT: AgentFixRun.State.NO_IMPROVEMENT,
     Ending.NOT_REPRODUCED: AgentFixRun.State.NOT_REPRODUCED,
     Ending.OUT_OF_BUDGET: AgentFixRun.State.OUT_OF_BUDGET,
+    Ending.OUT_OF_TIME: AgentFixRun.State.OUT_OF_TIME,
     Ending.FAILED: AgentFixRun.State.FAILED,
 }
 MAX_PATCH_BYTES = 2 * 1024 * 1024
@@ -554,13 +556,32 @@ def start_check_run(fix_run: AgentFixRun, request: CheckRunRequest) -> HostedHar
     finished = _finished_earlier(
         fix_run, request, kind.run_options(fix_run, version_id), parallelism
     )
-    idempotency_key = f"fix:{fix_run.id}:{request.label}"
+    canceled_q = Q(
+        state__in=(
+            HostedHarnessJob.State.CANCELED,
+            HostedHarnessJob.State.CLEANING_UP,
+        )
+    ) | Q(cancel_requested_at__isnull=False)
+    canceled_count = (
+        HostedHarnessJob.no_workspace_objects.filter(
+            fix_run=fix_run, fix_label=request.label, deleted=False
+        )
+        .filter(canceled_q)
+        .count()
+    )
+    idempotency_key = (
+        f"fix:{fix_run.id}:{request.label}:r{canceled_count}"
+        if canceled_count > 0
+        else f"fix:{fix_run.id}:{request.label}"
+    )
     replay = (
         finished is not None
         or HostedHarnessJob.no_workspace_objects.filter(
             environment=environment,
             idempotency_key=run_idempotency_key(environment, idempotency_key),
-        ).exists()
+        )
+        .exclude(canceled_q)
+        .exists()
     )
     executions = len(request.scenario_keys) * request.trials
     if not replay:
@@ -830,7 +851,7 @@ def apply_report(fix_run: AgentFixRun, report: EngineReport) -> AgentFixRun:
             locked.plan = report.plan.model_dump(mode="json")
         if report.diagnosis is not None:
             locked.diagnosis = report.diagnosis.model_dump(mode="json")
-        if report.lost_models or report.last_error:
+        if report.lost_models or report.last_error or report.checkpoint is not None:
             locked.engine_notes = _engine_notes(locked.engine_notes, report)
         if report.ending is not None:
             exclude = {
@@ -840,6 +861,7 @@ def apply_report(fix_run: AgentFixRun, report: EngineReport) -> AgentFixRun:
                 "diagnosis",
                 "lost_models",
                 "last_error",
+                "checkpoint",
             }
             if report.stopped_at_budget is None:
                 exclude.add("stopped_at_budget")
@@ -857,9 +879,12 @@ def apply_report(fix_run: AgentFixRun, report: EngineReport) -> AgentFixRun:
             ]
         )
         for update in report.candidates:
-            AgentFixCandidate.no_workspace_objects.filter(
+            candidate_qs = AgentFixCandidate.no_workspace_objects.filter(
                 fix_run=locked, id=update.candidate_id
-            ).update(
+            )
+            if update.outcome != CandidateOutcome.WINNER:
+                candidate_qs = candidate_qs.exclude(outcome=CandidateOutcome.WINNER)
+            candidate_qs.update(
                 outcome=update.outcome,
                 verdict=update.verdict.model_dump(mode="json")
                 if update.verdict
@@ -871,7 +896,10 @@ def apply_report(fix_run: AgentFixRun, report: EngineReport) -> AgentFixRun:
                 fix_run=locked, id=report.winner_candidate_id
             ).update(outcome=CandidateOutcome.WINNER, updated_at=timezone.now())
             _grade_winner(locked, report.winner_candidate_id)
-        if report.ending is not None:
+        if report.ending is not None and report.ending not in (
+            Ending.OUT_OF_BUDGET,
+            Ending.OUT_OF_TIME,
+        ):
             # A launch that died left candidates no later report names: none of them won.
             AgentFixCandidate.no_workspace_objects.filter(
                 fix_run=locked, outcome=CandidateOutcome.PENDING
@@ -902,12 +930,15 @@ def _engine_notes(
     lost = dict(stored.get("lost_models") or {})
     for model in report.lost_models:
         lost.setdefault(model, now)
-    return {
+    notes = {
         **stored,  # Preserve server-owned accounting when updating report fields.
         "lost_models": lost,
         "last_error": (report.last_error or "")[:LAST_ERROR_CHARS]
         or stored.get("last_error"),
     }
+    if report.checkpoint is not None:
+        notes["_checkpoint"] = report.checkpoint
+    return notes
 
 
 def _ending_failure(

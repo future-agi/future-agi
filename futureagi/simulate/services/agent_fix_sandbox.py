@@ -22,6 +22,7 @@ from simulate.selectors.agent_fix import (
     fix_deadline,
     queue_deadline,
     recent_lost_models,
+    resume_segment,
 )
 from simulate.services.agent_fix_runs import close_fix_run
 from simulate.services.hosted_harness import HostedHarnessError, hash_secret
@@ -384,7 +385,7 @@ def _look(fix_run_id: str, command_id: str) -> Observation:
     if now >= fix_deadline(fix_run):
         close_fix_run(
             fix_run.id,
-            AgentFixRun.State.FAILED,
+            AgentFixRun.State.OUT_OF_TIME,
             failure={
                 "code": "fix_deadline",
                 "message": "the epoch ran out of the time it was given",
@@ -583,8 +584,17 @@ def claim(fix_run_id: str) -> Observation | None:
             held_back = not _has_room(fix_run)
         if not held_back:
             if fix_run.state == AgentFixRun.State.QUEUED:
+                claimed_at = timezone.now()
                 fix_run.state = AgentFixRun.State.RUNNING
-                fix_run.started_at = timezone.now()
+                if fix_run.started_at is None:
+                    fix_run.started_at = claimed_at
+                notes = dict(fix_run.engine_notes or {})
+                if (
+                    notes.get("segment_max_minutes") is not None
+                    or resume_segment(notes) > 0
+                ):
+                    notes["segment_started_at"] = claimed_at.isoformat()
+                    fix_run.engine_notes = notes
             fix_run.token_hash = ""
             if fix_run.engine_notes:
                 # A launch forgets older losses, so a model it loses again is noted anew.
@@ -602,6 +612,9 @@ def claim(fix_run_id: str) -> Observation | None:
                 ]
             )
     attempts = settings.AGENT_FIX_MAX_SANDBOX_ATTEMPTS
+    segment_base = int((fix_run.engine_notes or {}).get("sandbox_attempt_base") or 0)
+    segment_attempts = max(0, int(fix_run.sandbox_attempt or 0) - segment_base)
+    end_state = AgentFixRun.State.FAILED
     if held_back:
         if timezone.now() < queue_deadline(fix_run):
             return Observation.WAITING
@@ -610,18 +623,19 @@ def claim(fix_run_id: str) -> Observation | None:
             "message": "too many epochs are running; try again later",
         }
     elif timezone.now() >= fix_deadline(fix_run):
+        end_state = AgentFixRun.State.OUT_OF_TIME
         failure = {
             "code": "fix_deadline",
             "message": "the epoch ran out of the time it was given",
         }
-    elif fix_run.sandbox_attempt >= attempts:
+    elif segment_attempts >= attempts:
         message = f"the engine stopped {attempts} times before it finished"
         if last_error := (fix_run.engine_notes or {}).get("last_error"):
             message = f"{message}; last error: {last_error}"
         failure = {"code": "fix_engine_died", "message": message}
     else:
         return None
-    close_fix_run(fix_run.id, AgentFixRun.State.FAILED, failure=failure)
+    close_fix_run(fix_run.id, end_state, failure=failure)
     return Observation.ENDED
 
 

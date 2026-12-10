@@ -34,6 +34,7 @@ from simulate.models import (
 from simulate.pydantic_schemas.agent_fix import (
     BUDGET_CREDITS_MAX,
     CandidateOutcome,
+    CheckRunRequest,
     Ending,
     EngineReport,
     FixStep,
@@ -42,15 +43,20 @@ from simulate.pydantic_schemas.agent_fix import (
 from simulate.pydantic_schemas.agent_fix_issue import IssueJobEnding, IssueLaunch
 from simulate.selectors.agent_fix import (
     agent_moved_on,
+    committed_usd,
+    engine_brief,
     estimated_seconds_remaining,
+    fix_deadline,
     fix_runs_for_read,
     is_continuable,
+    queue_deadline,
     recheck_preview,
 )
 from simulate.selectors.agent_fix_verify import preload_epoch_context
 from simulate.services.agent_fix_engine import (
     apply_report,
     candidate_patch,
+    start_check_run,
     store_candidate_patch,
 )
 from simulate.services.agent_fix_github import open_pull_request
@@ -62,6 +68,7 @@ from simulate.services.agent_fix_notify import (
 from simulate.services.agent_fix_runs import (
     close_fix_run,
     continue_fix_run,
+    request_stop,
     require_shippable,
     set_fix_run_disposition,
 )
@@ -72,7 +79,7 @@ from simulate.services.agent_fix_verify import (
     prepare_recheck_candidate,
     start_recheck_fix_run,
 )
-from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness import HostedHarnessError, run_idempotency_key
 from simulate.temporal.constants import QUEUE_RUNNER
 from simulate.temporal.types.agent_fix import (
     AgentFixCloseInput,
@@ -406,7 +413,49 @@ class TestBudgetPreservationAndContinue:
         assert fix.state == AgentFixRun.State.OUT_OF_BUDGET
         assert fix.report["stopped_at_budget"] == {"tried": 2, "of": 4}
 
-    def test_continue_enforces_row_lock_lineage_cap_and_credit_check(
+    def test_out_of_time_allows_verified_winner_refuses_finalist_and_notifies(
+        self, environment, source_run, user, organization, storage
+    ):
+        fix = _fix_run(
+            source_run,
+            state=AgentFixRun.State.OUT_OF_TIME,
+            budget_usd=BUDGET_CREDITS_MAX / 100,
+            created_by=user,
+        )
+        winner = _attach_winner(fix, environment, outcome=CandidateOutcome.WINNER.value)
+        require_shippable(winner, override_reason="")
+        # Still continuable on OUT_OF_TIME even when credits are already at max 50,000!
+        assert is_continuable(fix) is True
+
+        fix_finalist = _fix_run(
+            source_run, state=AgentFixRun.State.OUT_OF_TIME, created_by=user
+        )
+        finalist = _attach_winner(
+            fix_finalist, environment, outcome=CandidateOutcome.FINALIST.value
+        )
+        close_fix_run(fix_finalist.id, AgentFixRun.State.OUT_OF_TIME)
+        finalist.agent_version.refresh_from_db()
+        assert finalist.agent_version.deleted is False
+        with pytest.raises(HostedHarnessError) as exc_info:
+            require_shippable(finalist, override_reason="")
+        assert exc_info.value.status_code == 422
+        assert "time limit" in exc_info.value.message
+
+        OrganizationMembership.no_workspace_objects.get_or_create(
+            organization=organization,
+            user=user,
+            defaults={"is_active": True, "deleted": False},
+        )
+        AgentFixRun.no_workspace_objects.filter(id=fix.id).update(
+            notify_user_ids=[str(user.id)], notified_at=None
+        )
+        with patch(
+            "simulate.services.agent_fix_notify.email_helper", return_value=1
+        ) as send_mail:
+            assert notify_fix_run_completed(fix.id) == 1
+        assert "Stopped at time limit" in send_mail.call_args.kwargs["mail_subject"]
+
+    def test_continue_resumes_same_row_in_place_with_budget_or_time_or_both(
         self,
         browser_client,
         entitled,
@@ -422,10 +471,21 @@ class TestBudgetPreservationAndContinue:
             created_by=user,
         )
         AgentFixRun.no_workspace_objects.filter(id=fix.id).update(
-            spent_usd=Decimal("8.50")
+            spent_usd=Decimal("8.50"),
+            finished_at=timezone.now(),
+            failure={"code": "x", "message": "m"},
+            report={"ending": "out_of_budget", "summary": "s"},
+            sandbox_ref="sbx-1",
+            notified_at=timezone.now(),
         )
 
-        # Cap over BUDGET_CREDITS_MAX refused with 400
+        # Empty body or cap over BUDGET_CREDITS_MAX refused with 400
+        assert (
+            browser_client.post(
+                f"{BASE}/{fix.id}/continue/", {}, format="json"
+            ).status_code
+            == 400
+        )
         too_high = browser_client.post(
             f"{BASE}/{fix.id}/continue/",
             {"budget_credits": BUDGET_CREDITS_MAX + 1},
@@ -446,31 +506,36 @@ class TestBudgetPreservationAndContinue:
             assert too_low.data["error"] == "fix_budget_too_low"
             credit_check.assert_called_once()
 
-        # Valid continuation raises total to 2500 credits ($25) -> child gets remaining $16.50
-        with patch(
-            "simulate.services.agent_fix_runs.require_agent_fix_usage"
-        ) as credit_check:
+        # Valid continuation raises budget + optional extra time IN PLACE (same fix.id!)
+        with (
+            patch(
+                "simulate.services.agent_fix_runs.require_agent_fix_usage"
+            ) as credit_check,
+            TestCase.captureOnCommitCallbacks(execute=True),
+        ):
             ok = browser_client.post(
                 f"{BASE}/{fix.id}/continue/",
-                {"budget_credits": 2500, "notify_me": True},
+                {"budget_credits": 2500, "extra_minutes": 45, "notify_me": True},
                 format="json",
             )
         assert ok.status_code == 201, ok.data
         credit_check.assert_called_once()
-        assert ok.data["retried_from_id"] == str(fix.id)
-        assert ok.data["request"]["budget_credits"] == 1650.0
+        temporal.start.assert_called_once_with(str(fix.id), segment=1)
+        assert AgentFixRun.no_workspace_objects.count() == 1
+        assert ok.data["id"] == str(fix.id)
+        assert ok.data["state"] == AgentFixRun.State.QUEUED
+        assert ok.data["retried_from_id"] is None
+        assert ok.data["finished_at"] is None
+        assert ok.data["failure"] is None
+        assert ok.data["report"] is None
+        assert ok.data["request"]["budget_credits"] == 2500.0
         assert ok.data["request"]["continued_from_budget_credits"] == 1000.0
         assert ok.data["request"]["lineage_budget_credits"] == 2500.0
+        assert ok.data["request"]["max_minutes"] == 75
         assert ok.data["lineage_budget_credits"] == 2500.0
         assert ok.data["notify_me"] is True
 
-        # Second continue on same original refused (no dual children)
-        child = AgentFixRun.no_workspace_objects.get(id=ok.data["id"])
-        AgentFixRun.no_workspace_objects.filter(id=child.id).update(
-            state=AgentFixRun.State.READY,
-            started_at=timezone.now(),
-            finished_at=timezone.now(),
-        )
+        # Reopened active row refuses concurrent duplicate continue with 409
         with patch("simulate.services.agent_fix_runs.require_agent_fix_usage"):
             dup = browser_client.post(
                 f"{BASE}/{fix.id}/continue/",
@@ -478,23 +543,54 @@ class TestBudgetPreservationAndContinue:
                 format="json",
             )
         assert dup.status_code == 409
-        assert dup.data["error"] in ("fix_not_continuable", "fix_already_continued")
+        assert dup.data["error"] == "fix_not_continuable"
 
-        # Chained continuation respects cumulative lineage cap across lineage
-        AgentFixRun.no_workspace_objects.filter(id=child.id).update(
-            state=AgentFixRun.State.OUT_OF_BUDGET,
-            spent_usd=Decimal("10.00"),
+        # Now pause same row in OUT_OF_TIME even at MAX credits (50,000): time-only continue works!
+        AgentFixRun.no_workspace_objects.filter(id=fix.id).update(
+            state=AgentFixRun.State.OUT_OF_TIME,
+            finished_at=timezone.now(),
+            sandbox_ref="sbx-2",
+            notified_at=timezone.now(),
             request={
-                **child.request,
+                **ok.data["request"],
+                "budget_usd": float(BUDGET_CREDITS_MAX / 100),
                 "lineage_budget_usd": float(BUDGET_CREDITS_MAX / 100),
             },
         )
-        child.refresh_from_db()
-        assert is_continuable(child) is False
-        with pytest.raises(HostedHarnessError):
-            continue_fix_run(child, budget_credits=BUDGET_CREDITS_MAX + 100, user=user)
+        fix.refresh_from_db()
+        assert is_continuable(fix) is True
+        temporal.start.reset_mock()
+        with (
+            patch("simulate.services.agent_fix_runs.require_agent_fix_usage"),
+            TestCase.captureOnCommitCallbacks(execute=True),
+        ):
+            ok_time = browser_client.post(
+                f"{BASE}/{fix.id}/continue/",
+                {"extra_minutes": 60},
+                format="json",
+            )
+        assert ok_time.status_code == 201, ok_time.data
+        assert ok_time.data["id"] == str(fix.id)
+        assert ok_time.data["state"] == AgentFixRun.State.QUEUED
+        assert ok_time.data["request"]["budget_credits"] == float(BUDGET_CREDITS_MAX)
+        assert ok_time.data["request"]["max_minutes"] == 135
+        temporal.start.assert_called_once_with(str(fix.id), segment=2)
+        fix.refresh_from_db()
+        assert fix.engine_notes["segment_max_minutes"] == 60
+        assert fix.engine_notes["resume_segment"] == 2
+        assert fix.sandbox_ref == ""
+        assert fix.notified_at is None
 
-    def test_continue_counts_check_run_spend_on_first_gen_epoch(
+        # On OUT_OF_BUDGET, cap at BUDGET_CREDITS_MAX makes is_continuable False
+        AgentFixRun.no_workspace_objects.filter(id=fix.id).update(
+            state=AgentFixRun.State.OUT_OF_BUDGET,
+        )
+        fix.refresh_from_db()
+        assert is_continuable(fix) is False
+        with pytest.raises(HostedHarnessError):
+            continue_fix_run(fix, budget_credits=BUDGET_CREDITS_MAX + 100, user=user)
+
+    def test_continue_counts_check_run_spend_and_sets_cumulative_budget(
         self,
         source_run,
         user,
@@ -519,11 +615,269 @@ class TestBudgetPreservationAndContinue:
         )
         fix.refresh_from_db()
 
-        # Raising total from $10 to $15 after $0.50 model + $9.50 check run gives $5.00, not $14.50.
+        # In-place cumulative budget = $15.00; committed remains $10.00 ($5.00 headroom for worker).
         with patch("simulate.services.agent_fix_runs.require_agent_fix_usage"):
-            child = continue_fix_run(fix, budget_credits=1500, user=user)
-        assert Decimal(str(child.request["budget_usd"])) == Decimal("5.0")
-        assert Decimal(str(child.request["lineage_budget_usd"])) == Decimal("15.0")
+            resumed = continue_fix_run(fix, budget_credits=1500, user=user)
+        assert resumed.id == fix.id
+        assert Decimal(str(resumed.request["budget_usd"])) == Decimal("15.0")
+        assert Decimal(str(resumed.request["lineage_budget_usd"])) == Decimal("15.0")
+        assert committed_usd(resumed) == Decimal("10.0000")
+        brief = engine_brief(resumed)
+        assert brief.request.budget_usd == 15.0
+        assert brief.committed_usd == 10.0
+
+    def test_inplace_checkpoint_hidden_from_user_and_preserves_pending_candidates_variations_and_winner(
+        self,
+        browser_client,
+        entitled,
+        environment,
+        source_run,
+        user,
+        storage,
+        temporal,
+        any_suite_may_launch,
+    ):
+        from simulate.models import HarnessSuiteVersion
+        from simulate.models.harness_versioning import (
+            HashKind,
+            VersionOrigin,
+            VersionStatus,
+        )
+        from simulate.services.agent_fix_runs import drop_variation_rows
+        from simulate.services.agent_fix_sweep import sweep_variation_rows
+
+        fix = _fix_run(source_run, state=AgentFixRun.State.RUNNING, created_by=user)
+        winner = _attach_winner(fix, environment, outcome=CandidateOutcome.WINNER.value)
+        pending_ver = _add_candidate_version(environment, description="pending attempt")
+        pending = AgentFixCandidate.objects.create(
+            fix_run=fix,
+            attempt=2,
+            agent_version=pending_ver,
+            patch_object_key="k2",
+            summary="in-progress attempt",
+            outcome=CandidateOutcome.PENDING,
+        )
+
+        # Intermediate heartbeat persists checkpoint inside engine_notes["_checkpoint"] only
+        ckpt_1 = {
+            "v": 1,
+            "candidates": [{"attempt": 2, "stage": "verify"}],
+            "secret_marker": "internal",
+        }
+        apply_report(
+            fix, EngineReport(stage="Search", step=FixStep.SEARCH, checkpoint=ckpt_1)
+        )
+        fix.refresh_from_db()
+        assert fix.engine_notes["_checkpoint"] == ckpt_1
+
+        # Later pause report (OUT_OF_TIME) preserves existing WINNER and PENDING candidates
+        ckpt_2 = {
+            "v": 1,
+            "candidates": [{"attempt": 2, "stage": "verify"}],
+            "paused": True,
+        }
+        apply_report(
+            fix,
+            EngineReport(
+                stage="Verify",
+                step=FixStep.VERIFY,
+                ending=Ending.OUT_OF_TIME,
+                summary="Stopped at time limit.",
+                candidates=[
+                    {
+                        "candidate_id": str(winner.id),
+                        "outcome": CandidateOutcome.FINALIST,
+                    }
+                ],
+                checkpoint=ckpt_2,
+            ),
+        )
+        winner.refresh_from_db()
+        pending.refresh_from_db()
+        pending_ver.refresh_from_db()
+        fix.refresh_from_db()
+        assert fix.state == AgentFixRun.State.OUT_OF_TIME
+        assert winner.outcome == CandidateOutcome.WINNER
+        assert pending.outcome == CandidateOutcome.PENDING
+        assert pending_ver.deleted is False
+        assert fix.engine_notes["_checkpoint"] == ckpt_2
+        assert "checkpoint" not in (fix.report or {})
+
+        # User detail read never leaks internal checkpoint
+        detail = browser_client.get(f"{BASE}/{fix.id}/")
+        assert detail.status_code == 200
+        assert "checkpoint" not in (detail.data.get("report") or {})
+        assert "_checkpoint" not in str(detail.data)
+        assert detail.data["state"] == AgentFixRun.State.OUT_OF_TIME
+
+        # Private variation rows stay protected while paused with closed_as=""
+        suite = HarnessSuiteVersion.no_workspace_objects.create(
+            job=environment,
+            organization=fix.organization,
+            workspace=fix.workspace,
+            status=VersionStatus.ACTIVE,
+            origin=VersionOrigin.FIX,
+            hash=f"fix-suite-{fix.id.hex}",
+            hash_kind=HashKind.TREE_V1,
+            archive_object_key="",
+            archive_sha256="",
+            archive_size=0,
+            fix_run=fix,
+            documents={"variations": {"var-1": "s1"}},
+        )
+        AgentFixRun.no_workspace_objects.filter(id=fix.id).update(suite_version=suite)
+        with patch(
+            "simulate.services.agent_fix_sweep.drop_variation_rows"
+        ) as drop_mock:
+            sweep_variation_rows(timezone.now())
+        drop_mock.assert_not_called()
+
+        # Continue in place -> engine_brief receives checkpoint & launch >= 1
+        with patch("simulate.services.agent_fix_runs.require_agent_fix_usage"):
+            resumed = continue_fix_run(fix, extra_minutes=30, user=user)
+        brief = engine_brief(resumed)
+        assert brief.checkpoint == ckpt_2
+        assert brief.launch is not None and brief.launch >= 1
+        assert callable(drop_variation_rows)
+
+    def test_inplace_resume_anchors_deadlines_attempts_check_runs_and_workflow_segments(
+        self,
+        source_run,
+        user,
+        temporal,
+        settings,
+        any_suite_may_launch,
+    ):
+        from simulate.services.agent_fix_sandbox import claim
+
+        settings.AGENT_FIX_MAX_SANDBOX_ATTEMPTS = 2
+        now = timezone.now()
+        fix = _fix_run(
+            source_run,
+            state=AgentFixRun.State.RUNNING,
+            budget_usd=15.0,
+            created_by=user,
+        )
+        completed_base = _check(fix, label="baseline-r1")
+        HostedHarnessJob.no_workspace_objects.filter(id=completed_base.id).update(
+            state=HostedHarnessJob.State.COMPLETED,
+            agent_version_id=fix.base_agent_version_id,
+            environment_version_id=fix.environment.environment_version_id,
+            suite_version_id=fix.source_run.suite_version_id,
+        )
+        paused_check = _check(fix, label="c1-held")
+        AgentFixRun.no_workspace_objects.filter(id=fix.id).update(
+            created_at=now - timedelta(hours=10),
+            started_at=now - timedelta(hours=5),
+            sandbox_attempt=2,
+        )
+        # Close into OUT_OF_TIME -> cancels open c1-held check run (CLEANING_UP)
+        close_fix_run(fix.id, AgentFixRun.State.OUT_OF_TIME)
+        paused_check.refresh_from_db()
+        assert paused_check.state == HostedHarnessJob.State.CLEANING_UP
+        assert paused_check.cancel_requested_at is not None
+
+        fix.refresh_from_db()
+        with (
+            patch("simulate.services.agent_fix_runs.require_agent_fix_usage"),
+            TestCase.captureOnCommitCallbacks(execute=True),
+        ):
+            resumed = continue_fix_run(fix, extra_minutes=30, user=user)
+
+        # Queued deadline is anchored at queued_at, not 10h ago
+        assert queue_deadline(resumed) > now + timedelta(minutes=25)
+        assert resumed.engine_notes["sandbox_attempt_base"] == 2
+        assert resumed.engine_notes["resume_segment"] == 1
+
+        # claim() keeps original started_at (5h ago) while anchoring segment_started_at = now
+        assert claim(str(resumed.id)) is None
+        resumed.refresh_from_db()
+        assert resumed.state == AgentFixRun.State.RUNNING
+        assert resumed.started_at < now - timedelta(hours=4)
+        assert "segment_started_at" in resumed.engine_notes
+        assert (
+            now + timedelta(minutes=28)
+            <= fix_deadline(resumed)
+            <= now + timedelta(minutes=32)
+        )
+
+        # Sandbox attempt budget resets relative to sandbox_attempt_base (attempt 3 OK, 4 ends)
+        AgentFixRun.no_workspace_objects.filter(id=resumed.id).update(sandbox_attempt=3)
+        assert claim(str(resumed.id)) is None
+        AgentFixRun.no_workspace_objects.filter(id=resumed.id).update(sandbox_attempt=4)
+        assert claim(str(resumed.id)) is not None
+        resumed.refresh_from_db()
+        assert resumed.state == AgentFixRun.State.FAILED
+        assert resumed.failure["code"] == "fix_engine_died"
+
+        # Bring back to RUNNING in segment 1 to test check_runs and stop signal
+        AgentFixRun.no_workspace_objects.filter(id=resumed.id).update(
+            state=AgentFixRun.State.RUNNING, sandbox_attempt=3
+        )
+        resumed.refresh_from_db()
+        reused_base = start_check_run(
+            resumed,
+            CheckRunRequest(
+                label="baseline-r1",
+                agent_version_id=resumed.base_agent_version_id,
+                scenario_keys=[KEYS[0]],
+                trials=1,
+                repeat=1,
+            ),
+        )
+        assert reused_base.id == completed_base.id
+
+        fresh_held = start_check_run(
+            resumed,
+            CheckRunRequest(
+                label="c1-held",
+                agent_version_id=resumed.base_agent_version_id,
+                scenario_keys=[KEYS[0]],
+                trials=1,
+                repeat=1,
+            ),
+        )
+        assert fresh_held.id != paused_check.id
+        assert fresh_held.fix_label == "c1-held"
+        assert fresh_held.idempotency_key == run_idempotency_key(
+            resumed.environment, f"fix:{resumed.id}:c1-held:r1"
+        )
+
+        with TestCase.captureOnCommitCallbacks(execute=True):
+            request_stop(resumed)
+        temporal.cancel.assert_called_once_with(str(resumed.id), segment=1)
+
+    def test_issue_epoch_continuable_and_state_filter_out_of_time(
+        self,
+        browser_client,
+        entitled,
+        environment,
+        source_run,
+        user,
+        organization,
+    ):
+        from simulate.selectors.agent_fix_issue import _epoch_view
+        from simulate.serializers.agent_fix_issue import AgentFixIssueEpochSerializer
+
+        fix = _fix_run(source_run, state=AgentFixRun.State.OUT_OF_TIME, created_by=user)
+        serialized = AgentFixIssueEpochSerializer(_epoch_view(fix)).data
+        assert serialized["continuable"] is True
+        assert serialized["state"] == "out_of_time"
+
+        listed = browser_client.get(
+            f"{BASE}/?environment_id={environment.id}&state=out_of_time"
+        )
+        assert listed.status_code == 200
+        assert [row["id"] for row in listed.data["results"]] == [str(fix.id)]
+
+        # Filter out_of_time also integrates with recheck_preview cleanly when winner exists
+        _attach_winner(fix, environment)
+        v2 = _add_candidate_version(environment, description="v2 moved")
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+            agent_version=v2
+        )
+        fix.refresh_from_db()
+        assert recheck_preview(fix) is not None
 
 
 class TestStaleRecheckAndDisposition:

@@ -17,7 +17,12 @@ from django.utils import timezone
 
 from simulate.models import AgentFixRun, HostedHarnessScenario
 from simulate.models.harness_versioning import VersionOrigin
-from simulate.selectors.agent_fix import fix_deadline, queue_deadline
+from simulate.selectors.agent_fix import (
+    fix_deadline,
+    parse_note_datetime,
+    queue_deadline,
+    resume_segment,
+)
 from simulate.services.agent_fix_runs import close_fix_run, drop_variation_rows
 from simulate.services.agent_fix_sandbox import release
 from simulate.temporal.client import agent_fix_workflow_running
@@ -86,7 +91,15 @@ def _active_fix_runs(created_by: datetime) -> Iterator[AgentFixRun]:
         AgentFixRun.no_workspace_objects.filter(
             state__in=AgentFixRun.ACTIVE_STATES, created_at__lte=created_by
         )
-        .only("id", "created_at", "started_at", "state", "request", "environment_id")
+        .only(
+            "id",
+            "created_at",
+            "started_at",
+            "state",
+            "request",
+            "engine_notes",
+            "environment_id",
+        )
         .order_by("created_at", "id")
     )
     after = Q()
@@ -116,7 +129,10 @@ def sweep_variation_rows(now: datetime) -> int:
         created_at__gt=OuterRef("created_at"),
     )
     closed = (
-        AgentFixRun.no_workspace_objects.exclude(state__in=AgentFixRun.ACTIVE_STATES)
+        AgentFixRun.no_workspace_objects.exclude(
+            Q(state__in=AgentFixRun.ACTIVE_STATES)
+            | (Q(state__in=AgentFixRun.PAUSE_STATES) & Q(closed_as=""))
+        )
         .filter(
             suite_version__origin=VersionOrigin.FIX,
             finished_at__gte=now - CLEANUP_WINDOW,
@@ -175,16 +191,26 @@ def sweep_variation_rows(now: datetime) -> int:
 
 def _ending(fix_run: AgentFixRun, now: datetime) -> Closing | None:
     """How a fix that nothing drives ends, or None while its workflow still drives it."""
+    queued_at = parse_note_datetime(fix_run.engine_notes, "queued_at")
+    if queued_at is not None and (now - queued_at) < START_GRACE:
+        return None
     grace = timedelta(seconds=settings.AGENT_FIX_TOKEN_GRACE_SECONDS)
     # Past its deadline and the engine's grace, a fix is over even when a stuck
     # workflow still counts as running. A queued fix's deadline is the end of its wait.
     queued = fix_run.state == AgentFixRun.State.QUEUED
     deadline = queue_deadline(fix_run) if queued else fix_deadline(fix_run)
     overdue = now >= deadline + grace
-    if not overdue and agent_fix_workflow_running(str(fix_run.id)):
+    segment = resume_segment(fix_run)
+    if not overdue and (
+        agent_fix_workflow_running(str(fix_run.id), segment=segment)
+        if segment > 0
+        else agent_fix_workflow_running(str(fix_run.id))
+    ):
         return None
     if fix_run.state == AgentFixRun.State.STOPPING:
         return AgentFixRun.State.STOPPED, None
     if fix_run.state == AgentFixRun.State.QUEUED:
         return AgentFixRun.State.FAILED, _NOT_SCHEDULED
-    return AgentFixRun.State.FAILED, _LATE if overdue else _LOST
+    if overdue:
+        return AgentFixRun.State.OUT_OF_TIME, _LATE
+    return AgentFixRun.State.FAILED, _LOST

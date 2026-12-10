@@ -435,6 +435,7 @@ def test_launch_past_the_deadline_closes_the_run(fix_run, provider):
 
     fix_run.refresh_from_db()
     assert launched.observation == Observation.ENDED
+    assert fix_run.state == AgentFixRun.State.OUT_OF_TIME
     assert fix_run.failure["code"] == "fix_deadline"
     assert provider.specs == []
 
@@ -644,7 +645,7 @@ def test_an_engine_silent_past_the_report_timeout_is_gone(fix_run, provider):
     assert observe(str(fix_run.id), launched.command_id) == Observation.ENGINE_GONE
 
 
-def test_the_deadline_closes_the_run_as_failed(fix_run, provider):
+def test_the_deadline_closes_the_run_as_out_of_time(fix_run, provider):
     launched = launch(str(fix_run.id))
     AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(
         started_at=timezone.now() - timedelta(minutes=61)
@@ -652,7 +653,7 @@ def test_the_deadline_closes_the_run_as_failed(fix_run, provider):
 
     assert observe(str(fix_run.id), launched.command_id) == Observation.ENDED
     fix_run.refresh_from_db()
-    assert fix_run.state == AgentFixRun.State.FAILED
+    assert fix_run.state == AgentFixRun.State.OUT_OF_TIME
     assert fix_run.failure["code"] == "fix_deadline"
     assert fix_run.token_hash == ""
 

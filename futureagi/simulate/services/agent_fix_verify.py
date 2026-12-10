@@ -476,7 +476,7 @@ def start_recheck_fix_run(
     """
     if original.state not in (
         AgentFixRun.State.READY,
-        AgentFixRun.State.OUT_OF_BUDGET,
+        *AgentFixRun.PAUSE_STATES,
     ):
         raise HostedHarnessError(
             "fix_recheck_not_ready",

@@ -264,6 +264,7 @@ describe("a launched epoch", () => {
     ["no_improvement", "No safe improvement", /Nothing changed/],
     ["not_reproduced", "Could not reproduce", /did not fail often enough/],
     ["out_of_budget", "Stopped at budget", /larger budget/],
+    ["out_of_time", "Stopped at time limit", /longer time limit/],
     ["stopped", "Stopped", /was stopped before any candidate ran/],
     ["too_few_cases", "Too few failing scenarios", /pick other traces/],
   ])("%s reads as %s and offers Run Epoch again", (state, label, text) => {
@@ -332,6 +333,7 @@ describe("a launched epoch", () => {
       "not_reproduced",
       "too_few_cases",
       "out_of_budget",
+      "out_of_time",
       "stopped",
       "failed",
     ].map((state) => epochIcon(launched({ state })).icon);
@@ -347,6 +349,7 @@ describe("a launched epoch", () => {
       "no_improvement",
       "not_reproduced",
       "out_of_budget",
+      "out_of_time",
       "stopped",
       "too_few_cases",
       "failed",
@@ -367,3 +370,20 @@ describe("a launched epoch", () => {
     }
   });
 });
+
+
+  it("offers primary continue action on paused continuable epochs", () => {
+    const budgetPaused = launched({ state: "out_of_budget", continuable: true });
+    expect(primaryAction(budgetPaused)).toEqual({
+      kind: "continue",
+      label: "Continue epoch",
+    });
+    expect(epochSentence(budgetPaused)).toMatch(/Add credits or time to continue/);
+
+    const timePaused = launched({ state: "out_of_time", continuable: true });
+    expect(primaryAction(timePaused)).toEqual({
+      kind: "continue",
+      label: "Extend & continue",
+    });
+    expect(epochSentence(timePaused)).toMatch(/Add time to continue/);
+  });

@@ -19,6 +19,7 @@ from typing import Any
 import structlog
 from django.conf import settings
 from django.db import InterfaceError, OperationalError, transaction
+from django.db.models import Q
 from django.utils import timezone
 from minio.error import S3Error
 from urllib3.exceptions import HTTPError
@@ -181,7 +182,16 @@ def _advance(fix_run_id: str) -> VariationsStep:
     variations = written_variations(fix_run.suite_version)
     run = (
         HostedHarnessJob.no_workspace_objects.filter(
-            fix_run=fix_run, fix_label=VARIATIONS_LABEL
+            fix_run=fix_run, fix_label=VARIATIONS_LABEL, deleted=False
+        )
+        .exclude(
+            Q(
+                state__in=(
+                    HostedHarnessJob.State.CANCELED,
+                    HostedHarnessJob.State.CLEANING_UP,
+                )
+            )
+            | Q(cancel_requested_at__isnull=False)
         )
         .order_by("-created_at")
         .first()

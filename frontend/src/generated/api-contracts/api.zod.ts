@@ -60744,14 +60744,17 @@ export const simulateApiAgentFixEngineReportBodyLostModelsItemMax = 200;
 export const simulateApiAgentFixEngineReportBodyLostModelsDefault = [];
 export const simulateApiAgentFixEngineReportBodyLostModelsMax = 50;
 
-export const simulateApiAgentFixEngineReportBodyStoppedAtBudgetTriedMin = 0;
+export const simulateApiAgentFixEngineReportBodyStoppedAtBudgetOneTriedMin = 0;
 
-export const simulateApiAgentFixEngineReportBodyStoppedAtBudgetOfMin = 0;
+export const simulateApiAgentFixEngineReportBodyStoppedAtBudgetOneOfMin = 0;
 
 export const SimulateApiAgentFixEngineReportBody = zod.object({
   stage: zod.string().min(1).max(simulateApiAgentFixEngineReportBodyStageMax),
   step: zod
-    .enum(["variations", "reproduce", "search", "verify", "done"])
+    .union([
+      zod.enum(["variations", "reproduce", "search", "verify", "done"]),
+      zod.null(),
+    ])
     .optional(),
   plan: zod
     .object({
@@ -60860,12 +60863,16 @@ export const SimulateApiAgentFixEngineReportBody = zod.object({
     )
     .default(simulateApiAgentFixEngineReportBodyCandidatesDefault),
   ending: zod
-    .enum([
-      "ready",
-      "no_improvement",
-      "not_reproduced",
-      "out_of_budget",
-      "failed",
+    .union([
+      zod.enum([
+        "ready",
+        "no_improvement",
+        "not_reproduced",
+        "out_of_budget",
+        "out_of_time",
+        "failed",
+      ]),
+      zod.null(),
     ])
     .optional(),
   summary: zod
@@ -60883,7 +60890,7 @@ export const SimulateApiAgentFixEngineReportBody = zod.object({
         .max(simulateApiAgentFixEngineReportBodyFailureMessageMax),
     })
     .optional(),
-  winner_candidate_id: zod.string().uuid().optional(),
+  winner_candidate_id: zod.union([zod.string().uuid(), zod.null()]).optional(),
   flaky_protected: zod
     .array(
       zod.object({
@@ -60906,17 +60913,21 @@ export const SimulateApiAgentFixEngineReportBody = zod.object({
     )
     .max(simulateApiAgentFixEngineReportBodyLostModelsMax)
     .default(simulateApiAgentFixEngineReportBodyLostModelsDefault),
-  last_error: zod.string().optional(),
+  last_error: zod.union([zod.string(), zod.null()]).optional(),
   stopped_at_budget: zod
-    .object({
-      tried: zod
-        .number()
-        .min(simulateApiAgentFixEngineReportBodyStoppedAtBudgetTriedMin),
-      of: zod
-        .number()
-        .min(simulateApiAgentFixEngineReportBodyStoppedAtBudgetOfMin),
-    })
+    .union([
+      zod.object({
+        tried: zod
+          .number()
+          .min(simulateApiAgentFixEngineReportBodyStoppedAtBudgetOneTriedMin),
+        of: zod
+          .number()
+          .min(simulateApiAgentFixEngineReportBodyStoppedAtBudgetOneOfMin),
+      }),
+      zod.null(),
+    ])
     .optional(),
+  checkpoint: zod.union([zod.object({}).passthrough(), zod.null()]).optional(),
 });
 
 export const SimulateApiAgentFixEngineReportResponse = zod.object({
@@ -61034,6 +61045,7 @@ export const SimulateApiAgentFixIssuesListResponse = zod.object({
             ]),
             failure_code: zod.union([zod.string().min(1), zod.null()]),
             retryable: zod.boolean(),
+            continuable: zod.boolean(),
             limited_validation: zod.boolean(),
             pull_request_url: zod.union([zod.string().min(1), zod.null()]),
           }),
@@ -61394,6 +61406,7 @@ export const SimulateApiAgentFixIssuesReadResponse = zod.object({
       ]),
       failure_code: zod.union([zod.string().min(1), zod.null()]),
       retryable: zod.boolean(),
+      continuable: zod.boolean(),
       limited_validation: zod.boolean(),
       pull_request_url: zod.union([zod.string().min(1), zod.null()]),
     }),
@@ -61959,6 +61972,7 @@ export const SimulateApiAgentFixIssuesStopResponse = zod.object({
       ]),
       failure_code: zod.union([zod.string().min(1), zod.null()]),
       retryable: zod.boolean(),
+      continuable: zod.boolean(),
       limited_validation: zod.boolean(),
       pull_request_url: zod.union([zod.string().min(1), zod.null()]),
     }),
@@ -62377,7 +62391,7 @@ export const SimulateApiAgentFixRunsListQueryParams = zod.object({
     .min(1)
     .optional()
     .describe(
-      "Comma-separated fix states to list, any of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, stopped, failed, too_few_cases.",
+      "Comma-separated fix states to list, any of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, out_of_time, stopped, failed, too_few_cases.",
     ),
 });
 
@@ -62516,6 +62530,7 @@ export const SimulateApiAgentFixRunsListResponse = zod.object({
           "no_improvement",
           "not_reproduced",
           "out_of_budget",
+          "out_of_time",
           "stopped",
           "failed",
           "too_few_cases",
@@ -63808,6 +63823,7 @@ export const SimulateApiAgentFixRunsReadResponse = zod.object({
       "no_improvement",
       "not_reproduced",
       "out_of_budget",
+      "out_of_time",
       "stopped",
       "failed",
       "too_few_cases",
@@ -64351,21 +64367,37 @@ export const SimulateApiAgentFixRunsCandidatesPullRequestResponse = zod.object({
 });
 
 /**
- * Continue an out-of-budget Epoch with a higher total lineage budget.
+ * Resume a paused Epoch in place with added credits or time.
  */
 export const SimulateApiAgentFixRunsContinueRunParams = zod.object({
   id: zod.string(),
 });
 
-export const simulateApiAgentFixRunsContinueRunBodyBudgetCreditsMax = 50000;
+export const simulateApiAgentFixRunsContinueRunBodyBudgetCreditsOneMax = 50000;
+
+export const simulateApiAgentFixRunsContinueRunBodyExtraMinutesOneMax = 1440;
 
 export const simulateApiAgentFixRunsContinueRunBodyNotifyMeDefault = false;
 
 export const SimulateApiAgentFixRunsContinueRunBody = zod.object({
   budget_credits: zod
-    .number()
-    .min(1)
-    .max(simulateApiAgentFixRunsContinueRunBodyBudgetCreditsMax),
+    .union([
+      zod
+        .number()
+        .min(1)
+        .max(simulateApiAgentFixRunsContinueRunBodyBudgetCreditsOneMax),
+      zod.null(),
+    ])
+    .optional(),
+  extra_minutes: zod
+    .union([
+      zod
+        .number()
+        .min(1)
+        .max(simulateApiAgentFixRunsContinueRunBodyExtraMinutesOneMax),
+      zod.null(),
+    ])
+    .optional(),
   notify_me: zod
     .boolean()
     .default(simulateApiAgentFixRunsContinueRunBodyNotifyMeDefault),
@@ -64510,6 +64542,7 @@ export const SimulateApiAgentFixRunsDispositionResponse = zod.object({
       "no_improvement",
       "not_reproduced",
       "out_of_budget",
+      "out_of_time",
       "stopped",
       "failed",
       "too_few_cases",
@@ -65333,6 +65366,7 @@ export const SimulateApiAgentFixRunsStopResponse = zod.object({
       "no_improvement",
       "not_reproduced",
       "out_of_budget",
+      "out_of_time",
       "stopped",
       "failed",
       "too_few_cases",
@@ -65781,6 +65815,7 @@ export const SimulateApiAgentFixRunsVerdictResponse = zod.object({
     "no_improvement",
     "not_reproduced",
     "out_of_budget",
+    "out_of_time",
     "stopped",
     "failed",
     "too_few_cases",
@@ -65795,6 +65830,7 @@ export const SimulateApiAgentFixRunsVerdictResponse = zod.object({
       "no_improvement",
       "not_reproduced",
       "out_of_budget",
+      "out_of_time",
       "failed",
     ]),
     zod.null(),
