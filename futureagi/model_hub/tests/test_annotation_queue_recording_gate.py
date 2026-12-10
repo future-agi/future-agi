@@ -20,6 +20,8 @@ import json
 import uuid
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from rest_framework import status
 
 from model_hub.models.annotation_queues import AnnotationQueue, QueueItem
@@ -41,6 +43,9 @@ from model_hub.utils.annotation_queue_helpers import (
     SourceRecordingGate,
     SourceRecordingsUnavailable,
 )
+from simulate.models import RunTest
+from tracer.models.trace import Trace
+from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
 from tracer.services.clickhouse.v2.span_reader import CHSpan
 from tracer.services.simulation_visibility import (
     RESOURCE_MARK_KEY,
@@ -563,3 +568,174 @@ def test_a_kept_items_preview_keeps_its_urls(source_type, monkeypatch):
 
     assert gate.serve(item, content) is content
     assert gate.preview(item, dict(preview)) == preview
+
+
+class _PageReaderCM(_ReaderCM):
+    """The trace store's reader holding several spans, each read by its id."""
+
+    def __init__(self, spans):
+        super().__init__(None)
+        self._by_id = {str(span.id): span for span in spans}
+
+    def get(self, span_id, *, project_id=None, project_ids=None):
+        self.get_calls.append(str(span_id))
+        span = self._by_id.get(str(span_id))
+        if span is None:
+            return None
+        if project_ids is not None and str(span.project_id) not in project_ids:
+            return None
+        return span
+
+    def list_by_ids(self, span_ids, *, project_id=None, **_):
+        found = [self._by_id.get(str(span_id)) for span_id in span_ids]
+        return [
+            span
+            for span in found
+            if span is not None
+            and (project_id is None or str(span.project_id) == str(project_id))
+        ]
+
+
+def _seed_page(auth_client, organization, workspace, monkeypatch, name, size, call):
+    """A queue of ``size`` span items, each on a trace of its own and linked to
+    ``call``, with the trace store stood in for. Returns the queue and the
+    evidence statements sent."""
+    project = _make_project(organization=organization, workspace=workspace)
+    attributes = _with_docs(linked_attributes(call.id))
+    spans = [
+        CHSpan(
+            **{
+                **_make_chspan(project_id=project.id).__dict__,
+                "observation_type": "conversation",
+                "input": json.dumps(f"Replay at {RECORDING_URL}"),
+                "attrs_string": dict(attributes),
+                "attrs_number": {},
+                "attrs_bool": {},
+                "attributes_extra": "{}",
+                "resource_attrs": json.dumps({}),
+            }
+        )
+        for _ in range(size)
+    ]
+    sent: list = []
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.get_reader", lambda: _PageReaderCM(spans)
+    )
+    monkeypatch.setattr(
+        "tracer.services.simulation_recordings.evidence_execute",
+        evidence_execute_for(
+            {str(span.trace_id): [(dict(attributes), {}, None)] for span in spans},
+            sent=sent,
+        ),
+    )
+    queue = AnnotationQueue.objects.get(pk=_create_queue(auth_client, name=name))
+    for span in spans:
+        QueueItem.objects.create(
+            queue=queue,
+            source_type=QueueItemSourceType.OBSERVATION_SPAN.value,
+            observation_span_id=span.id,
+            organization=organization,
+            workspace=workspace,
+            project=project,
+            status=QueueItemStatus.PENDING.value,
+        )
+    return queue, sent
+
+
+def _list_page(auth_client, queue):
+    """The rows the item list serves for ``queue`` and the statements the
+    request sent to Postgres."""
+    with CaptureQueriesContext(connection) as captured:
+        response = auth_client.get(f"{QUEUE_URL}{queue.id}/items/")
+    assert response.status_code == status.HTTP_200_OK, response.data
+    data = _unwrap(response.data)
+    rows = data["results"] if isinstance(data, dict) else data
+    return rows, [query["sql"] for query in captured.captured_queries]
+
+
+def test_the_item_list_reads_the_traces_of_a_page_at_once(
+    auth_client, organization, workspace, monkeypatch
+):
+    call = linked_call(organization, workspace, "traces")
+    trace_table = f'"{Trace._meta.db_table}"'
+    run_table = f'"{RunTest._meta.db_table}"'
+    counts = {}
+    for size in (2, 5):
+        queue, sent = _seed_page(
+            auth_client,
+            organization,
+            workspace,
+            monkeypatch,
+            f"Page of {size}",
+            size,
+            call,
+        )
+
+        rows, statements = _list_page(auth_client, queue)
+
+        assert len(rows) == size
+        for row in rows:
+            assert "://" not in _text(row["source_preview"])
+        counts[size] = {
+            "trace rows": sum(trace_table in sql for sql in statements),
+            "evidence statements": len(sent),
+            "organization checks": sum(run_table in sql for sql in statements),
+        }
+
+    # A page costs what a page costs, not what each of its items costs: the
+    # trace rows are one query, the evidence is the batched read's statements,
+    # and the organization is checked once. Per-item reads of the trace row (the
+    # trace row count) or of the evidence (the evidence statement count) fail
+    # the equality, as 5 items then cost more than 2.
+    assert counts[2] == counts[5]
+    assert counts[5]["trace rows"] == 1
+    assert counts[5]["evidence statements"] > 0
+
+
+def test_the_item_list_preview_is_scrubbed_when_the_verdict_runs_out_of_time(
+    seed, auth_client, organization, workspace, monkeypatch
+):
+    call = linked_call(organization, workspace, "traces")
+    queue, _, _, _ = seed(
+        "span", _with_docs(linked_attributes(call.id)), resources=RESOURCES
+    )
+    asked: list = []
+
+    def out_of_time(*_args, **_kwargs):
+        asked.append(1)
+        raise ReadDeadlineExceeded("read deadline exceeded")
+
+    monkeypatch.setattr(
+        "tracer.services.simulation_recordings.evidence_execute", out_of_time
+    )
+    # The gate cannot tell its two modes apart from the response (a gate that
+    # raises is caught where the preview is served, and serves the same scrubbed
+    # preview), so the list's gate is recorded as it is built.
+    built: list = []
+
+    class _RecordedGate(SourceRecordingGate):
+        def __init__(self, **kwargs):
+            built.append(kwargs)
+            super().__init__(**kwargs)
+
+    monkeypatch.setattr(
+        "model_hub.serializers.annotation_queues.SourceRecordingGate", _RecordedGate
+    )
+
+    # The list does not fail (a gate that let the error out answers 500, which
+    # the status assertion in the helper catches), and the preview, which
+    # quotes the input holding a recording URL, holds no URL at all (a list
+    # that served the preview ungated fails the last assertion).
+    preview = _listed_preview(auth_client, queue)
+
+    assert asked
+    assert preview["name"]
+    assert "://" not in _text(preview)
+    # The list builds one gate, in withhold mode with the list's wall: a gate
+    # built in raise mode, or with the default evidence wall, fails here.
+    assert built == [
+        {
+            "unavailable": "withhold",
+            "wall_ms": helpers.SOURCE_RECORDING_LIST_WALL_MS,
+        }
+    ]
