@@ -1,0 +1,516 @@
+"""Annotation queues serve a span or trace as the trace and span details do.
+
+A queue item that names a span, or a trace, of a simulated call is served
+(queue export, annotate-detail and its preview, the content reads behind them)
+without the call's recordings, and with no URL at all, where the call's run
+keeps none; where the run keeps them it is served with them. The trace is
+decided by every row of it (the evidence read), a mark or run reference held
+only in resource attributes included, and the resource attributes the content
+serves are served as the rest of the span is. A read that reaches no verdict
+serves nothing: the single-item read and the export are unavailable, and the
+dataset export reads the item withheld.
+
+The trace store is stood in for (its reader and its evidence read), as the
+other recording tests stand it in.
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+
+import pytest
+from rest_framework import status
+
+from model_hub.models.annotation_queues import AnnotationQueue, QueueItem
+from model_hub.models.choices import QueueItemSourceType, QueueItemStatus
+from model_hub.tests.test_annotation_advanced_api import QUEUE_URL, _create_queue
+from model_hub.tests.test_ch25_annotation_collector_source_resolution import (
+    _make_chspan,
+    _make_project,
+    _ReaderCM,
+)
+from model_hub.tests.test_eval_playground_call_recording_gate import (
+    NO_RECORDING_LEVELS,
+    RECORDING_LEVELS,
+    RECORDING_URL,
+    evidence_execute_for,
+)
+from model_hub.utils import annotation_queue_helpers as helpers
+from model_hub.utils.annotation_queue_helpers import (
+    SourceRecordingGate,
+    SourceRecordingsUnavailable,
+)
+from tracer.services.clickhouse.v2.span_reader import CHSpan
+from tracer.services.simulation_visibility import (
+    RESOURCE_MARK_KEY,
+    SIMULATION_RUN_ID_KEY,
+)
+from tracer.tests.test_recording_responses_tracer import DOCS_URL, _with_docs
+from tracer.tests.test_recording_trace_detail_parity import (
+    RUN_TEST_ID_KEY,
+    _marked,
+    _run,
+)
+from tracer.tests.test_simulation_call_recordings import (
+    ALL_URLS,
+    linked_attributes,
+    linked_call,
+)
+
+pytestmark = pytest.mark.django_db
+
+KINDS = ("span", "trace")
+SURFACES = ("content", "export", "detail")
+# An ordinary URL a collector's resource attributes hold.
+ENDPOINT_URL = "https://collector.example.test/v1/traces"
+RESOURCES = {"service.name": "voice-agent", "collector.endpoint": ENDPOINT_URL}
+
+
+def _unkept_run(organization, workspace):
+    """The test execution of a run that keeps no recordings."""
+    return _run(organization, workspace, "traces")[1]
+
+
+@pytest.fixture
+def seed(auth_client, organization, workspace, monkeypatch):
+    """Stand in for the trace store with one voice span and seed a queue with
+    one item that names it (``kind`` ``span``) or its trace (``trace``).
+
+    ``attributes`` are the span's attributes, ``resources`` its resource
+    attributes; the evidence read of its trace answers from the same
+    attributes and from ``evidence_resources`` (the resources by default),
+    and from ``other_rows`` too, the attributes of the other spans of the
+    trace. Returns the queue, the item, the span and the evidence statements
+    sent.
+    """
+
+    def build(
+        kind, attributes, resources=None, evidence_resources="same", other_rows=()
+    ):
+        project = _make_project(organization=organization, workspace=workspace)
+        span = _make_chspan(project_id=project.id)
+        span = CHSpan(
+            **{
+                **span.__dict__,
+                "observation_type": "conversation",
+                # The grid preview quotes the start of the input.
+                "input": json.dumps(f"Replay at {RECORDING_URL}"),
+                "attrs_string": dict(attributes),
+                "attrs_number": {},
+                "attrs_bool": {},
+                "attributes_extra": "{}",
+                "resource_attrs": json.dumps(resources or {}),
+            }
+        )
+        held = resources if evidence_resources == "same" else evidence_resources
+        sent: list = []
+        monkeypatch.setattr(
+            "tracer.services.clickhouse.v2.get_reader", lambda: _ReaderCM(span)
+        )
+        monkeypatch.setattr(
+            "tracer.services.simulation_recordings.evidence_execute",
+            evidence_execute_for(
+                {
+                    str(span.trace_id): [
+                        (dict(attributes), {}, held),
+                        *((dict(row), {}, None) for row in other_rows),
+                    ]
+                },
+                sent=sent,
+            ),
+        )
+        queue = AnnotationQueue.objects.get(pk=_create_queue(auth_client))
+        identity = (
+            {"observation_span_id": span.id}
+            if kind == "span"
+            else {"trace_id": span.trace_id}
+        )
+        item = QueueItem.objects.create(
+            queue=queue,
+            source_type=(
+                QueueItemSourceType.OBSERVATION_SPAN.value
+                if kind == "span"
+                else QueueItemSourceType.TRACE.value
+            ),
+            organization=organization,
+            workspace=workspace,
+            project=project,
+            status=QueueItemStatus.PENDING.value,
+            **identity,
+        )
+        return queue, item, span, sent
+
+    return build
+
+
+def _text(value):
+    return json.dumps(value, default=str)
+
+
+def _unwrap(data):
+    return data.get("result", data) if isinstance(data, dict) else data
+
+
+def _export(auth_client, queue):
+    response = auth_client.get(f"{QUEUE_URL}{queue.id}/export/")
+    assert response.status_code == status.HTTP_200_OK, response.data
+    (row,) = _unwrap(response.data)
+    return row["source"]
+
+
+def _annotate_detail(auth_client, queue, item):
+    response = auth_client.get(
+        f"{QUEUE_URL}{queue.id}/items/{item.id}/annotate-detail/"
+    )
+    assert response.status_code == status.HTTP_200_OK, response.data
+    return _unwrap(response.data)["item"]
+
+
+def _served(surface, auth_client, queue, item):
+    """What ``surface`` serves of ``item``, as text: the content read, the
+    queue export's source, or annotate-detail's content with its preview."""
+    if surface == "content":
+        return _text(helpers.resolve_source_content(item))
+    if surface == "export":
+        return _text(_export(auth_client, queue))
+    detail = _annotate_detail(auth_client, queue, item)
+    return _text([detail["source_content"], detail["source_preview"]])
+
+
+def _assert_withheld(text):
+    for url in ALL_URLS:
+        assert url not in text
+    # Served in strict mode: no URL at all, the ordinary ones included.
+    assert "://" not in text
+    assert "customer-ended-call" in text
+
+
+def _assert_served(text):
+    for url in ALL_URLS:
+        assert url in text
+    assert DOCS_URL in text
+
+
+@pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
+@pytest.mark.parametrize("surface", SURFACES)
+@pytest.mark.parametrize("kind", KINDS)
+def test_an_item_of_a_run_that_keeps_no_recordings_is_served_without_them(
+    seed, auth_client, organization, workspace, kind, surface, level
+):
+    call = linked_call(organization, workspace, level)
+    queue, item, _, _ = seed(
+        kind, _with_docs(linked_attributes(call.id)), resources=RESOURCES
+    )
+
+    _assert_withheld(_served(surface, auth_client, queue, item))
+
+
+# Controls, which pass before the gate too and pin that it withholds only where
+# the run keeps none: this test, the next, and the one on a run named in the
+# resources that keeps them.
+@pytest.mark.parametrize("level", RECORDING_LEVELS)
+@pytest.mark.parametrize("surface", SURFACES)
+@pytest.mark.parametrize("kind", KINDS)
+def test_an_item_of_a_run_that_keeps_recordings_is_served_with_them(
+    seed, auth_client, organization, workspace, kind, surface, level
+):
+    call = linked_call(organization, workspace, level)
+    queue, item, _, _ = seed(
+        kind, _with_docs(linked_attributes(call.id)), resources=RESOURCES
+    )
+
+    text = _served(surface, auth_client, queue, item)
+
+    _assert_served(text)
+    assert ENDPOINT_URL in text
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+@pytest.mark.parametrize("kind", KINDS)
+def test_an_item_that_links_no_call_is_served_as_it_is(
+    seed, auth_client, organization, workspace, kind, surface
+):
+    # The organization has a call, so the trace is read, and names none.
+    linked_call(organization, workspace, "traces")
+    queue, item, _, _ = seed(kind, _with_docs(linked_attributes(None)))
+
+    _assert_served(_served(surface, auth_client, queue, item))
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_trace_marked_only_in_its_resources_is_withheld_too(
+    seed, auth_client, organization, workspace, kind, surface
+):
+    # No span attribute links a call or marks the span; the mark and the run
+    # it names are held in the resource attributes only.
+    execution = _unkept_run(organization, workspace)
+    resources = _marked(RESOURCES, {SIMULATION_RUN_ID_KEY: execution.id})
+    queue, item, _, _ = seed(
+        kind, _with_docs(linked_attributes(None)), resources=resources
+    )
+
+    _assert_withheld(_served(surface, auth_client, queue, item))
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_trace_marked_in_its_resources_of_a_run_that_keeps_them_is_served(
+    seed, organization, workspace, kind
+):
+    run_test, _ = _run(organization, workspace, "full")
+    resources = _marked(RESOURCES, {RUN_TEST_ID_KEY: run_test.id})
+    _, item, _, _ = seed(
+        kind, _with_docs(linked_attributes(None)), resources=resources
+    )
+
+    _assert_served(_text(helpers.resolve_source_content(item)))
+
+
+def test_the_spans_own_resource_marks_count_where_the_evidence_holds_none(
+    seed, organization, workspace
+):
+    # The evidence read answers with no mark; the span the item serves holds
+    # the mark and the run it names in its resource attributes.
+    execution = _unkept_run(organization, workspace)
+    resources = _marked(RESOURCES, {SIMULATION_RUN_ID_KEY: execution.id})
+    _, item, _, _ = seed(
+        "span",
+        _with_docs(linked_attributes(None)),
+        resources=resources,
+        evidence_resources=None,
+    )
+
+    _assert_withheld(_text(helpers.resolve_source_content(item)))
+
+
+def test_a_withheld_item_serves_no_marks_it_did_not_hold(
+    seed, organization, workspace
+):
+    # The marks are read from the resources for the verdict only.
+    execution = _unkept_run(organization, workspace)
+    resources = _marked(RESOURCES, {SIMULATION_RUN_ID_KEY: execution.id})
+    _, item, _, _ = seed(
+        "span",
+        _with_docs(linked_attributes(None)),
+        resources=resources,
+        evidence_resources=None,
+    )
+
+    content = helpers.resolve_source_content(item)
+
+    _assert_withheld(_text(content))
+    assert RESOURCE_MARK_KEY not in content["span_attributes"]
+    assert SIMULATION_RUN_ID_KEY not in content["span_attributes"]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_resource_attributes_are_not_served_raw_where_withheld(
+    seed, organization, workspace, kind
+):
+    call = linked_call(organization, workspace, "traces")
+    _, item, _, _ = seed(
+        kind, _with_docs(linked_attributes(call.id)), resources=RESOURCES
+    )
+
+    content = helpers.resolve_source_content(item)
+
+    assert ENDPOINT_URL not in _text(content)
+    assert content["resource_attributes"]["service.name"] == "voice-agent"
+
+
+def test_a_span_of_a_trace_another_span_links_is_withheld_with_it(
+    seed, organization, workspace
+):
+    # The span links nothing itself; the evidence read finds another row of its
+    # trace linked to a call of a run that keeps no recordings.
+    call = linked_call(organization, workspace, "traces")
+    _, item, _, _ = seed(
+        "span",
+        _with_docs(linked_attributes(None)),
+        other_rows=[linked_attributes(call.id)],
+    )
+
+    _assert_withheld(_text(helpers.resolve_source_content(item)))
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+def test_an_item_with_no_recording_verdict_is_not_served(
+    seed, auth_client, organization, workspace, monkeypatch, surface
+):
+    call = linked_call(organization, workspace, "traces")
+    queue, item, _, _ = seed("trace", _with_docs(linked_attributes(call.id)))
+
+    def down(*_args, **_kwargs):
+        raise RuntimeError("trace store unavailable")
+
+    monkeypatch.setattr("tracer.services.simulation_recordings.evidence_execute", down)
+
+    if surface == "content":
+        with pytest.raises(SourceRecordingsUnavailable):
+            helpers.resolve_source_content(item)
+        return
+    url = (
+        f"{QUEUE_URL}{queue.id}/export/"
+        if surface == "export"
+        else f"{QUEUE_URL}{queue.id}/items/{item.id}/annotate-detail/"
+    )
+    response = auth_client.get(url)
+
+    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    for recording in ALL_URLS:
+        assert recording not in response.content.decode()
+
+
+def test_a_gate_built_to_withhold_serves_an_item_with_no_verdict_withheld(
+    seed, organization, workspace, monkeypatch
+):
+    call = linked_call(organization, workspace, "traces")
+    _, item, _, _ = seed("span", _with_docs(linked_attributes(call.id)))
+
+    def down(*_args, **_kwargs):
+        raise RuntimeError("trace store unavailable")
+
+    monkeypatch.setattr("tracer.services.simulation_recordings.evidence_execute", down)
+
+    content = helpers.resolve_source_content(
+        item, recording_gate=SourceRecordingGate(unavailable="withhold")
+    )
+
+    _assert_withheld(_text(content))
+
+
+def test_the_evidence_of_a_trace_is_read_once_for_every_item_of_a_request(
+    seed, organization, workspace
+):
+    call = linked_call(organization, workspace, "traces")
+    queue, span_item, span, sent = seed(
+        "span", _with_docs(linked_attributes(call.id))
+    )
+    trace_item = QueueItem.objects.create(
+        queue=queue,
+        source_type=QueueItemSourceType.TRACE.value,
+        trace_id=span.trace_id,
+        organization=organization,
+        workspace=workspace,
+        project=span_item.project,
+        status=QueueItemStatus.PENDING.value,
+    )
+    gate = SourceRecordingGate()
+
+    helpers.resolve_source_content(span_item, recording_gate=gate)
+    after_one = len(sent)
+    helpers.resolve_source_content(trace_item, recording_gate=gate)
+
+    assert after_one > 0
+    assert len(sent) == after_one
+
+
+def test_a_primed_gate_has_read_the_evidence_of_every_item_before_they_are_served(
+    seed, organization, workspace
+):
+    call = linked_call(organization, workspace, "traces")
+    queue, span_item, span, sent = seed(
+        "span", _with_docs(linked_attributes(call.id))
+    )
+    trace_item = QueueItem.objects.create(
+        queue=queue,
+        source_type=QueueItemSourceType.TRACE.value,
+        trace_id=span.trace_id,
+        organization=organization,
+        workspace=workspace,
+        project=span_item.project,
+        status=QueueItemStatus.PENDING.value,
+    )
+    items = [span_item, trace_item]
+    gate = SourceRecordingGate()
+
+    gate.prime(items, helpers.CollectorSourceCache.for_items(items))
+    primed = len(sent)
+    served = [
+        helpers.resolve_source_content(item, recording_gate=gate) for item in items
+    ]
+
+    assert primed > 0
+    assert len(sent) == primed
+    for content in served:
+        _assert_withheld(_text(content))
+
+
+def _listed_preview(auth_client, queue):
+    """The ``source_preview`` the item list serves for the one item of ``queue``."""
+    response = auth_client.get(f"{QUEUE_URL}{queue.id}/items/")
+    assert response.status_code == status.HTTP_200_OK, response.data
+    data = _unwrap(response.data)
+    results = data["results"] if isinstance(data, dict) else data
+    (row,) = results
+    return row["source_preview"]
+
+
+@pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_item_list_preview_of_a_run_that_keeps_no_recordings_holds_no_url(
+    seed, auth_client, organization, workspace, kind, level
+):
+    call = linked_call(organization, workspace, level)
+    queue, _, _, _ = seed(
+        kind, _with_docs(linked_attributes(call.id)), resources=RESOURCES
+    )
+
+    preview = _listed_preview(auth_client, queue)
+
+    assert "://" not in _text(preview)
+    assert preview["name"]
+
+
+@pytest.mark.parametrize("level", RECORDING_LEVELS)
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_item_list_preview_of_a_run_that_keeps_recordings_is_served_as_it_is(
+    seed, auth_client, organization, workspace, kind, level
+):
+    call = linked_call(organization, workspace, level)
+    queue, _, _, _ = seed(
+        kind, _with_docs(linked_attributes(call.id)), resources=RESOURCES
+    )
+
+    assert RECORDING_URL in _text(_listed_preview(auth_client, queue))
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_item_list_preview_with_no_recording_verdict_holds_no_url(
+    seed, auth_client, organization, workspace, monkeypatch, kind
+):
+    call = linked_call(organization, workspace, "traces")
+    queue, _, _, _ = seed(kind, _with_docs(linked_attributes(call.id)))
+
+    def down(*_args, **_kwargs):
+        raise RuntimeError("trace store unavailable")
+
+    monkeypatch.setattr("tracer.services.simulation_recordings.evidence_execute", down)
+
+    assert "://" not in _text(_listed_preview(auth_client, queue))
+
+
+def test_a_stored_item_preview_is_served_as_its_content_is(
+    seed, auth_client, organization, workspace
+):
+    call = linked_call(organization, workspace, "traces")
+    queue, item, span, _ = seed("span", _with_docs(linked_attributes(call.id)))
+    # A preview stored when the item was added, which quotes the input.
+    item.source_preview = helpers._span_preview_payload(span)
+    item.save(update_fields=["source_preview"])
+
+    assert "://" not in _text(_listed_preview(auth_client, queue))
+
+
+def test_a_span_naming_no_call_of_the_organization_is_served_with_no_url(
+    seed, organization, workspace
+):
+    linked_call(organization, workspace, "full")
+    _, item, _, _ = seed("span", _with_docs(linked_attributes(uuid.uuid4())))
+
+    content = helpers.resolve_source_content(item)
+
+    # The link cannot be checked, so no URL is served, recording or not.
+    assert "://" not in _text(content)
+    assert content["span_attributes"]["docs.note"].strip() != ""
