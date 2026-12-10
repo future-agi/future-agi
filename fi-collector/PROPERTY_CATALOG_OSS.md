@@ -200,6 +200,16 @@ persisted. A nonzero `unresolved_spans` count requires ownership/timestamp
 investigation before selecting a repair scope. Logs are not a durable journal:
 an abrupt crash before handoff can still require source-range reconciliation.
 
+In Kafka mode, also alert on the consumer's JSON `observed catalog consumer lag`
+line, which it writes at most once a minute, including while idle. Its fields
+are `partitions`, `max_lag_records` (high watermark minus the committed next
+offset), `max_lag_seconds` (age of the last committed record while behind),
+`retention_seconds`, `lag_retention_ratio` and `seconds_since_last_poll`. Set
+`FI_OBSERVED_CATALOG_KAFKA_RETENTION_MS` to the topic's `retention.ms` for the
+ratio. The topic may also delete by size (`retention.bytes`), so alert on
+`max_lag_records` against the records a partition holds within that size, and
+on a missing lag line.
+
 For a span backfill, set `PROJECT_ID` to one current project UUID and `SINCE` /
 `UNTIL` to an inclusive/exclusive RFC3339 range. Supply read-only source
 credentials in `FI_PG_DSN` and `FI_OBSERVED_BACKFILL_CH_URL`,
