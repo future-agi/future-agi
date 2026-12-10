@@ -262,7 +262,7 @@ class SamlSocketGuard:
         if self._is_inactive() or self._closed_for_membership():
             return None
         try:
-            return await self._token_is_active(token_id)
+            active: bool = await self._token_is_active(token_id)
         except Exception as exc:  # noqa: BLE001 - a second error in a row closes
             security_logger.warning(
                 "socket_token_check_unavailable",
@@ -272,6 +272,7 @@ class SamlSocketGuard:
             )
             await self._close_token_check_unavailable()
             return None
+        return active
 
     async def _close_token_check_unavailable(self) -> None:
         """Close with 1011: the token could not be checked, not refused.
