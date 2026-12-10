@@ -33,6 +33,8 @@ BACKEND_READS = (
     "INSTALLATION.md",
     "README.md",
     "docs/readme/**",
+    # simulate/tests/test_e2e_seed_chat_eval.py loads and runs it.
+    "e2e/lib/harness_environment_seed.py",
     "e2e/lib/managed-mock-background.py",
     # typesafe-live-provisioning.mjs imports these two.
     "e2e/lib/typesafe-*.ts",
