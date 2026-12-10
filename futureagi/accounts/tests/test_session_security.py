@@ -780,6 +780,75 @@ class TestLoginAfterPasswordReset:
         assert resp.status_code == status.HTTP_200_OK
         assert "access" in resp.json()
 
+    @pytest.mark.parametrize("two_factor", [False, True], ids=["tokens", "challenge"])
+    def test_password_changed_after_the_check_issues_nothing(
+        self, api_client, user, two_factor
+    ):
+        """A password change that commits between the password check and
+        issuance leaves that sign-in with no tokens and no challenge."""
+        from django.contrib.auth.hashers import check_password, make_password
+
+        from accounts.models.totp_device import UserTOTPDevice
+
+        if two_factor:
+            UserTOTPDevice.objects.create(
+                user=user, secret_encrypted="synthetic-secret", confirmed=True
+            )
+        new_password = "ReplacementPass123!"
+        new_hash = make_password(new_password)
+        tokens_before = AuthToken.objects.filter(user=user).count()
+
+        def change_password_after_check(submitted, encoded):
+            # A reset that commits right after the check has passed.
+            verified = check_password(submitted, encoded)
+            User.objects.filter(pk=user.pk).update(password=new_hash)
+            return verified
+
+        with patch(
+            "accounts.views.user.check_password",
+            side_effect=change_password_after_check,
+        ):
+            refused = _login(api_client, user.email)
+
+        assert refused.status_code == status.HTTP_400_BAD_REQUEST
+        body = refused.json()
+        assert body["result"]["error_code"] == "LOGIN_INVALID_CREDENTIALS"
+        issued = {"access", "refresh", "challenge_token"}
+        assert not issued & (set(body) | set(body["result"]))
+        assert AuthToken.objects.filter(user=user).count() == tokens_before
+
+        retry = _login(api_client, user.email, new_password)
+        assert retry.status_code == status.HTTP_200_OK
+        if two_factor:
+            assert retry.json()["requires_two_factor"] is True
+        else:
+            assert retry.json()["access"] and retry.json()["refresh"]
+
+    def test_password_is_read_again_under_the_account_lock(self, api_client, user):
+        """Before any token row is written, the account row is locked the way
+        a password reset locks it."""
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        with CaptureQueriesContext(connection) as queries:
+            resp = _login(api_client, user.email)
+
+        assert resp.status_code == status.HTTP_200_OK
+        sql = [query["sql"] for query in queries.captured_queries]
+        account_rows = f'FROM "{User._meta.db_table}"'
+        token_insert = f'INSERT INTO "{AuthToken._meta.db_table}"'
+        account_locks = [
+            i
+            for i, text in enumerate(sql)
+            if account_rows in text and "FOR NO KEY UPDATE" in text
+        ]
+        token_writes = [
+            i for i, text in enumerate(sql) if text.startswith(token_insert)
+        ]
+        assert account_locks, sql
+        assert token_writes, sql
+        assert account_locks[0] < token_writes[0], sql
+
 
 @pytest.mark.integration
 @pytest.mark.api
