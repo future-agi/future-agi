@@ -74,23 +74,6 @@ OBSERVE = "observe"
 _UNSET = object()
 
 
-def _composite_failure_reason(error: BaseException) -> str:
-    """The fixed reason a failed composite run records; logs the class only.
-
-    The run's exception text can quote a judge's reply, so it is never stored
-    or logged.
-    """
-    from model_hub.views.utils.evals import failed_evaluation_reason
-    from tfc.utils.safe_traceback import sanitized_exception_traceback
-
-    logger.error(
-        "composite_evaluation_failed",
-        error_type=type(error).__name__,
-        exception_traceback=sanitized_exception_traceback(error),
-    )
-    return failed_evaluation_reason(error)
-
-
 def _prepare_tracer_eval_template(eval_template, organization=None):
     """Resolve the active template version once and materialize a copy when enabled."""
     from evaluations.engine import instance as eval_instance_module
@@ -1369,6 +1352,28 @@ def _emit_eval_billing(
         pass  # Metering failure must not break eval
 
 
+def _failure_reason(error: BaseException, event: str) -> str:
+    """The fixed reason a failed run records; logs ``event`` with the class only.
+
+    The run's exception text can quote a judge's reply, so it is never stored
+    or logged.
+    """
+    from model_hub.views.utils.evals import failed_evaluation_reason
+    from tfc.utils.safe_traceback import sanitized_exception_traceback
+
+    logger.error(
+        event,
+        error_type=type(error).__name__,
+        exception_traceback=sanitized_exception_traceback(error),
+    )
+    return failed_evaluation_reason(error)
+
+
+def _composite_failure_reason(error: BaseException) -> str:
+    """The fixed reason a failed composite run records."""
+    return _failure_reason(error, "composite_evaluation_failed")
+
+
 def _execute_composite_on_span(
     observation_span_id,
     custom_eval_config_id,
@@ -2622,12 +2627,12 @@ def eval_observation_span_runner(observation_span_id, eval_tags):
                 )
 
         for eval_tag in eval_tags:
-            type = eval_tag.get("type")
+            tag_type = eval_tag.get("type")
 
             custom_eval_config_id = eval_tag.get("custom_eval_config_id")
 
             if (
-                type == "OBSERVATION_SPAN_TYPE"
+                tag_type == "OBSERVATION_SPAN_TYPE"
                 and eval_tag.get("value").lower() == observation_span.observation_type
             ):
                 try:
@@ -2637,6 +2642,9 @@ def eval_observation_span_runner(observation_span_id, eval_tags):
                         project_id=observation_span.project_id,
                     )
                 except Exception as e:
+                    reason = _failure_reason(
+                        e, "eval_observation_span_runner_eval_failed"
+                    )
                     custom_eval_config = CustomEvalConfig.objects.get(
                         id=custom_eval_config_id
                     )
@@ -2644,14 +2652,14 @@ def eval_observation_span_runner(observation_span_id, eval_tags):
                         trace=observation_span.trace,
                         observation_span=observation_span,
                         output_metadata={
-                            "error": str(e),
+                            "error": reason,
                             "observation_type": observation_span.observation_type,
                         },
-                        eval_explanation=f"Error during evaluation: {str(e)}",
-                        results_explanation={"reason": str(e)},
+                        eval_explanation=f"Error during evaluation: {reason}",
+                        results_explanation={"reason": reason},
                         output_str="ERROR",
                         error=True,
-                        error_message=f"Error during evaluation: {str(e)}",
+                        error_message=f"Error during evaluation: {reason}",
                         custom_eval_config=custom_eval_config,
                     )
 
@@ -2660,8 +2668,14 @@ def eval_observation_span_runner(observation_span_id, eval_tags):
         observation_span.eval_status = StatusType.COMPLETED.value
         observation_span.save()
     except Exception as e:
-        traceback.print_exc()
-        logger.error(f"Error during evaluation in eval_observation_span_runner: {e}")
+        from tfc.utils.safe_traceback import sanitized_exception_traceback
+
+        # The class and frame locations only: the text can quote a judge's reply.
+        logger.error(
+            "eval_observation_span_runner_failed",
+            error_type=type(e).__name__,
+            exception_traceback=sanitized_exception_traceback(e),
+        )
         if observation_span is None:
             # The span did not load, so there is nothing to mark failed. Raise
             # the load error so the activity retries it.

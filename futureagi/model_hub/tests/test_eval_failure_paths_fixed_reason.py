@@ -3,8 +3,9 @@
 A judge's exception text can quote a provider's reply, so none of these paths
 stores it, returns it or logs it. The judge is a fake that raises; synthetic
 data only. The dataset-row preview, the template test endpoint, composite
-children and the traced composite runs are covered here; the simulate and
-standalone paths are covered next to their existing tests.
+children, the traced composite runs and the tag-triggered span runner are
+covered here; the simulate and standalone paths are covered next to their
+existing tests.
 """
 
 import json
@@ -180,6 +181,94 @@ def test_a_failed_traced_composite_run_records_a_fixed_reason():
     [failed] = [e for e in logs if e.get("event") == "composite_evaluation_failed"]
     assert failed["error_type"] == "RuntimeError"
     assert_no_live_exception_or_text(logs)
+
+
+RUNNER_TAGS = [
+    {
+        "type": "OBSERVATION_SPAN_TYPE",
+        "value": "LLM",
+        "custom_eval_config_id": "config-runner-1",
+    }
+]
+
+
+def _tag_runner_span(monkeypatch, save):
+    """A span the tag-triggered runner loads, with its reads and writes faked."""
+    from tracer.services.clickhouse.v2 import eval_loader
+    from tracer.utils import eval as eval_module
+
+    span = SimpleNamespace(
+        id="span-runner-1",
+        project_id="project-runner-1",
+        trace=None,
+        observation_type="llm",
+        eval_status=None,
+        save=save,
+    )
+    monkeypatch.setattr(
+        eval_module, "_runner_span_project_id", lambda _span_id: span.project_id
+    )
+    monkeypatch.setattr(
+        eval_loader, "get_observation_span", lambda _span_id, project_id: span
+    )
+    monkeypatch.setattr(eval_module, "CustomEvalConfig", MagicMock())
+    monkeypatch.setattr(eval_module, "EvalLogger", MagicMock())
+    return eval_module, span
+
+
+def test_a_failed_tag_triggered_span_eval_records_a_fixed_reason(monkeypatch):
+    from model_hub.models.choices import StatusType
+
+    eval_module, span = _tag_runner_span(monkeypatch, MagicMock())
+
+    def failing_evaluation(*_args, **_kwargs):
+        raise judge_error()
+
+    monkeypatch.setattr(eval_module, "evaluate_observation_span", failing_evaluation)
+
+    with capture_logs() as logs:
+        eval_module.eval_observation_span_runner._original_func(span.id, RUNNER_TAGS)
+
+    stored = eval_module.EvalLogger.objects.create.call_args.kwargs
+    assert stored["output_metadata"]["error"] == EVALUATION_FAILED_REASON
+    assert stored["results_explanation"] == {"reason": EVALUATION_FAILED_REASON}
+    expected_message = f"Error during evaluation: {EVALUATION_FAILED_REASON}"
+    assert stored["error_message"] == expected_message
+    assert stored["eval_explanation"] == expected_message
+    assert MARKER not in repr(stored)
+    [failed] = [
+        e for e in logs if e.get("event") == "eval_observation_span_runner_eval_failed"
+    ]
+    assert failed["error_type"] == "RuntimeError"
+    assert_no_live_exception_or_text(logs)
+    assert span.eval_status == StatusType.COMPLETED.value
+
+
+def test_a_failed_tag_triggered_run_logs_only_the_error_class(monkeypatch, capsys):
+    from model_hub.models.choices import StatusType
+
+    # The first save (marking the span completed) fails; the second marks it
+    # failed.
+    eval_module, span = _tag_runner_span(
+        monkeypatch, MagicMock(side_effect=[judge_error(), None])
+    )
+    monkeypatch.setattr(
+        eval_module, "evaluate_observation_span", lambda *_args, **_kwargs: True
+    )
+
+    with capture_logs() as logs:
+        eval_module.eval_observation_span_runner._original_func(span.id, RUNNER_TAGS)
+
+    assert span.eval_status == StatusType.FAILED.value
+    assert span.save.call_count == 2
+    [failed] = [
+        e for e in logs if e.get("event") == "eval_observation_span_runner_failed"
+    ]
+    assert failed["error_type"] == "RuntimeError"
+    assert_no_live_exception_or_text(logs)
+    printed = capsys.readouterr()
+    assert MARKER not in printed.out
+    assert MARKER not in printed.err
 
 
 def test_a_failed_composite_dataset_row_records_a_fixed_reason(monkeypatch, caplog):
