@@ -68840,6 +68840,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           readOnly: true,
         },
+        variations_progress: {
+          $ref: "#/definitions/AgentFixVariationsProgress",
+        },
         candidates: {
           type: "array",
           items: {
@@ -69089,6 +69092,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/AgentFixCheckRun",
           },
           readOnly: true,
+        },
+        variations_progress: {
+          $ref: "#/definitions/AgentFixVariationsProgress",
         },
         candidates: {
           type: "array",
@@ -128385,6 +128391,56 @@ export const OPENAPI_CONTRACT = Object.freeze({
           "x-nullable": true,
         },
       },
+    },
+    AgentFixVariationsProgress: {
+      required: [
+        "phase",
+        "target_count",
+        "submitted_count",
+        "written_count",
+        "checked_count",
+        "check_total",
+        "elapsed_seconds",
+      ],
+      type: "object",
+      properties: {
+        phase: {
+          title: "Phase",
+          type: "string",
+          enum: ["writing", "checking"],
+        },
+        target_count: {
+          title: "Target count",
+          type: "integer",
+          minimum: 0,
+        },
+        submitted_count: {
+          title: "Submitted count",
+          type: "integer",
+          minimum: 0,
+        },
+        written_count: {
+          title: "Written count",
+          type: "integer",
+          minimum: 0,
+        },
+        checked_count: {
+          title: "Checked count",
+          type: "integer",
+          minimum: 0,
+        },
+        check_total: {
+          title: "Check total",
+          type: "integer",
+          minimum: 0,
+        },
+        elapsed_seconds: {
+          title: "Elapsed seconds",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+      "x-nullable": true,
     },
     HarnessVersionPerson: {
       required: ["id", "name"],

@@ -14,6 +14,8 @@ import {
   verifyTitle,
 } from "src/api/simulate-environments/verifyChange";
 
+import { paths } from "src/routes/paths";
+
 import { mustPassScenarioKeys } from "./scenarioOutcomes";
 
 // What the fix page says about a fix, derived from one contract read
@@ -434,8 +436,14 @@ export function endingText(fix) {
   }
   if (fix.state === "stopped")
     return `You stopped this epoch ${whenEnded(fix)}. Nothing changed.`;
-  if (fix.state === "too_few_cases")
+  if (fix.state === "too_few_cases") {
+    if (ranVariations(fix)) {
+      return fix.failure?.message
+        ? sentence(fix.failure.message)
+        : "Variations were written and checked on the current version, but fewer than 12 scenarios failed. Pick more failing scenarios and run a new epoch.";
+    }
     return "The run had too few failing scenarios to fix. Pick more failing scenarios, or let the epoch write variations of them.";
+  }
   if (fix.state !== "failed") return null;
   if (code === "fix_patch_conflict") {
     const files = fix.failure?.conflicting_files || [];
@@ -1118,6 +1126,32 @@ function searchCount(plan, candidates) {
 const keptVariations = (fix) =>
   Object.keys(fix.request?.variation_parents || {}).length;
 
+export const ranVariations = (fix) =>
+  Boolean(
+    fix?.check_runs?.some((r) => r.label === "variations") ||
+      keptVariations(fix) > 0 ||
+      /wrote \d+ variation/.test(fix?.failure?.message || ""),
+  );
+
+export function checkRunHref(fix, label) {
+  const run = [...(fix?.check_runs || [])]
+    .reverse()
+    .find((check) => check.label === label);
+  return fix?.environment_id && run?.run_id && run?.test_execution_id
+    ? paths.dashboard.simulate.environments.execution(
+        fix.environment_id,
+        run.run_id,
+        run.test_execution_id,
+      )
+    : null;
+}
+
+function formatElapsedMinutes(seconds) {
+  if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return null;
+  if (seconds < 60) return "under 1 min elapsed";
+  return `${formatMinutes(Math.floor(seconds / 60))} elapsed`;
+}
+
 const hasVariations = (fix) =>
   fix.step === "variations" ||
   !!fix.request?.variations_pending ||
@@ -1125,6 +1159,33 @@ const hasVariations = (fix) =>
 
 function variationLines(fix) {
   const { request } = fix;
+  const progress = fix.variations_progress;
+  if (progress) {
+    const elapsed = formatElapsedMinutes(progress.elapsed_seconds);
+    if (progress.phase === "writing") {
+      const counts =
+        progress.target_count > 0
+          ? `Writing variations · ${progress.submitted_count} of ${progress.target_count} drafted`
+          : progress.submitted_count > 0
+            ? `Writing variations · ${progress.submitted_count} drafted`
+            : "Writing variations";
+      return elapsed ? [counts, elapsed] : [counts];
+    }
+    const versionSuffix =
+      fix.agent?.version_number != null
+        ? ` on v${fix.agent.version_number}`
+        : "";
+    const primary =
+      progress.check_total > 0
+        ? `Checking ${progress.checked_count} of ${progress.check_total} scenarios${versionSuffix}`
+        : `Starting variation check${versionSuffix}`;
+    const written =
+      progress.written_count > 0
+        ? `Wrote ${progress.written_count} ${progress.written_count === 1 ? "variation" : "variations"}`
+        : null;
+    const sub = [written, elapsed].filter(Boolean).join(" · ");
+    return sub ? [primary, sub] : [primary];
+  }
   if (request.variations_pending) {
     return [
       `Writes variations of the ${request.target_scenario_keys.length} failing cases, then keeps those the current version also fails`,
