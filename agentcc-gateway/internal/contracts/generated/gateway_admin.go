@@ -464,6 +464,7 @@ type ModelDatabaseOrgConfig struct {
 }
 
 type OrgConfig struct {
+	MetadataSchema *MetadataSchema            `json:"metadata_schema,omitempty"`
 	Providers      map[string]*ProviderConfig `json:"providers,omitempty"`
 	Guardrails     *GuardrailConfig           `json:"guardrails,omitempty"`
 	Routing        *RoutingConfig             `json:"routing,omitempty"`
@@ -480,25 +481,24 @@ type OrgConfig struct {
 	A2A            *A2AOrgConfig              `json:"a2a,omitempty"`
 	ModelDatabase  *ModelDatabaseOrgConfig    `json:"model_database,omitempty"`
 	ModelMap       map[string]string          `json:"model_map,omitempty"`
-	MetadataSchema *MetadataSchema            `json:"metadata_schema,omitempty"`
 }
 
 type CreateKeyRequest struct {
+	MetadataEnforcement *string           `json:"metadata_enforcement,omitempty"`
 	Name                string            `json:"name"`
 	Owner               *string           `json:"owner,omitempty"`
 	Models              []string          `json:"models,omitempty"`
 	Providers           []string          `json:"providers,omitempty"`
 	Metadata            map[string]string `json:"metadata,omitempty"`
-	MetadataEnforcement *string           `json:"metadata_enforcement,omitempty"`
 }
 
 type UpdateKeyRequest struct {
+	MetadataEnforcement *string           `json:"metadata_enforcement,omitempty"`
 	Name                *string           `json:"name,omitempty"`
 	Owner               *string           `json:"owner,omitempty"`
 	Models              []string          `json:"models,omitempty"`
 	Providers           []string          `json:"providers,omitempty"`
 	Metadata            map[string]string `json:"metadata,omitempty"`
-	MetadataEnforcement *string           `json:"metadata_enforcement,omitempty"`
 }
 
 type KeyResponse struct {
@@ -526,6 +526,7 @@ type KeyListResponse struct {
 }
 
 type SyncedKey struct {
+	MetadataEnforcement *string           `json:"metadata_enforcement,omitempty"`
 	ID                  string            `json:"id"`
 	Name                *string           `json:"name,omitempty"`
 	Owner               *string           `json:"owner,omitempty"`
@@ -535,7 +536,6 @@ type SyncedKey struct {
 	Providers           []string          `json:"providers,omitempty"`
 	Metadata            map[string]string `json:"metadata,omitempty"`
 	ExpiresAt           *string           `json:"expires_at,omitempty"`
-	MetadataEnforcement *string           `json:"metadata_enforcement,omitempty"`
 }
 
 type ImportKeysRequest struct {

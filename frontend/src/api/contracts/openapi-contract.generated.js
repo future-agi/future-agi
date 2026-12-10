@@ -70735,6 +70735,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Metadata",
           type: "object",
         },
+        metadata_enforcement: {
+          title: "Metadata enforcement",
+          type: "string",
+          enum: ["off", "log_only", "reject"],
+        },
         last_used_at: {
           title: "Last used at",
           type: "string",
@@ -125490,6 +125495,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
             "x-nullable": true,
           },
+        },
+        metadata_enforcement: {
+          title: "Metadata enforcement",
+          type: "string",
+          enum: ["off", "log_only", "reject"],
+          default: "off",
         },
         expires_at: {
           title: "Expires at",

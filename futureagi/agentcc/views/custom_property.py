@@ -5,8 +5,8 @@ from rest_framework.viewsets import ModelViewSet
 
 from agentcc.models.custom_property import AgentccCustomPropertySchema
 from agentcc.serializers.custom_property import AgentccCustomPropertySchemaSerializer
-from agentcc.services.org_config_service import get_or_create_org_config
 from agentcc.services.metadata_validation import validate_metadata
+from agentcc.services.org_config_service import get_or_create_org_config
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
 

@@ -37,12 +37,15 @@ func enforceCallerMetadata(r *http.Request, registration RouteInspection, key *a
 	if r.Body != nil && (contentType == "" || strings.Contains(contentType, "json")) {
 		original := r.Body
 		body, err := io.ReadAll(io.LimitReader(original, maxBodySize+1))
-		// Preserve the original stream, including oversized/error bodies, for the
-		// handler's existing request-size and syntax error handling.
-		r.Body = &metadataReplayBody{Reader: io.MultiReader(bytes.NewReader(body), original), Closer: original}
-		if err != nil || int64(len(body)) > maxBodySize {
-			return "", nil
+		// Preserve the handler's body error/size policy. Replaying a partial
+		// read after an I/O error could turn truncated input into a valid call.
+		if err != nil {
+			return "", models.ErrBadRequest("read_error", "Failed to read request body")
 		}
+		if int64(len(body)) > maxBodySize {
+			return "", &models.APIError{Status: http.StatusRequestEntityTooLarge, Type: models.ErrTypeInvalidRequest, Code: "request_too_large", Message: fmt.Sprintf("Request body exceeds maximum size of %d bytes", maxBodySize)}
+		}
+		r.Body = &metadataReplayBody{Reader: bytes.NewReader(body), Closer: original}
 		var envelope struct {
 			Metadata json.RawMessage `json:"metadata"`
 			Model    string          `json:"model"`

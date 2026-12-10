@@ -495,6 +495,7 @@ class ModelDatabaseOrgConfig(GatewayAdminContractModel):
 
 
 class OrgConfig(GatewayAdminContractModel):
+    metadata_schema: MetadataSchema | None = Field(None, validation_alias=AliasChoices('metadata_schema', 'metadataSchema'))
     providers: dict[str, ProviderConfig] | None = None
     guardrails: GuardrailConfig | None = None
     routing: RoutingConfig | None = None
@@ -511,25 +512,24 @@ class OrgConfig(GatewayAdminContractModel):
     a2a: A2AOrgConfig | None = None
     model_database: ModelDatabaseOrgConfig | None = Field(None, validation_alias=AliasChoices('model_database', 'modelDatabase'))
     model_map: dict[str, str] | None = Field(None, validation_alias=AliasChoices('model_map', 'modelMap'))
-    metadata_schema: MetadataSchema | None = Field(None, validation_alias=AliasChoices('metadata_schema', 'metadataSchema'))
 
 
 class CreateKeyRequest(GatewayAdminContractModel):
+    metadata_enforcement: str | None = Field(None, validation_alias=AliasChoices('metadata_enforcement', 'metadataEnforcement'))
     name: str
     owner: str | None = None
     models: list[str] | None = None
     providers: list[str] | None = None
     metadata: dict[str, str] | None = None
-    metadata_enforcement: str | None = Field(None, validation_alias=AliasChoices('metadata_enforcement', 'metadataEnforcement'))
 
 
 class UpdateKeyRequest(GatewayAdminContractModel):
+    metadata_enforcement: str | None = Field(None, validation_alias=AliasChoices('metadata_enforcement', 'metadataEnforcement'))
     name: str | None = None
     owner: str | None = None
     models: list[str] | None = None
     providers: list[str] | None = None
     metadata: dict[str, str] | None = None
-    metadata_enforcement: str | None = Field(None, validation_alias=AliasChoices('metadata_enforcement', 'metadataEnforcement'))
 
 
 class KeyResponse(GatewayAdminContractModel):
@@ -557,6 +557,7 @@ class KeyListResponse(GatewayAdminContractModel):
 
 
 class SyncedKey(GatewayAdminContractModel):
+    metadata_enforcement: str | None = Field(None, validation_alias=AliasChoices('metadata_enforcement', 'metadataEnforcement'))
     id: str
     name: str | None = None
     owner: str | None = None
@@ -566,7 +567,6 @@ class SyncedKey(GatewayAdminContractModel):
     providers: list[str] | None = None
     metadata: dict[str, str] | None = None
     expires_at: str | None = Field(None, validation_alias=AliasChoices('expires_at', 'expiresAt'))
-    metadata_enforcement: str | None = Field(None, validation_alias=AliasChoices('metadata_enforcement', 'metadataEnforcement'))
 
 
 class ImportKeysRequest(GatewayAdminContractModel):

@@ -3,10 +3,12 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/cost"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/credits"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/logging"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -198,5 +200,34 @@ func TestMetadataRejectionAccountingAndLog(t *testing.T) {
 	}
 	if traces != 1 {
 		t.Fatalf("expected one trace: %s", logs.String())
+	}
+}
+
+type metadataBrokenReader struct{}
+
+func (metadataBrokenReader) Read(p []byte) (int, error) { return copy(p, `{}`), io.ErrUnexpectedEOF }
+func (metadataBrokenReader) Close() error               { return nil }
+
+func TestMetadataBodyErrorsCannotBypassEnforcement(t *testing.T) {
+	store := tenant.NewStore()
+	store.Set("test-org", &tenant.OrgConfig{MetadataSchema: &tenant.MetadataSchema{Properties: []tenant.MetadataPropertySchema{{Name: "application", Required: true, PropertyType: "string"}}}})
+	key := &auth.APIKey{MetadataEnforcement: "reject", Metadata: map[string]string{"org_id": "test-org"}}
+	for _, tc := range []struct {
+		name   string
+		body   io.ReadCloser
+		status int
+	}{
+		{"truncated", metadataBrokenReader{}, 400},
+		{"oversized", io.NopCloser(strings.NewReader(strings.Repeat(" ", 20))), 413},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest("POST", "/v1/chat/completions", tc.body)
+			rc := models.AcquireRequestContext()
+			defer rc.Release()
+			_, err := enforceCallerMetadata(r, RouteInspection{}, key, store, rc, 10)
+			if err == nil || err.Status != tc.status {
+				t.Fatalf("expected %d got %v", tc.status, err)
+			}
+		})
 	}
 }
