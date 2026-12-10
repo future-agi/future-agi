@@ -2860,6 +2860,9 @@ class AgentEvaluator:
             # "choices" without any choices is prompted as Pass/Fail.
             if str(result_value).lower() not in ("pass", "fail"):
                 raise GradingError("invalid_output")
+        elif self._output_type == "reason":
+            # A reason-only eval records the explanation and has no verdict.
+            pass
         else:
             # An unrecognised type must not pass unvalidated.
             raise GradingError("invalid_output")
@@ -2912,6 +2915,8 @@ class AgentEvaluator:
                 failure = score < self._pass_threshold
             except (ValueError, TypeError):
                 failure = True
+        elif self._output_type == "reason":
+            failure = False
         else:
             raise GradingError("invalid_output")
 
