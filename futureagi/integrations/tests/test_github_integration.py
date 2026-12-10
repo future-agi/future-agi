@@ -22,6 +22,7 @@ from integrations.models import (
 from integrations.services import github_app
 from integrations.services.credentials import CredentialManager
 from integrations.services.github_app import GitHubAppError
+from tfc.tests.sign_in import sign_in
 
 WEBHOOK_URL = "/simulate/api/harness/github/webhook/"
 WEBHOOK_SECRET = "github-integration-test-secret"
@@ -188,9 +189,11 @@ def _callback(api_client, state, client=None, **params):
 @pytest.mark.django_db
 class TestGitHubInstall:
     def test_install_url_names_the_app_and_carries_only_an_opaque_state(
-        self, auth_client, workspace, user
+        self, signed_in_client, workspace, user
     ):
-        response = auth_client.post("/integrations/github/install/", {}, format="json")
+        response = signed_in_client.post(
+            "/integrations/github/install/", {}, format="json"
+        )
 
         assert response.status_code == 200
         install_url = response.json()["result"]["install_url"]
@@ -201,21 +204,27 @@ class TestGitHubInstall:
         assert str(user.id) not in install_url
 
     def test_install_is_refused_until_the_app_is_configured(
-        self, settings, auth_client
+        self, settings, signed_in_client
     ):
         settings.GITHUB_APP_CLIENT_SECRET = ""
 
-        response = auth_client.post("/integrations/github/install/", {}, format="json")
+        response = signed_in_client.post(
+            "/integrations/github/install/", {}, format="json"
+        )
 
         assert response.status_code == 400
 
     def test_callback_saves_the_installation_the_user_can_reach(
-        self, api_client, auth_client, organization, workspace, user, github
+        self, api_client, signed_in_client, organization, workspace, user, github
     ):
         state = _state(organization, workspace, user)
 
         outcome = _callback(
-            api_client, state, client=auth_client, code="code", installation_id="42"
+            api_client,
+            state,
+            client=signed_in_client,
+            code="code",
+            installation_id="42",
         )
 
         assert outcome == "connected"
@@ -232,13 +241,17 @@ class TestGitHubInstall:
         assert github.count("/applications/client-id/token") == 1
 
     def test_callback_refuses_an_installation_the_user_cannot_reach(
-        self, api_client, auth_client, organization, workspace, user, github
+        self, api_client, signed_in_client, organization, workspace, user, github
     ):
         github.installations = ["7"]
         state = _state(organization, workspace, user)
 
         outcome = _callback(
-            api_client, state, client=auth_client, code="code", installation_id="42"
+            api_client,
+            state,
+            client=signed_in_client,
+            code="code",
+            installation_id="42",
         )
 
         assert outcome == "error"
@@ -248,47 +261,61 @@ class TestGitHubInstall:
         assert github.count("/applications/client-id/token") == 1
 
     def test_callback_without_a_user_authorization_saves_nothing(
-        self, api_client, auth_client, organization, workspace, user, github
+        self, api_client, signed_in_client, organization, workspace, user, github
     ):
         github.user_token = None
         state = _state(organization, workspace, user)
 
         assert (
             _callback(
-                api_client, state, client=auth_client, code="bad", installation_id="42"
+                api_client,
+                state,
+                client=signed_in_client,
+                code="bad",
+                installation_id="42",
             )
             == "error"
         )
         assert not IntegrationConnection.no_workspace_objects.exists()
 
     def test_a_requested_install_waits_for_an_owner_and_saves_nothing(
-        self, api_client, auth_client, organization, workspace, user, github
+        self, api_client, signed_in_client, organization, workspace, user, github
     ):
         state = _state(organization, workspace, user)
 
         assert (
-            _callback(api_client, state, client=auth_client, setup_action="request")
+            _callback(
+                api_client, state, client=signed_in_client, setup_action="request"
+            )
             == "requested"
         )
         assert not IntegrationConnection.no_workspace_objects.exists()
         assert github.calls == []
 
     def test_a_state_is_used_once(
-        self, api_client, auth_client, organization, workspace, user, github
+        self, api_client, signed_in_client, organization, workspace, user, github
     ):
         state = _state(organization, workspace, user)
         _callback(
-            api_client, state, client=auth_client, code="code", installation_id="42"
+            api_client,
+            state,
+            client=signed_in_client,
+            code="code",
+            installation_id="42",
         )
 
         assert _callback(
-            api_client, state, client=auth_client, code="code", installation_id="42"
+            api_client,
+            state,
+            client=signed_in_client,
+            code="code",
+            installation_id="42",
         ) == ("error")
 
     def test_a_second_github_account_is_refused_while_one_is_connected(
         self,
         api_client,
-        auth_client,
+        signed_in_client,
         organization,
         workspace,
         user,
@@ -306,7 +333,11 @@ class TestGitHubInstall:
         state = _state(organization, other_workspace, user)
 
         outcome = _callback(
-            api_client, state, client=auth_client, code="code", installation_id="99"
+            api_client,
+            state,
+            client=signed_in_client,
+            code="code",
+            installation_id="99",
         )
 
         assert outcome == "already_connected"
@@ -319,7 +350,7 @@ class TestGitHubInstall:
     def test_reconnecting_the_same_github_account_updates_it_and_clears_repo_cache(
         self,
         api_client,
-        auth_client,
+        signed_in_client,
         organization,
         workspace,
         user,
@@ -334,7 +365,11 @@ class TestGitHubInstall:
         state = _state(organization, workspace, user)
 
         outcome = _callback(
-            api_client, state, client=auth_client, code="code", installation_id="42"
+            api_client,
+            state,
+            client=signed_in_client,
+            code="code",
+            installation_id="42",
         )
 
         assert outcome == "connected"
@@ -349,7 +384,6 @@ class TestGitHubInstall:
         self, api_client, organization, workspace, user, github
     ):
         from accounts.models.organization_membership import OrganizationMembership
-        from conftest import WorkspaceAwareAPIClient
         from tfc.constants.roles import OrganizationRoles
 
         other_org = Organization.objects.create(name="Second Org")
@@ -371,9 +405,7 @@ class TestGitHubInstall:
             code="code",
             installation_id="42",
         )
-        other_client = WorkspaceAwareAPIClient()
-        other_client.force_authenticate(user=user)
-        other_client.set_workspace(other_ws)
+        other_client = sign_in(user, workspace=other_ws)
 
         response = other_client.post(
             "/integrations/github/install/complete/", handoff, format="json"
@@ -393,7 +425,6 @@ class TestGitHubInstall:
         from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.user import User
         from accounts.models.workspace import WorkspaceMembership
-        from conftest import WorkspaceAwareAPIClient
 
         scoped_user = User.objects.create_user(
             email=f"{ws_role}@futureagi.com",
@@ -412,9 +443,7 @@ class TestGitHubInstall:
             workspace=workspace,
             defaults={"role": ws_role, "is_active": True},
         )
-        scoped_client = WorkspaceAwareAPIClient()
-        scoped_client.force_authenticate(user=scoped_user)
-        scoped_client.set_workspace(workspace)
+        scoped_client = sign_in(scoped_user, workspace=workspace)
 
         response = scoped_client.post(
             "/integrations/github/install/", {}, format="json"
@@ -423,13 +452,17 @@ class TestGitHubInstall:
         assert response.status_code == 403
 
     def test_a_suspended_installation_is_saved_paused(
-        self, api_client, auth_client, organization, workspace, user, github
+        self, api_client, signed_in_client, organization, workspace, user, github
     ):
         github.suspended_at = "2026-10-27T10:00:00Z"
         state = _state(organization, workspace, user)
 
         _callback(
-            api_client, state, client=auth_client, code="code", installation_id="42"
+            api_client,
+            state,
+            client=signed_in_client,
+            code="code",
+            installation_id="42",
         )
 
         connection = IntegrationConnection.no_workspace_objects.get()
@@ -457,26 +490,29 @@ class TestGitHubInstall:
         )
         state = _state(organization, workspace, user)
         handoff = _handoff(api_client, state, code="code", installation_id="42")
-        from rest_framework.test import APIClient
-
-        theirs = APIClient()
-        theirs.force_authenticate(user=other)
+        theirs = sign_in(other, organization=organization)
 
         response = theirs.post(
             "/integrations/github/install/complete/", handoff, format="json"
         )
 
         assert response.status_code == 403, response.content
+        # Refused by the install check itself, not by the sign-in requirement.
+        assert "api_key_not_allowed" not in response.content.decode()
         assert not IntegrationConnection.no_workspace_objects.exists()
         assert github.count("/applications/client-id/token") == 0
 
     def test_an_organization_admin_connects_the_installation(
-        self, api_client, auth_client, organization, workspace, user, github
+        self, api_client, signed_in_client, organization, workspace, user, github
     ):
         state = _state(organization, workspace, user)
 
         outcome = _callback(
-            api_client, state, client=auth_client, code="code", installation_id="42"
+            api_client,
+            state,
+            client=signed_in_client,
+            code="code",
+            installation_id="42",
         )
 
         assert outcome == "connected"
@@ -494,7 +530,7 @@ class TestGitHubInstall:
     def test_someone_who_only_reads_the_organizations_repos_cannot_connect_it(
         self,
         api_client,
-        auth_client,
+        signed_in_client,
         organization,
         workspace,
         user,
@@ -507,7 +543,7 @@ class TestGitHubInstall:
         state = _state(organization, workspace, user)
         handoff = _handoff(api_client, state, code="code", installation_id="42")
 
-        response = auth_client.post(
+        response = signed_in_client.post(
             "/integrations/github/install/complete/", handoff, format="json"
         )
 
@@ -517,14 +553,14 @@ class TestGitHubInstall:
         assert github.count("/applications/client-id/token") == 1
 
     def test_a_personal_installation_connects_only_for_its_owner(
-        self, api_client, auth_client, organization, workspace, user, github
+        self, api_client, signed_in_client, organization, workspace, user, github
     ):
         github.account = {"login": "dana", "id": 5005, "type": "User"}
         github.viewer_id = 6006
         refused = _callback(
             api_client,
             _state(organization, workspace, user),
-            client=auth_client,
+            client=signed_in_client,
             code="code",
             installation_id="42",
         )
@@ -532,7 +568,7 @@ class TestGitHubInstall:
         connected = _callback(
             api_client,
             _state(organization, workspace, user),
-            client=auth_client,
+            client=signed_in_client,
             code="code",
             installation_id="42",
         )
@@ -541,16 +577,16 @@ class TestGitHubInstall:
         assert github.count("/user/memberships/orgs/") == 0
 
     def test_a_github_failure_leaves_the_state_for_a_retry(
-        self, api_client, auth_client, organization, workspace, user, github
+        self, api_client, signed_in_client, organization, workspace, user, github
     ):
         github.unreachable_installations = 1
         state = _state(organization, workspace, user)
         handoff = _handoff(api_client, state, code="code", installation_id="42")
 
-        failed = auth_client.post(
+        failed = signed_in_client.post(
             "/integrations/github/install/complete/", handoff, format="json"
         )
-        retried = auth_client.post(
+        retried = signed_in_client.post(
             "/integrations/github/install/complete/", handoff, format="json"
         )
 
@@ -558,25 +594,29 @@ class TestGitHubInstall:
         assert failed.json()["code"] == "github_unreachable"
         assert retried.status_code == 200, retried.content
         assert retried.json()["result"]["outcome"] == "connected"
-        assert _complete(auth_client, handoff) == "error"
+        assert _complete(signed_in_client, handoff) == "error"
 
     def test_a_requested_install_uses_up_its_state(
-        self, api_client, auth_client, organization, workspace, user, github
+        self, api_client, signed_in_client, organization, workspace, user, github
     ):
         state = _state(organization, workspace, user)
 
         requested = _callback(
-            api_client, state, client=auth_client, setup_action="request"
+            api_client, state, client=signed_in_client, setup_action="request"
         )
         reused = _callback(
-            api_client, state, client=auth_client, code="code", installation_id="42"
+            api_client,
+            state,
+            client=signed_in_client,
+            code="code",
+            installation_id="42",
         )
 
         assert (requested, reused) == ("requested", "error")
         assert not IntegrationConnection.no_workspace_objects.exists()
 
     def test_two_installs_racing_for_one_workspace_never_leak_the_database_error(
-        self, api_client, auth_client, organization, workspace, user, github
+        self, api_client, signed_in_client, organization, workspace, user, github
     ):
         state = _state(organization, workspace, user)
         handoff = _handoff(api_client, state, code="code", installation_id="42")
@@ -589,7 +629,7 @@ class TestGitHubInstall:
             "create",
             side_effect=duplicate,
         ):
-            response = auth_client.post(
+            response = signed_in_client.post(
                 "/integrations/github/install/complete/", handoff, format="json"
             )
 
@@ -600,8 +640,6 @@ class TestGitHubInstall:
     def test_a_refusal_carries_its_code(
         self, api_client, organization, workspace, user, github
     ):
-        from rest_framework.test import APIClient
-
         from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.user import User
         from tfc.constants.roles import OrganizationRoles
@@ -624,8 +662,7 @@ class TestGitHubInstall:
             code="code",
             installation_id="42",
         )
-        theirs = APIClient()
-        theirs.force_authenticate(user=other)
+        theirs = sign_in(other, organization=organization)
 
         response = theirs.post(
             "/integrations/github/install/complete/", handoff, format="json"
@@ -952,7 +989,7 @@ class TestSourceListing:
         assert ("delete", f"{github_app.API_URL}/app/installations/222") in github.calls
 
     def test_complete_falls_back_to_default_workspace_if_initiating_workspace_deactivated(
-        self, api_client, auth_client, organization, workspace, user, github
+        self, api_client, signed_in_client, organization, workspace, user, github
     ):
         other_workspace = Workspace.objects.create(
             name="Ephemeral workspace",
@@ -966,7 +1003,11 @@ class TestSourceListing:
         other_workspace.save(update_fields=["is_active"])
 
         outcome = _callback(
-            api_client, state, client=auth_client, code="code", installation_id="42"
+            api_client,
+            state,
+            client=signed_in_client,
+            code="code",
+            installation_id="42",
         )
 
         assert outcome == "connected"
@@ -991,7 +1032,12 @@ class TestRequestOrganizationRequired:
         url = "/integrations/github/install/"
         request = APIRequestFactory().post(url, {}, format="json")
 
-        with patch("integrations.views.github.start_github_install") as start_install:
+        # Stand in for the user's own sign-in, so the view's organization
+        # check, not the sign-in check, is what answers.
+        with (
+            patch("accounts.authentication.is_browser_session", return_value=True),
+            patch("integrations.views.github.start_github_install") as start_install,
+        ):
             response = _without_request_organization(request, user, workspace, url)
 
         assert response.status_code == 403

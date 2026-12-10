@@ -449,11 +449,27 @@ def test_unfiltered_session_latency_schedules_the_exact_snapshot(monkeypatch, fi
     assert response["metric_statistic"] == "mean"
 
 
-@pytest.mark.parametrize(
-    "metric_id",
-    sorted(session_graph._SESSION_ROLLUP_METRICS - {"latency"}),
-)
-def test_unfiltered_session_metrics_other_than_latency_keep_the_rollup(
+SESSION_ROLLUP_METRICS = ["avg_duration", "error_rate", "session_count", "traffic"]
+SESSION_SUM_METRICS = [
+    "completion_tokens",
+    "cost",
+    "input_tokens",
+    "output_tokens",
+    "prompt_tokens",
+    "tokens",
+    "total_cost",
+    "total_tokens",
+]
+
+
+def test_session_rollup_allow_list_holds_only_delivery_invariant_metrics():
+    assert session_graph._SESSION_ROLLUP_METRICS == frozenset(SESSION_ROLLUP_METRICS)
+    assert session_graph._SESSION_ROLLUP_METRICS.isdisjoint(SESSION_SUM_METRICS)
+    assert set(SESSION_SUM_METRICS) <= session_graph.SESSION_SYSTEM_METRICS
+
+
+@pytest.mark.parametrize("metric_id", SESSION_ROLLUP_METRICS)
+def test_unfiltered_delivery_invariant_session_metrics_keep_the_rollup(
     monkeypatch, metric_id
 ):
     response, rollup, scheduled = _session_graph(metric_id, [WINDOW], monkeypatch)
@@ -461,6 +477,21 @@ def test_unfiltered_session_metrics_other_than_latency_keep_the_rollup(
     rollup.assert_called_once()
     assert scheduled == []
     assert response["query_status"] == "complete"
+
+
+@pytest.mark.parametrize("filters", [[], [WINDOW]], ids=["no-filters", "window"])
+@pytest.mark.parametrize("metric_id", SESSION_SUM_METRICS)
+def test_unfiltered_session_sum_metrics_schedule_the_exact_snapshot(
+    monkeypatch, metric_id, filters
+):
+    response, rollup, scheduled = _session_graph(metric_id, filters, monkeypatch)
+
+    rollup.assert_not_called()
+    ((namespace, identity),) = scheduled
+    assert namespace == "observe-session-system-graph"
+    assert identity["filters"] == filters
+    assert identity["metric_id"] == metric_id
+    assert response["query_status"] == "pending"
 
 
 # ---------------------------------------------------------------------------

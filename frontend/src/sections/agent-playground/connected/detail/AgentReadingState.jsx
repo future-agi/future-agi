@@ -23,6 +23,7 @@ import { valuesToUpdate } from "src/sections/simulate/environments/buildDrawer/f
 import AgentKeysForm from "./AgentKeysForm";
 import {
   STEP_LABEL,
+  canRetryFailure,
   failureText,
   isReadingFailure,
   isStalled,
@@ -141,6 +142,11 @@ export default function AgentReadingState({ agent }) {
     />
   ) : null;
 
+  const retryLabel =
+    newest.check === "failed" && isReadingFailure(newest.checkFailure)
+      ? "Retry read"
+      : "Retry";
+
   const retryButton = (
     <Button
       size="small"
@@ -160,7 +166,7 @@ export default function AgentReadingState({ agent }) {
         )
       }
     >
-      Retry
+      {retryLabel}
     </Button>
   );
 
@@ -206,7 +212,7 @@ export default function AgentReadingState({ agent }) {
   }
 
   if (newest.check === "failed" && newest.checkFailure) {
-    const canRetry = canEdit && newest.checkFailure.retryable;
+    const canRetry = canEdit && canRetryFailure(newest.checkFailure);
     const failure = newest.checkFailure;
     const keyRows =
       canEdit && KEY_FAILURES.has(failure.code)

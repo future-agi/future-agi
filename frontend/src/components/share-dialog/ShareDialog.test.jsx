@@ -115,6 +115,34 @@ describe("ShareDialog", () => {
     expect(screen.getByText("viewer@example.com")).toBeInTheDocument();
   });
 
+  it("keeps the share link out of session replay", async () => {
+    mocks.useCreateSharedLink.mockReturnValue({
+      mutate: createMutate,
+      isPending: false,
+      data: {
+        data: {
+          result: {
+            id: "link-created",
+            token: "synthetic-replay-token",
+            access_type: "restricted",
+            access_list: [],
+          },
+        },
+      },
+    });
+
+    renderDialog();
+
+    const link = await screen.findByText(/\/shared\/synthetic-replay-token/);
+    // The PostHog recorder's default block class: replay records neither the
+    // text nor the title attribute of this element.
+    expect(link).toHaveClass("ph-no-capture");
+    expect(link).toHaveAttribute(
+      "title",
+      expect.stringContaining("/shared/synthetic-replay-token"),
+    );
+  });
+
   it("does not optimistically add an invite when no tokenized link exists yet", async () => {
     mocks.useCreateSharedLink.mockReturnValue({
       mutate: createMutate,

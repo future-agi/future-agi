@@ -137,6 +137,8 @@ export default function ChatCallDrawer({
   const [side, setSide] = useState("analytics");
   const [chosenArtifact, setChosenArtifact] = useState(openingTab);
   const [focusTurn, setFocusTurn] = useState(null);
+  // Held here, not in the transcript, so a visit to another tab keeps it.
+  const [transcriptQuery, setTranscriptQuery] = useState("");
   const [openStep, setOpenStep] = useState(null);
   const [logFocus, setLogFocus] = useState(null);
   // Forgotten on another call, as in the voice drawer.
@@ -468,6 +470,9 @@ export default function ChatCallDrawer({
                   projectId={callTraces.projectId}
                   testExecutionId={executionId}
                   isError={callTraces.isError}
+                  isLoading={callTraces.isLoading}
+                  isFetching={callTraces.isFetching}
+                  onRetry={callTraces.refetch}
                   onMountedChange={onTracePanelMountedChange}
                   openTrace={openStep}
                 />
@@ -489,6 +494,8 @@ export default function ChatCallDrawer({
                 notice={callDetail?.processingSkipReason}
                 errorTurns={errorTurns}
                 onOpenLogLine={openLogLine}
+                query={transcriptQuery}
+                onQueryChange={setTranscriptQuery}
               />
             )}
           </Box>

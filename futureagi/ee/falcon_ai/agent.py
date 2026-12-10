@@ -82,6 +82,7 @@ class AgentLoop:
         self._budget_warned = False
         # Partial state — accessible after cancellation for saving
         self.partial_content = ""
+        self.model_used = ""
         # Text of the last turn alone; ``partial_content`` joins all turns.
         self.final_turn_content = ""
         self.partial_tool_calls = []
@@ -184,6 +185,7 @@ class AgentLoop:
         tools_override=None,
         raise_on_stream_error: bool = False,
         one_time_callback=None,
+        pending_updates=None,
     ):
         """Execute the agent loop with mode detection, parallel tool execution, and retry.
 
@@ -237,7 +239,7 @@ class AgentLoop:
         if tools_override is not None:
             self.tools = tools_override
         else:
-            self.tools = load_tools_for_mode(self.mode)
+            self.tools = load_tools_for_mode(self.mode, active_skill=skill)
 
         # 1b. Load external MCP connector tools (skip when tools are overridden)
         if tools_override is None:
@@ -322,7 +324,10 @@ class AgentLoop:
             self.conversation,
             history_messages,
         ) = await self.context_manager.compact_if_needed(
-            self.conversation, history_messages, self.llm_client
+            self.conversation,
+            history_messages,
+            self.llm_client,
+            pending_updates=pending_updates,
         )
 
         # 4. Build messages with context management
@@ -348,7 +353,6 @@ class AgentLoop:
         full_content = ""
         all_tool_calls_log = []
         completion_card = None
-        model_used = ""
         tool_call_counter = 0
         consecutive_errors = 0
 
@@ -422,6 +426,7 @@ class AgentLoop:
                 async for chunk in self.llm_client.stream_with_retry(
                     messages, openai_tools if openai_tools else None
                 ):
+                    self.model_used = chunk.get("model") or self.model_used
                     choices = chunk.get("choices", [])
                     if not choices:
                         # Track token usage from chunk
@@ -434,7 +439,6 @@ class AgentLoop:
                         continue
                     delta = choices[0].get("delta", {})
                     finish_reason = choices[0].get("finish_reason")
-                    model_used = chunk.get("model", model_used)
 
                     # Track usage if present in chunk
                     usage = chunk.get("usage")
@@ -869,7 +873,10 @@ class AgentLoop:
         title = None
         if not self.workspace_ended:
             title = await self._maybe_generate_title(
-                user_message, full_content, send_callback
+                user_message,
+                full_content,
+                send_callback,
+                pending_updates=pending_updates,
             )
 
         # Return data for saving
@@ -878,7 +885,7 @@ class AgentLoop:
             "content": full_content,
             "tool_calls": all_tool_calls_log,
             "completion_card": completion_card,
-            "model_used": model_used,
+            "model_used": self.model_used,
             "mode": self.mode,
             "input_tokens": self.total_input_tokens,
             "output_tokens": self.total_output_tokens,
@@ -887,7 +894,7 @@ class AgentLoop:
         }
 
     async def _maybe_generate_title(
-        self, user_message, assistant_response, send_callback
+        self, user_message, assistant_response, send_callback, *, pending_updates=None
     ):
         """Generate a short title for new conversations (title == 'New conversation')."""
         if self.conversation.title != "New conversation":
@@ -925,6 +932,9 @@ class AgentLoop:
 
             title = "".join(title_parts).strip().strip('"').strip("'")[:100]
             if title:
+                if pending_updates is not None:
+                    pending_updates["title"] = title
+                    return title
                 await self._save_conversation_title(title)
                 await send_callback(
                     {
