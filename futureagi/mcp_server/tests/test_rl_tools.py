@@ -62,7 +62,7 @@ def test_rl_run_tool_schemas(registry):
     assert create.request["parameters"].get("headers") == {
         "idempotency_key": "Idempotency-Key"
     }
-    assert {"env_name", "task_specs", "trials", "policy"} == set(
+    assert {"env_name", "task_specs", "trials", "parallelism", "policy"} == set(
         create.request["parameters"]["body"]
     )
     trials_schema = create.input_schema["properties"]["trials"]

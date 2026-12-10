@@ -384,6 +384,8 @@ class TestExecutor:
     Handles the orchestration of running scenarios, monitoring calls, and collecting results.
     """
 
+    __test__ = False
+
     def __init__(
         self,
         monitor_interval: int = 30,
