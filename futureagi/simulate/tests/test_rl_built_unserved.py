@@ -1395,6 +1395,7 @@ def test_legacy_built_lock_with_live_session_tools_falls_back_to_relay_semantics
         expires_at=timezone.now() + timedelta(hours=1),
     )
     monkeypatch.setattr(rl_sessions, "_start_boot", lambda _sid: None)
+    monkeypatch.setattr(rl_sessions, "_start_tools_discovery", lambda *_a, **_kw: None)
     resp_open = trainer.get(f"{BASE}/tools", HTTP_X_SESSION_ID=str(open_sess.id))
     assert resp_open.status_code == 503
     assert resp_open.get("X-Backend-State") == "starting"
