@@ -372,8 +372,16 @@ class CallExecutionReferenceTests(unittest.TestCase):
                 program["identity"]("test", ordinal // reference.CALLS_PER_EXECUTION),
             )
             self.assertIn(str(row["scenario_id"]), execution["scenario_ids"])
-            self.assertLess(execution["created_at"], row["created_at"])
-            self.assertLess(row["created_at"], row["updated_at"])
+            self.assertLessEqual(execution["started_at"], row["created_at"])
+            self.assertLess(row["created_at"], row["completed_at"])
+            self.assertLessEqual(row["completed_at"], execution["completed_at"])
+            self.assertLessEqual(row["completed_at"], row["updated_at"])
+            if row["started_at"] is not None:
+                self.assertLessEqual(row["created_at"], row["started_at"])
+                self.assertEqual(row["ended_at"], row["completed_at"])
+                elapsed = row["ended_at"] - row["started_at"]
+                self.assertEqual(row["duration_seconds"], elapsed.total_seconds())
+                self.assertGreater(row["duration_seconds"], 0)
             self.assertEqual(
                 row["simulation_call_type"] + ":" + row["status"],
                 reference.call_cohort(ordinal),
@@ -394,9 +402,12 @@ class CallExecutionReferenceTests(unittest.TestCase):
             self.assertLessEqual(set(row), CALL_ATTNAMES)
         for ordinal in (0, 7, 99999, 100000, 100007):
             (execution,) = program["payloads"](ordinal, ordinal + 1)[0]["Test"]
-            self.assertEqual(
-                program["execution_created"](ordinal), execution["created_at"]
-            )
+            start = ordinal * reference.CALLS_PER_EXECUTION
+            stop = start + reference.CALLS_PER_EXECUTION
+            calls = program["call_payloads"](start, stop)
+            for call in calls["Call"]:
+                self.assertLessEqual(execution["started_at"], call["created_at"])
+                self.assertLessEqual(call["completed_at"], execution["completed_at"])
 
     def test_call_plan_matches_every_call_cohort(self):
         rows = 4 * reference.BLOCK_ROWS + 10003

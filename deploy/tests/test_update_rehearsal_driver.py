@@ -256,9 +256,18 @@ class RehearsalDriverTests(unittest.TestCase):
         rehearsal.seed_reference_tables(selected,driver.seed_reference_table,measure)
         return measured
 
+    def test_call_fixture_guide_identifies_the_pre_backup_row_check(self):
+        guide = rehearsal.ROOT / 'deploy/update/DEVELOPER_GUIDE.md'
+        section = next(
+            p for p in guide.read_text().split('\n\n')
+            if p.startswith('The call execution reference fixture')
+        )
+        self.assertIn('[`take_snapshot()`]', section)
+        self.assertIn('identity and row count must match', section)
+
     def test_simulate_fixtures_never_write_an_already_measured_table(self):
-        # Qualification compares seed-time measurements with themselves, so a
-        # later write into a measured table would go unnoticed there.
+        # Complete dependent writes before measuring: the pre-backup check
+        # requires the same table identity and row count.
         _,_,_,entries=self._simulate_driver()
         selected=tuple(entries)
         self.assertEqual(self._seed_with_write_map(selected,selected),[r['table'] for r in selected])

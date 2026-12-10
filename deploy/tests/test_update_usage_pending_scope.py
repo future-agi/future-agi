@@ -188,14 +188,19 @@ def field(node):
         else: target=ast.literal_eval(target)
         remote=SimpleNamespace(model=target,through=ast.literal_eval(options['through']) if 'through' in options else None)
     cls=CharField if kind=='CharField' else SimpleNamespace
-    return cls(remote_field=remote,many_to_many=kind=='ManyToManyField',
+    result = cls(remote_field=remote,many_to_many=kind=='ManyToManyField',
         primary_key=ast.literal_eval(options['primary_key']) if 'primary_key' in options else False,
         unique=ast.literal_eval(options['unique']) if 'unique' in options else kind=='OneToOneField',
         db_index=ast.literal_eval(options['db_index']) if 'db_index' in options else False,
-        db_constraint=ast.literal_eval(options['db_constraint']) if 'db_constraint' in options else True,
         db_table=ast.literal_eval(options['db_table']) if 'db_table' in options else None,
         arguments=[ast.dump(arg) for arg in node.args],
         options={key:ast.dump(value) for key,value in options.items()})
+    if remote is not None:
+        owner = remote if result.many_to_many else result
+        owner.db_constraint = ast.literal_eval(
+            options.get('db_constraint', ast.Constant(True))
+        )
+    return result
 
 
 def model(node):
@@ -637,6 +642,28 @@ class CompleteUsagePendingIntersectionTests(unittest.TestCase):
                 row,=plan_scopes(revision,[actors])
                 self.assertNotIn(transcript,row['tables'])
 
+    def test_new_foreign_key_to_proxy_selects_historical_concrete_table(self):
+        state = State()
+        key = ("accounts", "traceproxy")
+        state.models[key] = SimpleNamespace(options={"proxy": True}, fields={})
+        concrete = SimpleNamespace(_meta=SimpleNamespace(db_table="tracer_trace"))
+        proxy = SimpleNamespace(_meta=SimpleNamespace(concrete_model=concrete))
+        state.apps = SimpleNamespace(get_model=lambda *args: {key: proxy}[args])
+        env = scope_environment(state)
+        node = ast.parse(
+            "migrations.CreateModel(name='Bookmark', fields=["
+            "('trace', models.ForeignKey(to='accounts.TraceProxy', "
+            "on_delete=django.db.models.deletion.CASCADE))])",
+            mode="eval",
+        ).body
+        tables = env["touched"](
+            env["migrations"].CreateModel(node), SimpleNamespace(app_label="app"), state
+        )
+        self.assertEqual(
+            tables,
+            {("postgres", "public.app_bookmark"), ("postgres", "public.tracer_trace")},
+        )
+
     def test_qualification_scope_measures_the_call_table_0140_locks(self):
         # The qualification sampler and its validator both take each migration's
         # tables from reference_scope over pending_migration_tables. With 0140
@@ -661,13 +688,20 @@ class CompleteUsagePendingIntersectionTests(unittest.TestCase):
         fk=("migrations.AddField(model_name='project', name='devflow_probe', field=models.ForeignKey("
             "null=True, on_delete=django.db.models.deletion.SET_NULL, to='tracer.trace'))")
         column="migrations.AddField(model_name='project', name='devflow_note', field=models.TextField(null=True))"
-        # A new table reaches a parent only through a constraint (which locks
-        # it) or an M2M. "No scope" passes get a stale-declaration twin, since
-        # passing alone cannot tell an empty scope from a declared one.
+        # A new table or auto-created link reaches a parent through a constraint.
+        # An empty high-volume scope needs no declaration.
         key="('id', models.BigAutoField(primary_key=True, serialize=False))"
         new_fk=("migrations.CreateModel(name='DevflowProbe', fields=["+key+", ('trace', models.ForeignKey("
             "{}on_delete=django.db.models.deletion.CASCADE, to='tracer.trace'))]{})")
-        new_m2m="migrations.CreateModel(name='DevflowProbe', fields=["+key+", ('traces', models.ManyToManyField({}to='tracer.trace'))])"
+        new_m2m = (
+            f"migrations.CreateModel(name='DevflowProbe', fields=[{key}, "
+            "('traces', models.ManyToManyField({}to='tracer.trace'))])"
+        )
+        link_tables = {'public.tracer_devflowprobe', 'public.tracer_devflowprobe_traces'}
+        m2m_scopes = {
+            new_m2m.format(''): link_tables | {'public.tracer_trace'},
+            new_m2m.format('db_constraint=False, '): link_tables,
+        }
         chained=("migrations.CreateModel(name='DevflowProbe', fields=["+key+"]), migrations.CreateModel("
             "name='DevflowProbeChild', fields=["+key+", ('probe', models.ForeignKey("
             "on_delete=django.db.models.deletion.CASCADE, to='tracer.devflowprobe'))])")
@@ -693,7 +727,8 @@ class CompleteUsagePendingIntersectionTests(unittest.TestCase):
             ('unmanaged new table declared',new_fk.format('',", options={'managed': False}"),trace,False),
             ('new table related to an earlier new table',chained,'',True),
             ('new table with an undeclared many-to-many',new_m2m.format(''),'',False),
-            ('constraint-free many-to-many',new_m2m.format('db_constraint=False, '),'',False),
+            ('constraint-free many-to-many', new_m2m.format('db_constraint=False, '),
+             '', True),
         )
         original=migration_path
         with tempfile.TemporaryDirectory() as directory:
@@ -708,6 +743,14 @@ class CompleteUsagePendingIntersectionTests(unittest.TestCase):
                                 plan_scopes(REVISIONS[1],[identity])
                             continue
                         row,=plan_scopes(REVISIONS[1],[identity])
+                        if operation in m2m_scopes:
+                            self.assertEqual(
+                                row['tables'],
+                                [
+                                    {'engine': 'postgres', 'table': table}
+                                    for table in sorted(m2m_scopes[operation])
+                                ],
+                            )
                         if passes:
                             declared_high_volume_scope(registry,row)
                         else:

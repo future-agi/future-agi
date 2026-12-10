@@ -399,10 +399,6 @@ CALL_ROWS = (
     ROWS
     + f"\nCALLS_PER_EXECUTION = {CALLS_PER_EXECUTION}\n"
     + """
-def execution_created(ordinal):
-    # The same created time payloads() gives this execution.
-    offset=(ordinal%BLOCK_ROWS)*7919%BLOCK_ROWS*SPAN_SECONDS//BLOCK_ROWS
-    return EPOCH+timedelta(seconds=offset+ordinal//BLOCK_ROWS)
 def call_shape(ordinal):
     execution,slot=divmod(ordinal,CALLS_PER_EXECUTION)
     status=execution_status(execution)
@@ -414,21 +410,28 @@ def call_shape(ordinal):
 def call_payloads(start,stop):
     # Only Call rows: the parents are the test execution fixture's own rows.
     rows=dict(Call=[])
+    first=start//CALLS_PER_EXECUTION
+    parents=payloads(first,(stop-1)//CALLS_PER_EXECUTION+1)[0]['Test']
     for ordinal in range(start,stop):
         execution,slot=divmod(ordinal,CALLS_PER_EXECUTION)
         kind,status=call_shape(ordinal)
         selected=run_scenarios(run_index(execution)[1])
         call=identity('call',ordinal)
         voice,completed,cancelled=kind=='voice',status=='completed',status=='cancelled'
-        created=execution_created(execution)+timedelta(seconds=11+slot)
-        # Cancelled calls never started; the others carry a real duration.
-        started=None if cancelled else created+timedelta(seconds=5+60*slot+ordinal%7)
-        duration=None if cancelled else 24+ordinal%112 if completed else 3
-        ended=created+timedelta(minutes=5) if cancelled else started+timedelta(seconds=duration)
+        parent=parents[execution-first]
+        window=int((parent['completed_at']-parent['started_at']).total_seconds())
+        offset=slot*window//CALLS_PER_EXECUTION
+        slot_seconds=(slot+1)*window//CALLS_PER_EXECUTION-offset
+        created=parent['started_at']+timedelta(seconds=offset)
+        started=None if cancelled else created+timedelta(seconds=1)
+        duration=None if cancelled else min(24+ordinal%112 if completed else 3,
+                                            slot_seconds-1)
+        ended=(created+timedelta(seconds=slot_seconds) if cancelled
+               else started+timedelta(seconds=duration))
         latency=270+ordinal%700
         score=(75+ordinal%25)/100 if completed else None
         turns=2+ordinal%6 if completed else 0
-        rows['Call'].append(dict(history(created),id=call,test_execution_id=identity('test',execution),
+        rows['Call'].append(dict(history(created),id=call,test_execution_id=parent['id'],
             scenario_id=selected[slot%len(selected)],simulation_call_type=kind,status=status,
             phone_number=f'+1555{ordinal%10000000:07d}' if voice else None,
             service_provider_call_id='qual-'+call.hex if voice and not cancelled else None,
