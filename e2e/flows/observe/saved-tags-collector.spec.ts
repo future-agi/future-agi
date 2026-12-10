@@ -133,10 +133,10 @@ async function showNameAndTags(page: Page) {
   await expect(page.getByText('View columns', { exact: true })).toBeHidden({ timeout: UI_READY });
 }
 
-test('OBS-E2E-074: tags saved on a collector-only span and trace survive a re-send and show in the list, the detail and the suggestions', {
+test('OBS-E2E-075: tags saved on a collector-only span and trace survive a re-send and show in the list, the detail and the suggestions', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'OBS-E2E-074', area: 'observe',
+    id: 'OBS-E2E-075', area: 'observe',
     userGoal: 'A developer tags a span and its trace that arrived only through the collector, and finds those tags kept in the trace list, the trace detail and the project\'s tag suggestions, even after the same spans are sent again.',
     steps: [
       'send one trace with a root and a child span through the collector, with minted stable ids and fixed timestamps',
