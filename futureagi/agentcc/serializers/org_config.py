@@ -1,7 +1,9 @@
+import uuid
 from collections import Counter
 from collections.abc import Iterable, Iterator
 from typing import Any, NamedTuple, TypeVar
 
+from django.db.models import Q
 from pydantic import TypeAdapter
 from rest_framework import serializers
 
@@ -16,7 +18,7 @@ from agentcc.guardrail_settings import (
     normalize_guardrail_settings,
     normalize_saved_guardrail_settings,
 )
-from agentcc.models import AgentccOrgConfig
+from agentcc.models import AgentccAPIKey, AgentccGuardrailPolicy, AgentccOrgConfig
 from agentcc.org_config_defaults import (
     default_cache_config,
     default_cost_tracking_config,
@@ -47,7 +49,8 @@ class MissingEvalId(serializers.ValidationError):
     )
 
     def __init__(self, path: str) -> None:
-        super().__init__({f"{path}.config.eval_ids": self.default_detail})
+        self.field = f"{path}.config.eval_ids"
+        super().__init__({self.field: self.default_detail})
 
 
 class _EvalCheck(NamedTuple):
@@ -87,6 +90,7 @@ def futureagi_checks(
     *,
     attaching_policy: bool = False,
     inline_path: str | None = None,
+    prefix: str = "guardrails.",
 ) -> dict[str, _EvalCheck]:
     """Snapshot Future AGI check identities and enabled flags as projected by push."""
     if not isinstance(guardrails, dict):
@@ -104,7 +108,7 @@ def futureagi_checks(
         if not isinstance(rules, list):
             return {}
         entries = (
-            (r.get("name", ""), r, f"guardrails.{field}[{i}]")
+            (r.get("name", ""), r, f"{prefix}{field}[{i}]")
             for i, r in enumerate(rules)
             if isinstance(r, dict)
         )
@@ -139,16 +143,44 @@ def _usable_eval_id(value: object) -> bool:
     )
 
 
+def _selected_as_stored(config: dict[str, Any], *, inline: bool) -> bool:
+    ids = config.get("eval_ids")
+    if inline:
+        # The gateway reads an inline config as stored: string IDs, then eval_id.
+        if isinstance(ids, list) and any(
+            isinstance(item, str) and _usable_eval_id(item) for item in ids
+        ):
+            return True
+        eval_id = config.get("eval_id")
+        return isinstance(eval_id, str) and _usable_eval_id(eval_id)
+    if ids is None:
+        return _usable_eval_id(config.get("eval_id"))
+    # Push sends a present plural alone, even when none of its IDs is usable.
+    items = ids if isinstance(ids, list) else [ids]
+    return any(_usable_eval_id(item) for item in items)
+
+
 def prepare_guardrail_eval_ids(
     previous: dict[_Identity, _EvalCheck],
     result: dict[_Identity, _EvalCheck],
     *,
     inline: bool = False,
+    rewrite: bool = True,
 ) -> None:
-    """Require a selection only on creation (even if disabled) or off-to-on."""
+    """Require a selection only on creation (even if disabled) or off-to-on.
+
+    Rows this write stores are rewritten so push keeps their selection. With
+    ``rewrite=False`` the rows are pushed as already stored (an activated
+    version, another policy's checks), so only a selection that works as
+    stored counts.
+    """
     for name, check in result.items():
         old = previous.get(name)
         if old is not None and (old.enabled or not check.enabled):
+            continue
+        if not rewrite:
+            if not _selected_as_stored(check.config, inline=inline):
+                raise MissingEvalId(check.path)
             continue
         ids = check.config.get("eval_ids")
         if ids is not None and not isinstance(ids, list):
@@ -211,15 +243,222 @@ def _inline_policy_checks(
 
 
 def prepare_inline_policy_eval_ids(
-    previous: dict[str, Any], result: dict[str, Any]
+    previous: dict[str, Any], result: dict[str, Any], *, rewrite: bool = True
 ) -> None:
     # Validated even while a DB-backed assignment replaces the inline list at
     # push time: the stored list is pushed again once that assignment ends.
     checks = dict(_inline_policy_checks(result))
     if checks:
         prepare_guardrail_eval_ids(
-            dict(_inline_policy_checks(previous)), checks, inline=True
+            dict(_inline_policy_checks(previous)),
+            checks,
+            inline=True,
+            rewrite=rewrite,
         )
+
+
+def _policy_checks(
+    policy: AgentccGuardrailPolicy, prefix: str
+) -> dict[str, _EvalCheck]:
+    # Push projects every policy row like a rule; its secrets stay attached.
+    checks = policy.checks
+    if not isinstance(checks, list) or not checks:
+        return {}
+    return futureagi_checks({"checks": checks}, attaching_policy=True, prefix=prefix)
+
+
+def _key_policy_checks(policy: AgentccGuardrailPolicy | None) -> dict[str, _EvalCheck]:
+    # _build_key_policies sends each active key policy saved through the API.
+    # Every matching key policy runs, so no other policy shadows its checks.
+    if (
+        policy is None
+        or not policy.is_active
+        or policy.deleted
+        or policy.scope != AgentccGuardrailPolicy.SCOPE_KEY
+        or not policy.runs_on_gateway
+    ):
+        return {}
+    return _policy_checks(policy, "")
+
+
+def _reached_keys(policy: AgentccGuardrailPolicy) -> set[str]:
+    """Gateway key IDs a key policy reaches, as _build_key_policies sends them."""
+    raw = policy.applied_keys if isinstance(policy.applied_keys, list) else []
+    key_ids: set[str] = set()
+    for raw_id in raw:
+        try:
+            key_ids.add(str(uuid.UUID(raw_id)))
+        except (ValueError, AttributeError, TypeError):
+            continue
+    if not key_ids:
+        return set()
+    keys = AgentccAPIKey.no_workspace_objects.filter(
+        organization_id=policy.organization_id,
+        id__in=key_ids,
+        deleted=False,
+        status=AgentccAPIKey.ACTIVE,
+    )
+    return {key.gateway_key_id for key in keys if key.gateway_key_id}
+
+
+def _turned_off(
+    result: dict[str, _EvalCheck], before: AgentccGuardrailPolicy | None
+) -> set[str]:
+    """Rows ``before`` stored enabled that ``result`` disables, run or not."""
+    if before is None:
+        return set()
+    stored = _policy_checks(before, "")
+    return {
+        name
+        for name, check in result.items()
+        if not check.enabled and name in stored and stored[name].enabled
+    }
+
+
+def prepare_key_policy_eval_ids(
+    written: AgentccGuardrailPolicy, before: AgentccGuardrailPolicy | None
+) -> None:
+    """Validate ``written`` (rewritten in place) against the row as it ran."""
+    if before is not None and before.organization_id != written.organization_id:
+        before = None
+    previous = _key_policy_checks(before)
+    result = _key_policy_checks(written)
+    if result and previous:
+        reached = _reached_keys(before) if before is not None else set()
+        if _reached_keys(written) - reached:
+            # A check that ran only for other keys starts running for the new
+            # ones, so their enabled checks are turned on there. Removing keys
+            # stays allowed: the key set is not part of the identity.
+            previous = {
+                name: check._replace(enabled=False) for name, check in previous.items()
+            }
+    # Disabling is always allowed, even on a dormant policy's first save.
+    off = _turned_off(result, before)
+    prepare_guardrail_eval_ids(
+        previous, {name: check for name, check in result.items() if name not in off}
+    )
+
+
+def _runs_org_wide(
+    policy: AgentccGuardrailPolicy | None, organization_id: uuid.UUID | str
+) -> bool:
+    return (
+        policy is not None
+        and policy.organization_id == organization_id
+        and policy.scope == AgentccGuardrailPolicy.SCOPE_GLOBAL
+        and policy.is_active
+        and not policy.deleted
+    )
+
+
+def _global_policy_checks(
+    organization_id: uuid.UUID | str,
+    written: AgentccGuardrailPolicy,
+    leaving: Iterable[object] = (),
+) -> dict[str, tuple[str, _EvalCheck]]:
+    """Org-wide (owner, check) winners as sync_guardrail_policies merges them."""
+    global_ = AgentccGuardrailPolicy.SCOPE_GLOBAL
+    others = AgentccGuardrailPolicy.no_workspace_objects.filter(
+        organization_id=organization_id, scope=global_, is_active=True, deleted=False
+    ).exclude(pk__in=[written.pk, *leaving])
+    policies = list(others.order_by("priority", "name"))
+    if _runs_org_wide(written, organization_id):
+        # ``written`` may be unsaved, so the database places it: the name
+        # collation is then the one sync's query orders by.
+        ahead = Q(priority=written.priority, name__lt=written.name)
+        ahead |= Q(priority__lt=written.priority)
+        policies.insert(others.filter(ahead).count(), written)
+    winners: dict[str, tuple[str, _EvalCheck]] = {}
+    for policy in policies:
+        rows = policy.checks if isinstance(policy.checks, list) else []
+        for row in rows:
+            # A later policy's row of a name wins, whatever its provider.
+            if isinstance(row, dict) and isinstance(row.get("name"), str):
+                winners.pop(row["name"], None)
+        owner = str(policy.pk)
+        prefix = "" if policy.pk == written.pk else f"guardrail_policies.{policy.name}."
+        for name, check in _policy_checks(policy, prefix).items():
+            winners[name] = (owner, check)
+    return winners
+
+
+def _definition(row: dict[str, Any]) -> dict[str, Any]:
+    # Sync and the editor add underscore metadata; names and flags compare apart.
+    return {
+        k: v
+        for k, v in row.items()
+        if k not in ("name", "enabled") and not str(k).startswith("_")
+    }
+
+
+def prepare_global_policy_eval_ids(
+    organization_id: uuid.UUID | str,
+    written: AgentccGuardrailPolicy,
+    running: object,
+    before: AgentccGuardrailPolicy | None = None,
+    *,
+    leaving: Iterable[object] = (),
+) -> None:
+    """Validate the org-wide winners after a write against what ran before it.
+
+    ``running`` is the active config's guardrails, which hold the org-wide
+    checks that ran: org-config saves replace them without a policy sync.
+    A winner is the check that ran only if the same policy owned it or its
+    definition is unchanged, so a priority or name change cannot hand a
+    running name to a definition that was never validated. Only ``written``'s
+    rows are rewritten in place. Other policies' rows are pushed as stored,
+    and only one that would run is refused: turning on a disabled one is
+    validated where it is turned on.
+
+    ``before`` is ``written`` as saved. The settings editor stores every row
+    it saves under its own policy, so a running row is also ``written``'s own
+    when it matches ``written``'s saved row of that name.
+
+    ``leaving`` names other policies the same write removes, such as the
+    other rows of a bulk delete.
+    """
+    winners = _global_policy_checks(organization_id, written, leaving)
+    mine = str(written.pk)
+    saved: dict[str, _EvalCheck] = {}
+    if before is not None and _runs_org_wide(before, organization_id):
+        saved = _policy_checks(before, "")
+    running_checks = futureagi_checks(running)
+    previous: dict[str, _EvalCheck] = {}
+    for name, old in running_checks.items():
+        winner = winners.get(name)
+        if winner is None:
+            continue  # Removed: never refused.
+        owner, check = winner
+        # Gateway edits write rows without an owner, and the editor copies
+        # other policies' rows under its own.
+        same_owner = str(old.row.get("_policy")) == owner
+        if not same_owner and owner == mine and name in saved:
+            same_owner = _definition(old.row) == _definition(saved[name].row)
+        if same_owner or _definition(old.row) == _definition(check.row):
+            previous[name] = old
+    others = {
+        name: check
+        for name, (owner, check) in winners.items()
+        if owner != mine and check.enabled
+    }
+    prepare_guardrail_eval_ids(previous, others, rewrite=False)
+    own = {name: check for name, (owner, check) in winners.items() if owner == mine}
+    if before is not None and before.organization_id != organization_id:
+        before = None
+    # A disabled row of ``written`` only stops a running name it takes over,
+    # as another policy's disabled row would. Disabling is always allowed, and
+    # a disabled row ``written`` ran is not created here once the config stops
+    # listing it.
+    kept = saved.keys() | _turned_off(own, before)
+    prepare_guardrail_eval_ids(
+        previous,
+        {
+            name: check
+            for name, check in own.items()
+            if check.enabled
+            or (name not in kept and (name not in running_checks or name in previous))
+        },
+    )
 
 
 class AgentccOrgConfigSerializer(serializers.ModelSerializer):
