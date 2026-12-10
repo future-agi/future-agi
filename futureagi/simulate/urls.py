@@ -50,6 +50,7 @@ from simulate.views.rl_front_door import (
     RlAccessView,
     RlEvaluationsView,
     RlEvaluationView,
+    RunCancelView,
     RunEpisodesView,
     RunsView,
     SessionsView,
@@ -423,6 +424,11 @@ urlpatterns = [
         name="rl-evaluation",
     ),
     re_path(
+        _RL + r"runs/(?P<run_id>[^/]+)/cancel/?$",
+        RunCancelView.as_view(),
+        name="rl-run-cancel",
+    ),
+    re_path(
         _RL + r"runs/(?P<run_id>[^/]+)/episodes/?$",
         RunEpisodesView.as_view(),
         name="rl-run-episodes",
@@ -453,7 +459,9 @@ urlpatterns = [
     re_path(_RL + _RL_ENV + r"splits/?$", SplitsView.as_view(), name="rl-splits"),
     re_path(_RL + _RL_ENV + r"tasks/?$", TasksView.as_view(), name="rl-tasks"),
     re_path(
-        _RL + _RL_ENV + r"(?P<route>tools|task_tools|prompt|call)/?$",
+        _RL
+        + _RL_ENV
+        + r"(?P<route>tools|task_tools|prompt|call|checkpoint|trajectory)/?$",
         EpisodeRelayView.as_view(),
         name="rl-episode",
     ),
