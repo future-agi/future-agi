@@ -90,7 +90,7 @@ logger = structlog.get_logger(__name__)
 
 def _offers_for_account(account, organization):
     """The pending offers in ``organization`` that belong to ``account``."""
-    return OrganizationInvite.objects.filter(
+    return OrganizationInvite.objects.using("default").filter(
         pk__in=OrganizationInvite.pending_for(account)
         .filter(organization=organization)
         .values("pk")
@@ -101,11 +101,12 @@ def _account_of_offer(invite):
     """The account an offer belongs to: the bound recipient, else the sole
     account whose address matches the offer's address."""
     if invite.accepted_by_id is not None:
-        return User.objects.filter(pk=invite.accepted_by_id).first()
-    exact = User.objects.filter(email=invite.target_email).first()
+        return User.objects.using("default").filter(pk=invite.accepted_by_id).first()
+    accounts = User.objects.using("default")
+    exact = accounts.filter(email=invite.target_email).first()
     if exact is not None:
         return exact
-    matches = list(User.objects.filter(email__iexact=invite.target_email)[:2])
+    matches = list(accounts.filter(email__iexact=invite.target_email)[:2])
     return matches[0] if len(matches) == 1 else None
 
 
@@ -853,6 +854,12 @@ class InviteResendAPIView(APIView):
                 )
 
         try:
+            # An offer bound to one account is never resent to another.
+            recipient = resolve_invite_account(invite.target_email)
+            if invite.accepted_by_id is not None and (
+                recipient is None or recipient.pk != invite.accepted_by_id
+            ):
+                raise InviteAddressRefused
             with transaction.atomic():
                 if new_org_level is not None:
                     invite.level = new_org_level

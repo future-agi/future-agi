@@ -1759,6 +1759,33 @@ class TestResendAccountIdentity:
             user=account, organization=org, deleted=False
         ).exists()
 
+    def test_resend_refuses_an_offer_bound_to_another_account(
+        self, pending_account, owner_client, org, owner, default_ws
+    ):
+        bound = pending_account("Reader@example.com")
+        pending_account("reader@example.com")
+        invite = _pending_invite(org, owner, default_ws, "reader@example.com")
+        OrganizationInvite.objects.filter(pk=invite.pk).update(accepted_by=bound)
+        created_at = OrganizationInvite.objects.get(pk=invite.pk).created_at
+        with (
+            patch("accounts.utils.build_invite_accept_link") as build_link,
+            patch("accounts.utils.email_helper") as mail,
+            TestCase.captureOnCommitCallbacks(execute=True),
+        ):
+            response = owner_client.post(
+                INVITE_RESEND_URL,
+                {"invite_id": str(invite.pk), "org_level": Level.VIEWER},
+                format="json",
+            )
+
+        _assert_invite_address_refused(response)
+        build_link.assert_not_called()
+        mail.assert_not_called()
+        invite.refresh_from_db()
+        assert invite.created_at == created_at
+        assert invite.level == Level.MEMBER
+        assert invite.accepted_by_id == bound.pk
+
     def test_remove_cancels_only_the_removed_accounts_offer(
         self, pending_account, owner_client, org, owner, default_ws
     ):
@@ -1918,9 +1945,10 @@ class TestResendAccountIdentity:
             return save(offer, *args, **kwargs)
 
         amy, zed = (reader.email for reader in readers)
+        # The answer names each submitted address, lowercased.
         batches = [
-            ([zed.upper(), amy.lower(), amy], [zed, amy]),
-            ([amy, zed], [amy, zed]),
+            ([zed.upper(), amy.lower(), amy], [zed.lower(), amy.lower()]),
+            ([amy, zed], [amy.lower(), zed.lower()]),
         ]
         with patch.object(OrganizationInvite, "save", record_save):
             for addresses, expected in batches:
