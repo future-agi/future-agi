@@ -258,11 +258,12 @@ def test_admin_token_reference_covers_configuration_and_retirement() -> None:
     assert "Set both tokens in the repository-root `.env`" in root
     assert "`docker compose up -d`" in root
     for detail in (
-        "Set `AGENTCC_ADMIN_TOKEN` in `deploy/.env.production`",
-        "Set `AGENTCC_ADMIN_TOKEN_PREVIOUS` in the protected repository-root `.env`",
-        "container environment file for both `backend` and `agentcc-gateway`",
-        "At retirement, write `AGENTCC_ADMIN_TOKEN_PREVIOUS=` in the root `.env`",
+        "Set both `AGENTCC_ADMIN_TOKEN` and `AGENTCC_ADMIN_TOKEN_PREVIOUS` "
+        "in `deploy/.env.production`",
+        "The helper passes both tokens to `backend` and `agentcc-gateway`",
+        "At retirement, write `AGENTCC_ADMIN_TOKEN_PREVIOUS=` in that file",
         "at every step:",
+        "python3 -I deploy/update/production_compose.py "
         "docker compose --env-file deploy/.env.production "
         "-f docker-compose.distributed.yml -f deploy/docker-compose.production.yml "
         "up -d --no-build --wait --wait-timeout 1200",
