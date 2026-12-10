@@ -5,10 +5,9 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 
 from accounts.models.auth_token import AuthToken
 from accounts.models.organization_membership import OrganizationMembership
-from accounts.models.workspace import WorkspaceMembership
 from saml2_auth.models import SAMLMetadataModel
+from saml2_auth.tests.conftest import seat
 from tfc.constants.levels import Level
-from tfc.constants.roles import OrganizationRoles
 from tfc.tests.sign_in import sign_in
 
 pytestmark = [pytest.mark.django_db, pytest.mark.api]
@@ -29,22 +28,6 @@ def _as_org_owner(user, organization=None):
     return _bind_org(user, organization)
 
 
-def _seat(user, workspace):
-    """A seat for ``user`` in ``workspace``. A member with no seat in the
-    organization is refused before the IdP list is read."""
-    membership = OrganizationMembership.no_workspace_objects.get(
-        user=user, organization_id=workspace.organization_id
-    )
-    WorkspaceMembership.no_workspace_objects.create(
-        user=user,
-        workspace=workspace,
-        organization_membership=membership,
-        role=OrganizationRoles.WORKSPACE_MEMBER,
-        level=Level.WORKSPACE_MEMBER,
-        is_active=True,
-    )
-
-
 def test_config_retrieve_foreign_is_404_envelope(saml_tenants, idp_b):
     client = _as_org_owner(saml_tenants.a1)
 
@@ -59,7 +42,7 @@ def test_config_retrieve_foreign_is_404_envelope(saml_tenants, idp_b):
 def test_config_list_excludes_foreign_idp(saml_tenants, idp_a, idp_b):
     """Any authenticated member must not see another org's IdP row."""
 
-    _seat(saml_tenants.a2, saml_tenants.workspace_a)
+    seat(saml_tenants.a2, saml_tenants.workspace_a)
     client = _bind_org(saml_tenants.a2, saml_tenants.org_a)
     response = client.get("/saml2_auth/idp-uploads/")
 
