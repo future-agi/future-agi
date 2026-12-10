@@ -1613,3 +1613,125 @@ describe("Epoch UI polish regressions", () => {
     ).toBeInTheDocument();
   });
 });
+
+describe("Relaunched candidates sequential display numbering", () => {
+  const relaunchedReadyFix = (withDisplayNumber) => {
+    const base = fixOf("fix-ready-archive");
+    const attempts = [1, 102, 104];
+    return {
+      ...base,
+      candidates: base.candidates.map((c, idx) => ({
+        ...c,
+        id: `rel-${attempts[idx]}`,
+        attempt: attempts[idx],
+        ...(withDisplayNumber ? { display_number: idx + 1 } : {}),
+      })),
+    };
+  };
+
+  it.each([true, false])(
+    "displays sequential Candidate 1, 2, 3 across table, chart, decision drawer, and actions (display_number=%s)",
+    async (withDisplayNumber) => {
+      const user = userEvent.setup();
+      const fix = relaunchedReadyFix(withDisplayNumber);
+      // Drop target_pass_rate on candidate 1 to verify chart ticks still number 102->2, 104->3.
+      fix.candidates[0].verdict.target_pass_rate = null;
+
+      const { unmount } = renderUi(
+        <>
+          <FinishedActions fix={fix} onReview={vi.fn()} />
+          <FixFinishedView
+            fix={fix}
+            tab="trials"
+            onTab={vi.fn()}
+            renderTab={() => null}
+          />
+        </>,
+      );
+
+      expect(
+        screen.getByRole("button", { name: "Review Candidate 3" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Ship Candidate 3" }),
+      ).toBeInTheDocument();
+
+      // Keeps data-testid anchored to internal attempt while rendering sequential label.
+      expect(
+        within(screen.getByTestId("candidate-104")).getByText("Candidate 3"),
+      ).toBeInTheDocument();
+      expect(
+        within(screen.getByTestId("candidate-102")).getByText("Candidate 2"),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/Candidate 102|Candidate 104/)).toBeNull();
+
+      const chartTicks = screen
+        .getAllByTestId("trial-point")
+        .map((point) => point.textContent);
+      expect(chartTicks).toEqual(["2", "3"]);
+      expect(
+        screen.getByText(
+          /pass rate on the target scenarios · Candidate 3 · winner/,
+        ),
+      ).toBeInTheDocument();
+
+      await user.click(
+        screen.getAllByRole("button", { name: "How it was decided" })[0],
+      );
+      const decision = within(await screen.findByTestId("fix-decision"));
+      expect(decision.getByText(/· Candidate 3 kept/)).toBeInTheDocument();
+      expect(
+        within(decision.getByTestId("finalist-102")).getByText("Candidate 2"),
+      ).toBeInTheDocument();
+      expect(
+        within(decision.getByTestId("finalist-104")).getByText("Candidate 3"),
+      ).toBeInTheDocument();
+      expect(decision.queryByText(/Candidate 102|Candidate 104/)).toBeNull();
+
+      unmount();
+
+      // Also verify rejected candidates in NoSafeNumbers and FixDecisionDrawer.
+      const noSafe = fixOf("fix-no-improvement");
+      noSafe.candidates = [1, 102, 104].map((attempt, idx) => ({
+        ...noSafe.candidates[idx % noSafe.candidates.length],
+        id: `ns-${attempt}`,
+        attempt,
+        ...(withDisplayNumber ? { display_number: idx + 1 } : {}),
+      }));
+      renderUi(
+        <FixFinishedView
+          fix={noSafe}
+          tab="trials"
+          onTab={vi.fn()}
+          renderTab={() => null}
+        />,
+      );
+      await user.click(
+        screen.getByRole("button", { name: "Show each candidate's result" }),
+      );
+      const numbers = within(screen.getByTestId("no-safe-numbers"));
+      expect(numbers.getByText(/^Candidate 1 ·/)).toBeInTheDocument();
+      expect(numbers.getByText(/^Candidate 2 ·/)).toBeInTheDocument();
+      expect(numbers.getByText(/^Candidate 3 ·/)).toBeInTheDocument();
+      expect(numbers.queryByText(/Candidate 102|Candidate 104/)).toBeNull();
+
+      await user.click(
+        screen.getByRole("button", { name: "How it was decided" }),
+      );
+      const noSafeDecision = within(await screen.findByTestId("fix-decision"));
+      expect(
+        within(noSafeDecision.getByTestId("rejected-102")).getByText(
+          "Candidate 2",
+        ),
+      ).toBeInTheDocument();
+      expect(
+        within(noSafeDecision.getByTestId("rejected-104")).getByText(
+          "Candidate 3",
+        ),
+      ).toBeInTheDocument();
+      expect(
+        noSafeDecision.queryByText(/Candidate 102|Candidate 104/),
+      ).toBeNull();
+    },
+  );
+});

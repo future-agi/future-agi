@@ -1770,3 +1770,15 @@ class TestVariationsProgress:
         assert after_delete is not None
         assert after_delete.target_count == 3
         assert after_delete.checked_count == 2
+
+
+def test_budget_stops_variations_before_starting_the_engine(fix_run):
+    AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(spent_usd=5)
+
+    assert variations.advance(str(fix_run.id)) == VariationsStep.ENDED
+
+    fix_run.refresh_from_db()
+    assert fix_run.state == AgentFixRun.State.OUT_OF_BUDGET
+    assert fix_run.failure["code"] == "fix_budget_exhausted"
+    assert fix_run.sandbox_attempt == 0
+    assert variations.advance(str(fix_run.id)) == VariationsStep.ENDED

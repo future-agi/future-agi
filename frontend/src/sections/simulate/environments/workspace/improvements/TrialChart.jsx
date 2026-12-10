@@ -4,7 +4,7 @@ import { chartAxisColors, seriesColor } from "src/theme/data-colors";
 import { useTheme } from "@mui/material/styles";
 import { Box, Stack, Typography } from "@mui/material";
 
-import { hasTargetRate, pct, pts } from "./fixRunView";
+import { candidateNumber, hasTargetRate, pct, pts } from "./fixRunView";
 
 const DEFAULT_W = 720;
 const H = 190;
@@ -62,7 +62,7 @@ export default function TrialChart({ candidates, finished = false }) {
     : "· no change from the agent before the change";
   const lead =
     pick &&
-    `pass rate on the target scenarios · Candidate ${pick.attempt} · ${
+    `pass rate on the target scenarios · Candidate ${candidateNumber(pick, candidates)} · ${
       pick.outcome === "winner" ? "winner" : "best so far"
     } ${versus}, on the same scenarios`;
   return (
@@ -191,7 +191,7 @@ export default function TrialChart({ candidates, finished = false }) {
                   fill={sub}
                   style={num}
                 >
-                  {c.attempt}
+                  {candidateNumber(c, candidates)}
                 </text>
               </g>
             );

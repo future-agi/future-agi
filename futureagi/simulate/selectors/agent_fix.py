@@ -5,7 +5,7 @@ import re
 from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
 from statistics import median
@@ -2124,6 +2124,67 @@ def fix_winner(fix_run: AgentFixRun) -> AgentFixCandidate | None:
         ),
         None,
     )
+
+
+def _candidate_order_key(
+    candidate: AgentFixCandidate,
+) -> tuple[int, tuple[int, datetime], str]:
+    attempt = int(getattr(candidate, "_chain_attempt", candidate.attempt))
+    created_at = getattr(candidate, "created_at", None)
+    if created_at is None:
+        created_key = (1, datetime.max.replace(tzinfo=UTC))
+    else:
+        dt = (
+            timezone.make_aware(created_at, UTC)
+            if timezone.is_naive(created_at)
+            else created_at
+        )
+        created_key = (0, dt)
+    return (attempt, created_key, str(candidate.id))
+
+
+def candidate_display_numbers(
+    candidates: Iterable[AgentFixCandidate],
+) -> dict[UUID, int]:
+    """Map each candidate id to its sequential 1-based display number."""
+    ordered = sorted(candidates, key=_candidate_order_key)
+    return {candidate.id: index for index, candidate in enumerate(ordered, start=1)}
+
+
+def candidate_siblings(candidate: AgentFixCandidate) -> list[AgentFixCandidate]:
+    """Candidates on ``candidate``'s fix run, reusing prefetched cache when present."""
+    fix_run_id = getattr(candidate, "fix_run_id", None)
+    if fix_run_id is None:
+        return [candidate]
+    if AgentFixCandidate.fix_run.is_cached(candidate):
+        fix_run = candidate.fix_run
+        cache = getattr(fix_run, "_prefetched_objects_cache", None) if fix_run else None
+        if cache and "candidates" in cache:
+            return list(cache["candidates"])
+    return list(
+        AgentFixCandidate.no_workspace_objects.filter(fix_run_id=fix_run_id).only(
+            "id", "attempt", "created_at"
+        )
+    )
+
+
+def candidate_display_number(
+    candidate: AgentFixCandidate,
+    candidates: Iterable[AgentFixCandidate] | None = None,
+) -> int:
+    """Sequential 1-based display number for ``candidate`` within its fix run."""
+    if candidates is not None:
+        numbers = candidate_display_numbers(candidates)
+        if candidate.id in numbers:
+            return numbers[candidate.id]
+    chain_attempt = getattr(candidate, "_chain_attempt", None)
+    if chain_attempt is not None:
+        return max(1, int(chain_attempt))
+    if getattr(candidate, "fix_run_id", None) is not None:
+        numbers = candidate_display_numbers(candidate_siblings(candidate))
+        if candidate.id in numbers:
+            return numbers[candidate.id]
+    return max(1, int(candidate.attempt or 1))
 
 
 def graded_check_runs(

@@ -36,6 +36,7 @@ import StaleRecheckBanner from "./StaleRecheckBanner";
 import TrialChart from "./TrialChart";
 import VerifyChangeDrawer from "./VerifyChangeDrawer";
 import {
+  candidateNumber,
   endingBroke,
   checkRunHref,
   endingLabel,
@@ -73,7 +74,7 @@ export function FinishedActions({ fix, onReview }) {
           endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
           onClick={() => onReview(winner.id)}
         >
-          {`Review Candidate ${winner.attempt}`}
+          {`Review Candidate ${candidateNumber(winner, fix.candidates)}`}
         </Button>
       )}
       <ShipButton fix={fix} />
