@@ -15034,7 +15034,7 @@
         "/api/deployment-info/": {
             "get": {
                 "operationId": "api_deployment-info_list",
-                "description": "Public deployment mode, host update status capability and, off Future AGI\nCloud, the URLs SDKs send API calls and spans to (``sdk_urls``): the first\nrun screen shows them before anyone has signed in.",
+                "description": "Public deployment mode, host update status capability and, off production\nFuture AGI Cloud, the URLs SDKs send API calls and spans to (``sdk_urls``):\nthe first run screen shows them before anyone has signed in.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -128131,8 +128131,7 @@
                 },
                 "traces_url": {
                     "title": "Traces url",
-                    "type": "string",
-                    "minLength": 1
+                    "type": "string"
                 }
             },
             "x-nullable": true
@@ -188814,6 +188813,36 @@
             },
             "x-nullable": true
         },
+        "AgentTracingSetup": {
+            "type": "object",
+            "properties": {
+                "entry": {
+                    "title": "Entry",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "instrumentor_packages": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "readOnly": true
+                },
+                "github_write_access": {
+                    "title": "Github write access",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "github_app_configured": {
+                    "title": "Github app configured",
+                    "type": "boolean",
+                    "readOnly": true
+                }
+            }
+        },
         "AgentDefinitionDetailResponse": {
             "type": "object",
             "properties": {
@@ -189161,6 +189190,9 @@
                 },
                 "must_pass_summary": {
                     "$ref": "#/definitions/AgentMustPassSummary"
+                },
+                "tracing_setup": {
+                    "$ref": "#/definitions/AgentTracingSetup"
                 }
             }
         },
