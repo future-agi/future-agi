@@ -43176,21 +43176,6 @@ export interface RlUiByRoundApi {
   checkpoint: string;
 }
 
-export interface RlUiPreviousByRoundApi {
-  round: number;
-  /** @minLength 1 */
-  date: string;
-  pass_rate: number;
-}
-
-export interface RlUiPreviousRunApi {
-  /** @minLength 1 */
-  run_ref: string;
-  /** @minLength 1 */
-  name: string;
-  by_round: RlUiPreviousByRoundApi[];
-}
-
 export interface RlUiRunHeldOutItemApi {
   evaluation_id: string;
   /** @minLength 1 */
@@ -43215,7 +43200,6 @@ export interface RlUiRunDetailApi {
   state: string;
   tiles: RlUiRunTilesApi;
   by_round: RlUiByRoundApi[];
-  previous_run: RlUiPreviousRunApi;
   held_out: RlUiRunHeldOutItemApi[];
 }
 

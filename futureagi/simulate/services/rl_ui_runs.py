@@ -642,23 +642,6 @@ def _find_entry(entries: list[dict[str, Any]], run_ref: str) -> dict[str, Any]:
 def get_run(request, target: UiTarget, run_ref: str) -> dict[str, Any]:
     entries = _build_run_entries(target)
     e = _find_entry(entries, run_ref)
-    prev = e["previous_entry"]
-    previous_run = (
-        {
-            "run_ref": prev["run_ref"],
-            "name": prev["name"],
-            "by_round": [
-                {
-                    "round": r["round"],
-                    "date": r["date"],
-                    "pass_rate": r["pass_rate"],
-                }
-                for r in prev["by_round"]
-            ],
-        }
-        if prev is not None
-        else None
-    )
     return {
         "run_ref": e["run_ref"],
         "kind": e["kind"],
@@ -674,7 +657,6 @@ def get_run(request, target: UiTarget, run_ref: str) -> dict[str, Any]:
             "credits_partial": e["credits_partial"],
         },
         "by_round": e["by_round"],
-        "previous_run": previous_run,
         "held_out": [
             {
                 "evaluation_id": str(ev.id),

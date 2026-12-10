@@ -80,18 +80,6 @@ class RlUiByRoundSerializer(serializers.Serializer):
     checkpoint = serializers.CharField(allow_null=True)
 
 
-class RlUiPreviousByRoundSerializer(serializers.Serializer):
-    round = serializers.IntegerField(allow_null=True)
-    date = serializers.CharField(allow_null=True)
-    pass_rate = serializers.FloatField(allow_null=True)
-
-
-class RlUiPreviousRunSerializer(serializers.Serializer):
-    run_ref = serializers.CharField()
-    name = serializers.CharField()
-    by_round = RlUiPreviousByRoundSerializer(many=True)
-
-
 class RlUiRunHeldOutItemSerializer(serializers.Serializer):
     evaluation_id = serializers.UUIDField()
     checkpoint = serializers.CharField()
@@ -109,7 +97,6 @@ class RlUiRunDetailSerializer(serializers.Serializer):
     state = serializers.CharField()
     tiles = RlUiRunTilesSerializer()
     by_round = RlUiByRoundSerializer(many=True)
-    previous_run = RlUiPreviousRunSerializer(allow_null=True)
     held_out = RlUiRunHeldOutItemSerializer(many=True)
 
 

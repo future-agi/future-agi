@@ -103255,17 +103255,6 @@ export const SimulateApiRlUiReadyRunsReadResponse = zod.object({
       checkpoint: zod.string().min(1),
     }),
   ),
-  previous_run: zod.object({
-    run_ref: zod.string().min(1),
-    name: zod.string().min(1),
-    by_round: zod.array(
-      zod.object({
-        round: zod.number(),
-        date: zod.string().min(1),
-        pass_rate: zod.number(),
-      }),
-    ),
-  }),
   held_out: zod.array(
     zod.object({
       evaluation_id: zod.string().uuid(),
@@ -103522,17 +103511,6 @@ export const SimulateApiRlUiRunsReadResponse = zod.object({
       checkpoint: zod.string().min(1),
     }),
   ),
-  previous_run: zod.object({
-    run_ref: zod.string().min(1),
-    name: zod.string().min(1),
-    by_round: zod.array(
-      zod.object({
-        round: zod.number(),
-        date: zod.string().min(1),
-        pass_rate: zod.number(),
-      }),
-    ),
-  }),
   held_out: zod.array(
     zod.object({
       evaluation_id: zod.string().uuid(),

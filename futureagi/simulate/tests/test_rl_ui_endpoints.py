@@ -213,14 +213,14 @@ def test_runs_list_mixed_kinds_delta_and_run_page_by_round_vs_day(
     assert by_ref[f"hr_{hosted_id}"]["trains"] == "agent"
     assert by_ref["untagged"]["kind"] == "untagged"
 
-    # Run page for tr2 has numeric rounds + previous_run=tr1.
+    # Run page for tr2 has numeric rounds and no previous_run comparison.
     detail = signed_in_client.get(_ui_url(env.id, f"runs/tr_{tr2.id}/"))
     assert detail.status_code == 200
     d_body = detail.json()
     assert len(d_body["by_round"]) == 2
     assert d_body["by_round"][0]["round"] == 1
     assert d_body["by_round"][0]["date"] is None
-    assert d_body["previous_run"]["run_ref"] == f"tr_{tr1.id}"
+    assert "previous_run" not in d_body
 
     # Run page for untagged groups by date with round=null.
     untagged_detail = signed_in_client.get(_ui_url(env.id, "runs/untagged/"))
@@ -855,9 +855,9 @@ def test_full_response_shapes_runs_detail_held_out_and_compare(
         "state",
         "tiles",
         "by_round",
-        "previous_run",
         "held_out",
     }
+    assert "previous_run" not in detail
     assert set(detail["tiles"].keys()) == {
         "training_pass_rate",
         "change_vs_previous",
@@ -875,12 +875,6 @@ def test_full_response_shapes_runs_detail_held_out_and_compare(
         "passed",
         "pass_rate",
         "checkpoint",
-    }
-    assert set(detail["previous_run"].keys()) == {"run_ref", "name", "by_round"}
-    assert set(detail["previous_run"]["by_round"][0].keys()) == {
-        "round",
-        "date",
-        "pass_rate",
     }
     assert set(detail["held_out"][0].keys()) == {
         "evaluation_id",

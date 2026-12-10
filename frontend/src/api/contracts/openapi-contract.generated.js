@@ -108917,7 +108917,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "state",
         "tiles",
         "by_round",
-        "previous_run",
         "held_out",
       ],
       type: "object",
@@ -108955,9 +108954,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/RlUiByRound",
           },
-        },
-        previous_run: {
-          $ref: "#/definitions/RlUiPreviousRun",
         },
         held_out: {
           type: "array",
@@ -159251,29 +159247,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
-    RlUiPreviousRun: {
-      required: ["run_ref", "name", "by_round"],
-      type: "object",
-      properties: {
-        run_ref: {
-          title: "Run ref",
-          type: "string",
-          minLength: 1,
-        },
-        name: {
-          title: "Name",
-          type: "string",
-          minLength: 1,
-        },
-        by_round: {
-          type: "array",
-          items: {
-            $ref: "#/definitions/RlUiPreviousByRound",
-          },
-        },
-      },
-      "x-nullable": true,
-    },
     RlUiRunHeldOutItem: {
       required: [
         "evaluation_id",
@@ -191048,28 +191021,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         scored: {
           title: "Scored",
           type: "integer",
-        },
-      },
-    },
-    RlUiPreviousByRound: {
-      required: ["round", "date", "pass_rate"],
-      type: "object",
-      properties: {
-        round: {
-          title: "Round",
-          type: "integer",
-          "x-nullable": true,
-        },
-        date: {
-          title: "Date",
-          type: "string",
-          minLength: 1,
-          "x-nullable": true,
-        },
-        pass_rate: {
-          title: "Pass rate",
-          type: "number",
-          "x-nullable": true,
         },
       },
     },
