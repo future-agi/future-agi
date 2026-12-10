@@ -169,9 +169,21 @@ class DeriveTests(unittest.TestCase):
             ("push", "", ""),
             ("workflow_dispatch", HEAD, ""),
             ("pull_request_target", HEAD, "main"),
+            ("pull_request", "release/v1.67", "dev"),
+            ("pull_request_target", "release/v1.67", "main"),
+            ("push", "release/v1.67", ""),
+            ("pull_request", "release/v1.67.0", "main"),
         ):
             with self.subTest(event=event, head=head, base=base):
                 self.assertEqual(pointer.derive(missing, event, head, base, "a" * 40), "")
+
+    def test_a_release_line_into_main_is_refused_not_paired_by_name(self):
+        missing = self.root / "not-a-repository"  # never read: the refusal comes before any git call
+        for head in ("release/v1.67", "release/v10.0"):
+            with self.subTest(head=head), self.assertRaisesRegex(
+                pointer.PointerError, f"{head.replace('.', '[.]')} into main pairs its satellites only at"
+            ):
+                pointer.derive(missing, "pull_request", head, "main", "a" * 40)
 
 
 class MainTests(unittest.TestCase):
