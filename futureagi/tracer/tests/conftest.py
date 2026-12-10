@@ -136,6 +136,26 @@ def _stub_eval_task_workflow(monkeypatch):
 
 
 @pytest.fixture
+def trace_write_client(user, workspace):
+    from rest_framework.test import APIClient
+
+    from accounts.authentication import generate_encrypted_message
+    from accounts.models.auth_token import AuthToken, AuthTokenType
+
+    token = AuthToken.objects.create(
+        user=user, auth_type=AuthTokenType.ACCESS.value, last_used_at=timezone.now()
+    )
+    bearer = generate_encrypted_message({"user_id": str(user.pk), "id": str(token.pk)})
+    client = APIClient()
+    client.credentials(
+        HTTP_AUTHORIZATION=f"Bearer {bearer}",
+        HTTP_X_ORGANIZATION_ID=str(workspace.organization_id),
+        HTTP_X_WORKSPACE_ID=str(workspace.pk),
+    )
+    return client
+
+
+@pytest.fixture
 def enabled_metrics(settings):
     """Opt enabled-feature scenarios in without changing the test-wide default."""
     settings.METRICS_ENABLED = 1
