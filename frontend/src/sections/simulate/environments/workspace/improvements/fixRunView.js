@@ -246,12 +246,38 @@ export const fixName = (fix) => {
   return fix.number == null ? "Epoch" : `Epoch ${fix.number}`;
 };
 
+const isPositiveInt = (value) =>
+  typeof value === "number" && Number.isInteger(value) && value >= 1;
+
+/**
+ * Sequential 1-based display number for a candidate, preferring server ``display_number``.
+ * @param {{ id?: string, attempt?: number, display_number?: number } | null | undefined} candidate
+ * @param {readonly { id?: string, attempt?: number, display_number?: number }[] | null | undefined} [allCandidates]
+ * @returns {number | undefined}
+ */
+export function candidateNumber(candidate, allCandidates) {
+  if (!candidate) return undefined;
+  if (isPositiveInt(candidate.display_number)) return candidate.display_number;
+  if (Array.isArray(allCandidates) && allCandidates.length > 0) {
+    const ordered = [...allCandidates].sort(
+      (a, b) => (a?.attempt ?? 0) - (b?.attempt ?? 0),
+    );
+    const index = ordered.findIndex(
+      (one) =>
+        one === candidate ||
+        (candidate.id != null && one?.id != null
+          ? one.id === candidate.id
+          : candidate.attempt != null && one?.attempt === candidate.attempt),
+    );
+    if (index >= 0) return index + 1;
+  }
+  return candidate.attempt;
+}
+
 // Primary ship CTA label: names the winning candidate, or falls back to "Ship winner".
 export const shipLabel = (fix) => {
-  const winner = winnerOf(fix);
-  return winner?.attempt != null
-    ? `Ship Candidate ${winner.attempt}`
-    : "Ship winner";
+  const num = candidateNumber(winnerOf(fix), fix.candidates);
+  return num != null ? `Ship Candidate ${num}` : "Ship winner";
 };
 
 export function identityLine(fix) {
@@ -425,7 +451,7 @@ export function endingText(fix) {
       : whenEnded(fix);
     const finalist = finalistOf(fix);
     if (finalist) {
-      return `Stopped at the budget ${progress}. Candidate ${finalist.attempt} passed its screens, but was not verified on held-back and must-pass scenarios before the budget ran out. ${fix.continuable ? "Raise the budget to finish checking it." : "Run a new epoch with a larger budget to verify it."}`;
+      return `Stopped at the budget ${progress}. Candidate ${candidateNumber(finalist, fix.candidates)} passed its screens, but was not verified on held-back and must-pass scenarios before the budget ran out. ${fix.continuable ? "Raise the budget to finish checking it." : "Run a new epoch with a larger budget to verify it."}`;
     }
     if (fix.continuable) {
       return `Stopped at the budget ${progress}. Nothing changed. Raise the budget to continue this epoch, or run a new epoch.`;
@@ -872,6 +898,8 @@ const rejectedTrials = (fix) =>
     .filter((c) => c.outcome === "rejected")
     .map((c) => ({
       attempt: c.attempt,
+      displayNumber: candidateNumber(c, fix.candidates),
+      candidate: c,
       check: (c.verdict?.tiers || []).find((t) => t.status === "failed"),
     }))
     .filter((r) => r.check)
@@ -889,7 +917,7 @@ export function noSafeHeadline(fix) {
   const each = trials
     .map(
       (t, i) =>
-        `Candidate ${t.attempt}${i === 0 ? " stopped" : ""} at “${checkLabel(t.check.name, fix.request)}”`,
+        `Candidate ${t.displayNumber}${i === 0 ? " stopped" : ""} at “${checkLabel(t.check.name, fix.request)}”`,
     )
     .join(", ");
   return `No safe improvement: no candidate passed every check (${each}).`;
@@ -899,19 +927,16 @@ export function noSafeHeadline(fix) {
 // from its verdict's own numbers.
 export function noSafeNumbers(fix) {
   return {
-    trials: rejectedTrials(fix).map((t) => {
-      const candidate = fix.candidates.find((c) => c.attempt === t.attempt);
-      return {
-        attempt: t.attempt,
-        label: checkLabel(t.check.name, fix.request),
-        detail: tierLine(
-          t.check,
-          candidate?.verdict,
-          candidate?.wording,
-          fix.request,
-        ),
-      };
-    }),
+    trials: rejectedTrials(fix).map((t) => ({
+      attempt: t.displayNumber,
+      label: checkLabel(t.check.name, fix.request),
+      detail: tierLine(
+        t.check,
+        t.candidate?.verdict,
+        t.candidate?.wording,
+        fix.request,
+      ),
+    })),
   };
 }
 
@@ -1014,6 +1039,7 @@ export function candidateGroups(fix) {
       {
         id: c.id,
         attempt: c.attempt,
+        displayNumber: candidateNumber(c, fix.candidates),
         // What its patch changes, from the server; the engine's note on its last
         // round is not the whole change. Verify-change candidates name the checked version.
         changes:

@@ -5804,3 +5804,54 @@ def test_a_suite_private_to_a_fix_is_never_reused_as_a_saved_twin(source_run):
         active_twin(HarnessSuiteVersion, environment, suite.hash, suite.hash_kind).id
         == suite.id
     )
+
+
+def test_relaunched_candidates_use_sequential_display_numbers_in_notes_and_refusals(
+    source_run,
+):
+    from simulate.selectors.agent_fix import (
+        candidate_display_number,
+        candidate_display_numbers,
+    )
+    from simulate.services.agent_fix_runs import refuse_outside_the_epoch
+
+    fix_run = _fix_run(source_run)
+    c1 = _candidate(fix_run, attempt=1)
+    c2 = _candidate(fix_run, attempt=102)
+    c3 = _candidate(fix_run, attempt=104)
+
+    AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(
+        state=AgentFixRun.State.READY
+    )
+    AgentFixCandidate.no_workspace_objects.filter(id=c2.id).update(
+        summary="Tighten refund check before confirming.",
+        outcome=AgentFixCandidate.Outcome.REJECTED,
+    )
+    AgentFixCandidate.no_workspace_objects.filter(id=c3.id).update(
+        outcome=AgentFixCandidate.Outcome.WINNER
+    )
+    c2.refresh_from_db()
+    c3.refresh_from_db()
+
+    assert candidate_display_numbers([c3, c1, c2]) == {
+        c1.id: 1,
+        c2.id: 2,
+        c3.id: 3,
+    }
+    assert candidate_display_number(c2) == 2
+    assert candidate_display_number(c3) == 3
+
+    notes = agent_fix_github._notes_section(c2)
+    assert (
+        "<details><summary>Notes from Epoch on the last change of Candidate 2</summary>"
+        in notes
+    )
+    assert "Candidate 102" not in notes
+
+    with pytest.raises(HostedHarnessError) as exc:
+        refuse_outside_the_epoch(
+            organization_id=source_run.organization_id,
+            agent_version_id=c2.agent_version_id,
+        )
+    assert "This version is Candidate 2 of Epoch 1" in exc.value.message
+    assert "Candidate 102" not in exc.value.message

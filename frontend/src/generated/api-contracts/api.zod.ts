@@ -62848,6 +62848,7 @@ export const SimulateApiAgentFixRunsListResponse = zod.object({
           zod.object({
             id: zod.string().uuid().optional(),
             attempt: zod.number().optional(),
+            display_number: zod.number().optional(),
             agent_version_id: zod.string().uuid(),
             version_number: zod.number(),
             summary: zod.string().optional(),
@@ -64109,6 +64110,7 @@ export const SimulateApiAgentFixRunsReadResponse = zod.object({
       zod.object({
         id: zod.string().uuid().optional(),
         attempt: zod.number().optional(),
+        display_number: zod.number().optional(),
         agent_version_id: zod.string().uuid(),
         version_number: zod.number(),
         summary: zod.string().optional(),
@@ -64823,6 +64825,7 @@ export const SimulateApiAgentFixRunsDispositionResponse = zod.object({
       zod.object({
         id: zod.string().uuid().optional(),
         attempt: zod.number().optional(),
+        display_number: zod.number().optional(),
         agent_version_id: zod.string().uuid(),
         version_number: zod.number(),
         summary: zod.string().optional(),
@@ -65634,6 +65637,7 @@ export const SimulateApiAgentFixRunsStopResponse = zod.object({
       zod.object({
         id: zod.string().uuid().optional(),
         attempt: zod.number().optional(),
+        display_number: zod.number().optional(),
         agent_version_id: zod.string().uuid(),
         version_number: zod.number(),
         summary: zod.string().optional(),

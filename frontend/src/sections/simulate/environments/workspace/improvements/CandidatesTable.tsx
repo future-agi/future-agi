@@ -29,7 +29,7 @@ import SideDrawer from "../../components/SideDrawer";
 
 import FixChangesTab from "./FixChangesTab";
 import FixScenariosTab from "./FixScenariosTab";
-import { candidateGroups, formatCredits } from "./fixRunView";
+import { candidateGroups, candidateNumber, formatCredits } from "./fixRunView";
 
 const COLUMNS = 7;
 const num = { fontVariantNumeric: "tabular-nums" };
@@ -46,6 +46,7 @@ interface CandidateTarget {
 interface CandidateRow {
   id: string;
   attempt: number;
+  displayNumber: number;
   tried: string;
   // What its patch changes, from the server, and the engine's note on its
   // last round; empty when the server has none.
@@ -222,7 +223,7 @@ export default function CandidatesTable({
                         noWrap
                         sx={{ typography: "s2", fontWeight: 500 }}
                       >
-                        {`Candidate ${row.attempt}`}
+                        {`Candidate ${row.displayNumber}`}
                       </Typography>
                     </TableCell>
                     <TableCell sx={{ maxWidth: 360 }}>
@@ -326,7 +327,7 @@ export default function CandidatesTable({
         {seen && (
           <Box data-testid="candidate-change" sx={{ p: 2.5, pr: 5 }}>
             <Typography sx={{ typography: "s1", fontWeight: 600 }}>
-              {`Candidate ${seen.attempt}'s change`}
+              {`Candidate ${candidateNumber(seen, fix.candidates)}'s change`}
             </Typography>
             <Typography
               sx={{ typography: "s3", color: "text.subtitle", mb: 2 }}

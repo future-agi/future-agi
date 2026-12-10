@@ -49,6 +49,7 @@ from simulate.models import (
     HostedHarnessScenario,
 )
 from simulate.models.chat_message import ChatMessageModel
+from simulate.selectors.agent_fix import candidate_display_numbers
 from simulate.services.hosted_harness_diagnostics import (
     load_sandbox_diagnostics,
     redact_log_text,
@@ -3380,6 +3381,7 @@ def build_epoch_sandbox_logs(
             "attempt"
         )
     )
+    display_numbers = candidate_display_numbers(candidates)
 
     raw_steps: list[dict[str, Any]] = []
     has_structured_epoch_data = bool(
@@ -3511,10 +3513,11 @@ def build_epoch_sandbox_logs(
             else:
                 base_status = "running" if live else "done"
 
+            display_num = display_numbers.get(cand.id, cand.attempt)
             raw_steps.append(
                 _phase_step(
                     step_id=f"try-candidate-{cand.attempt}",
-                    name=f"Try candidate {cand.attempt}",
+                    name=f"Try candidate {display_num}",
                     status=base_status,
                     start_ms=start_ms if cand_start else None,
                     duration_ms=None,

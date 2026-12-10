@@ -350,3 +350,44 @@ describe("Scenarios tab", () => {
     }
   });
 });
+
+describe("Relaunched candidates in Cost and Scenarios tabs", () => {
+  it.each([true, false])(
+    "renders sequential candidate numbers in Cost tab even when candidate 1 has null cost (display_number=%s)",
+    (withDisplayNumber) => {
+      const fix = byId("fix-ready-archive");
+      fix.candidates = [1, 102, 104].map((attempt, idx) => ({
+        ...fix.candidates[idx],
+        id: `cost-${attempt}`,
+        attempt,
+        ...(withDisplayNumber ? { display_number: idx + 1 } : {}),
+        cost_credits: idx === 0 ? null : (idx + 1) * 10,
+      }));
+      render(<FixCostTab fix={fix} />);
+      const costTable = within(screen.getByTestId("cost-by-candidate"));
+      expect(costTable.getByText(/Candidate 2/)).toBeInTheDocument();
+      expect(costTable.getByText(/Candidate 3/)).toBeInTheDocument();
+      expect(costTable.queryByText(/Candidate 102|Candidate 104/)).toBeNull();
+    },
+  );
+
+  it.each([true, false])(
+    "renders sequential candidate numbers in Scenarios tab compare drawer (display_number=%s)",
+    async (withDisplayNumber) => {
+      const user = userEvent.setup();
+      const fix = structuredClone(byId("fix-ready-archive"));
+      fix.candidates = [1, 102, 104].map((attempt, idx) => ({
+        ...fix.candidates[idx],
+        attempt,
+        ...(withDisplayNumber ? { display_number: idx + 1 } : {}),
+      }));
+      wrap(<FixScenariosTab fix={fix} candidateId={fix.candidates[1].id} />);
+      await user.click(await screen.findByTestId("scenario-on-time-cancel"));
+      const drawer = within(await screen.findByTestId("scenario-compare"));
+      expect(
+        drawer.getByText("Unchanged · before the change and with Candidate 2"),
+      ).toBeInTheDocument();
+      expect(drawer.getByText("With Candidate 2")).toBeInTheDocument();
+    },
+  );
+});

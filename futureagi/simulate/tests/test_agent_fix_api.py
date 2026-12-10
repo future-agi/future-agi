@@ -4654,3 +4654,42 @@ def test_a_branch_head_is_read_with_the_branch_name_quoted(branch):
     (method, path, token), _ = api.call_args
     assert path == f"/repos/acme/agent/git/ref/heads/{quote(branch, safe='/')}"
     assert "#" not in path and "?" not in path
+
+
+def test_relaunched_candidates_serialize_sequential_display_numbers(
+    auth_client, environment, source_run
+):
+    from simulate.serializers.agent_fix import AgentFixCandidateSerializer
+
+    fix_run = _fix_run(source_run, state=AgentFixRun.State.READY)
+    for attempt in (1, 102, 104):
+        AgentFixCandidate.no_workspace_objects.create(
+            fix_run=fix_run,
+            attempt=attempt,
+            agent_version_id=fix_run.base_agent_version_id,
+            patch_object_key=f"patches/c{attempt}.patch",
+            outcome=(
+                AgentFixCandidate.Outcome.WINNER
+                if attempt == 104
+                else AgentFixCandidate.Outcome.REJECTED
+            ),
+        )
+
+    listed = auth_client.get(f"{BASE}/", {"environment_id": str(environment.id)}).json()
+    detail = auth_client.get(f"{BASE}/{fix_run.id}/").json()
+
+    [listed_run] = listed["results"]
+    assert [(c["attempt"], c["display_number"]) for c in listed_run["candidates"]] == [
+        (1, 1),
+        (102, 2),
+        (104, 3),
+    ]
+    assert [(c["attempt"], c["display_number"]) for c in detail["candidates"]] == [
+        (1, 1),
+        (102, 2),
+        (104, 3),
+    ]
+
+    second = AgentFixCandidate.no_workspace_objects.get(fix_run=fix_run, attempt=102)
+    standalone = AgentFixCandidateSerializer(second).data
+    assert (standalone["attempt"], standalone["display_number"]) == (102, 2)

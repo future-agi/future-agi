@@ -4,6 +4,7 @@ import { FIX_RUN_FIXTURES } from "src/api/simulate-environments/__tests__/fixtur
 
 import {
   candidateGroups,
+  candidateNumber,
   ceilingCards,
   checksLine,
   endingBroke,
@@ -25,6 +26,7 @@ import {
   originOf,
   outcomeLabel,
   rejectionChecks,
+  shipLabel,
   STATE_LABEL,
   stageLabel,
   stageOf,
@@ -1207,4 +1209,98 @@ describe("verify-change candidate grouping and verdict cards", () => {
     };
     expect(heldBackCountOf(fix)).toBe(0);
   });
+});
+
+describe("sequential candidate display numbers after sandbox relaunch", () => {
+  const relaunchedCandidates = (withDisplayNumber) => {
+    const attempts = [1, 102, 104];
+    const base = structuredClone(byId("fix-ready-archive"));
+    return base.candidates.map((c, idx) => ({
+      ...c,
+      id: `cand-${attempts[idx]}`,
+      attempt: attempts[idx],
+      ...(withDisplayNumber ? { display_number: idx + 1 } : {}),
+    }));
+  };
+
+  it("prefers display_number and falls back to 1-based attempt order", () => {
+    const withServer = relaunchedCandidates(true);
+    expect(candidateNumber(withServer[1], [withServer[1]])).toBe(2);
+
+    const withoutServer = relaunchedCandidates(false);
+    expect(
+      [withoutServer[2], withoutServer[0], withoutServer[1]].map((c) =>
+        candidateNumber(c, withoutServer),
+      ),
+    ).toEqual([3, 1, 2]);
+    expect(candidateNumber({ attempt: 102 })).toBe(102);
+  });
+
+  it.each([true, false])(
+    "uses sequential display numbers across shipLabel, endingText, noSafeHeadline, noSafeNumbers, and candidateGroups (display_number=%s)",
+    (withDisplayNumber) => {
+      const candidates = relaunchedCandidates(withDisplayNumber);
+      const readyFix = {
+        ...structuredClone(byId("fix-ready-archive")),
+        candidates,
+      };
+      expect(shipLabel(readyFix)).toBe("Ship Candidate 3");
+
+      const groups = candidateGroups(readyFix);
+      const rows = groups.flatMap((g) => g.rows);
+      expect(rows.find((r) => r.id === "cand-104")).toMatchObject({
+        attempt: 104,
+        displayNumber: 3,
+      });
+      expect(rows.find((r) => r.id === "cand-102")).toMatchObject({
+        attempt: 102,
+        displayNumber: 2,
+      });
+
+      const budgetFix = {
+        ...structuredClone(byId("fix-out-of-budget")),
+        candidates: [candidates[0], { ...candidates[1], outcome: "finalist" }],
+      };
+      expect(headline(budgetFix)).toContain("Candidate 2 passed its screens");
+      expect(headline(budgetFix)).not.toContain("Candidate 102");
+
+      const noSafeFix = {
+        ...structuredClone(byId("fix-no-improvement")),
+        candidates: [
+          {
+            ...byId("fix-no-improvement").candidates[0],
+            id: "r1",
+            attempt: 1,
+            ...(withDisplayNumber ? { display_number: 1 } : {}),
+          },
+          {
+            ...byId("fix-no-improvement").candidates[1],
+            id: "r2",
+            attempt: 102,
+            ...(withDisplayNumber ? { display_number: 2 } : {}),
+            verdict: {
+              ...byId("fix-no-improvement").candidates[1].verdict,
+              tiers: [
+                { name: "static", status: "passed", detail: "" },
+                { name: "target", status: "passed", detail: "" },
+                { name: "held-back", status: "failed", detail: "" },
+              ],
+            },
+          },
+          {
+            ...byId("fix-no-improvement").candidates[1],
+            id: "r3",
+            attempt: 104,
+            ...(withDisplayNumber ? { display_number: 3 } : {}),
+          },
+        ],
+      };
+      expect(noSafeHeadline(noSafeFix)).toBe(
+        "No safe improvement: no candidate passed every check (Candidate 1 stopped at “Target scenarios”, Candidate 2 at “Held-back scenarios”, Candidate 3 at “Target scenarios”).",
+      );
+      expect(noSafeNumbers(noSafeFix).trials.map((t) => t.attempt)).toEqual([
+        1, 2, 3,
+      ]);
+    },
+  );
 });
