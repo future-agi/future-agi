@@ -22,8 +22,10 @@ from typing import Any
 
 import pytest
 from django.core.cache import cache
+from rest_framework import status
 
 from model_hub.tests.test_eval_playground_call_recording_gate import (
+    RECORDING_URL,
     evidence_execute_for,
 )
 from model_hub.utils.eval_playground_span_context import (
@@ -55,6 +57,7 @@ from tracer.tests.test_recording_trace_detail_parity import (
 )
 from tracer.tests.test_simulation_call_recordings import (
     CHILD_ATTRIBUTES,
+    linked_attributes,
     span_row,
 )
 from tracer.views import observation_span as span_views
@@ -467,3 +470,87 @@ def test_span_for_run_reads_the_resource_marks_of_the_trace_spans_it_is_given(
 
     _assert_strict("span", _text(served))
     assert "resource_marks" not in served
+
+
+# --- The voice call detail ---------------------------------------------------
+
+
+@pytest.fixture
+def resource_voice_detail(
+    auth_client: Any, observe_project: Any, monkeypatch: pytest.MonkeyPatch
+) -> Callable[..., dict[str, Any]]:
+    """GET the voice call detail of a call whose root span, or its child span,
+    holds ``resources`` as the mark and run fields of its resource attributes,
+    as the detail read carries them beside the spans. The provider log names a
+    provider call id no call holds, and no span links a call."""
+    monkeypatch.setattr("tracer.views.trace.V2AnalyticsQueryService", lambda: object())
+    monkeypatch.setattr(
+        "tracer.views.trace.ObservabilityService.process_raw_logs",
+        lambda *_args, **_kwargs: {
+            "call_id": "provider-call",
+            "recording_url": RECORDING_URL,
+        },
+    )
+
+    def get(resources: dict[str, Any], *, on_child: bool = False) -> dict[str, Any]:
+        trace_id = str(uuid.uuid4())
+        root = span_row(
+            observe_project, linked_attributes(None), span_id="root", trace_id=trace_id
+        )
+        child = span_row(
+            observe_project,
+            dict(CHILD_ATTRIBUTES),
+            span_id="child",
+            trace_id=trace_id,
+            parent="root",
+        )
+        child["observation_type"] = "tts"
+        detail = trace_detail_reads.TraceDetailRead(
+            project_id=str(observe_project.id),
+            spans=(root, child),
+            eval_config_ids=(),
+            evals=(),
+            annotations=(),
+            query_count=3,
+            elapsed_ms=1.0,
+            resource_json_by_span={
+                ("child" if on_child else "root"): json.dumps(resources)
+            },
+        )
+        monkeypatch.setattr(
+            "tracer.views.trace.read_trace_detail", lambda **_kwargs: detail
+        )
+        response = auth_client.get(
+            "/tracer/trace/voice_call_detail/", {"trace_id": trace_id}
+        )
+        assert response.status_code == status.HTTP_200_OK, response.content
+        return response.json()["result"]
+
+    return get
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("on_child", [False, True], ids=["root", "child"])
+def test_voice_call_detail_reads_marks_held_in_resource_attributes(
+    resource_voice_detail: Callable[..., dict[str, Any]],
+    organization: Any,
+    workspace: Any,
+    on_child: bool,
+) -> None:
+    unkept, _ = _run(organization, workspace, NO_RECORDINGS, calls=0)
+    kept, _ = _run(organization, workspace, RECORDINGS, calls=0)
+
+    # A run that keeps no recordings, named only in resource attributes and
+    # with no call linked: served with no URL at all.
+    withheld = resource_voice_detail(
+        _marked({}, {RUN_TEST_ID_KEY: unkept.id}), on_child=on_child
+    )
+    assert "://" not in json.dumps(withheld, default=str)
+    assert withheld["recording_available"] is False
+
+    # The same for a run that keeps its recordings: served with them.
+    served = resource_voice_detail(
+        _marked({}, {RUN_TEST_ID_KEY: kept.id}), on_child=on_child
+    )
+    assert served["recording_available"] is True
+    assert served["recording_url"] == RECORDING_URL

@@ -4774,11 +4774,19 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             *(span.get("span_attributes") for span in observation_span),
         ]
         gate_metadata = [metadata, *(span.get("metadata") for span in observation_span)]
+        # The simulation mark and run references a span holds only in its
+        # resource attributes, as the trace detail reads them (never served).
+        resource_marks = getattr(detail, "resource_json_by_span", None) or {}
+        gate_resources = [
+            resource_marks.get(str(row.get("id"))),
+            *(resource_marks.get(str(span.get("id"))) for span in observation_span),
+        ]
         trace_metadata = trace_row_metadata(trace_id, project_id)
         if trace_metadata is not None:
             # One more row with no attributes, as the trace detail adds it.
             gate_attributes.append({})
             gate_metadata.append(trace_metadata)
+            gate_resources.append(None)
         organization = request_organization(request)
         recording_gate = PageRecordingGate(
             organization,
@@ -4789,6 +4797,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             ),
             provider_call_ids=(provider_call_id,),
             span_metadata=gate_metadata,
+            span_resources=gate_resources,
         )
         # Without an organization a provider id matches no call, so serve the
         # detail in strict mode just as the trace detail does.
