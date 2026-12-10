@@ -279,6 +279,56 @@ def test_system_key_default_never_selects_a_stored_workspace_without_a_grant(
 
 
 @each_path
+@pytest.mark.parametrize("named_by", ["header", "query"])
+def test_system_key_auto_grant_goes_only_to_the_organization_default(
+    authenticate, named_by
+):
+    organization = make_organization()
+    member = add_user(organization, level=Level.MEMBER)
+    key = make_key(organization, member, key_type="system")
+    stored = key.workspace
+    Workspace.no_workspace_objects.filter(pk=stored.pk).update(is_default=False)
+    default = Workspace.no_workspace_objects.create(
+        name="Organization default",
+        organization=organization,
+        created_by=member,
+        is_active=True,
+        is_default=True,
+    )
+    named = Workspace.no_workspace_objects.create(
+        name="Named workspace",
+        organization=organization,
+        created_by=member,
+        is_active=True,
+        is_default=False,
+    )
+
+    authenticated, _ = authenticate(key, **{named_by: str(named.pk)})
+
+    # The named workspace is not granted; the request falls back to the default.
+    assert authenticated == member
+    assert get_current_workspace() == default
+    grants = WorkspaceMembership.all_objects.filter(user=member)
+    (grant,) = grants
+    assert grant.workspace_id == default.pk
+    assert grant.role == Level.to_ws_role(Level.get_default_ws_level(Level.MEMBER))
+    assert not grants.filter(workspace__in=(stored, named)).exists()
+
+
+@each_path
+def test_system_key_with_an_inactive_membership_gets_no_grant(authenticate):
+    key, expected = system_key_tenant("refused_inactive_membership")
+    assert expected is None
+
+    with pytest.raises(AuthenticationFailed, match=REFUSED):
+        authenticate(key)
+
+    assert not WorkspaceMembership.all_objects.filter(
+        workspace__organization=key.organization
+    ).exists()
+
+
+@each_path
 def test_system_key_cannot_reach_a_workspace_its_user_has_no_grant_in(authenticate):
     organization = make_organization()
     member = add_user(organization, level=Level.MEMBER)
