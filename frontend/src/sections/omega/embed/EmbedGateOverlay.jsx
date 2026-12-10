@@ -81,11 +81,25 @@ export default function EmbedGateOverlay({
     </Box>
   );
 
+  // W21-CON-013: Align reconnect/gate CTA with the monochrome DS inverse token
+  // in both Light (#18181B / #FFFFFF) and Dark (#FAFAFA / #0A0A0B) modes — no purple override.
+  const gateActionSx = (theme) => ({
+    bgcolor: "background.inverse",
+    color: "background.paper",
+    "&:hover": {
+      bgcolor:
+        theme.palette.mode === "light"
+          ? theme.palette.grey[800]
+          : theme.palette.grey[200],
+    },
+  });
+
   const actionButton = action ? (
     <Button
       variant="contained"
-      color="primary"
+      color="inherit"
       size="small"
+      sx={gateActionSx}
       onClick={action.onClick}
       data-testid={action.testId}
     >
@@ -174,8 +188,9 @@ export default function EmbedGateOverlay({
             {actionButton || (
               <Button
                 variant="contained"
-                color="primary"
+                color="inherit"
                 size="small"
+                sx={gateActionSx}
                 onClick={onRetry}
               >
                 {status === EMBED_STATUS.timeout ? "Try again" : "Reconnect"}

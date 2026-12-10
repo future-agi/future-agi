@@ -49,6 +49,19 @@ class InsightsProxyTests(unittest.TestCase):
         self.assertIn("proxy_set_header Host $host;", body)
         self.assertNotIn("proxy_set_header Authorization", body)
 
+    def test_websocket_paths_forward_upgrade_headers(self):
+        ws = re.search(
+            r"location \^~ /ws/ \{(?P<body>.*?)\n    \}",
+            self.template,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(ws)
+        body = ws["body"]
+        self.assertIn("proxy_pass http://dev_backend;", body)
+        self.assertIn("proxy_http_version 1.1;", body)
+        self.assertIn("proxy_set_header Upgrade $http_upgrade;", body)
+        self.assertIn('proxy_set_header Connection "upgrade";', body)
+
 
 if __name__ == "__main__":
     unittest.main()

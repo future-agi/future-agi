@@ -37,17 +37,51 @@ export const CATALOG_QUERY_KEY = ["gateway-connector-catalog"];
 
 const PAGE_SIZE = 200; // the API's largest page
 const MAX_PAGES = 50;
+const CATALOG_PAGE_CONCURRENCY = 6;
 
 async function fetchCatalog() {
-  const apps = [];
-  let catalog = null;
-  for (let page = 1; page <= MAX_PAGES; page += 1) {
+  const fetchPage = async (page) => {
     const { data } = await axios.get(endpoints.gateway.connectorCatalog, {
       params: { limit: PAGE_SIZE, page },
     });
+    return data;
+  };
+
+  const first = await fetchPage(1);
+  const apps = [...(first.results || []).map(enrichFallbackCatalogApp)];
+  let catalog = first.catalog || null;
+
+  if (!first.next) {
+    return { apps, catalog };
+  }
+
+  const totalPages = Number.isInteger(first.total_pages)
+    ? Math.min(first.total_pages, MAX_PAGES)
+    : 1;
+
+  if (totalPages > 1) {
+    // W21-CON-013: Fetch remaining catalog pages in bounded parallel batches instead
+    // of 13+ sequential round-trips, while preserving exact page order.
+    const remainingPages = [];
+    for (let p = 2; p <= totalPages; p += 1) remainingPages.push(p);
+
+    for (let i = 0; i < remainingPages.length; i += CATALOG_PAGE_CONCURRENCY) {
+      const batch = remainingPages.slice(i, i + CATALOG_PAGE_CONCURRENCY);
+      const responses = await Promise.all(batch.map((p) => fetchPage(p)));
+      for (const data of responses) {
+        apps.push(...(data.results || []).map(enrichFallbackCatalogApp));
+        catalog = data.catalog || catalog;
+      }
+    }
+    return { apps, catalog };
+  }
+
+  // Fallback for cursor-only responses that omit `total_pages`.
+  for (let page = 2; page <= MAX_PAGES; page += 1) {
+    const data = await fetchPage(page);
     apps.push(...(data.results || []).map(enrichFallbackCatalogApp));
     catalog = data.catalog || catalog;
-    if (!data.next || page >= (data.total_pages || 1)) break;
+    if (!data.next || (Number.isInteger(data.total_pages) && page >= data.total_pages)) break;
   }
   return { apps, catalog };
 }

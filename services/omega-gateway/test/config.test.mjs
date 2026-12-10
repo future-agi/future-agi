@@ -245,8 +245,12 @@ test("drain, readiness, public share, OTLP and proxy settings are bounded and de
     read: 15_000,
     write: 30_000,
     model: 35_000,
-    stream: 15_000,
+    stream: 35_000,
   });
+  assert.equal(
+    loadConfig({ ...local, OMEGA_STREAM_TIMEOUT_MS: "45000" }).timeouts.stream,
+    45_000,
+  );
   assert.equal(
     loadConfig({ ...local, OMEGA_GATEWAY_DRAIN_MS: "90000" }).drainMs,
     30_000,

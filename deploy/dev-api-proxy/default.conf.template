@@ -57,6 +57,24 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
     }
 
+    # WebSocket endpoints (/ws/connect/, /ws/simulation-updates/, etc.) require
+    # HTTP/1.1 Upgrade headers so Django Channels (tfc.asgi:application) returns
+    # HTTP 101 Switching Protocols instead of falling through with HTTP 200.
+    location ^~ /ws/ {
+        proxy_pass http://dev_backend;
+        proxy_connect_timeout ${DEV_API_PROXY_CONNECT_TIMEOUT};
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
     location / {
         # Preserve the backend's existing request-size behavior. The bounded
         # edge limit above applies only to OTLP/HTTP ingestion.

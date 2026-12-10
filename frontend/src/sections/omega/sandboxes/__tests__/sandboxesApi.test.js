@@ -243,3 +243,54 @@ describe("sandboxes client: pause", () => {
     expect(view.pausedAt).toBe("2026-11-21T10:00:00.000Z");
   });
 });
+
+describe("sandboxes client: W21-CON-001 create payload & Small preset parity", () => {
+  it("strips unsupported legacy fields (cpu, memoryGb, profile, timeoutSeconds) from POST /workspace/sandboxes", async () => {
+    const { api, omegaJson } = setup({ sandbox: { id: "sbx_w22" } });
+    await api.create(
+      {
+        name: "qa-sbh01-payload-check",
+        image: "omega-real-sandbox:v1",
+        size: "small",
+        network: "none",
+        idleTtlSeconds: 1800,
+        cpu: 1,
+        memoryGb: 2,
+        profile: "Small (1 vCPU · 2 GiB)",
+        timeoutSeconds: 1800,
+      },
+      { idempotencyKey: "fa-sbx-w22" },
+    );
+    expect(omegaJson).toHaveBeenCalledWith(
+      "/workspace/sandboxes",
+      expect.objectContaining({
+        method: "POST",
+        json: {
+          name: "qa-sbh01-payload-check",
+          image: "omega-real-sandbox:v1",
+          size: "small",
+          network: "none",
+          idleTtlSeconds: 1800,
+        },
+      }),
+    );
+  });
+
+  it("maps fallback Small preset in caps normalization to 0.5 vCPU · 1 GiB matching EE SANDBOX_SIZE_PRESETS", async () => {
+    const { api } = setup({
+      sandboxes: [],
+      caps: { canCreate: true, images: ["omega-real-sandbox:v1"] },
+    });
+    const list = await api.list();
+    const small = list.caps.sizes.find((s) => s.id === "small");
+    expect(small).toMatchObject({
+      id: "small",
+      label: "Small",
+      cpus: 0.5,
+      memoryMb: 1024,
+      pidsLimit: 256,
+    });
+    expect(list.caps.defaultSize).toBe("small");
+    expect(list.caps.defaultNetwork).toBe("none");
+  });
+});

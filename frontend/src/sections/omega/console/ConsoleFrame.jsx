@@ -211,8 +211,18 @@ export default function ConsoleFrame({ src, mintAssertion, onViewerRefused }) {
           </Typography>
           <Button
             variant="contained"
-            color="primary"
+            color="inherit"
             size="small"
+            sx={(theme) => ({
+              bgcolor: "background.inverse",
+              color: "background.paper",
+              "&:hover": {
+                bgcolor:
+                  theme.palette.mode === "light"
+                    ? theme.palette.grey[800]
+                    : theme.palette.grey[200],
+              },
+            })}
             onClick={() => {
               setNotConfigured(false);
               setProbeAttempt((n) => n + 1);

@@ -747,9 +747,10 @@ function normalizeSandboxCaps(rawCaps) {
         };
       })
     : [
-        { id: "small", label: "Small", cpus: 1, memoryMb: 2048, pidsLimit: 256, available: true, refusedBy: null },
-        { id: "medium", label: "Medium", cpus: 2, memoryMb: 4096, pidsLimit: 256, available: true, refusedBy: null },
-        { id: "large", label: "Large", cpus: 4, memoryMb: 8192, pidsLimit: 512, available: true, refusedBy: null },
+        { id: "small", label: "Small", cpus: 0.5, memoryMb: 1024, pidsLimit: 256, available: true, refusedBy: null },
+        { id: "medium", label: "Medium", cpus: 1, memoryMb: 2048, pidsLimit: 512, available: true, refusedBy: null },
+        { id: "large", label: "Large", cpus: 2, memoryMb: 4096, pidsLimit: 1024, available: true, refusedBy: null },
+        { id: "xl", label: "XL", cpus: 4, memoryMb: 8192, pidsLimit: 2048, available: true, refusedBy: null },
       ];
 
   const maxCpu = Math.max(Number(rawCaps.maxCpu ?? 8), ...sizes.map((s) => s.cpus));
@@ -773,15 +774,15 @@ function normalizeSandboxCaps(rawCaps) {
     defaultTemplate: templates[0]?.id || "python-3.12",
     defaultImage: imageIds[0] || "omega/python-3.12:latest",
     sizes,
-    defaultSize: sizes.find((s) => s.id === "medium")?.id || sizes[0]?.id || "small",
+    defaultSize: sizes.find((s) => s.id === "small")?.id || sizes[0]?.id || "small",
     customLimits: false,
     networkModes: ["none", "full"],
-    defaultNetwork: "full",
+    defaultNetwork: "none",
     idleTtlSeconds: { min: 300, default: 1800, max: 86400 },
     limits: {
       min: { cpus: 0.5, memoryMb: 512, pidsLimit: 64 },
-      default: { cpus: 2, memoryMb: 4096, pidsLimit: 256 },
-      max: { cpus: maxCpu, memoryMb: maxMemMb, pidsLimit: 1024 },
+      default: { cpus: 0.5, memoryMb: 1024, pidsLimit: 256 },
+      max: { cpus: maxCpu, memoryMb: maxMemMb, pidsLimit: 2048 },
     },
     maxActiveSandboxes: rawCaps.maxActiveSandboxes ?? 20,
     settings: rawCaps.settings ?? { canEdit: true },
@@ -802,6 +803,30 @@ function normalizeSandboxListPayload(data) {
     ...(normalizedCaps !== data.caps ? { caps: normalizedCaps } : {}),
     ...(sandboxes !== data.sandboxes ? { sandboxes } : {}),
   };
+}
+
+const LEGACY_UNSUPPORTED_CREATE_FIELDS = new Set([
+  "cpu",
+  "memoryGb",
+  "profile",
+  "timeoutSeconds",
+]);
+
+function sanitizeCreateInput(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return input;
+  let dirty = false;
+  for (const key of LEGACY_UNSUPPORTED_CREATE_FIELDS) {
+    if (Object.prototype.hasOwnProperty.call(input, key)) {
+      dirty = true;
+      break;
+    }
+  }
+  if (!dirty) return input;
+  const cleaned = {};
+  for (const [key, value] of Object.entries(input)) {
+    if (!LEGACY_UNSUPPORTED_CREATE_FIELDS.has(key)) cleaned[key] = value;
+  }
+  return cleaned;
 }
 
 function stripNullGpu(input) {
@@ -841,7 +866,7 @@ function attachAuthProxyMeta(body) {
       observe(
         "create",
         sandboxRoutes.list(),
-        postOptions(input, idempotencyKey),
+        postOptions(sanitizeCreateInput(input), idempotencyKey),
       ).then((body) => normalizeSandboxRecord(body.sandbox || body)),
     update: (id, input) =>
       omegaJson(sandboxRoutes.one(id), {

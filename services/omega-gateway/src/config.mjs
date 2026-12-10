@@ -339,11 +339,17 @@ export function loadConfig(env = process.env) {
     agentDraftTimeoutMs,
     // Time to upstream response headers, by the manifest's timeout class. Once headers
     // arrive the body is piped with no total timer, so streams and downloads stay open.
+    // SSE and long-poll `/events` routes default to >= 35s so poll wait windows never hit 504.
     timeouts: {
       read: requestTimeoutMs,
       write: boundedNumber(env.OMEGA_WRITE_TIMEOUT_MS, 30_000, 1_000, 300_000),
       model: agentDraftTimeoutMs,
-      stream: requestTimeoutMs,
+      stream: boundedNumber(
+        env.OMEGA_STREAM_TIMEOUT_MS,
+        Math.max(requestTimeoutMs, 35_000),
+        1_000,
+        120_000,
+      ),
     },
     // Required in cloud mode (above); optional on loopback.
     assertionIssuer: issuer,
