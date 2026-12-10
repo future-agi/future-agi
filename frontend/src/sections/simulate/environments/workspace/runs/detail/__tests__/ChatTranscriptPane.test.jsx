@@ -266,4 +266,27 @@ describe("ChatTranscriptPane", () => {
     );
     expect(screen.getByTestId("tool-call-row")).toHaveTextContent('"ticket-3"');
   });
+  it("searches a tool row by the calls it shows, not its hidden text", async () => {
+    render(
+      <Pane
+        turns={[
+          { role: "customer", text: "File it" },
+          {
+            role: "tool",
+            text: "raw row text",
+            toolCalls: [
+              { name: "create_ticket", arguments: { title: "kafka lag" } },
+            ],
+          },
+        ]}
+      />,
+    );
+    const search = screen.getByPlaceholderText("Search transcript");
+    await userEvent.type(search, "kafka");
+    expect(screen.getByTestId("tool-call-row")).toHaveTextContent("kafka");
+    await userEvent.clear(search);
+    await userEvent.type(search, "raw row text");
+    expect(screen.queryByTestId("tool-call-group")).toBeNull();
+    expect(screen.getByText("No turns match that filter.")).toBeInTheDocument();
+  });
 });

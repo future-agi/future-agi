@@ -19,6 +19,7 @@ import CallParticipants from "src/components/VoiceDetailDrawerV2/CallParticipant
 import OtherPartyName from "src/components/VoiceDetailDrawerV2/OtherPartyName";
 import WorldActorAction from "src/components/VoiceDetailDrawerV2/WorldActorAction";
 import ToolCallGroup from "src/components/VoiceDetailDrawerV2/ToolCallGroup";
+import { callMatches } from "src/components/VoiceDetailDrawerV2/toolCallSummary";
 import { DEFAULT_ROLE_LABELS } from "src/components/VoiceDetailDrawerV2/constants";
 import { isOtherRole } from "src/components/VoiceDetailDrawerV2/transcriptUtils";
 import { highlightMatches } from "src/components/VoiceDetailDrawerV2/highlightMatches";
@@ -184,9 +185,15 @@ export default function ChatTranscriptPane({
           : activeFilter !== "all" && s.role !== activeFilter
       )
         return false;
-      if (query && !s.text?.toLowerCase().includes(query.toLowerCase()))
-        return false;
-      return true;
+      if (!query) return true;
+      const calls = Array.isArray(s.toolCalls) ? s.toolCalls : [];
+      // A tool row shows its calls, not its text, so search what is shown.
+      if (s.role === "tool" && calls.length)
+        return calls.some((call) => callMatches(call, query));
+      return (
+        s.text?.toLowerCase().includes(query.toLowerCase()) ||
+        calls.some((call) => callMatches(call, query))
+      );
     });
 
   // A run of tool rows between two messages reads as one group.
@@ -384,6 +391,7 @@ export default function ChatTranscriptPane({
                 }}
                 items={seg.items}
                 query={query}
+                focused={seg.indices.includes(focusIndex)}
               />
             </Box>
           ) : (

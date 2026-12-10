@@ -286,6 +286,17 @@ function ToolCallRow({ item, query, showTime, first, onSeek }) {
                 <Iconify icon="solar:copy-linear" width={12} />
               </IconButton>
             </Tooltip>
+            {item.onAnnotate && (
+              <Tooltip title="Annotate turn" arrow>
+                <IconButton
+                  size="small"
+                  aria-label="Annotate turn"
+                  onClick={() => item.onAnnotate()}
+                >
+                  <Iconify icon="solar:chat-round-line-linear" width={12} />
+                </IconButton>
+              </Tooltip>
+            )}
           </Stack>
           <SectionLabel>Arguments</SectionLabel>
           <Fields value={callArgs(call)} query={query} empty="None" />
@@ -325,6 +336,7 @@ ToolCallRow.propTypes = {
     time: PropTypes.string,
     start: PropTypes.number,
     label: PropTypes.string,
+    onAnnotate: PropTypes.func,
   }).isRequired,
   query: PropTypes.string,
   showTime: PropTypes.bool,
@@ -421,7 +433,9 @@ const ToolCallGroup = forwardRef(function ToolCallGroup(
             <Typography
               noWrap
               onMouseEnter={(e) =>
-                setClipped(e.currentTarget.scrollWidth > e.currentTarget.clientWidth)
+                setClipped(
+                  e.currentTarget.scrollWidth > e.currentTarget.clientWidth,
+                )
               }
               sx={{
                 typography: "s3",
@@ -479,6 +493,7 @@ ToolCallGroup.propTypes = {
       time: PropTypes.string,
       start: PropTypes.number,
       label: PropTypes.string,
+      onAnnotate: PropTypes.func,
     }),
   ).isRequired,
   query: PropTypes.string,

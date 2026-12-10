@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, userEvent } from "src/utils/test-utils";
+import { render, screen, userEvent, within } from "src/utils/test-utils";
 import { functionCallTranscriptRows } from "src/api/simulate-environments/runDetail";
 import TranscriptView from "../TranscriptView";
 
@@ -49,6 +49,37 @@ describe("function calls in voice transcripts", () => {
     expect(screen.getByText("market")).toBeInTheDocument();
     expect(screen.getByText("US-SF")).toBeInTheDocument();
     expect(screen.getByText("309ms")).toBeInTheDocument();
+  });
+
+  it("keeps per-turn annotate inside a group", async () => {
+    const onAnnotate = vi.fn();
+    const transcript = [
+      { id: "speech-1", speaker_role: "user", content: "Hello there" },
+      ...functionCallTranscriptRows([
+        call,
+        {
+          ...call,
+          id: "lookup-2",
+          name: "book_ride",
+          start_time_seconds: 12,
+          end_time_seconds: 12.3,
+        },
+      ]),
+    ];
+    render(<TranscriptView transcript={transcript} onAnnotate={onAnnotate} />);
+    await userEvent.click(
+      within(screen.getAllByTestId("tool-call-row")[1]).getAllByRole(
+        "button",
+      )[0],
+    );
+    await userEvent.click(
+      within(screen.getAllByTestId("tool-call-row")[1]).getByRole("button", {
+        name: "Annotate turn",
+      }),
+    );
+    expect(onAnnotate).toHaveBeenCalledWith(
+      expect.objectContaining({ role: "tool" }),
+    );
   });
 
   it("folds a run of calls into one group that opens on click", async () => {

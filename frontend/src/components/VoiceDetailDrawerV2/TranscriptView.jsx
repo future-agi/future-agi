@@ -1000,6 +1000,9 @@ const TranscriptView = ({
                         t.toolCalls.map((call, ci) => ({
                           id: `${t.id}-${ci}`,
                           call,
+                          onAnnotate: onAnnotate
+                            ? () => onAnnotate(t)
+                            : undefined,
                           time:
                             enableTemporalFeatures && t.start != null
                               ? formatClock(t.start)
