@@ -104,6 +104,14 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
         );
         return;
       }
+      // Replies are shown only in their trace's project, so a request sent
+      // before the host has loaded that project could never show its replies.
+      if (!projectId) {
+        enqueueSnackbar("This trace is still loading. Try again in a moment.", {
+          variant: "info",
+        });
+        return;
+      }
 
       let convId = imagineConversationId;
 

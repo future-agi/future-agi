@@ -799,12 +799,24 @@ describe("ImagineTab analysis", () => {
       expect(JSON.stringify(payload)).not.toContain("Trace A");
     });
 
-    it("shows nothing written while the tab had no project", async () => {
-      render(tab({ projectId: undefined }));
+    it("asks nothing until the trace's project has loaded", async () => {
+      const view = render(tab({ projectId: undefined }));
       await ask();
-      deliver(notesWidget("notes", "Unscoped notes"));
 
-      expect(screen.queryByText("Unscoped notes text")).not.toBeInTheDocument();
+      expect(mocks.sendChat).not.toHaveBeenCalled();
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "This trace is still loading. Try again in a moment.",
+        { variant: "info" },
+      );
+
+      // Once the project has loaded, the same question is asked and its
+      // reply shows.
+      view.rerender(tab());
+      await ask();
+      deliver(notesWidget("notes", "Scoped notes"));
+
+      expect(mocks.sendChat).toHaveBeenCalledTimes(1);
+      expect(screen.getByText("Scoped notes text")).toBeInTheDocument();
     });
 
     it("shows and saves a span tree on another trace of its project, but not in another project", async () => {
