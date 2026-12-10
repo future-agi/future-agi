@@ -718,6 +718,23 @@ class TestRestoreStaysInScope:
         assert resp.status_code == status.HTTP_200_OK, resp.data
         assert AnnotationsLabels.all_objects.get(pk=mine.id).deleted is False
 
+    def test_owner_without_workspace_restores_any_workspace_label(
+        self, user, organization, other_workspace
+    ):
+        """No workspace: an Owner still restores a label of any workspace."""
+        theirs = _archived_label(organization, other_workspace, "Owner Restores")
+
+        client = WorkspaceAwareAPIClient()
+        client.force_authenticate(user=user)
+        try:
+            with _bound_organization(organization):
+                resp = client.post(restore_url(theirs.id))
+        finally:
+            client.stop_workspace_injection()
+
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        assert AnnotationsLabels.all_objects.get(pk=theirs.id).deleted is False
+
 
 # ---------------------------------------------------------------------------
 # Additional edge cases
