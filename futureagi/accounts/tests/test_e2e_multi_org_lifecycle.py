@@ -17,6 +17,7 @@ from unittest.mock import patch
 import pytest
 from django.utils import timezone
 from rest_framework import status
+from rest_framework.exceptions import PermissionDenied
 
 from accounts.models.organization import Organization
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
@@ -679,7 +680,7 @@ class TestOrgResolutionPriority:
         user.refresh_from_db()
         assert user.config["currentOrganizationId"] == str(org_b.id)
 
-    def test_api_key_org_takes_priority(
+    def test_api_key_refuses_conflicting_org(
         self, user, organization, workspace, org_b_setup
     ):
         from unittest.mock import MagicMock
@@ -696,9 +697,10 @@ class TestOrgResolutionPriority:
         request.META = {}
         mock_api_key = MagicMock()
         mock_api_key.organization = org_b
+        mock_api_key.organization_id = org_b.id
         request.org_api_key = mock_api_key
-        org = auth._resolve_organization(request, user)
-        assert org.id == org_b.id
+        with pytest.raises(PermissionDenied):
+            auth._resolve_organization(request, user)
 
     def test_jwt_with_different_org_header(
         self, user, organization, workspace, org_b_setup

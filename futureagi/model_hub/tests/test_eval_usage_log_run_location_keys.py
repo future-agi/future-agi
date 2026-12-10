@@ -423,3 +423,24 @@ def test_dataset_eval_log_takes_no_dataset_or_source_from_the_stored_config(
     assert "dataset_id" not in saved
     assert "source" not in saved
     assert saved["custom_setting"] == "kept"
+
+
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+def test_dataset_eval_log_takes_no_text_mark_from_the_stored_config(dataset_eval):
+    """The meter reads ``inputs_as_text`` to skip its audio check, and only a
+    caller of the ask path sets it. A stored runtime config that carries the
+    key does not get it recorded; its other keys still are."""
+    stored = {"inputs_as_text": True, "custom_setting": "kept"}
+
+    logged_configs, logs = dataset_eval(dict(stored))
+
+    [logged] = logged_configs
+    assert "inputs_as_text" not in logged
+    assert logged["custom_setting"] == "kept"
+
+    [log] = logs
+    log.refresh_from_db()
+    saved = json.loads(log.config) if isinstance(log.config, str) else log.config
+    assert "inputs_as_text" not in saved
+    assert saved["custom_setting"] == "kept"

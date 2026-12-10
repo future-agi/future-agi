@@ -109,7 +109,7 @@ class WiringTest(unittest.TestCase):
         self.assertIn(workers, shard)
         # Only the first pass: the retry and the inventory stay one process
         # (test_backend_ci_output.ShardRetryTest runs the step's bash).
-        flag = '${xdist:+-n "$xdist" --max-worker-restart=0}'
+        flag = '${xdist:+-n "$xdist" --max-worker-restart=0 --dist worksteal}'
         self.assertEqual(shard.count(flag), 1)
         self.assertIn(
             f"uv run pytest -q -ra --ignore=tests/stress -p collected_ids {flag} \\\n",
