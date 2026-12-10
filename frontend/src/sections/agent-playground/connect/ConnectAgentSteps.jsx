@@ -87,6 +87,7 @@ export function FoundAgents({
       retrying={Boolean(scanLogQuery.isFetching)}
       title={scanLog?.title || "Code scan"}
       subtitle={logSubtitle}
+      backLabel="Back to connect agent"
       emptyText="No sandbox log recorded for this scan yet."
       onDownload={scanLog ? scanLogQuery.download : undefined}
       onLoadMore={scanLogQuery.hasMore ? scanLogQuery.loadMore : undefined}
