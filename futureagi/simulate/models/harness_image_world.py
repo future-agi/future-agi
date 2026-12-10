@@ -78,6 +78,7 @@ class HarnessImageWorldInspection(BaseModel):
     relationships = models.JSONField(default=list)
     stages = models.JSONField(default=list)
     not_read = models.JSONField(default=list)
+    artifact_sources = models.JSONField(default=dict)
     reviews = models.JSONField(default=dict)
     checks = models.JSONField(default=dict)
     check_details = models.JSONField(default=dict)

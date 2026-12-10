@@ -1302,6 +1302,60 @@ class TestHarnessImageWorldAPI:
             validate_pinned_image_ref("ghcr.io/acme/returns-desk:v1.2")
         assert exc.value.code == "image_ref_unpinned"
 
+    def test_supplied_artifacts_forwarded_and_artifact_sources_persisted(
+        self, auth_client, monkeypatch
+    ):
+        captured: dict[str, Any] = {}
+
+        def _fake_inspect(
+            image_ref,
+            rt,
+            *,
+            openapi_spec=None,
+            mcp_tools=None,
+            schema_sql=None,
+        ):
+            captured["openapi_spec"] = openapi_spec
+            captured["mcp_tools"] = mcp_tools
+            captured["schema_sql"] = schema_sql
+            sample = _sample_alk_inspection(
+                image_ref=PINNED_IMAGE, runtime="postgres_rest"
+            )
+            sample["artifact_sources"] = {"tables": "supplied", "tools": "supplied"}
+            return sample
+
+        monkeypatch.setattr(harness_image_worlds, "_alk_inspect", _fake_inspect)
+        resp = auth_client.post(
+            f"{BASE}/inspect/",
+            {
+                "image_ref": PINNED_IMAGE,
+                "runtime": "auto",
+                "openapi_spec": "openapi: '3.0.3'\npaths: {}\n",
+                "schema_sql": "CREATE TABLE t (id SERIAL PRIMARY KEY);",
+            },
+            format="json",
+        )
+        assert resp.status_code == 201, resp.content
+        body = resp.json()
+        assert body["artifact_sources"] == {"tables": "supplied", "tools": "supplied"}
+        assert "openapi:" in captured["openapi_spec"]
+        assert "CREATE TABLE t" in captured["schema_sql"]
+        assert captured["mcp_tools"] is None
+
+        # Also verify mcp_tools accepts a JSON array string cleanly.
+        resp_mcp = auth_client.post(
+            f"{BASE}/inspect/",
+            {
+                "image_ref": PINNED_IMAGE,
+                "runtime": "auto",
+                "mcp_tools": '[{"name":"list_orders","inputSchema":{"type":"object"}}]',
+            },
+            format="json",
+        )
+        assert resp_mcp.status_code == 201, resp_mcp.content
+        assert captured["mcp_tools"] == '[{"name":"list_orders","inputSchema":{"type":"object"}}]'
+        assert captured["openapi_spec"] is None
+
     @pytest.mark.parametrize(
         ("code", "expected_status", "expected_stage", "extra_checks"),
         [

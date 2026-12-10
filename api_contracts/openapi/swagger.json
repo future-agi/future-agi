@@ -197451,6 +197451,15 @@
                     "type": "string",
                     "minLength": 1,
                     "x-nullable": true
+                },
+                "artifact_sources": {
+                    "title": "Artifact sources",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "x-nullable": true
                 }
             },
             "x-nullable": true
@@ -223865,6 +223874,11 @@
                         }
                     }
                 },
+                "artifact_sources": {
+                    "title": "Artifact sources",
+                    "type": "object",
+                    "readOnly": true
+                },
                 "reviews": {
                     "title": "Reviews",
                     "type": "object",
@@ -223986,6 +224000,27 @@
                 },
                 "registry_auth": {
                     "$ref": "#/definitions/HarnessImageWorldRegistryAuth"
+                },
+                "openapi_spec": {
+                    "title": "Openapi spec",
+                    "description": "Optional customer-supplied OpenAPI spec (JSON or YAML string); marked 'supplied' in review and sealed metadata.",
+                    "type": "string",
+                    "maxLength": 5242880,
+                    "x-nullable": true
+                },
+                "mcp_tools": {
+                    "title": "Mcp tools",
+                    "description": "Optional customer-supplied MCP tools definition (JSON string); marked 'supplied' in review and sealed metadata.",
+                    "type": "string",
+                    "maxLength": 5242880,
+                    "x-nullable": true
+                },
+                "schema_sql": {
+                    "title": "Schema sql",
+                    "description": "Optional customer-supplied SQL DDL dump (schema only; row values are never kept); marked 'supplied' in review and sealed metadata.",
+                    "type": "string",
+                    "maxLength": 5242880,
+                    "x-nullable": true
                 }
             }
         },

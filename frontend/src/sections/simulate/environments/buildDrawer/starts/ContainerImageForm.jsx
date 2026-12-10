@@ -127,6 +127,10 @@ export default function ContainerImageForm({
   const [showCredentials, setShowCredentials] = useState(false);
   const [registryUsername, setRegistryUsername] = useState("");
   const [registryToken, setRegistryToken] = useState("");
+  const [showSuppliedArtifacts, setShowSuppliedArtifacts] = useState(false);
+  const [suppliedOpenapi, setSuppliedOpenapi] = useState("");
+  const [suppliedSchemaSql, setSuppliedSchemaSql] = useState("");
+  const [suppliedMcpTools, setSuppliedMcpTools] = useState("");
   const [world, setWorld] = useState(null);
   const [resuming, setResuming] = useState(
     () => !skipResume && Boolean(readActiveWorldId()),
@@ -255,6 +259,15 @@ export default function ContainerImageForm({
       if (auth) {
         requestPayload.registry_auth = auth;
       }
+      if (suppliedOpenapi.trim()) {
+        requestPayload.openapi_spec = suppliedOpenapi;
+      }
+      if (suppliedSchemaSql.trim()) {
+        requestPayload.schema_sql = suppliedSchemaSql;
+      }
+      if (suppliedMcpTools.trim()) {
+        requestPayload.mcp_tools = suppliedMcpTools;
+      }
       const response = await inspectImageWorld(requestPayload);
       setWorld(response);
       if (response?.image_ref) {
@@ -350,6 +363,19 @@ export default function ContainerImageForm({
     setRegistryUsername("");
     setRegistryToken("");
     setShowCredentials(false);
+    setSuppliedOpenapi("");
+    setSuppliedSchemaSql("");
+    setSuppliedMcpTools("");
+    setShowSuppliedArtifacts(false);
+  };
+
+  const handleSuppliedFile = (setter) => async (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    setter(text);
+    clearInspectedWorld();
+    event.target.value = "";
   };
 
   const footerDisabled =
@@ -577,6 +603,177 @@ export default function ContainerImageForm({
               </Box>
             )}
 
+            {/* Optional collapsible customer-supplied spec / schema / MCP tools */}
+            <Box>
+              <Button
+                size="small"
+                color="inherit"
+                disabled={busy}
+                aria-expanded={showSuppliedArtifacts}
+                onClick={() => setShowSuppliedArtifacts((prev) => !prev)}
+                startIcon={
+                  <Iconify
+                    icon={
+                      showSuppliedArtifacts
+                        ? "solar:alt-arrow-up-linear"
+                        : "solar:alt-arrow-down-linear"
+                    }
+                    width={14}
+                  />
+                }
+                sx={{
+                  ...BTN_SX,
+                  px: 0.5,
+                  color: "text.secondary",
+                }}
+              >
+                Supply OpenAPI, schema, or MCP tools (optional)
+              </Button>
+              <Collapse in={showSuppliedArtifacts} unmountOnExit>
+                <Stack
+                  spacing={1.25}
+                  sx={{
+                    mt: 1,
+                    p: 1.5,
+                    border: "1px solid",
+                    borderColor: "divider",
+                    borderRadius: "6px",
+                    bgcolor: "action.hover",
+                  }}
+                >
+                  <Typography sx={{ ...T12, color: "text.secondary" }}>
+                    For apps that generate specs at runtime (e.g. FastAPI,
+                    Express, Nest). Supplied artifacts are labelled as{" "}
+                    <strong>Supplied</strong> in review and sealed release
+                    metadata.
+                  </Typography>
+                  <Box>
+                    <Stack
+                      direction="row"
+                      justifyContent="space-between"
+                      alignItems="center"
+                      sx={{ mb: 0.5 }}
+                    >
+                      <Typography sx={{ ...T12, fontWeight: 600 }}>
+                        OpenAPI spec (JSON or YAML)
+                      </Typography>
+                      <Button
+                        component="label"
+                        size="small"
+                        variant="text"
+                        disabled={busy}
+                        sx={{ ...T12, minWidth: 0, py: 0 }}
+                      >
+                        Upload file
+                        <input
+                          type="file"
+                          hidden
+                          accept=".json,.yaml,.yml"
+                          aria-label="Upload OpenAPI spec"
+                          onChange={handleSuppliedFile(setSuppliedOpenapi)}
+                        />
+                      </Button>
+                    </Stack>
+                    <Field
+                      label="Supplied OpenAPI spec"
+                      mono
+                      multiline
+                      minRows={2}
+                      disabled={busy}
+                      value={suppliedOpenapi}
+                      onChange={(val) => {
+                        setSuppliedOpenapi(val);
+                        clearInspectedWorld();
+                      }}
+                      placeholder="Paste openapi.json / openapi.yaml or upload above"
+                    />
+                  </Box>
+                  <Box>
+                    <Stack
+                      direction="row"
+                      justifyContent="space-between"
+                      alignItems="center"
+                      sx={{ mb: 0.5 }}
+                    >
+                      <Typography sx={{ ...T12, fontWeight: 600 }}>
+                        SQL schema dump (DDL only)
+                      </Typography>
+                      <Button
+                        component="label"
+                        size="small"
+                        variant="text"
+                        disabled={busy}
+                        sx={{ ...T12, minWidth: 0, py: 0 }}
+                      >
+                        Upload file
+                        <input
+                          type="file"
+                          hidden
+                          accept=".sql"
+                          aria-label="Upload SQL schema dump"
+                          onChange={handleSuppliedFile(setSuppliedSchemaSql)}
+                        />
+                      </Button>
+                    </Stack>
+                    <Field
+                      label="Supplied SQL schema"
+                      mono
+                      multiline
+                      minRows={2}
+                      disabled={busy}
+                      value={suppliedSchemaSql}
+                      onChange={(val) => {
+                        setSuppliedSchemaSql(val);
+                        clearInspectedWorld();
+                      }}
+                      placeholder="Paste pg_dump --schema-only / schema.sql or upload above"
+                    />
+                  </Box>
+                  <Box>
+                    <Stack
+                      direction="row"
+                      justifyContent="space-between"
+                      alignItems="center"
+                      sx={{ mb: 0.5 }}
+                    >
+                      <Typography sx={{ ...T12, fontWeight: 600 }}>
+                        MCP tools list (JSON)
+                      </Typography>
+                      <Button
+                        component="label"
+                        size="small"
+                        variant="text"
+                        disabled={busy}
+                        sx={{ ...T12, minWidth: 0, py: 0 }}
+                      >
+                        Upload file
+                        <input
+                          type="file"
+                          hidden
+                          accept=".json"
+                          aria-label="Upload MCP tools JSON"
+                          onChange={handleSuppliedFile(setSuppliedMcpTools)}
+                        />
+                      </Button>
+                    </Stack>
+                    <Field
+                      label="Supplied MCP tools"
+                      mono
+                      multiline
+                      minRows={2}
+                      disabled={busy}
+                      value={suppliedMcpTools}
+                      onChange={(val) => {
+                        setSuppliedMcpTools(val);
+                        clearInspectedWorld();
+                      }}
+                      placeholder='Paste MCP tools/list JSON ({"tools": [...]}) or upload above'
+                    />
+                  </Box>
+                </Stack>
+              </Collapse>
+            </Box>
+
             <Stack direction="row" alignItems="center" spacing={1.5}>
               <Button
                 size="small"
@@ -632,17 +829,26 @@ export default function ContainerImageForm({
             {/* Step 2: Tables */}
             <StartCard
               title={`2. Tables (${world.tables.length})`}
-              subtitle="The schema we read. Generated data fills these."
+              subtitle={
+                world.artifact_sources?.tables === "supplied"
+                  ? "Supplied schema (not found in image). Generated data fills these."
+                  : "The schema we read. Generated data fills these."
+              }
               action={
-                <LooksRightToggle
-                  sectionLabel="Tables"
-                  checked={Boolean(world.reviews.tables)}
-                  disabled={busy || isLocked}
-                  loading={reviewingSection === "tables"}
-                  onChange={(approved) =>
-                    handleReviewToggle("tables", approved)
-                  }
-                />
+                <Stack direction="row" alignItems="center" spacing={1}>
+                  {world.artifact_sources?.tables === "supplied" && (
+                    <QuietTag>Supplied</QuietTag>
+                  )}
+                  <LooksRightToggle
+                    sectionLabel="Tables"
+                    checked={Boolean(world.reviews.tables)}
+                    disabled={busy || isLocked}
+                    loading={reviewingSection === "tables"}
+                    onChange={(approved) =>
+                      handleReviewToggle("tables", approved)
+                    }
+                  />
+                </Stack>
               }
             >
               {world.tables.length === 0 ? (
@@ -705,15 +911,24 @@ export default function ContainerImageForm({
             {/* Step 3: Tools */}
             <StartCard
               title={`3. Tools (${world.tools.length})`}
-              subtitle="What the API does to the world when the agent calls it."
+              subtitle={
+                world.artifact_sources?.tools === "supplied"
+                  ? "Supplied specification (not found in image). What the API does when the agent calls it."
+                  : "What the API does to the world when the agent calls it."
+              }
               action={
-                <LooksRightToggle
-                  sectionLabel="Tools"
-                  checked={Boolean(world.reviews.tools)}
-                  disabled={busy || isLocked}
-                  loading={reviewingSection === "tools"}
-                  onChange={(approved) => handleReviewToggle("tools", approved)}
-                />
+                <Stack direction="row" alignItems="center" spacing={1}>
+                  {world.artifact_sources?.tools === "supplied" && (
+                    <QuietTag>Supplied</QuietTag>
+                  )}
+                  <LooksRightToggle
+                    sectionLabel="Tools"
+                    checked={Boolean(world.reviews.tools)}
+                    disabled={busy || isLocked}
+                    loading={reviewingSection === "tools"}
+                    onChange={(approved) => handleReviewToggle("tools", approved)}
+                  />
+                </Stack>
               }
             >
               {world.tools.length === 0 ? (
