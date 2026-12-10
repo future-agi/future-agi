@@ -196,12 +196,18 @@ image) is on [Container images](https://docs.futureagi.com/docs/self-hosting/ima
 - **Digest-pinned bases.** Every base is an `ARG` near the top of its
   Dockerfile, pinned by digest, so a rebuild of the same commit reuses the same
   layers. The deliberate exceptions are explained in each Dockerfile and listed
-  as `floating` in the test's `IMAGES` table: the Go build stages float on the
-  minor version (patch releases carry standard-library security fixes),
-  `standalone`'s component images and the simulation runner's backend default
-  to `:latest` for a local build (a release passes digests), and
-  `code-executor` pins `futureagi/code-executor-base` by an immutable version
-  tag.
+  as `floating` in the test's `IMAGES` table: `standalone`'s component images
+  and the simulation runner's backend default to `:latest` for a local build
+  (a release passes digests), and `code-executor` pins
+  `futureagi/code-executor-base` by an immutable version tag.
+- **One Go toolchain.** `fi-collector` and `agentcc-gateway` compile every
+  command in one `golang` image, pinned by patch release and digest as
+  `GO_IMAGE`; their `Dockerfile.base` files use the same pin, each `go.mod`'s
+  `go` line names that release, and `GOTOOLCHAIN=local` keeps it, so a builder
+  with an older Go stops instead of compiling. Both runtimes ship that image's
+  CA bundle. To move to a new Go patch release, change the pin in all four
+  Dockerfiles and the two `go` lines in one pull request; the test checks they
+  agree.
 - **A `HEALTHCHECK` on the service's real health endpoint**, and a
   `STOPSIGNAL`. `fi-collector` and `agentcc-gateway` have no shell and ship the
   same static probe, whose Go source is in both Dockerfiles.

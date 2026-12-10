@@ -766,4 +766,72 @@ describe("GitHubConnectFlow", () => {
       within(hardBlock).queryByRole("button", { name: "Move project here" }),
     ).toBeNull();
   });
+
+  it("normalizes a manual subfolder for connect and blocks invalid paths", () => {
+    const invalidMessage =
+      "Enter a path inside the repository, like agents/support.";
+    scanState.data = TWO_AGENTS;
+    startAt({
+      mode: "link",
+      link: "acme/one",
+      stage: "agents",
+      scanId: "scan-1",
+      scanSource: SCANNED,
+    });
+
+    fireEvent.click(screen.getByText("Not in the list? Name its folder"));
+    const folderInput = screen.getByPlaceholderText(
+      "agents/support (empty for the repository root)",
+    );
+
+    fireEvent.change(folderInput, { target: { value: "../secret" } });
+    expect(folderInput).toHaveAttribute("aria-invalid", "true");
+    expect(folderInput).toHaveAccessibleDescription(invalidMessage);
+    expect(screen.getAllByText(invalidMessage)).toHaveLength(2);
+    expect(continueButton()).toBeDisabled();
+
+    fireEvent.change(folderInput, { target: { value: " ./agents/support/ " } });
+    expect(folderInput).toHaveAttribute("aria-invalid", "false");
+    expect(screen.queryByText(invalidMessage)).toBeNull();
+    expect(continueButton()).toBeEnabled();
+    next();
+
+    const body = connectBody();
+    expect(body.subfolder).toBe("agents/support");
+  });
+
+  it("hides the manual subfolder error when editing the link hides the field", () => {
+    const invalidMessage =
+      "Enter a path inside the repository, like agents/support.";
+    scanState.data = TWO_AGENTS;
+    startAt({
+      mode: "link",
+      link: "acme/one",
+      stage: "agents",
+      scanId: "scan-1",
+      scanSource: SCANNED,
+    });
+
+    fireEvent.click(screen.getByText("Not in the list? Name its folder"));
+    const folderInput = screen.getByPlaceholderText(
+      "agents/support (empty for the repository root)",
+    );
+
+    fireEvent.change(folderInput, { target: { value: "../secret" } });
+    expect(screen.getAllByText(invalidMessage)).toHaveLength(2);
+
+    const linkBox = screen.getByPlaceholderText(
+      "https://github.com/owner/repo",
+    );
+    fireEvent.change(linkBox, { target: { value: "acme/two" } });
+
+    expect(
+      screen.queryByPlaceholderText(
+        "agents/support (empty for the repository root)",
+      ),
+    ).toBeNull();
+    expect(screen.queryByText(invalidMessage)).toBeNull();
+    expect(screen.getByText("Pick the agent to connect")).toBeInTheDocument();
+    expect(continueButton()).toBeDisabled();
+  });
 });

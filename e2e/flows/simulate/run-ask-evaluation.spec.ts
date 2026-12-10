@@ -9,12 +9,13 @@ import { seedHarnessEnvironment } from '../../lib/simulate-seed';
 // scenario it reads (kind "scenario"); checks 1-8 ask a configured evaluation chosen BY NAME, and checks 9-11
 // bind a SimulateEvalConfig with carried runtime settings onto the run test, verify fingerprint refusals
 // (missing fingerprints and stale fingerprint after config edit), and ask through its eval_config_id.
-// This flow does NOT claim a verdict. The stack's grading transport is not the mock model (the agent
-// evaluator reaches an outside provider with a stub key), so the ask closes without a label; the close
-// check asserts only that the ask is closed, its counts add up, one result row exists for the call with
+// This flow does NOT claim a verdict (its instructions put the input inside the JSON string, so the
+// mock echo stays unreadable); reaching "answered" with a label and reason through the stack's
+// mock model is covered by SIM-E2E-081 (run-ask-evaluation-answered.spec.ts). The close check here
+// asserts only that the ask is closed, its counts add up, one result row exists for the call with
 // origin "ask", and the run's own rows are unchanged. It does not assert which terminal state, cause or
-// label closed the grading: a refused key and no network at all must give the same result here. The
-// verdict and what a mapped kind reads are covered by the backend tests (simulate/tests) and SIM-E2E-068.
+// label closed the grading: a refused key and no network at all must give the same result here. What a mapped
+// kind reads is covered by the backend tests (simulate/tests).
 //
 // Deliberate failures, one run per check, each perturbing the input side only (never a value the
 // assertion also reads); each must fail on that check and no earlier one:
@@ -91,7 +92,7 @@ test(
       id: 'SIM-E2E-080',
       area: 'simulate',
       userGoal:
-        'A person with a finished run asks a configured evaluation (chosen by name, and also through the run test\'s eval_config_id with carried runtime settings) about one of its saved calls, sees what the ask would read before it starts, launches it, reads the ask close, and the run\'s own results and the evaluation do not change. API-level: no screen offers a saved evaluation to ask with yet, so the flow drives its routes and does not claim what a screen shows. This flow does not claim a verdict: the stack\'s grading transport is not the mock model, so the close is asserted without its label.',
+        'A person with a finished run asks a configured evaluation (chosen by name, and also through the run test\'s eval_config_id with carried runtime settings) about one of its saved calls, sees what the ask would read before it starts, launches it, reads the ask close, and the run\'s own results and the evaluation do not change. API-level: no screen offers a saved evaluation to ask with yet, so the flow drives its routes and does not claim what a screen shows. This flow does not claim a verdict (SIM-E2E-081 covers reaching answered through the mock model), so the close is asserted without its label.',
       steps: [
         'seed a finished run with one saved call (lib/simulate-seed.ts, seedHarnessEnvironment with a trial)',
         'create three evals through the endpoint the eval form uses: an agent eval with a Yes/No choice, an llm eval and a pass/fail agent eval',
@@ -308,7 +309,7 @@ test(
 
     // Check 5: wait for pending 0 and the ask no longer running together (a stopped ask keeps landing rows, so the
     // status alone is not the end), then read the detail (AskDetailResponseSerializer). Which terminal state closes
-    // the grading is not asserted: the outside model call can fail in more than one way here.
+    // the grading is not asserted here (SIM-E2E-081 asserts answered, label and reason).
     let detail: Detail | undefined;
     await expect.poll(async () => {
       const read = await send<Detail>('get', askRoute(runId, askId));

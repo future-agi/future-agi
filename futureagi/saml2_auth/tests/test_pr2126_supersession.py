@@ -27,14 +27,15 @@ from saml2_auth.tests.conftest import bound_attempt, complete, post_acs
 from saml2_auth.tests.saml_fixtures import build_idp_metadata
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
+from tfc.tests.sign_in import sign_in
 
 pytestmark = [pytest.mark.django_db, pytest.mark.integration]
 
 
 def _client(user):
-    client = APIClient()
-    client.force_authenticate(user=user)
-    return client
+    # Changing IdP settings needs the user's own sign-in, which a forced login
+    # is not.
+    return sign_in(user, organization=user.organization)
 
 
 def _idp_host(login_response):

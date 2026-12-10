@@ -834,6 +834,16 @@ same way and set `FI_COLLECTOR_PUBLIC_URL` to its URL: the in-app SDK snippet
 and the setup screen then show it as `FI_TRACES_URL`, next to the API's URL
 (`BASE_URL`, else `VITE_HOST_API`) as `FI_BASE_URL`.
 
+The `/mcp` endpoint the UI shows, MCP OAuth discovery and the host the MCP
+transport accepts all use one address: `MCP_SERVER_BASE_URL` when set on the
+backend, else the backend's `MCP_SERVER_HOST` Django setting, else the API's
+public URL (`BASE_URL`, else `VITE_HOST_API`, else
+`http://localhost:<BACKEND_PORT>`; `BASE_URL` alone on Future AGI Cloud). If
+MCP is served at a different address, set `MCP_SERVER_BASE_URL` to that base
+URL, without `/mcp`. For MCP OAuth sign-in from another machine, that address
+must use HTTPS. HTTP is supported for sign-in only on `localhost` or
+`127.0.0.1`. The consent page stays on `FRONTEND_URL`.
+
 ---
 
 ## Telemetry and outbound connections

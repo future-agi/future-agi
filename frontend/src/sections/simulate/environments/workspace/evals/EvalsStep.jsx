@@ -356,7 +356,7 @@ export default function EvalsStep({
             </Tooltip>
           }
         >
-          {serverSuggested.map((entry) => {
+          {serverSuggested.map((entry, index) => {
             const choice = choiceFor(entry);
             const setChoice = (next) =>
               setSuggestedChoices((current) => ({
@@ -372,9 +372,9 @@ export default function EvalsStep({
                 sx={{
                   px: 2.5,
                   py: 0.875,
-                  borderTop: "1px solid",
+                  // The card header draws the line above the first row.
+                  borderTop: index ? "1px solid" : "none",
                   borderColor: "divider",
-                  "&:first-of-type": { borderTop: "none" },
                 }}
               >
                 <Box sx={{ flex: 1, minWidth: 0 }}>
