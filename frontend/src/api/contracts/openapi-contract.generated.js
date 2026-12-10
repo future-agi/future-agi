@@ -42353,6 +42353,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             200: {
               $ref: "#/definitions/EvidenceImportReview",
             },
+            409: {
+              $ref: "#/definitions/EvidenceImportRefusal",
+            },
             default: {
               $ref: "#/definitions/ManagementAPIErrorResponse",
             },
@@ -46652,6 +46655,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
               default: "",
             },
           },
+          agent_type: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["voice", "text"],
+            },
+          },
           prompt_template_id: {
             required: false,
             schema: {
@@ -47266,6 +47276,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
               type: "string",
               enum: ["", "agent_definition", "prompt"],
               default: "",
+            },
+          },
+          agent_type: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["voice", "text"],
             },
           },
           prompt_template_id: {
@@ -84347,6 +84364,28 @@ export const OPENAPI_CONTRACT = Object.freeze({
           description: "The drafted case that stays; the others merge into it.",
           type: "string",
           format: "uuid",
+        },
+      },
+    },
+    EvidenceImportRefusal: {
+      required: ["error", "message", "retryable"],
+      type: "object",
+      properties: {
+        error: {
+          title: "Error",
+          description:
+            "case_copy_promoted: a rejection made another import's copy of a case the one to draft, so it can't be undone; evidence_case_not_reviewable: a case changed since it was read.",
+          type: "string",
+          minLength: 1,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          minLength: 1,
+        },
+        retryable: {
+          title: "Retryable",
+          type: "boolean",
         },
       },
     },

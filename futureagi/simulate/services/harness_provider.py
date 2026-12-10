@@ -3313,6 +3313,7 @@ class HostedHarnessProvider:
             if replayed is None and connected_build:
                 from simulate.services.harness_agent_versions import (
                     _require_ready,
+                    browser_gate,
                     refuse_rejected_values,
                     values_gate,
                 )
@@ -3322,6 +3323,7 @@ class HostedHarnessProvider:
                     # never built, with versioning on or off.
                     _require_ready(connected_runtime)
                 # Before anything is spent; a replay answers with its job.
+                browser_gate(connected_runtime)
                 values_gate(connected_runtime)
                 refuse_rejected_values(connected_runtime)
             if replayed is None and versioning_enabled() and not connected_build:

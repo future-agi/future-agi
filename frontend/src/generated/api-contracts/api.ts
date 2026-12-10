@@ -566,6 +566,7 @@ import type {
   EvidenceImportDraftApi,
   EvidenceImportListItemApi,
   EvidenceImportMergeApi,
+  EvidenceImportRefusalApi,
   EvidenceImportRejectApi,
   EvidenceImportReviewApi,
   EvidenceImportRunEpochApi,
@@ -88924,20 +88925,27 @@ export type simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponse200 = {
   status: 200;
 };
 
+export type simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponse409 = {
+  data: EvidenceImportRefusalApi;
+  status: 409;
+};
+
 export type simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseDefault =
   {
     data: ManagementAPIErrorResponseApi;
-    status: Exclude<HTTPStatusCodes, 200>;
+    status: Exclude<HTTPStatusCodes, 200 | 409>;
   };
 
 export type simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseSuccess =
   simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseError =
-  simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseError = (
+  | simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponse409
+  | simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
 export type simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponse =
   | simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseSuccess
@@ -88951,7 +88959,9 @@ export const getSimulateApiHarnessEnvironmentsUnrejectEvidenceCasesUrl = (
 };
 
 /**
- * Restore rejected cases back to drafted (or blocked) so Remove is reversible.
+ * Restore rejected cases back to drafted (or blocked), all of them or none.
+When a rejection made another import's copy of any of the cases the one to
+draft, nothing is restored and the answer is 409 ``case_copy_promoted``.
  */
 export const simulateApiHarnessEnvironmentsUnrejectEvidenceCases = async (
   id: string,
@@ -97096,6 +97106,12 @@ Query Parameters:
 - search: search string to filter run tests by name
 - limit: number of items per page (default: 10)
 - page: page number (default: 1)
+- simulation_type: filter by source type (RunTest.SourceTypes values:
+    'agent_definition' or 'prompt')
+- prompt_template_id: filter by prompt template ID (used when
+    simulation_type is 'prompt')
+- agent_type: filter by agent type ('voice' or 'text'); 'text' also
+    matches prompt simulations
 - summary: return the bounded list-card representation
  */
 export const simulateApiRunTestsList = async (
@@ -98436,6 +98452,8 @@ Query Parameters:
     'agent_definition' or 'prompt')
 - prompt_template_id: filter by prompt template ID (used when
     simulation_type is 'prompt')
+- agent_type: filter by agent type ('voice' or 'text'); 'text' also
+    matches prompt simulations
 - summary: return the bounded list-card representation
  */
 export const simulateRunTestsList = async (

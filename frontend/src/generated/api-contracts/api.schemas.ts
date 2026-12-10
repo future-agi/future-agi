@@ -37735,6 +37735,17 @@ export interface EvidenceCaseIdsApi {
   case_ids: string[];
 }
 
+export interface EvidenceImportRefusalApi {
+  /**
+   * case_copy_promoted: a rejection made another import's copy of a case the one to draft, so it can't be undone; evidence_case_not_reviewable: a case changed since it was read.
+   * @minLength 1
+   */
+  error: string;
+  /** @minLength 1 */
+  message: string;
+  retryable: boolean;
+}
+
 export interface ErrorFeedProjectRefApi {
   id: string;
   /** @minLength 1 */
@@ -67674,6 +67685,10 @@ export type SimulateApiPersonasWorkspacePersonas200 = {
 export type SimulateApiRunTestsListParams = {
   search?: string;
   simulation_type?: SimulateApiRunTestsListSimulationType;
+  /**
+   * Filter by agent type. Text includes prompt simulations.
+   */
+  agent_type?: SimulateApiRunTestsListAgentType;
   prompt_template_id?: string;
   /**
    * @minimum 1
@@ -67698,6 +67713,14 @@ export const SimulateApiRunTestsListSimulationType = {
   "": "",
   agent_definition: "agent_definition",
   prompt: "prompt",
+} as const;
+
+export type SimulateApiRunTestsListAgentType =
+  (typeof SimulateApiRunTestsListAgentType)[keyof typeof SimulateApiRunTestsListAgentType];
+
+export const SimulateApiRunTestsListAgentType = {
+  voice: "voice",
+  text: "text",
 } as const;
 
 export type SimulateApiTestExecutionsListParams = {
@@ -67753,6 +67776,10 @@ export type SimulatePromptTemplatesSimulationsListParams = {
 export type SimulateRunTestsListParams = {
   search?: string;
   simulation_type?: SimulateRunTestsListSimulationType;
+  /**
+   * Filter by agent type. Text includes prompt simulations.
+   */
+  agent_type?: SimulateRunTestsListAgentType;
   prompt_template_id?: string;
   /**
    * @minimum 1
@@ -67777,6 +67804,14 @@ export const SimulateRunTestsListSimulationType = {
   "": "",
   agent_definition: "agent_definition",
   prompt: "prompt",
+} as const;
+
+export type SimulateRunTestsListAgentType =
+  (typeof SimulateRunTestsListAgentType)[keyof typeof SimulateRunTestsListAgentType];
+
+export const SimulateRunTestsListAgentType = {
+  voice: "voice",
+  text: "text",
 } as const;
 
 export type SimulateRunTestsEvalSummaryComparisonListParams = {
