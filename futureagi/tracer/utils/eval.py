@@ -981,7 +981,7 @@ def build_session_context(session) -> dict | None:
             "duration_seconds": duration,
             "traces": trace_summaries,
         }
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - best-effort context; class logged only
         logger.warning(
             "build_session_context_failed",
             session_id=str(getattr(session, "id", None)),
@@ -1522,7 +1522,7 @@ def _execute_composite_on_span(
             "eval_type_id": None,
             "log_id": None,
         }
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - recorded as a failed eval, text kept out
         reason = _composite_failure_reason(e)
         logger_kwargs = {
             "trace": observation_span.trace,
@@ -1654,7 +1654,7 @@ def _execute_composite_on_trace(
             "custom_eval_config": custom_eval_config,
             "eval_type_id": None,
         }
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - recorded as a failed eval, text kept out
         reason = _composite_failure_reason(e)
         logger_kwargs = {
             "target_type": EvalTargetType.TRACE.value,
@@ -1788,7 +1788,7 @@ def _execute_composite_on_session(
             "custom_eval_config": custom_eval_config,
             "eval_type_id": None,
         }
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - recorded as a failed eval, text kept out
         reason = _composite_failure_reason(e)
         logger_kwargs = {
             "target_type": EvalTargetType.SESSION.value,
