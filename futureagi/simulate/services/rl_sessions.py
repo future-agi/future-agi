@@ -1664,7 +1664,20 @@ def _forget_sandbox_for_retry(session_id) -> bool:
     )
 
 
-def _boot(session: RlSession, provider: hosted_sandbox.SandboxRuntimeProvider) -> None:
+def _boot(
+    session: RlSession | Any,
+    provider: hosted_sandbox.SandboxRuntimeProvider | None = None,
+) -> None:
+    if not hasattr(session, "state"):
+        session = RlSession.no_workspace_objects.select_related(
+            "locked_version__environment",
+            "locked_version__environment_version",
+            "locked_version__suite_version",
+            "environment_release",
+            "suite_release__environment",
+        ).get(id=session)
+    if provider is None:
+        provider = hosted_sandbox.get_sandbox_provider()
     from simulate.services.browser_sites import browser_sites_at_pin
     from simulate.services.browser_surface import (
         detect_surface_kind,
