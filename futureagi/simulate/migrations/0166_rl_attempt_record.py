@@ -5,20 +5,10 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("simulate", "0163_rl_training_runs"),
+        ("simulate", "0165_rl_training_runs"),
     ]
 
     operations = [
-        migrations.AddField(
-            model_name="harnesslockedversion",
-            name="unserved_bundle_key",
-            field=models.CharField(blank=True, default="", max_length=255),
-        ),
-        migrations.AddField(
-            model_name="harnesslockedversion",
-            name="unserved_scenarios",
-            field=models.JSONField(blank=True, default=dict),
-        ),
         migrations.AddField(
             model_name="rlsession",
             name="first_message",
