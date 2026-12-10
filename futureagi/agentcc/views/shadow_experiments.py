@@ -8,6 +8,7 @@ from rest_framework.viewsets import ModelViewSet, ReadOnlyModelViewSet
 from agentcc.models import AgentccOrgConfig
 from agentcc.models.shadow_experiment import AgentccShadowExperiment
 from agentcc.models.shadow_result import AgentccShadowResult
+from agentcc.permissions import GatewaySettingsWritePermissionMixin
 from agentcc.serializers.shadow import (
     AgentccShadowExperimentSerializer,
     AgentccShadowResultSerializer,
@@ -23,7 +24,9 @@ _GATEWAY_SYNC_WARNING = (
 )
 
 
-class AgentccShadowExperimentViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
+class AgentccShadowExperimentViewSet(
+    GatewaySettingsWritePermissionMixin, BaseModelViewSetMixinWithUserOrg, ModelViewSet
+):
     """CRUD for shadow experiments with pause/resume/complete lifecycle actions."""
 
     permission_classes = [IsAuthenticated]

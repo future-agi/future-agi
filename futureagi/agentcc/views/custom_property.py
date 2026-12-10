@@ -4,6 +4,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
 from agentcc.models.custom_property import AgentccCustomPropertySchema
+from agentcc.permissions import GatewaySettingsWritePermissionMixin
 from agentcc.serializers.custom_property import AgentccCustomPropertySchemaSerializer
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
@@ -12,7 +13,7 @@ logger = structlog.get_logger(__name__)
 
 
 class AgentccCustomPropertySchemaViewSet(
-    BaseModelViewSetMixinWithUserOrg, ModelViewSet
+    GatewaySettingsWritePermissionMixin, BaseModelViewSetMixinWithUserOrg, ModelViewSet
 ):
     """CRUD for custom property schemas. Org-scoped."""
 

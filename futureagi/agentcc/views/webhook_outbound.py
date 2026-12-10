@@ -10,6 +10,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet, ReadOnlyModelViewSet
 
 from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
+from agentcc.permissions import GatewaySettingsWritePermissionMixin
 from agentcc.serializers.webhook import (
     AgentccWebhookEventSerializer,
     AgentccWebhookSerializer,
@@ -25,7 +26,9 @@ from tfc.utils.general_methods import GeneralMethods
 logger = structlog.get_logger(__name__)
 
 
-class AgentccWebhookViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
+class AgentccWebhookViewSet(
+    GatewaySettingsWritePermissionMixin, BaseModelViewSetMixinWithUserOrg, ModelViewSet
+):
     """CRUD for outbound webhook endpoints. Org-scoped."""
 
     permission_classes = [IsAuthenticated]
@@ -187,7 +190,9 @@ class AgentccWebhookViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
 
 
 class AgentccWebhookEventViewSet(
-    BaseModelViewSetMixinWithUserOrg, ReadOnlyModelViewSet
+    GatewaySettingsWritePermissionMixin,
+    BaseModelViewSetMixinWithUserOrg,
+    ReadOnlyModelViewSet,
 ):
     """Read-only view of webhook event delivery records."""
 
