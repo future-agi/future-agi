@@ -1,3 +1,4 @@
+import { keyGate } from "src/sections/simulate/environments/panels/keyGate";
 import { GITHUB_SOURCE, UPLOAD_SOURCE } from "./connectSources";
 
 const DRAFT_KEYS = {
@@ -93,17 +94,7 @@ export const preflightMissingFileNames = (result) =>
     )
     .map((item) => item.environment_name);
 
-export const preflightRejectedNames = (result) => {
-  const names = new Set((result?.rejected || []).map(String).filter(Boolean));
-  (result?.credentials?.probe || []).forEach((probe) => {
-    if (probe?.rejected || (probe && !probe.ok && !probe.retryable)) {
-      (probe.aliases || []).forEach((alias) => {
-        if (alias) names.add(String(alias));
-      });
-    }
-  });
-  return [...names];
-};
+export const preflightRejectedNames = (result) => keyGate(result).rejected;
 
 export const draftHasProgress = (draft) =>
   draft.stage === "details" ||

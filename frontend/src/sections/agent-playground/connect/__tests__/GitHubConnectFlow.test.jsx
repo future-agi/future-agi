@@ -8,6 +8,7 @@ import {
   within,
 } from "src/utils/test-utils";
 import { GITHUB_INSTALL_OUTCOMES } from "src/sections/settings/integrations/constants";
+import { keyGate } from "src/sections/simulate/environments/panels/keyGate";
 import GitHubConnectFlow from "../GitHubConnectFlow";
 
 const mockConnect = vi.fn();
@@ -60,7 +61,7 @@ vi.mock("src/api/simulate-environments/environments", () => ({
 
 const checkState = vi.hoisted(() => ({
   ready: true,
-  keysUnchecked: null,
+  keys: null,
   status: "idle",
   result: undefined,
   error: null,
@@ -154,7 +155,7 @@ const connectBody = () => {
 beforeEach(() => {
   sessionStorage.clear();
   checkState.ready = true;
-  checkState.keysUnchecked = null;
+  checkState.keys = null;
   checkState.status = "idle";
   checkState.result = undefined;
   checkState.run.mockReset();
@@ -323,7 +324,19 @@ describe("GitHubConnectFlow", () => {
     expect(screen.queryByTestId("env-value-SA_JSON")).toBeNull();
   });
 
-  it("connects with a warning when only the keys failed preflight", () => {
+  const keyReport = (probe, checks = [], requirements = []) => ({
+    ready_to_submit: false,
+    checks: [{ id: "source", status: "passed" }, ...checks],
+    credentials: { requirements, probe, credential_choices: [] },
+  });
+  const xKeyProbe = (flags) => ({
+    provider: "openai",
+    label: "OpenAI",
+    aliases: ["X_KEY"],
+    ok: false,
+    ...flags,
+  });
+  const toDetailsWith = (keys) => {
     scanState.data = TWO_AGENTS;
     startAt({
       mode: "link",
@@ -336,39 +349,70 @@ describe("GitHubConnectFlow", () => {
     next();
     checkState.ready = false;
     checkState.status = "done";
-    checkState.keysUnchecked = ["X_KEY"];
+    checkState.keys = keys;
     fireEvent.change(screen.getByPlaceholderText("Support agent"), {
       target: { value: "x agent" },
     });
+  };
+  const connectButton = () =>
+    screen.getByRole("button", { name: /^Connect agent/ });
+
+  it("connects with a warning when a key could not be checked", () => {
+    toDetailsWith(
+      keyGate(
+        keyReport(
+          [xKeyProbe({ retryable: true })],
+          [{ id: "credentials_valid", status: "failed", missing: [] }],
+        ),
+      ),
+    );
 
     expect(screen.getByTestId("keys-not-checked")).toHaveTextContent(
-      "Keys not checked: X_KEY. You can connect now and add working keys before building.",
+      "Keys not checked: X_KEY. We couldn't verify them with the provider. You can still continue.",
     );
+    expect(connectButton()).toBeEnabled();
     expect(connectBody()).toMatchObject({ entry: "x.py", name: "x agent" });
   });
 
-  it("says keys are missing or rejected when a key probe was rejected", () => {
-    scanState.data = TWO_AGENTS;
-    startAt({
-      mode: "link",
-      link: "acme/one",
-      stage: "agents",
-      scanId: "scan-1",
-      scanSource: SCANNED,
-    });
-    pick("x");
-    next();
-    checkState.ready = false;
-    checkState.status = "done";
-    checkState.keysUnchecked = ["X_KEY"];
-    checkState.keysRejected = true;
-    fireEvent.change(screen.getByPlaceholderText("Support agent"), {
-      target: { value: "x agent" },
-    });
-
-    expect(screen.getByTestId("keys-not-checked")).toHaveTextContent(
-      "Keys missing or rejected: X_KEY. You can connect now and add working keys before building.",
+  it("keeps Connect off and names the key the provider rejected", () => {
+    toDetailsWith(
+      keyGate(
+        keyReport(
+          [xKeyProbe({ rejected: true })],
+          [{ id: "credentials_valid", status: "failed", missing: ["X_KEY"] }],
+        ),
+      ),
     );
+
+    expect(connectButton()).toBeDisabled();
+    expect(
+      screen.getByText("OpenAI rejected X_KEY. Paste a new value."),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("keys-not-checked")).toBeNull();
+  });
+
+  it("keeps Connect off and names the required key that is missing", () => {
+    toDetailsWith(
+      keyGate(
+        keyReport(
+          [],
+          [
+            {
+              id: "credentials_present",
+              status: "failed",
+              missing: ["X_KEY"],
+            },
+          ],
+          [{ environment_name: "X_KEY", required: true, status: "missing" }],
+        ),
+      ),
+    );
+
+    expect(connectButton()).toBeDisabled();
+    expect(
+      screen.getByText("Add the required keys to connect and build: X_KEY"),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("keys-not-checked")).toBeNull();
   });
 
   it("connects with no tracing project when None is chosen", () => {
@@ -928,16 +972,24 @@ describe("GitHubConnectFlow", () => {
     });
 
     expect(
-      within(screen.getByTestId("env-row-ANTHROPIC_API_KEY")).getByTestId("required-mark"),
+      within(screen.getByTestId("env-row-ANTHROPIC_API_KEY")).getByTestId(
+        "required-mark",
+      ),
     ).toHaveTextContent("*");
     expect(
-      within(screen.getByTestId("env-row-OPENAI_API_KEY")).getByTestId("required-mark"),
+      within(screen.getByTestId("env-row-OPENAI_API_KEY")).getByTestId(
+        "required-mark",
+      ),
     ).toHaveTextContent("*");
     expect(
-      within(screen.getByTestId("env-row-DEEPGRAM_API_KEY")).getByTestId("required-mark"),
+      within(screen.getByTestId("env-row-DEEPGRAM_API_KEY")).getByTestId(
+        "required-mark",
+      ),
     ).toHaveTextContent("*");
     expect(
-      within(screen.getByTestId("env-row-LOG_LEVEL")).queryByTestId("required-mark"),
+      within(screen.getByTestId("env-row-LOG_LEVEL")).queryByTestId(
+        "required-mark",
+      ),
     ).toBeNull();
     expect(
       screen.queryByTestId("env-row-GOOGLE_APPLICATION_CREDENTIALS_JSON"),
@@ -1084,9 +1136,13 @@ describe("GitHubConnectFlow", () => {
       "Missing required credential file",
     );
 
-    const file = new File(['{"type":"service_account"}'], "service-account.json", {
-      type: "application/json",
-    });
+    const file = new File(
+      ['{"type":"service_account"}'],
+      "service-account.json",
+      {
+        type: "application/json",
+      },
+    );
     fireEvent.change(screen.getByTestId("credential-file-input"), {
       target: { files: [file] },
     });

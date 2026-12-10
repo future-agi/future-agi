@@ -179,4 +179,52 @@ describe("RuntimePreflight", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText("Credentials need attention")).toBeNull();
   });
+
+  it("says which provider rejected a key on its row", () => {
+    render(
+      <RuntimePreflight
+        status="done"
+        result={{
+          ready_to_submit: false,
+          checks: [
+            {
+              id: "credentials_valid",
+              status: "failed",
+              missing: ["OPENAI_API_KEY"],
+            },
+          ],
+          credentials: {
+            scanned_files: 1,
+            detected_connectors: [],
+            requirements: [
+              {
+                environment_name: "OPENAI_API_KEY",
+                purpose: "OpenAI key for the agent's LLM",
+                required: true,
+                status: "configured",
+              },
+            ],
+            credential_choices: [],
+            probe: [
+              {
+                provider: "openai",
+                label: "OpenAI",
+                aliases: ["OPENAI_API_KEY"],
+                ok: false,
+                rejected: true,
+                message: "OpenAI rejected OPENAI_API_KEY (HTTP 401)",
+              },
+            ],
+          },
+        }}
+      />,
+    );
+
+    expect(
+      screen.getByText("OpenAI rejected this key. Paste a new value."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Rejected")).toBeInTheDocument();
+    expect(screen.getByText("OpenAI: rejected")).toBeInTheDocument();
+    expect(screen.queryByText("Provided")).toBeNull();
+  });
 });

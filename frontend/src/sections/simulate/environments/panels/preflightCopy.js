@@ -16,10 +16,18 @@ export const purposeLabel = (purpose) =>
   PURPOSE_LABELS[purpose] ||
   (isId(purpose) ? humanizeId(purpose) : purpose || "");
 
-export const requirementDetail = (item) =>
-  item?.status === "missing" && item.message
+export const rejectedDetail = (label) =>
+  `${label || "The provider"} rejected this key. Paste a new value.`;
+
+export const requirementDetail = (item, rejectedBy) => {
+  const name = item?.environment_name;
+  if (name && rejectedBy?.[name] !== undefined) {
+    return rejectedDetail(rejectedBy[name]);
+  }
+  return item?.status === "missing" && item.message
     ? item.message
     : purposeLabel(item?.purpose);
+};
 
 export const missingRequiredNames = (result) => [
   ...new Set(
@@ -39,6 +47,23 @@ export const missingKeysHint = (names) => {
     names.length > SHOWN_NAMES ? ` +${names.length - SHOWN_NAMES} more` : "";
   return `Add the required keys to connect and build: ${shown}${more}`;
 };
+
+export const rejectedKeysHint = (rejectedBy) => {
+  const names = Object.keys(rejectedBy || {});
+  if (!names.length) return null;
+  const byLabel = new Map();
+  names.forEach((name) => {
+    const label = rejectedBy[name] || "The provider";
+    byLabel.set(label, [...(byLabel.get(label) || []), name]);
+  });
+  const said = [...byLabel]
+    .map(([label, rejected]) => `${label} rejected ${rejected.join(", ")}.`)
+    .join(" ");
+  return `${said} ${names.length === 1 ? "Paste a new value." : "Paste new values."}`;
+};
+
+export const keysNotCheckedText = (names) =>
+  `Keys not checked${names?.length ? `: ${names.join(", ")}` : ""}. We couldn't verify them with the provider. You can still continue.`;
 
 export const ENV_ACTION_LABELS = {
   paste: "Paste .env",

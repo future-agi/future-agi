@@ -15,11 +15,12 @@ import {
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import RuntimePreflight from "src/sections/simulate/environments/panels/RuntimePreflight";
 import DisabledReason from "src/sections/simulate/environments/components/DisabledReason";
+import KeysNotChecked from "src/sections/simulate/environments/components/KeysNotChecked";
 import { DISABLED_FALLBACK } from "src/sections/simulate/environments/panels/preflightCopy";
 import { CONNECTED_AGENTS_PATH } from "../agentsTabs";
 import { AgentDetails, FoundAgents } from "./ConnectAgentSteps";
 import useSoleAgentPick from "./useSoleAgentPick";
-import { KeysNotChecked, TextLink } from "./connectBits";
+import { TextLink } from "./connectBits";
 import {
   clearConnectDraft,
   credentialFileRefs,
@@ -313,7 +314,7 @@ export default function UploadConnectFlow({
 
   const projectMissing =
     tracingProject?.mode === "existing" && !tracingProject.projectId;
-  const connectable = check.ready || Boolean(check.keysUnchecked);
+  const connectable = check.keys ? check.keys.proceed : check.ready;
 
   const connectAgent = (confirmMove = false) => {
     if (connecting.current) return;
@@ -536,12 +537,11 @@ export default function UploadConnectFlow({
           result={check.result}
           error={check.error}
         />
-        {!check.ready && check.keysUnchecked && (
-          <KeysNotChecked
-            names={check.keysUnchecked}
-            rejected={check.keysRejected}
-          />
-        )}
+        {!check.ready &&
+          check.keys?.proceed &&
+          check.keys.unchecked.length > 0 && (
+            <KeysNotChecked names={check.keys.unchecked} />
+          )}
       </>
     );
     hint = !name.trim()
@@ -549,9 +549,11 @@ export default function UploadConnectFlow({
       : projectMissing
         ? "Pick a tracing project"
         : !connectable
-          ? check.status === "done" || check.status === "error"
-            ? "Fix what preflight found, then run it again"
-            : "Run preflight first"
+          ? check.keys?.blocked
+            ? check.keys.reason
+            : check.status === "done" || check.status === "error"
+              ? "Fix what preflight found, then run it again"
+              : "Run preflight first"
           : "We read the agent once it's connected";
     const connectBlocked = !name.trim() || projectMissing || !connectable;
     const connectDisabled =

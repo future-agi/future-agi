@@ -42,6 +42,7 @@ import useGitHubInstallWindow from "src/sections/settings/integrations/useGitHub
 import Field from "src/sections/simulate/environments/components/Field";
 import RuntimePreflight from "src/sections/simulate/environments/panels/RuntimePreflight";
 import DisabledReason from "src/sections/simulate/environments/components/DisabledReason";
+import KeysNotChecked from "src/sections/simulate/environments/components/KeysNotChecked";
 import { DISABLED_FALLBACK } from "src/sections/simulate/environments/panels/preflightCopy";
 import { CONNECTED_AGENTS_PATH } from "../agentsTabs";
 import { AgentDetails, FoundAgents, ManualAgent } from "./ConnectAgentSteps";
@@ -61,7 +62,7 @@ import {
   selectionKey,
   shownEnvValues,
 } from "./connectDraft";
-import { KeysNotChecked, LogoTile, OptionCard, TextLink } from "./connectBits";
+import { LogoTile, OptionCard, TextLink } from "./connectBits";
 import { ACTION_SX, MONO } from "./connectStyles";
 import useConnectPreflight from "./useConnectPreflight";
 import ConnectTracingProjectLine from "./ConnectTracingProjectLine";
@@ -263,7 +264,10 @@ function PickFromGitHub({
             <Typography sx={{ typography: "s3", fontWeight: 600 }}>
               Repository
             </Typography>
-            <Typography noWrap sx={{ typography: "s3", color: "text.secondary" }}>
+            <Typography
+              noWrap
+              sx={{ typography: "s3", color: "text.secondary" }}
+            >
               {`· from GitHub (${connection.display_name})`}
             </Typography>
           </Stack>
@@ -310,11 +314,17 @@ function PickFromGitHub({
               <TextField
                 {...params}
                 // The row above names the field.
-                inputProps={{ ...params.inputProps, "aria-label": "Repository" }}
+                inputProps={{
+                  ...params.inputProps,
+                  "aria-label": "Repository",
+                }}
                 placeholder="Choose a repository"
                 sx={{
                   "& .MuiInputBase-root": { height: 40, py: 0 },
-                  "& .MuiInputBase-input": { typography: "s1", fontFamily: MONO },
+                  "& .MuiInputBase-input": {
+                    typography: "s1",
+                    fontFamily: MONO,
+                  },
                 }}
               />
             )}
@@ -890,7 +900,7 @@ export default function GitHubConnectFlow({
 
   const projectMissing =
     tracingProject?.mode === "existing" && !tracingProject.projectId;
-  const connectable = check.ready || Boolean(check.keysUnchecked);
+  const connectable = check.keys ? check.keys.proceed : check.ready;
 
   const connectAgent = (confirmMove = false) => {
     if (connecting.current) return;
@@ -1207,12 +1217,11 @@ export default function GitHubConnectFlow({
           result={check.result}
           error={check.error}
         />
-        {!check.ready && check.keysUnchecked && (
-          <KeysNotChecked
-            names={check.keysUnchecked}
-            rejected={check.keysRejected}
-          />
-        )}
+        {!check.ready &&
+          check.keys?.proceed &&
+          check.keys.unchecked.length > 0 && (
+            <KeysNotChecked names={check.keys.unchecked} />
+          )}
       </>
     );
     hint = !name.trim()
@@ -1220,9 +1229,11 @@ export default function GitHubConnectFlow({
       : projectMissing
         ? "Pick a tracing project"
         : !connectable
-          ? check.status === "done" || check.status === "error"
-            ? "Fix what preflight found, then run it again"
-            : "Run preflight first"
+          ? check.keys?.blocked
+            ? check.keys.reason
+            : check.status === "done" || check.status === "error"
+              ? "Fix what preflight found, then run it again"
+              : "Run preflight first"
           : "We read the agent once it's connected";
     const connectBlocked = !name.trim() || projectMissing || !connectable;
     const connectDisabled =

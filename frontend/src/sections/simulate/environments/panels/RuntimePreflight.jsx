@@ -14,6 +14,7 @@ import {
   humanizeId,
 } from "src/sections/agent-playground/connect/frameworkLabels";
 import { missingRequiredNames, requirementDetail } from "./preflightCopy";
+import { keyGate } from "./keyGate";
 
 const STATUS_LABELS = {
   configured: "Provided",
@@ -116,6 +117,7 @@ export default function RuntimePreflight({
     failedProbes.every((probe) => probe.retryable) &&
     !choices.length &&
     !requirements.some((item) => item.status === "missing");
+  const { rejectedBy } = keyGate(result);
   const missingNames = missingRequiredNames(result);
   const onlyMissing =
     !ready &&
@@ -206,7 +208,7 @@ export default function RuntimePreflight({
                 {item.environment_name}
               </Typography>
               <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
-                {requirementDetail(item)}
+                {requirementDetail(item, rejectedBy)}
                 {item.kind === "file" ? " · Credential file" : ""}
               </Typography>
             </Box>
@@ -214,12 +216,16 @@ export default function RuntimePreflight({
               sx={{
                 typography: "s3",
                 color:
-                  item.status === "missing"
-                    ? "status.warning.fg"
-                    : "status.success.fg",
+                  rejectedBy[item.environment_name] !== undefined
+                    ? "status.danger.fg"
+                    : item.status === "missing"
+                      ? "status.warning.fg"
+                      : "status.success.fg",
               }}
             >
-              {requirementStatusLabel(item.status)}
+              {rejectedBy[item.environment_name] !== undefined
+                ? "Rejected"
+                : requirementStatusLabel(item.status)}
             </Typography>
           </Stack>
         ))}
@@ -247,9 +253,11 @@ export default function RuntimePreflight({
               {probe.label}:{" "}
               {probe.ok
                 ? "verified"
-                : probe.retryable
-                  ? "not checked"
-                  : "failed"}
+                : probe.rejected
+                  ? "rejected"
+                  : probe.retryable
+                    ? "not checked"
+                    : "failed"}
             </Typography>
             <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
               {probe.message}

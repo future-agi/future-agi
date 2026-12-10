@@ -22,6 +22,7 @@ import {
   valuesFromCreateError,
   valuesFromPreflight,
 } from "../buildDrawer/forms/refusedValues";
+import { keyGate } from "../panels/keyGate";
 
 const sourceIdentity = (draft) =>
   JSON.stringify(
@@ -43,7 +44,7 @@ const sourceIdentity = (draft) =>
  *     credential report feeds the form's preflight result.
  *   - `resetPreflight()` on any form edit — a green result for one source must
  *     never build a different one.
- *   - `commitBuild()` on "Build environment" (only enabled once `readyToSubmit`)
+ *   - `commitBuild()` on "Build environment" (only enabled once `canCommit`)
  *     — creates the real harness job and navigates straight to the environment
  *     workspace (`/environments/:jobId`), which hosts the build experience and
  *     then becomes the live workspace. There is no separate /build page.
@@ -202,7 +203,7 @@ export default function usePanelBuild() {
   const commitBuild = useCallback(() => {
     if (
       !prepared ||
-      !preflight.data?.ready_to_submit ||
+      !keyGate(preflight.data).proceed ||
       !preflight.data?.credentials ||
       sources.blocked ||
       committing ||
@@ -337,6 +338,14 @@ export default function usePanelBuild() {
     ? splitByOrigin(refusedRows, sentNames, agentHeld)
     : { formRows: refusedRows, agentRows: [] };
 
+  const keys = preflight.data ? keyGate(preflight.data) : null;
+  const passed = preflight.data?.ready_to_submit === true;
+  const canCommit =
+    !createRefusal.length &&
+    !(parallelismEnabled && isParallelismOverLimit(parallelismInput)) &&
+    Boolean(keys?.proceed) &&
+    !!preflight.data?.credentials;
+
   const status =
     preparing || preflight.isPending
       ? "running"
@@ -350,11 +359,9 @@ export default function usePanelBuild() {
     status,
     sources,
     result: preflight.data,
-    readyToSubmit:
-      !createRefusal.length &&
-      !(parallelismEnabled && isParallelismOverLimit(parallelismInput)) &&
-      preflight.data?.ready_to_submit === true &&
-      !!preflight.data?.credentials,
+    readyToSubmit: canCommit && passed,
+    canCommit,
+    keys,
     committing,
     parallelism,
     parallelismInput,

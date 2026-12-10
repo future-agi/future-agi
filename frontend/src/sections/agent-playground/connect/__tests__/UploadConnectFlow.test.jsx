@@ -8,6 +8,7 @@ import {
   waitFor,
   within,
 } from "src/utils/test-utils";
+import { keyGate } from "src/sections/simulate/environments/panels/keyGate";
 import UploadConnectFlow from "../UploadConnectFlow";
 
 const mockConnect = vi.fn();
@@ -55,7 +56,7 @@ vi.mock("src/pages/dashboard/harness/sourceUpload", () => ({
 
 const checkState = vi.hoisted(() => ({
   ready: true,
-  keysUnchecked: null,
+  keys: null,
   status: "idle",
   result: undefined,
   error: null,
@@ -109,6 +110,20 @@ const pickFolder = (name) =>
     target: { files: [new File(["x"], name)] },
   });
 
+const keyReport = (probe, checks = [], requirements = []) => ({
+  ready_to_submit: false,
+  checks: [{ id: "source", status: "passed" }, ...checks],
+  credentials: { requirements, probe, credential_choices: [] },
+});
+
+const xKeyProbe = (flags) => ({
+  provider: "openai",
+  label: "OpenAI",
+  aliases: ["X_KEY"],
+  ok: false,
+  ...flags,
+});
+
 const pick = (name) =>
   fireEvent.click(
     within(screen.getByTestId(`found-agent-${name}`)).getByRole("radio"),
@@ -116,7 +131,7 @@ const pick = (name) =>
 
 beforeEach(() => {
   checkState.ready = true;
-  checkState.keysUnchecked = null;
+  checkState.keys = null;
   checkState.status = "idle";
   checkState.result = undefined;
   resetClears.on = false;
@@ -326,14 +341,78 @@ describe("UploadConnectFlow", () => {
     pick("x");
     checkState.ready = false;
     checkState.status = "done";
-    checkState.keysUnchecked = ["X_KEY"];
+    checkState.keys = keyGate(
+      keyReport(
+        [xKeyProbe({ retryable: true })],
+        [{ id: "credentials_valid", status: "failed", missing: [] }],
+      ),
+    );
 
     const body = connectBody();
 
     expect(screen.getByTestId("keys-not-checked")).toHaveTextContent(
-      "Keys not checked: X_KEY.",
+      "Keys not checked: X_KEY. We couldn't verify them with the provider. You can still continue.",
     );
     expect(body).toMatchObject({ entry: "x.py" });
+  });
+
+  const toDetailsWith = (keys) => {
+    startAt({
+      status: "completed",
+      agents: [
+        { name: "x", subfolder: "", entry: "x.py", envNames: [] },
+        { name: "y", subfolder: "", entry: "y.py", envNames: [] },
+      ],
+    });
+    pick("x");
+    checkState.ready = false;
+    checkState.status = "done";
+    checkState.keys = keys;
+    fireEvent.click(screen.getByRole("button", { name: /^Continue/ }));
+  };
+
+  it("keeps Connect off and names the key the provider rejected", () => {
+    toDetailsWith(
+      keyGate(
+        keyReport(
+          [xKeyProbe({ rejected: true })],
+          [{ id: "credentials_valid", status: "failed", missing: ["X_KEY"] }],
+        ),
+      ),
+    );
+
+    expect(
+      screen.getByRole("button", { name: /^Connect agent/ }),
+    ).toBeDisabled();
+    expect(
+      screen.getByText("OpenAI rejected X_KEY. Paste a new value."),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("keys-not-checked")).toBeNull();
+  });
+
+  it("keeps Connect off and names the required key that is missing", () => {
+    toDetailsWith(
+      keyGate(
+        keyReport(
+          [],
+          [
+            {
+              id: "credentials_present",
+              status: "failed",
+              missing: ["X_KEY"],
+            },
+          ],
+          [{ environment_name: "X_KEY", required: true, status: "missing" }],
+        ),
+      ),
+    );
+
+    expect(
+      screen.getByRole("button", { name: /^Connect agent/ }),
+    ).toBeDisabled();
+    expect(
+      screen.getByText("Add the required keys to connect and build: X_KEY"),
+    ).toBeInTheDocument();
   });
 
   it("keeps Connect off when more than the keys failed preflight", () => {
@@ -421,8 +500,18 @@ describe("UploadConnectFlow", () => {
 
   it("drops one agent's preflight-required values once another is picked", () => {
     const agents = [
-      { name: "support", subfolder: "", entry: "support.py", envNames: ["S_KEY"] },
-      { name: "billing", subfolder: "", entry: "billing.py", envNames: ["B_KEY"] },
+      {
+        name: "support",
+        subfolder: "",
+        entry: "support.py",
+        envNames: ["S_KEY"],
+      },
+      {
+        name: "billing",
+        subfolder: "",
+        entry: "billing.py",
+        envNames: ["B_KEY"],
+      },
     ];
     scanState.data = { status: "found", agents };
     checkState.result = {

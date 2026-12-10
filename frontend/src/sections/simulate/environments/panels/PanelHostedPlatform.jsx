@@ -25,7 +25,7 @@ import { livekitUrlErrorOf } from "../components/livekitUrl";
 import ScenarioCount from "./ScenarioCount";
 import { DEFAULT_SCENARIOS, isValidScenarioCount } from "./scenarioCountRules";
 import RuntimePreflight from "./RuntimePreflight";
-import { missingKeysHint, missingRequiredNames } from "./preflightCopy";
+import KeysNotChecked from "../components/KeysNotChecked";
 import { CreditExhaustionBanner } from "src/components/CreditExhaustionBanner";
 import ParallelismField from "./ParallelismField";
 import { isParallelismOverLimit } from "../parallelism.constants";
@@ -498,6 +498,12 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
         result={build.result}
         error={build.error}
       />
+      {build.status === "done" &&
+        !build.readyToSubmit &&
+        build.canCommit &&
+        build.keys?.unchecked.length > 0 && (
+          <KeysNotChecked names={build.keys.unchecked} />
+        )}
       <CreditExhaustionBanner
         error={build.creditExhaustion.error}
         onUpgrade={build.creditExhaustion.onUpgrade}
@@ -505,9 +511,9 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
       />
       <ContinueRow
         label={build.sources?.selection ? "Review sources" : "Build environment"}
-        disabled={!canEdit || !build.readyToSubmit || build.sources?.blocked || !isValidScenarioCount(scenarioCount)}
+        disabled={!canEdit || !build.canCommit || build.sources?.blocked || !isValidScenarioCount(scenarioCount)}
         busy={build.committing}
-        hint={!canEdit ? WORKSPACE_COPY.viewer.create : build.status === "done" ? missingKeysHint(missingRequiredNames(build.result)) || "Resolve the failed preflight checks above to continue" : "Run preflight to check your setup before building"}
+        hint={!canEdit ? WORKSPACE_COPY.viewer.create : build.status === "done" ? (build.keys?.blocked && build.keys.reason) || "Resolve the failed preflight checks above to continue" : "Run preflight to check your setup before building"}
         onClick={build.commitBuild}
         sticky={!!platformByType}
       />

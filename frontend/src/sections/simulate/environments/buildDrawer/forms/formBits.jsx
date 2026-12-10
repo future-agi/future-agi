@@ -32,11 +32,11 @@ import {
 import ParallelismLimitError from "../../panels/ParallelismLimitError";
 import {
   DISABLED_FALLBACK,
-  missingKeysHint,
-  missingRequiredNames,
   requirementDetail,
 } from "../../panels/preflightCopy";
+import { keyGate } from "../../panels/keyGate";
 import DisabledReason from "../../components/DisabledReason";
+import KeysNotChecked from "../../components/KeysNotChecked";
 import { sampleAgentFor, useConnectMode } from "../connectNewAgent";
 import BuildSourceFields from "./shared/BuildSourceFields";
 import RefusedValuesForm from "./RefusedValuesForm";
@@ -559,13 +559,11 @@ function checksOf(result) {
     ];
   }
   const probes = credentials.probe || [];
-  const aliasesOf = (keep) =>
-    new Set(probes.filter(keep).flatMap((p) => p.aliases || []));
-  const accepted = aliasesOf((p) => p.ok);
-  const rejected = new Set([
-    ...(result.rejected || []).map(String),
-    ...aliasesOf((p) => p.rejected),
-  ]);
+  const accepted = new Set(
+    probes.filter((p) => p.ok).flatMap((p) => p.aliases || []),
+  );
+  const { rejectedBy } = keyGate(result);
+  const rejected = new Set(Object.keys(rejectedBy));
   const presentWord = (name) => {
     if (rejected.has(name)) return "Rejected";
     return accepted.has(name) ? "Verified" : "Provided";
@@ -575,7 +573,7 @@ function checksOf(result) {
     .map((r) => ({
       key: `req:${r.environment_name}:${r.purpose}`,
       label: r.environment_name,
-      detail: `${requirementDetail(r)}${r.kind === "file" ? " · Credential file" : ""}`,
+      detail: `${requirementDetail(r, rejectedBy)}${r.kind === "file" ? " · Credential file" : ""}`,
       ok: r.status !== "missing" && !rejected.has(r.environment_name),
       missing: r.status === "missing",
       word:
@@ -843,6 +841,7 @@ export function useUiOnlyBuild(sampleChecks = []) {
       : null,
     error: null,
     readyToSubmit: done,
+    canCommit: done,
     committing: false,
     parallelism: clampParallelism(parallelismInput),
     parallelismInput,
@@ -925,16 +924,24 @@ export function FormCard({
           ? `Scenarios to generate: 1 to ${MAX_SCENARIOS.toLocaleString()}`
           : !parallelOk
             ? `Parallel worlds: 1 to ${MAX_PARALLELISM}`
-            : !build.readyToSubmit
-              ? build.valuesToFix?.length || build.agentValuesToFix?.length
-                ? "Update the values above to continue"
-                : build.status === "done"
-                  ? missingKeysHint(missingRequiredNames(build.result)) ||
-                    "Fix what preflight found, then run it again"
-                  : build.status === "error"
+            : !build.canCommit
+              ? build.status === "done" &&
+                !build.valuesRefusedAtBuild &&
+                build.keys?.blocked
+                ? build.keys.reason
+                : build.valuesToFix?.length || build.agentValuesToFix?.length
+                  ? "Update the values above to continue"
+                  : build.status === "done" || build.status === "error"
                     ? "Fix what preflight found, then run it again"
                     : "Run preflight first"
               : null);
+  const uncheckedKeys =
+    build.status === "done" &&
+    !build.readyToSubmit &&
+    build.canCommit &&
+    build.keys?.unchecked?.length
+      ? build.keys.unchecked
+      : null;
   const disabled = !canEdit || !!footerHint || build.sources?.blocked;
   const disabledReason =
     footerHint ||
@@ -990,6 +997,7 @@ export function FormCard({
                 blockedReason={blockedReason}
                 onRun={onRun}
               />
+              {uncheckedKeys && <KeysNotChecked names={uncheckedKeys} />}
               <RefusedValuesForm build={build} canEdit={canEdit} />
               <CreditExhaustionBanner
                 error={build.creditExhaustion.error}

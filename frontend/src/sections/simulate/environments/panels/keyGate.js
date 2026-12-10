@@ -1,0 +1,89 @@
+import {
+  missingKeysHint,
+  missingRequiredNames,
+  rejectedKeysHint,
+} from "./preflightCopy";
+
+export const KEY_CHECKS = new Set([
+  "credentials_present",
+  "credentials_valid",
+  "connected_agent_keys",
+]);
+
+export const isKeyProbe = (probe) => {
+  const provider = String(probe?.provider || "");
+  return !provider.endsWith("_target") && provider !== "livekit_routing";
+};
+
+const failedNames = (failed, id) =>
+  failed
+    .filter((check) => check.id === id)
+    .flatMap((check) => check.missing || [])
+    .map(String)
+    .filter(Boolean);
+
+export function keyGate(result) {
+  const failed = (result?.checks || []).filter(
+    (check) => check?.status === "failed",
+  );
+  const probes = (result?.credentials?.probe || []).filter(Boolean);
+  const missing = [
+    ...new Set([
+      ...missingRequiredNames(result),
+      ...failedNames(failed, "credentials_present"),
+    ]),
+  ];
+  const missingSet = new Set(missing);
+
+  const rejectedBy = {};
+  const reject = (name, label) => {
+    if (!name || missingSet.has(name)) return;
+    if (!rejectedBy[name]) rejectedBy[name] = label || "";
+  };
+  probes
+    .filter((probe) => !probe.ok && probe.rejected)
+    .forEach((probe) =>
+      (probe.aliases || []).forEach((alias) =>
+        reject(String(alias), probe.label),
+      ),
+    );
+  [
+    ...(result?.rejected || []),
+    ...failedNames(failed, "connected_agent_keys"),
+  ].forEach((name) => reject(String(name), ""));
+  const rejected = Object.keys(rejectedBy);
+
+  const settled = new Set([...missing, ...rejected]);
+  const unchecked = [
+    ...new Set(
+      probes
+        .filter((probe) => !probe.ok && !probe.rejected && isKeyProbe(probe))
+        .flatMap((probe) => (probe.aliases || []).map(String)),
+    ),
+  ].filter((name) => name && !settled.has(name));
+
+  const blocked = missing.length > 0 || rejected.length > 0;
+  const missingHint = missingKeysHint(missing);
+  const rejectedHint = rejectedKeysHint(rejectedBy);
+  const reason = blocked
+    ? [
+        missingHint && rejectedHint ? `${missingHint}.` : missingHint,
+        rejectedHint,
+      ]
+        .filter(Boolean)
+        .join(" ")
+    : null;
+  const ready = result?.ready_to_submit === true;
+  const keysOnly =
+    failed.length > 0 && failed.every((check) => KEY_CHECKS.has(check.id));
+
+  return {
+    blocked,
+    reason,
+    missing,
+    rejected,
+    rejectedBy,
+    unchecked,
+    proceed: Boolean(result) && !blocked && (ready || keysOnly),
+  };
+}
