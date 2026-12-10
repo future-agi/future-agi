@@ -4278,16 +4278,27 @@ def _shell_environment(shell: str, **extra: str) -> dict[str, str]:
 
 
 def _require_docker_compose() -> None:
-    if shutil.which("docker") is None or subprocess.run(
-        ["docker", "compose", "version"], capture_output=True, check=False, timeout=60
-    ).returncode != 0:
+    if (
+        shutil.which("docker") is None
+        or subprocess.run(
+            ["docker", "compose", "version"],
+            capture_output=True,
+            check=False,
+            timeout=60,
+        ).returncode
+        != 0
+    ):
         _missing_prerequisite("docker compose is unavailable")
 
 
 def _require_docker_daemon() -> None:
-    if shutil.which("docker") is None or subprocess.run(
-        ["docker", "info"], capture_output=True, check=False, timeout=60
-    ).returncode != 0:
+    if (
+        shutil.which("docker") is None
+        or subprocess.run(
+            ["docker", "info"], capture_output=True, check=False, timeout=60
+        ).returncode
+        != 0
+    ):
         _missing_prerequisite("no Docker daemon")
 
 
@@ -4402,7 +4413,9 @@ def _render(services: dict[str, object], name: str = "futureagi") -> dict[str, o
     }
 
 
-def _service(image: str | None = APP_IMAGE, **environment: str | None) -> dict[str, object]:
+def _service(
+    image: str | None = APP_IMAGE, **environment: str | None
+) -> dict[str, object]:
     service: dict[str, object] = {
         "command": ["run"],
         "environment": {"SECRET_KEY": "not-a-telemetry-key", **environment},
@@ -4477,7 +4490,12 @@ RENDER_CASES: list[tuple[str, object, dict[str, object]]] = [
     # A known sender with no key sends.
     (
         "keyless-worker-beside-an-off-backend",
-        _render({"backend": _service(BACKEND_IMAGE, **OFF), "worker": {"image": BACKEND_IMAGE}}),
+        _render(
+            {
+                "backend": _service(BACKEND_IMAGE, **OFF),
+                "worker": {"image": BACKEND_IMAGE},
+            }
+        ),
         {"state": "on", "on": "worker"},
     ),
     # A known non-sender is excluded whatever keys it carries.
@@ -4486,7 +4504,10 @@ RENDER_CASES: list[tuple[str, object, dict[str, object]]] = [
         _render(
             {
                 "app": _service(**OFF),
-                "postgres": {"image": "postgres:16", "environment": {"DO_NOT_TRACK": "0"}},
+                "postgres": {
+                    "image": "postgres:16",
+                    "environment": {"DO_NOT_TRACK": "0"},
+                },
             }
         ),
         {"state": "off"},
@@ -4496,7 +4517,9 @@ RENDER_CASES: list[tuple[str, object, dict[str, object]]] = [
         _render(
             {
                 "app": _service(**OFF),
-                "custom-api": _service("mycorp/fa:1", FUTURE_AGI_TELEMETRY_DISABLED="false"),
+                "custom-api": _service(
+                    "mycorp/fa:1", FUTURE_AGI_TELEMETRY_DISABLED="false"
+                ),
             }
         ),
         {"state": "on", "on": "custom-api"},
@@ -4548,8 +4571,12 @@ RENDER_CASES: list[tuple[str, object, dict[str, object]]] = [
         _render(
             {
                 "app": _service(**OFF),
-                "temporal-backfill": _service("mycorp/backend:1", FUTURE_AGI_ANALYTICS="true"),
-                "peerdb-sync": _service("mycorp/backend:1", FUTURE_AGI_ANALYTICS="true"),
+                "temporal-backfill": _service(
+                    "mycorp/backend:1", FUTURE_AGI_ANALYTICS="true"
+                ),
+                "peerdb-sync": _service(
+                    "mycorp/backend:1", FUTURE_AGI_ANALYTICS="true"
+                ),
                 "property-catalog-api": _service(
                     "mycorp/backend:1", FUTURE_AGI_ANALYTICS="true"
                 ),
@@ -4595,7 +4622,9 @@ RENDER_CASES: list[tuple[str, object, dict[str, object]]] = [
         "known-on-beside-an-unreadable-value",
         _render(
             {
-                "backend": _service(BACKEND_IMAGE, FUTURE_AGI_TELEMETRY_DISABLED="false"),
+                "backend": _service(
+                    BACKEND_IMAGE, FUTURE_AGI_TELEMETRY_DISABLED="false"
+                ),
                 "worker": _service(BACKEND_IMAGE, FUTURE_AGI_TELEMETRY_DISABLED="trué"),
             }
         ),
@@ -4609,7 +4638,11 @@ RENDER_CASES: list[tuple[str, object, dict[str, object]]] = [
                 "worker": _service(BACKEND_IMAGE, FUTURE_AGI_TELEMETRY_DISABLED="trué"),
             }
         ),
-        {"state": "unknown", "unresolved": "worker", "cause": "worker not confirmed off"},
+        {
+            "state": "unknown",
+            "unresolved": "worker",
+            "cause": "worker not confirmed off",
+        },
     ),
     # Values are trimmed as Python's str.strip() trims them.
     (
@@ -4692,7 +4725,8 @@ RENDER_CASES: list[tuple[str, object, dict[str, object]]] = [
             {
                 "app": _service(**OFF),
                 "api": {
-                    "image": "registry.example.com:5000/futureagi/future-agi@sha256:" + "a" * 64
+                    "image": "registry.example.com:5000/futureagi/future-agi@sha256:"
+                    + "a" * 64
                 },
             }
         ),
@@ -4705,7 +4739,9 @@ RENDER_CASES: list[tuple[str, object, dict[str, object]]] = [
     ),
     (
         "null-is-unset",
-        _render({"app": _service(DO_NOT_TRACK=None, FUTURE_AGI_TELEMETRY_DISABLED="false")}),
+        _render(
+            {"app": _service(DO_NOT_TRACK=None, FUTURE_AGI_TELEMETRY_DISABLED="false")}
+        ),
         {
             "state": "on",
             "records": ["N futureagi", f"S app {APP_IMAGE} 0 0 absent absent set -"],
@@ -4770,7 +4806,10 @@ RENDER_CASES: list[tuple[str, object, dict[str, object]]] = [
             {
                 "state": "off",
                 "keys": "FUTURE_AGI_TELEMETRY_DISABLED",
-                "records": ["N futureagi", f"S app {APP_IMAGE} 0 0 absent absent off -"],
+                "records": [
+                    "N futureagi",
+                    f"S app {APP_IMAGE} 0 0 absent absent off -",
+                ],
             },
         )
         for case_id, number in VALID_NUMBERS.items()
@@ -4853,7 +4892,9 @@ def test_the_render_reads_the_compose_file_the_caller_selects(
     given = _compose_state(
         shell,
         [directory],
-        _stub_environment(tmp_path, COMPOSE_FILE="selected.yml", FAGI_SETTING="given.yml"),
+        _stub_environment(
+            tmp_path, COMPOSE_FILE="selected.yml", FAGI_SETTING="given.yml"
+        ),
     )
     default = _compose_state(shell, [directory], _stub_environment(tmp_path))
 
@@ -4903,7 +4944,12 @@ INVENTORY_CASES: list[tuple[str, object, dict[str, object]]] = [
     (
         "every-container-off",
         APP_OFF + "\n" + _container("postgres", "postgres:16") + "\n",
-        {"state": "off", "containers": "", "not_checked": "", "not_checked_containers": ""},
+        {
+            "state": "off",
+            "containers": "",
+            "not_checked": "",
+            "not_checked_containers": "",
+        },
     ),
     # An unknown service on another image with no key is left out of the
     # state and named, with its container, as not checked.
@@ -5037,7 +5083,9 @@ def test_power_shell_reads_the_containers_as_bash_with_and_without_its_helper(
         shell: _compose_state(
             shell,
             directories,
-            _stub_environment(tmp_path, **_shell_environment(shell, FAGI_MODE="inventory")),
+            _stub_environment(
+                tmp_path, **_shell_environment(shell, FAGI_MODE="inventory")
+            ),
         )
         for shell in ("bash", "pwsh", "pwsh-without-helper")
     }
@@ -5071,7 +5119,10 @@ SENTINEL_RENDER = _render(
             FUTURE_AGI_TELEMETRY_DISABLED="true",
             UNSELECTED_SETTING=SENTINEL,
         ),
-        "postgres": {"image": "postgres:16", "environment": {"POSTGRES_PASSWORD": SENTINEL}},
+        "postgres": {
+            "image": "postgres:16",
+            "environment": {"POSTGRES_PASSWORD": SENTINEL},
+        },
     }
 )
 SENTINEL_INVENTORY = _container("app", APP_IMAGE, f"DO_NOT_TRACK={SENTINEL}") + "\n"
@@ -5088,7 +5139,9 @@ def test_tracing_never_shows_a_rendered_or_inspected_value(
         _require_pwsh()
     render_dir = tmp_path / "render"
     render_dir.mkdir()
-    (render_dir / "render.json").write_text(json.dumps(SENTINEL_RENDER), encoding="utf-8")
+    (render_dir / "render.json").write_text(
+        json.dumps(SENTINEL_RENDER), encoding="utf-8"
+    )
     inventory_dir = tmp_path / "inventory"
     inventory_dir.mkdir()
     (inventory_dir / "inventory").write_text(SENTINEL_INVENTORY, encoding="utf-8")
@@ -5156,19 +5209,36 @@ def _shipped_compose_services() -> list[str]:
 
 # Custom services whose names only start like shipped ones: neither list
 # holds them, so their image and keys decide.
-LOOKALIKE_SERVICES = ["temporal-backfill", "peerdb-sync", "property-catalog-api", "serving-proxy"]
+LOOKALIKE_SERVICES = [
+    "temporal-backfill",
+    "peerdb-sync",
+    "property-catalog-api",
+    "serving-proxy",
+]
 
 
 def _service_lists(shell: str, services: list[str]) -> list[str]:
     """`<service> <sender> <non-sender>` for each of SERVICES, 1 or 0."""
     environment: dict[str, str] | None = None
     if shell == "bash":
-        command = ["bash", "-c", SERVICE_LIST_BASH, "-", str(COMPOSE_STATE_SH), *services]
+        command = [
+            "bash",
+            "-c",
+            SERVICE_LIST_BASH,
+            "-",
+            str(COMPOSE_STATE_SH),
+            *services,
+        ]
     else:
         command = ["pwsh", "-NoProfile", "-Command", SERVICE_LIST_POWER_SHELL]
         environment = {**os.environ, "FAGI_SERVICES": " ".join(services)}
     result = subprocess.run(
-        command, env=environment, check=False, capture_output=True, text=True, timeout=120
+        command,
+        env=environment,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=120,
     )
     assert result.returncode == 0, result.stderr
     return result.stdout.splitlines()
@@ -5181,7 +5251,9 @@ def test_every_shipped_service_is_a_sender_or_a_non_sender_in_both_installers(
     """Each shipped service is on exactly one list, by its exact name."""
     _require_shell(shell)
     services = _shipped_compose_services()
-    assert {"app", "backend", "worker", "serving", "peerdb-init", "frontend"} <= set(services)
+    assert {"app", "backend", "worker", "serving", "peerdb-init", "frontend"} <= set(
+        services
+    )
     names = [*services, *LOOKALIKE_SERVICES]
 
     lists = _service_lists(shell, names)
@@ -5190,12 +5262,28 @@ def test_every_shipped_service_is_a_sender_or_a_non_sender_in_both_installers(
     assert sorted(lists_by_service) == sorted(names)
     for service in services:
         _, sender, non_sender = lists_by_service[service].split()
-        assert (sender, non_sender) in (("1", "0"), ("0", "1")), lists_by_service[service]
-    for sender in ("app", "backend", "worker-tasks-s", "peerdb-init",
-                   "peerdb-temporal-init", "postgres-schema-bootstrap"):
+        assert (sender, non_sender) in (("1", "0"), ("0", "1")), lists_by_service[
+            service
+        ]
+    for sender in (
+        "app",
+        "backend",
+        "worker-tasks-s",
+        "peerdb-init",
+        "peerdb-temporal-init",
+        "postgres-schema-bootstrap",
+    ):
         assert lists_by_service[sender] == f"{sender} 1 0"
-    for other in ("serving", "frontend", "fi-collector", "peerdb-server", "temporal",
-                  "temporal-ui", "property-catalog-kafka", "postgres"):
+    for other in (
+        "serving",
+        "frontend",
+        "fi-collector",
+        "peerdb-server",
+        "temporal",
+        "temporal-ui",
+        "property-catalog-kafka",
+        "postgres",
+    ):
         assert lists_by_service[other] == f"{other} 0 1"
     for lookalike in LOOKALIKE_SERVICES:
         assert lists_by_service[lookalike] == f"{lookalike} 0 0"
@@ -5240,7 +5328,12 @@ def test_a_docker_compose_renders_from_version_2(shell: str) -> None:
         environment = {**os.environ, "FAGI_VERSIONS": "\n".join(versions)}
 
     result = subprocess.run(
-        command, env=environment, check=False, capture_output=True, text=True, timeout=120
+        command,
+        env=environment,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=120,
     )
 
     assert result.returncode == 0, result.stderr
@@ -5318,7 +5411,9 @@ def test_compose_config_names_the_project_and_reads_env_file_into_the_environmen
     [
         pytest.param(b"", {"DO_NOT_TRACK": "1"}, "on", id="exported-only-do-not-track"),
         pytest.param(b"DO_NOT_TRACK=1\n", {}, "off", id="dotenv-only-do-not-track"),
-        pytest.param(b"\xef\xbb\xbfDO_NOT_TRACK=1\n", {}, "off", id="bom-then-do-not-track"),
+        pytest.param(
+            b"\xef\xbb\xbfDO_NOT_TRACK=1\n", {}, "off", id="bom-then-do-not-track"
+        ),
         pytest.param(
             b"FUTURE_AGI_TELEMETRY_DISABLED=true\n",
             {"FUTURE_AGI_TELEMETRY_DISABLED": "false"},
@@ -5376,7 +5471,9 @@ def test_the_render_reads_the_files_an_exported_compose_file_selects(
         (directory / "docker-compose.yml").write_text(
             _probe_compose_file(default), encoding="utf-8"
         )
-        (directory / "selected.yml").write_text(_probe_compose_file(selected), encoding="utf-8")
+        (directory / "selected.yml").write_text(
+            _probe_compose_file(selected), encoding="utf-8"
+        )
         directories.append(directory)
 
     blocks = _compose_state(
@@ -5389,9 +5486,15 @@ def test_the_render_reads_the_files_an_exported_compose_file_selects(
 def _empty_image() -> str:
     """A local image holding one small file, imported without a registry."""
     tag = "fagi-install-test-empty:1"
-    if subprocess.run(
-        ["docker", "image", "inspect", tag], capture_output=True, check=False, timeout=60
-    ).returncode == 0:
+    if (
+        subprocess.run(
+            ["docker", "image", "inspect", tag],
+            capture_output=True,
+            check=False,
+            timeout=60,
+        ).returncode
+        == 0
+    ):
         return tag
     archive_bytes = io.BytesIO()
     with tarfile.open(fileobj=archive_bytes, mode="w") as archive:
@@ -5419,15 +5522,23 @@ def _create_containers(
     for service, entries in environments.items():
         name = f"{project}-{service}-1"
         command = [
-            "docker", "create", "--name", name,
-            "--label", f"com.docker.compose.project={project}",
-            "--label", f"com.docker.compose.service={service}",
+            "docker",
+            "create",
+            "--name",
+            name,
+            "--label",
+            f"com.docker.compose.project={project}",
+            "--label",
+            f"com.docker.compose.service={service}",
         ]
         for entry in entries:
             command += ["-e", entry]
         result = subprocess.run(
             [*command, image, "/probe"],
-            capture_output=True, text=True, check=False, timeout=120,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
         )
         status = result.returncode
         error = "" if SENTINEL in result.stderr else result.stderr
@@ -5437,7 +5548,12 @@ def _create_containers(
 
 def _remove_containers(names: list[str]) -> None:
     if names:
-        subprocess.run(["docker", "rm", "-f", *names], capture_output=True, check=False, timeout=120)
+        subprocess.run(
+            ["docker", "rm", "-f", *names],
+            capture_output=True,
+            check=False,
+            timeout=120,
+        )
 
 
 def _shipped_inspect_template() -> str:
@@ -5469,7 +5585,11 @@ def _json_values(line: str) -> list[object]:
     return values
 
 
-TELEMETRY_KEYS = ["DO_NOT_TRACK", "FUTURE_AGI_ANALYTICS", "FUTURE_AGI_TELEMETRY_DISABLED"]
+TELEMETRY_KEYS = [
+    "DO_NOT_TRACK",
+    "FUTURE_AGI_ANALYTICS",
+    "FUTURE_AGI_TELEMETRY_DISABLED",
+]
 
 
 def test_the_shipped_inspect_template_prints_only_the_three_keys() -> None:
@@ -5495,10 +5615,15 @@ def test_the_shipped_inspect_template_prints_only_the_three_keys() -> None:
     ]
     created: list[str] = []
     try:
-        _create_containers(project, image, {"backend": [*selected, *unselected]}, created)
+        _create_containers(
+            project, image, {"backend": [*selected, *unselected]}, created
+        )
         inspected = subprocess.run(
             ["docker", "inspect", "--format", template, created[0]],
-            capture_output=True, text=True, check=False, timeout=120,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
         )
         leaked = SENTINEL in inspected.stdout + inspected.stderr
         assert not leaked, "the template printed an entry it does not select"
@@ -5513,7 +5638,9 @@ def test_the_shipped_inspect_template_prints_only_the_three_keys() -> None:
         names = [str(field).split("=", 1)[0] for field in fields[3:]]
         assert sorted(names) == TELEMETRY_KEYS, names
         exact = sorted(str(field) for field in fields[3:]) == sorted(selected)
-        assert exact, f"the entries {names} do not hold the values the container was given"
+        assert exact, (
+            f"the entries {names} do not hold the values the container was given"
+        )
     finally:
         _remove_containers(created)
 
@@ -5565,7 +5692,9 @@ def test_the_inspect_template_selects_only_the_telemetry_entries(
         leaked = SENTINEL in run.stdout + run.stderr
         assert not leaked, "an unselected value reached the output or the trace"
         assert run.returncode == 0, run.stdout + run.stderr
-        records = sorted(line for line in run.stdout.splitlines() if line.startswith("S "))
+        records = sorted(
+            line for line in run.stdout.splitlines() if line.startswith("S ")
+        )
         assert records == expected, run.stdout
         assert "state=on" in run.stdout
     finally:
@@ -5577,13 +5706,25 @@ def test_a_real_docker_compose_reports_a_version_the_installers_read() -> None:
     if binary is None:
         pytest.skip("no standalone docker-compose")
     version = subprocess.run(
-        [binary, "version", "--short"], capture_output=True, text=True, check=False, timeout=60
+        [binary, "version", "--short"],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
     ).stdout.strip()
     major = re.match(r"v?(\d+)\.", version)
     assert major, version
     result = subprocess.run(
-        ["bash", "-c", 'source "$1"; compose_version_renders "$2"', "-",
-         str(COMPOSE_STATE_SH), version],
-        capture_output=True, check=False, timeout=60,
+        [
+            "bash",
+            "-c",
+            'source "$1"; compose_version_renders "$2"',
+            "-",
+            str(COMPOSE_STATE_SH),
+            version,
+        ],
+        capture_output=True,
+        check=False,
+        timeout=60,
     )
     assert (result.returncode == 0) is (int(major.group(1)) >= 2)
