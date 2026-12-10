@@ -51,6 +51,7 @@ from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.base_viewset import BaseModelViewSetMixin
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.serializer_fields import StringOrObjectField
 from tracer.models.custom_eval_config import CustomEvalConfig, EvalOutputType
 from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.project import Project, ProjectSourceChoices
@@ -163,7 +164,10 @@ from tracer.services.clickhouse.v2.query_builders.agent_graph import (
 from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
 from tracer.services.clickhouse.v2.saved_tags_writer import (
     ENTITY_TRACE,
+    MAX_TAGS,
+    InvalidTagsError,
     SavedTagsError,
+    normalize_tag_items,
     trace_project_in_scope,
     write_saved_tags,
 )
@@ -662,8 +666,37 @@ class TraceNavigationReadUnavailable(RuntimeError):
         super().__init__(code)
 
 
+class TagItemsField(serializers.ListField):
+    """Tag items, each a name string or a {name, color} object.
+
+    drf-yasg drops a child's swagger_schema_fields, so the array schema is set
+    here; the generated contract then accepts both item shapes, as the API does.
+    """
+
+    child = StringOrObjectField()
+
+    class Meta:
+        swagger_schema_fields = {
+            "type": "array",
+            "maxItems": MAX_TAGS,
+            "items": {
+                "type": "object",
+                "x-string-or-object": True,
+                "description": "A tag name, or a {name, color} object.",
+            },
+        }
+
+
 class TraceTagsUpdateSerializer(serializers.Serializer):
-    tags = serializers.ListField(child=serializers.CharField(), allow_empty=True)
+    # Each tag is a string or a {name, color} object, checked by
+    # normalize_tag_items, the rule the span tags endpoint applies too.
+    tags = TagItemsField(allow_empty=True)
+
+    def validate_tags(self, value: list[Any]) -> list[str | dict[str, str]]:
+        try:
+            return normalize_tag_items(value)
+        except InvalidTagsError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
 
 
 def _sanitize_nonfinite_floats(value):

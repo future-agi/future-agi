@@ -179,7 +179,9 @@ from tracer.services.clickhouse.v2.query_builders.span_list import (
 from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
 from tracer.services.clickhouse.v2.saved_tags_writer import (
     ENTITY_SPAN,
+    InvalidTagsError,
     SavedTagsError,
+    normalize_tag_items,
     span_project_in_scope,
     write_saved_tags,
 )
@@ -2244,6 +2246,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
     def update_tags(self, request, *args, **kwargs):
         """Update tags for a span of one of the caller's projects.
 
+        ``tags`` is a list of strings or ``{name, color}`` objects, checked by
+        ``normalize_tag_items`` (the trace tags endpoint applies the same rule)
+        and stored as validated.
+
         The saved-tags table is written for any span that exists, with or
         without a Postgres row, and is written first so a failed write leaves
         Postgres untouched. A Postgres row is kept in step.
@@ -2252,13 +2258,13 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             span_id = request.data.get("span_id")
             if not span_id:
                 return self._gm.bad_request("span_id is required")
-            tags = request.data.get("tags")
-            if tags is None:
+            raw_tags = request.data.get("tags")
+            if raw_tags is None:
                 return self._gm.bad_request("tags field is required")
-            if not isinstance(tags, list) or not all(
-                isinstance(tag, str) for tag in tags
-            ):
-                return self._gm.bad_request("tags must be a list of strings")
+            try:
+                tags = normalize_tag_items(raw_tags)
+            except InvalidTagsError as exc:
+                return self._gm.bad_request(str(exc))
             span = (
                 ObservationSpan.objects.using("default")
                 .select_related("project")
