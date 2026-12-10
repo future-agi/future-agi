@@ -25,6 +25,10 @@ def _endpoint_for_log(url: str) -> str:
 
 def _safe_endpoint_error(exc: Exception) -> Exception:
     """Keep the status and retry category, not a transport's URL-bearing text."""
+    if isinstance(exc, (outbound.ResponseTooLarge, outbound.ResponseEncoded)):
+        # Their text is fixed and names why the answer was not read, so the
+        # caller's failure_message() can still tell the two apart.
+        return exc
     message = outbound.failure_message(exc)
     if isinstance(exc, httpx.HTTPStatusError):
         return httpx.HTTPStatusError(
