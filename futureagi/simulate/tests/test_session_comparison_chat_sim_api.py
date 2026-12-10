@@ -214,7 +214,8 @@ def completed_text_call_execution(
         row_id=dataset_row.id,
         conversation_metrics_data={
             "avg_latency_ms": 5000,
-            "output_tokens": 50,
+            "output_tokens": 30,
+            "total_tokens": 50,
             "turn_count": 1,
         },
     )
