@@ -20,6 +20,11 @@ func (h *Handlers) UploadFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Admitted before the body is read, so a refused upload is never buffered.
+	if _, ok := h.admitScheduledCaller(w, r); !ok {
+		return
+	}
+
 	// Parse multipart form (max 512MB).
 	const maxFileSize = 512 << 20
 	if err := r.ParseMultipartForm(maxFileSize); err != nil {
