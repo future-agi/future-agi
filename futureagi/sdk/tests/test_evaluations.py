@@ -213,12 +213,91 @@ class TestStandaloneEvalCostLogging:
         assert log_row.status == APICallStatusChoices.ERROR.value
         assert json.loads(log_row.config) == {
             **existing_config,
-            "output": {"output": None, "reason": str(engine_error)},
+            "output": {
+                "output": None,
+                "reason": "Evaluation could not be completed. Please retry.",
+            },
         }
         log_row.save.assert_called_once_with()
         assert str(raised.value) == str(engine_error)
         assert raised.value.args == (engine_error,)
         assert raised.value.__context__ is engine_error
+
+    def test_engine_error_text_is_neither_stored_nor_logged(
+        self,
+        user,
+        workspace,
+        eval_template,
+        standalone_billing_unavailable,
+        monkeypatch,
+    ):
+        from structlog.testing import capture_logs
+
+        from sdk.utils import evaluations
+
+        marker = "synthetic-provider-body-7f3a"
+        inputs = {"input": "test input", "output": "test output"}
+        log_row = Mock(status="processing", config=json.dumps({"mappings": inputs}))
+        monkeypatch.setattr(
+            evaluations,
+            "log_and_deduct_cost_for_api_request",
+            Mock(return_value=log_row),
+        )
+        engine_error = RuntimeError(f"provider replied 500: {marker}")
+
+        with (
+            capture_logs() as logs,
+            patch("evaluations.engine.run_eval", side_effect=engine_error),
+        ):
+            with pytest.raises(evaluations.StandaloneEvaluationError):
+                evaluations._run_eval(eval_template, inputs, None, user, workspace)
+
+        assert marker not in log_row.config
+        assert marker not in repr(logs)
+        [failed] = [e for e in logs if e["event"] == "Standalone Eval | Failed"]
+        assert failed["error_type"] == "RuntimeError"
+        assert not [e for e in logs if e.get("exc_info")]
+
+    def test_protect_engine_error_text_is_neither_stored_nor_logged(
+        self,
+        user,
+        workspace,
+        eval_template,
+        standalone_billing_unavailable,
+        monkeypatch,
+    ):
+        from structlog.testing import capture_logs
+
+        from sdk.utils import evaluations
+
+        marker = "synthetic-provider-body-7f3a"
+        log_row = Mock(status="processing", config=json.dumps({}))
+        monkeypatch.setattr(
+            evaluations,
+            "log_and_deduct_cost_for_api_request",
+            Mock(return_value=log_row),
+        )
+        engine_error = RuntimeError(f"provider replied 500: {marker}")
+
+        with (
+            capture_logs() as logs,
+            patch("evaluations.engine.run_eval", side_effect=engine_error),
+        ):
+            with pytest.raises(evaluations.StandaloneEvaluationError):
+                evaluations._run_protect(
+                    {"input": "test input"},
+                    {},
+                    False,
+                    eval_template.eval_id,
+                    user,
+                    "sdk-uuid",
+                    workspace=workspace,
+                )
+
+        assert marker not in log_row.config
+        assert marker not in repr(logs)
+        assert {e["event"] for e in logs} >= {"Protect Eval | Failed"}
+        assert not [e for e in logs if e.get("exc_info")]
 
     @pytest.mark.requires_ee
     def test_input_too_large_to_grade_is_recorded_as_an_error_and_not_charged(
@@ -515,6 +594,33 @@ class TestStandaloneEvalV1API:
             status.HTTP_403_FORBIDDEN,
             status.HTTP_500_INTERNAL_SERVER_ERROR,
         ]
+
+    def test_protect_failure_logs_only_the_class(self, auth_client):
+        """The view's catch-all keeps the judge's text out of the logs."""
+        from structlog.testing import capture_logs
+
+        from sdk.utils.evaluations import StandaloneEvaluationError
+
+        marker = "synthetic-provider-body-7f3a"
+        error = StandaloneEvaluationError(f"provider replied 500: {marker}")
+
+        with (
+            capture_logs() as logs,
+            patch("sdk.views.evaluations._run_protect", side_effect=error),
+            patch("sdk.views.evaluations.track_mixpanel_event_in_background"),
+        ):
+            response = auth_client.post(
+                "/sdk/api/v1/eval/",
+                {"inputs": [{"input": "test"}], "config": {"1": {}}},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+        assert marker not in repr(logs)
+        assert marker not in response.content.decode()
+        [failed] = [e for e in logs if e["event"] == "sdk_standalone_eval_failed"]
+        assert failed["error_type"] == "StandaloneEvaluationError"
+        assert not [e for e in logs if e.get("exc_info")]
 
     def test_standalone_eval_missing_inputs(self, auth_client):
         """Request without inputs fails."""

@@ -74,6 +74,23 @@ OBSERVE = "observe"
 _UNSET = object()
 
 
+def _composite_failure_reason(error: BaseException) -> str:
+    """The fixed reason a failed composite run records; logs the class only.
+
+    The run's exception text can quote a judge's reply, so it is never stored
+    or logged.
+    """
+    from model_hub.views.utils.evals import failed_evaluation_reason
+    from tfc.utils.safe_traceback import sanitized_exception_traceback
+
+    logger.error(
+        "composite_evaluation_failed",
+        error_type=type(error).__name__,
+        exception_traceback=sanitized_exception_traceback(error),
+    )
+    return failed_evaluation_reason(error)
+
+
 def _prepare_tracer_eval_template(eval_template, organization=None):
     """Resolve the active template version once and materialize a copy when enabled."""
     from evaluations.engine import instance as eval_instance_module
@@ -1461,19 +1478,19 @@ def _execute_composite_on_span(
             "log_id": None,
         }
     except Exception as e:
-        traceback.print_exc()
+        reason = _composite_failure_reason(e)
         logger_kwargs = {
             "trace": observation_span.trace,
             "observation_span": observation_span,
             "output_metadata": {
-                "error": str(e),
+                "error": reason,
                 "composite_id": str(parent.id),
             },
-            "eval_explanation": f"Composite eval failed: {e}",
-            "results_explanation": {"reason": str(e)},
+            "eval_explanation": f"Composite eval failed: {reason}",
+            "results_explanation": {"reason": reason},
             "output_str": "ERROR",
             "error": True,
-            "error_message": f"Composite eval failed: {e}",
+            "error_message": f"Composite eval failed: {reason}",
             "custom_eval_config": custom_eval_config,
             "eval_type_id": None,
             "eval_task_id": eval_task_id,
@@ -1593,21 +1610,21 @@ def _execute_composite_on_trace(
             "eval_type_id": None,
         }
     except Exception as e:
-        traceback.print_exc()
+        reason = _composite_failure_reason(e)
         logger_kwargs = {
             "target_type": EvalTargetType.TRACE.value,
             "trace": trace,
             "observation_span": anchor_span,
             "trace_session": None,
             "output_metadata": {
-                "error": str(e),
+                "error": reason,
                 "composite_id": str(parent.id),
             },
-            "eval_explanation": f"Composite eval failed: {e}",
-            "results_explanation": {"reason": str(e)},
+            "eval_explanation": f"Composite eval failed: {reason}",
+            "results_explanation": {"reason": reason},
             "output_str": "ERROR",
             "error": True,
-            "error_message": f"Composite eval failed: {e}",
+            "error_message": f"Composite eval failed: {reason}",
             "custom_eval_config": custom_eval_config,
             "eval_type_id": None,
             "eval_task_id": eval_task_id,
@@ -1727,7 +1744,7 @@ def _execute_composite_on_session(
             "eval_type_id": None,
         }
     except Exception as e:
-        traceback.print_exc()
+        reason = _composite_failure_reason(e)
         logger_kwargs = {
             "target_type": EvalTargetType.SESSION.value,
             "trace": None,
@@ -1735,14 +1752,14 @@ def _execute_composite_on_session(
             # Unsaved CH vehicle → id-column FK write (see success branch).
             "trace_session_id": str(trace_session.id),
             "output_metadata": {
-                "error": str(e),
+                "error": reason,
                 "composite_id": str(parent.id),
             },
-            "eval_explanation": f"Composite eval failed: {e}",
-            "results_explanation": {"reason": str(e)},
+            "eval_explanation": f"Composite eval failed: {reason}",
+            "results_explanation": {"reason": reason},
             "output_str": "ERROR",
             "error": True,
-            "error_message": f"Composite eval failed: {e}",
+            "error_message": f"Composite eval failed: {reason}",
             "custom_eval_config": custom_eval_config,
             "eval_type_id": None,
             "eval_task_id": eval_task_id,

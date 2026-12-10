@@ -15,6 +15,7 @@ import pytest
 from structlog.testing import capture_logs
 
 import model_hub.views.utils.evals as evals_module
+from agentic_eval.core.embeddings.serving_client import ServingUnavailableError
 from agentic_eval.core_evals.fi_utils.exceptions import (
     CodeEvalSetupError,
     EvalConfigError,
@@ -219,8 +220,16 @@ def test_a_failed_jev_run_records_its_fixed_text(
         lambda: UnavailableModelError("synthetic/retired-model"),
         lambda: MissingProviderKeyError("openai"),
         lambda: ProviderKeyRejectedError("openai"),
+        lambda: ServingUnavailableError(),
     ],
-    ids=["configuration", "code-setup", "retired-model", "missing-key", "rejected"],
+    ids=[
+        "configuration",
+        "code-setup",
+        "retired-model",
+        "missing-key",
+        "rejected",
+        "serving-unavailable",
+    ],
 )
 def test_the_reason_for_a_setup_error_is_its_own_text(make_error):
     error = make_error()

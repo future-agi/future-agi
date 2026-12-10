@@ -76,6 +76,7 @@ from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.evaluation_denials import EvaluationDenied
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.safe_traceback import sanitized_exception_traceback
 from tracer.models.external_eval_config import (
     ExternalEvalConfig,
     StatusChoices,
@@ -314,7 +315,12 @@ class StandaloneEvalView(APIView):
             logger.warning("sdk_evaluation_denied", code=denial.code)
             return denial.response(self._gm)
         except Exception as e:
-            logger.exception(f"Error in running standalone eval: {str(e)}")
+            # The judge's text can quote a provider's reply: log the class only.
+            logger.error(
+                "sdk_standalone_eval_failed",
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
             return self._gm.internal_server_error_response(
                 get_error_message("FAILED_TO_RUN_STANDALONE_EVAL")
             )
@@ -748,8 +754,12 @@ class StandaloneEvalView_v2(APIView):
             logger.warning("sdk_evaluation_denied", code=denial.code)
             return denial.response(self._gm)
         except Exception as e:
-            logger.exception(f"Error in running standalone eval: {str(e)}")
-            response = self._gm.internal_server_error_response(
+            logger.error(
+                "sdk_standalone_eval_failed",
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
+            response =self._gm.internal_server_error_response(
                 get_error_message("FAILED_TO_RUN_STANDALONE_EVAL")
             )
             completed_results = getattr(e, "completed_results", None)

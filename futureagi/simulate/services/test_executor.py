@@ -249,7 +249,7 @@ except ImportError:
 from model_hub.models.choices import StatusType
 from model_hub.models.develop_dataset import Cell, Column, Row
 from model_hub.tasks.user_evaluation import trigger_error_localization_for_simulate
-from model_hub.views.utils.evals import run_eval_func
+from model_hub.views.utils.evals import failed_evaluation_reason, run_eval_func
 from sdk.utils.helpers import _get_api_call_type
 from simulate.constants.persona_prompt_guides import (
     CHAT_COMMUNICATION_STYLE_GUIDES,
@@ -333,8 +333,8 @@ from simulate.utils.verdicts import (
 from tfc.constants.api_calls import FIX_CHECK_RUN_EVAL_SOURCE, APICallStatusChoices
 from tfc.settings.settings import VAPI_INDIAN_PHONE_NUMBER_ID
 from tfc.temporal.drop_in import temporal_activity
-from tfc.utils.error_codes import get_specific_error_message
 from tfc.utils.evaluation_denials import EvaluationDenied
+from tfc.utils.safe_traceback import sanitized_exception_traceback
 
 try:
     from ee.usage.models.usage import APICallType
@@ -4792,8 +4792,14 @@ class TestExecutor:
                 except EvaluationDenied as denial:
                     logger.warning("simulation_evaluation_denied", code=denial.code)
                 except Exception as e:
-                    logger.error(f"Error running evaluation {eval_config.id}: {str(e)}")
-                    traceback.print_exc()
+                    # The judge's text can quote a provider's reply: log the class
+                    # only.
+                    logger.error(
+                        "simulate_evaluation_loop_failed",
+                        eval_config_id=str(eval_config.id),
+                        error_type=type(e).__name__,
+                        exception_traceback=sanitized_exception_traceback(e),
+                    )
 
             # Run tool evaluation before marking as completed (only if enabled). Nobody
             # reads the tool-call judge on a fix's check run, so it is not paid for there.
@@ -5795,14 +5801,20 @@ class TestExecutor:
             record_evaluation_denial(call_execution, eval_config, denial)
             raise
         except Exception as e:
-            logger.error(f"Error running evaluation {eval_config.id}: {str(e)}")
+            # The judge's text can quote a provider's reply: log the class only.
+            logger.error(
+                "simulate_evaluation_failed",
+                eval_config_id=str(eval_config.id),
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
 
             # Store error result in eval_outputs
             if not call_execution.eval_outputs:
                 call_execution.eval_outputs = {}
 
             error_result = {
-                "reason": get_specific_error_message(e),
+                "reason": failed_evaluation_reason(e),
                 "error": "error",
                 "name": eval_config.name,
                 "timestamp": timezone.now().isoformat(),
@@ -6393,9 +6405,12 @@ class TestExecutor:
 
                 except Exception as e:
                     logger.error(
-                        f"Error evaluating tool call #{idx + 1} for call {call_execution.id}: {str(e)}"
+                        "simulate_tool_evaluation_failed",
+                        call_execution_id=str(call_execution.id),
+                        tool_call_index=idx + 1,
+                        error_type=type(e).__name__,
+                        exception_traceback=sanitized_exception_traceback(e),
                     )
-                    traceback.print_exc()
 
                     # Store error result for this tool call with status "error"
                     if idx in tool_eval_ids_map:
@@ -6403,7 +6418,7 @@ class TestExecutor:
                         tool_name = tool_eval_ids_map[idx]["tool_name"]
                         call_execution.tool_outputs[tool_eval_id] = {
                             "value": "",
-                            "reason": get_specific_error_message(str(e)),
+                            "reason": failed_evaluation_reason(e),
                             "type": "Pass/Fail",
                             "name": f"{tool_name} #{idx + 1}",
                             "error": True,
