@@ -5,8 +5,10 @@ import json
 
 import pytest
 from django.db import migrations
+from django.db.models import ProtectedError
 
 from simulate.models import (
+    AgentVersion,
     HarnessAgentVersionRuntime,
     HarnessLockedVersion,
     HostedHarnessJob,
@@ -319,7 +321,11 @@ def test_serve_secrets_uses_locked_agent_version_after_default_changes(
     env = env_with_two_agents["environment"]
     user = env_with_two_agents["user"]
     agent_a = env_with_two_agents["agent_a"]
+    runtime_a = env_with_two_agents["runtime_a"]
     agent_b = env_with_two_agents["agent_b"]
+
+    runtime_a.credential_names = ["OPENAI_API_KEY"]
+    runtime_a.save(update_fields=["credential_names", "updated_at"])
 
     payload = dict(env.payload or {})
     agent_payload = dict(payload.get("agent") or {})
@@ -364,3 +370,79 @@ def test_serve_secrets_uses_locked_agent_version_after_default_changes(
             "value": f"secret-for-{agent_b.id}",
         }
     }
+
+
+def test_serve_secrets_uses_pinned_agent_aliases_when_alias_sets_disjoint(
+    env_with_two_agents, monkeypatch
+):
+    env = env_with_two_agents["environment"]
+    user = env_with_two_agents["user"]
+    agent_a = env_with_two_agents["agent_a"]
+    runtime_a = env_with_two_agents["runtime_a"]
+    agent_b = env_with_two_agents["agent_b"]
+    runtime_b = env_with_two_agents["runtime_b"]
+
+    runtime_a.credential_names = ["PINNED_ONLY_KEY", "SHARED_KEY"]
+    runtime_a.save(update_fields=["credential_names", "updated_at"])
+    runtime_b.credential_names = ["DEFAULT_ONLY_KEY", "SHARED_KEY"]
+    runtime_b.save(update_fields=["credential_names", "updated_at"])
+
+    lock = _lock_env(env, user)
+
+    # Move the environment's default agent and payload secret_refs to agent_b.
+    payload = dict(env.payload or {})
+    agent_payload = dict(payload.get("agent") or {})
+    agent_payload["secret_refs"] = {
+        "DEFAULT_ONLY_KEY": {
+            "manager": "platform-vault",
+            "key": "agent-version:DEFAULT_ONLY_KEY",
+            "purpose": "target_provider",
+        },
+        "SHARED_KEY": {
+            "manager": "platform-vault",
+            "key": "agent-version:SHARED_KEY",
+            "purpose": "target_provider",
+        },
+    }
+    payload["agent"] = agent_payload
+    env.payload = payload
+    env.agent_version = agent_b
+    env.save(update_fields=["payload", "agent_version", "updated_at"])
+
+    def _fake_version_values(_org_id, version_id):
+        if version_id == agent_a.id:
+            return {
+                "PINNED_ONLY_KEY": "pinned-only-val",
+                "SHARED_KEY": "shared-pinned-val",
+            }
+        return {
+            "DEFAULT_ONLY_KEY": "default-only-val",
+            "SHARED_KEY": "shared-default-val",
+        }
+
+    monkeypatch.setattr(
+        "simulate.services.harness_agent_versions._version_values",
+        _fake_version_values,
+    )
+
+    assert rl_built.serve_secrets(lock) == {
+        "PINNED_ONLY_KEY": {
+            "purpose": "target_provider",
+            "value": "pinned-only-val",
+        },
+        "SHARED_KEY": {
+            "purpose": "target_provider",
+            "value": "shared-pinned-val",
+        },
+    }
+
+
+def test_deleting_locked_agent_version_is_protected(env_with_two_agents):
+    env = env_with_two_agents["environment"]
+    user = env_with_two_agents["user"]
+    agent_a = env_with_two_agents["agent_a"]
+
+    _lock_env(env, user)
+
+    with pytest.raises(ProtectedError):
+        AgentVersion._base_manager.filter(id=agent_a.id).delete()

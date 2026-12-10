@@ -345,7 +345,7 @@ class HarnessLockedVersion(BaseModel):
     # Agent version pinned when locked; null on older locks where it wasn't recorded.
     agent_version = models.ForeignKey(
         "simulate.AgentVersion",
-        on_delete=models.SET_NULL,
+        on_delete=models.PROTECT,
         null=True,
         blank=True,
         related_name="+",

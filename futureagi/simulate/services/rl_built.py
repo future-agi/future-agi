@@ -14,6 +14,7 @@ retryable, never a verdict on the bundle.
 
 from __future__ import annotations
 
+import copy
 import gzip
 import json
 import tarfile
@@ -196,15 +197,32 @@ def serve_secrets(lock: HarnessLockedVersion) -> dict[str, dict[str, str]]:
     its purpose and value: what a hosted run of the lock's environment resolves for its
     pinned agent (falling back to the environment's default for older locks), by the same
     resolver. Empty when the agent has none."""
+    from simulate.services.harness_agent_versions import version_credential_names
+    from simulate.services.harness_credentials import agent_version_secret_ref
     from simulate.services.hosted_harness_gateway import PlatformSecretResolver
 
     job = lock.environment
     refs = ((job.payload or {}).get("agent") or {}).get("secret_refs") or {}
+    resolve_job = job
+    if lock.agent_version_id is not None:
+        runtime = _agent_runtime(job, agent_version_id=lock.agent_version_id)
+        if runtime is not None:
+            refs = {
+                name: agent_version_secret_ref(name)
+                for name in version_credential_names(runtime)
+            }
+            resolve_job = copy.copy(job)
+            payload = dict(job.payload or {})
+            payload["agent"] = {
+                **(payload.get("agent") or {}),
+                "secret_refs": refs,
+            }
+            resolve_job.payload = payload
     resolver = PlatformSecretResolver()
     resolved = (
-        resolver.resolve(job, agent_version_id=lock.agent_version_id)
+        resolver.resolve(resolve_job, agent_version_id=lock.agent_version_id)
         if lock.agent_version_id is not None
-        else resolver.resolve(job)
+        else resolver.resolve(resolve_job)
     )
     return {
         alias: {"purpose": refs[alias]["purpose"], "value": value}
