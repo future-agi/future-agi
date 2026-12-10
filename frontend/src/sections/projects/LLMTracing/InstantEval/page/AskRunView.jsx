@@ -1387,6 +1387,10 @@ export default function AskRunView({
   // Filters read back from the server are already bound to whoever started
   // the run, so another member reading it sees that person's live task.
   const liveFiltersBound = scope?.filters == null;
+  // Whose "My annotations" the run's filters mean: the member who started
+  // it, or this user until the run says. The Live dot and Keep answering
+  // both look up the live task for this one person.
+  const startedBy = run.createdBy?.id ?? user?.id;
   const liveLookup =
     inHub &&
     (unit === "traces" || unit === "spans") &&
@@ -1401,7 +1405,7 @@ export default function AskRunView({
       configIds,
       liveFilters,
       liveFiltersBound,
-      user?.id ?? null,
+      startedBy ?? null,
     ],
     enabled: liveLookup,
     queryFn: async () =>
@@ -1410,7 +1414,7 @@ export default function AskRunView({
         items: questions,
         scopeFilters: liveFilters,
         unit,
-        userId: user?.id,
+        userId: startedBy,
         bound: liveFiltersBound,
         accept: hasLiveStatus,
       })) ?? null,
@@ -1584,6 +1588,7 @@ export default function AskRunView({
                 <KeepAnswering
                   projectId={projectId}
                   run={{ items: questions, scopeFilters: liveFilters }}
+                  startedBy={startedBy}
                   navigate={navigate}
                   unit={unit}
                   billed={run.creditsUsed != null}
