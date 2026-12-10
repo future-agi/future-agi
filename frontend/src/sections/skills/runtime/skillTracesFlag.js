@@ -62,13 +62,14 @@ function posthogLoaded() {
   }
 }
 
-// What PostHog holds for the flag: true, false, a variant name, or undefined
-// when it has nothing to say (not initialised, not evaluated, or the read
-// failed).
+// What PostHog holds for the flag: true or false, or undefined when it has
+// nothing to say (not initialised, not evaluated, no such flag, or the read
+// failed). isFeatureEnabled keeps that undefined apart from false, and reads a
+// variant name as true.
 function remoteAnswer() {
   if (!posthogLoaded()) return undefined;
   try {
-    return posthog.getFeatureFlag(SKILL_TRACES_FLAG);
+    return posthog.isFeatureEnabled(SKILL_TRACES_FLAG);
   } catch {
     return undefined;
   }

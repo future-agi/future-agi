@@ -19,7 +19,11 @@ function resetPosthog() {
   remote.groups = { organization: "org-1" };
   remote.subscribers.clear();
   posthogStub.__loaded = true;
-  posthogStub.getFeatureFlag = vi.fn((key) => remote.flags[key]);
+  // posthog-js isFeatureEnabled: undefined for a flag it holds no value for,
+  // otherwise the value as a boolean (a variant name reads as true).
+  posthogStub.isFeatureEnabled = vi.fn((key) =>
+    remote.flags[key] === undefined ? undefined : Boolean(remote.flags[key]),
+  );
   posthogStub.getGroups = vi.fn(() => remote.groups);
   posthogStub.onFeatureFlags = vi.fn((subscriber) => {
     remote.subscribers.add(subscriber);
@@ -80,7 +84,7 @@ describe("isSkillTracesEnabled and useSkillTracesEnabled", () => {
     setBuild(build);
     remote.flags = posthog === undefined ? {} : { skillTraces: posthog };
     expectFlag(on);
-    expect(posthogStub.getFeatureFlag).toHaveBeenCalledWith("skillTraces");
+    expect(posthogStub.isFeatureEnabled).toHaveBeenCalledWith("skillTraces");
   });
 
   // The latch subscribes before the hook here, as it does at sign-in, so the
@@ -108,10 +112,10 @@ describe("isSkillTracesEnabled and useSkillTracesEnabled", () => {
     setBuild("on");
     posthogStub.__loaded = false;
     expectFlag(true);
-    expect(posthogStub.getFeatureFlag).not.toHaveBeenCalled();
+    expect(posthogStub.isFeatureEnabled).not.toHaveBeenCalled();
 
     posthogStub.__loaded = true;
-    posthogStub.getFeatureFlag.mockImplementation(() => {
+    posthogStub.isFeatureEnabled.mockImplementation(() => {
       throw new Error("PostHog flags failed");
     });
     expectFlag(true);
@@ -125,11 +129,11 @@ describe("isSkillTracesEnabled and useSkillTracesEnabled", () => {
     const hook = renderHook(() => skillTraces.useSkillTracesEnabled());
     expect(hook.result.current).toBe(false);
 
-    posthogStub.getFeatureFlag.mockClear();
+    posthogStub.isFeatureEnabled.mockClear();
     act(() => skillTraces.setSkillTracesOverride(true));
     expect(hook.result.current).toBe(true);
     expectFlag(true);
-    expect(posthogStub.getFeatureFlag).not.toHaveBeenCalled();
+    expect(posthogStub.isFeatureEnabled).not.toHaveBeenCalled();
 
     act(() => skillTraces.setSkillTracesOverride(null));
     expect(hook.result.current).toBe(false);

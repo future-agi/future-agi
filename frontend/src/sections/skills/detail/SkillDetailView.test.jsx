@@ -33,7 +33,7 @@ const access = vi.hoisted(() => ({
 const posthogStub = vi.hoisted(() => ({
   __loaded: false,
   listeners: new Set(),
-  getFeatureFlag: vi.fn(),
+  isFeatureEnabled: vi.fn(),
   getGroups: vi.fn(),
   onFeatureFlags: vi.fn(),
 }));
@@ -1001,7 +1001,7 @@ describe("landing tab when the URL names none", () => {
       vi.stubEnv("VITE_SKILL_TRACES", "off");
       posthogStub.__loaded = true;
       posthogStub.listeners.clear();
-      posthogStub.getFeatureFlag.mockReset().mockReturnValue(undefined);
+      posthogStub.isFeatureEnabled.mockReset().mockReturnValue(undefined);
       posthogStub.getGroups
         .mockReset()
         .mockReturnValue({ organization: "org-1" });
@@ -1037,7 +1037,7 @@ describe("landing tab when the URL names none", () => {
       ).not.toBeInTheDocument();
       expect(noRuntimeRead()).toBe(true);
 
-      posthogStub.getFeatureFlag.mockReturnValue(true);
+      posthogStub.isFeatureEnabled.mockReturnValue(true);
       act(() => answerFlags());
       expect(organizationFlagsPending()).toBe(false);
       expectShowing("Runtime");
@@ -1054,7 +1054,7 @@ describe("landing tab when the URL names none", () => {
       act(() => answerFlags());
       expectShowing("Files");
 
-      posthogStub.getFeatureFlag.mockReturnValue(true);
+      posthogStub.isFeatureEnabled.mockReturnValue(true);
       act(() => answerFlags());
       expect(screen.getByRole("tab", { name: "Runtime" })).toBeVisible();
       expectShowing("Files");
