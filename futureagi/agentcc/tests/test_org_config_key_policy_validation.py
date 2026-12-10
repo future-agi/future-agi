@@ -246,19 +246,68 @@ def test_refusal_names_the_policy_that_failed(
 
 @surfaces
 @spellings
-@pytest.mark.parametrize("reference", ["gateway_key_id", "id"])
+@pytest.mark.parametrize("with_gateway_id", [False, True])
+def test_dashboard_key_id_is_refused(
+    auth_client: APIClient,
+    organization: Organization,
+    url: str,
+    field: str,
+    keys_field: str,
+    with_gateway_id: bool,
+) -> None:
+    # The gateway matches an inline policy's refs to gateway key IDs only, so
+    # a policy that names a key by its dashboard ID would never run.
+    _seed(organization)
+    key = _key(organization)
+    dashboard_id = str(key.id)
+    refs = [key.gateway_key_id, dashboard_id] if with_gateway_id else [dashboard_id]
+    _assert_refused(
+        auth_client,
+        organization,
+        url,
+        field,
+        [_policy(keys_field, refs)],
+        "Inline key policies name keys by gateway_key_id; the gateway does not "
+        f"match these dashboard key IDs: ['{dashboard_id}']",
+    )
+
+
+@surfaces
+@spellings
+def test_outbound_address_is_refused_before_key_references(
+    auth_client: APIClient,
+    organization: Organization,
+    url: str,
+    field: str,
+    keys_field: str,
+) -> None:
+    # Both routes check the whole section's outbound addresses first, so they
+    # refuse the same policy with the same reason.
+    _seed(organization)
+    hook = {"enabled": True, "config": {"endpoint": "http://example.com/"}}
+    endpoint = f"guardrails.{field}[0].checks.custom-hook.config.endpoint"
+    _assert_refused(
+        auth_client,
+        organization,
+        url,
+        field,
+        [_policy(keys_field, ["gw-missing"], {"custom-hook": hook})],
+        f"{endpoint} must be an https URL",
+    )
+
+
+@surfaces
+@spellings
 def test_valid_key_policy_still_saves(
     auth_client: APIClient,
     organization: Organization,
     url: str,
     field: str,
     keys_field: str,
-    reference: str,
 ) -> None:
     _seed(organization)
     key = _key(organization)
-    ref = key.gateway_key_id if reference == "gateway_key_id" else str(key.id)
-    policies = [_policy(keys_field, [ref])]
+    policies = [_policy(keys_field, [key.gateway_key_id])]
     response, push = _save(auth_client, url, field, policies)
     assert response.status_code == 200, response.json()
     push.assert_called_once()

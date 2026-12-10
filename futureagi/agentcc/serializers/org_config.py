@@ -241,29 +241,36 @@ def _policy_checks(raw: object) -> object:
     ]
 
 
-def _policy_key_ids(policy: dict[str, Any], organization: object) -> object:
+def _policy_key_ids(
+    policy: dict[str, Any], organization: object
+) -> tuple[object, list[str]]:
+    """The policy's key refs as the key-policy API names them, and the refs
+    that did not name a gateway key ID of the organization."""
     key_ids = policy["key_ids"] if "key_ids" in policy else policy.get("keyIds", [])
     if not isinstance(key_ids, list) or organization is None:
-        return key_ids
-    # Inline policies name gateway key IDs; the key-policy API names dashboard
-    # key IDs. Map the first to the second and leave anything else as sent.
+        return key_ids, []
+    # An inline policy is pushed as saved, and the gateway matches its refs
+    # to gateway key IDs only. The key-policy API names dashboard key IDs, so
+    # each gateway key ID is mapped to its key's dashboard ID for its checks.
     refs = [ref for ref in key_ids if isinstance(ref, str) and ref]
     known = dict(
         AgentccAPIKey.no_workspace_objects.filter(
             organization=organization, deleted=False, gateway_key_id__in=refs
         ).values_list("gateway_key_id", "id")
     )
-    return [
+    unmapped = list(dict.fromkeys(ref for ref in refs if ref not in known))
+    mapped = [
         str(known[ref]) if isinstance(ref, str) and ref in known else ref
         for ref in key_ids
     ]
+    return mapped, unmapped
 
 
 def _validate_inline_key_policy(
     policy: dict[str, Any], path: str, context: dict[str, Any]
 ) -> None:
     checks = _policy_checks(policy.get("checks"))
-    key_ids = _policy_key_ids(policy, context["organization"])
+    key_ids, unmapped = _policy_key_ids(policy, context["organization"])
     serializer = AgentccGuardrailPolicySerializer(
         data={"scope": "key", "checks": checks, "applied_keys": key_ids},
         context=context,
@@ -273,6 +280,14 @@ def _validate_inline_key_policy(
         checks = serializer.validate_checks(checks)
         field = "applied_keys"
         keys = serializer.validate_applied_keys(key_ids)
+        if unmapped:
+            # Every ref left unmapped passed the check above, so it is the
+            # dashboard ID of one of the organization's keys. The gateway
+            # never matches a dashboard ID, so the policy would never run.
+            raise serializers.ValidationError(
+                "Inline key policies name keys by gateway_key_id; the gateway "
+                f"does not match these dashboard key IDs: {unmapped}"
+            )
         serializer.validate({"scope": "key", "checks": checks, "applied_keys": keys})
     except serializers.ValidationError as exc:
         detail = exc.detail if isinstance(exc.detail, dict) else {field: exc.detail}
@@ -284,7 +299,8 @@ def _validate_inline_key_policy(
 def validate_inline_key_policies(
     guardrails: object, *, organization: object, lookups: object = None
 ) -> None:
-    """Refuse an inline key policy that the key-policy API would refuse."""
+    """Refuse an inline key policy that the key-policy API would refuse, or
+    that names a key by its dashboard ID, which the gateway never matches."""
     if not isinstance(guardrails, dict):
         return
     field = "key_policies" if "key_policies" in guardrails else "keyPolicies"
