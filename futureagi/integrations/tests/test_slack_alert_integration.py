@@ -159,9 +159,7 @@ class TestSlackIntegrationAPI:
             organization=organization, platform=IntegrationPlatform.SLACK
         ).exists()
 
-        api_client.cookies[slack_oauth.browser_cookie_name()] = started[
-            "browser_value"
-        ]
+        api_client.cookies[slack_oauth.browser_cookie_name()] = started["browser_value"]
         with (
             patch(
                 "integrations.views.slack.exchange_slack_code", return_value=credentials
