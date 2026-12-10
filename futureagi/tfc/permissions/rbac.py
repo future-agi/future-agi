@@ -141,12 +141,17 @@ class CanManageTargetUser(BasePermission):
 
         from accounts.models.organization_membership import OrganizationMembership
 
-        try:
-            target_membership = OrganizationMembership.all_objects.get(
+        # A tombstone can sit beside a live row; rank the live row, and fall
+        # back to the newest tombstone only when no live row exists.
+        target_membership = (
+            OrganizationMembership.all_objects.filter(
                 user_id=target_user_id,
                 organization=actor_membership.organization,
             )
-        except OrganizationMembership.DoesNotExist:
+            .order_by("deleted", "-updated_at")
+            .first()
+        )
+        if target_membership is None:
             # Let the view handle non-existent users with a proper 400 error
             return True
 
