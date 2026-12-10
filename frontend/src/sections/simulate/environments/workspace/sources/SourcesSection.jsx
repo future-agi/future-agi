@@ -268,6 +268,38 @@ export default function SourcesSection({ env, locked }) {
               </span>
             </Tooltip>
           )}
+          {/* Up here, not in the body: its hidden file input would keep the header's line on an empty card. */}
+          {writable && (
+            <AddSourceMenu
+              anchorEl={anchor}
+              onClose={() => setAnchor(null)}
+              limits={
+                capabilities.data?.upload && {
+                  ...capabilities.data.upload,
+                  formats: BUILD_FILES_ACCEPT.split(",").map((extension) =>
+                    extension.slice(1),
+                  ),
+                }
+              }
+              onAddFiles={(files) => {
+                const errorText = overUploadLimit(
+                  files,
+                  capabilities.data?.upload,
+                );
+                if (errorText) {
+                  setLimitError(errorText);
+                  return;
+                }
+                begin();
+                sources.uploads.add(files);
+              }}
+              onAddKb={
+                capabilities.data?.knowledge_base?.enabled
+                  ? () => setKbOpen(true)
+                  : undefined
+              }
+            />
+          )}
         </Stack>
       }
     >
@@ -311,34 +343,6 @@ export default function SourcesSection({ env, locked }) {
         sources={sourceRows}
         generation={generation}
       />
-      {writable && (
-        <AddSourceMenu
-          anchorEl={anchor}
-          onClose={() => setAnchor(null)}
-          limits={
-            capabilities.data?.upload && {
-              ...capabilities.data.upload,
-              formats: BUILD_FILES_ACCEPT.split(",").map((extension) =>
-                extension.slice(1),
-              ),
-            }
-          }
-          onAddFiles={(files) => {
-            const errorText = overUploadLimit(files, capabilities.data?.upload);
-            if (errorText) {
-              setLimitError(errorText);
-              return;
-            }
-            begin();
-            sources.uploads.add(files);
-          }}
-          onAddKb={
-            capabilities.data?.knowledge_base?.enabled
-              ? () => setKbOpen(true)
-              : undefined
-          }
-        />
-      )}
       {kbOpen && (
         <KnowledgeBasePicker
           envId={env.id}

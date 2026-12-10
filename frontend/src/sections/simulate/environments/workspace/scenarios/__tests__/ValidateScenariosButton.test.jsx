@@ -183,6 +183,18 @@ describe("ValidateScenariosButton", () => {
     ).toBeInTheDocument();
   });
 
+  it("renders the backend's plain 422 refusal message cleanly", async () => {
+    const refusal =
+      "This scenario only has worker sub-goals and no task sub-goal, so nothing about the task can be graded. Add at least one task sub-goal.";
+    validateScenarios.mockRejectedValue({
+      statusCode: 422,
+      detail: refusal,
+    });
+    renderButton();
+    await pressWhenReady("Validate cases not yet proved");
+    expect(await screen.findByText(refusal)).toBeInTheDocument();
+  });
+
   it("says a finished validation recorded no results", async () => {
     getScenarioValidation.mockResolvedValue({
       state: "finished",

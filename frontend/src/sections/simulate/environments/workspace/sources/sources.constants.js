@@ -280,3 +280,13 @@ export const SOURCES_COPY = {
     unavailable: "Not available yet",
   },
 };
+
+// One switch for every source in a review, shown next to them (not folded away)
+// because it changes what the agent under test can see.
+export const SOURCE_VISIBILITY_COPY = {
+  title: "Visible to the tested agent",
+  value: (visible) =>
+    visible
+      ? "On for all sources. The agent under test can look up approved facts in them."
+      : "Off for all sources. Only the simulator uses them; the agent under test can't see them.",
+};

@@ -105,6 +105,7 @@ from simulate.services.agent_fix_agents import (
     not_editable,
     pickable_kind,
 )
+from simulate.services.agent_fix_tree import TreeCheck, run_tree, tree_blocker
 from simulate.services.harness_environment import (
     environment_menu,
     environment_name,
@@ -2239,7 +2240,11 @@ def default_max_minutes(cases: int) -> int:
 
 
 def launch_blocker(
-    source_run: HostedHarnessJob, *, usage: bool = True
+    source_run: HostedHarnessJob,
+    *,
+    usage: bool = True,
+    tree_check: TreeCheck | None = None,
+    defer_tree: bool = False,
 ) -> HostedHarnessError | None:
     """What would refuse a fix from this run now, in the order launch checks it; None
     when nothing would. Launch checks usage itself, to answer with the usage refusal."""
@@ -2307,6 +2312,14 @@ def launch_blocker(
                 decision.get("reason") or "AI credits are used up",
                 status_code=402,
             )
+    # The form reads metadata only. Direct launches check the tree once, after
+    # local validation; a job that already checked must still match its source.
+    if tree_check is not None:
+        if blocked := tree_check.blocker(run_tree(source_run)):
+            return blocked
+    elif not defer_tree:
+        if blocked := tree_blocker(source_run):
+            return blocked
     return None
 
 

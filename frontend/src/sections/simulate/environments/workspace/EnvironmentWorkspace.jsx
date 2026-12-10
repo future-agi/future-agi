@@ -1308,7 +1308,20 @@ export default function EnvironmentWorkspace() {
               working={chat.working}
               stopping={chat.stopping}
               frozen={!envLive || chat.frozen}
-              frozenReason={!envLive ? CONSOLE_COPY.frozen : chat.frozenReason}
+              frozenReason={
+                !envLive
+                  ? buildFailed
+                    ? CONSOLE_COPY.stopped
+                    : CONSOLE_COPY.frozen
+                  : chat.frozenReason
+              }
+              emptyMessage={
+                !envLive
+                  ? buildFailed
+                    ? CONSOLE_COPY.stopped
+                    : CONSOLE_COPY.emptyBuilding
+                  : undefined
+              }
               answerWithOptions={chat.answerWithOptions}
               onCollapse={collapse}
               collapseRef={collapseRef}

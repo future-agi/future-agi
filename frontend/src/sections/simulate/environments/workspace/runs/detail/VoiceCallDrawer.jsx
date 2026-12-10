@@ -207,6 +207,9 @@ export default function VoiceCallDrawer({
             projectId={callTraces.projectId}
             testExecutionId={executionId}
             isError={callTraces.isError}
+            isLoading={callTraces.isLoading}
+            isFetching={callTraces.isFetching}
+            onRetry={callTraces.refetch}
             onMountedChange={onTracePanelMountedChange}
             openTrace={openStep}
           />
@@ -306,6 +309,9 @@ export default function VoiceCallDrawer({
     trialState,
     callTraces.projectId,
     callTraces.isError,
+    callTraces.isLoading,
+    callTraces.isFetching,
+    callTraces.refetch,
     callTraces.traces,
     executionId,
     onTracePanelMountedChange,
@@ -338,7 +344,8 @@ export default function VoiceCallDrawer({
   return (
     <Box sx={{ height: "100%", display: "flex", flexDirection: "column" }}>
       {task.outcomeReason || data?.processing_skipped ? (
-        <Box sx={{ pt: 1.5 }}>
+        // The paper sizes to the drawer's own (draggable) width: the banner wraps to it, never sets it.
+        <Box sx={{ pt: 1.5, contain: "inline-size" }}>
           <OutcomeReason reason={task.outcomeReason} />
           <OutcomeReason
             reason={
