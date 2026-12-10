@@ -3,7 +3,10 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "src/utils/test-utils";
-import { REVIEW_POLL_MS } from "src/api/simulate-environments/evidenceImports";
+import {
+  EVIDENCE_REQUEST_TIMEOUT_MS,
+  REVIEW_POLL_MS,
+} from "src/api/simulate-environments/evidenceImports";
 
 vi.mock("src/utils/axios", () => ({
   default: { get: vi.fn(), post: vi.fn(), delete: vi.fn() },
@@ -61,7 +64,12 @@ describe("DraftImports", () => {
   it("shows nothing while no import is unfinished", async () => {
     listed = [];
     renderStrip();
-    await waitFor(() => expect(axios.get).toHaveBeenCalledWith(LIST));
+    await waitFor(() =>
+      expect(axios.get).toHaveBeenCalledWith(LIST, {
+        signal: expect.any(AbortSignal),
+        timeout: EVIDENCE_REQUEST_TIMEOUT_MS,
+      }),
+    );
     expect(screen.queryByTestId("draft-imports")).toBeNull();
   });
 
