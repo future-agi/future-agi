@@ -1267,9 +1267,7 @@ class TestAgentccAPIKeyAPI:
         assert stored.status == AgentccAPIKey.REVOKED
         assert stored.deleted is True
         assert (
-            AgentccAPIKey.all_objects.filter(
-                gateway_key_id="gw-destroy-sync"
-            ).count()
+            AgentccAPIKey.all_objects.filter(gateway_key_id="gw-destroy-sync").count()
             == 1
         )
         assert not AgentccAPIKey.all_objects.filter(
@@ -1383,9 +1381,7 @@ class TestAgentccAPIKeyAPI:
         assert AgentccAPIKey.all_objects.get(pk=live.pk).status == (
             AgentccAPIKey.REVOKED
         )
-        assert AgentccAPIKey.all_objects.get(pk=old.pk).status == (
-            AgentccAPIKey.ACTIVE
-        )
+        assert AgentccAPIKey.all_objects.get(pk=old.pk).status == (AgentccAPIKey.ACTIVE)
 
     @patch("agentcc.services.auth_bridge.get_gateway_client")
     def test_admin_single_delete_retires_key_and_sync_keeps_it_retired(
@@ -1432,8 +1428,7 @@ class TestAgentccAPIKeyAPI:
         assert stored.status == AgentccAPIKey.REVOKED
         assert stored.deleted is True
         assert (
-            AgentccAPIKey.all_objects.filter(gateway_key_id="gw-admin-one").count()
-            == 1
+            AgentccAPIKey.all_objects.filter(gateway_key_id="gw-admin-one").count() == 1
         )
         # The sync repairs the gateway instead of reviving the key.
         mock_client.revoke_key.assert_called_once_with("gw-admin-one")

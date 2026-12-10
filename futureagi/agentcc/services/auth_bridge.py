@@ -284,7 +284,7 @@ def sync_keys(org=None):
     # key stays revoked instead of being re-created as active.
     all_gw_ids = [gk["id"] for gk in org_gateway_keys if gk.get("id")]
     # A live row wins over a deleted one with the same gateway ID.
-    existing_keys = {}
+    existing_keys: dict[str, AgentccAPIKey] = {}
     for k in AgentccAPIKey._base_manager.filter(
         gateway_key_id__in=all_gw_ids,
     ).order_by("deleted", "-created_at"):

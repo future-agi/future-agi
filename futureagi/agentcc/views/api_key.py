@@ -146,7 +146,7 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             return self._gm.success_response({"deleted": True})
         except Http404:
             return self._gm.not_found("API key not found")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - fixed reply, safe log
             logger.error(
                 "api_key_destroy_error",
                 error_type=type(e).__name__,
