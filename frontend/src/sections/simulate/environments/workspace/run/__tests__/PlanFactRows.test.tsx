@@ -81,11 +81,14 @@ describe("PlanFactRows", () => {
         "Use the same number to get the same variations in every run. Leave empty for new variations each time.",
       ),
     ).toBeVisible();
-    expect(
-      screen.getByLabelText(
-        "Runs with seed 42 get the same simulated latency, user behaviour and other variations, so results can be compared fairly.",
-      ),
-    ).toBeInTheDocument();
+    const infoButton = screen.getByRole("button", {
+      name: "About the random seed",
+    });
+    expect(infoButton).toBeInTheDocument();
+    await user.hover(infoButton);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Runs with seed 42 get the same simulated latency, user behaviour and other variations, so results can be compared fairly.",
+    );
 
     await user.type(input, "42");
     expect(onChange).toHaveBeenCalled();

@@ -32,12 +32,12 @@ type Seed = {
 };
 
 // A button, so keyboard and touch reach the explanation too.
-function InfoTip({ title }: { title: string }) {
+function InfoTip({ title, label }: { title: string; label?: string }) {
   return (
     <Tooltip arrow title={title}>
       <IconButton
         size="small"
-        aria-label={title}
+        aria-label={label ?? title}
         sx={{ p: 0.25, flexShrink: 0 }}
       >
         <Iconify
@@ -213,7 +213,7 @@ function SeedRow({ seed }: { seed: Seed }) {
             "& .MuiInputBase-input": { py: 0.5 },
           }}
         />
-        <InfoTip title={COPY.seedDetail} />
+        <InfoTip title={COPY.seedDetail} label={COPY.seedInfoLabel} />
       </Stack>
     </PlanRow>
   );

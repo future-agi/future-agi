@@ -1428,9 +1428,7 @@ describe("RunDialog", () => {
       ),
     ).toBeVisible();
     expect(
-      screen.getByLabelText(
-        "Runs with seed 42 get the same simulated latency, user behaviour and other variations, so results can be compared fairly.",
-      ),
+      screen.getByRole("button", { name: "About the random seed" }),
     ).toBeInTheDocument();
     await user.type(screen.getByTestId("run-seed"), "abc");
     expect(screen.getByTestId("run-seed")).toHaveValue("");

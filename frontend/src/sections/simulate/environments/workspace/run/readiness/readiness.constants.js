@@ -207,6 +207,7 @@ export const RUN_PLAN_COPY = {
   seedLabel: "Random seed",
   seedHelper:
     "Use the same number to get the same variations in every run. Leave empty for new variations each time.",
+  seedInfoLabel: "About the random seed",
   seedDetail:
     "Runs with seed 42 get the same simulated latency, user behaviour and other variations, so results can be compared fairly.",
   seedNew: "New",
