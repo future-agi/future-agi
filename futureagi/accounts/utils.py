@@ -509,6 +509,43 @@ def workspace_invite_has_deactivated_account(emails: list[str]) -> bool:
     return False
 
 
+def removed_membership_refusal(user, organization, email):
+    """The error code for inviting ``user`` back into ``organization``, if any.
+
+    A membership row in the organization that was removed or deactivated comes
+    back only through Reactivate or an organization Admin's invite, which check
+    who may restore it and at what level. Returns ``INVITE_PENDING_EXPIRED``
+    when the account has never been active and every invite still pending for
+    ``email`` has expired, ``INVITE_MEMBERSHIP_REMOVED`` for any other such row,
+    and ``None`` for a current member, an account with no membership row here,
+    or one that has never been active and holds an invite it can still accept.
+    """
+    org_memberships = OrganizationMembership.all_objects.filter(
+        user=user, organization=organization
+    )
+    if not org_memberships.exists():
+        return None
+    live_membership = org_memberships.filter(deleted=False).first()
+    if live_membership is not None and live_membership.is_active:
+        return None
+    # Only an account that has never been active is still waiting to join;
+    # any other inactive row was removed or deactivated, whatever invite was
+    # left open. The invite must also be one that can still be accepted.
+    if live_membership is not None and not user.is_active and not user.ever_activated:
+        pending_invites = list(
+            OrganizationInvite.objects.filter(
+                organization=organization,
+                target_email__iexact=email,
+                status=InviteStatus.PENDING,
+            )
+        )
+        if any(not invite.is_expired for invite in pending_invites):
+            return None
+        if pending_invites:
+            return "INVITE_PENDING_EXPIRED"
+    return "INVITE_MEMBERSHIP_REMOVED"
+
+
 def persist_pending_org_invite(
     organization,
     target_email,

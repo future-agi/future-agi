@@ -430,6 +430,14 @@ class ProviderStatusItemSerializer(serializers.Serializer):
     logo_url = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     type = serializers.CharField()
     id = serializers.UUIDField(required=False, allow_null=True)
+    auth_failed_at = serializers.DateTimeField(
+        required=False,
+        allow_null=True,
+        help_text=(
+            "When the provider last rejected the saved key; null once it is "
+            "accepted or replaced, or when no key is saved."
+        ),
+    )
 
 
 class ProviderStatusResultSerializer(serializers.Serializer):

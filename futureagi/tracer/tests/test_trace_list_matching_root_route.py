@@ -386,7 +386,12 @@ def _list_traces(store, filters, *, page_number=0, page_size=25):
     organization = SimpleNamespace(id="org-a")
     request = SimpleNamespace(
         organization=organization,
-        user=SimpleNamespace(organization=organization),
+        # An organization Admin: with no workspace selected, the request reads
+        # the project versions of every workspace in its organization.
+        user=SimpleNamespace(
+            organization=organization,
+            has_global_workspace_access=lambda org: True,
+        ),
     )
     view.request = request
     with (
@@ -400,6 +405,8 @@ def _list_traces(store, filters, *, page_number=0, page_size=25):
         ),
     ):
         versions.objects.get.return_value = SimpleNamespace(project_id=PROJECT)
+        in_scope = versions.no_workspace_objects.filter.return_value
+        in_scope.get.return_value = SimpleNamespace(project_id=PROJECT)
         configs.objects.filter.return_value.select_related.return_value = []
         return view._list_traces_clickhouse(
             request,
