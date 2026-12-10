@@ -2,9 +2,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from simulate.services import harness_source_generation as generation
 from simulate.services import harness_source_reviews as reviews
 from simulate.services import harness_sources
-from simulate.services.hosted_harness import HostedHarnessError
 
 _HIDDEN = {"tested_agent": False, "participant_ids": []}
 _VISIBLE = {"tested_agent": True, "participant_ids": []}
@@ -18,34 +18,43 @@ def _all_hidden():
     }
 
 
+def _accepted(*visibility):
+    """An accepted review whose sources carry the visibility its acceptance recorded;
+    ``None`` is a source recorded without one."""
+    sources = [{"visibility": one} if one else {} for one in visibility]
+    return SimpleNamespace(
+        owner=None, accepted_artifact_digest="", preview={"sources": sources}
+    )
+
+
+class _Reserved(Exception):
+    pass
+
+
+def _reserved(*_):
+    raise _Reserved
+
+
 @pytest.mark.parametrize(
-    "decisions",
-    [
-        _all_hidden(),
-        {"reference_reviews": [{"audience": {"tested_agent": False}}]},
-        {"reference_reviews": [{"audience": {}}]},
-    ],
+    "visibility", [("evaluator_only",), ("evaluator_only", "evaluator_only")]
 )
-def test_all_hidden_import_is_refused(decisions):
-    with pytest.raises(HostedHarnessError) as caught:
-        reviews._require_agent_visible_source(decisions)
+def test_reserve_queues_nothing_when_the_agent_sees_no_source(monkeypatch, visibility):
+    monkeypatch.setattr(harness_sources, "read_accepted_snapshot", _reserved)
+    row = _accepted(*visibility)
 
-    assert caught.value.code == "source_agent_visible_required"
-    assert caught.value.status_code == 422
+    assert generation.reserve(row, None) is None
+    assert generation.reserve(row, None, refuse_unsaved_edits=True) is None
 
 
 @pytest.mark.parametrize(
-    "decisions",
-    [
-        {},
-        {"record_reviews": [], "policy_reviews": [], "reference_reviews": []},
-        {**_all_hidden(), "reference_reviews": [{"audience": _VISIBLE}]},
-        {"record_reviews": [{"audience": _HIDDEN}, {}]},
-        {"record_reviews": [{"audience": None}]},
-    ],
+    "visibility",
+    [("agent_visible",), ("evaluator_only", "agent_visible"), (None,), ()],
 )
-def test_import_with_a_visible_or_unmarked_source_is_allowed(decisions):
-    reviews._require_agent_visible_source(decisions)
+def test_reserve_goes_on_when_the_agent_sees_a_source(monkeypatch, visibility):
+    monkeypatch.setattr(harness_sources, "read_accepted_snapshot", _reserved)
+
+    with pytest.raises(_Reserved):
+        generation.reserve(_accepted(*visibility), None)
 
 
 def _row(owner_kind):
@@ -94,16 +103,15 @@ def _accept(row, decisions):
     )
 
 
-def test_environment_accept_refuses_all_hidden_before_recording(started):
+def test_environment_accept_of_an_all_hidden_import_queues_the_acceptance(started):
     row = _row(reviews.Owner.ENVIRONMENT)
 
-    with pytest.raises(HostedHarnessError) as caught:
-        _accept(row, _all_hidden())
+    _accept(row, _all_hidden())
 
-    assert caught.value.code == "source_agent_visible_required"
-    assert row.state == reviews.State.READY
-    assert row.saved == []
-    assert started == []
+    # Not refused: the import goes on, and only its scenario generation is skipped.
+    assert row.state == reviews.State.ACCEPTING
+    assert row.acceptance["decisions"] == _all_hidden()
+    assert len(started) == 1
 
 
 def test_environment_accept_with_a_visible_source_queues_the_acceptance(started):
