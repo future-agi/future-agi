@@ -18,15 +18,19 @@ import { flowAnnotation } from '../../lib/flow-meta';
 // sendTrace sends one root per trace; test_dashboard.py and test_exact_aggregation_contract.py
 // cover them.
 //
-// Fallibility (change one side only, run, read the failure, restore):
+// Fallibility (change one side only, run, read the failure, restore). Each change below fails at the
+// check it names:
 //  1. Template instructions only: "explanation": "${verdict}-ALTERED saw {{output}}". Check 1 fails:
 //     expected "<verdict> saw Pass", received "<verdict>-ALTERED saw Pass".
-//  2. Assertion-only EXPECTED_SUCCESS_ROWS_PER_TRACE 2 -> 1. Check 2 receives 2 per trace.
+//  2. Template instructions only: "result": "Pass" in place of "{{output}}". Check 2 fails: task 2's
+//     T1 row reads Pass where its input is Fail.
 //  3. Input-only SECOND.T2 'Pass' -> 'Fail'. Checks 1-2 follow the inputs and stay green; check 3
 //     receives 0 in task 2's minute where it expects 0.5.
-//  4. Assertion-only EXPECTED_TILE_CELLS.second '0.50' -> '0.75'. Check 4's toHaveText quotes the
-//     real tile column.
-//  5. Input-only FIRST.T2 'Pass' -> 'Fail'. Task 1's minute reads 0.5 where check 3 expects 1.
+//  4. Assertion-only EXPECTED_TILE_CELLS.second '0.50' -> '0.75'. Check 4's toHaveText receives the
+//     real tile cell, 0.50.
+//  5. Code under test: the eval query in tracer/services/clickhouse/query_builders/dashboard.py
+//     elects with LIMIT 1 BY trace alone, without the bucket term. Task 1's minute reads null where
+//     check 3 expects 1.
 
 // The judge runs inside the worker container and reaches the gateway over the compose network.
 // Address, key and model as in flows/evals/composite-version-set-default.spec.ts
