@@ -26,6 +26,7 @@ from simulate.selectors.agent_fix import (
     FINISHED_RUN_STATES,
     active_fix_blocker,
     held_back_keys,
+    queue_positions_for_runs,
     run_number,
     scenario_results,
     split_held_back,
@@ -684,4 +685,5 @@ def preload_epoch_context(fix_runs: Sequence[AgentFixRun]) -> dict[str, Any]:
         "check_run_costs": check_run_costs,
         "source_run_links": source_run_links,
         "lineage_spent_by_run": lineage_spent_by_run,
+        "queue_positions": queue_positions_for_runs(fix_runs),
     }

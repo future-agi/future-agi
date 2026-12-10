@@ -28511,6 +28511,24 @@ export interface AgentFixReportApi {
   stopped_at_budget?: AgentFixStoppedAtBudgetApi | null;
 }
 
+export type AgentFixQueueApiReason =
+  (typeof AgentFixQueueApiReason)[keyof typeof AgentFixQueueApiReason];
+
+export const AgentFixQueueApiReason = {
+  org_limit: "org_limit",
+  platform_capacity: "platform_capacity",
+} as const;
+
+export interface AgentFixQueueApi {
+  /** @minimum 1 */
+  position: number;
+  /** @minimum 0 */
+  ahead: number;
+  reason: AgentFixQueueApiReason;
+  /** @minimum 0 */
+  estimated_wait_seconds: number;
+}
+
 export interface HarnessVersionPersonApi {
   /** @minLength 1 */
   id: string;
@@ -28603,6 +28621,7 @@ export interface AgentFixRunApi {
   readonly lineage_spent_credits?: number;
   readonly lineage_budget_credits?: number;
   readonly estimated_seconds_remaining?: number | null;
+  queue?: AgentFixQueueApi;
   readonly notify_me?: boolean;
   readonly agent_moved_on?: boolean;
   current_agent_version?: AgentFixCheckedVersionApi | null;
@@ -29067,6 +29086,7 @@ export interface AgentFixRunDetailApi {
   readonly lineage_spent_credits?: number;
   readonly lineage_budget_credits?: number;
   readonly estimated_seconds_remaining?: number | null;
+  queue?: AgentFixQueueApi;
   readonly notify_me?: boolean;
   readonly agent_moved_on?: boolean;
   current_agent_version?: AgentFixCheckedVersionApi | null;

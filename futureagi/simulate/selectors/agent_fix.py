@@ -1,19 +1,22 @@
 """Reads for "Fix my agent": the engine's brief, a check run's results, the run list."""
 
+import heapq
 import json
+import math
 import re
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
 from statistics import median
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 from uuid import UUID
 
 import structlog
 from django.conf import settings
+from django.core.cache import cache
 from django.db.models import (
     Case,
     Count,
@@ -269,10 +272,15 @@ def variations_minutes(fix_run: AgentFixRun) -> int:
     )
 
 
-def queue_deadline(fix_run: AgentFixRun) -> datetime:
-    """When a fix still waiting for room fails. A fix ahead may run its whole limit and end
-    up to the grace after it, so a fix waits its own limit and the grace, or the queue
-    setting when that is longer."""
+def queue_deadline(fix_run: AgentFixRun) -> datetime | None:
+    """When a fix still waiting for room fails, or None when queue waits have no cap.
+
+    When ``AGENT_FIX_MAX_QUEUED_SECONDS`` is positive, a fix ahead may run its whole
+    limit and end up to the grace after it, so a fix waits its own limit and the grace,
+    or the queue setting when that is longer.
+    """
+    if settings.AGENT_FIX_MAX_QUEUED_SECONDS <= 0:
+        return None
     minutes = FixRequest.model_validate(fix_run.request).max_minutes
     wait = max(
         settings.AGENT_FIX_MAX_QUEUED_SECONDS,
@@ -3108,3 +3116,220 @@ def launch_options(source_run: HostedHarnessJob) -> LaunchOptions:
         ship=ship_readiness(version_id, source_run),
         agent_constraints=constraints if version is not None else None,
     )
+
+
+# Sandbox-free verify-change and recheck runs do not occupy an Epoch engine sandbox slot.
+ENGINE_SLOT_Q = ~(
+    Q(request__verify_change__number__isnull=False)
+    | Q(request__recheck__source_fix_run_id__isnull=False)
+)
+
+_MEDIAN_DURATION_CACHE_KEY = "agent_fix:median_duration_seconds"
+_MEDIAN_DURATION_TTL_SECONDS = 300
+_MEDIAN_MIN_SAMPLES = 5
+_MEDIAN_SAMPLE_SIZE = 50
+_COMPLETED_DURATION_STATES = (
+    AgentFixRun.State.READY,
+    AgentFixRun.State.NO_IMPROVEMENT,
+    AgentFixRun.State.NOT_REPRODUCED,
+    AgentFixRun.State.OUT_OF_BUDGET,
+)
+
+
+class QueuePosition(NamedTuple):
+    """Fair-share queue rank and estimated wait for one queued Epoch."""
+
+    position: int
+    ahead: int
+    reason: Literal["org_limit", "platform_capacity"]
+    estimated_wait_seconds: int | None
+
+
+def effective_org_max_running(organization_id: UUID | str) -> int:
+    """Maximum concurrent engine-backed Epochs permitted for ``organization_id``."""
+    _ = organization_id
+    limit = settings.AGENT_FIX_MAX_RUNNING_PER_ORG
+    if limit < 0:
+        return settings.AGENT_FIX_MAX_RUNNING
+    return min(limit, settings.AGENT_FIX_MAX_RUNNING)
+
+
+def fair_share_pick(
+    running_by_org: Mapping[UUID, int],
+    queued_rows: Sequence[tuple[UUID, UUID, datetime]],
+    org_caps: Mapping[UUID, int],
+    *,
+    limit: int | None = None,
+) -> tuple[list[UUID], dict[UUID, deque[UUID]]]:
+    """Pick queued fix IDs in fair-share min-heap order across organizations.
+
+    ``queued_rows`` must be ordered by ``(created_at, id)``. Returns
+    ``(picked_ids, remaining_by_org)``.
+    """
+    if limit is not None and limit <= 0:
+        remaining: dict[UUID, deque[UUID]] = defaultdict(deque)
+        for fix_id, org_id, _created_at in queued_rows:
+            remaining[org_id].append(fix_id)
+        return [], remaining
+
+    org_queues: dict[UUID, deque[tuple[UUID, datetime]]] = defaultdict(deque)
+    for fix_id, org_id, created_at in queued_rows:
+        org_queues[org_id].append((fix_id, created_at))
+
+    sim_running: dict[UUID, int] = dict(running_by_org)
+    heap: list[tuple[int, datetime, UUID, UUID]] = []
+    for org_id, queue in org_queues.items():
+        if sim_running.get(org_id, 0) < org_caps[org_id]:
+            oldest_id, oldest_created_at = queue[0]
+            heapq.heappush(
+                heap, (sim_running.get(org_id, 0), oldest_created_at, oldest_id, org_id)
+            )
+
+    picked: list[UUID] = []
+    while heap and (limit is None or len(picked) < limit):
+        _running_count, _created_at, fix_id, org_id = heapq.heappop(heap)
+        queue = org_queues[org_id]
+        queue.popleft()
+        picked.append(fix_id)
+        sim_running[org_id] = sim_running.get(org_id, 0) + 1
+        if queue and sim_running[org_id] < org_caps[org_id]:
+            next_id, next_created_at = queue[0]
+            heapq.heappush(
+                heap, (sim_running[org_id], next_created_at, next_id, org_id)
+            )
+
+    remaining_by_org = {
+        org_id: deque(item[0] for item in queue)
+        for org_id, queue in org_queues.items()
+        if queue
+    }
+    return picked, remaining_by_org
+
+
+def _median_epoch_duration_seconds() -> float | None:
+    """Cached median wall duration of recent completed Epochs, or None if too few."""
+    try:
+        cached = cache.get(_MEDIAN_DURATION_CACHE_KEY)
+    except Exception:  # noqa: BLE001 - wait estimates fail open without cache
+        logger.warning("agent_fix_median_duration_cache_get_failed", exc_info=True)
+        cached = None
+    if cached is not None:
+        val = float(cached)
+        return None if val <= 0 else val
+
+    rows = (
+        AgentFixRun.no_workspace_objects.filter(
+            ENGINE_SLOT_Q,
+            deleted=False,
+            state__in=_COMPLETED_DURATION_STATES,
+            started_at__isnull=False,
+            finished_at__isnull=False,
+        )
+        .order_by("-finished_at", "-id")
+        .values_list("started_at", "finished_at")[:_MEDIAN_SAMPLE_SIZE]
+    )
+    durations = [
+        (finished_at - started_at).total_seconds()
+        for started_at, finished_at in rows
+        if started_at is not None
+        and finished_at is not None
+        and finished_at > started_at
+    ]
+    result = float(median(durations)) if len(durations) >= _MEDIAN_MIN_SAMPLES else None
+    try:
+        cache.set(
+            _MEDIAN_DURATION_CACHE_KEY,
+            result if result is not None else -1,
+            _MEDIAN_DURATION_TTL_SECONDS,
+        )
+    except Exception:  # noqa: BLE001 - cache warming is fail-open
+        logger.warning("agent_fix_median_duration_cache_set_failed", exc_info=True)
+    return result
+
+
+def _estimate_wait_seconds(
+    position: int, concurrency: int, median_duration: float | None
+) -> int | None:
+    if median_duration is None or median_duration <= 0:
+        return None
+    slots = max(1, concurrency)
+    return max(0, int(math.ceil(position / slots) * median_duration / 2))
+
+
+def queue_positions_for_runs(
+    fix_runs: Sequence[AgentFixRun],
+) -> dict[UUID, QueuePosition]:
+    """Compute fair-share queue positions for any queued runs in ``fix_runs``."""
+    queued_targets = [run for run in fix_runs if run.state == AgentFixRun.State.QUEUED]
+    if not queued_targets:
+        return {}
+
+    running_by_org: dict[UUID, int] = dict(
+        AgentFixRun.no_workspace_objects.filter(
+            ENGINE_SLOT_Q,
+            deleted=False,
+            state__in=(AgentFixRun.State.RUNNING, AgentFixRun.State.STOPPING),
+        )
+        .order_by()
+        .values("organization_id")
+        .annotate(n=Count("id"))
+        .values_list("organization_id", "n")
+    )
+    queued_rows = list(
+        AgentFixRun.no_workspace_objects.filter(
+            ENGINE_SLOT_Q,
+            deleted=False,
+            state=AgentFixRun.State.QUEUED,
+        )
+        .order_by("created_at", "id")
+        .values_list("id", "organization_id", "created_at")
+    )
+    if not queued_rows:
+        return {}
+
+    org_caps = {
+        org_id: effective_org_max_running(org_id)
+        for org_id in {row[1] for row in queued_rows}
+    }
+    org_fifo_index: dict[UUID, int] = {}
+    org_counts: dict[UUID, int] = defaultdict(int)
+    for fix_id, org_id, _created_at in queued_rows:
+        org_fifo_index[fix_id] = org_counts[org_id]
+        org_counts[org_id] += 1
+
+    picked, remaining_by_org = fair_share_pick(
+        running_by_org, queued_rows, org_caps, limit=None
+    )
+    target_ids = {run.id for run in queued_targets}
+    total_running = sum(running_by_org.values())
+    median_duration = _median_epoch_duration_seconds()
+
+    positions: dict[UUID, QueuePosition] = {}
+    for idx, fix_id in enumerate(picked):
+        if fix_id not in target_ids:
+            continue
+        pos = idx + 1
+        positions[fix_id] = QueuePosition(
+            position=pos,
+            ahead=idx,
+            reason="platform_capacity",
+            estimated_wait_seconds=_estimate_wait_seconds(
+                pos, total_running, median_duration
+            ),
+        )
+    for org_id, rem_queue in remaining_by_org.items():
+        org_running = running_by_org.get(org_id, 0)
+        for fix_id in rem_queue:
+            if fix_id not in target_ids:
+                continue
+            org_idx = org_fifo_index[fix_id]
+            pos = org_idx + 1
+            positions[fix_id] = QueuePosition(
+                position=pos,
+                ahead=org_idx,
+                reason="org_limit",
+                estimated_wait_seconds=_estimate_wait_seconds(
+                    pos, org_running, median_duration
+                ),
+            )
+    return positions

@@ -62432,6 +62432,10 @@ export const simulateApiAgentFixRunsListResponseResultsItemReportOneStoppedAtBud
 
 export const simulateApiAgentFixRunsListResponseResultsItemReportOneStoppedAtBudgetOneOfMin = 0;
 
+export const simulateApiAgentFixRunsListResponseResultsItemQueueAheadMin = 0;
+
+export const simulateApiAgentFixRunsListResponseResultsItemQueueEstimatedWaitSecondsMin = 0;
+
 export const simulateApiAgentFixRunsListResponseResultsItemCandidatesItemVerdictOneMustPassWithinNoiseDefault =
   [];
 export const simulateApiAgentFixRunsListResponseResultsItemCandidatesItemVerdictOneTiersItemDetailDefault = ``;
@@ -62784,6 +62788,20 @@ export const SimulateApiAgentFixRunsListResponse = zod.object({
       lineage_budget_credits: zod.number().optional(),
       estimated_seconds_remaining: zod
         .union([zod.number(), zod.null()])
+        .optional(),
+      queue: zod
+        .object({
+          position: zod.number().min(1),
+          ahead: zod
+            .number()
+            .min(simulateApiAgentFixRunsListResponseResultsItemQueueAheadMin),
+          reason: zod.enum(["org_limit", "platform_capacity"]),
+          estimated_wait_seconds: zod
+            .number()
+            .min(
+              simulateApiAgentFixRunsListResponseResultsItemQueueEstimatedWaitSecondsMin,
+            ),
+        })
         .optional(),
       notify_me: zod.boolean().optional(),
       agent_moved_on: zod.boolean().optional(),
@@ -63725,6 +63743,10 @@ export const simulateApiAgentFixRunsReadResponseReportOneStoppedAtBudgetOneTried
 
 export const simulateApiAgentFixRunsReadResponseReportOneStoppedAtBudgetOneOfMin = 0;
 
+export const simulateApiAgentFixRunsReadResponseQueueAheadMin = 0;
+
+export const simulateApiAgentFixRunsReadResponseQueueEstimatedWaitSecondsMin = 0;
+
 export const simulateApiAgentFixRunsReadResponseCandidatesItemVerdictOneMustPassWithinNoiseDefault =
   [];
 export const simulateApiAgentFixRunsReadResponseCandidatesItemVerdictOneTiersItemDetailDefault = ``;
@@ -64049,6 +64071,16 @@ export const SimulateApiAgentFixRunsReadResponse = zod.object({
   lineage_spent_credits: zod.number().optional(),
   lineage_budget_credits: zod.number().optional(),
   estimated_seconds_remaining: zod.union([zod.number(), zod.null()]).optional(),
+  queue: zod
+    .object({
+      position: zod.number().min(1),
+      ahead: zod.number().min(simulateApiAgentFixRunsReadResponseQueueAheadMin),
+      reason: zod.enum(["org_limit", "platform_capacity"]),
+      estimated_wait_seconds: zod
+        .number()
+        .min(simulateApiAgentFixRunsReadResponseQueueEstimatedWaitSecondsMin),
+    })
+    .optional(),
   notify_me: zod.boolean().optional(),
   agent_moved_on: zod.boolean().optional(),
   current_agent_version: zod
@@ -64433,6 +64465,10 @@ export const simulateApiAgentFixRunsDispositionResponseReportOneStoppedAtBudgetO
 
 export const simulateApiAgentFixRunsDispositionResponseReportOneStoppedAtBudgetOneOfMin = 0;
 
+export const simulateApiAgentFixRunsDispositionResponseQueueAheadMin = 0;
+
+export const simulateApiAgentFixRunsDispositionResponseQueueEstimatedWaitSecondsMin = 0;
+
 export const simulateApiAgentFixRunsDispositionResponseCandidatesItemVerdictOneMustPassWithinNoiseDefault =
   [];
 export const simulateApiAgentFixRunsDispositionResponseCandidatesItemVerdictOneTiersItemDetailDefault = ``;
@@ -64763,6 +64799,20 @@ export const SimulateApiAgentFixRunsDispositionResponse = zod.object({
   lineage_spent_credits: zod.number().optional(),
   lineage_budget_credits: zod.number().optional(),
   estimated_seconds_remaining: zod.union([zod.number(), zod.null()]).optional(),
+  queue: zod
+    .object({
+      position: zod.number().min(1),
+      ahead: zod
+        .number()
+        .min(simulateApiAgentFixRunsDispositionResponseQueueAheadMin),
+      reason: zod.enum(["org_limit", "platform_capacity"]),
+      estimated_wait_seconds: zod
+        .number()
+        .min(
+          simulateApiAgentFixRunsDispositionResponseQueueEstimatedWaitSecondsMin,
+        ),
+    })
+    .optional(),
   notify_me: zod.boolean().optional(),
   agent_moved_on: zod.boolean().optional(),
   current_agent_version: zod
@@ -65256,6 +65306,10 @@ export const simulateApiAgentFixRunsStopResponseReportOneStoppedAtBudgetOneTried
 
 export const simulateApiAgentFixRunsStopResponseReportOneStoppedAtBudgetOneOfMin = 0;
 
+export const simulateApiAgentFixRunsStopResponseQueueAheadMin = 0;
+
+export const simulateApiAgentFixRunsStopResponseQueueEstimatedWaitSecondsMin = 0;
+
 export const simulateApiAgentFixRunsStopResponseCandidatesItemVerdictOneMustPassWithinNoiseDefault =
   [];
 export const simulateApiAgentFixRunsStopResponseCandidatesItemVerdictOneTiersItemDetailDefault = ``;
@@ -65574,6 +65628,16 @@ export const SimulateApiAgentFixRunsStopResponse = zod.object({
   lineage_spent_credits: zod.number().optional(),
   lineage_budget_credits: zod.number().optional(),
   estimated_seconds_remaining: zod.union([zod.number(), zod.null()]).optional(),
+  queue: zod
+    .object({
+      position: zod.number().min(1),
+      ahead: zod.number().min(simulateApiAgentFixRunsStopResponseQueueAheadMin),
+      reason: zod.enum(["org_limit", "platform_capacity"]),
+      estimated_wait_seconds: zod
+        .number()
+        .min(simulateApiAgentFixRunsStopResponseQueueEstimatedWaitSecondsMin),
+    })
+    .optional(),
   notify_me: zod.boolean().optional(),
   agent_moved_on: zod.boolean().optional(),
   current_agent_version: zod

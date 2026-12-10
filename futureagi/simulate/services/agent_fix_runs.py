@@ -758,7 +758,8 @@ def close_fix_run(
     so a close that failed halfway finishes on the next."""
     with transaction.atomic():
         locked = AgentFixRun.no_workspace_objects.select_for_update().get(id=fix_run_id)
-        if locked.state in AgentFixRun.ACTIVE_STATES:
+        was_active = locked.state in AgentFixRun.ACTIVE_STATES
+        if was_active:
             locked.state = state
             locked.failure = failure
             locked.finished_at = timezone.now()
@@ -773,6 +774,8 @@ def close_fix_run(
                 ]
             )
             logger.info("agent_fix_run_closed", fix_run=str(locked.id), state=state)
+            if not _is_verify_change(locked) and not is_recheck(locked):
+                transaction.on_commit(_promote_queued_after_close)
     _cancel_open_check_runs(locked)
     _set_aside_rejected(locked)
     drop_variation_rows(locked)
@@ -782,6 +785,16 @@ def close_fix_run(
     stop_writing(locked)
     notify_fix_run_completed(locked.id)
     return locked
+
+
+def _promote_queued_after_close() -> None:
+    # Imported here: agent_fix_sandbox imports close_fix_run.
+    from simulate.services.agent_fix_sandbox import promote_queued_fix_runs
+
+    try:
+        promote_queued_fix_runs()
+    except Exception:  # noqa: BLE001 - promotion failure must never break close cleanup
+        logger.exception("agent_fix_close_promote_failed")
 
 
 def _cancel_open_check_runs(fix_run: AgentFixRun) -> None:
