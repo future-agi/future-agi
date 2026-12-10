@@ -84,11 +84,28 @@ describe("request log filter adapter", () => {
     });
     expect(byId("model")).toMatchObject({ allowCustomValue: true });
     expect(byId("application")).not.toHaveProperty("allowCustomValue");
+    // A typed value next to a suggested one reaches the filter as typed.
+    expect(
+      fromPanelValue([
+        {
+          field: "provider",
+          operator: "in",
+          value: ["local-provider", "typed-provider"],
+        },
+        { field: "model", operator: "in", value: ["typed-model"] },
+      ]),
+    ).toEqual({
+      provider: "local-provider,typed-provider",
+      model: "typed-model",
+    });
   });
 
   it("accepts an exact provider when no log suggestions are available", () => {
     const provider = requestFilterFields().find((f) => f.id === "provider");
     expect(provider.options).toEqual([]);
+    // The panel takes a typed value only for a field that allows one.
+    const [property] = fieldsToProperties([provider]);
+    expect(property).toMatchObject({ allowCustomValue: true });
     expect(
       fromPanelValue([{ field: "provider", operator: "in", value: "unseen" }]),
     ).toEqual({ provider: "unseen" });

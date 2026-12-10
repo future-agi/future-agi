@@ -1,11 +1,14 @@
 /**
  * Field schema for the shared Filter panel.
  *
- *   fields = [{ id, label, type, options?, operators?, category? }]
+ *   fields = [{ id, label, type, options?, operators?, category?,
+ *               allowCustomValue? }]
  *   type   = "text" | "number" | "enum" | "date" | "boolean" | "array"
  *            (`enum` with `multiple: true` lets the user pick several options)
  *   options   enum / array choices: strings or { value, label }
  *   operators optional allow-list of canonical operator names for the field
+ *   allowCustomValue  true when `options` are suggestions, not the full set:
+ *            the panel still accepts a typed value that is not among them
  *
  * The panel itself (TraceFilterPanel) works on "properties"; this file turns
  * the schema into them and counts the active rows for the trigger button.
