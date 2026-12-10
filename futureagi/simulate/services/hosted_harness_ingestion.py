@@ -1341,6 +1341,26 @@ def _apply_receipt_to_call(
             update_fields.append("provider_call_data")
         _ingest_hosted_visual_artifacts(artifacts, metadata)
         record_harness_target(metadata, call, job=job)
+        if (
+            call.status == CallExecution.CallStatus.COMPLETED
+            and transcript is None
+            and not metadata.get("alk_visual_artifacts")
+            and body.get("status") not in {"skipped", "errored"}
+            and isinstance(call_data.get("turns"), int)
+            and not isinstance(call_data.get("turns"), bool)
+            and call_data["turns"] > 0
+        ):
+            logger.warning(
+                "hosted receipt completed with turns but no transcript artifact",
+                extra={
+                    "job_id": str(job.id),
+                    "call_execution_id": str(call.id),
+                    "scenario_key": scenario_key,
+                    "modality": call.simulation_call_type,
+                    "turns": call_data["turns"],
+                    "receipt_status": body.get("status"),
+                },
+            )
     call.call_metadata = metadata
     from simulate.services.public_benchmarks import (
         grade_benchmark_trial,

@@ -66452,9 +66452,8 @@ export const SimulateApiAgentPromptOptimiserTrialTrialScenariosResponse =
   });
 
 /**
- * Accept a multipart audio upload and hand it to the shared voice
-storage helper (``upload_audio_to_s3``). Matches the pattern the
-LiveKit and Vapi voice services already use for their recordings.
+ * A request body above the file limit plus the multipart allowance returns 413.
+ * @summary Store one multipart recording from its temporary file.
  */
 export const SimulateApiAlkSimulateCallExecutionsRecordingUploadParams =
   zod.object({
@@ -77845,6 +77844,18 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
           .optional()
           .describe(
             "The run's Stop and how far it got confirmed; null for a run never stopped.",
+          ),
+        status_reason: zod
+          .enum([
+            "stopped",
+            "timed_out",
+            "usage_limit",
+            "platform_error",
+            "could_not_start",
+          ])
+          .optional()
+          .describe(
+            "Why a failed or cancelled run ended (stopped, timed_out, usage_limit, platform_error, could_not_start); null for live, completed, or unclassified runs.",
           ),
         selected_scenario_keys: zod
           .array(zod.string().min(1))
@@ -108420,10 +108431,12 @@ export const SimulateRunTestsExecuteCreateResponse = zod.object({
 Query Parameters:
 - search: search string to filter test executions by status or scenario name
 - status: filter by execution status
+- ids: optional comma-separated list of up to 100 run ids to include
 - limit: number of items per page (default: 10)
 - page: page number (default: 1)
-- summary: when true, each item carries only id, status and the pinned
-  versions, without reading the calls; search does not apply
+- summary: when true, each item carries id, status, agent version, stop,
+  status reason and the pinned versions, without reading the calls; search
+  does not apply
  */
 export const SimulateRunTestsExecutionsListParams = zod.object({
   run_test_id: zod.string(),
@@ -108683,6 +108696,36 @@ export const SimulateRunTestsExecutionsListResponse = zod.object({
           .nullish()
           .describe(
             "Calls of a settled run that did not finish (the resume and billing rule), by reason; null while the run is live, for a run with none, and for a run without per-call allocations.",
+          ),
+        status_reason: zod
+          .enum([
+            "stopped",
+            "timed_out",
+            "usage_limit",
+            "platform_error",
+            "could_not_start",
+          ])
+          .optional()
+          .describe(
+            "Why a failed or cancelled run ended (stopped, timed_out, usage_limit, platform_error, could_not_start); null for live, completed, or unclassified runs.",
+          ),
+        run_number: zod
+          .number()
+          .optional()
+          .describe(
+            "1-based chronological ordinal of the run within its run test.",
+          ),
+        default_baseline: zod
+          .object({
+            id: zod.string().uuid().optional(),
+            run_number: zod.number().optional(),
+            graded_pass_rate: zod.number().optional(),
+            scenario_pass_rate: zod.number().optional(),
+            scenarios_flaky: zod.number().optional(),
+          })
+          .optional()
+          .describe(
+            "Earliest completed, scored run on the same environment and scenario version pin; null for unpinned runs or pins with no scored candidate.",
           ),
       }),
     )
@@ -115203,6 +115246,18 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
       .optional()
       .describe(
         "The run's Stop and how far it got confirmed; null for a run never stopped.",
+      ),
+    status_reason: zod
+      .enum([
+        "stopped",
+        "timed_out",
+        "usage_limit",
+        "platform_error",
+        "could_not_start",
+      ])
+      .optional()
+      .describe(
+        "Why a failed or cancelled run ended (stopped, timed_out, usage_limit, platform_error, could_not_start); null for live, completed, or unclassified runs.",
       ),
     selected_scenario_keys: zod
       .array(zod.string().min(1))
