@@ -367,16 +367,21 @@ def regrade_run_evals(
                 )
             require_recording_if_mapped(name, mapping, artifact_level)
 
-    # Bulk-fetch all matching CallExecution ids in a single query
-    # rather than one query per test execution (N+1).
+    if not CallExecution.objects.filter(test_execution_id__in=execution_ids).exists():
+        raise RegradeNoCalls()
+
+    # Only completed calls are graded again, as the first grading did, so a
+    # failed or cancelled call is neither billed nor counted in pass rates.
+    # Bulk-fetch the ids in a single query rather than one per run (N+1).
     call_execution_ids = [
         str(ce_id)
-        for ce_id in CallExecution.objects.filter(test_execution_id__in=execution_ids)
+        for ce_id in CallExecution.objects.filter(
+            test_execution_id__in=execution_ids,
+            status=CallExecution.CallStatus.COMPLETED,
+        )
         .values_list("id", flat=True)
         .iterator(chunk_size=1000)
     ]
-    if not call_execution_ids:
-        raise RegradeNoCalls()
 
     # A run returns to COMPLETED only once a completed call of it has
     # been graded, so a run with none would stay EVALUATING for good.
