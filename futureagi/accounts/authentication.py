@@ -297,10 +297,13 @@ def _is_workspace_write_exempt_view(request):
         handler_name = "post"
     if not isinstance(handler_name, str):
         return False
-    return (
-        getattr(getattr(view_cls, handler_name, None), "_read_query_post", False)
-        is True
-    )
+    handler = getattr(view_cls, handler_name, None)
+    if getattr(handler, "_read_query_post", False) is True:
+        return True
+    # A POST that serves both reads and writes says per request which reads
+    # skip this check; the view still authorizes the call it then makes.
+    exempt_when = getattr(handler, "_workspace_write_exempt_when", None)
+    return callable(exempt_when) and exempt_when(request) is True
 
 
 def _bound_workspace_id(org_api_key):

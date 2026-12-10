@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { request, type BrowserContext, type Page, type Request, type Response } from '@playwright/test';
+import { request, type BrowserContext, type Locator, type Page, type Request, type Response } from '@playwright/test';
 import { test, expect, type ScopeActor } from '../../lib/scope-actors';
 import { authInitScript } from '../../lib/auth';
 import { sendTrace, type OtlpAttributes, type SeededTrace } from '../../lib/otlp';
@@ -764,21 +764,33 @@ test('OBS-E2E-007: Users discovery selects only authorized user activity', {
         pending.push((async () => { captured.push({ status: r.status(), query, body: await r.json(), scope: await headers(r) }); })()
           .catch(error => { errors.push(String(error)); }));
       };
+      let deadline: number | undefined;
+      // A zero timeout disables the assertion timeout in Playwright.
+      const remaining = () => deadline === undefined ? UI_READY : Math.max(1, deadline - Date.now());
+      const chooseOption = async (name: string, finalOption: boolean) => {
+        const listbox = page.getByRole('listbox');
+        await listbox.getByRole('option', { name, exact: true }).click();
+        if (finalOption) deadline = Date.now() + UI_READY;
+        await expect(listbox).toBeHidden({ timeout: remaining() });
+      };
       page.on('response', listener);
       try {
+        let openPickerTrigger: Locator | undefined;
         await panel.getByRole('combobox').first().click();
-        await page.getByRole('option', { name: operatorLabels[config.filter_op] ?? config.filter_op, exact: true }).click();
-        if (!['is_null', 'is_not_null'].includes(config.filter_op)) {
+        const nullOperator = ['is_null', 'is_not_null'].includes(config.filter_op);
+        await chooseOption(operatorLabels[config.filter_op] ?? config.filter_op, nullOperator);
+        if (!nullOperator) {
           if (config.filter_type === 'number') await page.getByPlaceholder('Value', { exact: true }).fill(String(config.filter_value));
           else if (config.filter_type === 'boolean') {
             await panel.getByRole('combobox').last().click();
-            await page.getByRole('option', { name: String(config.filter_value), exact: true }).click();
+            await chooseOption(String(config.filter_value), true);
           } else if (config.filter_type === 'map') await page.getByPlaceholder('{"key":"value"}', { exact: true }).fill(JSON.stringify(config.filter_value));
           else {
             const valueScope = { source: config.col_type === 'SPAN_ATTRIBUTE' ? 'traces' : 'sessions',
               project_ids: project?.id ?? '', property_id: c.leaf.property_id };
+            const trigger = page.locator(`[data-filter-value-trigger=${JSON.stringify(field)}]`);
             const r = await catalogAfter(VALUES, { ...valueScope, search: '' },
-              () => page.locator(`[data-filter-value-trigger=${JSON.stringify(field)}]`).click(), response => settledValues(response, ''));
+              () => trigger.click(), response => settledValues(response, ''));
             await headers(r); expect(r.status()).toBe(200);
             const q = requestBody(r);
             expect(q.source).toBe(config.col_type === 'SPAN_ATTRIBUTE' ? 'traces' : 'sessions');
@@ -816,11 +828,21 @@ test('OBS-E2E-007: Users discovery selects only authorized user activity', {
               }
               await choice.click();
             }
-            await page.keyboard.press('Escape');
+            openPickerTrigger = trigger;
           }
         }
-        await page.keyboard.press('Escape'); filtered = true;
-        await expect(page.getByRole('tab', { name: 'Basic', exact: true })).toBeHidden({ timeout: UI_READY });
+        await test.step('Dismiss the filter panel', async () => {
+          deadline ??= Date.now() + UI_READY;
+          if (openPickerTrigger) {
+            await page.keyboard.press('Escape');
+            await expect(openPickerTrigger).toHaveAttribute('aria-expanded', 'false', { timeout: remaining() });
+            await expect(page.getByPlaceholder('Search values...')).toBeHidden({ timeout: remaining() });
+          }
+          await expect(panel.and(page.locator(':focus-within'))).toBeVisible({ timeout: remaining() });
+          await page.keyboard.press('Escape');
+          await expect(page.getByRole('tab', { name: 'Basic', exact: true })).toBeHidden({ timeout: remaining() });
+        });
+        filtered = true;
         await expect.poll(() => captured.length, { timeout: UI_READY }).toBeGreaterThan(0);
         await Promise.all(pending);
         expect(errors).toEqual([]);
