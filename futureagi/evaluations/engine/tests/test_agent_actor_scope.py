@@ -214,5 +214,115 @@ class TestForeignUserGetsNoScope:
         assert context.workspace == workspace
 
 
+@pytest.mark.django_db
+def test_same_org_member_without_workspace_access_gets_no_scope(
+    organization, user, workspace
+):
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.user import User
+    from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
+    from tfc.constants.levels import Level
+
+    member = User.objects.create_user(
+        email=f"member-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="testpassword123",
+        name="Org Member",
+        organization=organization,
+    )
+    OrganizationMembership.no_workspace_objects.get_or_create(
+        user=member,
+        organization=organization,
+        defaults={"role": "Member", "level": Level.MEMBER, "is_active": True},
+    )
+
+    got = _build(
+        _template(organization, workspace), {}, actor_user_id=str(member.id)
+    )
+    context = AgentEvaluator(
+        rule_prompt="x", **_agent_kwargs(got)
+    )._build_tool_context()
+
+    assert context.user is None
+    assert context.organization is None
+    assert context.workspace is None
+
+
+def _sdk_request(monkeypatch, run_sdk):
+    from sdk.utils import evaluations
+
+    captured = {}
+
+    def fake_run_eval(request):
+        captured["request"] = request
+        raise _Stop
+
+    monkeypatch.setattr(
+        evaluations,
+        "_log_and_deduct_cost_for_standalone_eval",
+        lambda *a, **kw: SimpleNamespace(config="{}", status="processing"),
+    )
+    monkeypatch.setattr("evaluations.engine.run_eval", fake_run_eval)
+    monkeypatch.setattr(
+        "evaluations.engine.version_switch.build_from_version_enabled",
+        lambda: False,
+    )
+    try:
+        run_sdk(evaluations)
+    except Exception:
+        pass
+    return captured["request"]
+
+
+def test_sdk_standalone_eval_runs_as_the_authenticated_user(monkeypatch):
+    template = SimpleNamespace(
+        id="template-id",
+        name="Template",
+        config={"eval_type_id": "AgentEvaluator", "output": "Pass/Fail"},
+    )
+    user = SimpleNamespace(id="user-id", organization=SimpleNamespace(id="org-id"))
+
+    request = _sdk_request(
+        monkeypatch,
+        lambda sdk: sdk._run_eval(
+            eval_template=template,
+            inputs={},
+            model="turing_flash",
+            user=user,
+            workspace=SimpleNamespace(id="workspace-id"),
+            eval_config={},
+        ),
+    )
+
+    assert request.user_id == "user-id"
+
+
+def test_sdk_protect_eval_runs_as_the_authenticated_user(monkeypatch):
+    template = SimpleNamespace(
+        id="template-id",
+        name="Protect",
+        config={"eval_type_id": "AgentEvaluator", "required_keys": []},
+    )
+    user = SimpleNamespace(id="user-id", organization=SimpleNamespace(id="org-id"))
+    monkeypatch.setattr(
+        "sdk.utils.evaluations.EvalTemplate",
+        SimpleNamespace(
+            no_workspace_objects=SimpleNamespace(get=lambda **kw: template)
+        ),
+    )
+    monkeypatch.setattr(
+        "sdk.utils.evaluations._evaluation_organization",
+        lambda u: SimpleNamespace(id="org-id"),
+    )
+
+    request = _sdk_request(
+        monkeypatch,
+        lambda sdk: sdk._run_protect(
+            {"input": "x"}, {}, False, "eval-id", user, "sdk-uuid"
+        ),
+    )
+
+    assert request.user_id == "user-id"
+
+
 def _agent_kwargs(got):
     return {k: got[k] for k in ("user_id", "organization_id", "workspace_id")}

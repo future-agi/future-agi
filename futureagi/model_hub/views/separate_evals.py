@@ -7501,7 +7501,7 @@ class TraceEvalView(APIView):
                     organization,
                     model=req.model,
                     resolved_version=resolved_version,
-                    user=request.user,
+                    user=getattr(request, "user", None),
                 )
 
                 output = result.get("output", {}) if isinstance(result, dict) else {}
