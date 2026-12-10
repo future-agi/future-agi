@@ -661,8 +661,9 @@ class MCPConnectorProxy:
         """``_build_headers`` off the event loop, under one total deadline.
 
         The work runs in its own thread, so a hanging token endpoint stalls
-        no other turn. A refresh only writes through a conditional save, so
-        giving up at the deadline leaves the stored tokens as they were.
+        no other turn. At the deadline the caller stops waiting, but the
+        thread may still finish the refresh later; it writes only through a
+        conditional save, so it never overwrites a newer change.
         Raises ``TokenRefreshTimeout`` at the deadline.
         """
         from channels.db import database_sync_to_async
