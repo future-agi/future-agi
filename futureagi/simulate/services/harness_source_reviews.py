@@ -1352,6 +1352,30 @@ def cancel_review(
         return public_review(row)
 
 
+def _require_agent_visible_source(decisions: dict) -> None:
+    """Refuse an import whose every source is hidden from the tested agent.
+
+    Scenario generation builds cases only from agent-visible sources, so such an
+    acceptance would queue a generation that can only fail, and retrying cannot help.
+    """
+    audiences = [
+        decision.get("audience")
+        for key in ("record_reviews", "policy_reviews", "reference_reviews")
+        for decision in decisions.get(key) or []
+        if isinstance(decision, dict)
+    ]
+    if audiences and all(
+        isinstance(audience, dict) and not audience.get("tested_agent")
+        for audience in audiences
+    ):
+        raise HostedHarnessError(
+            "source_agent_visible_required",
+            "Make at least one approved source visible to the tested agent, "
+            "or scenario generation cannot run.",
+            status_code=422,
+        )
+
+
 def _read_staging(row: HarnessSourceReview) -> dict:
     try:
         body = sources._get_private(_staging_key(row))
@@ -1433,6 +1457,8 @@ def _accept(
         raise _conflict("A source review was already accepted for this checkpoint.")
     # Refuse bad decisions and lost Knowledge Base access now, not in the background.
     sources._checked_review(request, _read_staging(row), decisions)
+    if row.owner_kind == Owner.ENVIRONMENT:
+        _require_agent_visible_source(decisions)
     row.acceptance = {
         "decisions": decisions,
         "reviewer_id": str(request.user.id),
