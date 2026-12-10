@@ -101,6 +101,23 @@ def _remove_in_workspace(member, actor, workspace, organization=None):
     return match.func(request, **match.kwargs)
 
 
+def _call_view(method, url, actor, workspace, organization, data=None):
+    """Call the resolved view directly so the view's own check is exercised."""
+    factory = APIRequestFactory()
+    if method == "delete":
+        request = factory.delete(url)
+    else:
+        request = factory.post(url, data or {}, format="json")
+    request.workspace = workspace
+    request.organization = organization
+    force_authenticate(request, user=actor)
+    # Clear any workspace set by an earlier authenticated request so the view
+    # resolves scope from the request attributes above.
+    set_workspace_context(workspace=None)
+    match = resolve(request.path)
+    return match.func(request, **match.kwargs)
+
+
 def _create_project(organization, workspace, name="Archive E2E Project"):
     return Project.objects.create(
         name=name,
@@ -757,3 +774,119 @@ def test_viewer_made_default_queue_manager_cannot_remove_others(
     assert resp.status_code == status.HTTP_200_OK, resp.data
     viewer_membership.refresh_from_db()
     assert viewer_membership.deleted is True
+
+
+@pytest.fixture
+def lifecycle_actors(auth_client, organization, workspace):
+    """A default queue plus a non-manager writer, a viewer and a viewer manager."""
+    project = _create_project(organization, workspace, name="Lifecycle Authz")
+    with _no_quota():
+        resp = auth_client.post(
+            _default_url(), {"project_id": str(project.id)}, format="json"
+        )
+    assert resp.status_code == status.HTTP_200_OK, resp.data
+    qid = resp.data["result"]["queue"]["id"]
+    writer = create_workspace_member(organization, workspace, email_prefix="lc-writer")
+    viewer = create_workspace_viewer(organization, workspace, email_prefix="lc-viewer")
+    viewer_manager = create_workspace_viewer(
+        organization, workspace, email_prefix="lc-viewer-mgr"
+    )
+    _add_membership(qid, viewer_manager, AnnotatorRole.MANAGER.value)
+    return SimpleNamespace(
+        qid=qid, writer=writer, viewer=viewer, viewer_manager=viewer_manager
+    )
+
+
+@pytest.mark.django_db
+def test_archive_requires_queue_manager_with_workspace_write(
+    auth_client, organization, workspace, lifecycle_actors
+):
+    qid = lifecycle_actors.qid
+    for actor in (
+        lifecycle_actors.writer,
+        lifecycle_actors.viewer,
+        lifecycle_actors.viewer_manager,
+    ):
+        resp = _call_view(
+            "delete", f"{QUEUE_URL}{qid}/", actor, workspace, organization
+        )
+        assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.data
+        assert AnnotationQueue.all_objects.get(pk=qid).deleted is False
+
+    resp = auth_client.delete(f"{QUEUE_URL}{qid}/")
+    assert resp.status_code == status.HTTP_200_OK, resp.data
+    assert AnnotationQueue.all_objects.get(pk=qid).deleted is True
+
+
+@pytest.mark.django_db
+def test_restore_requires_queue_manager_with_workspace_write(
+    auth_client, organization, workspace, lifecycle_actors
+):
+    qid = lifecycle_actors.qid
+    resp = auth_client.delete(f"{QUEUE_URL}{qid}/")
+    assert resp.status_code == status.HTTP_200_OK, resp.data
+
+    for actor in (
+        lifecycle_actors.writer,
+        lifecycle_actors.viewer,
+        lifecycle_actors.viewer_manager,
+    ):
+        resp = _call_view("post", _restore_url(qid), actor, workspace, organization, {})
+        assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.data
+        assert AnnotationQueue.all_objects.get(pk=qid).deleted is True
+
+    resp = auth_client.post(_restore_url(qid), {}, format="json")
+    assert resp.status_code == status.HTTP_200_OK, resp.data
+    assert AnnotationQueue.all_objects.get(pk=qid).deleted is False
+
+
+@pytest.mark.django_db
+def test_hard_delete_requires_queue_manager_with_workspace_write(
+    auth_client, organization, workspace, lifecycle_actors
+):
+    qid = lifecycle_actors.qid
+    name = AnnotationQueue.all_objects.get(pk=qid).name
+    for actor in (
+        lifecycle_actors.writer,
+        lifecycle_actors.viewer,
+        lifecycle_actors.viewer_manager,
+    ):
+        resp = _call_view(
+            "post",
+            _hard_delete_url(qid),
+            actor,
+            workspace,
+            organization,
+            {"force": True, "confirm_name": name},
+        )
+        assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.data
+        assert AnnotationQueue.all_objects.filter(pk=qid).exists()
+
+    resp = auth_client.post(
+        _hard_delete_url(qid), {"force": True, "confirm_name": name}, format="json"
+    )
+    assert resp.status_code == status.HTTP_200_OK, resp.data
+    assert not AnnotationQueue.all_objects.filter(pk=qid).exists()
+
+
+@pytest.mark.django_db
+def test_update_status_requires_queue_manager_with_workspace_write(
+    organization, workspace, lifecycle_actors
+):
+    qid = lifecycle_actors.qid
+    before = AnnotationQueue.all_objects.get(pk=qid).status
+    for actor in (
+        lifecycle_actors.writer,
+        lifecycle_actors.viewer,
+        lifecycle_actors.viewer_manager,
+    ):
+        resp = _call_view(
+            "post",
+            f"{QUEUE_URL}{qid}/update-status/",
+            actor,
+            workspace,
+            organization,
+            {"status": "paused"},
+        )
+        assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.data
+        assert AnnotationQueue.all_objects.get(pk=qid).status == before
