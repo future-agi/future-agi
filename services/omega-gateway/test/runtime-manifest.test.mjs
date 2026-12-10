@@ -76,8 +76,8 @@ function verifySignature(header, secrets) {
  * A fake EE daemon: the signed manifest endpoint under the contract, and a plain answer for every
  * forwarded route. `state.mode` picks what the manifest endpoint does.
  */
-async function startFakeEe(t, { secrets, mode = "serve" } = {}) {
-  const state = { mode, secrets, manifestRequests: [], forwarded: [] };
+async function startFakeEe(t, { secrets, mode = "serve", manifestBytes = FIXTURE_BYTES } = {}) {
+  const state = { mode, secrets, manifestBytes, manifestRequests: [], forwarded: [] };
   const server = http.createServer((request, response) => {
     const url = new URL(request.url, "http://ee.invalid");
     if (url.pathname === MANIFEST_ENDPOINT) {
@@ -96,18 +96,26 @@ async function startFakeEe(t, { secrets, mode = "serve" } = {}) {
       };
       if (state.mode === "not-configured")
         return send(404, { error: "not_found" });
+      if (state.mode === "unavailable")
+        return send(503, { error: "service_unavailable" });
+      if (state.mode === "hang") {
+        // Never reply — triggers gateway timeout.
+        return;
+      }
       const refused = verifySignature(
         request.headers[SIGNATURE_HEADER],
         state.secrets ?? [],
       );
       if (refused) return send(401, { error: refused });
-      const etag = `"${FIXTURE_SHA256}"`;
+      const activeBytes = state.manifestBytes;
+      const activeSha = crypto.createHash("sha256").update(activeBytes).digest("hex");
+      const etag = `"${activeSha}"`;
       if (request.headers["if-none-match"] === etag) {
         response.writeHead(304, { etag, "cache-control": "no-store" });
         return response.end();
       }
       const declared =
-        state.mode === "wrong-sha" ? "0".repeat(64) : FIXTURE_SHA256;
+        state.mode === "wrong-sha" ? "0".repeat(64) : activeSha;
       response.writeHead(200, {
         "content-type": "application/json",
         "cache-control": "no-store",
@@ -115,7 +123,7 @@ async function startFakeEe(t, { secrets, mode = "serve" } = {}) {
       });
       // The manifest's own bytes, spliced in unchanged: its sha256 is over exactly these.
       return response.end(
-        `{"schemaVersion":"console-route-manifest/v1","sha256":"${declared}","manifest":${FIXTURE_BYTES.toString("utf8")}}`,
+        `{"schemaVersion":"console-route-manifest/v1","sha256":"${declared}","manifest":${activeBytes.toString("utf8")}}`,
       );
     }
     if (url.pathname === "/readyz") {
@@ -374,5 +382,116 @@ test("a 304 refresh keeps the loaded manifest; a refresh EE refuses fails closed
       ).length > seen,
   );
   assert.equal((await get(gateway, ALPHA)).status, 200);
+  assertNoSecretInLogs(gateway, secrets, ee);
+});
+
+test("transient timeout or 503 during EE slowdown/restart retains the last verified manifest in stale grace, then recovers cleanly", async (t) => {
+  const secrets = [{ keyId: KEY_ID, secret: freshSecret() }];
+  const ee = await startFakeEe(t, { secrets });
+  const gateway = await startGatewayFor(t, ee.url, {
+    OMEGA_HOST_EVENTS_SECRETS_FILE: writeSecretsFile(t, secrets),
+    OMEGA_GATEWAY_ROUTE_MANIFEST_REFRESH_MS: "1000",
+    OMEGA_GATEWAY_ROUTE_MANIFEST_TIMEOUT_MS: "500",
+    OMEGA_GATEWAY_ROUTE_MANIFEST_MAX_STALE_MS: "30000",
+  });
+  await manifestLine(gateway, "loaded");
+  assert.equal((await get(gateway, ALPHA)).status, 200);
+
+  // Simulate EE manifest endpoint timing out (>500ms hang): gateway stays open in `stale`, never 403.
+  ee.mode = "hang";
+  const stale = await manifestLine(gateway, "stale");
+  assert.equal(stale.sha256, FIXTURE_SHA256);
+  assert.equal(stale.routes, 25);
+  assert.match(stale.reason, /unreachable|TimeoutError|AbortError/i);
+  assert.equal((await get(gateway, ALPHA)).status, 200);
+  // Default deny still holds while stale!
+  await assertRefused(gateway, UNLISTED);
+
+  // Also survives a 503 during restart.
+  ee.mode = "unavailable";
+  await gateway.waitFor(
+    (record) =>
+      record.event === MANIFEST_EVENT &&
+      record.status === "stale" &&
+      /503/.test(record.reason ?? ""),
+    10_000,
+  );
+  assert.equal((await get(gateway, ALPHA)).status, 200);
+
+  // EE recovers: gateway validates ETag (304 unchanged) and returns to healthy without restart.
+  ee.mode = "serve";
+  await manifestLine(gateway, "unchanged");
+  assert.equal((await get(gateway, ALPHA)).status, 200);
+  assertNoSecretInLogs(gateway, secrets, ee);
+});
+
+test("stale grace window expires fail-closed after maxStaleMs, then auto-recovers on EE return without gateway restart", async (t) => {
+  const secrets = [{ keyId: KEY_ID, secret: freshSecret() }];
+  const ee = await startFakeEe(t, { secrets });
+  const gateway = await startGatewayFor(t, ee.url, {
+    OMEGA_HOST_EVENTS_SECRETS_FILE: writeSecretsFile(t, secrets),
+    OMEGA_GATEWAY_ROUTE_MANIFEST_REFRESH_MS: "1000",
+    OMEGA_GATEWAY_ROUTE_MANIFEST_MAX_STALE_MS: "1500",
+    OMEGA_GATEWAY_ROUTE_MANIFEST_MISS_COOLDOWN_MS: "0",
+  });
+  await manifestLine(gateway, "loaded");
+  assert.equal((await get(gateway, ALPHA)).status, 200);
+
+  // EE goes down past maxStaleMs -> gateway fails closed.
+  ee.mode = "unavailable";
+  const closed = await manifestLine(gateway, "closed");
+  assert.match(closed.reason, /stale grace window exceeded/);
+  await assertRefused(gateway, ALPHA);
+
+  // EE comes back up -> very first Console request triggers fallback refresh and succeeds 200 without restarting gateway!
+  ee.mode = "serve";
+  const recovered = await get(gateway, ALPHA);
+  assert.equal(recovered.status, 200, JSON.stringify(recovered.body));
+  assert.deepEqual(recovered.body, { fixture: ALPHA });
+  assertNoSecretInLogs(gateway, secrets, ee);
+});
+
+test("EE restart with an updated manifest (new ETag/route) hot-reloads on first miss without stale 403s while unlisted routes stay denied", async (t) => {
+  const secrets = [{ keyId: KEY_ID, secret: freshSecret() }];
+  const ee = await startFakeEe(t, { secrets });
+  const gateway = await startGatewayFor(t, ee.url, {
+    OMEGA_HOST_EVENTS_SECRETS_FILE: writeSecretsFile(t, secrets),
+    // Long periodic TTL to prove on-demand miss refresh reloads immediately before the timer ticks.
+    OMEGA_GATEWAY_ROUTE_MANIFEST_REFRESH_MS: "60000",
+    OMEGA_GATEWAY_ROUTE_MANIFEST_MISS_COOLDOWN_MS: "0",
+  });
+  await manifestLine(gateway, "loaded");
+  const NEW_ROUTE = "/workspace/x-fixture/hot-added";
+  await assertRefused(gateway, NEW_ROUTE);
+
+  // Simulate EE restarting with a newly added route in its signed manifest (new sha256/ETag).
+  const parsed = JSON.parse(FIXTURE_BYTES.toString("utf8"));
+  parsed.routes.push({
+    method: "GET",
+    path: NEW_ROUTE,
+    role: "member",
+    body: "none",
+    timeout: "read",
+    rate: "read",
+  });
+  const updatedBytes = Buffer.from(JSON.stringify(parsed, null, 2), "utf8");
+  const updatedSha = crypto.createHash("sha256").update(updatedBytes).digest("hex");
+  ee.manifestBytes = updatedBytes;
+
+  // Very first request for NEW_ROUTE hot-reloads the new manifest and succeeds 200 (no stale 403!).
+  const answer = await get(gateway, NEW_ROUTE);
+  assert.equal(answer.status, 200, JSON.stringify(answer.body));
+  assert.deepEqual(answer.body, { fixture: NEW_ROUTE });
+  const reloaded = await gateway.waitFor(
+    (record) =>
+      record.event === MANIFEST_EVENT &&
+      record.status === "loaded" &&
+      record.sha256 === updatedSha,
+    5_000,
+  );
+  assert.equal(reloaded.routes, 26);
+
+  // Unlisted routes remain strictly denied (default-deny invariant intact).
+  await assertRefused(gateway, UNLISTED);
   assertNoSecretInLogs(gateway, secrets, ee);
 });

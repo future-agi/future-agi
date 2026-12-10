@@ -385,9 +385,21 @@ export function loadConfig(env = process.env) {
       ),
       timeoutMs: boundedNumber(
         env.OMEGA_GATEWAY_ROUTE_MANIFEST_TIMEOUT_MS,
-        5_000,
+        12_000,
         500,
         30_000,
+      ),
+      maxStaleMs: boundedNumber(
+        env.OMEGA_GATEWAY_ROUTE_MANIFEST_MAX_STALE_MS,
+        300_000,
+        0,
+        3_600_000,
+      ),
+      missRefreshCooldownMs: boundedNumber(
+        env.OMEGA_GATEWAY_ROUTE_MANIFEST_MISS_COOLDOWN_MS,
+        2_000,
+        0,
+        60_000,
       ),
     },
     routePolicyFile: env.OMEGA_GATEWAY_ROUTE_POLICY_FILE?.trim() || "",

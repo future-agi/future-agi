@@ -377,7 +377,19 @@ async function handle(
   const isConsole = context.listener === "console";
   // One manifest for the whole request, whatever a refresh does meanwhile (empty while none is
   // loaded: every route refused).
-  const manifest = manifestSource.current();
+  let manifest = manifestSource.current();
+  const refreshManifestOnMiss = () => {
+    const attempt = manifestSource.refreshOnMiss?.();
+    if (!attempt) return false;
+    if (typeof attempt.then !== "function") {
+      manifest = manifestSource.current();
+      return true;
+    }
+    return attempt.then((reloaded) => {
+      if (reloaded) manifest = manifestSource.current();
+      return Boolean(reloaded);
+    });
+  };
   // The refusal line names org and workspace only from a key whose signature this gateway checked.
   const verified = Boolean(config.assertionPublicKeys);
   const logPath = String(request.url || "/").split("?")[0];
@@ -478,7 +490,13 @@ async function handle(
       !PROBE_PATHS.includes(preflightPath) &&
       !(isConsole && preflight.path === CSP_REPORT_PATH)
     ) {
-      const decision = decidePreflight(preflightPath, manifest);
+      let decision = decidePreflight(preflightPath, manifest);
+      if (!decision.allowed && decision.reason === "route_not_in_manifest") {
+        const refreshed = refreshManifestOnMiss();
+        if (refreshed && (refreshed === true || (await refreshed))) {
+          decision = decidePreflight(preflightPath, manifest);
+        }
+      }
       if (!decision.allowed)
         return respond(403, {
           error: "route_not_allowed",
@@ -497,12 +515,27 @@ async function handle(
   if (!target) return respond(400, { error: "bad_request_target" });
   // Credentials belong in the exchanged browser session, never in a URL; a channel route's own
   // token is the one exception, and only on that route (channel-token/serve.mjs).
-  const channelTarget = isChannelTarget(
+  let channelTarget = isChannelTarget(
     request.method,
     routePathOf(target.path, config.basePath),
     manifest,
   );
-  for (const key of new URLSearchParams(target.search).keys()) {
+  const queryParams = new URLSearchParams(target.search);
+  if (
+    !channelTarget &&
+    manifest.routes.length === 0 &&
+    queryParams.has(CHANNEL_TOKEN_QUERY)
+  ) {
+    const refreshed = refreshManifestOnMiss();
+    if (refreshed && (refreshed === true || (await refreshed))) {
+      channelTarget = isChannelTarget(
+        request.method,
+        routePathOf(target.path, config.basePath),
+        manifest,
+      );
+    }
+  }
+  for (const key of queryParams.keys()) {
     if (
       CREDENTIAL_QUERY_KEYS.has(key.toLowerCase()) &&
       !(channelTarget && key === CHANNEL_TOKEN_QUERY)
@@ -532,6 +565,12 @@ async function handle(
       return respond(405, { error: "method_not_allowed" });
     if (probe === "/healthz") return respond(200, { live: true });
     const state = await lifecycle.readiness();
+    if (state.checks?.ee === "ok") {
+      const manifestStatus = manifestSource.state().status;
+      if (manifestStatus === "closed" || manifestStatus === "stale") {
+        void manifestSource.refresh();
+      }
+    }
     return respond(state.ready ? 200 : 503, state);
   }
   if (lifecycle.draining)
@@ -554,7 +593,13 @@ async function handle(
     }
     return respond(404, { error: "not_found" });
   }
-  const decision = decideRoute(request.method, routePath, manifest);
+  let decision = decideRoute(request.method, routePath, manifest);
+  if (!decision.allowed && decision.reason === "route_not_in_manifest") {
+    const refreshed = refreshManifestOnMiss();
+    if (refreshed && (refreshed === true || (await refreshed))) {
+      decision = decideRoute(request.method, routePath, manifest);
+    }
+  }
   if (!decision.allowed)
     return respond(403, {
       error: "route_not_allowed",

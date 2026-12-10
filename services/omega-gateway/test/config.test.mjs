@@ -313,7 +313,9 @@ test("runtime route manifest settings are bounded and no file is assumed", () =>
     secretsFile: "",
     keyId: "",
     refreshMs: 30_000,
-    timeoutMs: 5_000,
+    timeoutMs: 12_000,
+    maxStaleMs: 300_000,
+    missRefreshCooldownMs: 2_000,
   });
   assert.equal(defaults.routePolicyFile, "");
 
@@ -325,12 +327,16 @@ test("runtime route manifest settings are bounded and no file is assumed", () =>
     OMEGA_GATEWAY_ROUTE_POLICY_FILE: ` ${FIXTURE_POLICY_FILE} `,
     OMEGA_GATEWAY_ROUTE_MANIFEST_REFRESH_MS: "999999",
     OMEGA_GATEWAY_ROUTE_MANIFEST_TIMEOUT_MS: "10",
+    OMEGA_GATEWAY_ROUTE_MANIFEST_MAX_STALE_MS: "99999999",
+    OMEGA_GATEWAY_ROUTE_MANIFEST_MISS_COOLDOWN_MS: "-5",
   });
   assert.deepEqual(configured.routeManifest, {
     secretsFile: filename,
     keyId: "fixture-key",
     refreshMs: 600_000,
     timeoutMs: 500,
+    maxStaleMs: 3_600_000,
+    missRefreshCooldownMs: 0,
   });
   assert.equal(configured.routePolicyFile, FIXTURE_POLICY_FILE);
 });

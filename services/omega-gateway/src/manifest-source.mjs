@@ -12,10 +12,19 @@
 // interval with If-None-Match carrying the exact ETag it holds, so a 304 keeps what is loaded.
 // Only GET is ever sent.
 //
-// Fail closed, always: until a manifest is loaded, and from the moment any attempt fails (no
-// secrets file or a bad one, no route policy, EE unreachable, 404 because EE has no host-event
-// secrets, 401 for the signature, a sha256 or ETag mismatch, a manifest the compiler refuses),
-// `current()` is the empty manifest: every Console route is refused 403 route_not_in_manifest.
+// Fail closed, always: until a verified manifest is loaded, and immediately on any authoritative
+// refusal or integrity/config error (no secrets file or a bad one, no route policy, 404 because
+// EE has no host-event secrets, 401 for the signature, a sha256 or ETag mismatch, a manifest the
+// compiler or route policy refuses), `current()` is the empty manifest: every Console route is
+// refused 403 route_not_in_manifest.
+//
+// Transient transport/availability faults (network error, timeout, 502/503/504 during EE restart
+// or load spike) NEVER open an unloaded gateway, but when a verified manifest is already loaded
+// they retain it in a bounded `stale` grace window (`maxStaleMs`, default 5 minutes) while
+// retrying with exponential backoff, failing closed once the window expires. On an unexpected
+// `route_not_in_manifest` miss (for example after an EE restart deployed a new manifest or after
+// EE recovered from downtime), a cooldown-gated coalesced `refreshOnMiss()` reloads immediately
+// without manual gateway restart.
 // Each attempt logs one `omega-gateway.route-manifest` line with its status and reason. No log
 // line, error or answer carries the secret, the signature or the secrets file's contents.
 import crypto from "node:crypto";
@@ -48,10 +57,21 @@ const REFUSAL_CODES = new Set([
   "signature_expired",
 ]);
 
-/** An attempt that fails closed; its message is the logged reason and never holds a secret. */
-class ManifestRefused extends Error {}
-const refuse = (reason) => {
-  throw new ManifestRefused(reason);
+const TRANSIENT_HTTP_STATUSES = new Set([502, 503, 504]);
+const DEFAULT_MAX_STALE_MS = 300_000;
+const DEFAULT_MISS_REFRESH_COOLDOWN_MS = 2_000;
+const DEFAULT_RETRY_BASE_MS = 1_000;
+
+/** An attempt that fails closed (or enters bounded stale grace when `transient` is true); never holds a secret. */
+class ManifestRefused extends Error {
+  constructor(reason, { transient = false, localConfig = false } = {}) {
+    super(reason);
+    this.transient = transient;
+    this.localConfig = localConfig;
+  }
+}
+const refuse = (reason, options) => {
+  throw new ManifestRefused(reason, options);
 };
 
 /**
@@ -59,28 +79,31 @@ const refuse = (reason) => {
  * Refuses a relative path, a file group or other may read or write, a bad shape and a short key.
  */
 export function readSigningKey(file, keyId = "") {
-  if (!file) refuse(`${SECRETS_SETTING} is not set`);
+  const local = { localConfig: true };
+  if (!file) refuse(`${SECRETS_SETTING} is not set`, local);
   if (!path.isAbsolute(file))
-    refuse(`${SECRETS_SETTING} must be an absolute path`);
+    refuse(`${SECRETS_SETTING} must be an absolute path`, local);
   let stat;
   try {
     stat = fs.statSync(file);
   } catch {
-    refuse(`${SECRETS_SETTING} names a file that cannot be read`);
+    refuse(`${SECRETS_SETTING} names a file that cannot be read`, local);
   }
-  if (!stat.isFile()) refuse(`${SECRETS_SETTING} does not name a regular file`);
+  if (!stat.isFile())
+    refuse(`${SECRETS_SETTING} does not name a regular file`, local);
   if ((stat.mode & 0o077) !== 0)
     refuse(
       `${SECRETS_SETTING} names a file that group or other may access (mode must be 0600 or 0400)`,
+      local,
     );
   let parsed;
   try {
     parsed = JSON.parse(fs.readFileSync(file, "utf8"));
   } catch {
-    refuse(`${SECRETS_SETTING} names a file that is not JSON`);
+    refuse(`${SECRETS_SETTING} names a file that is not JSON`, local);
   }
   const badShape = () =>
-    refuse(`${SECRETS_SETTING} names a file with a bad shape`);
+    refuse(`${SECRETS_SETTING} names a file with a bad shape`, local);
   if (
     parsed === null ||
     typeof parsed !== "object" ||
@@ -109,13 +132,17 @@ export function readSigningKey(file, keyId = "") {
     if (Buffer.byteLength(entry.secret, "utf8") < MIN_SECRET_BYTES)
       refuse(
         `${SECRETS_SETTING} names a file with a secret shorter than ${MIN_SECRET_BYTES} bytes`,
+        local,
       );
   }
   const chosen = keyId
     ? parsed.keys.find((entry) => entry.keyId === keyId)
     : parsed.keys[0];
   if (chosen === undefined)
-    refuse(`${KEY_ID_SETTING} names no key in the ${SECRETS_SETTING} file`);
+    refuse(
+      `${KEY_ID_SETTING} names no key in the ${SECRETS_SETTING} file`,
+      local,
+    );
   return Object.freeze({
     keyId: chosen.keyId,
     key: Buffer.from(chosen.secret, "utf8"),
@@ -269,17 +296,21 @@ export function staticManifestSource(manifest) {
     state: () => ({ status: "static", manifest }),
     ready: Promise.resolve(),
     refresh: async () => {},
+    refreshOnMiss: () => false,
     start() {},
     stop() {},
   });
 }
 
 /**
- * The runtime source. `current()` is the compiled manifest last loaded, or the empty manifest
- * whenever the last attempt failed. `ready` settles after the first attempt.
+ * The runtime source. `current()` is the compiled manifest last loaded, kept inside a bounded
+ * `stale` grace window on transient transport/availability faults (never on an authoritative
+ * refusal, integrity error, or when no manifest has loaded yet), and the empty manifest whenever
+ * closed. `ready` settles after the first attempt.
  *
  * @param {{ baseUrl: string, secretsFile?: string, keyId?: string, refreshMs?: number,
- *           timeoutMs?: number, policy: object | null, policyReason?: string,
+ *           timeoutMs?: number, maxStaleMs?: number, missRefreshCooldownMs?: number,
+ *           retryBaseMs?: number, policy: object | null, policyReason?: string,
  *           fetchImpl?: typeof fetch, log?: (record: object) => void, now?: () => number }} options
  */
 export function createManifestSource({
@@ -287,7 +318,10 @@ export function createManifestSource({
   secretsFile = "",
   keyId = "",
   refreshMs = 30_000,
-  timeoutMs = 5_000,
+  timeoutMs = 12_000,
+  maxStaleMs = DEFAULT_MAX_STALE_MS,
+  missRefreshCooldownMs = DEFAULT_MISS_REFRESH_COOLDOWN_MS,
+  retryBaseMs = DEFAULT_RETRY_BASE_MS,
   policy,
   policyReason = "no route policy",
   fetchImpl = globalThis.fetch,
@@ -297,6 +331,10 @@ export function createManifestSource({
   let state = closedState("not loaded yet");
   let inFlight = null;
   let timer = null;
+  let started = false;
+  let consecutiveTransientFailures = 0;
+  let lastAttemptAt = -Infinity;
+  let lastFailureLocalConfig = false;
 
   const record = (next, extra = {}) => {
     state = next;
@@ -314,8 +352,33 @@ export function createManifestSource({
     } catch {}
   };
 
+  const scheduleNext = () => {
+    if (!started) return;
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    const delay =
+      consecutiveTransientFailures > 0
+        ? Math.min(
+            refreshMs,
+            Math.max(
+              10,
+              Math.min(retryBaseMs, refreshMs) *
+                2 ** Math.min(consecutiveTransientFailures - 1, 10),
+            ),
+          )
+        : refreshMs;
+    timer = setTimeout(() => {
+      timer = null;
+      refresh();
+    }, delay);
+    timer.unref?.();
+  };
+
   async function attempt() {
-    if (policy === null || policy === undefined) refuse(policyReason);
+    if (policy === null || policy === undefined)
+      refuse(policyReason, { localConfig: true });
     const signer = readSigningKey(secretsFile, keyId);
     // The ETag EE gave with the loaded manifest, sent back exactly; none after a close.
     const held = state.status === "closed" ? null : state.etag;
@@ -334,17 +397,28 @@ export function createManifestSource({
     } catch (error) {
       refuse(
         `EE manifest endpoint unreachable (${error?.cause?.code ?? error?.name ?? "error"})`,
+        { transient: true },
       );
     }
     const status = response.status;
     if (status === 304) {
       await response.body?.cancel().catch(() => {});
       if (held === null) refuse("EE answered 304 with no manifest loaded");
-      return { ...state, status: "unchanged", reason: undefined };
+      return {
+        status: "unchanged",
+        manifest: state.manifest,
+        sha256: state.sha256,
+        etag: state.etag,
+        reason: undefined,
+      };
     }
     if (status === 404) {
       await response.body?.cancel().catch(() => {});
       refuse(NOT_CONFIGURED);
+    }
+    if (TRANSIENT_HTTP_STATUSES.has(status)) {
+      await response.body?.cancel().catch(() => {});
+      refuse(`EE manifest endpoint answered ${status}`, { transient: true });
     }
     const length = Number(response.headers.get("content-length") ?? 0);
     if (length > MAX_MANIFEST_BYTES) {
@@ -360,6 +434,7 @@ export function createManifestSource({
       if (error instanceof ManifestRefused) throw error;
       refuse(
         `EE manifest endpoint unreachable (${error?.cause?.code ?? error?.name ?? "error"})`,
+        { transient: true },
       );
     }
     if (status === 401) {
@@ -400,43 +475,93 @@ export function createManifestSource({
     if (inFlight) return inFlight;
     inFlight = attempt()
       .then(
-        ({ policyUnmatched, ...next }) =>
+        ({ policyUnmatched, ...next }) => {
+          consecutiveTransientFailures = 0;
+          lastFailureLocalConfig = false;
+          lastAttemptAt = now();
           record(
             Object.freeze(next),
             policyUnmatched ? { policyUnmatched } : {},
-          ),
-        (error) =>
-          record(
-            closedState(
-              error instanceof ManifestRefused
-                ? error.message
-                : "EE manifest load failed",
-            ),
-          ),
+          );
+        },
+        (error) => {
+          const at = now();
+          lastAttemptAt = at;
+          const isTransient = error instanceof ManifestRefused && error.transient;
+          lastFailureLocalConfig =
+            error instanceof ManifestRefused && error.localConfig;
+          const reason =
+            error instanceof ManifestRefused
+              ? error.message
+              : "EE manifest load failed";
+          if (isTransient) {
+            consecutiveTransientFailures += 1;
+            if (state.status !== "closed" && maxStaleMs > 0) {
+              const staleSince =
+                state.status === "stale" ? state.staleSince : at;
+              const staleMs = Math.max(0, at - staleSince);
+              if (staleMs < maxStaleMs) {
+                record(
+                  Object.freeze({
+                    status: "stale",
+                    reason,
+                    manifest: state.manifest,
+                    sha256: state.sha256,
+                    etag: state.etag,
+                    staleSince,
+                  }),
+                  { staleMs },
+                );
+                return;
+              }
+              record(closedState(`${reason} (stale grace window exceeded)`));
+              return;
+            }
+          } else {
+            consecutiveTransientFailures = 0;
+          }
+          record(closedState(reason));
+        },
       )
       .finally(() => {
         inFlight = null;
+        scheduleNext();
       });
     return inFlight;
+  }
+
+  /**
+   * Cooldown-gated, coalesced fallback refresh on an unexpected `route_not_in_manifest` miss
+   * (for example after an EE restart deployed new routes or after EE came back from downtime).
+   * Never weakens fail-closed invariants: only a newly signed, sha256-verified manifest can open
+   * or update the route table. Returns true iff the active manifest changed.
+   */
+  function refreshOnMiss() {
+    const before = state.manifest;
+    if (inFlight) {
+      return inFlight.then(() => state.manifest !== before);
+    }
+    if (lastFailureLocalConfig) return false;
+    if (now() - lastAttemptAt < missRefreshCooldownMs) return false;
+    return refresh().then(() => state.manifest !== before);
   }
 
   const source = {
     current: () => state.manifest,
     state: () => state,
     refresh,
+    refreshOnMiss,
     ready: null,
-    /** The first attempt now, then one every `refreshMs` (the timer never holds the process open). */
+    /** The first attempt now, then periodic refresh with exponential backoff on transient failures. */
     start() {
-      if (timer !== null) return source.ready;
+      if (started) return source.ready;
+      started = true;
       source.ready = refresh();
-      timer = setInterval(() => {
-        refresh();
-      }, refreshMs);
-      timer.unref?.();
       return source.ready;
     },
     stop() {
-      if (timer !== null) clearInterval(timer);
+      started = false;
+      if (timer !== null) clearTimeout(timer);
       timer = null;
     },
   };
