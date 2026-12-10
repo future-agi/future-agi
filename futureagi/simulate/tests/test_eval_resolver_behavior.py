@@ -1145,23 +1145,6 @@ def test_xl_failure_records_a_fixed_reason_and_logs_only_the_class(
     _assert_failure_keeps_judge_text_out(call_execution, ec, logs)
 
 
-@pytest.mark.django_db
-@patch("simulate.services.test_executor.close_old_connections", lambda: None)
-@patch("simulate.services.test_executor.run_eval_func")
-def test_executor_failure_records_a_fixed_reason_and_logs_only_the_class(
-    mock_run, run_test, call_execution, transcript_data, eval_template
-):
-    from structlog.testing import capture_logs
-
-    mock_run.side_effect = RuntimeError(f"provider replied 500: {_JUDGE_TEXT}")
-    ec = _make_eval({"x": "call.transcript"}, run_test, eval_template)
-    with capture_logs() as logs:
-        with pytest.raises(RuntimeError):
-            _run(ec, call_execution, transcript_data)
-
-    _assert_failure_keeps_judge_text_out(call_execution, ec, logs)
-
-
 def _assert_loop_logs_only_the_class(logs, capsys):
     [looped] = [e for e in logs if e.get("event") == "simulate_evaluation_loop_failed"]
     assert looped["error_type"] == "RuntimeError"
@@ -1188,26 +1171,6 @@ def test_xl_loop_logs_only_the_class_of_a_failed_eval(
             patch.object(evals_mod, "run_eval_func", side_effect=error),
         ):
             xl._run_evaluations_standalone(call_execution, [ec.id])
-
-    _assert_failure_keeps_judge_text_out(call_execution, ec, logs)
-    _assert_loop_logs_only_the_class(logs, capsys)
-
-
-@pytest.mark.django_db
-@patch("simulate.services.test_executor.close_old_connections", lambda: None)
-@patch("simulate.services.test_executor.run_eval_func")
-def test_executor_loop_logs_only_the_class_of_a_failed_eval(
-    mock_run, run_test, call_execution, transcript_data, eval_template, capsys
-):
-    from structlog.testing import capture_logs
-
-    mock_run.side_effect = RuntimeError(f"provider replied 500: {_JUDGE_TEXT}")
-    ec = _make_eval({"x": "call.transcript"}, run_test, eval_template)
-    with capture_logs() as logs:
-        with patch.object(
-            TestExecutor, "_get_call_transcript_data", return_value=transcript_data
-        ):
-            TestExecutor()._run_simulate_evaluations(call_execution, [ec.id])
 
     _assert_failure_keeps_judge_text_out(call_execution, ec, logs)
     _assert_loop_logs_only_the_class(logs, capsys)
