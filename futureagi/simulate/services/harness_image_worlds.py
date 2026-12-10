@@ -310,6 +310,18 @@ class _InspectionSnapshot:
     schema_sql: str
     inspected_at: str | None = None
     alk_inspection: dict[str, Any] | None = None
+    artifact_sources: dict[str, str] | None = None
+
+
+def normalize_artifact_sources(raw: Any) -> dict[str, str]:
+    """Normalize ``artifact_sources`` to explicit ``{'tables': 'image'|'supplied', 'tools': ...}``."""
+    result = {"tables": "image", "tools": "image"}
+    if isinstance(raw, Mapping):
+        for key in ("tables", "tools"):
+            val = raw.get(key)
+            if val in ("image", "supplied"):
+                result[key] = str(val)
+    return result
 
 
 def _snapshot_of(inspection: HarnessImageWorldInspection) -> _InspectionSnapshot:
@@ -328,6 +340,9 @@ def _snapshot_of(inspection: HarnessImageWorldInspection) -> _InspectionSnapshot
         schema_sql=inspection.schema_sql or "",
         inspected_at=inspected_at.isoformat() if inspected_at else None,
         alk_inspection=dict(raw_alk) if isinstance(raw_alk, Mapping) else None,
+        artifact_sources=normalize_artifact_sources(
+            getattr(inspection, "artifact_sources", None)
+        ),
     )
 
 
@@ -1271,6 +1286,10 @@ def _build_alk_inspection(
         payload["inspected_at"] = snapshot.inspected_at
     if snapshot.not_read:
         payload["not_read"] = snapshot.not_read
+    if snapshot.artifact_sources is not None:
+        payload["artifact_sources"] = normalize_artifact_sources(
+            snapshot.artifact_sources
+        )
     return alk_inspection_cls.model_validate(payload)
 
 
@@ -1279,6 +1298,9 @@ def _alk_inspect(
     runtime: str,
     *,
     registry_auth: Mapping[str, str] | None = None,
+    openapi_spec: Any = None,
+    mcp_tools: Any = None,
+    schema_sql: str | None = None,
 ) -> Any:
     secret_values = _registry_secret_values(registry_auth)
 
@@ -1311,6 +1333,12 @@ def _alk_inspect(
                 "Registry credentials contain invalid or disallowed characters.",
                 status_code=400,
             ) from exc
+    if openapi_spec is not None:
+        kwargs["supplied_openapi_spec"] = openapi_spec
+    if mcp_tools is not None:
+        kwargs["supplied_mcp_tools"] = mcp_tools
+    if schema_sql is not None:
+        kwargs["supplied_schema_sql"] = schema_sql
 
     try:
         return inspect_container_image(**kwargs)
@@ -1600,8 +1628,11 @@ def inspect_image_world(
     runtime: str,
     name: str | None = None,
     registry_auth: Mapping[str, str] | None = None,
+    openapi_spec: Any = None,
+    mcp_tools: Any = None,
+    schema_sql: str | None = None,
 ) -> HarnessImageWorldInspection:
-    """Validate and inspect a pinned container image, persisting its reviewable world state.
+    """Validate and inspect a container image, persisting its reviewable world state.
 
     Ephemeral `registry_auth` credentials are forwarded only to the inspector runtime and
     are never persisted in the database, logged, or echoed in any response or error.
@@ -1614,13 +1645,18 @@ def inspect_image_world(
 
     secret_values = _registry_secret_values(registry_auth)
 
+    inspect_kwargs: dict[str, Any] = {}
+    if registry_auth is not None:
+        inspect_kwargs["registry_auth"] = registry_auth
+    if openapi_spec is not None:
+        inspect_kwargs["openapi_spec"] = openapi_spec
+    if mcp_tools is not None:
+        inspect_kwargs["mcp_tools"] = mcp_tools
+    if schema_sql is not None:
+        inspect_kwargs["schema_sql"] = schema_sql
+
     try:
-        if registry_auth is not None:
-            result = _alk_inspect(
-                validated_ref, validated_runtime, registry_auth=registry_auth
-            )
-        else:
-            result = _alk_inspect(validated_ref, validated_runtime)
+        result = _alk_inspect(validated_ref, validated_runtime, **inspect_kwargs)
     except HostedHarnessError as exc:
         if secret_values:
             raise _scrub_error(exc, secret_values) from exc
@@ -1644,6 +1680,7 @@ def inspect_image_world(
     source_model = _get(result, "source_model")
     table_row_counts = _get(result, "table_row_counts")
     tool_definitions = _get(result, "tool_definitions")
+    artifact_sources = normalize_artifact_sources(_get(result, "artifact_sources"))
 
     return HarnessImageWorldInspection.no_workspace_objects.create(
         organization=organization,
@@ -1661,6 +1698,7 @@ def inspect_image_world(
         relationships=_extract_relationships(source_model),
         stages=_extract_stages(_get(result, "stages")),
         not_read=_extract_not_read(_get(result, "not_read")),
+        artifact_sources=artifact_sources,
         reviews=dict(DEFAULT_REVIEWS),
         checks=dict(DEFAULT_CHECKS),
         check_details={},

@@ -499,12 +499,18 @@ def container_image_provenance(
         or metadata.get("source_kind") != "container_image"
     ):
         return None
-    return {
+    provenance: dict[str, Any] = {
         "image_ref": metadata.get("image_ref") or None,
         "resolved_image_digest": metadata.get("resolved_image_digest") or None,
         "runtime": metadata.get("runtime") or None,
         "inspected_at": metadata.get("inspected_at") or None,
     }
+    raw_sources = metadata.get("artifact_sources")
+    if isinstance(raw_sources, Mapping):
+        from simulate.services.harness_image_worlds import normalize_artifact_sources
+
+        provenance["artifact_sources"] = normalize_artifact_sources(raw_sources)
+    return provenance
 
 
 def _lineage(environment: HarnessEnvironmentRelease) -> str:

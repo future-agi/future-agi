@@ -148,7 +148,15 @@ export const normalizeContainerImage = (raw) => {
   const runtime = raw.runtime || null;
   const inspectedAt = raw.inspected_at || raw.inspectedAt || null;
   if (!imageRef && !digest && !runtime && !inspectedAt) return null;
-  return { imageRef, digest, runtime, inspectedAt };
+  const normalized = { imageRef, digest, runtime, inspectedAt };
+  const rawSources = raw.artifact_sources || raw.artifactSources || null;
+  if (rawSources && typeof rawSources === "object") {
+    normalized.artifactSources = {
+      tables: rawSources.tables === "supplied" ? "supplied" : "image",
+      tools: rawSources.tools === "supplied" ? "supplied" : "image",
+    };
+  }
+  return normalized;
 };
 
 const worldPath = (id, suffix = "") =>
@@ -169,6 +177,9 @@ export const inspectImageWorld = async ({
   runtime,
   name,
   registry_auth,
+  openapi_spec,
+  mcp_tools,
+  schema_sql,
 }) => {
   const payload = { image_ref, runtime };
   if (name) payload.name = name;
@@ -178,6 +189,15 @@ export const inspectImageWorld = async ({
       username: registry_auth?.username?.trim() || "",
       token,
     };
+  }
+  if (openapi_spec != null && String(openapi_spec).trim()) {
+    payload.openapi_spec = openapi_spec;
+  }
+  if (mcp_tools != null && String(mcp_tools).trim()) {
+    payload.mcp_tools = mcp_tools;
+  }
+  if (schema_sql != null && String(schema_sql).trim()) {
+    payload.schema_sql = schema_sql;
   }
   return (await axios.post(`${BASE}/inspect/`, payload)).data;
 };
