@@ -251,6 +251,16 @@ def _clear_queued_stamps(
     previous = previous or {}
     try:
         with transaction.atomic():
+            run_id = reopened_run_id or test_execution_id
+            if run_id is not None:
+                # The run row before its calls, as on the batch and rerun
+                # paths. It may be gone, so no `get`.
+                (
+                    TestExecution.objects.select_for_update()
+                    .filter(id=run_id)
+                    .values_list("id", flat=True)
+                    .first()
+                )
             # No `of=` needed: CallExecution has no workspace or organization
             # FK, so the manager adds no join to lock.
             calls = list(
@@ -564,6 +574,13 @@ def queue_evals_for_finished_calls(
     configs_by_key = {str(eval_config.id): eval_config for eval_config in eval_configs}
     replaced_rows = []
     with transaction.atomic():
+        # The run row first, then its calls: the batch and rerun paths lock
+        # execution -> call, so taking them the other way round can deadlock.
+        locked_exec = (
+            TestExecution.objects.select_for_update()
+            .only("id", "execution_metadata")
+            .get(id=test_execution.id)
+        )
         finished_calls = list(
             CallExecution.objects.select_for_update(of=("self",))
             .filter(
@@ -715,11 +732,6 @@ def queue_evals_for_finished_calls(
         # queued configs' hashes so later edits to them surface as drift.
         previous_grading_snapshot: Any = _ABSENT
         if to_stamp:
-            locked_exec = (
-                TestExecution.objects.select_for_update()
-                .only("id", "execution_metadata")
-                .get(id=test_execution.id)
-            )
             exec_meta = (
                 dict(locked_exec.execution_metadata)
                 if isinstance(locked_exec.execution_metadata, dict)
