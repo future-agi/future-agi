@@ -375,6 +375,7 @@ def test_a_build_preflight_reads_a_private_source_with_its_workspaces_connection
         1,
         [],
         [],
+        [],
     )
     from accounts.models.organization import Organization
 
