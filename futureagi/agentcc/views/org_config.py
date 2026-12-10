@@ -1,7 +1,7 @@
 import copy
 
 import structlog
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.db.models import Max
 from django.http import Http404
 from django.utils import timezone
@@ -12,7 +12,8 @@ from rest_framework.viewsets import ModelViewSet
 
 from agentcc.mcp_settings import (
     MCPCredentialNotKept,
-    masked_mcp_settings,
+    MCPTextRefused,
+    masked_mcp_pair,
     mcp_with_saved_credentials,
 )
 from agentcc.models import AgentccOrgConfig
@@ -30,7 +31,11 @@ from agentcc.serializers.org_config import (
     prepare_guardrail_eval_ids,
     prepare_inline_policy_eval_ids,
 )
-from agentcc.services.config_push import GATEWAY_SYNC_WARNING, validate_org_config
+from agentcc.services.config_push import (
+    GATEWAY_SYNC_WARNING,
+    error_log_fields,
+    validate_org_config,
+)
 from agentcc.services.outbound_settings import (
     Lookups,
     alerting_settings_error,
@@ -44,6 +49,7 @@ logger = structlog.get_logger(__name__)
 
 _GATEWAY_SYNC_WARNING = GATEWAY_SYNC_WARNING
 _MAX_ACTIVE_VERSION_RELOCKS = 3
+_SAVE_FAILED_MESSAGE = "The config could not be saved. Check the values and retry."
 
 
 class _ActiveVersionConflictError(Exception):
@@ -235,13 +241,18 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             raise
         except MissingEvalId as e:
             return self._gm.bad_request(e.detail)
-        except MCPCredentialNotKept as e:
+        except (MCPCredentialNotKept, MCPTextRefused) as e:
             return self._gm.bad_request(str(e))
         except _ActiveVersionConflictError:
             return self._gm.custom_error_response(
                 status.HTTP_409_CONFLICT,
                 "The active config version changed during the save. Please retry.",
             )
+        except DatabaseError as e:
+            # The database error text quotes the saved JSON around the value
+            # it refused, so neither the response nor the log repeats it.
+            logger.error("org_config_create_error", **error_log_fields(e))
+            return self._gm.bad_request(_SAVE_FAILED_MESSAGE)
         except Exception as e:
             logger.exception("org_config_create_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -374,8 +385,7 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     other.tool_policy or {}, instance.tool_policy or {}
                 ),
                 "mcp": _json_diff(
-                    masked_mcp_settings(other.mcp or {}),
-                    masked_mcp_settings(instance.mcp or {}),
+                    *masked_mcp_pair(other.mcp or {}, instance.mcp or {})
                 ),
                 "a2a": _json_diff(other.a2a or {}, instance.a2a or {}),
                 "audit": _json_diff(other.audit or {}, instance.audit or {}),

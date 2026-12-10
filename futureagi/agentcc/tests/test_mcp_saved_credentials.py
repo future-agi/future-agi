@@ -3,10 +3,15 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.db import DataError
+from structlog.testing import capture_logs
 
 from agentcc.mcp_settings import (
+    MCP_CREDENTIAL_CHANGED,
     MCP_CREDENTIAL_PLACEHOLDER,
     MCPCredentialNotKept,
+    MCPTextRefused,
+    masked_mcp_pair,
     masked_mcp_settings,
     mcp_server_with_saved_credentials,
     mcp_with_saved_credentials,
@@ -374,3 +379,256 @@ class TestSavesKeepTheSavedCredentials:
         saved = _active(user).mcp["servers"]["bearer-tools"]
         assert saved["url"] == MOVED_URL
         assert saved["auth"] == {"type": "bearer", "token": NEW_TOKEN}
+
+    @patch("agentcc.views.gateway.push_org_config", return_value=True)
+    def test_mcp_server_edit_with_a_new_server_id_needs_the_value(
+        self, mock_push, auth_client, user
+    ):
+        config = _make_config(user, version=1, is_active=True)
+        server = masked_mcp_settings(_saved_mcp())["servers"]["bearer-tools"]
+
+        response = auth_client.post(
+            f"{GATEWAY}/update-mcp-server/",
+            {"server_id": "other-tools", "config": server},
+            format="json",
+        )
+
+        assert response.status_code == 400
+        assert "mcp.servers.other-tools.auth.token" in response.content.decode()
+        assert TOKEN not in response.content.decode()
+        assert _active(user).id == config.id
+        mock_push.assert_not_called()
+
+    @patch(PUSH_FROM_ORG_CONFIG, return_value=True)
+    def test_org_config_save_with_a_renamed_server_needs_the_value(
+        self, mock_push, auth_client, user
+    ):
+        config = _make_config(user, version=1, is_active=True)
+        mcp = masked_mcp_settings(_saved_mcp())
+        mcp["servers"]["renamed-tools"] = mcp["servers"].pop("bearer-tools")
+
+        response = auth_client.post(ORG_CONFIGS, {"mcp": mcp}, format="json")
+
+        assert response.status_code == 400
+        assert "mcp.servers.renamed-tools.auth.token" in response.content.decode()
+        assert TOKEN not in response.content.decode()
+        assert _active(user).id == config.id
+        mock_push.assert_not_called()
+
+
+class TestMCPTextRefusedBeforeRestore:
+    def test_a_nul_beside_a_placeholder_is_refused(self):
+        saved = _saved_mcp()
+        sent = masked_mcp_settings(saved)
+        sent["servers"]["bearer-tools"]["auth"]["key"] = "\x00"
+
+        with pytest.raises(MCPTextRefused) as refused:
+            mcp_with_saved_credentials(sent, saved)
+
+        message = str(refused.value)
+        assert "bearer-tools.auth.key" in message
+        assert TOKEN not in message
+
+    def test_a_nul_in_a_server_is_refused(self):
+        sent = {
+            "url": BEARER_URL,
+            "auth": {
+                "type": "bearer",
+                "token": MCP_CREDENTIAL_PLACEHOLDER,
+                "key": "\x00",
+            },
+        }
+        saved = _saved_mcp()["servers"]["bearer-tools"]
+
+        with pytest.raises(MCPTextRefused) as refused:
+            mcp_server_with_saved_credentials("bearer-tools", sent, saved)
+
+        assert TOKEN not in str(refused.value)
+
+    def test_text_that_is_not_utf8_is_refused(self):
+        saved = _saved_mcp()
+        sent = masked_mcp_settings(saved)
+        sent["servers"]["bearer-tools"]["auth"]["key"] = "\ud800"
+
+        with pytest.raises(MCPTextRefused):
+            mcp_with_saved_credentials(sent, saved)
+
+
+class TestMaskedMCPPair:
+    def test_a_rotated_credential_shows_as_changed(self):
+        old = _saved_mcp()
+        new = _saved_mcp()
+        new["servers"]["bearer-tools"]["auth"]["token"] = NEW_TOKEN
+
+        old_masked, new_masked = masked_mcp_pair(old, new)
+
+        assert (
+            old_masked["servers"]["bearer-tools"]["auth"]["token"]
+            == MCP_CREDENTIAL_PLACEHOLDER
+        )
+        assert (
+            new_masked["servers"]["bearer-tools"]["auth"]["token"]
+            == MCP_CREDENTIAL_CHANGED
+        )
+        assert (
+            new_masked["servers"]["keyed-tools"]["auth"]["key"]
+            == MCP_CREDENTIAL_PLACEHOLDER
+        )
+        assert TOKEN not in str((old_masked, new_masked))
+        assert NEW_TOKEN not in str((old_masked, new_masked))
+
+    def test_an_unchanged_credential_shows_as_the_placeholder(self):
+        old_masked, new_masked = masked_mcp_pair(_saved_mcp(), _saved_mcp())
+
+        assert old_masked == new_masked == masked_mcp_settings(_saved_mcp())
+
+
+def _database_refusal():
+    # Shaped like the database's refusal of a NUL: it quotes saved JSON.
+    return DataError(
+        f'unsupported Unicode escape sequence CONTEXT: {{"token": "{TOKEN}", "k'
+    )
+
+
+SAVE_FAILED = "The config could not be saved. Check the values and retry."
+
+
+def _assert_nothing_repeated(response, logs):
+    body = response.content.decode()
+    assert response.status_code == 400
+    assert SAVE_FAILED in body
+    assert TOKEN not in body
+    assert API_KEY not in body
+    assert TOKEN not in str(logs)
+    assert API_KEY not in str(logs)
+    errors = [entry for entry in logs if entry.get("error_type") == "DataError"]
+    assert errors
+    # Only the event and the error type are logged (the log level is added
+    # by the logger itself).
+    for entry in errors:
+        assert set(entry) - {"log_level"} == {"event", "error_type"}
+
+
+def _assert_nul_refused(response):
+    body = response.content.decode()
+    assert response.status_code == 400
+    assert "cannot hold a NUL character" in body
+    assert "auth.key" in body
+    assert SAVE_FAILED not in body
+    assert TOKEN not in body
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestSaveFailuresRepeatNoSavedValue:
+    NUL_SIBLING = {
+        "type": "bearer",
+        "token": MCP_CREDENTIAL_PLACEHOLDER,
+        "key": "\x00",
+    }
+
+    def _sent(self):
+        server = masked_mcp_settings(_saved_mcp())["servers"]["bearer-tools"]
+        server["auth"] = dict(self.NUL_SIBLING)
+        return server
+
+    @patch(PUSH_FROM_ORG_CONFIG, return_value=True)
+    def test_org_config_save_refuses_a_nul_beside_a_placeholder(
+        self, mock_push, auth_client, user
+    ):
+        config = _make_config(user, version=1, is_active=True)
+        mcp = {"servers": {"bearer-tools": self._sent()}}
+
+        response = auth_client.post(ORG_CONFIGS, {"mcp": mcp}, format="json")
+
+        _assert_nul_refused(response)
+        assert "servers.bearer-tools.auth.key" in response.content.decode()
+        assert _active(user).id == config.id
+        mock_push.assert_not_called()
+
+    @patch("agentcc.views.gateway.push_org_config", return_value=True)
+    def test_mcp_server_edit_refuses_a_nul_beside_a_placeholder(
+        self, mock_push, auth_client, user
+    ):
+        config = _make_config(user, version=1, is_active=True)
+
+        response = auth_client.post(
+            f"{GATEWAY}/update-mcp-server/",
+            {"server_id": "bearer-tools", "config": self._sent()},
+            format="json",
+        )
+
+        _assert_nul_refused(response)
+        assert "mcp.servers.bearer-tools" in response.content.decode()
+        assert _active(user).id == config.id
+        mock_push.assert_not_called()
+
+    @patch("agentcc.views.gateway.push_org_config", return_value=True)
+    def test_config_patch_refuses_a_nul_beside_a_placeholder(
+        self, mock_push, auth_client, user
+    ):
+        config = _make_config(user, version=1, is_active=True)
+        patch_body = {"servers": {"bearer-tools": {"auth": dict(self.NUL_SIBLING)}}}
+
+        response = auth_client.post(
+            f"{GATEWAY}/update-config/", {"mcp": patch_body}, format="json"
+        )
+
+        _assert_nul_refused(response)
+        assert _active(user).id == config.id
+        mock_push.assert_not_called()
+
+    @patch(PUSH_FROM_ORG_CONFIG, return_value=True)
+    def test_org_config_save_error_repeats_no_saved_value(
+        self, mock_push, auth_client, user
+    ):
+        _make_config(user, version=1, is_active=True)
+        read = auth_client.get(f"{ORG_CONFIGS}active/").json()["result"]
+
+        with (
+            patch.object(AgentccOrgConfig, "save", side_effect=_database_refusal()),
+            capture_logs() as logs,
+        ):
+            response = auth_client.post(
+                ORG_CONFIGS, {"mcp": read["mcp"]}, format="json"
+            )
+
+        _assert_nothing_repeated(response, logs)
+
+    @patch("agentcc.views.gateway.push_org_config", return_value=True)
+    def test_mcp_server_edit_error_repeats_no_saved_value(
+        self, mock_push, auth_client, user
+    ):
+        _make_config(user, version=1, is_active=True)
+        read = auth_client.get(f"{ORG_CONFIGS}active/").json()["result"]
+        server = read["mcp"]["servers"]["bearer-tools"]
+
+        with (
+            patch.object(AgentccOrgConfig, "save", side_effect=_database_refusal()),
+            capture_logs() as logs,
+        ):
+            response = auth_client.post(
+                f"{GATEWAY}/update-mcp-server/",
+                {"server_id": "bearer-tools", "config": server},
+                format="json",
+            )
+
+        _assert_nothing_repeated(response, logs)
+
+    @patch("agentcc.views.gateway.push_org_config", return_value=True)
+    def test_config_patch_error_repeats_no_saved_value(
+        self, mock_push, auth_client, user
+    ):
+        _make_config(user, version=1, is_active=True)
+
+        with (
+            patch.object(AgentccOrgConfig, "save", side_effect=_database_refusal()),
+            capture_logs() as logs,
+        ):
+            response = auth_client.post(
+                f"{GATEWAY}/update-config/",
+                {"mcp": {"enabled": False}},
+                format="json",
+            )
+
+        _assert_nothing_repeated(response, logs)

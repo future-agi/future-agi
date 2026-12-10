@@ -9,7 +9,7 @@ from typing import Any
 import httpx
 import structlog
 from django.core.cache import cache
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.db.models import Avg, Count, Max, Q
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
@@ -148,6 +148,7 @@ BATCH_NOT_CONFIRMED = (
 
 
 _GATEWAY_SYNC_WARNING = GATEWAY_SYNC_WARNING
+SAVE_FAILED_MESSAGE = "The config could not be saved. Check the values and retry."
 
 # What update-provider answers when the request keeps part of the saved
 # credentials (no key sent, or only part of the AWS keys) and they cannot be
@@ -843,6 +844,10 @@ class AgentccGatewayViewSet(ViewSet):
             return self._gm.success_response(data)
         except MissingEvalId as e:
             return self._gm.bad_request(e.detail)
+        except DatabaseError as e:
+            # Its text quotes the saved JSON around the value it refused.
+            logger.error("update_config_error", **error_log_fields(e))
+            return self._gm.bad_request(SAVE_FAILED_MESSAGE)
         except Exception as e:
             logger.exception("update_config_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -2074,6 +2079,9 @@ class AgentccGatewayViewSet(ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
+        except DatabaseError as e:
+            logger.error("update_mcp_server_error", **error_log_fields(e))
+            return self._gm.bad_request(SAVE_FAILED_MESSAGE)
         except Exception as e:
             logger.exception("update_mcp_server_error", error=str(e))
             return self._gm.bad_request(str(e))
