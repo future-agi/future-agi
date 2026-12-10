@@ -57,9 +57,15 @@ def recorder(monkeypatch):
     fail_on = {"content": None}
 
     def create(**kwargs):
+        rec.events.append(("enter", rec.depth, kwargs["content"]))
         if kwargs["content"] == fail_on["content"]:
             raise RuntimeError("row failed")
         rec.events.append(("create", rec.depth, kwargs["content"]))
+
+    def log_error(*_args, **_kwargs):
+        rec.events.append(("error", rec.depth))
+
+    monkeypatch.setattr(executor_module.logger, "error", log_error)
 
     monkeypatch.setattr(
         "simulate.services.test_executor.CallTranscript",
@@ -126,4 +132,9 @@ class TestTranscriptAtomicStore:
 
         created = [e[2] for e in recorder.events if e[0] == "create"]
         assert created == ["one", "three"]
+        # The failing row ran inside its own savepoint (depth 2), and its error
+        # was handled back in the still-open outer transaction (depth 1).
+        failing = recorder.events.index(("enter", 2, "two"))
+        assert recorder.events[failing + 1] == ("error", 1)
+        assert ("create", 2, "three") in recorder.events[failing + 2 :]
         assert recorder.events[-1] == ("analyze", 0)

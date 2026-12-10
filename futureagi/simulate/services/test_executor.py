@@ -3273,7 +3273,7 @@ class TestExecutor:
                                     end_time_ms=end_time_ms,
                                     confidence_score=item.get("confidence_score", 1.0),
                                 )
-                        except Exception as e:
+                        except Exception as e:  # noqa: BLE001 - row skipped
                             logger.error(f"Error creating transcript record: {str(e)}")
                             traceback.print_exc()
 
