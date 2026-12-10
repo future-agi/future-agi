@@ -692,7 +692,13 @@ class SamplingQuery:
             predicates.append("r.unit_id IN %(sp_member_units)s")
         if arrival_floor is not None:
             self.params["sp_floor"] = arrival_floor
-            predicates.append("r.arrival >= %(sp_floor)s")
+            arrival = "r.arrival >= %(sp_floor)s"
+            if self.policy["mode"] == "closed":
+                score_cte, score_rows = self._changed_annotation_rows(arrival_floor)
+                if score_rows:
+                    ctes += score_cte
+                    arrival = f"({arrival} OR r.row_id IN ({score_rows}))"
+            predicates.append(arrival)
         predicate = "WHERE " + " AND ".join(predicates)
         if self.policy["mode"] == "closed":
             # Frozen membership/probabilities come from PostgreSQL. Never rank
@@ -707,6 +713,71 @@ class SamplingQuery:
             + f""" SELECT r.row_id, r.unit_id, c.stratum, c.inclusion_probability, c.selected
             FROM rows AS r INNER JOIN classified AS c ON r.unit_id = c.unit_id {predicate}""",
             self.params,
+        )
+
+    def _changed_annotation_rows(self, floor: datetime) -> tuple[str, str]:
+        """Map score changes to rows in this frozen member page's span source."""
+        from tracer.selectors.eval_tasks.continuous_candidates import (
+            _arrival_window_bounds,
+            _cdc_arrival_window_sql,
+            _trigger_domains,
+        )
+        from tracer.selectors.eval_tasks.row_resolver import _task_ui_filters
+        from tracer.services.clickhouse.v2.id_remap_sql import resolved_id_expr
+
+        filters = _task_ui_filters(self.task.filters, row_type=self.task.row_type)
+        _, annotation_dependent = _trigger_domains(
+            [
+                item
+                for item in filters
+                if (item.get("filter_config") or {}).get("col_type") != "SPAN_ATTRIBUTE"
+            ]
+        )
+        if not annotation_dependent:
+            return "", ""
+        self.params.update(_arrival_window_bounds(floor, self.params["sp_snapshot"]))
+        window = _cdc_arrival_window_sql("_peerdb_synced_at", "updated_at")
+        cte = f""", changed_scores AS (
+            SELECT ifNull(toString(trace_id), '') AS score_trace,
+                   ifNull(observation_span_id, '') AS score_span, trace_session_id
+            FROM model_hub_score WHERE tracer_project_id = %(sp_project)s AND {window}
+        )"""
+        untraced_spans = """SELECT score_span FROM changed_scores
+            WHERE score_span != ''
+              AND score_trace IN ('', '00000000-0000-0000-0000-000000000000')"""
+        if self.task.row_type == "spans":
+            # An explicit (trace, span) identifies that pair. Only a score
+            # without a span uses the trace's root as its target.
+            return (
+                cte,
+                f"""SELECT s.id FROM sampling_source AS s
+                WHERE s.id IN ({untraced_spans})
+                   OR (s.trace_id, s.id) IN (
+                       SELECT score_trace, score_span FROM changed_scores
+                       WHERE score_span != '')
+                   OR (s.parent_span_id = '' AND s.trace_id IN (
+                       SELECT score_trace FROM changed_scores WHERE score_span = ''))""",
+            )
+
+        traces = """SELECT score_trace FROM changed_scores
+            WHERE score_trace NOT IN ('', '00000000-0000-0000-0000-000000000000')"""
+        span_traces = f"""SELECT trace_id FROM raw
+            WHERE is_deleted = 0 AND id IN ({untraced_spans})"""
+        if self.task.row_type == "traces":
+            return cte, f"{traces} UNION ALL {span_traces}"
+
+        session = resolved_id_expr("sc.trace_session_id", "sm")
+        sessions = f"""SELECT {session} FROM changed_scores AS sc
+            LEFT JOIN session_map AS sm ON sc.trace_session_id = sm.any_id
+            WHERE sc.trace_session_id IS NOT NULL"""
+        # A child identifies its trace even when only the root carries the
+        # canonical session ID. Use the same roots as the session filter.
+        return (
+            cte,
+            f"""SELECT toString(s.trace_session_id)
+            FROM sampling_source AS s WHERE s.parent_span_id = '' AND (
+                s.trace_session_id IN ({sessions}) OR s.trace_id IN ({traces})
+                OR s.trace_id IN ({span_traces}))""",
         )
 
     def live_member_decisions(self, unit_ids: list[str]) -> tuple[str, dict]:
@@ -765,18 +836,28 @@ class SamplingQuery:
         self.params["sp_end"] = self.params["sp_snapshot"]
 
     def live_session_candidates(
-        self, arrival_floor: datetime | None
+        self,
+        arrival_floor: datetime | None,
+        *,
+        limit: int | None = None,
+        after: str | None = None,
     ) -> tuple[str, dict]:
         """Discover sessions before applying day-local eligibility or identity.
 
         A later root can lack the custom ID, or different roots can satisfy
         different filters. Only the full-window replay can decide either.
         """
-        source = self._source()
         predicate = ""
+        source = self._source()
         if arrival_floor is not None:
             self.params["sp_floor"] = arrival_floor
-            predicate = "AND d.arrival >= %(sp_floor)s"
+            predicate += "AND d.arrival >= %(sp_floor)s"
+        if after is not None:
+            self.params["sp_after_session"] = after
+            predicate += " AND toString(s.trace_session_id) > %(sp_after_session)s"
+        if limit is not None:
+            self.params["sp_candidate_limit"] = limit
+            predicate += " ORDER BY row_id LIMIT %(sp_candidate_limit)s"
         return (
             source
             + f""" SELECT DISTINCT toString(s.trace_session_id) AS row_id

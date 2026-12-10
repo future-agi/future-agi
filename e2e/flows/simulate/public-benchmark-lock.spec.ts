@@ -59,7 +59,7 @@ test(
         'Lock the release and open the resulting environment',
       ],
       browserChecks: [
-        'Step 3 shows Matched with Continue to lock enabled; sealing opens the workspace for the locked import’s environment ID',
+        'Step 3 shows Matched with Lock release enabled; sealing opens the workspace for the locked import’s environment ID',
         'The workspace shows the locked environment’s name, the Locked badge, and the benchmark release card with the import’s release ID, and no not-found or load-error state',
       ],
       backendChecks: [
@@ -93,7 +93,7 @@ test(
       const dispatched = await response.json() as ImportDetail;
       expect(dispatched.parity_job_id).toBeTruthy();
       await expect(dialog.getByText('Matched', { exact: true })).toBeVisible({ timeout: UI_READY });
-      await expect(button('Continue to lock')).toBeEnabled({ timeout: UI_READY });
+      await expect(button('Lock release')).toBeEnabled({ timeout: UI_READY });
       return dispatched;
     });
     const detail = `${IMPORTS}${parity.id}/`;
@@ -107,7 +107,6 @@ test(
     });
 
     const lock = await test.step('ui: lock the matched release', async () => {
-      await button('Continue to lock').click();
       const [response] = await Promise.all([
         page.waitForResponse(res => new URL(res.url()).pathname === `${detail}lock/` &&
           res.request().method() === 'POST', { timeout: UI_READY }),
