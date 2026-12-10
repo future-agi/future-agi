@@ -199,15 +199,29 @@ def start_run(
     ``body`` is the request serializer's validated data.
 
     A repeated ``Idempotency-Key`` answers with the run it made, keeping that run's endpoint."""
+    from simulate.models import RlTrainingRun
     from simulate.services.hosted_harness import (
         VersionPicks,
         create_selected_harness_run,
         fail_unscheduled_run,
         requeue_unscheduled_run,
     )
+    from simulate.services.rl_training_runs import (
+        join_or_create_training_run,
+        parse_attempt_labels,
+    )
     from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
     rl_sessions.require_admissions_open()
+    training_run_name, round_value, checkpoint = parse_attempt_labels(
+        training_run=body.get("training_run"),
+        round_value=body.get("round"),
+        checkpoint=body.get("checkpoint"),
+        training_run_present="training_run" in body
+        and body.get("training_run") is not None,
+        round_present="round" in body and body.get("round") is not None,
+        checkpoint_present="checkpoint" in body and body.get("checkpoint") is not None,
+    )
     task_specs, trials = body.get("task_specs"), body["trials"]
     base_url, api_key = _policy(body["policy"])
     lock = _authored_lock(
@@ -220,12 +234,36 @@ def start_run(
     _require_eligible(environment)
     # Its calls bill as a simulation's do (the run's usage reports); out of credits, it never starts.
     rl_sessions.require_rl_usage(lock, environment.organization_id)
+    training_run = None
+    if training_run_name is not None:
+        training_run = join_or_create_training_run(
+            organization=environment.organization,
+            workspace=environment.workspace,
+            environment=environment,
+            name=training_run_name,
+            trains=RlTrainingRun.Trains.AGENT,
+            api_key=getattr(request, "org_api_key", None),
+            round_value=round_value,
+            checkpoint=checkpoint,
+        )
     secret = HostedHarnessSecret.no_workspace_objects.create(
         organization=environment.organization,
         name=f"{_POLICY_SECRET_PREFIX}{uuid.uuid4()}",
         encrypted_value=api_key,
     )
     endpoint = {"base_url": base_url, "secret": secret.name}
+    extra_metadata: dict[str, Any] = {
+        "policy_endpoint": endpoint,
+        # The key that started it: disabling or deleting it stops the run.
+        "rl_api_key_id": _key_id(request),
+    }
+    if training_run is not None:
+        extra_metadata["training_run_id"] = str(training_run.id)
+        extra_metadata["training_run"] = training_run.name
+    if round_value is not None:
+        extra_metadata["round"] = round_value
+    if checkpoint:
+        extra_metadata["checkpoint"] = checkpoint
     try:
         run, created = create_selected_harness_run(
             environment,
@@ -237,11 +275,7 @@ def start_run(
                 environment_version_id=lock.environment_version_id,
                 suite_version_id=lock.suite_version_id,
             ),
-            extra_metadata={
-                "policy_endpoint": endpoint,
-                # The key that started it: disabling or deleting it stops the run.
-                "rl_api_key_id": _key_id(request),
-            },
+            extra_metadata=extra_metadata,
         )
     except Exception:
         _forget_policy_key(environment.organization_id, secret.name)
@@ -305,6 +339,9 @@ def run_view(run: HostedHarnessJob) -> dict[str, Any]:
         "episodes": len(metadata.get("execution_manifest") or []),
         "policy": {"base_url": metadata["policy_endpoint"]["base_url"]},
         "state": run.state,
+        "training_run": metadata.get("training_run"),
+        "round": metadata.get("round"),
+        "checkpoint": metadata.get("checkpoint"),
     }
 
 

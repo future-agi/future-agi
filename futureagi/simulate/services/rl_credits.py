@@ -100,14 +100,19 @@ def hosted_execution_event_ids(
 
     result: dict[UUID, list[UUID]] = {}
     for execution in execution_list:
-        keys: list[str] = []
-        if getattr(execution, "execution_key", None):
-            keys.append(str(execution.execution_key))
-        source_scenario = getattr(execution, "source_scenario", None)
-        if source_scenario is not None and getattr(source_scenario, "scenario_key", None):
-            keys.append(str(source_scenario.scenario_key))
+        exec_key = getattr(execution, "execution_key", None)
+        if exec_key:
+            key = str(exec_key)
+        else:
+            source_scenario = getattr(execution, "source_scenario", None)
+            scenario_key = (
+                getattr(source_scenario, "scenario_key", None)
+                if source_scenario is not None
+                else None
+            )
+            key = str(scenario_key) if scenario_key else ""
         seen: list[UUID] = []
-        for key in keys:
+        if key:
             for eid in records_by_job_key.get((execution.job_id, key), ()):
                 if eid not in seen:
                     seen.append(eid)

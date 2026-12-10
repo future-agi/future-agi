@@ -809,10 +809,23 @@ def _speech_tool_for(playable: Playable) -> str:
 def open_session(request, playable: Playable) -> RlSession:
     """A session holds no sandbox until its first episode. An organization out of credits is
     refused here, before anything is made for it."""
+    from simulate.services.rl_training_runs import parse_attempt_labels
+
+    training_run_name, round_value, checkpoint = parse_attempt_labels(
+        training_run=request.headers.get("X-FI-Training-Run"),
+        round_value=request.headers.get("X-FI-Round"),
+        checkpoint=request.headers.get("X-FI-Checkpoint"),
+        training_run_present="X-FI-Training-Run" in request.headers,
+        round_present="X-FI-Round" in request.headers,
+        checkpoint_present="X-FI-Checkpoint" in request.headers,
+    )
     return open_session_for(
         playable,
         organization=request_organization(request),
         api_key=getattr(request, "org_api_key", None),
+        training_run_name=training_run_name,
+        round_value=round_value,
+        checkpoint=checkpoint,
     )
 
 
@@ -822,10 +835,16 @@ def open_session_for(
     organization,
     api_key,
     test_evaluation=None,
+    training_run_name: str | None = None,
+    round_value: int | None = None,
+    checkpoint: str = "",
 ) -> RlSession:
     """``open_session`` without a request: ``organization`` and ``api_key`` are the caller's.
     A blind test evaluation opens its trials' sessions with the key that started it, so the
     sweep's key and unlock checks stop them as they stop a trainer's."""
+    from simulate.models import RlTrainingRun
+    from simulate.services.rl_training_runs import join_or_create_training_run
+
     require_admissions_open()
     require_chat_environment(playable.lock)
     require_rl_usage(playable.lock, organization.id)
@@ -837,8 +856,26 @@ def open_session_for(
     else:
         # A ready environment belongs to no organization: the session is the caller's.
         workspace = getattr(key, "workspace", None)
+    training_run = None
+    if training_run_name is not None:
+        training_run = join_or_create_training_run(
+            organization=organization,
+            workspace=workspace,
+            environment=playable.lock.environment
+            if playable.lock is not None
+            else None,
+            suite_release=playable.suite_release if playable.lock is None else None,
+            name=training_run_name,
+            trains=RlTrainingRun.Trains.MODEL,
+            api_key=key,
+            round_value=round_value,
+            checkpoint=checkpoint,
+        )
     return RlSession.no_workspace_objects.create(
         test_evaluation=test_evaluation,
+        training_run=training_run,
+        round=round_value,
+        checkpoint=checkpoint,
         organization=organization,
         workspace=workspace,
         locked_version=playable.lock,
@@ -874,6 +911,7 @@ def session_of(request, session_id: str | None) -> RlSession:
                 "locked_version__suite_version",
                 "environment_release",
                 "suite_release__environment",
+                "training_run",
             ).filter(id=key, test_evaluation__isnull=True),
             "locked_version__environment_id",
         ).first()
@@ -1506,7 +1544,14 @@ def _boot(session_id) -> None:
         timeout=(10.0, BUILT_SERVE_SECONDS if built else 120.0),
     )
     # A fresh sandbox serves once, so its 409 "already serving" is never ours to accept.
-    served_body = served.json()
+    served_body: dict = {}
+    if served.status_code == 200:
+        try:
+            parsed = served.json()
+        except ValueError:
+            parsed = {}
+        if isinstance(parsed, dict):
+            served_body = parsed
     if served.status_code != 200 or served_body.get("environment") != name:
         from simulate.services.hosted_harness_diagnostics import (
             _redact,
@@ -1531,7 +1576,7 @@ def _boot(session_id) -> None:
             "sandbox_serve_failed", "the sandbox could not serve this lock", 503
         )
     if built_lock is not None:
-        unserved = served.json().get("unserved") or {}
+        unserved = served_body.get("unserved") or {}
         rl_built.remember_unserved(built_lock, unserved)
         if unserved:
             logger.info(
@@ -2302,6 +2347,11 @@ def session_view(session: RlSession) -> dict[str, Any]:
         "grading": grading or None,
         "cancel_reason": session.cancel_reason or None,
         "moves": session.moves or [],
+        "training_run": (
+            session.training_run.name if session.training_run is not None else None
+        ),
+        "round": session.round,
+        "checkpoint": session.checkpoint or None,
         "opened_at": session.created_at.isoformat() if session.created_at else None,
         "finished_at": session.finished_at.isoformat() if session.finished_at else None,
         "ended_at": session.ended_at.isoformat() if session.ended_at else None,
@@ -2361,6 +2411,7 @@ def rl_access(
         RlSession.no_workspace_objects.filter(
             locked_version__environment=environment, test_evaluation__isnull=True
         )
+        .select_related("training_run")
         .exclude(task="", state__in=(RlSession.State.CLOSED, RlSession.State.EXPIRED))
         .order_by("-created_at")[:50]
     )
@@ -2383,7 +2434,9 @@ def sessions_of(
     newest first, without their moves."""
     sessions = rl_scope(
         request,
-        RlSession.no_workspace_objects.filter(test_evaluation__isnull=True),
+        RlSession.no_workspace_objects.filter(
+            test_evaluation__isnull=True
+        ).select_related("training_run"),
         "locked_version__environment_id",
     )
     if env_name and READY_NAME_SEPARATOR in env_name:
