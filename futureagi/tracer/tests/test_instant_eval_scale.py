@@ -27,6 +27,10 @@ from tracer.services import instant_eval_summary as summary_service
 from tracer.services.instant_eval_answers import record_answer
 from tracer.views import instant_eval_scale
 
+# Django's own on_commit, kept before the ``started`` fixture makes every
+# callback run at once, for a test that checks when one runs.
+DJANGO_ON_COMMIT = transaction.on_commit
+
 ESTIMATE = "/tracer/instant-eval/estimate/"
 START = "/tracer/instant-eval/start/"
 SUMMARY = "/tracer/instant-eval/summary/"
@@ -2022,6 +2026,9 @@ def test_a_reap_records_answers_only_after_it_releases_the_task(
         "tracer.services.instant_eval_answers.record_answers",
         lambda task_id, ids: recorded.append(list(ids)),
     )
+    # ``started`` ran every on_commit callback at once for the run's setup;
+    # this test checks when the reap's callback runs, so commits defer again.
+    monkeypatch.setattr(transaction, "on_commit", DJANGO_ON_COMMIT)
 
     with django_capture_on_commit_callbacks(execute=True):
         with transaction.atomic():
