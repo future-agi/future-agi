@@ -2194,21 +2194,32 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     execution.updated_at = timezone.now()
                 except Exception as e:
                     logger.exception(f"Error for index {i}: {e}")
+                    from model_hub.utils.run_prompt_errors import (
+                        classify_safe_provider_error,
+                    )
+
+                    safe_error = classify_safe_provider_error(e) or "Failed to run prompt"
                     if not is_sdk:
                         ws_manager.send_error_message(
                             template_id=str(template.id),
                             version=execution.template_version,
-                            error="Failed to run prompt",
+                            error=safe_error,
                             result_index=i,
                             num_results=max_len,
                         )
                     if run_index is not None:
                         # Update specific index with error
-                        responses[i] = "Failed to run prompt"
+                        responses[i] = safe_error
+                        if safe_error != "Failed to run prompt":
+                            value_infos[i] = {"error": safe_error}
                     else:
                         # Append error for all indices
-                        responses.append("Failed to run prompt")
+                        responses.append(safe_error)
+                        if safe_error != "Failed to run prompt":
+                            value_infos.append({"error": safe_error})
                     execution.output = responses
+                    if safe_error != "Failed to run prompt":
+                        execution.metadata = value_infos
                     execution.is_draft = False
                     execution.updated_at = timezone.now()
 
@@ -4672,8 +4683,12 @@ def run_template_task(
         return result
     except Exception as e:
         logger.exception(f"error {e}")
+        from model_hub.utils.run_prompt_errors import classify_safe_provider_error
+
         template.status = StatusType.FAILED.value
 
-        template.error_message = "Failed to run prompt"
+        template.error_message = (
+            classify_safe_provider_error(e) or "Failed to run prompt"
+        )
         template.save()
         raise e

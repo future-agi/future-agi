@@ -1143,6 +1143,11 @@ class AgentccGatewayViewSet(GatewayAdminActionsMixin, ViewSet):
         try:
             if not self._ensure_org_config_pushed(client, str(org.id)):
                 return False
+            from agentcc.services.account_pool_persistence import (
+                rehydrate_org_account_pools,
+            )
+
+            rehydrate_org_account_pools(str(org.id), client=client)
         except Exception as e:
             _log_gateway_error("gateway_auto_sync_failed", e)
             return False

@@ -205,6 +205,7 @@ class AgentccOrgConfigViewSet(
                 # lock, as in every config write, so this cannot deadlock
                 # with update-config, which locks the org and then the policy.
                 lock_org(org.pk)
+                policy = None
                 if checks_map or raw_rules:
                     # Upsert a UI guardrails policy for this org
                     policy, _ = (

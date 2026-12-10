@@ -132,6 +132,7 @@ from model_hub.models.experiments import ExperimentDatasetTable, ExperimentsTabl
 from model_hub.models.optimize_dataset import OptimizeDataset
 from model_hub.models.run_prompt import PromptVersion, RunPrompter
 from model_hub.selectors.feedback import resolve_feedback_template_data
+from model_hub.services.gateway_provider_keys import get_gateway_provider_names
 from model_hub.serializers.catalog_queries import DatasetEvaluationsQuerySerializer
 from model_hub.serializers.contracts import (
     APPROVED_HUGGINGFACE_EMBEDDING_MODELS,
@@ -9585,11 +9586,13 @@ class GetEvalConfigView(APIView):
                 "kb_id": None,
                 "error_localizer": template.error_localizer_enabled,
                 "api_key_available": (
-                    True
-                    if ApiKey.objects.filter(
+                    ApiKey.objects.filter(
                         organization=organization, provider="openai"
                     ).exists()
-                    else False
+                    or "openai"
+                    in get_gateway_provider_names(
+                        getattr(organization, "id", organization)
+                    )
                 ),
             }
 
@@ -9750,11 +9753,13 @@ class GetEvalStructureView(APIView):
             "error_localizer": template.error_localizer_enabled,
             "choices": template.choices,
             "api_key_available": (
-                True
-                if ApiKey.objects.filter(
+                ApiKey.objects.filter(
                     organization=organization, provider="openai"
                 ).exists()
-                else False
+                or "openai"
+                in get_gateway_provider_names(
+                    getattr(organization, "id", organization)
+                )
             ),
         }
 
@@ -11638,10 +11643,10 @@ class GetProviderStatusView(APIView):
             providers = LiteLlmModelProvider.get_choices()
 
             # Get existing API keys for the organization
-            existing_keys = ApiKey.objects.filter(
-                organization=getattr(request, "organization", None)
-                or request.user.organization
+            organization = (
+                getattr(request, "organization", None) or request.user.organization
             )
+            existing_keys = ApiKey.objects.filter(organization=organization)
 
             # Create a dictionary for quick lookup of actual keys. A stored key
             # that holds a reference (such as os.environ/... or oidc/...)
@@ -11655,6 +11660,18 @@ class GetProviderStatusView(APIView):
                 }
                 for key in existing_keys
             }
+            from model_hub.services.gateway_provider_keys import (
+                get_gateway_provider_summaries,
+            )
+
+            workspace = getattr(request, "workspace", None)
+            gateway_keys = get_gateway_provider_summaries(
+                getattr(organization, "id", organization),
+                workspace_id=getattr(workspace, "id", None),
+            )
+            for gw_provider, gw_summary in gateway_keys.items():
+                if gw_provider not in existing_keys_dict:
+                    existing_keys_dict[gw_provider] = gw_summary
 
             # Format response with provider status
             provider_status = [

@@ -652,11 +652,14 @@ def detect_input_type(input_item: Any, *, video_type: str = "text") -> dict:
         try:
             # check for HTTP(S) URLs first — routed strictly through safe_fetch
             # (pinned IP, every redirect hop re-validated, bounded sniff bytes).
-            if isinstance(item, str) and item.startswith(("http://", "https://")):
+            if isinstance(item, str) and item.strip().lower().startswith(
+                ("http://", "https://")
+            ):
+                item_url = item.strip()
                 logger.info(" ----- HANDLING URL First Condition----- ")
                 try:
                     with safe_fetch(
-                        item,
+                        item_url,
                         method="GET",
                         timeout=_MEDIA_DOWNLOAD_TIMEOUT_SECONDS,
                         total_timeout=_MEDIA_DOWNLOAD_TIMEOUT_SECONDS,

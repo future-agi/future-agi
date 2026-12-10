@@ -345,6 +345,9 @@ write_secrets() { # fresh (0|1), distributed (0|1), project
   if (( fill_key == 1 )); then fill_secret INTEGRATION_ENCRYPTION_KEY gen_fernet_key; fi
   fill_secret AGENTCC_WEBHOOK_SECRET gen_secret
   fill_secret AGENTCC_ADMIN_TOKEN gen_secret local-dev-only-admin-token-replace-me
+  # Connected Accounts vault key (32 random bytes hex); persists across gateway
+  # restarts so OAuth tokens and custom OAuth app configs are never lost.
+  fill_secret GATEWAY_POOL_MASTER_KEY gen_secret
   # The app and the Hub checker read it on every start, so it is safe to fill
   # on any install; a check in flight is retried by the checker after a restart.
   fill_secret OMEGA_HUB_CHECKER_TOKEN gen_secret

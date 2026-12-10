@@ -157,7 +157,30 @@ class LiteLLMModelManager:
         self.credential_provider: str | None = None
         if organization_id:
             self._add_custom_models(organization_id)
+            self._add_gateway_discovered_models(organization_id)
         self._remove_failed_models()
+
+    def _add_gateway_discovered_models(self, organization_id):
+        if self.exclude_providers and "openrouter" in self.exclude_providers:
+            return
+        try:
+            from model_hub.services.gateway_provider_keys import (
+                get_gateway_openrouter_models,
+            )
+
+            discovered = get_gateway_openrouter_models(organization_id)
+        except Exception:
+            return
+        if not discovered:
+            return
+        existing = {m.get("model_name", "").lower() for m in self.models}
+        additions = [
+            entry
+            for entry in discovered
+            if entry["model_name"].lower() not in existing
+        ]
+        if additions:
+            self.models = [*self.models, *additions]
 
     def _add_custom_models(self, organization_id):
         custom_models = CustomAIModel.objects.filter(
@@ -418,23 +441,36 @@ class LiteLLMModelManager:
         api_key_entry = self._find_api_key_entry(
             organization_id, workspace_id, provider
         )
-        if api_key_entry is None:
-            return StoredCredentialLookup(False, None, provider, workspace_id)
+        plain_key = None
+        stored = None
+        if api_key_entry is not None:
+            if api_key_entry.key:
+                plain_key = api_key_entry.actual_key
+            else:
+                stored = api_key_entry.actual_json
+        else:
+            from model_hub.services.gateway_provider_keys import (
+                lookup_gateway_provider_credential,
+            )
 
-        if api_key_entry.key:
-            key = api_key_entry.actual_key
-            refuse_platform_values(key)
-            refuse_google_credential_other_than_a_service_account_key(provider, key)
-            refuse_model_without_its_own_key(provider, key)
-            key = stored_row_as_a_call_takes_it(key, provider)
+            plain_key, stored = lookup_gateway_provider_credential(
+                organization_id, provider, workspace_id=workspace_id
+            )
+
+        if plain_key:
+            refuse_platform_values(plain_key)
+            refuse_google_credential_other_than_a_service_account_key(
+                provider, plain_key
+            )
+            refuse_model_without_its_own_key(provider, plain_key)
+            plain_key = stored_row_as_a_call_takes_it(plain_key, provider)
             return StoredCredentialLookup(
                 True,
-                without_platform_identity_fields_at_any_depth(key),
+                without_platform_identity_fields_at_any_depth(plain_key),
                 provider,
                 workspace_id,
             )
 
-        stored = api_key_entry.actual_json
         if stored:
             refuse_platform_values(stored)
             refuse_google_credential_other_than_a_service_account_key(provider, stored)
@@ -453,7 +489,8 @@ class LiteLLMModelManager:
         model lists: the same custom-model match, the same ApiKey row choice
         (``_find_api_key_entry``, after the same default-workspace
         resolution) and the same non-empty test (``key``, else
-        ``actual_json``). Values are only tested, never returned."""
+        ``actual_json``), plus active AI Gateway BYOK provider credentials.
+        Values are only tested, never returned."""
         if not organization_id:
             return StoredCredentialIndex((), ())
         custom_model_names = CustomAIModel.objects.filter(
@@ -471,6 +508,13 @@ class LiteLLMModelManager:
             entry = self._find_api_key_entry(organization_id, workspace_id, provider)
             if entry is not None and (entry.key or entry.actual_json):
                 providers.add(provider)
+        from model_hub.services.gateway_provider_keys import (
+            get_gateway_provider_names,
+        )
+
+        providers.update(
+            get_gateway_provider_names(organization_id, workspace_id=workspace_id)
+        )
         return StoredCredentialIndex(custom_model_names, providers)
 
     def model_mode(self, model_name=None):

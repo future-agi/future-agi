@@ -2738,6 +2738,8 @@ class RetrieveRunPromptOptionsView(APIView):
                 getattr(organization, "pk", organization),
                 getattr(workspace, "pk", workspace),
             )
+            for shared_provider in stored.providers:
+                provider_has_key[shared_provider] = True
             managed_names = managed_model_names(
                 organization=organization,
                 workspace=workspace,
@@ -3015,6 +3017,7 @@ class LiteLLMModelListView(APIView):
         stored = model_manager.stored_credential_index(
             organization.id, getattr(workspace, "pk", workspace)
         )
+        valid_providers.update(stored.providers)
         managed_names = managed_model_names(
             organization=organization,
             workspace=workspace,
