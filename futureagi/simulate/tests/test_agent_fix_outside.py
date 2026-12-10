@@ -1749,6 +1749,137 @@ class TestBrief:
 
         assert body["blocked"]["code"] == "fix_attempts_used"
 
+    def test_populates_the_brief_while_an_epoch_is_active_and_keeps_submit_locked(
+        self, auth_client, coding_client, environment, both_failing
+    ):
+        previous = _attempt(both_failing, 1, held=[HELD], state=State.NO_IMPROVEMENT)
+        AgentFixRun.no_workspace_objects.filter(id=previous.id).update(
+            request={**previous.request, "locked_paths": ["prompts/system.md"]}
+        )
+        active = _fix_run(both_failing, state=State.RUNNING)
+
+        response = coding_client.get(
+            f"{EPOCHS}/coding-agent-brief/",
+            {"source_run_id": str(both_failing.test_execution_id)},
+        )
+        submitted = _submit(auth_client, both_failing)
+
+        assert response.status_code == 200, response.content
+        body = response.json()
+        assert body["blocked"]["code"] == "fix_run_active"
+        assert body["files"] == sorted(BASE)
+        assert body["locked_paths"] == ["prompts/system.md"]
+        assert [one["key"] for one in body["targets"]] == [SEEN]
+        assert [one["scenario_key"] for one in body["failures"]] == [SEEN]
+        assert HELD not in json.dumps(body)
+        assert "greeted" in body["instructions"]
+        assert (
+            f"fagi epoch submit --run {both_failing.test_execution_id}"
+            in body["instructions"]
+        )
+        assert (submitted.status_code, submitted.json()["error"]) == (
+            409,
+            "fix_run_active",
+        )
+        assert submitted.json()["fix_run_id"] == str(active.id)
+        assert submitted.json()["environment_id"] == str(environment.id)
+
+    def test_populates_the_brief_while_an_issue_epoch_baseline_is_measuring(
+        self, auth_client, user, environment, source_run
+    ):
+        made = create_transcript_import(
+            environment=environment,
+            transcripts=[
+                TranscriptInput("issue case", "text", "User: hello\nAgent: bye")
+            ],
+            production=True,
+            user=user,
+        )
+        AgentFixIssueJob.no_workspace_objects.create(
+            organization_id=environment.organization_id,
+            workspace_id=environment.workspace_id,
+            environment=environment,
+            evidence_import=made,
+            baseline_run=_run(environment, key="issue-base"),
+        )
+
+        response = auth_client.get(
+            f"{EPOCHS}/coding-agent-brief/",
+            {"source_run_id": str(source_run.test_execution_id)},
+        )
+        submitted = _submit(auth_client, source_run)
+
+        assert response.status_code == 200, response.content
+        body = response.json()
+        assert body["blocked"]["code"] == "issue_epoch_measuring"
+        assert body["files"] == sorted(BASE)
+        assert [one["key"] for one in body["targets"]] == [KEYS[0]]
+        assert [one["scenario_key"] for one in body["failures"]] == [KEYS[0]]
+        assert "refunded" in body["instructions"]
+        assert (submitted.status_code, submitted.json()["error"]) == (
+            409,
+            "issue_epoch_measuring",
+        )
+
+    def test_prefers_attempts_used_over_active_epoch_when_no_attempts_remain(
+        self, auth_client, source_run
+    ):
+        previous = None
+        for number in range(1, 5):
+            previous = _attempt(source_run, number, previous=previous)
+        _fix_run(source_run, state=State.RUNNING)
+
+        body = auth_client.get(
+            f"{EPOCHS}/coding-agent-brief/",
+            {"source_run_id": str(source_run.test_execution_id)},
+        ).json()
+
+        assert body["blocked"]["code"] == "fix_attempts_used"
+
+    def test_usage_limit_overrides_active_epoch_blocker(self, auth_client, source_run):
+        _fix_run(source_run, state=State.RUNNING)
+        with (
+            patch(
+                "simulate.selectors.agent_fix.check_harness_action",
+                return_value={"allowed": False, "reason": "AI credits are used up"},
+            ),
+            patch("simulate.selectors.agent_fix_outside.run_source_archive") as archive,
+        ):
+            body = auth_client.get(
+                f"{EPOCHS}/coding-agent-brief/",
+                {"source_run_id": str(source_run.test_execution_id)},
+            ).json()
+
+        assert body["blocked"] == {
+            "code": "usage_limit",
+            "message": "AI credits are used up",
+        }
+        assert (body["files"], body["targets"], body["failures"]) == ([], [], [])
+        archive.assert_not_called()
+
+    def test_tree_blocker_overrides_active_epoch_blocker(self, auth_client, source_run):
+        _fix_run(source_run, state=State.RUNNING)
+        with (
+            patch(
+                "simulate.selectors.agent_fix_outside.tree_blocker",
+                return_value=HostedHarnessError(
+                    "fix_tree_too_large", "Too many files", status_code=422
+                ),
+            ),
+            patch("simulate.selectors.agent_fix_outside.run_source_archive") as archive,
+        ):
+            body = auth_client.get(
+                f"{EPOCHS}/coding-agent-brief/",
+                {"source_run_id": str(source_run.test_execution_id)},
+            ).json()
+
+        assert body["blocked"] == {
+            "code": "fix_tree_too_large",
+            "message": "Too many files",
+        }
+        assert (body["files"], body["targets"], body["failures"]) == ([], [], [])
+        archive.assert_not_called()
+
 
 SHOWN_TIERS = ("static", "target")
 
