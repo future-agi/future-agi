@@ -1665,10 +1665,10 @@ def _forget_sandbox_for_retry(session_id) -> bool:
 
 
 def _boot(
-    session: RlSession | Any,
+    session: RlSession | uuid.UUID | str,
     provider: hosted_sandbox.SandboxRuntimeProvider | None = None,
 ) -> None:
-    if not hasattr(session, "state"):
+    if isinstance(session, (str, uuid.UUID)):
         session = RlSession.no_workspace_objects.select_related(
             "locked_version__environment",
             "locked_version__environment_version",
