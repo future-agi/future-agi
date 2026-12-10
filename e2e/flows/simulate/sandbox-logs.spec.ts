@@ -36,7 +36,7 @@ const versionLogsPath = (agentId: string, versionId: string) =>
 const BUILD_LOG_SUBTITLE = 'The last build of this environment';
 const BUILD_LOG_HINT = 'What the last build ran';
 const NO_SANDBOX_COPY = 'This run did not use a sandbox.';
-const LOAD_ERROR_COPY = 'Could not load sandbox logs. Try again.';
+const LOAD_ERROR_COPY = "Couldn't load the sandbox logs.";
 const VAPI_RUN_HOST_COPY =
   'Your agent runs on Vapi. Its own logs stay there; this covers the worlds and every call to it.';
 const VAPI_TRIAL_HOST_COPY = 'Its own logs stay in Vapi.';
@@ -109,7 +109,7 @@ test(
       browserChecks: [
         'More actions menu shows Build log with "What the last build ran" and opens LogsDrawer while fetching GET /simulate/api/harness-environments/<id>/logs/ (200 OK)',
         'LogsDrawer renders the build log toolbar (Search the log, Download, disabled First error) and the seeded Stage 1 step with its Completed stage_1 entry, with zero error alerts',
-        'Run detail Logs tab calls GET /simulate/v3/test-executions/<id>/sandbox-logs/ (200 OK), shows the Vapi host explanation line and All scenarios filter, and renders the honest "This run did not use a sandbox." state',
+        'Run detail Logs tab calls GET /simulate/v3/test-executions/<id>/sandbox-logs/ (200 OK), shows the Vapi host explanation line and no scenario filter, and renders the honest "This run did not use a sandbox." state',
         'Trial drawer Agent logs tab calls GET /simulate/v3/call-executions/<id>/sandbox-logs/ (200 OK) and renders the Vapi host note with "This run did not use a sandbox."',
         'zero HTTP 5xx responses occur during the browser flow',
       ],
@@ -247,12 +247,11 @@ test(
         await expect(page.getByText(VAPI_RUN_HOST_COPY, { exact: true })).toBeVisible({
           timeout: UI_READY,
         });
-        await expect(page.getByText('All scenarios', { exact: true })).toBeVisible({
-          timeout: UI_READY,
-        });
         await expect(page.getByText(NO_SANDBOX_COPY, { exact: true })).toBeVisible({
           timeout: UI_READY,
         });
+        // No log lines, so no scenario filter.
+        await expect(page.getByText('All scenarios', { exact: true })).toHaveCount(0);
         await expect(page.getByText(LOAD_ERROR_COPY)).toHaveCount(0);
       },
       { timeout: UI_READY },

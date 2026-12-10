@@ -124,6 +124,8 @@ export default function AgentReadingState({ agent }) {
       log={readingLog}
       loading={logsQuery.isLoading}
       error={logsQuery.error}
+      onRetry={logsQuery.refetch}
+      retrying={Boolean(logsQuery.isFetching)}
       title={readingLog?.title || `Reading ${newest.label}`}
       subtitle={
         isReading ? "Live while reading the agent" : `Version ${newest.label}`
