@@ -461,9 +461,7 @@ urlpatterns = [
     re_path(_RL + _RL_ENV + r"tasks/?$", TasksView.as_view(), name="rl-tasks"),
     re_path(_RL + _RL_ENV + r"tools/?$", ToolsView.as_view(), name="rl-tools"),
     re_path(
-        _RL
-        + _RL_ENV
-        + r"(?P<route>task_tools|prompt|call|checkpoint|trajectory)/?$",
+        _RL + _RL_ENV + r"(?P<route>task_tools|prompt|call|checkpoint|trajectory)/?$",
         EpisodeRelayView.as_view(),
         name="rl-episode",
     ),
