@@ -69199,13 +69199,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     AgentPromptOptimiserRun: {
-      required: [
-        "agent_optimiser",
-        "agent_optimiser_run",
-        "test_execution",
-        "optimiser_type",
-        "model",
-      ],
+      required: ["optimiser_type", "model"],
       type: "object",
       properties: {
         id: {
@@ -69218,16 +69212,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Agent optimiser",
           type: "string",
           format: "uuid",
+          readOnly: true,
         },
         agent_optimiser_run: {
           title: "Agent optimiser run",
           type: "string",
           format: "uuid",
+          readOnly: true,
         },
         test_execution: {
           title: "Test execution",
           type: "string",
           format: "uuid",
+          readOnly: true,
         },
         optimiser_type: {
           title: "Optimiser type",
@@ -69252,10 +69249,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Status",
           type: "string",
           enum: ["pending", "running", "completed", "failed"],
+          readOnly: true,
         },
         result: {
           title: "Result",
           type: "object",
+          readOnly: true,
           "x-nullable": true,
         },
         configuration: {
