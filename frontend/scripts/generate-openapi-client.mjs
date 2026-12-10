@@ -188,6 +188,7 @@ const EPOCH_NULLABLE_REFS = [
   "checked_version",
   "current_agent_version",
   "closed_by",
+  "queue",
 ];
 const AGENT_FIX_ISSUE_NULLABLE_REFS = {
   SimulationEvidenceCall: ["goals"],
@@ -241,6 +242,7 @@ const AGENT_FIX_ISSUE_NULLABLE_REFS = {
   // has no agent. An attempt's verdict has no ending or failure before it ends.
   AgentFixCodingAgentBrief: ["agent", "blocked"],
   AgentFixAttemptVerdict: ["failure"],
+  AgentFixQueue: [],
 };
 // A locked version's locker and unlocker, and a lock preview's refusal, are sent as null,
 // as is the ready release of a lock that takes no ready release's split.

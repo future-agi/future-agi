@@ -187,6 +187,10 @@ def temporal():
         patch(f"{runs}.cancel_hosted_harness_gateway_workflow") as cancel_run,
         patch(f"{fix_engine}.start_hosted_harness_gateway_workflow") as start_run,
         patch(f"{fix_engine}.require_harness_call_usage") as usage,
+        patch("simulate.services.agent_fix_sandbox.signal_agent_fix_admitted") as admit,
+        patch(
+            "simulate.services.agent_fix_sweep.signal_agent_fix_admitted"
+        ) as sweep_admit,
     ):
         yield SimpleNamespace(
             start=start,
@@ -194,6 +198,8 @@ def temporal():
             cancel_run=cancel_run,
             start_run=start_run,
             usage=usage,
+            admit=admit,
+            sweep_admit=sweep_admit,
         )
 
 
