@@ -112,7 +112,11 @@ export default function UploadDropZone({
           if (!mounted.current) return;
           setStage("idle");
           setFolder(null);
-          const result = { folder: stored, scanId: data.id };
+          const result = {
+            folder: stored,
+            scanId: data.id,
+            kind: stored.kind,
+          };
           if (movedOn.current) {
             setReady(result);
             return;

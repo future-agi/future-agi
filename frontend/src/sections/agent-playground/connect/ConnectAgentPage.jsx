@@ -32,7 +32,7 @@ import {
   hasConnectDraft,
   saveConnectDraft,
 } from "./connectDraft";
-import { FOLDER_KIND, uploadTitleFor } from "./uploadKind";
+import { FOLDER_KIND, scannedFolder, uploadTitleFor } from "./uploadKind";
 
 export default function ConnectAgentPage() {
   const navigate = useNavigate();
@@ -61,8 +61,11 @@ export default function ConnectAgentPage() {
   };
   // A folder dropped on the page is already uploaded and being read, so the
   // drawer opens with the agents it found listed under the folder.
-  const openScanned = ({ folder, scanId }) => {
-    saveConnectDraft({ stage: "pick", folder, scanId }, UPLOAD_SOURCE);
+  const openScanned = ({ folder, scanId, kind }) => {
+    saveConnectDraft(
+      { stage: "pick", folder: scannedFolder({ folder, kind }), scanId },
+      UPLOAD_SOURCE,
+    );
     setParams(withPrefill({ source: UPLOAD_SOURCE }));
   };
   const discard = () => {

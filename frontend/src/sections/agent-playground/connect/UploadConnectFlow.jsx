@@ -177,6 +177,7 @@ export default function UploadConnectFlow({
 
   const forgetUpload = (next) => {
     setFolder(next);
+    if (next) setSourceKind(kindOf(next));
     setScanFailed(null);
     setScanId(null);
     setPicked(null);
@@ -317,7 +318,7 @@ export default function UploadConnectFlow({
       onComplete({
         source,
         folderName: folder?.name || "",
-        sourceKind,
+        sourceKind: folder ? kindOf(folder) : sourceKind,
         entry: chosenEntry,
         envNames,
         requiredEnvNames: scanRequiredEnvNames,

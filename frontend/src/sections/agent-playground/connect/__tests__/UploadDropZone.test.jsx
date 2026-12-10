@@ -73,6 +73,7 @@ describe("UploadDropZone", () => {
         sourceId: "src-1",
       },
       scanId: "scan-1",
+      kind: "folder",
     });
   });
 
@@ -219,6 +220,7 @@ describe("UploadDropZone", () => {
         sourceId: "src-1",
       },
       scanId: "scan-1",
+      kind: "folder",
     });
     expect(screen.queryByTestId("connect-upload-ready")).toBeNull();
   });

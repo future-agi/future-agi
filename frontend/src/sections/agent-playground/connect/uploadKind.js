@@ -3,8 +3,18 @@ import { fData } from "src/utils/format-number";
 export const FOLDER_KIND = "folder";
 export const ZIP_KIND = "zip";
 
+export const kindFromName = (name) =>
+  /\.zip$/i.test(name || "") ? ZIP_KIND : FOLDER_KIND;
+
 export const kindOf = (item) =>
-  item?.kind === ZIP_KIND ? ZIP_KIND : FOLDER_KIND;
+  item?.kind === ZIP_KIND || item?.kind === FOLDER_KIND
+    ? item.kind
+    : kindFromName(item?.name);
+
+export const scannedFolder = ({ folder, kind }) => ({
+  ...folder,
+  kind: kind || kindOf(folder),
+});
 
 export const uploadTitleFor = (kind) =>
   kind === ZIP_KIND ? "Upload a ZIP" : "Upload a folder";

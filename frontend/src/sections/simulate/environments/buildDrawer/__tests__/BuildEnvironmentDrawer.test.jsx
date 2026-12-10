@@ -940,6 +940,26 @@ describe("BuildEnvironmentDrawer setup", () => {
     ).toBeEnabled();
   });
 
+  it("titles a restored ZIP upload with no kind Upload a ZIP", () => {
+    sessionStorage.setItem(
+      "environments.build.upload.form",
+      JSON.stringify({
+        picked: {
+          folderName: "data-analyst-agent.zip",
+          source: { archive_artifact_id: "archive-1" },
+          entry: "agent.py",
+          envNames: [],
+          name: "Support",
+        },
+        form: { name: "Support" },
+      }),
+    );
+    render({ way: "upload" });
+    expect(screen.getByText("Upload a ZIP")).toBeInTheDocument();
+    expect(screen.queryByText("Upload a folder or ZIP")).toBeNull();
+    expect(screen.getByText("data-analyst-agent.zip")).toBeInTheDocument();
+  });
+
   it("starts a way afresh when it is picked from the list", () => {
     sessionStorage.setItem(
       "environments.build.vapi.form",

@@ -626,6 +626,22 @@ describe("ConnectAgentPage", () => {
     ).toBeInTheDocument();
   });
 
+  it("titles the drawer Upload a ZIP for a restored ZIP draft that has no kind", async () => {
+    sessionStorage.clear();
+    sessionStorage.setItem(
+      "agents.connect.upload.draft",
+      JSON.stringify({
+        stage: "pick",
+        folder: { name: "data-analyst-agent.zip", sourceId: "src-zip" },
+        scanId: "scan-zip",
+      }),
+    );
+    renderPage("/dashboard/agents/connect?source=upload");
+
+    expect(await screen.findByText("Upload a ZIP")).toBeInTheDocument();
+    expect(screen.getByText("data-analyst-agent.zip")).toBeInTheDocument();
+  });
+
   it("connects Vapi and Retell AI as hosted platforms, nothing coming soon", () => {
     renderPage();
 

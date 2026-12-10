@@ -12,7 +12,10 @@ import {
   shownEnvValues,
 } from "src/sections/agent-playground/connect/connectDraft";
 import { CONNECTED_AGENTS_PATH } from "src/sections/agent-playground/agentsTabs";
-import { uploadTitleFor } from "src/sections/agent-playground/connect/uploadKind";
+import {
+  kindOf,
+  uploadTitleFor,
+} from "src/sections/agent-playground/connect/uploadKind";
 import usePanelBuild from "../../hooks/usePanelBuild";
 import { buildDraftKey, readBuildDraft, saveBuildDraft } from "../buildDraft";
 import { DEFAULT_SCENARIOS } from "../../panels/scenarioCountRules";
@@ -155,7 +158,11 @@ export default function ConnectCodeForm({
   }, [picked, onBackStep, layerAt]);
 
   const titleKind =
-    kind === "upload" ? (picked ? picked.sourceKind : flowKind) : null;
+    kind === "upload"
+      ? picked
+        ? kindOf({ kind: picked.sourceKind, name: picked.folderName })
+        : flowKind
+      : null;
   useEffect(() => {
     if (!titleKind || !onTitle || layerAt == null) return undefined;
     onTitle(layerAt, uploadTitleFor(titleKind));
