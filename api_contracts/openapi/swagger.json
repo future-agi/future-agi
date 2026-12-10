@@ -86959,6 +86959,42 @@
                 }
             ]
         },
+        "/simulate/api/rl/v1/training_runs/finish/": {
+            "post": {
+                "operationId": "simulate_api_rl_v1_training_runs_finish_create",
+                "description": "Mark a labelled training run finished and optionally start its held-out evaluation.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/RlTrainingRunFinishRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RlTrainingRunFinish"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/simulate/api/run-policy/": {
             "get": {
                 "operationId": "simulate_api_run-policy_list",
@@ -231060,6 +231096,21 @@
                 },
                 "policy": {
                     "$ref": "#/definitions/RlPolicy"
+                },
+                "training_run": {
+                    "title": "Training run",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "round": {
+                    "title": "Round",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "checkpoint": {
+                    "title": "Checkpoint",
+                    "type": "string",
+                    "x-nullable": true
                 }
             }
         },
@@ -231126,6 +231177,23 @@
                     "title": "State",
                     "type": "string",
                     "minLength": 1
+                },
+                "training_run": {
+                    "title": "Training run",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "round": {
+                    "title": "Round",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "checkpoint": {
+                    "title": "Checkpoint",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 }
             }
         },
@@ -231343,6 +231411,83 @@
                     "title": "State",
                     "type": "string",
                     "minLength": 1
+                },
+                "training_run": {
+                    "title": "Training run",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "round": {
+                    "title": "Round",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "checkpoint": {
+                    "title": "Checkpoint",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "RlTrainingRunFinishRequest": {
+            "required": [
+                "training_run"
+            ],
+            "type": "object",
+            "properties": {
+                "training_run": {
+                    "title": "Training run",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1
+                },
+                "env_name": {
+                    "title": "Env name",
+                    "type": "string"
+                },
+                "checkpoint": {
+                    "title": "Checkpoint",
+                    "type": "string",
+                    "maxLength": 128,
+                    "x-nullable": true
+                },
+                "trials": {
+                    "title": "Trials",
+                    "type": "integer",
+                    "default": 1,
+                    "maximum": 3,
+                    "minimum": 1
+                },
+                "policy": {
+                    "$ref": "#/definitions/RlEvaluationPolicy"
+                }
+            }
+        },
+        "RlTrainingRunFinish": {
+            "required": [
+                "training_run",
+                "state",
+                "evaluation_id"
+            ],
+            "type": "object",
+            "properties": {
+                "training_run": {
+                    "title": "Training run",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "evaluation_id": {
+                    "title": "Evaluation id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 }
             }
         },

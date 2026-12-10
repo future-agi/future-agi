@@ -43086,6 +43086,9 @@ export interface RlRunRequestApi {
    */
   trials?: number;
   policy: RlPolicyApi;
+  training_run?: string;
+  round?: number;
+  checkpoint?: string;
 }
 
 export interface RlPolicyViewApi {
@@ -43105,6 +43108,11 @@ export interface RlRunApi {
   policy: RlPolicyViewApi;
   /** @minLength 1 */
   state: string;
+  /** @minLength 1 */
+  training_run?: string;
+  round?: number;
+  /** @minLength 1 */
+  checkpoint?: string;
 }
 
 export interface RlProvenanceApi {
@@ -43166,6 +43174,36 @@ export interface RlRunEpisodesApi {
   policy: RlPolicyViewApi;
   /** @minLength 1 */
   state: string;
+  /** @minLength 1 */
+  training_run?: string;
+  round?: number;
+  /** @minLength 1 */
+  checkpoint?: string;
+}
+
+export interface RlTrainingRunFinishRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  training_run: string;
+  env_name?: string;
+  /** @maxLength 128 */
+  checkpoint?: string;
+  /**
+   * @minimum 1
+   * @maximum 3
+   */
+  trials?: number;
+  policy?: RlEvaluationPolicyApi;
+}
+
+export interface RlTrainingRunFinishApi {
+  /** @minLength 1 */
+  training_run: string;
+  /** @minLength 1 */
+  state: string;
+  evaluation_id: string;
 }
 
 export interface SimulationRunPolicyApi {

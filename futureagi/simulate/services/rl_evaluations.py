@@ -343,6 +343,7 @@ def start_evaluation(
         if request is not None
         else SimpleNamespace(
             organization=organization,
+            workspace=workspace,
             org_api_key=api_key,
             user=started_by,
             headers={},
@@ -501,19 +502,30 @@ def _launch_hosted(
                     "base_url": evaluation.policy_base_url,
                     "secret": evaluation.policy_secret,
                 },
-                "rl_api_key_id": rl_runs._key_id(request),
+                "rl_api_key_id": (
+                    str(evaluation.api_key_id)
+                    if evaluation.api_key_id
+                    else (rl_runs._key_id(request) if request is not None else None)
+                ),
                 "rl_test_eval": str(evaluation.id),
             },
             apply_policy=True,
         )
         retry = run.payload["retry"]
+        public_base = getattr(settings, "HARNESS_PUBLIC_BASE_URL", "")
+        if not public_base:
+            if request is None or not hasattr(request, "build_absolute_uri"):
+                fail_unscheduled_run(run)
+                raise _refuse(
+                    "scheduler_unavailable",
+                    "HARNESS_PUBLIC_BASE_URL is not configured.",
+                    503,
+                )
+            public_base = request.build_absolute_uri("/")
         try:
             start_hosted_harness_gateway_workflow(
                 str(run.id),
-                (
-                    getattr(settings, "HARNESS_PUBLIC_BASE_URL", "")
-                    or request.build_absolute_uri("/")
-                ).rstrip("/"),
+                public_base.rstrip("/"),
                 retry["max_infrastructure_attempts"],
                 retry["initial_backoff_seconds"],
                 retry["max_backoff_seconds"],

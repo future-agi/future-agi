@@ -182,88 +182,90 @@ def finish_training_run(request, body: Mapping[str, Any]) -> dict[str, Any]:
             status_code=404,
         )
 
-    update_fields: list[str] = []
-    if checkpoint and checkpoint != run.last_checkpoint:
-        run.last_checkpoint = checkpoint
-        update_fields.append("last_checkpoint")
-    if run.state != RlTrainingRun.State.FINISHED:
-        run.state = RlTrainingRun.State.FINISHED
-        run.finished_at = timezone.now()
-        update_fields.extend(["state", "finished_at"])
-    if update_fields:
-        run.save(update_fields=[*update_fields, "updated_at"])
-
     policy = body.get("policy")
-    if policy is None:
-        existing_eval = (
-            RlEvaluation.no_workspace_objects.filter(training_run=run)
-            .order_by("-created_at")
-            .first()
+    checkpoint_id = checkpoint or run.last_checkpoint
+    resolved_env_name = ""
+    if policy is not None:
+        if not checkpoint_id:
+            raise _label_invalid("checkpoint is required when policy is provided.")
+        if run.environment is not None:
+            from simulate.models import HarnessLockedVersion
+
+            active_lock = (
+                HarnessLockedVersion.no_workspace_objects.filter(
+                    environment=run.environment, unlocked_at__isnull=True
+                )
+                .select_related("environment", "environment_version", "suite_version")
+                .order_by("-locked_at")
+                .first()
+            )
+            if active_lock is not None:
+                resolved_env_name = rl_sessions.Playable.of(
+                    active_lock
+                ).public_name or environment_name(run.environment)
+            else:
+                resolved_env_name = environment_name(run.environment)
+        elif run.suite_release is not None:
+            resolved_env_name = (
+                f"{run.suite_release.environment.name}"
+                f"{rl_sessions.READY_NAME_SEPARATOR}"
+                f"{run.suite_release.name}"
+            )
+        else:
+            raise HostedHarnessError(
+                "training_run_not_found",
+                f"Training run '{name}' has no environment.",
+                status_code=404,
+            )
+
+    with transaction.atomic():
+        update_fields: list[str] = []
+        if checkpoint and checkpoint != run.last_checkpoint:
+            run.last_checkpoint = checkpoint
+            update_fields.append("last_checkpoint")
+        if run.state != RlTrainingRun.State.FINISHED:
+            run.state = RlTrainingRun.State.FINISHED
+            run.finished_at = timezone.now()
+            update_fields.extend(["state", "finished_at"])
+        if update_fields:
+            run.save(update_fields=[*update_fields, "updated_at"])
+
+        if policy is None:
+            existing_eval = (
+                RlEvaluation.no_workspace_objects.filter(training_run=run)
+                .order_by("-created_at")
+                .first()
+            )
+            return {
+                "training_run": run.name,
+                "state": run.state,
+                "evaluation_id": str(existing_eval.id)
+                if existing_eval is not None
+                else None,
+            }
+
+        evaluation, _ = rl_evaluations.start_evaluation(
+            {
+                "env_name": resolved_env_name,
+                "checkpoint_id": checkpoint_id,
+                "mode": rl_evaluations.POLICY_ONLY,
+                "policy": policy,
+                "trials": body.get("trials", 1),
+            },
+            organization=organization,
+            workspace=key_workspace,
+            api_key=key,
+            training_run=run,
+            auto_started=True,
+            idempotency_key=request.headers.get("Idempotency-Key", "").strip() or None,
+            env_name=resolved_env_name,
+            request=request,
         )
         return {
             "training_run": run.name,
             "state": run.state,
-            "evaluation_id": str(existing_eval.id)
-            if existing_eval is not None
-            else None,
+            "evaluation_id": str(evaluation.id),
         }
-
-    checkpoint_id = checkpoint or run.last_checkpoint
-    if not checkpoint_id:
-        raise _label_invalid("checkpoint is required when policy is provided.")
-
-    if run.environment is not None:
-        from simulate.models import HarnessLockedVersion
-
-        active_lock = (
-            HarnessLockedVersion.no_workspace_objects.filter(
-                environment=run.environment, unlocked_at__isnull=True
-            )
-            .select_related("environment", "environment_version", "suite_version")
-            .order_by("-locked_at")
-            .first()
-        )
-        if active_lock is not None:
-            resolved_env_name = rl_sessions.Playable.of(
-                active_lock
-            ).public_name or environment_name(run.environment)
-        else:
-            resolved_env_name = environment_name(run.environment)
-    elif run.suite_release is not None:
-        resolved_env_name = (
-            f"{run.suite_release.environment.name}"
-            f"{rl_sessions.READY_NAME_SEPARATOR}"
-            f"{run.suite_release.name}"
-        )
-    else:
-        raise HostedHarnessError(
-            "training_run_not_found",
-            f"Training run '{name}' has no environment.",
-            status_code=404,
-        )
-
-    evaluation, _ = rl_evaluations.start_evaluation(
-        {
-            "env_name": resolved_env_name,
-            "checkpoint_id": checkpoint_id,
-            "mode": rl_evaluations.POLICY_ONLY,
-            "policy": policy,
-            "trials": body.get("trials", 1),
-        },
-        organization=organization,
-        workspace=key_workspace,
-        api_key=key,
-        training_run=run,
-        auto_started=True,
-        idempotency_key=request.headers.get("Idempotency-Key", "").strip() or None,
-        env_name=resolved_env_name,
-        request=request,
-    )
-    return {
-        "training_run": run.name,
-        "state": run.state,
-        "evaluation_id": str(evaluation.id),
-    }
 
 
 __all__ = [

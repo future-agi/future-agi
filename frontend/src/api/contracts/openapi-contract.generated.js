@@ -46581,6 +46581,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/simulate/api/rl/v1/training_runs/finish/": {
+      post: {
+        operationId: "simulate_api_rl_v1_training_runs_finish_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/RlTrainingRunFinishRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/RlTrainingRunFinish",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/api/run-policy/": {
       get: {
         operationId: "simulate_api_run-policy_list",
@@ -108181,6 +108200,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
         },
+        training_run: {
+          title: "Training run",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        round: {
+          title: "Round",
+          type: "integer",
+          "x-nullable": true,
+        },
+        checkpoint: {
+          title: "Checkpoint",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
       },
     },
     RlRunEpisodes: {
@@ -108236,6 +108272,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
         },
+        training_run: {
+          title: "Training run",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        round: {
+          title: "Round",
+          type: "integer",
+          "x-nullable": true,
+        },
+        checkpoint: {
+          title: "Checkpoint",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
       },
     },
     RlRunRequest: {
@@ -108263,6 +108316,75 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         policy: {
           $ref: "#/definitions/RlPolicy",
+        },
+        training_run: {
+          title: "Training run",
+          type: "string",
+          "x-nullable": true,
+        },
+        round: {
+          title: "Round",
+          type: "integer",
+          "x-nullable": true,
+        },
+        checkpoint: {
+          title: "Checkpoint",
+          type: "string",
+          "x-nullable": true,
+        },
+      },
+    },
+    RlTrainingRunFinish: {
+      required: ["training_run", "state", "evaluation_id"],
+      type: "object",
+      properties: {
+        training_run: {
+          title: "Training run",
+          type: "string",
+          minLength: 1,
+        },
+        state: {
+          title: "State",
+          type: "string",
+          minLength: 1,
+        },
+        evaluation_id: {
+          title: "Evaluation id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+      },
+    },
+    RlTrainingRunFinishRequest: {
+      required: ["training_run"],
+      type: "object",
+      properties: {
+        training_run: {
+          title: "Training run",
+          type: "string",
+          maxLength: 128,
+          minLength: 1,
+        },
+        env_name: {
+          title: "Env name",
+          type: "string",
+        },
+        checkpoint: {
+          title: "Checkpoint",
+          type: "string",
+          maxLength: 128,
+          "x-nullable": true,
+        },
+        trials: {
+          title: "Trials",
+          type: "integer",
+          default: 1,
+          maximum: 3,
+          minimum: 1,
+        },
+        policy: {
+          $ref: "#/definitions/RlEvaluationPolicy",
         },
       },
     },
