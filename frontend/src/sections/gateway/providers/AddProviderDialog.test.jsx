@@ -1711,13 +1711,39 @@ describe("AddProviderDialog model discovery", () => {
     });
     await waitFor(() => expect(fetchMutate).toHaveBeenCalledTimes(1));
 
+    // The same address spelled differently, which on its own lists again with
+    // the stored key, so only the format change can be what stops it here.
     fireEvent.change(screen.getByLabelText("API Path Prefix"), {
-      target: { value: "/v2" },
+      target: { value: "v1/" },
     });
     await userEvent.click(
       screen.getByRole("combobox", { name: /^API Format/ }),
     );
     await userEvent.click(screen.getByRole("option", { name: "anthropic" }));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 900)));
+
+    expect(fetchMutate).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not list with the stored key after a prefix edit and a new base URL", async () => {
+    // A by-name fetch lists at the saved base URL, so it would show that
+    // host's models under the new one, where the key is needed again anyway.
+    renderEditDialogFor("my-proxy", {
+      base_url: "https://proxy.example.test",
+      api_format: "openai",
+      api_path_prefix: "/v1",
+      models: ["sonar"],
+    });
+    await waitFor(() => expect(fetchMutate).toHaveBeenCalledTimes(1));
+
+    // The same address spelled differently, which on its own lists again with
+    // the stored key, so only the base URL change can be what stops it here.
+    fireEvent.change(screen.getByLabelText("API Path Prefix"), {
+      target: { value: "v1/" },
+    });
+    fireEvent.change(screen.getByLabelText(/^Base URL/), {
+      target: { value: "https://other-proxy.example.test" },
+    });
     await act(() => new Promise((resolve) => setTimeout(resolve, 900)));
 
     expect(fetchMutate).toHaveBeenCalledTimes(1);
