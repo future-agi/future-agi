@@ -83,6 +83,8 @@ class TestExecutionWorkflow:
     4. FINALIZING: Update status, trigger post-processing
     """
 
+    __test__ = False
+
     def __init__(self):
         self._status = "PENDING"
         self._test_execution_id: Optional[str] = None

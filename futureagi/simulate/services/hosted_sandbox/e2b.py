@@ -15,6 +15,7 @@ from .base import (
     SandboxCommandStep,
     SandboxExecResult,
     SandboxFileNotFoundError,
+    SandboxIsolationUnavailable,
     SandboxLaunchSpec,
     SandboxNotFoundError,
     SandboxPreview,
@@ -76,14 +77,20 @@ class E2BFilesystem:
     def download_file_stream(
         self, path: str, timeout: int | None = None
     ) -> Iterator[bytes]:
-        with _call(
-            self._sandbox.files.read,
-            path,
-            format="stream",
-            request_timeout=timeout,
-            user=self._os_user,
-        ) as reader:
-            yield from reader
+        # Translated as download_file does, whether the read fails as it opens or
+        # part way, so a missing file reads as missing here too.
+        try:
+            with self._sandbox.files.read(
+                path, format="stream", request_timeout=timeout, user=self._os_user
+            ) as reader:
+                yield from reader
+        except Exception as exc:
+            if _is_file_not_found(exc):
+                raise SandboxFileNotFoundError(str(exc)) from exc
+            translated = _translate_error(exc)
+            if translated is None:
+                raise
+            raise translated from exc
 
 
 class E2BProcess:
@@ -143,6 +150,10 @@ class E2BProcess:
         self, _session_id: str, request: SandboxCommandRequest
     ) -> SandboxCommand:
         if not request.run_async:
+            if request.require_isolation:
+                raise SandboxIsolationUnavailable(
+                    "synchronous session commands cannot isolate"
+                )
             result = self.exec(request.command, env=request.env)
             return SandboxCommand(
                 cmd_id=uuid.uuid4().hex,
@@ -156,6 +167,8 @@ class E2BProcess:
         if request.steps:
             isolate = self.exec(f"test -f {self._ISOLATION_MARKER}").exit_code == 0
             if not isolate:
+                if request.require_isolation:
+                    raise SandboxIsolationUnavailable("isolation marker missing")
                 # An image the platform expects to isolate: one without the marker is a pin moved back.
                 logger.warning(
                     "hosted_isolation_marker_missing",

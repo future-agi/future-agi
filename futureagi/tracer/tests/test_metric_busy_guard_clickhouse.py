@@ -1,5 +1,10 @@
 # ruff: noqa: F811 -- shared isolated PG/CH fixtures
-"""Busy-slot acceptance with real PG/CH and the unchanged real pass deadline."""
+"""Busy-slot acceptance with real PG/CH and the real pass deadline and margin.
+
+Only the pass clock is injected (``lease.ticker``), never the deadline or the
+margin. Each case fixes its branch, so it does not depend on how fast the
+runner is.
+"""
 
 import json
 from datetime import UTC, datetime, timedelta
@@ -22,9 +27,19 @@ from tracer.tests.test_derived_metric_publication_clickhouse import (  # noqa: F
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("owners", [3200, 1601])
+@pytest.mark.parametrize(
+    ("owners", "pauses"),
+    [
+        # Every dense pass reaches the soft deadline after its first capture, so
+        # three passes yield with no progress and the project pauses.
+        pytest.param(3200, True, id="3200"),
+        # The pass clock never moves, so no pass reaches the soft deadline: dense
+        # work finishes in one pass and must not pause.
+        pytest.param(1601, False, id="1601"),
+    ],
+)
 def test_dense_mixed_work_is_bounded_without_false_pause(
-    owners, publication_store, workspace, observe_project, user
+    owners, pauses, publication_store, workspace, observe_project, user
 ):
     assert PASS_SECONDS == 540
     assert refresh.pass_soft_margin_seconds() == 200
@@ -39,15 +54,25 @@ def test_dense_mixed_work_is_bounded_without_false_pause(
         "settle_minutes": 1,
     }
 
-    def writer_for(lease):
-        lease.deadline = monotonic() + PASS_SECONDS
-        return refresh.RefreshWriter(
+    def writer_for(lease, *, dense=False):
+        start = monotonic()
+        lease.deadline = start + PASS_SECONDS
+        writer = refresh.RefreshWriter(
             lease,
             ClickHousePublicationStore(publication_store.client, lease=lease),
             org_id=scope.organization,
             workspace_id=scope.workspace,
             retention_days=lambda: 90,
         )
+        if dense:
+            # Soft deadline = pass deadline - margin. The pause case jumps the
+            # pass clock past it once a capture has run (so the pass did real
+            # work, then yields); the other case freezes the clock.
+            jump = PASS_SECONDS - refresh.pass_soft_margin_seconds() + 1
+            lease.ticker = lambda: (
+                start + (jump if pauses and getattr(writer, "pass_captures", 0) else 0)
+            )
+        return writer
 
     with project_lease(scope.project, holder="guard-initial") as lease:
         writer = writer_for(lease)
@@ -65,7 +90,7 @@ def test_dense_mixed_work_is_bounded_without_false_pause(
     began = monotonic()
     for number in range(busy_guard.max_yields()):
         with project_lease(scope.project, holder="guard-dense") as lease:
-            writer = writer_for(lease)
+            writer = writer_for(lease, dense=True)
             before = busy_guard.frontier(
                 MetricProjectRefresh.for_project(scope.project)
             )
@@ -81,7 +106,7 @@ def test_dense_mixed_work_is_bounded_without_false_pause(
             break
         assert state.busy_yields == number + 1
         assert bool(state.paused_reason) == (number + 1 == busy_guard.max_yields())
-    assert owners != 1601 or state.watermark_ns == 2
+    assert bool(state.paused_reason) == pauses
     print(
         "BUSY_DENSE "
         + json.dumps(
@@ -95,8 +120,8 @@ def test_dense_mixed_work_is_bounded_without_false_pause(
         ),
         flush=True,
     )
-    if state.paused_reason:
-        assert owners == 3200 and state.paused_reason == "too_busy"
+    if pauses:
+        assert state.paused_reason == "too_busy"
         assert state.head_manifest_id == head.id and state.watermark_ns == 1
         # All bounded attempts ran real work. The prior cut remains untouched.
         latest = MetricRefreshAttempt.objects.filter(project_id=scope.project).latest(
@@ -139,7 +164,7 @@ def test_dense_mixed_work_is_bounded_without_false_pause(
                 for session, source in initial_truth.items()
             ]
     else:
-        assert not state.paused_reason
+        assert not state.paused_reason and state.busy_yields == 0
         assert state.head_manifest_id != head.id and state.watermark_ns == 2
         assert _truth_check(
             publication_store,

@@ -172,12 +172,18 @@ const ProviderConfigView = ({ config, orgConfig, gatewayId }) => {
           )
         }
       />
-      <AddProviderDialog
-        open={Boolean(editTarget)}
-        onClose={() => setEditTarget(null)}
-        gatewayId={gatewayId}
-        provider={editTarget}
-      />
+      {/* Mounted while a provider is edited, one editor per provider, so a
+          save still in flight, and a weight correction its refusal asks
+          for, never reach the editor of another provider. */}
+      {editTarget ? (
+        <AddProviderDialog
+          key={`${editTarget.name}@${gatewayId}`}
+          open
+          onClose={() => setEditTarget(null)}
+          gatewayId={gatewayId}
+          provider={editTarget}
+        />
+      ) : null}
     </Stack>
   );
 };

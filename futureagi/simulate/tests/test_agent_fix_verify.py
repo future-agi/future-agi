@@ -481,12 +481,12 @@ class TestAdvanceVerifyChange:
         assert advance_verify_change(str(fix_run.id)) is True
         fix_run.refresh_from_db()
         cand = fix_run.candidates.get()
-        assert fix_run.state == AgentFixRun.State.NO_IMPROVEMENT
-        assert cand.verdict["accepted"] is False
-        assert any(
-            t["name"] == "held-back" and t["status"] == "failed"
-            for t in cand.verdict["tiers"]
-        )
+        assert fix_run.state == AgentFixRun.State.FAILED
+        assert fix_run.failure is not None
+        assert fix_run.failure["code"] == "fix_verify_unjudged"
+        assert "held-back 0/1 judged" in fix_run.failure["message"]
+        assert cand.verdict is None
+        assert cand.outcome == CandidateOutcome.PENDING.value
 
     def test_fails_closed_on_unjudged_must_pass(self, environment, source_run, user):
         # Unlocked source_run: KEYS[0] failed (target), KEYS[1] passed (must-pass)

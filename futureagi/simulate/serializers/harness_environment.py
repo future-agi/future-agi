@@ -153,10 +153,13 @@ class HarnessEnvironmentRenameSerializer(serializers.Serializer):
 class AgentVersionRefSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     version_number = serializers.IntegerField()
+    ref = serializers.CharField(required=False, allow_null=True)
+    commit_sha = serializers.CharField(required=False, allow_null=True)
 
 
-class EnvironmentVersionRefSerializer(AgentVersionRefSerializer):
-    pass
+class EnvironmentVersionRefSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    version_number = serializers.IntegerField()
 
 
 class HarnessEnvironmentFieldsSerializer(serializers.Serializer):
@@ -922,6 +925,13 @@ class HarnessEnvironmentWorkerSerializer(serializers.Serializer):
     process = serializers.CharField(required=False, allow_blank=True)
 
 
+class DesignUntestableRuleSerializer(serializers.Serializer):
+    id = serializers.CharField(allow_blank=True, required=False, default="")
+    text = serializers.CharField()
+    reason = serializers.CharField(allow_blank=True)
+    removed = serializers.BooleanField(required=False, default=False)
+
+
 class HarnessEnvironmentContractSerializer(serializers.Serializer):
     """The agent contract as ALK wrote it, passed through, plus how it was built.
 
@@ -961,6 +971,9 @@ class HarnessEnvironmentContractSerializer(serializers.Serializer):
         child=serializers.CharField(), required=False, allow_null=True
     )
     hard_constraint_details = HarnessEnvironmentContractItemSerializer(
+        many=True, required=False, allow_null=True
+    )
+    untestable_rules = DesignUntestableRuleSerializer(
         many=True, required=False, allow_null=True
     )
     runtime = serializers.JSONField(required=False, allow_null=True)
@@ -1271,6 +1284,8 @@ class HarnessEnvironmentSettingsSerializer(serializers.Serializer):
         help_text="Decimal string preserving the full internal integer seed without JavaScript precision loss.",
     )
     enable_tool_evaluation = serializers.BooleanField()
+    allow_production_scenarios = serializers.BooleanField(required=False, default=True)
+    workspace_id = serializers.UUIDField(allow_null=True, required=False)
 
 
 class HarnessCompositionReleaseSerializer(serializers.Serializer):
@@ -1545,6 +1560,18 @@ class HarnessScenarioSourceCitationSerializer(serializers.Serializer):
     row = serializers.IntegerField(required=False)
 
 
+class HarnessScenarioEvidenceOriginSerializer(serializers.Serializer):
+    source_kind = serializers.CharField()
+    import_id = serializers.UUIDField()
+    issue_cluster_id = serializers.CharField(allow_null=True, required=False)
+    issue_project_id = serializers.UUIDField(allow_null=True, required=False)
+    issue_title = serializers.CharField(allow_null=True, required=False)
+    run_id = serializers.UUIDField(allow_null=True, required=False)
+    run_number = serializers.IntegerField(allow_null=True, required=False)
+    parent_scenario_key = serializers.CharField(allow_null=True, required=False)
+    source_ids = serializers.ListField(child=serializers.CharField())
+
+
 class HarnessScenarioRecentRunSerializer(serializers.Serializer):
     test_execution_id = serializers.UUIDField()
     run_number = serializers.IntegerField(allow_null=True)
@@ -1584,6 +1611,9 @@ class HarnessScenarioRowSerializer(serializers.Serializer):
 
     source_citations = HarnessScenarioSourceCitationSerializer(
         many=True, required=False
+    )
+    evidence_origin = HarnessScenarioEvidenceOriginSerializer(
+        allow_null=True, required=False
     )
 
     id = serializers.UUIDField()
@@ -2089,6 +2119,12 @@ class HarnessVersionSerializer(serializers.Serializer):
     created_at = serializers.DateTimeField()
     created_by = HarnessVersionPersonSerializer(allow_null=True)
     origin = serializers.CharField(allow_null=True)
+    source_kind = serializers.ChoiceField(
+        choices=("bundle", "platform"), required=False, allow_null=True
+    )
+    bundle_digest = serializers.CharField(required=False, allow_null=True)
+    built_at = serializers.DateTimeField(required=False, allow_null=True)
+
     summary = serializers.CharField(allow_blank=True)
     hash = serializers.CharField(allow_null=True)
     parent_id = serializers.UUIDField(allow_null=True)
@@ -2246,6 +2282,16 @@ class HarnessAgentPolicyResponseSerializer(serializers.Serializer):
     agent_version = HarnessVersionSerializer(read_only=True, allow_null=True)
 
 
+class HarnessReadyReleaseSerializer(serializers.Serializer):
+    """The ready release whose own train and test split a lock of an environment started
+    from it takes, by its catalogue name."""
+
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    train = serializers.IntegerField(allow_null=True)
+    test = serializers.IntegerField(allow_null=True)
+
+
 class HarnessLockedVersionSerializer(serializers.Serializer):
     """A locked environment and suite version pair, with its split counts."""
 
@@ -2261,6 +2307,18 @@ class HarnessLockedVersionSerializer(serializers.Serializer):
     unlocked_by = HarnessVersionPersonSerializer(allow_null=True)
     train = serializers.IntegerField()
     test = serializers.IntegerField()
+    # For an environment started from a ready one: the ready release whose own split the
+    # lock took. Null for any other lock.
+    ready_release = HarnessReadyReleaseSerializer(allow_null=True)
+    comparable_with_ready = serializers.BooleanField(
+        allow_null=True,
+        help_text=(
+            "Whether this lock's scores are comparable with every other lock of the"
+            " ready release: true when the unchanged environment covers its full Test set,"
+            " false for a copy or an edit of them (a new comparison line). Null for"
+            " any other lock."
+        ),
+    )
 
 
 class HarnessRefusalSerializer(serializers.Serializer):
@@ -2281,6 +2339,15 @@ class HarnessLockPreviewSerializer(serializers.Serializer):
     train = serializers.IntegerField(allow_null=True)
     test = serializers.IntegerField(allow_null=True)
     test_target = serializers.IntegerField(allow_null=True)
+    # The ready release whose own split a lock would take, if any.
+    ready_release = HarnessReadyReleaseSerializer(allow_null=True)
+    comparable_with_ready = serializers.BooleanField(
+        allow_null=True,
+        help_text=(
+            "Whether a lock's scores would be comparable with the ready release's"
+            " other locks; null when no ready release's split applies."
+        ),
+    )
 
 
 class HarnessSplitBoardTaskSerializer(serializers.Serializer):
@@ -2362,7 +2429,8 @@ class HarnessLockRefusalSerializer(serializers.Serializer):
     error = serializers.CharField(
         help_text=(
             "lock_not_ready, version_already_locked, lock_too_few_test,"
-            " lock_too_few_train, version_locked, version_conflict or"
+            " lock_too_few_ready_test, lock_too_few_train, version_locked,"
+            " version_conflict or"
             " rebuild_running."
         )
     )
@@ -3648,6 +3716,9 @@ class HarnessSuiteMemberSerializer(serializers.Serializer):
     # any other scenario.
     issue_cluster_id = serializers.CharField(allow_null=True)
     issue_project_id = serializers.UUIDField(allow_null=True)
+    evidence_origin = HarnessScenarioEvidenceOriginSerializer(
+        allow_null=True, required=False
+    )
 
 
 class HarnessSuiteMemberPageSerializer(serializers.Serializer):
@@ -4227,3 +4298,39 @@ class HarnessSourceChangesSerializer(serializers.Serializer):
     to_version = serializers.IntegerField(allow_null=True)
     changes = HarnessSourceChangeSerializer(many=True)
     truncated = serializers.BooleanField()
+
+
+class HarnessSecretCompareSerializer(serializers.Serializer):
+    values = serializers.DictField(
+        child=serializers.CharField(trim_whitespace=False, allow_blank=True),
+        write_only=True,
+    )
+
+    def validate_values(self, secret_values):
+        from simulate.credential_validation import check_credential_values
+
+        problems = check_credential_values(secret_values)
+        if problems:
+            raise serializers.ValidationError(problems)
+        return secret_values
+
+
+class HarnessSecretCompareResponseSerializer(serializers.Serializer):
+    """Only comparison statuses, keyed by credential name; never secret values."""
+
+    class Meta:
+        swagger_schema_fields = {
+            "type": "object",
+            "additionalProperties": {
+                "type": "string",
+                "enum": ["new", "unchanged", "different"],
+            },
+        }
+
+    def to_internal_value(self, data):
+        return serializers.DictField(
+            child=serializers.ChoiceField(choices=["new", "unchanged", "different"]),
+        ).run_validation(data)
+
+    def to_representation(self, instance):
+        return self.to_internal_value(instance)
