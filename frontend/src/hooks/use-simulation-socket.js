@@ -79,7 +79,8 @@ export const useSimulationSocket = (testId, onUpdate) => {
       if (socketIdRef.current !== socketId) return;
 
       if (!canRetry) {
-        // There is nothing to refresh with; wait for a new sign-in.
+        // There is nothing to refresh with. A new token, or a switch to
+        // another test, restores the budget.
         authFailuresRef.current = MAX_AUTH_FAILURES;
         return;
       }
@@ -101,7 +102,8 @@ export const useSimulationSocket = (testId, onUpdate) => {
       contextTokenRef.current = contextToken;
     }
 
-    // The server kept rejecting the token; only a new token reconnects.
+    // The server kept rejecting the token. A new token, or a switch to another
+    // test, restores the budget.
     if (authFailuresRef.current >= MAX_AUTH_FAILURES) return;
 
     // Don't open a second socket if one is already connecting/open

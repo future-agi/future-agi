@@ -94,17 +94,18 @@ const refreshStoresNewTokens = () => {
   });
 };
 
-// A refresh that stays in flight until the test finishes it; it then stores
-// a new token.
+// A refresh that stays in flight until the test finishes it, which stores a
+// new token, or fails it with a transient error such as a dropped network.
 const pendingRefresh = () => {
   const refresh = {};
   mocks.get.mockImplementation(
     () =>
-      new Promise((resolve) => {
+      new Promise((resolve, reject) => {
         refresh.finish = () => {
           localStorage.setItem("accessToken", "token-2");
           resolve({ data: {} });
         };
+        refresh.fail = () => reject(new Error("network unavailable"));
       }),
   );
   return refresh;
@@ -346,7 +347,36 @@ describe("useSimulationSocket", () => {
     expect(sockets()).toHaveLength(2);
   });
 
-  it("does not open a second socket while one is connecting or open", async () => {
+  it("stops the old socket's refresh when its request fails after a test switch", async () => {
+    const refresh = pendingRefresh();
+    const view = renderSocket("test-1");
+    await act(async () => lastSocket().acceptThenReject());
+    expect(mocks.get).toHaveBeenCalledTimes(1);
+
+    // The page switches tests; the new socket drops and waits to reconnect.
+    view.rerender({ testId: "test-2", onUpdate: vi.fn() });
+    expect(sockets()).toHaveLength(2);
+    lastSocket().closeWith(1006);
+    expect(vi.getTimerCount()).toBe(1);
+
+    // The old request then fails with a transient error. Its socket was
+    // replaced, so the refresh stops instead of scheduling a retry of its own
+    // in place of the reconnect.
+    await act(async () => {
+      refresh.fail();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(vi.getTimerCount()).toBe(1);
+
+    // Unmounting cancels the reconnect; no timer is left and nothing opens.
+    view.unmount();
+    expect(vi.getTimerCount()).toBe(0);
+    await advance(60000);
+    expect(sockets()).toHaveLength(2);
+    expect(mocks.get).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps one socket across re-renders and ignores a late close from a replaced socket", async () => {
     const view = renderSocket("test-1");
     const first = lastSocket();
     view.rerender({ testId: "test-1", onUpdate: vi.fn() });
