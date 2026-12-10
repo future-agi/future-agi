@@ -1,3 +1,4 @@
+from django import forms
 from django.contrib import admin, messages
 from django.contrib.auth.admin import UserAdmin
 from django.core.cache import caches
@@ -6,7 +7,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.http import HttpResponseNotAllowed, HttpResponseRedirect, JsonResponse
 from django.template.response import TemplateResponse
-from django.urls import path
+from django.urls import path, reverse
 from django.utils import timezone
 from django.utils.html import format_html, format_html_join
 
@@ -221,6 +222,26 @@ class OrganizationMembershipAdmin(admin.ModelAdmin):
         )
 
 
+DELETED_WHILE_OPEN = (
+    "This API key was deleted while the form was open; the changes were not saved."
+)
+
+
+class OrgApiKeyAdminForm(forms.ModelForm):
+    """Refuses to submit an edit of a key deleted since the form was opened."""
+
+    class Meta:
+        model = OrgApiKey
+        fields = "__all__"
+
+    def clean(self):
+        cleaned_data = super().clean()
+        deleted = OrgApiKey.all_objects.filter(pk=self.instance.pk, deleted=True)
+        if self.instance.pk and deleted.exists():
+            raise forms.ValidationError(DELETED_WHILE_OPEN)
+        return cleaned_data
+
+
 @admin.register(OrgApiKey)
 class OrgApiKeyAdmin(admin.ModelAdmin):
     list_display = [
@@ -253,6 +274,8 @@ class OrgApiKeyAdmin(admin.ModelAdmin):
             .select_related("organization", "user", "workspace")
         )
 
+    form = OrgApiKeyAdminForm
+
     def save_model(self, request, obj, form, change):
         if not change:
             super().save_model(request, obj, form, change)
@@ -265,12 +288,8 @@ class OrgApiKeyAdmin(admin.ModelAdmin):
                 OrgApiKey.all_objects.select_for_update().filter(pk=obj.pk).first()
             )
             if current is None or current.deleted:
-                self.message_user(
-                    request,
-                    "This API key was deleted while the form was open; "
-                    "the changes were not saved.",
-                    messages.ERROR,
-                )
+                request._org_api_key_save_refused = True
+                self.message_user(request, DELETED_WHILE_OPEN, messages.ERROR)
                 return
             changed = [
                 name
@@ -279,6 +298,17 @@ class OrgApiKeyAdmin(admin.ModelAdmin):
             ]
             if changed:
                 obj.save(update_fields=[*changed, "updated_at"])
+
+    def response_change(self, request, obj):
+        # A save refused above leaves only its error message: no "changed
+        # successfully" after it, and back to the list, as the key is gone.
+        if getattr(request, "_org_api_key_save_refused", False):
+            return HttpResponseRedirect(
+                reverse(
+                    f"admin:{self.opts.app_label}_{self.opts.model_name}_changelist"
+                )
+            )
+        return super().response_change(request, obj)
 
 
 @admin.register(AuthToken)
