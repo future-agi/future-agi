@@ -748,14 +748,19 @@ class CIDiagnosticTests(unittest.TestCase):
         marker = "python3 -I -c '\n"
         pieces = text.split(marker)[1:]
         self.assertEqual(len(pieces), 2)
-        journal = ('2026-12-10T01:02:03+0000 host CRON[1]: (runner) CMD (/home/runner/bin/update run)\n'
-                   '2026-12-10T01:02:04+0000 host other[2]: PRIVATE-FIELD-VALUE\n')
+        journal = ('2026-12-10T01:02:03+0000 host CRON[1]: (runner) CMD (umask 077; '
+                   '/bin/bash -- /home/runner/bin/update run --env-file /x/.env '
+                   '</dev/null >/dev/null 2>&1)\n'
+                   '2026-12-10T01:02:04+0000 host other[2]: PRIVATE-FIELD-VALUE\n'
+                   # A cron line for a different command is dropped, not counted.
+                   '2026-12-10T01:02:05+0000 host CRON[3]: (runner) CMD '
+                   '(/home/runner/bin/update status)\n')
         for piece in pieces:
             code = textwrap.dedent(piece.split("\n          ' > ", 1)[0])
             result = subprocess.run([sys.executable, '-I', '-c', code], input=journal.encode(),
                                     capture_output=True, check=True)
             self.assertEqual(json.loads(result.stdout), {
-                'schema_version': 1, 'events': {'cron_delivery': 1}, 'dropped_lines': 1})
+                'schema_version': 1, 'events': {'cron_delivery': 1}, 'dropped_lines': 2})
             self.assertNotIn(b'2026-12-10', result.stdout)
             self.assertNotIn(b'PRIVATE', result.stdout)
 
