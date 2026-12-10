@@ -363,11 +363,17 @@ def _child_turn_fallback(
             if str(s.observation_type or "").lower() in ("agent", "chain")
         ]
         turns = _session_turns(agent_spans) if agent_spans else []
+        used = agent_spans
         if not turns:
             llm_spans = [
                 s for s in children if str(s.observation_type or "").lower() == "llm"
             ]
             turns = _session_turns(llm_spans)
+            used = llm_spans
+        if turns and _session_content_unavailable(used):
+            # A turn read from a child whose full content could not be read
+            # would be its stored preview: the trace keeps no child turn.
+            continue
         if turns:
             extracted[trace_id] = turns
     return extracted
