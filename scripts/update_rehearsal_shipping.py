@@ -1176,10 +1176,11 @@ class ShippingRehearsal:
                     "stderr": artifact_log_summary(logs.stderr),
                 }
                 if logs.returncode:
+                    # The status file is a separate read: a failed log read
+                    # leaves bootstrap and migration diagnostics available.
                     self._diagnostic_data["collection_errors"].append(
                         {"kind": "log_read_failed"}
                     )
-                    continue
                 if service == 'app' and state.get('Running'):
                     result = inst.docker_run('exec', record['Id'], 'cat', '/run/futureagi/status.json', check=False)
                     if result.returncode == 0:

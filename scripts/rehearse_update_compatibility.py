@@ -231,6 +231,17 @@ def sha(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
+# The package command's own closed vocabulary: the phases it reports and the
+# producer files whose check lines it reports. Anything else on its stderr is
+# ignored.
+PACKAGE_PHASES = frozenset({
+    'read_qualification_row', 'validate_executed_evidence', 'read_local_test_key',
+    'generate_ephemeral_test_key', 'sign_local_test_manifest', 'verify_local_test_package'})
+PACKAGE_CHECK_FILES = frozenset({
+    'rehearse_update_compatibility.py', 'build_update_compatibility_proof.py',
+    'compatibility.py', 'update_rehearsal_qualification.py', 'update_rehearsal_resources.py'})
+
+
 class CommandError(RehearsalError):
     """Safe subprocess provenance; never interpolate argv, env or raw stderr.
 
@@ -248,11 +259,14 @@ class CommandError(RehearsalError):
         for code in re.findall(r'(?m)^(?:qualification|release rehearsal) refused: ([a-z_]+)$', text):
             if code in MANUAL_REASONS:
                 self.refusal_code = code
-        # package prints its own closed code, phase and a path-free source line.
+        # package prints its own closed code, phase and a path-free source line;
+        # a value outside the fixed vocabulary is never kept.
         for code, phase in re.findall(r'(?m)^local-test package refused: ([a-z_]{1,80}) \(([a-z_]{1,64})\)$', text):
-            self.refusal_code, self.phase = code, phase
-        for location in re.findall(r'(?m)^local-test package check: ([a-z_]{1,64}\.py:[1-9][0-9]{0,5})$', text):
-            self.location = location
+            if (code in MANUAL_REASONS or code == 'suite_failed') and phase in PACKAGE_PHASES:
+                self.refusal_code, self.phase = code, phase
+        for name, line in re.findall(r'(?m)^local-test package check: ([a-z_]{1,64}\.py):([1-9][0-9]{0,5})$', text):
+            if name in PACKAGE_CHECK_FILES:
+                self.location = name + ':' + line
         detail = ''.join(' ' + label + ' ' + value for label, value in
                          (('phase', self.phase), ('at', self.location)) if value)
         super().__init__('rehearsal command failed (%s, exit %d, refusal %s%s)' %
@@ -2401,12 +2415,10 @@ def package(argv):
 
 def _check_location(exc):
     """Innermost frame in our producer/packager: basename and line, never locals."""
-    names = {'rehearse_update_compatibility.py', 'build_update_compatibility_proof.py', 'compatibility.py',
-             'update_rehearsal_qualification.py', 'update_rehearsal_resources.py'}
     location, trace = None, exc.__traceback__
     while trace is not None:
         name = Path(trace.tb_frame.f_code.co_filename).name
-        if name in names and trace.tb_frame.f_code.co_name not in ('need', 'equal', 'require', '_need'):
+        if name in PACKAGE_CHECK_FILES and trace.tb_frame.f_code.co_name not in ('need', 'equal', 'require', '_need'):
             location = name + ':' + str(trace.tb_lineno)
         trace = trace.tb_next
     return location

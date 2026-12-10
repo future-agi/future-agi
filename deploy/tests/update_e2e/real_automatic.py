@@ -448,6 +448,7 @@ COMMAND_GROUPS = frozenset(('buildx', 'compose', 'image', 'network', 'volume'))
 TAIL_EXECUTABLES = frozenset(('docker', 'docker-compose'))
 # Operations whose stderr is the product's own output rather than docker's.
 APP_OUTPUT_OPERATIONS = frozenset(('exec', 'run'))
+INSTALLED_REPORT = 'installed-releases.json'
 FAILED_COMMAND_TAIL_BYTES = 4096
 FAILED_COMMAND_TAIL_LINES = 20
 FAILED_COMMANDS_KEPT = 64
@@ -527,11 +528,21 @@ def failed_command_class(path, secret_values=()):
     """Classify private command output for reports and registry decisions."""
     from deploy.update.processes import stderr_class
 
+    # The bounded private window is read before any line is dropped or masked,
+    # so a message sharing a line with a credential-looking assignment is still
+    # seen. Only the fixed class leaves this function.
+    try:
+        with open(path, 'rb') as source:
+            start = max(0, os.fstat(source.fileno()).st_size - 32768)
+            source.seek(start)
+            private = source.read(32768).decode('utf-8', 'replace')
+    except OSError:
+        return 'unavailable'
+    if re.search(r'manifest unknown|no such manifest', private, re.I):
+        return 'manifest_unknown'
     tail = failed_command_tail(path, secret_values)
     if tail is None:
         return 'unavailable'
-    if re.search(r'manifest unknown|no such manifest', tail, re.I):
-        return 'manifest_unknown'
     return stderr_class(tail)
 
 
@@ -1249,12 +1260,25 @@ print(json.dumps({'planned':planned,'applied':applied,'pending':[n for n in plan
         status, _ = self.request(self.ports['BACKEND_PORT'], '/health/')
         if status != 200:
             raise AssertionError('installed target API is not ready')
-        self.record('installed-'+manifest['version']+'.json', dict(
+        self.record_installed_release(dict(
             version=manifest['version'], run_id=receipt['run_id'], images={s: c['Image'] for s,c in services.items()},
             manifest_sha256=manifest_hash(manifest), target_digest=target['digest'],
             migration_inventory_sha256=migrations['inventory_sha256'],
             applied_set_sha256=migrations['applied_sha256'], applied_count=len(migrations['applied']), pending_count=0))
         return migrations
+
+    def record_installed_release(self, row):
+        """Stage each verified installation under the one fixed report name.
+
+        The upload lists this exact name, never a pattern a similarly named
+        file could match. A release verified twice keeps its latest row.
+        """
+        path = self.evidence / INSTALLED_REPORT
+        rows = []
+        if path.exists():
+            rows = [old for old in json.loads(path.read_bytes())['releases']
+                    if old['version'] != row['version']]
+        self.record(INSTALLED_REPORT, dict(schema_version=1, releases=rows + [row]))
 
     def seed_and_check(self, generation='acceptance-a'):
         from scripts.update_rehearsal_shipping import ProductWitnesses

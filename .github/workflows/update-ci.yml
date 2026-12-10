@@ -699,10 +699,14 @@ jobs:
           { sudo journalctl -u cron.service --no-pager -o short-iso; sudo journalctl -t CRON --no-pager -o short-iso; } \
             2>/dev/null | sort -u | python3 -I -c '
           import json, sys
-          rows = [line.split()[0] for line in sys.stdin
-                  if "(runner) CMD" in line and "bin/update" in line and " run " in line]
-          print(json.dumps({"schema_version": 1, "deliveries": len(rows),
-                            "first": rows[0] if rows else None, "last": rows[-1] if rows else None}))
+          matched = dropped = 0
+          for line in sys.stdin:
+              if "(runner) CMD" in line and "bin/update" in line and " run " in line:
+                  matched += 1
+              else:
+                  dropped += 1
+          print(json.dumps({"schema_version": 1, "events": {"cron_delivery": matched},
+                            "dropped_lines": dropped}))
           ' > "$out/cron-deliveries.json" || true
       - name: Retain bounded public CI result only
         if: always()
@@ -732,11 +736,11 @@ jobs:
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/admission-diagnostics.json
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/teardown-diagnostics.json
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/command-diagnostics.json
-            ${{ runner.temp }}/pr-mirror-probe.json
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/acceptance-diagnostics.json
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/acceptance-result.json
-            ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/installed-v*.json
-            ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/collector-identity-*.json
+            ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/installed-releases.json
+            ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/collector-identity-forward.json
+            ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/collector-identity-restore.json
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-publisher-*/v*/qualification/diagnostics.json
           if-no-files-found: warn
           retention-days: 7
@@ -989,10 +993,14 @@ jobs:
           { sudo journalctl -u cron.service --no-pager -o short-iso; sudo journalctl -t CRON --no-pager -o short-iso; } \
             2>/dev/null | sort -u | python3 -I -c '
           import json, sys
-          rows = [line.split()[0] for line in sys.stdin
-                  if "(runner) CMD" in line and "bin/update" in line and " run " in line]
-          print(json.dumps({"schema_version": 1, "deliveries": len(rows),
-                            "first": rows[0] if rows else None, "last": rows[-1] if rows else None}))
+          matched = dropped = 0
+          for line in sys.stdin:
+              if "(runner) CMD" in line and "bin/update" in line and " run " in line:
+                  matched += 1
+              else:
+                  dropped += 1
+          print(json.dumps({"schema_version": 1, "events": {"cron_delivery": matched},
+                            "dropped_lines": dropped}))
           ' > "$out/cron-deliveries.json" || true
       - name: Retain bounded public CI result only
         if: always()
@@ -1020,7 +1028,7 @@ jobs:
             ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/command-diagnostics.json
             ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/acceptance-diagnostics.json
             ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/acceptance-result.json
-            ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/installed-v*.json
+            ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/installed-releases.json
             ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-publisher-*/v*/qualification/diagnostics.json
           if-no-files-found: warn
           retention-days: 7

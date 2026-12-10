@@ -1037,6 +1037,18 @@ class FailedCommandDiagnosticsTests(unittest.TestCase):
             self.assertNotIn(private, text)
             self.assertNotIn(private, message)
 
+    def test_manifest_unknown_sharing_a_line_with_an_assignment_is_classified(self):
+        stderr = b'ENV PRIVATE_SECRET=abc123 Error: manifest unknown\n'
+        docker = self.fake('docker', stderr, 1)
+        with self.assertRaises(RuntimeError) as raised:
+            self.h.command([str(docker), 'pull', 'private-argv'])
+        text, data = self.diagnostics()
+        message = str(raised.exception)
+        self.assertEqual(data['commands'][0]['stderr_class'], 'manifest_unknown')
+        for private in ('PRIVATE_SECRET', 'abc123', 'manifest unknown'):
+            self.assertNotIn(private, text)
+            self.assertNotIn(private, message)
+
     def test_off_list_operation_is_listed_without_a_tail(self):
         docker = self.fake('docker', b'Error: private-detail from daemon\n', 2)
         args = [str(docker), 'version', '--format', 'private-argv']

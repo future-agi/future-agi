@@ -708,12 +708,56 @@ class CIDiagnosticTests(unittest.TestCase):
         for mode in ('upgrade', 'abc'):
             paths = [line.strip() for line in text.splitlines() if line.strip().startswith('~/fagi-upd-e2e-real-'+mode)]
             self.assertTrue(any('/qualification/diagnostics.json' in path for path in paths))
-            self.assertTrue(any('/installed-v*.json' in path for path in paths))
+            self.assertTrue(any(path.endswith('/installed-releases.json') for path in paths))
             for path in paths:
                 self.assertFalse(path.endswith(('/', '**', '*', '.env', '.key', '.tar', '.private.json')), path)
                 self.assertNotIn('witness-', path)
+                # Report names are exact: only the directories may be patterns.
+                self.assertNotIn('*', path.rsplit('/', 1)[1], path)
         unit = text.split('\n  unit:\n', 1)[1].split('\n  compose:\n', 1)[0]
         self.assertIn('timeout-minutes: 30', unit)
+        self.assertNotIn('pr-mirror-probe', ''.join(
+            line for line in text.splitlines() if 'upload' in line or line.strip().startswith('${{ runner.temp }}')))
+
+    def test_upload_selectors_choose_only_the_intended_reports(self):
+        import glob
+        text = (ROOT/'.github/workflows/update-ci.yml').read_text()
+        for mode, collector in (('upgrade', ('collector-identity-forward.json', 'collector-identity-restore.json')),
+                                ('abc', ())):
+            intended = {'installed-releases.json', *collector}
+            private = {'installed-v1.2.3.json', 'installed-v1.private.json', 'collector-identity-other.json',
+                       'collector-identity-forward.private.json'}
+            with tempfile.TemporaryDirectory() as temp:
+                home, runner = Path(temp)/'home', Path(temp)/'runner'
+                evidence = home/('fagi-upd-e2e-real-%s-1-1' % mode)/'acceptance'/'fagi-upd-e2e-real-x'
+                evidence.mkdir(parents=True)
+                runner.mkdir()
+                for name in intended | private:
+                    (evidence/name).write_text('{}')
+                (runner/'pr-mirror-probe.json').write_text('SENTINEL-RAW-IMAGE-INSPECT')
+                selectors = [line.strip().replace('${{ github.run_id }}', '1').replace('${{ github.run_attempt }}', '1')
+                             .replace('${{ runner.temp }}', str(runner)).replace('~', str(home), 1)
+                             for line in text.splitlines()
+                             if line.strip().startswith(('~/fagi-upd-e2e-real-' + mode, '${{ runner.temp }}/'))]
+                chosen = {Path(match).name for pattern in selectors for match in glob.glob(pattern)}
+                self.assertEqual(chosen, intended)
+
+    def test_cron_delivery_counts_export_only_fixed_counts(self):
+        import textwrap
+        text = (ROOT/'.github/workflows/update-ci.yml').read_text()
+        marker = "python3 -I -c '\n"
+        pieces = text.split(marker)[1:]
+        self.assertEqual(len(pieces), 2)
+        journal = ('2026-12-10T01:02:03+0000 host CRON[1]: (runner) CMD (/home/runner/bin/update run)\n'
+                   '2026-12-10T01:02:04+0000 host other[2]: PRIVATE-FIELD-VALUE\n')
+        for piece in pieces:
+            code = textwrap.dedent(piece.split("\n          ' > ", 1)[0])
+            result = subprocess.run([sys.executable, '-I', '-c', code], input=journal.encode(),
+                                    capture_output=True, check=True)
+            self.assertEqual(json.loads(result.stdout), {
+                'schema_version': 1, 'events': {'cron_delivery': 1}, 'dropped_lines': 1})
+            self.assertNotIn(b'2026-12-10', result.stdout)
+            self.assertNotIn(b'PRIVATE', result.stdout)
 
 
 class ProgressObservabilityTests(unittest.TestCase):

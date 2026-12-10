@@ -617,6 +617,42 @@ class QualificationAssertionTests(unittest.TestCase):
             'survivors': ['user', 'Temporal workflow'],
         })
 
+    def test_failed_log_read_of_a_running_app_keeps_the_bootstrap_status(self):
+        from scripts.update_rehearsal_shipping import ShippingRehearsal
+
+        driver = object.__new__(ShippingRehearsal)
+        driver._diagnostic_data = dict(
+            product_operations=[], product_logs={}, resources=[], collection_errors=[]
+        )
+        driver.project = 'unit-project'
+        driver.installation = object()
+        labels = {
+            "com.docker.compose.project": driver.project,
+            "com.docker.compose.service": "app",
+        }
+        record = {
+            "Id": "app-id",
+            "Config": {"Labels": labels},
+            "State": {"Running": True, "Status": "running"},
+            "RestartCount": 0,
+        }
+        with mock.patch('deploy.update.docker_host.bounded_installation') as bounded:
+            bounded.return_value.containers.return_value = [{"id": "app-id"}]
+            bounded.return_value.docker_run.side_effect = [
+                SimpleNamespace(stdout=json.dumps([record])),
+                SimpleNamespace(returncode=1, stdout='', stderr=''),
+                SimpleNamespace(
+                    returncode=0, stdout='{"phase":"postgres_schema_bootstrap"}'
+                ),
+                SimpleNamespace(stdout=''),
+            ]
+            driver._collect_diagnostics()
+        data = driver._diagnostic_data
+        self.assertEqual(data['collection_errors'], [{"kind": "log_read_failed"}])
+        self.assertEqual(
+            data['resources'][-1]['bootstrap'], {'phase': 'postgres_schema_bootstrap'}
+        )
+
     def test_spool_presence_and_unavailable_observations_are_distinct(self):
         from scripts.update_rehearsal_spool import ObservedSpoolWitnessError
 
