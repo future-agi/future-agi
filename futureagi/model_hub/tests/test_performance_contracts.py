@@ -704,9 +704,7 @@ class TestPerformanceQueryParameters:
 
         assert clickhouse_calls == []
 
-    def test_oversized_number_operand_is_refused(
-        self, builder_name, clickhouse_calls
-    ):
+    def test_oversized_number_operand_is_refused(self, builder_name, clickhouse_calls):
         run, _extra = _BUILDERS[builder_name]
 
         with pytest.raises(PerformanceFilterError):
