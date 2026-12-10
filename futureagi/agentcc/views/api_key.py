@@ -15,6 +15,7 @@ from agentcc.services.gateway_client import GatewayClientError
 from model_hub.utils.workspace_scope import request_workspace_filter
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.safe_traceback import sanitized_exception_traceback
 
 logger = structlog.get_logger(__name__)
 
@@ -151,7 +152,11 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         except Http404:
             return self._gm.not_found("API key not found")
         except Exception as e:
-            logger.exception("api_key_destroy_error", error_type=type(e).__name__)
+            logger.error(
+                "api_key_destroy_error",
+                error_type=type(e).__name__,
+                sanitized_exception_traceback=sanitized_exception_traceback(e),
+            )
             return self._gm.bad_request("The API key could not be deleted")
 
     @action(detail=True, methods=["post"])

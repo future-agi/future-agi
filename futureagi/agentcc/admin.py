@@ -13,6 +13,7 @@ from agentcc.models import (
     AgentccWebhook,
     AgentccWebhookEvent,
 )
+from agentcc.services import auth_bridge
 
 
 @admin.register(AgentccProject)
@@ -28,6 +29,15 @@ class AgentccAPIKeyAdmin(admin.ModelAdmin):
     list_filter = ("status",)
     search_fields = ("name", "owner", "key_prefix")
     readonly_fields = ("created_at", "updated_at")
+
+    def delete_model(self, request, obj):
+        # Same retirement path as the API: stored record, then the gateway.
+        auth_bridge.revoke_key(obj)
+        obj.delete()
+
+    def delete_queryset(self, request, queryset):
+        for obj in list(queryset):
+            self.delete_model(request, obj)
 
 
 @admin.register(AgentccRequestLog)

@@ -1318,6 +1318,174 @@ class TestAgentccAPIKeyAPI:
         assert "The API key could not be deleted" in response.content.decode()
         assert "synthetic-internal-detail" not in response.content.decode()
 
+    @patch("agentcc.views.api_key.logger")
+    @patch("agentcc.views.api_key.auth_bridge")
+    def test_destroy_error_logs_type_and_sanitized_traceback(
+        self, mock_bridge, mock_logger, auth_client, organization, workspace
+    ):
+        key = AgentccAPIKey.objects.create(
+            gateway_key_id="gw-destroy-log",
+            name="destroy-log",
+            organization=organization,
+            workspace=workspace,
+        )
+        mock_bridge.revoke_key.side_effect = RuntimeError("synthetic-internal-detail")
+
+        auth_client.delete(f"/agentcc/api-keys/{key.id}/")
+
+        mock_logger.exception.assert_not_called()
+        mock_logger.error.assert_called_once()
+        kwargs = mock_logger.error.call_args.kwargs
+        assert kwargs["error_type"] == "RuntimeError"
+        assert kwargs["sanitized_exception_traceback"][0]["error_type"] == (
+            "RuntimeError"
+        )
+        assert "synthetic-internal-detail" not in str(kwargs)
+
+    @patch("agentcc.services.auth_bridge.get_gateway_client")
+    def test_sync_prefers_live_row_over_deleted_active_row(
+        self, mock_get_client, auth_client, organization, workspace
+    ):
+        old = AgentccAPIKey.objects.create(
+            gateway_key_id="gw-dup",
+            key_prefix="sk-agentcc-d...",
+            name="old-deleted",
+            organization=organization,
+            workspace=workspace,
+            status=AgentccAPIKey.ACTIVE,
+        )
+        old.delete()
+        live = AgentccAPIKey.objects.create(
+            gateway_key_id="gw-dup",
+            key_prefix="sk-agentcc-d...",
+            name="live",
+            organization=organization,
+            workspace=workspace,
+            status=AgentccAPIKey.ACTIVE,
+        )
+        mock_client = MagicMock()
+        mock_get_client.return_value = mock_client
+        mock_client.list_keys.return_value = {
+            "data": [
+                {
+                    "id": "gw-dup",
+                    "key_prefix": "sk-agentcc-d...",
+                    "name": "live",
+                    "status": "revoked",
+                    "metadata": {"org_id": str(organization.id)},
+                }
+            ]
+        }
+        mock_client.import_keys.return_value = {"loaded": 0}
+
+        response = auth_client.post("/agentcc/api-keys/sync/")
+
+        assert response.status_code == status.HTTP_200_OK
+        # The gateway-side revoke lands on the live row, not the deleted one.
+        assert AgentccAPIKey.all_objects.get(pk=live.pk).status == (
+            AgentccAPIKey.REVOKED
+        )
+        assert AgentccAPIKey.all_objects.get(pk=old.pk).status == (
+            AgentccAPIKey.ACTIVE
+        )
+
+    @patch("agentcc.services.auth_bridge.get_gateway_client")
+    def test_admin_single_delete_retires_key_and_sync_keeps_it_retired(
+        self, mock_get_client, organization, workspace
+    ):
+        from django.contrib import admin as django_admin
+
+        from agentcc.admin import AgentccAPIKeyAdmin
+        from agentcc.services import auth_bridge
+
+        key = AgentccAPIKey.objects.create(
+            gateway_key_id="gw-admin-one",
+            key_prefix="sk-agentcc-a...",
+            name="admin-one",
+            organization=organization,
+            workspace=workspace,
+        )
+        mock_client = MagicMock()
+        mock_get_client.return_value = mock_client
+        mock_client.list_keys.return_value = {
+            "data": [
+                {
+                    "id": "gw-admin-one",
+                    "key_prefix": "sk-agentcc-a...",
+                    "status": "active",
+                    "metadata": {"org_id": str(organization.id)},
+                }
+            ]
+        }
+        mock_client.import_keys.return_value = {"loaded": 0}
+        model_admin = AgentccAPIKeyAdmin(AgentccAPIKey, django_admin.site)
+
+        model_admin.delete_model(None, key)
+
+        mock_client.revoke_key.assert_called_once_with("gw-admin-one")
+        stored = AgentccAPIKey.all_objects.get(pk=key.pk)
+        assert stored.status == AgentccAPIKey.REVOKED
+        assert stored.deleted is True
+
+        mock_client.revoke_key.reset_mock()
+        auth_bridge.sync_keys(org=organization)
+
+        stored = AgentccAPIKey.all_objects.get(pk=key.pk)
+        assert stored.status == AgentccAPIKey.REVOKED
+        assert stored.deleted is True
+        assert (
+            AgentccAPIKey.all_objects.filter(gateway_key_id="gw-admin-one").count()
+            == 1
+        )
+        # The sync repairs the gateway instead of reviving the key.
+        mock_client.revoke_key.assert_called_once_with("gw-admin-one")
+
+    @patch("agentcc.services.auth_bridge.get_gateway_client")
+    def test_admin_bulk_delete_retires_keys_and_sync_keeps_them_retired(
+        self, mock_get_client, organization, workspace
+    ):
+        from django.contrib import admin as django_admin
+
+        from agentcc.admin import AgentccAPIKeyAdmin
+        from agentcc.services import auth_bridge
+
+        ids = ["gw-admin-bulk-1", "gw-admin-bulk-2"]
+        for gateway_key_id in ids:
+            AgentccAPIKey.objects.create(
+                gateway_key_id=gateway_key_id,
+                key_prefix="sk-agentcc-b...",
+                name=gateway_key_id,
+                organization=organization,
+                workspace=workspace,
+            )
+        mock_client = MagicMock()
+        mock_get_client.return_value = mock_client
+        mock_client.list_keys.return_value = {
+            "data": [
+                {
+                    "id": gateway_key_id,
+                    "key_prefix": "sk-agentcc-b...",
+                    "status": "active",
+                    "metadata": {"org_id": str(organization.id)},
+                }
+                for gateway_key_id in ids
+            ]
+        }
+        mock_client.import_keys.return_value = {"loaded": 0}
+        model_admin = AgentccAPIKeyAdmin(AgentccAPIKey, django_admin.site)
+
+        model_admin.delete_queryset(
+            None, AgentccAPIKey.objects.filter(gateway_key_id__in=ids)
+        )
+
+        revoked_on_gateway = [c.args[0] for c in mock_client.revoke_key.call_args_list]
+        assert sorted(revoked_on_gateway) == ids
+        auth_bridge.sync_keys(org=organization)
+
+        rows = AgentccAPIKey.all_objects.filter(gateway_key_id__in=ids)
+        assert rows.count() == 2
+        assert all(r.deleted and r.status == AgentccAPIKey.REVOKED for r in rows)
+
     @patch("agentcc.views.api_key.auth_bridge")
     def test_sync_api_keys_calls_bridge_sync_keys(
         self, mock_bridge, auth_client, organization
