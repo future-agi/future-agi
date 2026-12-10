@@ -200,12 +200,8 @@ def test_built_lock_bundle_key_and_sealed_pair_use_locked_agent_after_default_ch
         version.save(update_fields=["hash_kind"])
 
     # Give runtime_a a ready assembled bundle and record a kept pair for agent_a.
-    key_a = assembly.bundle_key(
-        runtime_a, lock.environment_version, lock.suite_version
-    )
-    key_b = assembly.bundle_key(
-        runtime_b, lock.environment_version, lock.suite_version
-    )
+    key_a = assembly.bundle_key(runtime_a, lock.environment_version, lock.suite_version)
+    key_b = assembly.bundle_key(runtime_b, lock.environment_version, lock.suite_version)
     assert key_a != key_b
 
     pair_key = archives.pair_key(env.organization_id, env.id, b"pair-bytes")

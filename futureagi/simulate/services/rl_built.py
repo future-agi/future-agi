@@ -265,9 +265,7 @@ def serve_secrets(lock: HarnessLockedVersion) -> dict[str, dict[str, str]]:
 
 def _bundle_key(lock: HarnessLockedVersion) -> str:
     """The assembly key of the agent bundle currently serving ``lock``, or ``""``."""
-    runtime = _agent_runtime(
-        lock.environment, agent_version_id=lock.agent_version_id
-    )
+    runtime = _agent_runtime(lock.environment, agent_version_id=lock.agent_version_id)
     return (
         ""
         if runtime is None
