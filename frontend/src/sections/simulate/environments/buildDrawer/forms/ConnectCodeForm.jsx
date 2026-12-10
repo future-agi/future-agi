@@ -76,8 +76,12 @@ const whereOf = (kind, picked) => {
 };
 
 const formFor = (picked) => {
-  const kind = String(picked?.agentType || picked?.modality || "").toLowerCase();
-  const isScreen = ["computer", "computer_use", "cua", "desktop"].includes(kind);
+  const kind = String(
+    picked?.agentType || picked?.modality || "",
+  ).toLowerCase();
+  const isScreen = ["computer", "computer_use", "cua", "desktop"].includes(
+    kind,
+  );
   const isVisual = kind === "browser" || isScreen;
   return {
     name: picked.name || "",
@@ -148,14 +152,16 @@ export default function ConnectCodeForm({
     saveBuildDraft(formKey, { picked, form: kept });
   }, [formKey, picked, form]);
 
+  const { resetPreflight } = build;
   useEffect(() => {
     if (!picked || !onBackStep || layerAt == null) return undefined;
     onBackStep(layerAt, () => {
+      resetPreflight();
       setPicked(null);
       setForm(null);
     });
     return () => onBackStep(layerAt, null);
-  }, [picked, onBackStep, layerAt]);
+  }, [picked, onBackStep, layerAt, resetPreflight]);
 
   const titleKind =
     kind === "upload"
@@ -261,6 +267,7 @@ export default function ConnectCodeForm({
       <SourceLine
         where={whereOf(kind, picked)}
         onChange={() => {
+          build.resetPreflight();
           setPreflightRequired([]);
           setPreflightFeedback({
             missing: [],

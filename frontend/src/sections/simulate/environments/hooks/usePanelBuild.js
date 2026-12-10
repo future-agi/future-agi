@@ -321,7 +321,7 @@ export default function usePanelBuild() {
 
   useEffect(() => {
     if (!buildAfterCheck.current || preflight.isPending || preparing) return;
-    if (preflight.data?.ready_to_submit && preflight.data?.credentials) {
+    if (keyGate(preflight.data).proceed && preflight.data?.credentials) {
       buildAfterCheck.current = false;
       commitBuild();
     } else if (preflight.data || preflight.error) {

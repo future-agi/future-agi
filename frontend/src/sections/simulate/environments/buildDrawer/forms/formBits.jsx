@@ -1,6 +1,6 @@
 import useSimulationAccess from "../../hooks/useSimulationAccess";
 import PropTypes from "prop-types";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { enqueueSnackbar } from "notistack";
 import { alpha } from "@mui/material/styles";
 import {
@@ -22,7 +22,6 @@ import {
   MAX_SCENARIOS,
   isValidScenarioCount,
 } from "../../panels/scenarioCountRules";
-import { BUILD_TONES } from "../../buildEnvironment/buildTones";
 import {
   MAX_PARALLELISM,
   PARALLELISM_COPY,
@@ -36,7 +35,8 @@ import {
   requirementDetail,
   unmetChoices,
 } from "../../panels/preflightCopy";
-import { keyGate } from "../../panels/keyGate";
+import { isUncheckedProbe, keyGate } from "../../panels/keyGate";
+import { connectorLabel } from "src/sections/agent-playground/connect/frameworkLabels";
 import DisabledReason from "../../components/DisabledReason";
 import KeysNotChecked from "../../components/KeysNotChecked";
 import { sampleAgentFor, useConnectMode } from "../connectNewAgent";
@@ -130,16 +130,23 @@ export function Field({
   inputProps,
   sx,
 }) {
+  const autoId = useId();
+  const inputId = inputProps?.id || autoId;
   return (
     <Box sx={{ minWidth: 0, ...sx }}>
       {label && (
         <Typography
           component="label"
+          htmlFor={inputId}
           sx={{ ...T12, fontWeight: 600, display: "block", mb: 0.5 }}
         >
           {label}
           {required && (
-            <Box component="span" sx={{ color: "error.main", ml: 0.5 }}>
+            <Box
+              component="span"
+              aria-hidden="true"
+              sx={{ color: "error.main", ml: 0.5 }}
+            >
               *
             </Box>
           )}
@@ -159,8 +166,10 @@ export function Field({
         autoComplete={type === "password" ? "new-password" : "off"}
         inputProps={{
           "aria-label": typeof label === "string" ? label : undefined,
+          ...(required && { "aria-required": true }),
           spellCheck: false,
           ...inputProps,
+          id: inputId,
         }}
         sx={{
           ...INPUT_SX,
@@ -552,7 +561,7 @@ const IDLE_TEXT =
 const probeWord = (probe) => {
   if (probe.ok) return "Verified";
   if (probe.rejected) return "Rejected";
-  return probe.retryable ? "Not checked" : "Failed";
+  return isUncheckedProbe(probe) ? "Not checked" : "Failed";
 };
 
 // The rows a finished preflight lists, from the hosted preflight report.
@@ -604,11 +613,14 @@ function checksOf(result, probeOutcomes) {
     ok: !!p.ok,
     ...(probeOutcomes && {
       word: probeWord(p),
-      unreached: !p.ok && !p.rejected && !!p.retryable,
+      unreached: isUncheckedProbe(p),
     }),
   }));
   return [...requirements, ...choices, ...probeRows];
 }
+
+const toneOf = (ok, warn) =>
+  ok ? "status.success.fg" : warn ? "status.warning.fg" : "status.danger.fg";
 
 /** The preflight row: a prompt to run it, then what it found. */
 export function PreflightRow({
@@ -617,68 +629,26 @@ export function PreflightRow({
   blockedReason,
   onRun,
   readyTitle = "Ready to build",
-  probeOutcomes = false,
-  connectorName = (id) => id,
+  probeOutcomes = true,
+  connectorName = connectorLabel,
 }) {
   const { status } = build;
-  if (status === "idle" || status === "running") {
-    const running = status === "running";
-    return (
-      <Stack
-        data-testid="preflight-row"
-        direction="row"
-        alignItems="center"
-        spacing={1.25}
-        sx={{ ...ROW_BOX_SX, px: 1.5, py: 1.125 }}
-      >
-        {running ? (
-          <CircularProgress
-            size={14}
-            thickness={5}
-            sx={{ color: "text.secondary", flexShrink: 0 }}
-          />
-        ) : (
-          <Iconify
-            icon="solar:shield-check-linear"
-            width={16}
-            sx={{ color: "text.secondary", flexShrink: 0 }}
-          />
-        )}
-        <Typography
-          sx={{
-            ...T12,
-            flex: 1,
-            color: running ? "text.primary" : "text.secondary",
-          }}
-        >
-          {running
-            ? "Checking the source and credentials…"
-            : (!canRun && blockedReason) || IDLE_TEXT}
-        </Typography>
-        <Button
-          size="small"
-          variant="contained"
-          color="primary"
-          disabled={!canRun || running}
-          onClick={onRun}
-          sx={{ ...BTN_SX, flexShrink: 0 }}
-        >
-          Run preflight
-        </Button>
-      </Stack>
-    );
-  }
+  const settled = status !== "idle" && status !== "running";
+  const running = status === "running";
   const failedToRun = status === "error";
-  const checks = failedToRun ? [] : checksOf(build.result, probeOutcomes);
+  const checks =
+    settled && !failedToRun ? checksOf(build.result, probeOutcomes) : [];
   const failed = checks.filter((c) => !c.ok).length;
   const ready = build.readyToSubmit;
   const credentials = build.result?.credentials;
   const missingOnly =
+    settled &&
     !failedToRun &&
     !ready &&
     failed > 0 &&
     checks.every((c) => c.ok || c.missing);
   const unreachedOnly =
+    settled &&
     !failedToRun &&
     !ready &&
     failed > 0 &&
@@ -694,55 +664,96 @@ export function PreflightRow({
           : failed
             ? `Needs attention: ${failed} of ${checks.length} check${checks.length === 1 ? "" : "s"} failed`
             : "Needs attention";
+  const scannedFiles = credentials?.scanned_files ?? 0;
   const summary = failedToRun
     ? errorMessage(build.error)
     : credentials
-      ? `${credentials.scanned_files ?? 0} source files scanned${credentials.detected_connectors?.length ? ` · Detected: ${credentials.detected_connectors.map(connectorName).join(", ")}` : ""}`
+      ? `${scannedFiles} source file${scannedFiles === 1 ? "" : "s"} scanned${credentials.detected_connectors?.length ? ` · Detected: ${credentials.detected_connectors.map(connectorName).join(", ")}` : ""}`
       : null;
   return (
     <Box data-testid="preflight-row" sx={{ ...ROW_BOX_SX, overflow: "hidden" }}>
-      <Stack
-        direction="row"
-        alignItems="center"
-        spacing={1}
-        sx={{
-          px: 1.5,
-          py: 1,
-          borderBottom: checks.length ? "1px solid" : "none",
-          borderColor: "divider",
-        }}
-      >
-        <Iconify
-          icon={
-            ready ? "solar:check-circle-bold" : "solar:danger-triangle-bold"
-          }
-          width={16}
+      {settled ? (
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={1}
           sx={{
-            color: ready
-              ? BUILD_TONES.green
-              : missingOnly || unreachedOnly
-                ? "warning.main"
-                : "error.main",
-            flexShrink: 0,
+            px: 1.5,
+            py: 1,
+            borderBottom: checks.length ? "1px solid" : "none",
+            borderColor: "divider",
           }}
-        />
-        <Box flex={1} minWidth={0}>
-          <Typography sx={{ ...T12, fontWeight: 600 }}>{title}</Typography>
-          {summary && (
-            <Typography sx={{ ...T12, color: "text.secondary" }}>
-              {summary}
-            </Typography>
-          )}
-        </Box>
-        <Button
-          size="small"
-          onClick={onRun}
-          startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
-          sx={{ ...BTN_SX, color: "text.secondary", flexShrink: 0 }}
         >
-          Re-run
-        </Button>
-      </Stack>
+          <Iconify
+            icon={
+              ready ? "solar:check-circle-bold" : "solar:danger-triangle-bold"
+            }
+            width={16}
+            sx={{
+              color: toneOf(ready, missingOnly || unreachedOnly),
+              flexShrink: 0,
+            }}
+          />
+          <Box flex={1} minWidth={0}>
+            <Typography sx={{ ...T12, fontWeight: 600 }}>{title}</Typography>
+            {summary && (
+              <Typography sx={{ ...T12, color: "text.secondary" }}>
+                {summary}
+              </Typography>
+            )}
+          </Box>
+          <Button
+            size="small"
+            onClick={onRun}
+            startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
+            sx={{ ...BTN_SX, color: "text.secondary", flexShrink: 0 }}
+          >
+            Re-run
+          </Button>
+        </Stack>
+      ) : (
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={1.25}
+          sx={{ px: 1.5, py: 1.125 }}
+        >
+          {running ? (
+            <CircularProgress
+              size={14}
+              thickness={5}
+              sx={{ color: "text.secondary", flexShrink: 0 }}
+            />
+          ) : (
+            <Iconify
+              icon="solar:shield-check-linear"
+              width={16}
+              sx={{ color: "text.secondary", flexShrink: 0 }}
+            />
+          )}
+          <Typography
+            sx={{
+              ...T12,
+              flex: 1,
+              color: running ? "text.primary" : "text.secondary",
+            }}
+          >
+            {running
+              ? "Checking the source and credentials…"
+              : (!canRun && blockedReason) || IDLE_TEXT}
+          </Typography>
+          <Button
+            size="small"
+            variant="contained"
+            color="primary"
+            disabled={!canRun || running}
+            onClick={onRun}
+            sx={{ ...BTN_SX, flexShrink: 0 }}
+          >
+            Run preflight
+          </Button>
+        </Stack>
+      )}
       {checks.map((c, i) => (
         <Stack
           key={c.key}
@@ -779,11 +790,7 @@ export function PreflightRow({
               fontWeight: 600,
               pt: 0.25,
               flexShrink: 0,
-              color: c.ok
-                ? BUILD_TONES.green
-                : c.missing || c.unreached
-                  ? "warning.main"
-                  : "error.main",
+              color: toneOf(c.ok, c.missing || c.unreached),
             }}
           >
             {c.word || (c.ok ? "Verified" : "Failed")}

@@ -72,6 +72,22 @@ export const rejectedKeysHint = (rejectedBy) => {
   return `${said} ${names.length === 1 ? "Paste a new value." : "Paste new values."}`;
 };
 
+export const failedKeysHint = (probes) => {
+  if (!probes?.length) return null;
+  const said = [
+    ...new Set(
+      probes.map((probe) => {
+        const text = String(
+          probe.message ||
+            `${probe.label || "The provider"} couldn't check ${(probe.aliases || []).join(", ")}`,
+        ).trim();
+        return text.endsWith(".") ? text : `${text}.`;
+      }),
+    ),
+  ].join(" ");
+  return `${said} Fix the value and run preflight again.`;
+};
+
 export const keysNotCheckedText = (names) =>
   `Keys not checked${names?.length ? `: ${names.join(", ")}` : ""}. We couldn't verify them with the provider. You can still continue.`;
 

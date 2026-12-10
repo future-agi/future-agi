@@ -118,7 +118,6 @@ describe("keyGate", () => {
       { retryable: true, reason_code: "unreachable" },
       { retryable: true },
       { unverified: true },
-      { reason_code: "provider_error" },
     ].forEach((flags) => {
       const gate = keyGate(
         report({
@@ -154,9 +153,82 @@ describe("keyGate", () => {
       missing: [],
       rejected: [],
       rejectedBy: {},
+      failed: [],
       unchecked: [],
       proceed: true,
     });
+  });
+
+  it("blocks a key whose check failed for a reason a retry won't fix", () => {
+    [
+      {
+        reason_code: "provider_error",
+        message: "OpenAI returned HTTP 404 for OPENAI_API_KEY",
+      },
+      {
+        message:
+          "OpenAI check could not run: OPENAI_BASE_URL does not resolve to an address this check may call",
+      },
+      {
+        reason_code: "provider_error",
+        message: "OpenAI redirected the check (HTTP 302); check OPENAI_API_KEY",
+      },
+    ].forEach((flags) => {
+      const gate = keyGate(
+        report({
+          checks: [failed("credentials_valid", ["OPENAI_API_KEY"])],
+          requirements: [requirement("OPENAI_API_KEY")],
+          probe: [openaiProbe(flags)],
+        }),
+      );
+
+      expect(gate).toMatchObject({
+        blocked: true,
+        proceed: false,
+        failed: ["OPENAI_API_KEY"],
+        unchecked: [],
+        reason: `${flags.message.endsWith(".") ? flags.message : `${flags.message}.`} Fix the value and run preflight again.`,
+      });
+    });
+  });
+
+  it("names the provider when a failed check has no message", () => {
+    const gate = keyGate(
+      report({
+        checks: [failed("credentials_valid", ["OPENAI_API_KEY"])],
+        probe: [openaiProbe({})],
+      }),
+    );
+
+    expect(gate.reason).toBe(
+      "OpenAI couldn't check OPENAI_API_KEY. Fix the value and run preflight again.",
+    );
+  });
+
+  it("blocks when one key could not be reached and another failed hard", () => {
+    const gate = keyGate(
+      report({
+        checks: [failed("credentials_valid", [])],
+        probe: [
+          openaiProbe({ retryable: true }),
+          {
+            provider: "livekit",
+            label: "LiveKit",
+            aliases: ["LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"],
+            ok: false,
+            message: "Use the https or wss URL of a public LiveKit server.",
+          },
+        ],
+      }),
+    );
+
+    expect(gate.proceed).toBe(false);
+    expect(gate.unchecked).toEqual(["OPENAI_API_KEY"]);
+    expect(gate.failed).toEqual([
+      "LIVEKIT_URL",
+      "LIVEKIT_API_KEY",
+      "LIVEKIT_API_SECRET",
+    ]);
   });
 
   it("blocks when one key is missing and another could not be checked", () => {

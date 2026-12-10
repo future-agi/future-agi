@@ -3,14 +3,14 @@ import { Box } from "@mui/material";
 import CustomTooltip from "src/components/tooltip";
 
 export default function DisabledReason({ disabled, reason, children }) {
+  const blocked = Boolean(disabled && reason);
   return (
-    <CustomTooltip
-      show={Boolean(disabled && reason)}
-      arrow
-      size="small"
-      title={reason ?? ""}
-    >
-      <Box component="span" sx={{ display: "inline-flex", flexShrink: 0 }}>
+    <CustomTooltip show arrow size="small" title={blocked ? reason : ""}>
+      <Box
+        component="span"
+        tabIndex={blocked ? 0 : undefined}
+        sx={{ display: "inline-flex", flexShrink: 0 }}
+      >
         {children}
       </Box>
     </CustomTooltip>

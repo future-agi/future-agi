@@ -298,7 +298,7 @@ describe("UploadConnectFlow", () => {
     mockUpload.mockReturnValue(new Promise(() => {}));
     const onSourceKind = vi.fn();
     renderUpload({ onSourceKind });
-    expect(onSourceKind).toHaveBeenLastCalledWith("folder");
+    expect(onSourceKind).toHaveBeenLastCalledWith(null);
 
     fireEvent.change(
       document.querySelector('input[type="file"][accept*=".zip"]'),
@@ -307,6 +307,21 @@ describe("UploadConnectFlow", () => {
 
     await waitFor(() => expect(onSourceKind).toHaveBeenLastCalledWith("zip"));
     expect(screen.getByText("Uploading the ZIP")).toBeInTheDocument();
+  });
+
+  it("keeps the drawer title until a source is picked and resets it when a ZIP upload fails", async () => {
+    mockUpload.mockRejectedValueOnce(new Error("rejected"));
+    const onSourceKind = vi.fn();
+    renderUpload({ onSourceKind });
+    expect(onSourceKind).not.toHaveBeenCalledWith("folder");
+
+    fireEvent.change(
+      document.querySelector('input[type="file"][accept*=".zip"]'),
+      { target: { files: [new File(["PK"], "support-desk.zip")] } },
+    );
+
+    await waitFor(() => expect(onSourceKind).toHaveBeenCalledWith("zip"));
+    await waitFor(() => expect(onSourceKind).toHaveBeenLastCalledWith(null));
   });
 
   it("reports the kind of an upload kept from before", () => {

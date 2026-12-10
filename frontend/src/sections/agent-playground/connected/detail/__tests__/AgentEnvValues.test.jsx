@@ -83,8 +83,30 @@ describe("AgentEnvValues", () => {
       "password",
     );
     expect(
-      within(screen.getByTestId("agent-env-row-DB_URL")).queryByTestId("required-mark"),
+      within(screen.getByTestId("agent-env-row-DB_URL")).queryByTestId(
+        "required-mark",
+      ),
     ).toBeNull();
+  });
+
+  it("tells screen readers a required credential file row is required", () => {
+    state.values.data.names = [
+      {
+        name: "GOOGLE_APPLICATION_CREDENTIALS_JSON",
+        required: true,
+        madeByEnvironment: false,
+      },
+    ];
+    show();
+
+    const row = screen.getByTestId(
+      "agent-env-row-GOOGLE_APPLICATION_CREDENTIALS_JSON",
+    );
+    expect(within(row).getByText("(required)")).toBeInTheDocument();
+    expect(within(row).getByTestId("required-mark")).toHaveAttribute(
+      "aria-hidden",
+      "true",
+    );
   });
 
   it("saves a changed key as one new version", () => {
@@ -208,6 +230,8 @@ describe("AgentEnvValues", () => {
     fireEvent.change(input, { target: { files: [envDev] } });
 
     expect(await screen.findByText("Filled 2 values.")).toBeInTheDocument();
-    expect(screen.getByTestId("agent-env-row-anthropic_key")).toBeInTheDocument();
+    expect(
+      screen.getByTestId("agent-env-row-anthropic_key"),
+    ).toBeInTheDocument();
   });
 });

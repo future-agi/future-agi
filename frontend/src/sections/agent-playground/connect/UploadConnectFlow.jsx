@@ -98,10 +98,11 @@ export default function UploadConnectFlow({
   );
   const [folder, setFolder] = useState(draft.folder || null);
   const [sourceKind, setSourceKind] = useState(() => kindOf(draft.folder));
-  useEffect(() => {
-    onSourceKind?.(sourceKind);
-  }, [sourceKind, onSourceKind]);
   const [uploading, setUploading] = useState(false);
+  const shownKind = folder || uploading ? sourceKind : null;
+  useEffect(() => {
+    onSourceKind?.(shownKind);
+  }, [shownKind, onSourceKind]);
   const [stage, setStage] = useState(
     draft.scanId ? stageOf(draft.stage) : "pick",
   );

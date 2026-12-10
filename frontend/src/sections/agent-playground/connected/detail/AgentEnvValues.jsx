@@ -12,6 +12,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import { visuallyHidden } from "@mui/utils";
 import Iconify from "src/components/iconify";
 import { useAgentDefinitionVersions } from "src/api/agent-definition/agent-definition-version";
 import {
@@ -183,6 +184,11 @@ function ValueRow({ row, draft, editable, checkLabel, setDraft, rejected }) {
               }}
             >
               *
+            </Box>
+          )}
+          {row.required && row.file && (
+            <Box component="span" sx={visuallyHidden}>
+              (required)
             </Box>
           )}
         </Stack>

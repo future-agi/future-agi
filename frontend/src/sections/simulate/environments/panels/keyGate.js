@@ -1,5 +1,6 @@
 import {
   choiceKeysHint,
+  failedKeysHint,
   missingKeysHint,
   missingRequiredNames,
   rejectedKeysHint,
@@ -16,6 +17,11 @@ export const isKeyProbe = (probe) => {
   const provider = String(probe?.provider || "");
   return !provider.endsWith("_target") && provider !== "livekit_routing";
 };
+
+export const isUncheckedProbe = (probe) =>
+  !probe?.ok &&
+  !probe?.rejected &&
+  Boolean(probe?.retryable || probe?.unverified);
 
 const failedNames = (failed, id) =>
   failed
@@ -60,20 +66,34 @@ export function keyGate(result) {
   const rejected = Object.keys(rejectedBy);
 
   const settled = new Set([...missing, ...rejected]);
-  const unchecked = [
-    ...new Set(
-      probes
-        .filter((probe) => !probe.ok && !probe.rejected && isKeyProbe(probe))
-        .flatMap((probe) => (probe.aliases || []).map(String)),
-    ),
-  ].filter((name) => name && !settled.has(name));
+  const keyFailures = probes.filter(
+    (probe) => !probe.ok && !probe.rejected && isKeyProbe(probe),
+  );
+  const namesOf = (list) =>
+    [
+      ...new Set(list.flatMap((probe) => (probe.aliases || []).map(String))),
+    ].filter((name) => name && !settled.has(name));
+  const hardFailures = keyFailures.filter((probe) => !isUncheckedProbe(probe));
+  const failedKeys = namesOf(hardFailures);
+  const failedSet = new Set(failedKeys);
+  const unchecked = namesOf(keyFailures.filter(isUncheckedProbe)).filter(
+    (name) => !failedSet.has(name),
+  );
 
   const blocked =
-    missing.length > 0 || choices.length > 0 || rejected.length > 0;
+    missing.length > 0 ||
+    choices.length > 0 ||
+    rejected.length > 0 ||
+    failedKeys.length > 0;
   const hints = [
     missingKeysHint(missing),
     ...choices.map(choiceKeysHint),
     rejectedKeysHint(rejectedBy),
+    failedKeysHint(
+      hardFailures.filter((probe) =>
+        (probe.aliases || []).some((name) => failedSet.has(String(name))),
+      ),
+    ),
   ].filter(Boolean);
   const reason = blocked
     ? hints
@@ -92,6 +112,7 @@ export function keyGate(result) {
     missing,
     rejected,
     rejectedBy,
+    failed: failedKeys,
     unchecked,
     proceed: Boolean(result) && !blocked && (ready || keysOnly),
   };

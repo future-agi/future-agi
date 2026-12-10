@@ -1,5 +1,6 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "src/utils/test-utils";
+import { render, screen, within } from "src/utils/test-utils";
 import { FormCard } from "../forms/formBits";
 import { keyGate } from "../../panels/keyGate";
 
@@ -56,15 +57,21 @@ const buildOf = (result) => {
 
 const renderCard = (result) =>
   render(
-    <FormCard
-      build={buildOf(result)}
-      scenarioCount="5"
-      onScenarioCount={vi.fn()}
-      canRun
-      onRun={vi.fn()}
+    <QueryClientProvider
+      client={
+        new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      }
     >
-      <div />
-    </FormCard>,
+      <FormCard
+        build={buildOf(result)}
+        scenarioCount="5"
+        onScenarioCount={vi.fn()}
+        canRun
+        onRun={vi.fn()}
+      >
+        <div />
+      </FormCard>
+    </QueryClientProvider>,
   );
 
 const buildButton = () =>
@@ -150,6 +157,53 @@ describe("FormCard key gate", () => {
     expect(screen.getByTestId("keys-not-checked")).toHaveTextContent(
       "Keys not checked: OPENAI_API_KEY. We couldn't verify them with the provider. You can still continue.",
     );
+  });
+
+  it("shows a key the provider could not verify as not checked", () => {
+    renderCard(
+      report({
+        checks: [{ id: "credentials_valid", status: "failed", missing: [] }],
+        probe: [
+          openai({ unverified: true, message: "OpenAI could not verify" }),
+        ],
+      }),
+    );
+
+    expect(buildButton()).toBeEnabled();
+    expect(
+      within(screen.getByTestId("preflight-row")).getByText("Not checked"),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps the build off when a key check failed for a reason a retry won't fix", () => {
+    renderCard(
+      report({
+        checks: [
+          {
+            id: "credentials_valid",
+            status: "failed",
+            missing: ["OPENAI_API_KEY"],
+          },
+        ],
+        probe: [
+          openai({
+            reason_code: "provider_error",
+            message: "OpenAI returned HTTP 404 for OPENAI_API_KEY",
+          }),
+        ],
+      }),
+    );
+
+    expect(buildButton()).toBeDisabled();
+    expect(screen.queryByTestId("keys-not-checked")).toBeNull();
+    expect(
+      screen.getAllByText(
+        "OpenAI returned HTTP 404 for OPENAI_API_KEY. Fix the value and run preflight again.",
+      ).length,
+    ).toBeGreaterThan(0);
+    expect(
+      within(screen.getByTestId("preflight-row")).getByText("Failed"),
+    ).toBeInTheDocument();
   });
 
   it("lets the build go ahead with no warning when every key is valid", () => {

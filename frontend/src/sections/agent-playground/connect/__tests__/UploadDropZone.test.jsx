@@ -313,6 +313,7 @@ describe("UploadDropZone", () => {
         sourceId: "src-zip-1",
       },
       scanId: "scan-zip-1",
+      kind: "zip",
     });
   });
 
@@ -346,6 +347,7 @@ describe("UploadDropZone", () => {
         sourceId: "src-zip-2",
       },
       scanId: "scan-zip-2",
+      kind: "zip",
     });
   });
 
