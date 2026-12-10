@@ -31,6 +31,7 @@ from agentic_eval.core.embeddings.serving_client import (
     SERVING_UNAVAILABLE_MESSAGE,
     serving_available,
 )
+from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core_evals.fi_utils.exceptions import CodeEvalSetupError
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     MissingProviderKeyError,
@@ -3762,14 +3763,7 @@ class EvalTemplateDetailView(APIView):
                 default_version.model if default_version else fallback_model
             )
 
-            # Normalize legacy short model names to full turing_* values
-            _legacy_model_map = {
-                "small": "turing_small",
-                "large": "turing_large",
-                "flash": "turing_flash",
-            }
-            if detail_model in _legacy_model_map:
-                detail_model = _legacy_model_map[detail_model]
+            detail_model = ModelConfigs.resolve_alias(detail_model)
 
             response = EvalDetailResponse(
                 id=str(template.id),

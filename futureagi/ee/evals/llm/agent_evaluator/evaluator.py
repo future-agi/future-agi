@@ -775,6 +775,7 @@ class AgentEvaluator:
         **kwargs,
     ):
         self.rule_prompt = rule_prompt
+        model = ModelConfigs.resolve_alias(model)
         self._model = model
         self._model_cfg = ModelConfigs.get_config(model)
         self._is_turing = ModelConfigs.is_turing(model)

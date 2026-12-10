@@ -261,6 +261,19 @@ class ModelConfigs:
         max_tokens=50000,
     )
 
+    # Short names still stored on old eval templates; the gateway rejects them.
+    LEGACY_ALIASES = {
+        "small": "turing_small",
+        "large": "turing_large",
+        "flash": "turing_flash",
+    }
+
+    @classmethod
+    def resolve_alias(cls, model_name: str | None) -> str | None:
+        if model_name is None:
+            return None
+        return cls.LEGACY_ALIASES.get(model_name, model_name)
+
     @classmethod
     def get_config(cls, model_name: str) -> Optional[ModelConfig]:
         """
