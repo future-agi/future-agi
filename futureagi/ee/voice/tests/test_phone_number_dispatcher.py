@@ -11,7 +11,7 @@ Covers:
 """
 
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -514,7 +514,7 @@ class TestPhoneNumberDispatcherStaleReaper:
     @staticmethod
     async def _reap_one_patched(age):
         """Reap one acquired phone granted ``age`` ago, with the patch on."""
-        now = datetime(2026, 2, 12, 12, 0, 0, tzinfo=timezone.utc)
+        now = datetime(2026, 2, 12, 12, 0, 0, tzinfo=UTC)
         with (
             patch("temporalio.workflow.now", return_value=now),
             patch("temporalio.workflow.logger", MagicMock()),

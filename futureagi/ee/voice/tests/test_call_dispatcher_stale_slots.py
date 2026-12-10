@@ -1,12 +1,12 @@
 """The call dispatcher must not reap slots of calls still inside their duration."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 from ee.voice.temporal.workflows import call_dispatcher_workflow as wf
 from simulate.temporal.types.dispatcher import ActiveCall
 
-NOW = datetime(2026, 2, 12, 12, 0, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 2, 12, 12, 0, 0, tzinfo=UTC)
 
 
 def _dispatcher_with_slot(age: timedelta):
