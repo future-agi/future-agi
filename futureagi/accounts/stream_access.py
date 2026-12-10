@@ -142,6 +142,8 @@ def request_access_is_current(
     stops reading it.
     """
     user = getattr(request, "user", None)
+    if user is None:
+        return False
     user_id = getattr(user, "pk", None)
     if not organization_membership_is_active(user_id, organization_id):
         return False

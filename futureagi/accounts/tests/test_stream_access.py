@@ -298,9 +298,7 @@ def _admin_without_a_workspace(c):
     c.request.workspace = None
 
 
-def test_an_org_wide_stream_ends_once_the_admin_is_moved_to_member(
-    member_case, clock
-):
+def test_an_org_wide_stream_ends_once_the_admin_is_moved_to_member(member_case, clock):
     c = member_case
     _admin_without_a_workspace(c)
     source = Source(["header\n", "row 1\n", "row 2\n"])
