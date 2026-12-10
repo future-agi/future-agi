@@ -70,6 +70,10 @@ class TraceSerializer(serializers.ModelSerializer):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        # Tags change only through the tags endpoint, which writes the saved
+        # tags. Creation still takes them as source data.
+        if self.instance is not None:
+            self.fields["tags"].read_only = True
         request = self.context.get("request")
         if not request:
             return
