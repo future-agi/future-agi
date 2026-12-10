@@ -44,12 +44,12 @@ from simulate.selectors.agent_fix import (
     answers_request,
     check_run_parallelism,
     committed_usd,
+    effective_usd_per_execution,
     fix_lineage,
     graded_check_runs,
     is_graded_label,
     is_outside_attempt,
     runs_lacking_verdicts,
-    worst_case_usd_per_execution,
 )
 from simulate.services.agent_fix_agents import agent_kind
 from simulate.services.agent_fix_runs import close_fix_run
@@ -649,8 +649,8 @@ def _finished_earlier(
 ) -> HostedHarnessJob | None:
     """The same check, finished by a failed fix this one retries: the user paid for it
     once, so it is read again instead of run again. Same label (or the label the engine asked
-    again under), versions, scenarios, trials and parallelism; a run that failed or was
-    canceled is run again."""
+    again under), versions, scenarios, trials, parallelism, and usable trial results; a run
+    that failed, was canceled, or ended with too many errored trials is run again."""
     earlier = fix_lineage(fix_run)[1:]
     picks = options.get("picks")
     if not earlier or picks is None:
@@ -711,8 +711,8 @@ def _fail_unscheduled(run: HostedHarnessJob) -> None:
 
 def _require_budget(fix_run: AgentFixRun, executions: int) -> None:
     budget = Decimal(str(fix_run.request["budget_usd"]))
-    worst = worst_case_usd_per_execution()
-    needed = committed_usd(fix_run) + executions * worst
+    worst = effective_usd_per_execution(fix_run)
+    needed = committed_usd(fix_run, per_execution_usd=worst) + executions * worst
     if needed > budget:
         raise HostedHarnessError(
             "fix_budget_exhausted",

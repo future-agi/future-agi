@@ -13,6 +13,10 @@ import {
   isVerifyChange,
   verifyTitle,
 } from "src/api/simulate-environments/verifyChange";
+import {
+  formatRunCredits,
+  formatRunCreditsWithUnit,
+} from "src/api/simulate-environments/runCost";
 
 import { mustPassScenarioKeys } from "./scenarioOutcomes";
 
@@ -64,6 +68,30 @@ export function formatTimeRemaining(seconds) {
   if (seconds < 60) return "Under a minute left";
   const mins = Math.max(1, Math.round(seconds / 60));
   return `About ${formatMinutes(mins)} left`;
+}
+
+export function formatWaitTime(seconds) {
+  if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return null;
+  if (seconds < 60) return "Est. <1 min wait";
+  const mins = Math.max(1, Math.round(seconds / 60));
+  return `Est. ~${formatMinutes(mins)} wait`;
+}
+
+export function queueBanner(fix) {
+  if (fix?.state !== "queued") return null;
+  const queue = fix.queue || null;
+  const headline =
+    queue?.position === 1
+      ? "Next in line"
+      : queue?.position
+        ? `Queued · #${queue.position} in line`
+        : "Queued";
+  const subline =
+    queue?.reason === "org_limit"
+      ? "Waiting for one of your running epochs to finish."
+      : "Waiting for platform capacity. Your epoch starts automatically when a slot opens.";
+  const wait = formatWaitTime(queue?.estimated_wait_seconds);
+  return { headline, subline, wait };
 }
 
 export const dispositionLabel = (fix) => {
@@ -224,8 +252,7 @@ export const pts = (rate) => Math.round((rate[1] - rate[0]) * 100);
 // A rate pools every repeat, so it is not a count of scenarios: the Scenarios tab has those.
 const rateChange = ([before, after]) => `${pct(before)}% → ${pct(after)}%`;
 
-export const formatCredits = (n) =>
-  `${Number(n ?? 0).toLocaleString("en-US")} credits`;
+export const formatCredits = (n) => formatRunCreditsWithUnit(n ?? 0);
 
 export function formatMinutes(total) {
   const h = Math.floor(total / 60);
@@ -247,12 +274,38 @@ export const fixName = (fix) => {
   return fix.number == null ? "Epoch" : `Epoch ${fix.number}`;
 };
 
+const isPositiveInt = (value) =>
+  typeof value === "number" && Number.isInteger(value) && value >= 1;
+
+/**
+ * Sequential 1-based display number for a candidate, preferring server ``display_number``.
+ * @param {{ id?: string, attempt?: number, display_number?: number } | null | undefined} candidate
+ * @param {readonly { id?: string, attempt?: number, display_number?: number }[] | null | undefined} [allCandidates]
+ * @returns {number | undefined}
+ */
+export function candidateNumber(candidate, allCandidates) {
+  if (!candidate) return undefined;
+  if (isPositiveInt(candidate.display_number)) return candidate.display_number;
+  if (Array.isArray(allCandidates) && allCandidates.length > 0) {
+    const ordered = [...allCandidates].sort(
+      (a, b) => (a?.attempt ?? 0) - (b?.attempt ?? 0),
+    );
+    const index = ordered.findIndex(
+      (one) =>
+        one === candidate ||
+        (candidate.id != null && one?.id != null
+          ? one.id === candidate.id
+          : candidate.attempt != null && one?.attempt === candidate.attempt),
+    );
+    if (index >= 0) return index + 1;
+  }
+  return candidate.attempt;
+}
+
 // Primary ship CTA label: names the winning candidate, or falls back to "Ship winner".
 export const shipLabel = (fix) => {
-  const winner = winnerOf(fix);
-  return winner?.attempt != null
-    ? `Ship Candidate ${winner.attempt}`
-    : "Ship winner";
+  const num = candidateNumber(winnerOf(fix), fix.candidates);
+  return num != null ? `Ship Candidate ${num}` : "Ship winner";
 };
 
 export function identityLine(fix) {
@@ -435,7 +488,7 @@ export function endingText(fix) {
       : "Run a new epoch with a larger budget";
     const finalist = finalistOf(fix);
     if (finalist) {
-      return `Stopped ${reason} ${progress}. Candidate ${finalist.attempt} passed its screens, but was not verified on held-back and must-pass scenarios before the ${ranOut}. ${fix.continuable ? `${continuableAction} to finish checking it.` : `${newEpochAction} to verify it.`}`;
+      return `Stopped ${reason} ${progress}. Candidate ${candidateNumber(finalist, fix.candidates)} passed its screens, but was not verified on held-back and must-pass scenarios before the ${ranOut}. ${fix.continuable ? `${continuableAction} to finish checking it.` : `${newEpochAction} to verify it.`}`;
     }
     if (fix.continuable) {
       return `Stopped ${reason} ${progress}. Nothing changed. ${continuableAction} to continue this epoch, or run a new epoch.`;
@@ -456,11 +509,15 @@ export function endingText(fix) {
     return `This epoch ran out of its time limit ${whenEnded(fix)}. Nothing changed. Run a new epoch with a longer time limit.`;
   // A failed epoch can be retried once; after that, the next one starts from the run. A
   // retry takes it once it started: one that never started leaves it, and offers it too.
-  const next = "Run a new epoch from the run's Debug failures";
-  let again = `It was retried once already. ${next}`;
+  // When the ending card carries the "Run Epoch again" button, drop the Debug failures clause.
+  const hasAction = Boolean(fix.issue || fix.source_run_id);
+  const next = hasAction
+    ? ""
+    : ". Run a new epoch from the run's Debug failures";
+  let again = `It was retried once already${next}`;
   if (fix.retryable) again = "Retry it";
   else if (fix.retried_from_id && fix.started_at)
-    again = `This epoch was the retry. ${next}`;
+    again = `This epoch was the retry${next}`;
   if (code === "fix_queue_timeout")
     return `Too many epochs were running, so this one could not start. Nothing changed. ${again}${fix.retryable ? " in a few minutes" : ""}.`;
   if (!code || OUR_FAILURES.has(code))
@@ -882,6 +939,8 @@ const rejectedTrials = (fix) =>
     .filter((c) => c.outcome === "rejected")
     .map((c) => ({
       attempt: c.attempt,
+      displayNumber: candidateNumber(c, fix.candidates),
+      candidate: c,
       check: (c.verdict?.tiers || []).find((t) => t.status === "failed"),
     }))
     .filter((r) => r.check)
@@ -899,7 +958,7 @@ export function noSafeHeadline(fix) {
   const each = trials
     .map(
       (t, i) =>
-        `Candidate ${t.attempt}${i === 0 ? " stopped" : ""} at “${checkLabel(t.check.name, fix.request)}”`,
+        `Candidate ${t.displayNumber}${i === 0 ? " stopped" : ""} at “${checkLabel(t.check.name, fix.request)}”`,
     )
     .join(", ");
   return `No safe improvement: no candidate passed every check (${each}).`;
@@ -909,19 +968,16 @@ export function noSafeHeadline(fix) {
 // from its verdict's own numbers.
 export function noSafeNumbers(fix) {
   return {
-    trials: rejectedTrials(fix).map((t) => {
-      const candidate = fix.candidates.find((c) => c.attempt === t.attempt);
-      return {
-        attempt: t.attempt,
-        label: checkLabel(t.check.name, fix.request),
-        detail: tierLine(
-          t.check,
-          candidate?.verdict,
-          candidate?.wording,
-          fix.request,
-        ),
-      };
-    }),
+    trials: rejectedTrials(fix).map((t) => ({
+      attempt: t.displayNumber,
+      label: checkLabel(t.check.name, fix.request),
+      detail: tierLine(
+        t.check,
+        t.candidate?.verdict,
+        t.candidate?.wording,
+        fix.request,
+      ),
+    })),
   };
 }
 
@@ -999,8 +1055,13 @@ function groupLabel(id, fix, live) {
 function candidateResult(c, group, fix, live) {
   if (["winner", "finalist", "pending"].includes(group))
     return { result: outcomeLabel(group, live), broke: false };
-  if (group === "rejected")
-    return { result: oldVerdictLine(c.verdict), broke: false };
+  if (group === "rejected") return { result: "", broke: false };
+  if (group === "target" || group === "held-back") {
+    return {
+      result: rateLine(null, failedTierOf(c)?.status === "passed"),
+      broke: false,
+    };
+  }
   // The server's words for what it broke, as the pull request says them.
   if (group === "must-pass")
     return { result: c.wording?.must_pass || "", broke: true };
@@ -1024,6 +1085,7 @@ export function candidateGroups(fix) {
       {
         id: c.id,
         attempt: c.attempt,
+        displayNumber: candidateNumber(c, fix.candidates),
         // What its patch changes, from the server; the engine's note on its last
         // round is not the whole change. Verify-change candidates name the checked version.
         changes:
@@ -1038,7 +1100,9 @@ export function candidateGroups(fix) {
         target: Array.isArray(target)
           ? { score: pct(target[1]), delta: pts(target) }
           : null,
-        held: Array.isArray(held) ? rateChange(held) : null,
+        held: Array.isArray(held)
+          ? { score: pct(held[1]), delta: pts(held) }
+          : null,
         ...candidateResult(c, id, fix, live),
       },
     ]);
@@ -1339,7 +1403,7 @@ export function heldToRows(fix) {
       ? [
           {
             label: "Spent",
-            value: `${Number(fix.spent_credits ?? 0).toLocaleString("en-US")} of ${formatCredits(request.budget_credits)}`,
+            value: `${formatRunCredits(fix.spent_credits ?? 0)} of ${formatCredits(request.budget_credits)}`,
           },
         ]
       : []),

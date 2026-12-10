@@ -786,8 +786,12 @@ class TestBudgetPreservationAndContinue:
         ):
             resumed = continue_fix_run(fix, extra_minutes=30, user=user)
 
-        # Queued deadline is anchored at queued_at, not 10h ago
-        assert queue_deadline(resumed) > now + timedelta(minutes=25)
+        # Queued deadline is uncapped by default and anchored at queued_at when capped
+        assert queue_deadline(resumed) is None
+        settings.AGENT_FIX_MAX_QUEUED_SECONDS = 3600
+        q_deadline = queue_deadline(resumed)
+        assert q_deadline is not None
+        assert q_deadline > now + timedelta(minutes=25)
         assert resumed.engine_notes["sandbox_attempt_base"] == 2
         assert resumed.engine_notes["resume_segment"] == 1
 
