@@ -132,7 +132,9 @@ from model_hub.services.bulk_selection import (
     resolve_filtered_trace_ids,
 )
 from model_hub.utils.annotation_queue_helpers import (
+    DEFAULT_QUEUE_ARCHIVED_MESSAGE,
     CollectorSourceCache,
+    _ensure_default_queue_annotator,
     assign_items_to_all_annotators,
     auto_assign_items,
     calculate_agreement,
@@ -4235,6 +4237,13 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 .first()
             )
             if archived:
+                # Restoring re-arms the queue's automation rules, so it needs
+                # the same check as the restore endpoint.
+                if not _can_configure_queue(archived, request):
+                    return self._gm.custom_error_response(
+                        status_code=status.HTTP_409_CONFLICT,
+                        result=DEFAULT_QUEUE_ARCHIVED_MESSAGE,
+                    )
                 _check_annotation_queue_create_limit(
                     org, getattr(request, "workspace", None)
                 )
@@ -4257,7 +4266,10 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 )
                 action = "created"
 
-        _ensure_default_queue_member_can_manage(queue, request.user)
+        if action == "created":
+            _ensure_default_queue_member_can_manage(queue, request.user)
+        else:
+            _ensure_default_queue_annotator(queue, request.user)
 
         queue_labels = (
             queue.queue_labels.filter(deleted=False, label__deleted=False)
@@ -6796,9 +6808,6 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         user_ids = data.get("user_ids", [])
         action = data.get("action", "add")
 
-        if getattr(queue, "is_default", False):
-            _ensure_default_queue_member_can_manage(queue, request.user)
-
         # _has_queue_role (not _has_explicit_queue_role): org/workspace admins
         # are manager-equivalent, so they can assign without an explicit role.
         if not _has_queue_role(
@@ -6837,7 +6846,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 AnnotatorRole.MANAGER.value,
             )
         ):
-            _ensure_default_queue_member_can_manage(queue, request.user)
+            _ensure_default_queue_annotator(queue, request.user)
 
         items = QueueItem.objects.filter(
             id__in=item_ids,

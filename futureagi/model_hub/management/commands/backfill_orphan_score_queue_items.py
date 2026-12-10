@@ -30,6 +30,7 @@ from django.utils import timezone
 
 from model_hub.models.score import SCORE_SOURCE_FK_MAP, Score
 from model_hub.utils.annotation_queue_helpers import (
+    DefaultQueueArchived,
     resolve_default_queue_item_for_source,
 )
 
@@ -87,6 +88,7 @@ class Command(BaseCommand):
         stats = {
             "attached": 0,
             "skipped_no_scope": 0,
+            "skipped_archived": 0,
             "soft_deleted_collision": 0,
             "queues_created_or_reused": 0,
             "items_created_or_reused": 0,
@@ -117,12 +119,16 @@ class Command(BaseCommand):
                 continue
 
             with transaction.atomic():
-                queue_item = resolve_default_queue_item_for_source(
-                    source_type,
-                    source_obj,
-                    sample.organization,
-                    creator,
-                )
+                try:
+                    queue_item = resolve_default_queue_item_for_source(
+                        source_type,
+                        source_obj,
+                        sample.organization,
+                        creator,
+                    )
+                except DefaultQueueArchived:
+                    stats["skipped_archived"] += len(scores)
+                    continue
                 if queue_item is None:
                     stats["skipped_no_scope"] += len(scores)
                     if dry_run:
@@ -182,7 +188,10 @@ class Command(BaseCommand):
             f"  Skipped (no resolvable scope):   {stats['skipped_no_scope']}"
         )
         self.stdout.write(
-            f"  Soft-deleted (collision):        {stats['soft_deleted_collision']}"
+            f"  Skipped (default queue archived): {stats['skipped_archived']}"
+        )
+        self.stdout.write(
+            f"  Soft-deleted (collision):      {stats['soft_deleted_collision']}"
         )
         self.stdout.write(
             f"  Queue items created or reused:   {stats['items_created_or_reused']}"

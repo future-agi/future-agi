@@ -47,6 +47,11 @@ from model_hub.tests.annotation_queue_auth import (
     create_workspace_viewer,
     jwt_workspace_client,
 )
+from model_hub.utils.annotation_queue_helpers import (
+    DEFAULT_QUEUE_ARCHIVED_MESSAGE,
+    DefaultQueueArchived,
+    resolve_default_queue_for_source,
+)
 from tfc.middleware.workspace_context import set_workspace_context
 from tracer.models.project import Project
 from tracer.models.trace import Trace
@@ -77,8 +82,8 @@ def _remove_member_url(qid):
 
 
 def _add_membership(queue_id, member, role):
-    # Created directly: score writes and get-or-create-default promote the
-    # writer to manager, which would hide the non-manager case.
+    # Created directly with an explicit role so each case controls exactly
+    # which role the member holds.
     return AnnotationQueueAnnotator.objects.create(
         queue_id=queue_id,
         user=member,
@@ -726,7 +731,7 @@ def test_workspace_viewer_remove_member_requires_manager_or_self(
 
 
 @pytest.mark.django_db
-def test_viewer_made_default_queue_manager_cannot_remove_others(
+def test_assign_on_default_queue_does_not_promote_non_manager(
     auth_client, organization, workspace, user
 ):
     project = _create_project(organization, workspace, name="Remove Member Promotion")
@@ -744,17 +749,19 @@ def test_viewer_made_default_queue_manager_cannot_remove_others(
     auth_client.stop_workspace_injection()
     client = jwt_workspace_client(viewer, organization, workspace)
 
-    # Item assignment on an active default queue makes any requester a manager.
+    # Item assignment on an active default queue never promotes the requester.
     resp = client.post(
         f"{QUEUE_URL}{qid}/items/assign/",
         {"item_ids": [str(uuid.uuid4())]},
         format="json",
     )
-    assert resp.status_code == status.HTTP_200_OK, resp.data
-    viewer_membership = AnnotationQueueAnnotator.objects.get(
-        queue_id=qid, user=viewer, deleted=False
-    )
-    assert viewer_membership.role == AnnotatorRole.MANAGER.value
+    assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.data
+    assert not AnnotationQueueAnnotator.objects.filter(
+        queue_id=qid,
+        user=viewer,
+        deleted=False,
+        role=AnnotatorRole.MANAGER.value,
+    ).exists()
 
     resp = client.post(
         _remove_member_url(qid),
@@ -764,16 +771,6 @@ def test_viewer_made_default_queue_manager_cannot_remove_others(
     assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.data
     owner_membership.refresh_from_db()
     assert owner_membership.deleted is False
-
-    # The viewer may still leave the queue.
-    resp = client.post(
-        _remove_member_url(qid),
-        {"member_id": str(viewer_membership.pk)},
-        format="json",
-    )
-    assert resp.status_code == status.HTTP_200_OK, resp.data
-    viewer_membership.refresh_from_db()
-    assert viewer_membership.deleted is True
 
 
 @pytest.fixture
@@ -890,3 +887,111 @@ def test_update_status_requires_queue_manager_with_workspace_write(
         )
         assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.data
         assert AnnotationQueue.all_objects.get(pk=qid).status == before
+
+
+@pytest.mark.django_db
+def test_get_or_create_default_leaves_archived_queue_for_non_manager(
+    auth_client, organization, workspace, lifecycle_actors
+):
+    qid = lifecycle_actors.qid
+    project_id = str(AnnotationQueue.all_objects.get(pk=qid).project_id)
+    resp = auth_client.delete(f"{QUEUE_URL}{qid}/")
+    assert resp.status_code == status.HTTP_200_OK, resp.data
+
+    for actor in (lifecycle_actors.writer, lifecycle_actors.viewer_manager):
+        with _no_quota():
+            resp = _call_view(
+                "post",
+                _default_url(),
+                actor,
+                workspace,
+                organization,
+                {"project_id": project_id},
+            )
+        assert resp.status_code == status.HTTP_409_CONFLICT, resp.data
+        assert DEFAULT_QUEUE_ARCHIVED_MESSAGE in str(resp.data)
+        assert AnnotationQueue.all_objects.get(pk=qid).deleted is True
+    assert not AnnotationQueueAnnotator.all_objects.filter(
+        queue_id=qid, user=lifecycle_actors.writer
+    ).exists()
+
+    # A configuring manager still restores it.
+    with _no_quota():
+        resp = auth_client.post(
+            _default_url(), {"project_id": project_id}, format="json"
+        )
+    assert resp.status_code == status.HTTP_200_OK, resp.data
+    assert resp.data["result"]["action"] == "restored"
+    assert AnnotationQueue.all_objects.get(pk=qid).deleted is False
+
+
+@pytest.mark.django_db
+def test_get_or_create_default_adds_writer_as_annotator_only(
+    organization, workspace, lifecycle_actors
+):
+    qid = lifecycle_actors.qid
+    project_id = str(AnnotationQueue.all_objects.get(pk=qid).project_id)
+    with _no_quota():
+        resp = _call_view(
+            "post",
+            _default_url(),
+            lifecycle_actors.writer,
+            workspace,
+            organization,
+            {"project_id": project_id},
+        )
+    assert resp.status_code == status.HTTP_200_OK, resp.data
+    assert resp.data["result"]["action"] == "fetched"
+    membership = AnnotationQueueAnnotator.objects.get(
+        queue_id=qid, user=lifecycle_actors.writer, deleted=False
+    )
+    assert membership.role == AnnotatorRole.ANNOTATOR.value
+    assert AnnotatorRole.MANAGER.value not in membership.normalized_roles
+
+
+@pytest.mark.django_db
+def test_resolve_default_queue_refuses_archived_and_reuses_as_annotator(
+    auth_client, organization, workspace, lifecycle_actors
+):
+    qid = lifecycle_actors.qid
+    writer = lifecycle_actors.writer
+    queue = AnnotationQueue.all_objects.get(pk=qid)
+    source = SimpleNamespace(project=queue.project)
+
+    reused = resolve_default_queue_for_source("trace", source, organization, writer)
+    assert reused.pk == queue.pk
+    membership = AnnotationQueueAnnotator.objects.get(
+        queue_id=qid, user=writer, deleted=False
+    )
+    assert membership.role == AnnotatorRole.ANNOTATOR.value
+    assert AnnotatorRole.MANAGER.value not in membership.normalized_roles
+
+    resp = auth_client.delete(f"{QUEUE_URL}{qid}/")
+    assert resp.status_code == status.HTTP_200_OK, resp.data
+    other = create_workspace_member(organization, workspace, email_prefix="lc-other")
+    with pytest.raises(DefaultQueueArchived):
+        resolve_default_queue_for_source("trace", source, organization, other)
+    assert AnnotationQueue.all_objects.get(pk=qid).deleted is True
+    assert not AnnotationQueue.objects.filter(
+        project=queue.project, is_default=True, deleted=False
+    ).exists()
+    assert not AnnotationQueueAnnotator.all_objects.filter(
+        queue_id=qid, user=other
+    ).exists()
+
+
+@pytest.mark.django_db
+def test_resolve_default_queue_creator_of_new_queue_is_manager(
+    organization, workspace
+):
+    project = _create_project(organization, workspace, name="New Default Creator")
+    creator = create_workspace_member(organization, workspace, email_prefix="lc-new")
+    queue = resolve_default_queue_for_source(
+        "trace", SimpleNamespace(project=project), organization, creator
+    )
+    assert queue.is_default is True
+    membership = AnnotationQueueAnnotator.objects.get(
+        queue=queue, user=creator, deleted=False
+    )
+    assert membership.role == AnnotatorRole.MANAGER.value
+    assert AnnotatorRole.MANAGER.value in membership.normalized_roles
