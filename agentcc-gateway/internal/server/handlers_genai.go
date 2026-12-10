@@ -45,6 +45,8 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 	if prefix := r.URL.Query().Get("provider"); prefix != "" {
 		rc.Model = prefix + "/" + model
 	}
+	// The name as the caller wrote it, before any configured rename.
+	callerModel := rc.Model
 	rc.RequestHeaders = cloneRequestHeaders(r)
 
 	switch action {
@@ -149,6 +151,13 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 	provider, upstreamModel, err := h.resolveProviderWithOrgFallback(ctx, rc, orgID, orgCfg, rc.Model)
 	if err != nil {
 		writeGenAIErrorFromError(w, err)
+		return
+	}
+	if !h.genAIQualifiedNameAllowed(rc, callerModel) {
+		keyGroups := splitCSV(rc.Metadata["key_access_groups"])
+		genaifmt.WriteAPIError(w, models.ErrForbidden(fmt.Sprintf(
+			"Model %q is not available for this API key. %s",
+			providers.ResolveModelName(rc.Model), h.accessGroupChecker.DescribeAllowed(keyGroups))))
 		return
 	}
 	if upstreamModel != rc.Model {
@@ -284,6 +293,38 @@ func (h *Handlers) enforceGenAIAccessGroups(w http.ResponseWriter, r *http.Reque
 	}
 	rc.Flags.AccessGroupModel = rc.Model
 	return true
+}
+
+// genAIQualifiedNameAllowed checks a provider-qualified name the caller wrote
+// (a "prefix/model" path or ?provider=) once its provider is resolved. The
+// group check saw the whole name, but a prefix that chose nothing falls back
+// to the default provider, which then gets the bare model, so the key's
+// groups must allow the bare model too. A name configured as written (a
+// provider's model list, model_map, the organization's model map or
+// providers, or a routing target), or whose prefix is the provider it
+// resolved to, sends what was checked. Names renamed by configuration (an
+// alias, an organization override) are not the caller's and are not checked
+// again.
+func (h *Handlers) genAIQualifiedNameAllowed(rc *models.RequestContext, callerModel string) bool {
+	keyGroups := splitCSV(rc.Metadata["key_access_groups"])
+	if !h.accessGroupChecker.IsEnabled() || len(keyGroups) == 0 {
+		return true
+	}
+	prefix, _, qualified := strings.Cut(callerModel, "/")
+	if !qualified || rc.Model != callerModel {
+		return true
+	}
+	if strings.EqualFold(prefix, rc.Provider) ||
+		len(h.registry.ProvidersFor(rc.Model)) > 0 ||
+		rc.Metadata["model_map_matched"] == rc.Model ||
+		rc.Metadata["org_provider_model_match"] == rc.Model {
+		return true
+	}
+	if router := h.registry.Router(); router != nil && router.Snapshot(rc.Model).Len() > 0 {
+		return true
+	}
+	_, allowed := h.accessGroupChecker.Check(providers.ResolveModelName(rc.Model), keyGroups)
+	return allowed
 }
 
 // ─── Native pass-through helpers ─────────────────────────────────────────────
