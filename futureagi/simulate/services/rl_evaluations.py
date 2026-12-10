@@ -595,12 +595,16 @@ def start_hosted_auto_evaluation(run: HostedHarnessJob) -> RlEvaluation | None:
     api_key = None
     if key_id:
         api_key = OrgApiKey.no_workspace_objects.filter(
+            Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now()),
             id=key_id,
             organization=environment.organization,
             enabled=True,
             deleted=False,
         ).first()
         if api_key is None:
+            _record_auto_held_out_error(
+                run, "The training API key is missing, revoked, or expired."
+            )
             return None
 
     source_secret = HostedHarnessSecret.no_workspace_objects.filter(

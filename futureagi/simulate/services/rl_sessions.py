@@ -1144,7 +1144,11 @@ def _delete_sandbox(session_id) -> bool:
     session = RlSession.no_workspace_objects.get(id=session_id)
     if not session.provider_ref or session.sandbox_deleted_at is not None:
         return True
-    if not session.log_key and session.sandbox_session_id:
+    if (
+        not session.log_key
+        and session.sandbox_session_id
+        and session.test_evaluation_id is None
+    ):
         try:
             fetch_episode_log(session_id)
         except Exception:  # noqa: BLE001 - a failed log fetch never blocks sandbox deletion
@@ -1927,7 +1931,7 @@ def fetch_episode_log(session_id) -> bool:
     from tfc.utils.storage_client import ensure_bucket, get_storage_client
 
     session = RlSession.no_workspace_objects.filter(id=session_id).first()
-    if session is None or session.log_key:
+    if session is None or session.log_key or session.test_evaluation_id is not None:
         return True
     if not session.provider_ref or not session.sandbox_session_id:
         return False
