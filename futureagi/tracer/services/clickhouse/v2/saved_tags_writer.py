@@ -25,6 +25,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import structlog
+from clickhouse_connect.driver.exceptions import DatabaseError
 
 from tracer.services.clickhouse.v2 import get_v2_config
 
@@ -52,21 +53,23 @@ class SavedTagsError(RuntimeError):
     """The saved-tags row could not be stored or the lookup could not be made."""
 
 
-_client: Any = None
+# The cached clickhouse-connect client, built on first use and dropped after a
+# failed call so the next call connects again.
+_client_cache: dict[str, Any] = {}
 _client_lock = threading.Lock()
 
 
 def _get_client() -> Any:
     """Lazily build a cached clickhouse-connect client (reset on error)."""
-    global _client
-    if _client is not None:
-        return _client
+    client = _client_cache.get("client")
+    if client is not None:
+        return client
     with _client_lock:
-        if _client is None:
+        if "client" not in _client_cache:
             import clickhouse_connect
 
             cfg = get_v2_config()
-            _client = clickhouse_connect.get_client(
+            _client_cache["client"] = clickhouse_connect.get_client(
                 host=cfg["host"],
                 port=cfg["http_port"],
                 username=cfg["user"],
@@ -74,18 +77,18 @@ def _get_client() -> Any:
                 database=cfg["database"],
                 send_receive_timeout=15,
             )
-    return _client
+        return _client_cache["client"]
 
 
 def _reset_client() -> None:
-    global _client
     with _client_lock:
-        try:
-            if _client is not None:
-                _client.close()
-        except Exception:
-            pass
-        _client = None
+        client = _client_cache.pop("client", None)
+    if client is None:
+        return
+    try:
+        client.close()
+    except (DatabaseError, OSError) as exc:
+        log.warning("saved_tags_client_close_failed", err=str(exc))
 
 
 def tags_to_text(tags: Sequence[str]) -> str:
