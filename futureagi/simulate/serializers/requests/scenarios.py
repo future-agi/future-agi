@@ -162,6 +162,36 @@ class ScenarioCreateRequestSerializer(serializers.Serializer):
             raise serializers.ValidationError(problem)
         return value
 
+    def validate_personas(self, value):
+        """Accept only built-in personas and the caller's own organization's."""
+        if not value:
+            return value
+        request = self.context.get("request")
+        if not request:
+            raise serializers.ValidationError("Request context is required.")
+        from django.db.models import Q
+
+        from simulate.models import Persona
+
+        organization = (
+            getattr(request, "organization", None) or request.user.organization
+        )
+        wanted = set(value)
+        usable = Q(persona_type=Persona.PersonaType.SYSTEM)
+        if organization is not None:
+            usable |= Q(
+                persona_type=Persona.PersonaType.WORKSPACE,
+                organization=organization,
+            )
+        found = set(
+            Persona.no_workspace_objects.filter(
+                usable, id__in=wanted, deleted=False
+            ).values_list("id", flat=True)
+        )
+        if wanted - found:
+            raise serializers.ValidationError("Persona not found or not accessible.")
+        return value
+
     def validate_dataset_id(self, value):
         if not value:
             return value

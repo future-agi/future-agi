@@ -647,6 +647,29 @@ class TestSessionComparisonChatSimAPI:
             project_id=str(other_project.pk),
         )
 
+    def test_call_in_another_workspace_is_not_found(
+        self,
+        auth_client,
+        completed_text_call_execution,
+        run_test,
+        session_reader,
+        user,
+    ):
+        other_workspace = Workspace.objects.create(
+            name="Second workspace",
+            created_by=user,
+            organization=run_test.organization,
+        )
+        run_test.workspace = other_workspace
+        run_test.save(update_fields=["workspace"])
+
+        call_id = completed_text_call_execution.pk
+        url = f"/simulate/call-executions/{call_id}/session-comparison/"
+        response = auth_client.get(url)
+
+        assert response.json()["status"] is False
+        session_reader.aggregate_by_session_ids.assert_not_called()
+
     def test_unauthenticated(self, api_client, completed_text_call_execution):
         response = api_client.get(
             f"/simulate/call-executions/{completed_text_call_execution.id}/session-comparison/"
