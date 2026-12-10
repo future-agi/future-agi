@@ -100,7 +100,7 @@ class CICDEvaluationsView(APIView):
                         "id": str(evaluation_run.id),
                         "project": evaluation_run.project.name,
                         "version": evaluation_run.version,
-                        "results_summary": summaries.get(evaluation_run.version, {}),
+                        "results_summary": summaries.get(evaluation_run.id, {}),
                     }
                 )
 

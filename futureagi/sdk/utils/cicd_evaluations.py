@@ -183,7 +183,8 @@ def are_evaluation_runs_processing(evaluation_runs):
 def get_evaluation_runs_summaries(evaluation_runs):
     """
     Get summaries for multiple evaluation runs using a single optimized database query.
-    Returns a dictionary with version as key and summary as value.
+    Returns a dictionary with run id as key and summary as value. Runs from
+    different projects can share a version, so the version is not a key.
     """
     if not evaluation_runs:
         return {}
@@ -286,18 +287,16 @@ def get_evaluation_runs_summaries(evaluation_runs):
     summaries = {}
 
     for evaluation_run in base_query:
-        version = evaluation_run.version
-        summaries[version] = {}
+        summary = summaries[evaluation_run.id] = {}
 
         for template in eval_templates:
             template_name = template.name
             value = getattr(evaluation_run, f"template_{template.id}", None)
 
             if value is not None:
-                summaries[version][template_name] = value
+                summary[template_name] = value
 
     for run in evaluation_runs:
-        if run.version not in summaries:
-            summaries[run.version] = {}
+        summaries.setdefault(run.id, {})
 
     return summaries
