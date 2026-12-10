@@ -212,15 +212,21 @@ def retained_plan(
     )
 
 
-def get_import_plan(*, principal: SkillPrincipal, plan_id: UUID) -> HubSkillIntakePlan:
+def get_import_plan(
+    *, principal: SkillPrincipal, plan_id: UUID, kind: str | None = None
+) -> HubSkillIntakePlan:
     require_private_principal(principal=principal)
     require_scope_access(principal=principal, write=False)
-    row = HubSkillIntakePlan.objects.filter(
+    rows = HubSkillIntakePlan.objects.filter(
         pk=plan_id,
         owner_id=principal.user_id,
         organization_id=principal.scope.organization_id,
         workspace_id=principal.scope.workspace_id,
-    ).first()
+    )
+    if kind is not None:
+        # A plan of another kind is not found, so its serializer never sees it.
+        rows = rows.filter(kind=kind)
+    row = rows.first()
     if row is None:
         raise SkillsHubError("resource_not_found", "Intake plan not found.", status=404)
     if row.expires_at <= timezone.now() or row.payload is None:
@@ -881,7 +887,12 @@ def accept_retained_item(
 
 
 def list_import_receipts(
-    *, principal: SkillPrincipal, plan_id: UUID, page: int = 1, page_size: int = 25
+    *,
+    principal: SkillPrincipal,
+    plan_id: UUID,
+    page: int = 1,
+    page_size: int = 25,
+    kind: str | None = None,
 ) -> dict:
     """Recover per-item outcomes even when retained upload text has expired."""
     require_private_principal(principal=principal)
@@ -895,16 +906,15 @@ def list_import_receipts(
         raise SkillsHubError(
             "invalid_selector", "Use a valid bounded page.", status=400
         )
-    plan = (
-        HubSkillIntakePlan.objects.filter(
-            pk=plan_id,
-            owner_id=principal.user_id,
-            organization_id=principal.scope.organization_id,
-            workspace_id=principal.scope.workspace_id,
-        )
-        .only("id")
-        .first()
+    plans = HubSkillIntakePlan.objects.filter(
+        pk=plan_id,
+        owner_id=principal.user_id,
+        organization_id=principal.scope.organization_id,
+        workspace_id=principal.scope.workspace_id,
     )
+    if kind is not None:
+        plans = plans.filter(kind=kind)
+    plan = plans.only("id").first()
     if plan is None:
         raise SkillsHubError("resource_not_found", "Intake plan not found.", status=404)
     rows = HubSkillIntakeReceipt.objects.filter(

@@ -1,0 +1,27 @@
+meta {
+  name: Publish import plan item
+  type: http
+  seq: 30
+}
+
+post {
+  url: {{backend_url}}/model-hub/skills/import/plans/{{import_plan_id}}/publish/
+  body: json
+  auth: none
+}
+
+headers {
+  X-Api-Key: {{api_key}}
+  X-Secret-Key: {{secret_key}}
+  X-Workspace-Id: {{workspace_id}}
+  Idempotency-Key: {{idempotency_key}}
+}
+
+body:json {
+  {"item_key":"{{import_item_key}}","expected_fingerprint":"{{import_plan_fingerprint}}","expected_head_version":null,"expected_head_digest":null,"expected_digest":"{{import_item_digest}}","acknowledge_warnings":false,"labels":[]}
+}
+
+docs {
+  Publishes one reviewed item. Send the fingerprint, the destination head and the item digest from the preview. A changed plan, head or digest is refused.
+  Repeat the same body and Idempotency-Key to settle a lost response; the recorded result is returned.
+}

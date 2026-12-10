@@ -15,6 +15,11 @@ from model_hub.views.skills_migration import (
     MigrationExportView,
     MigrationReviewView,
 )
+from model_hub.views.skills_upload_plans import (
+    UploadPlanPreviewView,
+    UploadPlanPublishView,
+    UploadPlanReviseView,
+)
 from model_hub.views.skills_workflows import (
     EvidenceAnnotationsView,
     EvidenceReferenceView,
@@ -72,6 +77,21 @@ urlpatterns = [
         "intake/<uuid:plan_id>/receipts/",
         IntakeReceiptsView.as_view(),
         name="skills-intake-receipts",
+    ),
+    path(
+        "import/plans/",
+        UploadPlanPreviewView.as_view(),
+        name="skills-upload-plan-preview",
+    ),
+    path(
+        "import/plans/<uuid:plan_id>/publish/",
+        UploadPlanPublishView.as_view(),
+        name="skills-upload-plan-publish",
+    ),
+    path(
+        "import/plans/<uuid:plan_id>/revise/",
+        UploadPlanReviseView.as_view(),
+        name="skills-upload-plan-revise",
     ),
     path(
         "contexts/<uuid:context_id>/captures/source/",

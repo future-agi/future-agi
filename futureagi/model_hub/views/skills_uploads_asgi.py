@@ -3,7 +3,12 @@
 from model_hub.services.skills_hub import limits
 from tfc.utils.asgi_uploads import http_path, serve_bounded_upload
 
-_IMPORT_PATHS = {"/model-hub/skills/import", "/model-hub/skills/import/preview"}
+_IMPORT_PATHS = {
+    "/model-hub/skills/import",
+    "/model-hub/skills/import/preview",
+    "/model-hub/skills/import/plans",
+    "/model-hub/skills/intake/preview",
+}
 
 
 class SkillsImportBodyLimit:
