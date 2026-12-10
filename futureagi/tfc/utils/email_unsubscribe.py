@@ -381,5 +381,13 @@ def _remove_feed_alert_recipient(link: Link) -> str:
         if len(kept) == len(recipients):
             return UNCHANGED
         rule.email_recipients = kept
-        rule.save(update_fields=["email_recipients", "updated_at"])
+        update_fields = ["email_recipients", "updated_at"]
+        if not kept:
+            if rule.email_enabled:
+                rule.email_enabled = False
+                update_fields.append("email_enabled")
+            if not rule.slack_enabled and rule.enabled:
+                rule.enabled = False
+                update_fields.append("enabled")
+        rule.save(update_fields=update_fields)
     return CHANGED

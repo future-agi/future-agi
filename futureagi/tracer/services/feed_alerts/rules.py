@@ -342,6 +342,7 @@ class FeedAlertRuleSerializer(serializers.Serializer):
             if trigger_type == FeedAlertTrigger.OCCURRENCES_CROSSED
             else None
         )
+        enabled = bool(merged.get("enabled", True))
         email_enabled = bool(merged.get("email_enabled", False))
         if "slack_enabled" in merged and merged["slack_enabled"] is not None:
             slack_enabled = bool(merged["slack_enabled"])
@@ -357,15 +358,33 @@ class FeedAlertRuleSerializer(serializers.Serializer):
             _validate_trigger(trigger_type, trigger_value)
             filters = _validate_filters(merged.get("filters", {}))
             project = _project(merged.get("project_id"), organization, workspace)
-            if not slack_enabled and not email_enabled:
+            email_recipients = _validate_email_recipients(
+                merged.get("email_recipients")
+            )
+            if (
+                not slack_enabled
+                and not email_enabled
+                and (
+                    current is None
+                    or enabled
+                    or "slack_enabled" in attrs
+                    or "email_enabled" in attrs
+                )
+            ):
                 raise FeedAlertError(
                     "Enable at least one notification destination (Slack or Email).",
                     field="non_field_errors",
                 )
-            email_recipients = _validate_email_recipients(
-                merged.get("email_recipients")
-            )
-            if email_enabled and not email_recipients:
+            if (
+                email_enabled
+                and not email_recipients
+                and (
+                    current is None
+                    or enabled
+                    or "email_enabled" in attrs
+                    or "email_recipients" in attrs
+                )
+            ):
                 raise FeedAlertError(
                     "Add at least one email recipient.", field="email_recipients"
                 )
@@ -399,7 +418,7 @@ class FeedAlertRuleSerializer(serializers.Serializer):
             ) from exc
         return {
             "name": merged["name"],
-            "enabled": merged.get("enabled", True),
+            "enabled": enabled,
             "project": project,
             "trigger_type": merged["trigger_type"],
             "trigger_value": trigger_value,

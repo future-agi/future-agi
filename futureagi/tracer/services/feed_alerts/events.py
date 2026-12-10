@@ -138,6 +138,15 @@ def _queue_event(event: ErrorFeedIssueEvent) -> None:
         for rule in rules:
             if not _matches(rule, event):
                 continue
+            channels_to_queue: list[str] = []
+            if getattr(rule, "slack_enabled", True) and rule.slack_channel_id:
+                channels_to_queue.append(rule.slack_channel_id)
+            if getattr(rule, "email_enabled", False) and (
+                getattr(rule, "email_recipients", None) or []
+            ):
+                channels_to_queue.append(EMAIL_DELIVERY_CHANNEL_ID)
+            if not channels_to_queue:
+                continue
             state, _ = ErrorFeedAlertIssueState.no_workspace_objects.get_or_create(
                 rule=rule, cluster=event.cluster
             )
@@ -155,13 +164,6 @@ def _queue_event(event: ErrorFeedIssueEvent) -> None:
                 < state.last_queued_at + timedelta(seconds=rule.cooldown_seconds)
             ):
                 continue
-            channels_to_queue: list[str] = []
-            if getattr(rule, "slack_enabled", True) and rule.slack_channel_id:
-                channels_to_queue.append(rule.slack_channel_id)
-            if getattr(rule, "email_enabled", False) and (
-                getattr(rule, "email_recipients", None) or []
-            ):
-                channels_to_queue.append(EMAIL_DELIVERY_CHANNEL_ID)
             any_created = False
             for channel_id in channels_to_queue:
                 _, created = ErrorFeedAlertDelivery.no_workspace_objects.get_or_create(

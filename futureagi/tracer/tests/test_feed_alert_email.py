@@ -13,6 +13,7 @@ from integrations.models import (
 from tfc.utils import email_unsubscribe as eu
 from tracer.models.feed_alert import (
     ErrorFeedAlertDelivery,
+    ErrorFeedAlertIssueState,
     ErrorFeedAlertRule,
     ErrorFeedIssueEvent,
     FeedAlertDeliveryStatus,
@@ -419,3 +420,181 @@ class TestErrorFeedEmailAlerts:
         assert link is not None
         assert link.category == eu.ERROR_FEED_ALERTS
         assert link.scope == str(rule.id)
+
+    def test_last_recipient_unsubscribe_disables_email_only_rule_and_allows_patch(
+        self,
+        monkeypatch,
+        organization,
+        workspace,
+        user,
+        observe_project,
+        issue,
+    ):
+        monkeypatch.setattr(rules, "check_ee_feature", lambda *args, **kwargs: None)
+        rule = ErrorFeedAlertRule.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            created_by=user,
+            project=observe_project,
+            name="Solo email rule",
+            trigger_type=FeedAlertTrigger.NEW_ISSUE,
+            slack_enabled=False,
+            slack_connection=None,
+            slack_channel_id="",
+            slack_channel_name="",
+            email_enabled=True,
+            email_recipients=["solo@example.com"],
+            cooldown_seconds=300,
+        )
+
+        link = eu.Link("solo@example.com", eu.ERROR_FEED_ALERTS, str(rule.id))
+        assert eu.set_subscribed(link, False) == eu.CHANGED
+
+        rule.refresh_from_db()
+        assert rule.email_recipients == []
+        assert rule.email_enabled is False
+        assert rule.enabled is False
+
+        # Pausing or renaming a paused destinationless rule must succeed.
+        paused = rules.update_rule(
+            rule_id=rule.id,
+            data={"enabled": False, "name": "Paused solo email rule"},
+            organization=organization,
+            workspace=workspace,
+            user=user,
+        )
+        assert paused["enabled"] is False
+        assert paused["email_enabled"] is False
+        assert paused["name"] == "Paused solo email rule"
+
+        # Re-enabling without configuring a destination stays rejected.
+        with pytest.raises(
+            rules.FeedAlertError, match="Enable at least one notification destination"
+        ):
+            rules.update_rule(
+                rule_id=rule.id,
+                data={"enabled": True},
+                organization=organization,
+                workspace=workspace,
+                user=user,
+            )
+
+        # Queuing an event while disabled/destinationless creates no state or delivery.
+        events.record_issue_event(
+            cluster=issue, before=None, source_key=f"unsub-empty:{issue.id}"
+        )
+        event = ErrorFeedIssueEvent.no_workspace_objects.get(
+            source_key=f"unsub-empty:{issue.id}"
+        )
+        events._queue_event(event)
+        assert not ErrorFeedAlertDelivery.no_workspace_objects.filter(rule=rule).exists()
+        assert not ErrorFeedAlertIssueState.no_workspace_objects.filter(
+            rule=rule
+        ).exists()
+
+        # Re-adding a recipient and re-enabling restores the rule cleanly.
+        restored = rules.update_rule(
+            rule_id=rule.id,
+            data={
+                "enabled": True,
+                "email_enabled": True,
+                "email_recipients": ["replacement@example.com"],
+            },
+            organization=organization,
+            workspace=workspace,
+            user=user,
+        )
+        assert restored["enabled"] is True
+        assert restored["email_enabled"] is True
+        assert restored["email_recipients"] == ["replacement@example.com"]
+
+    def test_last_recipient_unsubscribe_on_dual_channel_rule_keeps_slack_enabled(
+        self,
+        monkeypatch,
+        organization,
+        workspace,
+        user,
+        observe_project,
+        slack_connection,
+    ):
+        monkeypatch.setattr(rules, "check_ee_feature", lambda *args, **kwargs: None)
+        rule = ErrorFeedAlertRule.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            created_by=user,
+            project=observe_project,
+            name="Dual channel unsubscribe",
+            trigger_type=FeedAlertTrigger.NEW_ISSUE,
+            slack_enabled=True,
+            slack_connection=slack_connection,
+            slack_channel_id="C99999999",
+            slack_channel_name="incidents",
+            email_enabled=True,
+            email_recipients=["solo@example.com"],
+            cooldown_seconds=300,
+        )
+
+        link = eu.Link("solo@example.com", eu.ERROR_FEED_ALERTS, str(rule.id))
+        assert eu.set_subscribed(link, False) == eu.CHANGED
+
+        rule.refresh_from_db()
+        assert rule.email_recipients == []
+        assert rule.email_enabled is False
+        assert rule.slack_enabled is True
+        assert rule.enabled is True
+
+        paused = rules.update_rule(
+            rule_id=rule.id,
+            data={"enabled": False},
+            organization=organization,
+            workspace=workspace,
+            user=user,
+        )
+        assert paused["enabled"] is False
+        assert paused["slack_enabled"] is True
+        assert paused["email_enabled"] is False
+
+    def test_pause_patch_succeeds_for_legacy_rule_with_empty_email_recipients(
+        self,
+        monkeypatch,
+        organization,
+        workspace,
+        user,
+        observe_project,
+    ):
+        monkeypatch.setattr(rules, "check_ee_feature", lambda *args, **kwargs: None)
+        rule = ErrorFeedAlertRule.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            created_by=user,
+            project=observe_project,
+            name="Legacy empty email rule",
+            trigger_type=FeedAlertTrigger.NEW_ISSUE,
+            slack_enabled=False,
+            slack_connection=None,
+            slack_channel_id="",
+            slack_channel_name="",
+            email_enabled=True,
+            email_recipients=[],
+            cooldown_seconds=300,
+        )
+
+        paused = rules.update_rule(
+            rule_id=rule.id,
+            data={"enabled": False},
+            organization=organization,
+            workspace=workspace,
+            user=user,
+        )
+        assert paused["enabled"] is False
+
+        with pytest.raises(
+            rules.FeedAlertError, match="Add at least one email recipient"
+        ):
+            rules.update_rule(
+                rule_id=rule.id,
+                data={"enabled": True},
+                organization=organization,
+                workspace=workspace,
+                user=user,
+            )
