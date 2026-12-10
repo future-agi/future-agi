@@ -647,8 +647,10 @@ const TaskLogsView = ({ evalTaskId, taskStatus }) => {
     row_type: rowType = "spans",
     run_type: runType,
     status: responseStatus,
+    failure_reason: failureReason,
   } = data;
-  const effectiveStatus = responseStatus ?? taskStatus;
+  const effectiveStatus = String(responseStatus ?? taskStatus).toLowerCase();
+  const isFailed = effectiveStatus === "failed";
   const isRunning = effectiveStatus === "running";
   const isPending = effectiveStatus === "pending";
   // Continuous tasks never finalize, so duration is meaningless for them.
@@ -684,6 +686,27 @@ const TaskLogsView = ({ evalTaskId, taskStatus }) => {
     skippedCount === 0 &&
     errorsCount === 0;
   const isHighErrorRate = errorRate > 50;
+  // Defaulted counters aren't evidence of an empty log. Even explicit zeros
+  // describe only visible entries; earlier runs may have been archived.
+  const isCurrentLog = !isFetching && !isError;
+  const hasEmptyLog =
+    [
+      data.total_count,
+      data.success_count,
+      data.errors_count,
+      data.skipped_count,
+      data.warnings_count ?? data.warningsCount,
+    ].every((count) => count === 0) &&
+    !hasErrors &&
+    !hasWarnings;
+
+  let progressLabel = totalCount > 0 ? "Processing" : "No data";
+  if (isFailed) progressLabel = "Failed";
+  else if (isRunning) progressLabel = "Running...";
+  else if (isPending) progressLabel = "Pending";
+  else if (effectiveStatus === "completed" && isCurrentLog && hasEmptyLog)
+    progressLabel = "Completed — no evaluation runs in this log";
+  else if (isDrained) progressLabel = "Completed";
   // Name skipped runs in the caption so a 0% bar never reads as N errors.
   const skippedSuffix = skippedCount > 0 ? ` · ${skippedCount} skipped` : "";
   const progressCaption =
@@ -705,6 +728,14 @@ const TaskLogsView = ({ evalTaskId, taskStatus }) => {
           Could not refresh task logs. The previous summary is still shown.
         </Alert>
       )}
+      {isFailed && isCurrentLog && (
+        <Alert severity="error">
+          {failureReason ||
+            (hasEmptyLog
+              ? "This task failed. No evaluation runs are available in this log, and the failure reason is unavailable."
+              : "The reason for this failed run was not recorded.")}
+        </Alert>
+      )}
       {/* Progress Bar */}
       <Box>
         <Box
@@ -716,15 +747,7 @@ const TaskLogsView = ({ evalTaskId, taskStatus }) => {
           }}
         >
           <Typography variant="caption" color="text.secondary" fontWeight={500}>
-            {isRunning
-              ? "Running..."
-              : isPending
-                ? "Pending"
-                : isDrained
-                  ? "Completed"
-                  : totalCount > 0
-                    ? "Processing"
-                    : "No data"}
+            {progressLabel}
           </Typography>
           <Typography variant="caption" color="text.secondary">
             {progressCaption}
@@ -851,7 +874,7 @@ const TaskLogsView = ({ evalTaskId, taskStatus }) => {
                 color="text.secondary"
                 sx={{ fontSize: "12px" }}
               >
-                Completed
+                {isFailed ? "Ended" : "Completed"}
               </Typography>
               <Typography variant="body2" sx={{ fontSize: "12px" }}>
                 {format(new Date(endTime), "MMM dd, yyyy h:mm a")}
@@ -1035,30 +1058,8 @@ const TaskLogsView = ({ evalTaskId, taskStatus }) => {
         </Box>
       )}
 
-      {String(effectiveStatus).toLowerCase() === "failed" &&
-        !isFetching &&
-        !isError &&
-        // Defaults used for the counters are not evidence of an empty log.
-        // These counts exclude archived entries; they cannot describe history.
-        [
-          data.total_count,
-          data.success_count,
-          data.errors_count,
-          data.skipped_count,
-          data.warnings_count ?? data.warningsCount,
-        ].every((count) => count === 0) &&
-        totalCount === 0 &&
-        processedCount === 0 &&
-        !hasErrors &&
-        !hasWarnings && (
-          <Alert severity="error">
-            This task failed. No evaluation runs are available in this log, and
-            the failure reason is unavailable.
-          </Alert>
-        )}
-
       {/* Drained runs can include skipped or failed evaluations. */}
-      {!hasErrors && !hasWarnings && isDrained && (
+      {!isFailed && !hasErrors && !hasWarnings && isDrained && (
         <Box
           sx={{
             p: 3,
