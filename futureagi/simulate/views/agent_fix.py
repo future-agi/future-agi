@@ -467,6 +467,7 @@ class AgentFixRunViewSet(viewsets.ViewSet):
             agent_version_id=data["agent_version_id"],
             summary=data["summary"],
             user=request.user,
+            notify_me=data["notify_me"],
         )
         return Response(
             self._epoch(request, self._fix_run(request, fix_run.id)),

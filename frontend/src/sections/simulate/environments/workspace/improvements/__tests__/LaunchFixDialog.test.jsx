@@ -907,6 +907,7 @@ describe("LaunchFixDialog", () => {
       "cost_margin_pct",
       "locked_paths",
       "max_minutes",
+      "notify_me",
       "protected_scenario_keys",
       "reply_latency_margin_pct",
       "source_run_id",
@@ -914,6 +915,7 @@ describe("LaunchFixDialog", () => {
       "target_scenario_keys",
     ]);
     expect(body.source_run_id).toBe("te-run-6");
+    expect(body.notify_me).toBe(true);
     // An untraced agent: no model to lock, so the platform keeps its default;
     // the default margins, and no cost limit.
     expect("allowed_models" in body).toBe(false);

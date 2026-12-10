@@ -367,3 +367,35 @@ describe("a launched epoch", () => {
     }
   });
 });
+
+describe("queued issue epoch position", () => {
+  it("shows queue position in epochLabel and queue reason in epochSentence", () => {
+    const orgLimited = launched({
+      state: "queued",
+      queue: {
+        position: 2,
+        ahead: 1,
+        reason: "org_limit",
+        estimated_wait_seconds: 240,
+      },
+    });
+    expect(epochLabel(orgLimited)).toBe("Queued (#2 in line)");
+    expect(epochSentence(orgLimited)).toBe(
+      "Epoch 3 is queued behind your running epochs.",
+    );
+
+    const platformLimited = launched({
+      state: "queued",
+      queue: {
+        position: 1,
+        ahead: 0,
+        reason: "platform_capacity",
+        estimated_wait_seconds: 120,
+      },
+    });
+    expect(epochLabel(platformLimited)).toBe("Queued (#1 in line)");
+    expect(epochSentence(platformLimited)).toBe(
+      "Epoch 3 is queued for platform capacity.",
+    );
+  });
+});

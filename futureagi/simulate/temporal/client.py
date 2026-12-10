@@ -861,6 +861,27 @@ async def _cancel_agent_fix_workflow_async(fix_run_id: str) -> None:
     await handle.signal("cancel")
 
 
+def signal_agent_fix_admitted(fix_run_id: str) -> None:
+    """Wake a queued AgentFixWorkflow immediately after slot admission."""
+    async_to_sync(_signal_agent_fix_admitted_async)(fix_run_id)
+
+
+async def _signal_agent_fix_admitted_async(fix_run_id: str) -> None:
+    from temporalio.service import RPCError, RPCStatusCode
+
+    from tfc.temporal.common.client import get_client
+
+    client = await get_client()
+    handle = client.get_workflow_handle(f"agent-fix-{fix_run_id}")
+    try:
+        await handle.signal("admit")
+    except RPCError as exc:
+        if exc.status == RPCStatusCode.NOT_FOUND:
+            # Workflow has not started yet or already exited; its activity checks DB state.
+            return
+        raise
+
+
 def agent_fix_workflow_running(fix_run_id: str) -> bool:
     return async_to_sync(_agent_fix_workflow_running_async)(fix_run_id)
 

@@ -147,6 +147,19 @@ export function EpochStatusCell({ fix }) {
   return (
     <Stack direction="row" alignItems="center" spacing={0.75} minWidth={0}>
       <FixStatusChip state={displayState(fix)} />
+      {fix.state === "queued" && fix.queue?.position != null && (
+        <Typography
+          noWrap
+          data-testid={`epoch-queue-position-${fix.id}`}
+          sx={{
+            typography: "s3",
+            color: "text.subtitle",
+            fontVariantNumeric: "tabular-nums",
+          }}
+        >
+          {`· #${fix.queue.position}`}
+        </Typography>
+      )}
       {disposition && (
         <Typography
           noWrap
