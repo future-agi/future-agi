@@ -30,7 +30,10 @@ test('alert webhook API preserves actor scope and refuses invalid destinations',
   const initial = await snapshot();
   const read = await actors.send<{ result: Record<string, unknown> }>(owner, 'GET', `${target}details/`);
   expect(read.status).toBe(200);
-  expect(read.body.result.webhook_url).toBe(url);
+  // A read says a URL is saved, never the URL itself.
+  expect(read.body.result.webhook_configured).toBe(true);
+  expect(read.body.result).not.toHaveProperty('webhook_url');
+  expect(JSON.stringify(read.body)).not.toContain(url);
   for (const [label, actor, expected] of [
     ['cross-org', actors.ownerB, 400],
     ['cross-workspace', actors.withWorkspace(owner, actors.emptyWorkspace.id), 400],
@@ -64,7 +67,10 @@ test('alert webhook API preserves actor scope and refuses invalid destinations',
   receipts.push({ case: 'member-update', response: member });
   expect(member.status).toBe(200);
   const final = await actors.send<{ result: Record<string, unknown> }>(owner, 'GET', `${target}details/`);
-  expect(final.body.result.webhook_url).toBe(`${url}-member`);
+  expect(final.body.result.webhook_configured).toBe(true);
+  expect(JSON.stringify(final.body)).not.toContain(url);
+  const [stored] = await snapshot();
+  expect(stored.row.webhook_url).toBe(`${url}-member`);
   expect(final.body.result.is_mute).toBe(true);
   await testInfo.attach('api-matrix', { contentType: 'application/json', body: JSON.stringify({ id, receipts }) });
 });

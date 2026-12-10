@@ -16,12 +16,12 @@ test('ALERT-E2E-003: alert owners configure webhooks without private destination
     steps: [
       'create a uniquely named muted monitor with no notification destinations',
       'open the alert editor, choose Webhook, enter a public URL and save',
-      'read the exact saved destination through the detail API and Postgres',
+      'read back that a destination is set through the detail API, and the exact URL through Postgres',
       'try a private destination through the editor and verify rejection',
       'try cross-organization, cross-workspace and viewer updates',
     ],
     backendChecks: [
-      'The browser-saved webhook is returned by the alert detail API and stored on the owner organization\'s muted monitor.',
+      'The browser-saved webhook is stored on the owner organization\'s muted monitor, and the alert detail API says one is set without returning it.',
       'A private destination is rejected and the saved webhook remains unchanged.',
       'Cross-organization, cross-workspace and viewer updates are refused without changing the saved webhook.',
     ],
@@ -144,9 +144,11 @@ test('ALERT-E2E-003: alert owners configure webhooks without private destination
     const saved = page.waitForResponse(response => new URL(response.url()).pathname === updatePath && ['PUT', 'PATCH'].includes(response.request().method()), { timeout: UI_READY });
     await page.getByRole('button', { name: /Update.*Alert/i }).click();
     expect((await saved).status()).toBe(200);
-    const detail = await scopeActors.send<{ result: { webhook_url: string; is_mute: boolean } }>(owner, 'GET', detailPath);
+    const detail = await scopeActors.send<{ result: { webhook_configured: boolean; is_mute: boolean } }>(owner, 'GET', detailPath);
     expect(detail.status).toBe(200);
-    expect(detail.body.result.webhook_url).toBe(destination);
+    // The detail read says a webhook is set; the URL itself is never returned.
+    expect(detail.body.result.webhook_configured).toBe(true);
+    expect(JSON.stringify(detail.body)).not.toContain(destination);
     expect(detail.body.result.is_mute).toBe(true);
     const stored = await scopeProbe.pg<{ webhook_url: string; is_mute: boolean }>(
       'SELECT webhook_url, is_mute FROM tracer_useralertmonitor WHERE id=$1 AND organization_id=$2 AND workspace_id=$3 AND deleted=false',
@@ -155,7 +157,11 @@ test('ALERT-E2E-003: alert owners configure webhooks without private destination
     await page.screenshot({ path: testInfo.outputPath('configured.png'), fullPage: true });
 
     await openEditor('reopen');
-    await input.fill('http://127.0.0.1:9/private');
+    // A saved URL is not read back: the editor opens on Webhook with an empty
+    // field that says a URL is saved.
+    const savedInput = page.getByPlaceholder('A webhook URL is saved. Enter a new one to replace it.');
+    await expect(savedInput).toHaveValue('', { timeout: UI_READY });
+    await savedInput.fill('http://127.0.0.1:9/private');
     const refused = page.waitForResponse(response => new URL(response.url()).pathname === updatePath && ['PUT', 'PATCH'].includes(response.request().method()), { timeout: UI_READY });
     await page.getByRole('button', { name: /Update.*Alert/i }).click();
     const refusal = await refused;

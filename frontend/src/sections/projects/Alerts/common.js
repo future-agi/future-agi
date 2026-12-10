@@ -118,7 +118,30 @@ export const notificationPayload = (notification, loaded, isUpdate) => {
     loaded?.method === notification?.method &&
     sameAddresses(notification?.emails, loaded?.emails);
   if (isUpdate && emailsUnchanged) delete payload.notification_emails;
+  // A read never returns a saved Slack or webhook URL, only that one is set.
+  // An edit that leaves the field empty keeps the saved URL.
+  if (isUpdate && isSlack && notification?.slack?.configured) {
+    if (!payload.slack_webhook_url) delete payload.slack_webhook_url;
+  }
+  if (isUpdate && isWebhook && notification?.webhook?.configured) {
+    if (!payload.webhook_url) delete payload.webhook_url;
+  }
   return payload;
+};
+
+// A new alert (or a duplicate) can't reuse a saved Slack or webhook URL,
+// because a read never returns it: the URL must be entered again.
+export const allowStoredWebhooks = (values, isUpdate) => {
+  const notification = values?.notification;
+  if (isUpdate || !notification) return values;
+  return {
+    ...values,
+    notification: {
+      ...notification,
+      slack: { ...notification.slack, configured: false },
+      webhook: { ...notification.webhook, configured: false },
+    },
+  };
 };
 
 // The last recipient of an email alert can unsubscribe from the emailed link,
