@@ -47,6 +47,7 @@ from simulate.services.hosted_harness_ingestion import (
     ingest_event_batch,
     ingest_result_receipt,
 )
+from tfc.settings.hosted_lifetimes import resolve_hosted_lifetimes
 
 _LIVEKIT_REFS = {
     "LIVEKIT_URL": {
@@ -677,6 +678,77 @@ def test_e2b_serializer_rejects_impossible_configured_lifetime(settings):
 
     assert not serializer.is_valid()
     assert "configured sandbox lifetime exceeds" in str(serializer.errors)
+
+
+def _apply_hosted_lifetimes(settings, environ):
+    lifetimes = resolve_hosted_lifetimes(environ)
+    settings.ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS = (
+        lifetimes.authoring_max_duration_seconds
+    )
+    settings.ALK_HOSTED_AUTHORING_TIMEOUT = lifetimes.authoring_timeout_seconds
+    settings.ALK_HOSTED_SANDBOX_TTL_SECONDS = lifetimes.sandbox_ttl_seconds
+    return lifetimes
+
+
+def test_e2b_default_lifetimes_fit_one_hour_provider_limit(settings):
+    settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+    settings.ALK_E2B_MAX_TTL_SECONDS = 3600
+    lifetimes = _apply_hosted_lifetimes(settings, {"ALK_E2B_MAX_TTL_SECONDS": "3600"})
+
+    assert lifetimes.authoring_max_duration_seconds == 1650
+    assert lifetimes.authoring_timeout_seconds == 1950
+    assert lifetimes.sandbox_ttl_seconds == 3600
+    assert lifetimes.authoring_timeout_seconds <= 3600
+    assert lifetimes.sandbox_ttl_seconds <= 3600
+    assert (
+        lifetimes.authoring_timeout_seconds
+        == lifetimes.authoring_max_duration_seconds + 300
+    )
+    serializer = HarnessPreflightSerializer(data=_v1_payload())
+
+    assert serializer.is_valid(), serializer.errors
+
+
+def test_e2b_explicit_lifetime_above_provider_limit_is_kept_and_refused(settings):
+    settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+    settings.ALK_E2B_MAX_TTL_SECONDS = 3600
+    lifetimes = _apply_hosted_lifetimes(
+        settings,
+        {
+            "ALK_E2B_MAX_TTL_SECONDS": "3600",
+            "ALK_HOSTED_SANDBOX_TTL_SECONDS": "7200",
+        },
+    )
+
+    assert lifetimes.sandbox_ttl_seconds == 7200
+    serializer = HarnessPreflightSerializer(data=_v1_payload())
+
+    assert not serializer.is_valid()
+    assert "configured sandbox lifetime exceeds" in str(serializer.errors)
+
+
+def test_hosted_lifetimes_without_provider_limit_are_unchanged():
+    for environ in ({}, {"ALK_E2B_MAX_TTL_SECONDS": "0"}):
+        lifetimes = resolve_hosted_lifetimes(environ)
+
+        assert lifetimes.authoring_max_duration_seconds == 10800
+        assert lifetimes.authoring_timeout_seconds == 11100
+        assert lifetimes.sandbox_ttl_seconds == 7200
+
+
+def test_hosted_lifetimes_keep_explicit_values_under_a_limit():
+    lifetimes = resolve_hosted_lifetimes(
+        {
+            "ALK_E2B_MAX_TTL_SECONDS": "3600",
+            "ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS": "3600",
+            "ALK_HOSTED_AUTHORING_TIMEOUT": "",
+            "ALK_HOSTED_SANDBOX_TTL_SECONDS": "",
+        }
+    )
+
+    assert lifetimes.authoring_max_duration_seconds == 3600
+    assert lifetimes.authoring_timeout_seconds == 3900
+    assert lifetimes.sandbox_ttl_seconds == 3600
 
 
 def test_daytona_preflight_rejects_known_egress_overflow(settings):
@@ -2617,3 +2689,21 @@ def test_sandbox_preflight_answers_every_declared_field():
     assert declared <= set(body)
     assert body["rejected"] == []
     assert body["credential_files"] == ["GOOGLE_APPLICATION_CREDENTIALS"]
+
+
+def test_hosted_lifetimes_fit_a_limit_between_the_two_defaults():
+    lifetimes = resolve_hosted_lifetimes({"ALK_E2B_MAX_TTL_SECONDS": "10000"})
+
+    assert lifetimes.authoring_max_duration_seconds == 4850
+    assert lifetimes.authoring_timeout_seconds == 5150
+    assert lifetimes.sandbox_ttl_seconds == 7200
+
+
+def test_hosted_lifetimes_keep_an_authoring_timeout_set_alone():
+    lifetimes = resolve_hosted_lifetimes(
+        {"ALK_E2B_MAX_TTL_SECONDS": "3600", "ALK_HOSTED_AUTHORING_TIMEOUT": "3000"}
+    )
+
+    assert lifetimes.authoring_max_duration_seconds == 1650
+    assert lifetimes.authoring_timeout_seconds == 3000
+    assert lifetimes.sandbox_ttl_seconds == 3600
