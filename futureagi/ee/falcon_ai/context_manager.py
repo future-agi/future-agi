@@ -15,6 +15,7 @@ Flow:
 import structlog
 from channels.db import database_sync_to_async
 
+from ee.agenthub.untrusted_content import data_block, neutralize
 from ee.falcon_ai.saved_key_masking import mask_history
 
 logger = structlog.get_logger(__name__)
@@ -65,6 +66,15 @@ class ContextManager:
     def estimate_messages_tokens(self, messages):
         """Estimate total tokens for a list of messages."""
         return sum(self._estimate_tokens(m.get("content", "")) for m in messages)
+
+    # ── Replay framing ──
+
+    REPLAY_LABEL = "earlier_answer_with_stored_records"
+
+    @classmethod
+    def _frame_replayed(cls, text):
+        """Enclose earlier assistant text that followed tool reads as data."""
+        return data_block(cls.REPLAY_LABEL, neutralize(text))
 
     # ── Truncation helpers ──
 
@@ -131,7 +141,9 @@ class ContextManager:
                     if content
                     else f"[Used: {', '.join(tool_names)}]"
                 )
-                compacted_old.append({"role": role, "content": summary})
+                compacted_old.append(
+                    {"role": role, "content": self._frame_replayed(summary)}
+                )
             elif content:
                 # Truncate old messages more aggressively
                 compacted_old.append({"role": role, "content": content[:1000]})
@@ -262,6 +274,8 @@ class ContextManager:
                         + "\n".join(tool_info)
                         + "]"
                     )
+                    parts.append(f"[{role}]: {self._frame_replayed(content[:2000])}")
+                    continue
 
             parts.append(f"[{role}]: {content[:2000]}")
 
@@ -347,6 +361,11 @@ class ContextManager:
                     content = f"[Tools: {tool_summary}]\n{content}"
                 elif tool_summary:
                     content = f"[Tools: {tool_summary}]"
+                # An answer written after reading stored records may quote
+                # them: replay it as recorded data, not as the assistant's own
+                # words.
+                if content:
+                    content = self._frame_replayed(content)
 
             if content:
                 enriched.append({"role": role, "content": content})
