@@ -2235,8 +2235,14 @@ def _transport_key_configs(org_id, payload, key_policies):
 
 
 def _privacy_payload(org_id, privacy):
-    """Return org privacy config augmented with gateway_log_storage_mode when set."""
-    result = dict(privacy) if isinstance(privacy, dict) else None
+    """Return org privacy config augmented with gateway_log_storage_mode.
+
+    Defaults to 'off' when no gateway_logs retention policy row exists yet and
+    fails closed to 'off' with an error log if lookup fails so the gateway
+    never receives an unguarded full-storage posture on a retention lookup error.
+    """
+    result = dict(privacy) if isinstance(privacy, dict) else {}
+    resolved_mode = "off"
     try:
         from ee.usage.models.retention_policy import (
             GatewayLogStorageModeChoices,
@@ -2254,11 +2260,16 @@ def _privacy_payload(org_id, privacy):
             .first()
         )
         if mode in GatewayLogStorageModeChoices.values:
-            if result is None:
-                result = {}
-            result["gateway_log_storage_mode"] = mode
+            resolved_mode = mode
+        else:
+            resolved_mode = GatewayLogStorageModeChoices.OFF
     except Exception:
-        pass
+        logger.exception(
+            "gateway_log_storage_mode_config_push_lookup_failed",
+            org_id=str(org_id),
+        )
+        resolved_mode = "off"
+    result["gateway_log_storage_mode"] = resolved_mode
     return result
 
 
@@ -2751,6 +2762,17 @@ def push_org_config(org_id, config):
         # error's text repeats the value it refused.
         logger.warning("config_push_error", org_id=org_id, **error_log_fields(e))
         return False
+
+
+def push_active_org_config(org_id):
+    """Push the org's active AgentccOrgConfig (or a minimal default carrying
+    current retention/privacy settings) to the gateway."""
+    active = AgentccOrgConfig.no_workspace_objects.filter(
+        organization_id=org_id, is_active=True, deleted=False
+    ).first()
+    if active is None:
+        active = AgentccOrgConfig(organization_id=org_id, version=0)
+    return push_org_config(str(org_id), active)
 
 
 def _ensure_managed_account(org_id):

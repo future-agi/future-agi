@@ -25,12 +25,18 @@ vi.mock("../../hooks/useMyConnections", () => ({
 
 const PARALLEL_MANAGED = {
   id: "managed",
+  managed_ready: true,
+  connect: {
+    served: true,
+    state: "ready",
+  },
   credential: {
     mode: "none",
     kind: "managed_vendor",
     label: "Managed by Future AGI",
     managed_by_platform: true,
     managed_by: "futureagi",
+    managed_ready: true,
     billing_model: "managed_mcp_credits",
     requires_user_key: false,
   },
@@ -67,6 +73,8 @@ const GITHUB_OAUTH = {
   },
   connect: {
     served: true,
+    state: "ready",
+    one_click_ready: true,
     modes: ["user", "agent"],
   },
 };
@@ -102,6 +110,8 @@ const LINEAR_OAUTH = {
   },
   connect: {
     served: true,
+    state: "ready",
+    one_click_ready: true,
     modes: ["user"],
   },
 };
@@ -246,7 +256,7 @@ describe("Composio-class ConnectForm — Instant Managed & OAuth Dual-Mode", () 
       screen.getByRole("button", { name: "1-Click OAuth (Recommended)" }),
     ).toHaveAttribute("aria-pressed", "true");
     const oauthBtn = screen.getByRole("button", {
-      name: "Continue with GitHub",
+      name: "Sign in with GitHub",
     });
     expect(oauthBtn).toBeEnabled();
 
@@ -270,7 +280,7 @@ describe("Composio-class ConnectForm — Instant Managed & OAuth Dual-Mode", () 
     renderMcp(<StatefulConnectForm app={LINEAR_APP} />);
 
     expect(
-      screen.getByRole("button", { name: "Continue with Linear" }),
+      screen.getByRole("button", { name: "Sign in with Linear" }),
     ).toBeEnabled();
     await user.click(screen.getByRole("button", { name: "API Key / Token" }));
     expect(
@@ -391,6 +401,42 @@ describe("IntegrationsFilterBar Auth-Mode Pills & Catalog Filtering", () => {
     expect(
       screen.queryByRole("button", { name: "1-Click OAuth (Recommended)" }),
     ).not.toBeInTheDocument();
+
+    // A served OAuth card that omits connect.state === "ready" must NOT be
+    // treated as 1-Click OAuth (OME-1453 AC1/AC4).
+    const unreadyServedOAuth = {
+      id: "notion",
+      name: "Notion",
+      default_provider: "mcp",
+      providers: [
+        {
+          id: "mcp",
+          credential: { mode: "per_user", kind: "mcp_oauth", label: "Notion OAuth" },
+          connect: { served: true, configure_oauth: true },
+        },
+      ],
+    };
+    expect(appAuthBadge(unreadyServedOAuth)?.label).toBe("BYO OAuth");
+    expect(
+      filterApps([unreadyServedOAuth], { view: "all", auth: "oauth" }),
+    ).toEqual([]);
+
+    // A managed_vendor card that omits managed_ready and connect.state must NOT
+    // be treated as ready (OME-1440).
+    const omittedManaged = {
+      id: "serper",
+      name: "Serper",
+      default_provider: "managed",
+      providers: [
+        {
+          id: "managed",
+          credential: { mode: "none", kind: "managed_vendor", label: "Managed" },
+        },
+      ],
+    };
+    expect(
+      filterApps([omittedManaged], { view: "all", auth: "managed_vendor" }),
+    ).toEqual([]);
   });
 
   it("renders SSRF-validated tenant URL host_selector fields and submits part_values for Okta (OME-1436)", async () => {
@@ -444,6 +490,12 @@ describe("IntegrationsFilterBar Auth-Mode Pills & Catalog Filtering", () => {
     // Off-domain / SSRF IP literal is rejected inline and keeps submit disabled
     await user.type(domainInput, "https://169.254.169.254");
     expect(screen.getByRole("alert")).toHaveTextContent(/IP address/i);
+    expect(submitBtn).toBeDisabled();
+
+    // Off-domain host outside Okta's vendor allowlist is also rejected inline (OME-1436)
+    await user.clear(domainInput);
+    await user.type(domainInput, "https://evil.example.com");
+    expect(screen.getByRole("alert")).toHaveTextContent(/okta\.com/i);
     expect(submitBtn).toBeDisabled();
 
     // Valid tenant domain enables submit and sends part_values in add payload

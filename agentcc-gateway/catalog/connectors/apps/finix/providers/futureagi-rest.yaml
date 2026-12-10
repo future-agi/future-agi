@@ -1,7 +1,7 @@
 schema: "connector-manifest/v1#provider"
 app: "finix"
 id: "futureagi-rest"
-version: "1.0.0"
+version: "2.0.0"
 kind: "rest"
 publisher: "futureagi"
 vendorStatus:
@@ -23,6 +23,19 @@ auth:
       secret: true
       label: "Finix API key"
       help: "API credential from your Finix developer settings."
+      helpUrl: "https://finix.com/docs/api/"
+    - in: "header"
+      name: "X-Finix-API-URL"
+      secret: false
+      source: "customer"
+      kind: "host_selector"
+      hosts:
+        - "live-payments-api.com"
+        - "finix.com"
+      hostMatch: "subdomain"
+      placeholder: "https://finix.live-payments-api.com"
+      label: "Finix API URL"
+      help: "Your Finix API base URL, e.g. https://finix.live-payments-api.com."
       helpUrl: "https://finix.com/docs/api/"
   verify:
     tool: "list_finix_identities"

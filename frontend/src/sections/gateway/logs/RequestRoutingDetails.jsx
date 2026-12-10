@@ -112,9 +112,11 @@ export function BillingSection({ log }) {
           </Typography>
         )
       )}
-      {managed && source === "unpriced" && (
-        <Alert severity="warning">
-          No price was found for this model, so this request was not billed.
+      {source === "unpriced" && (
+        <Alert severity="warning" data-testid="unpriced-cost-alert">
+          {managed
+            ? "No price was found for this model, so this request was not billed."
+            : "No price was found for this model (cost_source=unpriced). Spend is not metered against budgets until a model price override is configured."}
         </Alert>
       )}
     </DetailSection>

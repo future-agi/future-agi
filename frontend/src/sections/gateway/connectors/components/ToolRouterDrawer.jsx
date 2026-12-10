@@ -17,6 +17,7 @@ import { useQueryClient } from "@tanstack/react-query";
 
 import axios from "src/utils/axios";
 import { GatewayDetailDrawer } from "../../components/frame";
+import { useMCPReleaseFeatures } from "../../mcp/hooks/useMCPReleaseFeatures";
 import { GATEWAY_CONFIG_QUERY_KEY } from "../../providers/hooks/gatewayConfigCache";
 import { isConnected, summarizeCatalogCounts } from "../catalog-model";
 import { PARITY_APP_TOOLS as APP_TOOLS } from "../parity-tools-catalog.generated";
@@ -70,8 +71,15 @@ export default function ToolRouterDrawer({
   gatewayId = null,
   baseUrl,
   apps = null,
+  virtualServersEnabled = undefined,
 }) {
   const queryClient = useQueryClient();
+  const releaseFeatures = useMCPReleaseFeatures(gatewayId || "default");
+  const virtualServersDisabled =
+    virtualServersEnabled === false ||
+    (virtualServersEnabled === undefined &&
+      (releaseFeatures.off?.virtualServers === true ||
+        releaseFeatures.shown?.virtualServers === false));
   const connectedServers = useMemo(() => {
     if (!Array.isArray(apps)) return [];
     const seen = new Set();
@@ -140,6 +148,7 @@ export default function ToolRouterDrawer({
       buildVirtualMcpBundlePlan({
         bundleName: bundleName.trim() || "enterprise-agent-bundle",
         savedSlug: isSavedCurrent ? savedBundle.slug : null,
+        savedEndpointPath: isSavedCurrent ? savedBundle.endpointPath : null,
         connectors: selectedApps,
         mode: bundleMode,
         requireApprovalForWrite: requireWriteApproval,
@@ -216,7 +225,9 @@ export default function ToolRouterDrawer({
   };
 
   const handleCopyConfig = async () => {
-    if (!isSavedCurrent) return;
+    if (!isSavedCurrent || !savedBundle?.gatewaySynced || virtualServersDisabled) {
+      return;
+    }
     try {
       if (navigator?.clipboard?.writeText) {
         await navigator.clipboard.writeText(bundlePlan.mcpConfigJson);
@@ -471,18 +482,20 @@ export default function ToolRouterDrawer({
               </ToggleButtonGroup>
             </Box>
 
-            <FormControlLabel
-              control={
-                <Switch
-                  size="small"
-                  checked={requireWriteApproval}
-                  onChange={(event) =>
-                    setRequireWriteApproval(event.target.checked)
-                  }
-                />
-              }
-              label="Require human approval for write and destructive tools"
-            />
+            {!virtualServersDisabled && (
+              <FormControlLabel
+                control={
+                  <Switch
+                    size="small"
+                    checked={requireWriteApproval}
+                    onChange={(event) =>
+                      setRequireWriteApproval(event.target.checked)
+                    }
+                  />
+                }
+                label="Require human approval for write and destructive tools"
+              />
+            )}
 
             <Box sx={{ display: "flex", flexDirection: "column", gap: 0.75 }}>
               <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
@@ -568,12 +581,20 @@ export default function ToolRouterDrawer({
               </Alert>
             )}
 
-            {isSavedCurrent ? (
+            {virtualServersDisabled ? (
+              <Alert severity="warning" data-testid="virtual-mcp-preview-banner">
+                Preview only — Virtual MCP servers are disabled on this
+                deployment, so /mcp/v/{bundlePlan.slug} is not mounted or
+                enforced.
+              </Alert>
+            ) : isSavedCurrent ? (
               <Alert
                 severity={savedBundle.gatewaySynced ? "success" : "warning"}
                 data-testid="virtual-mcp-saved-banner"
               >
-                {`Saved Virtual MCP bundle at ${savedBundle.endpointPath} (${savedBundle.members.length} connectors, mode: ${savedBundle.mode}, write approval: ${savedBundle.requireApprovalForWrite ? "enforced" : "off"}).`}
+                {savedBundle.gatewaySynced
+                  ? `Saved Virtual MCP bundle at ${savedBundle.endpointPath} (${savedBundle.members.length} connectors, mode: ${savedBundle.mode}, write approval: ${savedBundle.requireApprovalForWrite ? "enforced" : "off"}).`
+                  : `Saved bundle draft at ${savedBundle.endpointPath} (${savedBundle.members.length} connectors, mode: ${savedBundle.mode}) — pending gateway sync and not yet active.`}
                 {savedBundle.gatewayWarning
                   ? ` ${savedBundle.gatewayWarning}`
                   : ""}
@@ -609,7 +630,11 @@ export default function ToolRouterDrawer({
                 variant="contained"
                 color="primary"
                 data-testid="save-virtual-mcp-bundle"
-                disabled={saving || bundlePlan.connectors.length === 0}
+                disabled={
+                  virtualServersDisabled ||
+                  saving ||
+                  bundlePlan.connectors.length === 0
+                }
                 onClick={handleSaveBundle}
               >
                 {saving
@@ -622,7 +647,11 @@ export default function ToolRouterDrawer({
                 variant="outlined"
                 color="primary"
                 data-testid="copy-virtual-mcp-config"
-                disabled={!isSavedCurrent}
+                disabled={
+                  virtualServersDisabled ||
+                  !isSavedCurrent ||
+                  !savedBundle?.gatewaySynced
+                }
                 onClick={handleCopyConfig}
               >
                 {copied ? "Copied MCP config" : "Copy MCP client config"}
@@ -642,4 +671,5 @@ ToolRouterDrawer.propTypes = {
   gatewayId: PropTypes.string,
   baseUrl: PropTypes.oneOfType([PropTypes.string, PropTypes.object]),
   apps: PropTypes.arrayOf(PropTypes.object),
+  virtualServersEnabled: PropTypes.bool,
 };

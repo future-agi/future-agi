@@ -10,23 +10,55 @@ import {
 import { isUnreachableOrPlaceholderUrl } from "./unreachable-hosts";
 
 // Apps whose catalog provider declares a customer host_selector (e.g. Shopify,
-// Okta, Auth0, Jira, Confluence, Elasticsearch, Ghost, Metabase, WooCommerce),
-// so their example baseUrl placeholder is customer-bound (OME-1436).
+// Okta, Auth0, Jira, Confluence, Elasticsearch, Ghost, Metabase, WooCommerce,
+// and self-hosted/tenant-scoped REST apps), so their baseUrl is customer-bound
+// (OME-1436 / OME-1686). Additional host-selector apps loaded dynamically from
+// the live catalog API can also be registered via registerCatalogHostSelectors.
 const HOST_SELECTOR_CONNECTORS = new Set([
   "activecampaign",
+  "akeneo",
   "auth0",
+  "backstage-spotify",
   "confluence",
   "elasticsearch",
+  "finix",
   "ghost-cms",
+  "harbor-registry",
   "jira",
   "mailgun",
+  "marqeta",
   "metabase",
+  "moodle-lms",
   "okta",
+  "orthanc-dicom",
+  "prometheus-api",
   "saleor",
   "shopify",
   "weaviate",
   "woocommerce",
 ]);
+
+export function registerCatalogHostSelectors(apps) {
+  if (!Array.isArray(apps)) return;
+  let changed = false;
+  for (const app of apps) {
+    const slug = app?.id;
+    if (!slug || HOST_SELECTOR_CONNECTORS.has(slug)) continue;
+    const hasSelector =
+      Array.isArray(app.providers) &&
+      app.providers.some((p) => {
+        const parts = p?.credential?.customer_parts || p?.auth?.credentialParts || [];
+        return Array.isArray(parts) && parts.some((pt) => pt?.kind === "host_selector" || pt?.kind === "host");
+      });
+    if (hasSelector) {
+      HOST_SELECTOR_CONNECTORS.add(slug);
+      changed = true;
+    }
+  }
+  if (changed) {
+    cachedIndex = null;
+  }
+}
 
 // The 80 vendor_mcp-only catalog apps that have no REST runtime provider in
 // catalog.json: never offer fabricated REST tools for them in the router
@@ -341,6 +373,7 @@ export function buildVirtualMcpBundlePlan({
   gatewayUrl,
   virtualServerId,
   savedSlug,
+  savedEndpointPath,
   allowDynamicConnectors = false,
 }) {
   const index = buildIndex();
@@ -390,10 +423,15 @@ export function buildVirtualMcpBundlePlan({
     .replace(/\/v1$/i, "")
     .replace(/\/mcp(?:\/virtual|\/v\/[^/]+)?$/i, "");
   const slug = slugifyBundleName(savedSlug || virtualServerId || bundleName);
-  const saved = Boolean(savedSlug || virtualServerId);
-  // Always target the scoped /mcp/v/<slug> virtual server endpoint so the
-  // gateway enforces chosen connectors and write-approval policy (OME-1466).
-  const endpoint = `${origin}/mcp/v/${encodeURIComponent(slug)}`;
+  const saved = Boolean(savedSlug || virtualServerId || savedEndpointPath);
+  // Always target the scoped /mcp/v/<slug> virtual server endpoint (honoring
+  // backend-returned endpointPath verbatim when saved) so the gateway enforces
+  // chosen connectors and write-approval policy (OME-1466).
+  const normalizedPath =
+    typeof savedEndpointPath === "string" && savedEndpointPath.startsWith("/")
+      ? savedEndpointPath
+      : `/mcp/v/${encodeURIComponent(slug)}`;
+  const endpoint = `${origin}${normalizedPath}`;
   const mcpConfig = {
     mcpServers: {
       [slug]: {

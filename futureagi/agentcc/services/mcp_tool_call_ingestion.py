@@ -33,6 +33,8 @@ _EVIDENCE_FIELDS = (
     "policy",
     "flow",
     "shaped",
+    "gateway_id",
+    "virtual_server_slug",
 )
 
 # JSON content (arguments, result, guardrail, evidence) is stored as sent, up
@@ -564,11 +566,14 @@ def _row(event_id, organization, record):
 
 def _evidence(record):
     evidence = {}
+    raw_ev = record.get("evidence") if isinstance(record.get("evidence"), dict) else {}
     for field in _EVIDENCE_FIELDS:
         value = record.get(field)
         if value is None or value == "":
+            value = raw_ev.get(field)
+        if value is None or value == "":
             continue
-        if field in ("account_label", "end_user"):
+        if field in ("account_label", "end_user", "gateway_id", "virtual_server_slug"):
             value = _text(value, 256)
             if not value:
                 continue
@@ -576,7 +581,6 @@ def _evidence(record):
             continue
         evidence[field] = _sanitize_json(value)
     # Preserve vendor-reported billable units/quantity when sent top-level or nested in evidence
-    raw_ev = record.get("evidence") if isinstance(record.get("evidence"), dict) else {}
     for qty_key in ("units", "quantity"):
         val = record.get(qty_key)
         if val is None:

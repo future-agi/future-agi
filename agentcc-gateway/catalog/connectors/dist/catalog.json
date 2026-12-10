@@ -1,8 +1,8 @@
 {
   "schema": "connector-catalog-bundle/v1",
-  "version": "2026.12.10.0",
-  "sha256": "dba88d1396a7dccc7f4b55b5a5c5fca8d17280d24168c85fa2cb9c6eb94564df",
-  "sourceCommit": "f47125e527c7c301b5a4bbe06fba2cd7d7ee29c5",
+  "version": "2026.12.11.0",
+  "sha256": "da9a501670ff2453ae1ff82492be015cd9e94789fadd81b5d8426e6047333f7a",
+  "sourceCommit": "607de90b1b8016b43f0b8107b9c165dc0631fb42",
   "apps": [
     {
       "categories": ["experimentation", "cro", "personalization"],
@@ -24266,10 +24266,10 @@
       ],
       "tags": ["finix", "embedded-payments", "settlements", "merchants"],
       "vendor": {
-        "domains": ["finix.com", "sandbox-payments-api.com"],
+        "domains": ["finix.com", "live-payments-api.com"],
         "name": "Finix"
       },
-      "version": "1.0.0",
+      "version": "1.0.1",
       "x-omega": {
         "ee": "exclude",
         "oss": "exclude"
@@ -43905,10 +43905,10 @@
       ],
       "tags": ["moodle", "scorm", "cohorts", "quizzes"],
       "vendor": {
-        "domains": ["moodle.org", "moodledemo.net"],
+        "domains": ["moodle.org"],
         "name": "Moodle HQ"
       },
-      "version": "1.0.0",
+      "version": "1.0.1",
       "x-omega": {
         "ee": "exclude",
         "oss": "exclude"
@@ -53517,10 +53517,10 @@
       ],
       "tags": ["prometheus", "promql", "scrape-targets", "alertmanager"],
       "vendor": {
-        "domains": ["prometheus.io", "promlabs.com"],
+        "domains": ["prometheus.io"],
         "name": "Cloud Native Computing Foundation"
       },
-      "version": "1.0.0",
+      "version": "1.0.1",
       "x-omega": {
         "ee": "exclude",
         "oss": "exclude"
@@ -109923,6 +109923,19 @@
             "name": "Authorization",
             "prefix": "Bearer ",
             "secret": true
+          },
+          {
+            "help": "Your Akeneo PIM instance URL, e.g. https://my-pim.cloud.akeneo.com.",
+            "helpUrl": "https://api.akeneo.com/api-reference-index.html",
+            "hostMatch": "subdomain",
+            "hosts": ["akeneo.com"],
+            "in": "header",
+            "kind": "host_selector",
+            "label": "Akeneo PIM URL",
+            "name": "X-Akeneo-URL",
+            "placeholder": "https://my-pim.cloud.akeneo.com",
+            "secret": false,
+            "source": "customer"
           }
         ],
         "kind": "api_key",
@@ -109974,7 +109987,7 @@
                 }
               },
               "type": "object",
-              "x-origin": "https://demo.akeneo.com"
+              "x-origin": "https://cloud.akeneo.com"
             },
             "name": "list_pim_products",
             "operation": {
@@ -110005,7 +110018,7 @@
               },
               "required": ["uuid"],
               "type": "object",
-              "x-origin": "https://demo.akeneo.com"
+              "x-origin": "https://cloud.akeneo.com"
             },
             "name": "get_pim_product",
             "operation": {
@@ -110047,7 +110060,7 @@
               },
               "required": ["family", "values"],
               "type": "object",
-              "x-origin": "https://demo.akeneo.com"
+              "x-origin": "https://cloud.akeneo.com"
             },
             "name": "create_pim_product",
             "operation": {
@@ -110093,7 +110106,7 @@
               },
               "required": ["uuid"],
               "type": "object",
-              "x-origin": "https://demo.akeneo.com"
+              "x-origin": "https://cloud.akeneo.com"
             },
             "name": "update_pim_product",
             "operation": {
@@ -110124,7 +110137,7 @@
               },
               "required": ["uuid"],
               "type": "object",
-              "x-origin": "https://demo.akeneo.com"
+              "x-origin": "https://cloud.akeneo.com"
             },
             "name": "delete_pim_product",
             "operation": {
@@ -110156,7 +110169,7 @@
                 }
               },
               "type": "object",
-              "x-origin": "https://demo.akeneo.com"
+              "x-origin": "https://cloud.akeneo.com"
             },
             "name": "list_product_families",
             "operation": {
@@ -110187,7 +110200,7 @@
               },
               "required": ["family_code"],
               "type": "object",
-              "x-origin": "https://demo.akeneo.com"
+              "x-origin": "https://cloud.akeneo.com"
             },
             "name": "get_product_family",
             "operation": {
@@ -110225,7 +110238,7 @@
               },
               "required": ["code", "attributes"],
               "type": "object",
-              "x-origin": "https://demo.akeneo.com"
+              "x-origin": "https://cloud.akeneo.com"
             },
             "name": "create_product_family",
             "operation": {
@@ -110267,7 +110280,7 @@
               },
               "required": ["family_code"],
               "type": "object",
-              "x-origin": "https://demo.akeneo.com"
+              "x-origin": "https://cloud.akeneo.com"
             },
             "name": "update_product_family",
             "operation": {
@@ -110299,7 +110312,7 @@
                 }
               },
               "type": "object",
-              "x-origin": "https://demo.akeneo.com"
+              "x-origin": "https://cloud.akeneo.com"
             },
             "name": "list_pim_attributes",
             "operation": {
@@ -110330,7 +110343,7 @@
               },
               "required": ["attribute_code"],
               "type": "object",
-              "x-origin": "https://demo.akeneo.com"
+              "x-origin": "https://cloud.akeneo.com"
             },
             "name": "get_pim_attribute",
             "operation": {
@@ -110365,7 +110378,7 @@
               },
               "required": ["code", "type"],
               "type": "object",
-              "x-origin": "https://demo.akeneo.com"
+              "x-origin": "https://cloud.akeneo.com"
             },
             "name": "create_pim_attribute",
             "operation": {
@@ -110404,7 +110417,7 @@
               },
               "required": ["attribute_code"],
               "type": "object",
-              "x-origin": "https://demo.akeneo.com"
+              "x-origin": "https://cloud.akeneo.com"
             },
             "name": "update_pim_attribute",
             "operation": {
@@ -110436,7 +110449,7 @@
                 }
               },
               "type": "object",
-              "x-origin": "https://demo.akeneo.com"
+              "x-origin": "https://cloud.akeneo.com"
             },
             "name": "list_asset_families",
             "operation": {
@@ -110467,7 +110480,7 @@
               },
               "required": ["asset_family_code"],
               "type": "object",
-              "x-origin": "https://demo.akeneo.com"
+              "x-origin": "https://cloud.akeneo.com"
             },
             "name": "get_asset_family",
             "operation": {
@@ -110502,7 +110515,7 @@
               },
               "required": ["code"],
               "type": "object",
-              "x-origin": "https://demo.akeneo.com"
+              "x-origin": "https://cloud.akeneo.com"
             },
             "name": "create_asset_family",
             "operation": {
@@ -110533,7 +110546,7 @@
               },
               "required": ["asset_family_code"],
               "type": "object",
-              "x-origin": "https://demo.akeneo.com"
+              "x-origin": "https://cloud.akeneo.com"
             },
             "name": "delete_asset_family",
             "operation": {
@@ -110567,7 +110580,7 @@
               },
               "required": ["products"],
               "type": "object",
-              "x-origin": "https://demo.akeneo.com"
+              "x-origin": "https://cloud.akeneo.com"
             },
             "name": "patch_akeneo_products_batch",
             "operation": {
@@ -110598,7 +110611,7 @@
               },
               "required": ["uuid"],
               "type": "object",
-              "x-origin": "https://demo.akeneo.com"
+              "x-origin": "https://cloud.akeneo.com"
             },
             "name": "get_akeneo_completeness",
             "operation": {
@@ -110631,7 +110644,7 @@
       "vendorStatus": {
         "label": "unknown"
       },
-      "version": "1.0.0",
+      "version": "2.0.0",
       "x-gateway": {
         "connectionEnablement": {
           "enabled": true,
@@ -128022,6 +128035,59 @@
           "allowedMethods": ["GET", "POST", "PUT", "DELETE"],
           "baseUrl": "https://api.apify.com"
         }
+      }
+    },
+    {
+      "accountModes": ["agent"],
+      "app": "apify",
+      "auth": {
+        "billingModel": "managed_mcp_credits",
+        "help": "Instant 1-click Apify connection managed by Future AGI. No API key required \u2014 usage is billed to your Managed MCP credits.",
+        "kind": "managed_vendor",
+        "managedBy": "futureagi",
+        "requiresUserKey": false
+      },
+      "hosted": true,
+      "id": "managed",
+      "kind": "vendor_mcp",
+      "lifecycle": {
+        "status": "active"
+      },
+      "pricing": {
+        "billingModel": "managed_mcp_credits",
+        "model": "futureagi_managed"
+      },
+      "publisher": "vendor",
+      "quality": {
+        "owner": "connectors",
+        "tier": "listed"
+      },
+      "schema": "connector-manifest/v1#provider",
+      "sources": [
+        {
+          "fact": "transport.url",
+          "fetchedAt": "2026-11-09",
+          "url": "https://docs.apify.com/mcp"
+        }
+      ],
+      "tools": {
+        "defaultPosture": "ask",
+        "source": "upstream_mcp"
+      },
+      "transport": {
+        "era": "auto",
+        "kind": "http",
+        "url": "https://mcp.apify.com",
+        "variant": "streamable"
+      },
+      "trusted": false,
+      "vendorStatus": {
+        "label": "unknown"
+      },
+      "version": "1.0.0",
+      "x-omega": {
+        "ee": "exclude",
+        "oss": "exclude"
       }
     },
     {
@@ -177334,6 +177400,19 @@
             "name": "Authorization",
             "prefix": "Bearer ",
             "secret": true
+          },
+          {
+            "help": "Your Backstage portal base URL, e.g. https://portal.backstage.io.",
+            "helpUrl": "https://backstage.io/docs/features/software-catalog/software-catalog-api/",
+            "hostMatch": "subdomain",
+            "hosts": ["backstage.io"],
+            "in": "header",
+            "kind": "host_selector",
+            "label": "Backstage instance URL",
+            "name": "X-Backstage-URL",
+            "placeholder": "https://portal.backstage.io",
+            "secret": false,
+            "source": "customer"
           }
         ],
         "kind": "api_key",
@@ -177389,7 +177468,7 @@
                 }
               },
               "type": "object",
-              "x-origin": "https://demo.backstage.io"
+              "x-origin": "https://catalog.backstage.io"
             },
             "name": "list_bs_entities",
             "operation": {
@@ -177424,7 +177503,7 @@
               },
               "required": ["entity_uid"],
               "type": "object",
-              "x-origin": "https://demo.backstage.io"
+              "x-origin": "https://catalog.backstage.io"
             },
             "name": "get_bs_entity",
             "operation": {
@@ -177459,7 +177538,7 @@
               },
               "required": ["entity_uid"],
               "type": "object",
-              "x-origin": "https://demo.backstage.io"
+              "x-origin": "https://catalog.backstage.io"
             },
             "name": "delete_bs_entity",
             "operation": {
@@ -177491,7 +177570,7 @@
                 }
               },
               "type": "object",
-              "x-origin": "https://demo.backstage.io"
+              "x-origin": "https://catalog.backstage.io"
             },
             "name": "list_bs_locations",
             "operation": {
@@ -177522,7 +177601,7 @@
               },
               "required": ["location_id"],
               "type": "object",
-              "x-origin": "https://demo.backstage.io"
+              "x-origin": "https://catalog.backstage.io"
             },
             "name": "get_bs_location",
             "operation": {
@@ -177557,7 +177636,7 @@
               },
               "required": ["type", "target"],
               "type": "object",
-              "x-origin": "https://demo.backstage.io"
+              "x-origin": "https://catalog.backstage.io"
             },
             "name": "create_bs_location",
             "operation": {
@@ -177588,7 +177667,7 @@
               },
               "required": ["location_id"],
               "type": "object",
-              "x-origin": "https://demo.backstage.io"
+              "x-origin": "https://catalog.backstage.io"
             },
             "name": "delete_bs_location",
             "operation": {
@@ -177620,7 +177699,7 @@
                 }
               },
               "type": "object",
-              "x-origin": "https://demo.backstage.io"
+              "x-origin": "https://catalog.backstage.io"
             },
             "name": "list_bs_scaffolder_tasks",
             "operation": {
@@ -177651,7 +177730,7 @@
               },
               "required": ["task_id"],
               "type": "object",
-              "x-origin": "https://demo.backstage.io"
+              "x-origin": "https://catalog.backstage.io"
             },
             "name": "get_bs_scaffolder_task",
             "operation": {
@@ -177686,7 +177765,7 @@
               },
               "required": ["templateRef", "values"],
               "type": "object",
-              "x-origin": "https://demo.backstage.io"
+              "x-origin": "https://catalog.backstage.io"
             },
             "name": "create_bs_scaffolder_task",
             "operation": {
@@ -177718,7 +177797,7 @@
                 }
               },
               "type": "object",
-              "x-origin": "https://demo.backstage.io"
+              "x-origin": "https://catalog.backstage.io"
             },
             "name": "list_bs_techdocs",
             "operation": {
@@ -177749,7 +177828,7 @@
               },
               "required": ["entity_ref"],
               "type": "object",
-              "x-origin": "https://demo.backstage.io"
+              "x-origin": "https://catalog.backstage.io"
             },
             "name": "get_bs_techdoc",
             "operation": {
@@ -177780,7 +177859,7 @@
               },
               "required": ["entityRef"],
               "type": "object",
-              "x-origin": "https://demo.backstage.io"
+              "x-origin": "https://catalog.backstage.io"
             },
             "name": "refresh_bs_entity",
             "operation": {
@@ -177815,7 +177894,7 @@
               },
               "required": ["entity", "location"],
               "type": "object",
-              "x-origin": "https://demo.backstage.io"
+              "x-origin": "https://catalog.backstage.io"
             },
             "name": "validate_bs_entity",
             "operation": {
@@ -177846,7 +177925,7 @@
               },
               "required": ["facet"],
               "type": "object",
-              "x-origin": "https://demo.backstage.io"
+              "x-origin": "https://catalog.backstage.io"
             },
             "name": "query_bs_facets",
             "operation": {
@@ -177877,7 +177956,7 @@
               },
               "required": ["task_id"],
               "type": "object",
-              "x-origin": "https://demo.backstage.io"
+              "x-origin": "https://catalog.backstage.io"
             },
             "name": "cancel_bs_scaffolder",
             "operation": {
@@ -177910,7 +177989,7 @@
       "vendorStatus": {
         "label": "unknown"
       },
-      "version": "1.0.0",
+      "version": "2.0.0",
       "x-gateway": {
         "connectionEnablement": {
           "enabled": true,
@@ -211207,6 +211286,230 @@
     },
     {
       "accountModes": ["agent"],
+      "app": "brave-search",
+      "auth": {
+        "billingModel": "managed_mcp_credits",
+        "help": "Instant 1-click Brave Search connection managed by Future AGI. No API key required \u2014 usage is billed to your Managed MCP credits.",
+        "kind": "managed_vendor",
+        "managedBy": "futureagi",
+        "requiresUserKey": false,
+        "verify": {
+          "tool": "web_search"
+        }
+      },
+      "hosted": true,
+      "id": "managed",
+      "kind": "rest",
+      "lifecycle": {
+        "status": "active"
+      },
+      "pricing": {
+        "billingModel": "managed_mcp_credits",
+        "model": "futureagi_managed"
+      },
+      "publisher": "futureagi",
+      "quality": {
+        "owner": "connectors",
+        "tier": "listed"
+      },
+      "schema": "connector-manifest/v1#provider",
+      "sources": [
+        {
+          "fact": "upstream.spec",
+          "fetchedAt": "2026-12-03",
+          "url": "https://api.search.brave.com/app/documentation/web-search/get-started"
+        }
+      ],
+      "tools": {
+        "defaultPosture": "ask",
+        "items": [
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": true,
+              "readOnlyHint": true
+            },
+            "description": "Search Brave's independent web index with freshness and country filters.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "count": {
+                  "description": "Result count",
+                  "maximum": 20,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "freshness": {
+                  "description": "Optional freshness (pd, pw, pm, py)",
+                  "type": "string"
+                },
+                "q": {
+                  "description": "Search query",
+                  "type": "string"
+                }
+              },
+              "required": ["q"],
+              "type": "object",
+              "x-origin": "https://api.search.brave.com"
+            },
+            "name": "web_search",
+            "operation": {
+              "method": "GET",
+              "path": "/res/v1/web/search"
+            },
+            "posture": "auto",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "Run Brave Web Search"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": true,
+              "readOnlyHint": true
+            },
+            "description": "Search recent news articles via Brave News Search.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "count": {
+                  "description": "Result count",
+                  "maximum": 50,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "q": {
+                  "description": "News query",
+                  "type": "string"
+                }
+              },
+              "required": ["q"],
+              "type": "object",
+              "x-origin": "https://api.search.brave.com"
+            },
+            "name": "news_search",
+            "operation": {
+              "method": "GET",
+              "path": "/res/v1/news/search"
+            },
+            "posture": "auto",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "Run Brave News Search"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": true,
+              "readOnlyHint": true
+            },
+            "description": "Search web images via Brave Image Search.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "count": {
+                  "description": "Result count",
+                  "maximum": 100,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "q": {
+                  "description": "Image query",
+                  "type": "string"
+                }
+              },
+              "required": ["q"],
+              "type": "object",
+              "x-origin": "https://api.search.brave.com"
+            },
+            "name": "image_search",
+            "operation": {
+              "method": "GET",
+              "path": "/res/v1/images/search"
+            },
+            "posture": "auto",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "Run Brave Image Search"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": true,
+              "readOnlyHint": true
+            },
+            "description": "Search web videos via Brave Video Search.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "count": {
+                  "description": "Result count",
+                  "maximum": 50,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "q": {
+                  "description": "Video query",
+                  "type": "string"
+                }
+              },
+              "required": ["q"],
+              "type": "object",
+              "x-origin": "https://api.search.brave.com"
+            },
+            "name": "video_search",
+            "operation": {
+              "method": "GET",
+              "path": "/res/v1/videos/search"
+            },
+            "posture": "auto",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "Run Brave Video Search"
+          }
+        ],
+        "source": "operations"
+      },
+      "transport": {
+        "kind": "http",
+        "url": "https://{connectorsHost}/brave-search/mcp",
+        "variant": "streamable"
+      },
+      "trusted": false,
+      "upstream": {
+        "spec": {
+          "format": "openapi-3",
+          "licence": "Vendor API specification at search.brave.com",
+          "sha256": "1c181c8f3f70a8b61ede7157d4349ed8f5f4810aa90931c103e41963cf105cc2",
+          "url": "https://api.search.brave.com/app/documentation/web-search/get-started"
+        }
+      },
+      "vendorStatus": {
+        "label": "unknown"
+      },
+      "version": "1.0.0",
+      "x-gateway": {
+        "connectionEnablement": {
+          "enabled": true,
+          "operations": ["connect", "list_tools", "invoke"],
+          "schemaVersion": 1
+        }
+      },
+      "x-omega": {
+        "ee": "exclude",
+        "oss": "exclude"
+      }
+    },
+    {
+      "accountModes": ["agent"],
       "app": "braze",
       "auth": {
         "credentialParts": [
@@ -218009,6 +218312,59 @@
       },
       "version": "1.0.1",
       "x-omega": {
+        "oss": "exclude"
+      }
+    },
+    {
+      "accountModes": ["agent"],
+      "app": "browserbase",
+      "auth": {
+        "billingModel": "managed_mcp_credits",
+        "help": "Instant 1-click Browserbase connection managed by Future AGI. No API key required \u2014 usage is billed to your Managed MCP credits.",
+        "kind": "managed_vendor",
+        "managedBy": "futureagi",
+        "requiresUserKey": false
+      },
+      "hosted": true,
+      "id": "managed",
+      "kind": "vendor_mcp",
+      "lifecycle": {
+        "status": "active"
+      },
+      "pricing": {
+        "billingModel": "managed_mcp_credits",
+        "model": "futureagi_managed"
+      },
+      "publisher": "vendor",
+      "quality": {
+        "owner": "connectors",
+        "tier": "listed"
+      },
+      "schema": "connector-manifest/v1#provider",
+      "sources": [
+        {
+          "fact": "transport.url",
+          "fetchedAt": "2026-10-21",
+          "url": "https://docs.browserbase.com/integrations/mcp/setup"
+        }
+      ],
+      "tools": {
+        "defaultPosture": "ask",
+        "source": "upstream_mcp"
+      },
+      "transport": {
+        "era": "auto",
+        "kind": "http",
+        "url": "https://mcp.browserbase.com/mcp",
+        "variant": "streamable"
+      },
+      "trusted": false,
+      "vendorStatus": {
+        "label": "unknown"
+      },
+      "version": "1.0.0",
+      "x-omega": {
+        "ee": "exclude",
         "oss": "exclude"
       }
     },
@@ -356569,6 +356925,59 @@
     },
     {
       "accountModes": ["agent"],
+      "app": "diffbot",
+      "auth": {
+        "billingModel": "managed_mcp_credits",
+        "help": "Instant 1-click Diffbot connection managed by Future AGI. No API key required \u2014 usage is billed to your Managed MCP credits.",
+        "kind": "managed_vendor",
+        "managedBy": "futureagi",
+        "requiresUserKey": false
+      },
+      "hosted": true,
+      "id": "managed",
+      "kind": "vendor_mcp",
+      "lifecycle": {
+        "status": "active"
+      },
+      "pricing": {
+        "billingModel": "managed_mcp_credits",
+        "model": "futureagi_managed"
+      },
+      "publisher": "vendor",
+      "quality": {
+        "owner": "connectors",
+        "tier": "listed"
+      },
+      "schema": "connector-manifest/v1#provider",
+      "sources": [
+        {
+          "fact": "transport.url",
+          "fetchedAt": "2026-11-09",
+          "url": "https://www.diffbot.com/docs/interfaces/mcp-server"
+        }
+      ],
+      "tools": {
+        "defaultPosture": "ask",
+        "source": "upstream_mcp"
+      },
+      "transport": {
+        "era": "auto",
+        "kind": "http",
+        "url": "https://mcp.diffbot.com/mcp",
+        "variant": "streamable"
+      },
+      "trusted": false,
+      "vendorStatus": {
+        "label": "unknown"
+      },
+      "version": "1.0.0",
+      "x-omega": {
+        "ee": "exclude",
+        "oss": "exclude"
+      }
+    },
+    {
+      "accountModes": ["agent"],
       "app": "dify-ai",
       "auth": {
         "credentialParts": [
@@ -415767,6 +416176,58 @@
     },
     {
       "accountModes": ["agent"],
+      "app": "exa",
+      "auth": {
+        "billingModel": "managed_mcp_credits",
+        "help": "Instant 1-click Exa connection managed by Future AGI. No API key required \u2014 usage is billed to your Managed MCP credits.",
+        "kind": "managed_vendor",
+        "managedBy": "futureagi",
+        "requiresUserKey": false
+      },
+      "hosted": true,
+      "id": "managed",
+      "kind": "vendor_mcp",
+      "lifecycle": {
+        "status": "active"
+      },
+      "pricing": {
+        "billingModel": "managed_mcp_credits",
+        "model": "futureagi_managed"
+      },
+      "publisher": "vendor",
+      "quality": {
+        "owner": "connectors",
+        "tier": "listed"
+      },
+      "schema": "connector-manifest/v1#provider",
+      "sources": [
+        {
+          "fact": "transport.url",
+          "fetchedAt": "2026-10-21",
+          "url": "https://exa.ai/docs/get-started/exa-mcp"
+        }
+      ],
+      "tools": {
+        "defaultPosture": "ask",
+        "source": "upstream_mcp"
+      },
+      "transport": {
+        "era": "auto",
+        "kind": "http",
+        "url": "https://mcp.exa.ai/mcp"
+      },
+      "trusted": false,
+      "vendorStatus": {
+        "label": "unknown"
+      },
+      "version": "1.0.0",
+      "x-omega": {
+        "ee": "exclude",
+        "oss": "exclude"
+      }
+    },
+    {
+      "accountModes": ["agent"],
       "app": "exabeam",
       "auth": {
         "credentialParts": [
@@ -433942,6 +434403,19 @@
             "name": "Authorization",
             "prefix": "Basic ",
             "secret": true
+          },
+          {
+            "help": "Your Finix API base URL, e.g. https://finix.live-payments-api.com.",
+            "helpUrl": "https://finix.com/docs/api/",
+            "hostMatch": "subdomain",
+            "hosts": ["live-payments-api.com", "finix.com"],
+            "in": "header",
+            "kind": "host_selector",
+            "label": "Finix API URL",
+            "name": "X-Finix-API-URL",
+            "placeholder": "https://finix.live-payments-api.com",
+            "secret": false,
+            "source": "customer"
           }
         ],
         "kind": "api_key",
@@ -433997,7 +434471,7 @@
                 }
               },
               "type": "object",
-              "x-origin": "https://finix.sandbox-payments-api.com"
+              "x-origin": "https://finix.live-payments-api.com"
             },
             "name": "list_finix_identities",
             "operation": {
@@ -434032,7 +434506,7 @@
               },
               "required": ["finix_identity_id"],
               "type": "object",
-              "x-origin": "https://finix.sandbox-payments-api.com"
+              "x-origin": "https://finix.live-payments-api.com"
             },
             "name": "get_finix_identity",
             "operation": {
@@ -434074,7 +434548,7 @@
               },
               "required": ["entity"],
               "type": "object",
-              "x-origin": "https://finix.sandbox-payments-api.com"
+              "x-origin": "https://finix.live-payments-api.com"
             },
             "name": "create_finix_identity",
             "operation": {
@@ -434120,7 +434594,7 @@
               },
               "required": ["finix_identity_id"],
               "type": "object",
-              "x-origin": "https://finix.sandbox-payments-api.com"
+              "x-origin": "https://finix.live-payments-api.com"
             },
             "name": "update_finix_identity",
             "operation": {
@@ -434152,7 +434626,7 @@
                 }
               },
               "type": "object",
-              "x-origin": "https://finix.sandbox-payments-api.com"
+              "x-origin": "https://finix.live-payments-api.com"
             },
             "name": "list_finix_instruments",
             "operation": {
@@ -434183,7 +434657,7 @@
               },
               "required": ["finix_instrument_id"],
               "type": "object",
-              "x-origin": "https://finix.sandbox-payments-api.com"
+              "x-origin": "https://finix.live-payments-api.com"
             },
             "name": "get_finix_instrument",
             "operation": {
@@ -434218,7 +434692,7 @@
               },
               "required": ["identity", "type"],
               "type": "object",
-              "x-origin": "https://finix.sandbox-payments-api.com"
+              "x-origin": "https://finix.live-payments-api.com"
             },
             "name": "create_finix_instrument",
             "operation": {
@@ -434257,7 +434731,7 @@
               },
               "required": ["finix_instrument_id"],
               "type": "object",
-              "x-origin": "https://finix.sandbox-payments-api.com"
+              "x-origin": "https://finix.live-payments-api.com"
             },
             "name": "update_finix_instrument",
             "operation": {
@@ -434293,7 +434767,7 @@
                 }
               },
               "type": "object",
-              "x-origin": "https://finix.sandbox-payments-api.com"
+              "x-origin": "https://finix.live-payments-api.com"
             },
             "name": "list_finix_transfers",
             "operation": {
@@ -434328,7 +434802,7 @@
               },
               "required": ["finix_transfer_id"],
               "type": "object",
-              "x-origin": "https://finix.sandbox-payments-api.com"
+              "x-origin": "https://finix.live-payments-api.com"
             },
             "name": "get_finix_transfer",
             "operation": {
@@ -434363,7 +434837,7 @@
               },
               "required": ["query"],
               "type": "object",
-              "x-origin": "https://finix.sandbox-payments-api.com"
+              "x-origin": "https://finix.live-payments-api.com"
             },
             "name": "search_finix_transfers",
             "operation": {
@@ -434406,7 +434880,7 @@
               },
               "required": ["amount", "currency", "source"],
               "type": "object",
-              "x-origin": "https://finix.sandbox-payments-api.com"
+              "x-origin": "https://finix.live-payments-api.com"
             },
             "name": "create_finix_transfer",
             "operation": {
@@ -434453,7 +434927,7 @@
               },
               "required": ["finix_transfer_id"],
               "type": "object",
-              "x-origin": "https://finix.sandbox-payments-api.com"
+              "x-origin": "https://finix.live-payments-api.com"
             },
             "name": "update_finix_transfer",
             "operation": {
@@ -434489,7 +434963,7 @@
                 }
               },
               "type": "object",
-              "x-origin": "https://finix.sandbox-payments-api.com"
+              "x-origin": "https://finix.live-payments-api.com"
             },
             "name": "list_finix_settlements",
             "operation": {
@@ -434524,7 +434998,7 @@
               },
               "required": ["finix_settlement_id"],
               "type": "object",
-              "x-origin": "https://finix.sandbox-payments-api.com"
+              "x-origin": "https://finix.live-payments-api.com"
             },
             "name": "get_finix_settlement",
             "operation": {
@@ -434559,7 +435033,7 @@
               },
               "required": ["query"],
               "type": "object",
-              "x-origin": "https://finix.sandbox-payments-api.com"
+              "x-origin": "https://finix.live-payments-api.com"
             },
             "name": "search_finix_settlements",
             "operation": {
@@ -434594,7 +435068,7 @@
               },
               "required": ["transfer_id"],
               "type": "object",
-              "x-origin": "https://finix.sandbox-payments-api.com"
+              "x-origin": "https://finix.live-payments-api.com"
             },
             "name": "reverse_finix_transfer",
             "operation": {
@@ -434629,7 +435103,7 @@
               },
               "required": ["identity_id", "processor"],
               "type": "object",
-              "x-origin": "https://finix.sandbox-payments-api.com"
+              "x-origin": "https://finix.live-payments-api.com"
             },
             "name": "provision_finix_merchant",
             "operation": {
@@ -434662,7 +435136,7 @@
       "vendorStatus": {
         "label": "unknown"
       },
-      "version": "1.0.0",
+      "version": "2.0.0",
       "x-gateway": {
         "connectionEnablement": {
           "enabled": true,
@@ -436128,6 +436602,58 @@
           "allowedMethods": ["GET", "POST", "DELETE"],
           "baseUrl": "https://api.firecrawl.dev"
         }
+      }
+    },
+    {
+      "accountModes": ["agent"],
+      "app": "firecrawl",
+      "auth": {
+        "billingModel": "managed_mcp_credits",
+        "help": "Instant 1-click Firecrawl connection managed by Future AGI. No API key required \u2014 usage is billed to your Managed MCP credits.",
+        "kind": "managed_vendor",
+        "managedBy": "futureagi",
+        "requiresUserKey": false
+      },
+      "hosted": true,
+      "id": "managed",
+      "kind": "vendor_mcp",
+      "lifecycle": {
+        "status": "active"
+      },
+      "pricing": {
+        "billingModel": "managed_mcp_credits",
+        "model": "futureagi_managed"
+      },
+      "publisher": "vendor",
+      "quality": {
+        "owner": "connectors",
+        "tier": "listed"
+      },
+      "schema": "connector-manifest/v1#provider",
+      "sources": [
+        {
+          "fact": "transport.url",
+          "fetchedAt": "2026-10-21",
+          "url": "https://docs.firecrawl.dev/mcp-server"
+        }
+      ],
+      "tools": {
+        "defaultPosture": "ask",
+        "source": "upstream_mcp"
+      },
+      "transport": {
+        "era": "auto",
+        "kind": "http",
+        "url": "https://mcp.firecrawl.dev/v2/mcp"
+      },
+      "trusted": false,
+      "vendorStatus": {
+        "label": "unknown"
+      },
+      "version": "1.0.0",
+      "x-omega": {
+        "ee": "exclude",
+        "oss": "exclude"
       }
     },
     {
@@ -523438,6 +523964,19 @@
             "name": "Authorization",
             "prefix": "Basic ",
             "secret": true
+          },
+          {
+            "help": "Your Harbor registry base URL, e.g. https://registry.goharbor.io.",
+            "helpUrl": "https://goharbor.io/docs/main/build-customize-contribute/configure-swagger/",
+            "hostMatch": "subdomain",
+            "hosts": ["goharbor.io"],
+            "in": "header",
+            "kind": "host_selector",
+            "label": "Harbor registry URL",
+            "name": "X-Harbor-URL",
+            "placeholder": "https://registry.goharbor.io",
+            "secret": false,
+            "source": "customer"
           }
         ],
         "kind": "api_key",
@@ -523489,7 +524028,7 @@
                 }
               },
               "type": "object",
-              "x-origin": "https://demo.goharbor.io"
+              "x-origin": "https://registry.goharbor.io"
             },
             "name": "list_harbor_projects",
             "operation": {
@@ -523520,7 +524059,7 @@
               },
               "required": ["project_name"],
               "type": "object",
-              "x-origin": "https://demo.goharbor.io"
+              "x-origin": "https://registry.goharbor.io"
             },
             "name": "get_harbor_project",
             "operation": {
@@ -523555,7 +524094,7 @@
               },
               "required": ["name"],
               "type": "object",
-              "x-origin": "https://demo.goharbor.io"
+              "x-origin": "https://registry.goharbor.io"
             },
             "name": "create_harbor_project",
             "operation": {
@@ -523594,7 +524133,7 @@
               },
               "required": ["project_name"],
               "type": "object",
-              "x-origin": "https://demo.goharbor.io"
+              "x-origin": "https://registry.goharbor.io"
             },
             "name": "update_harbor_project",
             "operation": {
@@ -523625,7 +524164,7 @@
               },
               "required": ["project_name"],
               "type": "object",
-              "x-origin": "https://demo.goharbor.io"
+              "x-origin": "https://registry.goharbor.io"
             },
             "name": "delete_harbor_project",
             "operation": {
@@ -523666,7 +524205,7 @@
               },
               "required": ["project_name", "repo_name"],
               "type": "object",
-              "x-origin": "https://demo.goharbor.io"
+              "x-origin": "https://registry.goharbor.io"
             },
             "name": "list_harbor_artifacts",
             "operation": {
@@ -523705,7 +524244,7 @@
               },
               "required": ["project_name", "repo_name", "reference"],
               "type": "object",
-              "x-origin": "https://demo.goharbor.io"
+              "x-origin": "https://registry.goharbor.io"
             },
             "name": "get_harbor_artifact",
             "operation": {
@@ -523744,7 +524283,7 @@
               },
               "required": ["project_name", "repo_name", "reference"],
               "type": "object",
-              "x-origin": "https://demo.goharbor.io"
+              "x-origin": "https://registry.goharbor.io"
             },
             "name": "delete_harbor_artifact",
             "operation": {
@@ -523776,7 +524315,7 @@
                 }
               },
               "type": "object",
-              "x-origin": "https://demo.goharbor.io"
+              "x-origin": "https://registry.goharbor.io"
             },
             "name": "list_harbor_repl_policies",
             "operation": {
@@ -523807,7 +524346,7 @@
               },
               "required": ["policy_id"],
               "type": "object",
-              "x-origin": "https://demo.goharbor.io"
+              "x-origin": "https://registry.goharbor.io"
             },
             "name": "get_harbor_repl_policy",
             "operation": {
@@ -523846,7 +524385,7 @@
               },
               "required": ["name", "dest_registry", "enabled"],
               "type": "object",
-              "x-origin": "https://demo.goharbor.io"
+              "x-origin": "https://registry.goharbor.io"
             },
             "name": "create_harbor_repl_policy",
             "operation": {
@@ -523889,7 +524428,7 @@
               },
               "required": ["policy_id"],
               "type": "object",
-              "x-origin": "https://demo.goharbor.io"
+              "x-origin": "https://registry.goharbor.io"
             },
             "name": "update_harbor_repl_policy",
             "operation": {
@@ -523920,7 +524459,7 @@
               },
               "required": ["policy_id"],
               "type": "object",
-              "x-origin": "https://demo.goharbor.io"
+              "x-origin": "https://registry.goharbor.io"
             },
             "name": "delete_harbor_repl_policy",
             "operation": {
@@ -523952,7 +524491,7 @@
                 }
               },
               "type": "object",
-              "x-origin": "https://demo.goharbor.io"
+              "x-origin": "https://registry.goharbor.io"
             },
             "name": "list_harbor_robots",
             "operation": {
@@ -523983,7 +524522,7 @@
               },
               "required": ["robot_id"],
               "type": "object",
-              "x-origin": "https://demo.goharbor.io"
+              "x-origin": "https://registry.goharbor.io"
             },
             "name": "get_harbor_robot",
             "operation": {
@@ -524025,7 +524564,7 @@
               },
               "required": ["name", "level", "permissions"],
               "type": "object",
-              "x-origin": "https://demo.goharbor.io"
+              "x-origin": "https://registry.goharbor.io"
             },
             "name": "create_harbor_robot",
             "operation": {
@@ -524056,7 +524595,7 @@
               },
               "required": ["robot_id"],
               "type": "object",
-              "x-origin": "https://demo.goharbor.io"
+              "x-origin": "https://registry.goharbor.io"
             },
             "name": "delete_harbor_robot",
             "operation": {
@@ -524095,7 +524634,7 @@
               },
               "required": ["project_name", "repo_name", "reference"],
               "type": "object",
-              "x-origin": "https://demo.goharbor.io"
+              "x-origin": "https://registry.goharbor.io"
             },
             "name": "scan_harbor_artifact",
             "operation": {
@@ -524129,7 +524668,7 @@
                 }
               },
               "type": "object",
-              "x-origin": "https://demo.goharbor.io"
+              "x-origin": "https://registry.goharbor.io"
             },
             "name": "start_harbor_gc",
             "operation": {
@@ -524162,7 +524701,7 @@
       "vendorStatus": {
         "label": "unknown"
       },
-      "version": "1.0.0",
+      "version": "2.0.0",
       "x-gateway": {
         "connectionEnablement": {
           "enabled": true,
@@ -588572,6 +589111,59 @@
     },
     {
       "accountModes": ["agent"],
+      "app": "jina-ai",
+      "auth": {
+        "billingModel": "managed_mcp_credits",
+        "help": "Instant 1-click Jina AI connection managed by Future AGI. No API key required \u2014 usage is billed to your Managed MCP credits.",
+        "kind": "managed_vendor",
+        "managedBy": "futureagi",
+        "requiresUserKey": false
+      },
+      "hosted": true,
+      "id": "managed",
+      "kind": "vendor_mcp",
+      "lifecycle": {
+        "status": "active"
+      },
+      "pricing": {
+        "billingModel": "managed_mcp_credits",
+        "model": "futureagi_managed"
+      },
+      "publisher": "vendor",
+      "quality": {
+        "owner": "connectors",
+        "tier": "listed"
+      },
+      "schema": "connector-manifest/v1#provider",
+      "sources": [
+        {
+          "fact": "transport.url",
+          "fetchedAt": "2026-11-09",
+          "url": "https://github.com/jina-ai/MCP"
+        }
+      ],
+      "tools": {
+        "defaultPosture": "ask",
+        "source": "upstream_mcp"
+      },
+      "transport": {
+        "era": "auto",
+        "kind": "http",
+        "url": "https://mcp.jina.ai/v1",
+        "variant": "streamable"
+      },
+      "trusted": false,
+      "vendorStatus": {
+        "label": "unknown"
+      },
+      "version": "1.0.0",
+      "x-omega": {
+        "ee": "exclude",
+        "oss": "exclude"
+      }
+    },
+    {
+      "accountModes": ["agent"],
       "app": "jira",
       "auth": {
         "credentialParts": [
@@ -596663,6 +597255,59 @@
         "label": "unknown"
       },
       "version": "1.1.0"
+    },
+    {
+      "accountModes": ["agent"],
+      "app": "kagi",
+      "auth": {
+        "billingModel": "managed_mcp_credits",
+        "help": "Instant 1-click Kagi connection managed by Future AGI. No API key required \u2014 usage is billed to your Managed MCP credits.",
+        "kind": "managed_vendor",
+        "managedBy": "futureagi",
+        "requiresUserKey": false
+      },
+      "hosted": true,
+      "id": "managed",
+      "kind": "vendor_mcp",
+      "lifecycle": {
+        "status": "active"
+      },
+      "pricing": {
+        "billingModel": "managed_mcp_credits",
+        "model": "futureagi_managed"
+      },
+      "publisher": "vendor",
+      "quality": {
+        "owner": "connectors",
+        "tier": "listed"
+      },
+      "schema": "connector-manifest/v1#provider",
+      "sources": [
+        {
+          "fact": "transport.url",
+          "fetchedAt": "2026-11-09",
+          "url": "https://kagi.com/api/docs"
+        }
+      ],
+      "tools": {
+        "defaultPosture": "ask",
+        "source": "upstream_mcp"
+      },
+      "transport": {
+        "era": "auto",
+        "kind": "http",
+        "url": "https://mcp.kagi.com/mcp",
+        "variant": "streamable"
+      },
+      "trusted": false,
+      "vendorStatus": {
+        "label": "unknown"
+      },
+      "version": "1.0.0",
+      "x-omega": {
+        "ee": "exclude",
+        "oss": "exclude"
+      }
     },
     {
       "accountModes": ["agent"],
@@ -641188,6 +641833,59 @@
     },
     {
       "accountModes": ["agent"],
+      "app": "linkup",
+      "auth": {
+        "billingModel": "managed_mcp_credits",
+        "help": "Instant 1-click Linkup connection managed by Future AGI. No API key required \u2014 usage is billed to your Managed MCP credits.",
+        "kind": "managed_vendor",
+        "managedBy": "futureagi",
+        "requiresUserKey": false
+      },
+      "hosted": true,
+      "id": "managed",
+      "kind": "vendor_mcp",
+      "lifecycle": {
+        "status": "active"
+      },
+      "pricing": {
+        "billingModel": "managed_mcp_credits",
+        "model": "futureagi_managed"
+      },
+      "publisher": "vendor",
+      "quality": {
+        "owner": "connectors",
+        "tier": "listed"
+      },
+      "schema": "connector-manifest/v1#provider",
+      "sources": [
+        {
+          "fact": "transport.url",
+          "fetchedAt": "2026-11-09",
+          "url": "https://docs.linkup.so/pages/integrations/mcp/mcp"
+        }
+      ],
+      "tools": {
+        "defaultPosture": "ask",
+        "source": "upstream_mcp"
+      },
+      "transport": {
+        "era": "auto",
+        "kind": "http",
+        "url": "https://mcp.linkup.so/mcp",
+        "variant": "streamable"
+      },
+      "trusted": false,
+      "vendorStatus": {
+        "label": "unknown"
+      },
+      "version": "1.0.0",
+      "x-omega": {
+        "ee": "exclude",
+        "oss": "exclude"
+      }
+    },
+    {
+      "accountModes": ["agent"],
       "app": "linnworks",
       "auth": {
         "credentialParts": [
@@ -672790,6 +673488,19 @@
             "name": "Authorization",
             "prefix": "Basic ",
             "secret": true
+          },
+          {
+            "help": "Your Marqeta API base URL, e.g. https://api.marqeta.com.",
+            "helpUrl": "https://www.marqeta.com/docs/core-api/introduction",
+            "hostMatch": "subdomain",
+            "hosts": ["marqeta.com"],
+            "in": "header",
+            "kind": "host_selector",
+            "label": "Marqeta API URL",
+            "name": "X-Marqeta-API-URL",
+            "placeholder": "https://api.marqeta.com",
+            "secret": false,
+            "source": "customer"
           }
         ],
         "kind": "api_key",
@@ -672845,7 +673556,7 @@
                 }
               },
               "type": "object",
-              "x-origin": "https://sandbox-api.marqeta.com"
+              "x-origin": "https://api.marqeta.com"
             },
             "name": "list_marqeta_cardholders",
             "operation": {
@@ -672880,7 +673591,7 @@
               },
               "required": ["marqeta_cardholder_id"],
               "type": "object",
-              "x-origin": "https://sandbox-api.marqeta.com"
+              "x-origin": "https://api.marqeta.com"
             },
             "name": "get_marqeta_cardholder",
             "operation": {
@@ -672923,7 +673634,7 @@
               },
               "required": ["first_name", "last_name"],
               "type": "object",
-              "x-origin": "https://sandbox-api.marqeta.com"
+              "x-origin": "https://api.marqeta.com"
             },
             "name": "create_marqeta_cardholder",
             "operation": {
@@ -672970,7 +673681,7 @@
               },
               "required": ["marqeta_cardholder_id"],
               "type": "object",
-              "x-origin": "https://sandbox-api.marqeta.com"
+              "x-origin": "https://api.marqeta.com"
             },
             "name": "update_marqeta_cardholder",
             "operation": {
@@ -673006,7 +673717,7 @@
                 }
               },
               "type": "object",
-              "x-origin": "https://sandbox-api.marqeta.com"
+              "x-origin": "https://api.marqeta.com"
             },
             "name": "list_marqeta_cards",
             "operation": {
@@ -673041,7 +673752,7 @@
               },
               "required": ["marqeta_card_id"],
               "type": "object",
-              "x-origin": "https://sandbox-api.marqeta.com"
+              "x-origin": "https://api.marqeta.com"
             },
             "name": "get_marqeta_card",
             "operation": {
@@ -673080,7 +673791,7 @@
               },
               "required": ["user_token", "card_product_token"],
               "type": "object",
-              "x-origin": "https://sandbox-api.marqeta.com"
+              "x-origin": "https://api.marqeta.com"
             },
             "name": "create_marqeta_card",
             "operation": {
@@ -673123,7 +673834,7 @@
               },
               "required": ["marqeta_card_id"],
               "type": "object",
-              "x-origin": "https://sandbox-api.marqeta.com"
+              "x-origin": "https://api.marqeta.com"
             },
             "name": "update_marqeta_card",
             "operation": {
@@ -673159,7 +673870,7 @@
                 }
               },
               "type": "object",
-              "x-origin": "https://sandbox-api.marqeta.com"
+              "x-origin": "https://api.marqeta.com"
             },
             "name": "list_marqeta_vel_controls",
             "operation": {
@@ -673194,7 +673905,7 @@
               },
               "required": ["marqeta_vel_control_id"],
               "type": "object",
-              "x-origin": "https://sandbox-api.marqeta.com"
+              "x-origin": "https://api.marqeta.com"
             },
             "name": "get_marqeta_vel_control",
             "operation": {
@@ -673237,7 +673948,7 @@
               },
               "required": ["amount_limit", "currency_code", "velocity_window"],
               "type": "object",
-              "x-origin": "https://sandbox-api.marqeta.com"
+              "x-origin": "https://api.marqeta.com"
             },
             "name": "create_marqeta_vel_control",
             "operation": {
@@ -673284,7 +673995,7 @@
               },
               "required": ["marqeta_vel_control_id"],
               "type": "object",
-              "x-origin": "https://sandbox-api.marqeta.com"
+              "x-origin": "https://api.marqeta.com"
             },
             "name": "update_marqeta_vel_control",
             "operation": {
@@ -673320,7 +674031,7 @@
                 }
               },
               "type": "object",
-              "x-origin": "https://sandbox-api.marqeta.com"
+              "x-origin": "https://api.marqeta.com"
             },
             "name": "list_marqeta_gpa_orders",
             "operation": {
@@ -673355,7 +674066,7 @@
               },
               "required": ["marqeta_gpa_order_id"],
               "type": "object",
-              "x-origin": "https://sandbox-api.marqeta.com"
+              "x-origin": "https://api.marqeta.com"
             },
             "name": "get_marqeta_gpa_order",
             "operation": {
@@ -673390,7 +674101,7 @@
               },
               "required": ["query"],
               "type": "object",
-              "x-origin": "https://sandbox-api.marqeta.com"
+              "x-origin": "https://api.marqeta.com"
             },
             "name": "search_marqeta_gpa_orders",
             "operation": {
@@ -673429,7 +674140,7 @@
               },
               "required": ["card_token", "state", "reason_code"],
               "type": "object",
-              "x-origin": "https://sandbox-api.marqeta.com"
+              "x-origin": "https://api.marqeta.com"
             },
             "name": "transition_marqeta_card",
             "operation": {
@@ -673460,7 +674171,7 @@
               },
               "required": ["user_token"],
               "type": "object",
-              "x-origin": "https://sandbox-api.marqeta.com"
+              "x-origin": "https://api.marqeta.com"
             },
             "name": "fetch_marqeta_gpa_balance",
             "operation": {
@@ -673499,7 +674210,7 @@
               },
               "required": ["card_token", "amount", "mid"],
               "type": "object",
-              "x-origin": "https://sandbox-api.marqeta.com"
+              "x-origin": "https://api.marqeta.com"
             },
             "name": "simulate_marqeta_auth",
             "operation": {
@@ -673532,7 +674243,7 @@
       "vendorStatus": {
         "label": "unknown"
       },
-      "version": "1.0.0",
+      "version": "2.0.0",
       "x-gateway": {
         "connectionEnablement": {
           "enabled": true,
@@ -714405,6 +715116,19 @@
             "label": "Moodle API key",
             "name": "X-API-Key",
             "secret": true
+          },
+          {
+            "help": "Your Moodle site base URL, e.g. https://campus.moodle.org.",
+            "helpUrl": "https://docs.moodle.org/dev/Web_services",
+            "hostMatch": "subdomain",
+            "hosts": ["moodle.org"],
+            "in": "header",
+            "kind": "host_selector",
+            "label": "Moodle site URL",
+            "name": "X-Moodle-URL",
+            "placeholder": "https://campus.moodle.org",
+            "secret": false,
+            "source": "customer"
           }
         ],
         "kind": "api_key",
@@ -714456,7 +715180,7 @@
                 }
               },
               "type": "object",
-              "x-origin": "https://sandbox.moodledemo.net"
+              "x-origin": "https://lms.moodle.org"
             },
             "name": "list_moodle_courses",
             "operation": {
@@ -714487,7 +715211,7 @@
               },
               "required": ["course_id"],
               "type": "object",
-              "x-origin": "https://sandbox.moodledemo.net"
+              "x-origin": "https://lms.moodle.org"
             },
             "name": "get_moodle_course",
             "operation": {
@@ -714518,7 +715242,7 @@
               },
               "required": ["query"],
               "type": "object",
-              "x-origin": "https://sandbox.moodledemo.net"
+              "x-origin": "https://lms.moodle.org"
             },
             "name": "search_moodle_courses",
             "operation": {
@@ -714557,7 +715281,7 @@
               },
               "required": ["fullname", "shortname", "categoryid"],
               "type": "object",
-              "x-origin": "https://sandbox.moodledemo.net"
+              "x-origin": "https://lms.moodle.org"
             },
             "name": "create_moodle_course",
             "operation": {
@@ -714600,7 +715324,7 @@
               },
               "required": ["course_id"],
               "type": "object",
-              "x-origin": "https://sandbox.moodledemo.net"
+              "x-origin": "https://lms.moodle.org"
             },
             "name": "update_moodle_course",
             "operation": {
@@ -714631,7 +715355,7 @@
               },
               "required": ["course_id"],
               "type": "object",
-              "x-origin": "https://sandbox.moodledemo.net"
+              "x-origin": "https://lms.moodle.org"
             },
             "name": "delete_moodle_course",
             "operation": {
@@ -714663,7 +715387,7 @@
                 }
               },
               "type": "object",
-              "x-origin": "https://sandbox.moodledemo.net"
+              "x-origin": "https://lms.moodle.org"
             },
             "name": "list_learner_cohorts",
             "operation": {
@@ -714694,7 +715418,7 @@
               },
               "required": ["cohort_id"],
               "type": "object",
-              "x-origin": "https://sandbox.moodledemo.net"
+              "x-origin": "https://lms.moodle.org"
             },
             "name": "get_learner_cohort",
             "operation": {
@@ -714729,7 +715453,7 @@
               },
               "required": ["name", "idnumber"],
               "type": "object",
-              "x-origin": "https://sandbox.moodledemo.net"
+              "x-origin": "https://lms.moodle.org"
             },
             "name": "create_learner_cohort",
             "operation": {
@@ -714768,7 +715492,7 @@
               },
               "required": ["cohort_id"],
               "type": "object",
-              "x-origin": "https://sandbox.moodledemo.net"
+              "x-origin": "https://lms.moodle.org"
             },
             "name": "update_learner_cohort",
             "operation": {
@@ -714799,7 +715523,7 @@
               },
               "required": ["cohort_id"],
               "type": "object",
-              "x-origin": "https://sandbox.moodledemo.net"
+              "x-origin": "https://lms.moodle.org"
             },
             "name": "delete_learner_cohort",
             "operation": {
@@ -714831,7 +715555,7 @@
                 }
               },
               "type": "object",
-              "x-origin": "https://sandbox.moodledemo.net"
+              "x-origin": "https://lms.moodle.org"
             },
             "name": "list_quiz_attempts",
             "operation": {
@@ -714862,7 +715586,7 @@
               },
               "required": ["attempt_id"],
               "type": "object",
-              "x-origin": "https://sandbox.moodledemo.net"
+              "x-origin": "https://lms.moodle.org"
             },
             "name": "get_quiz_attempt",
             "operation": {
@@ -714893,7 +715617,7 @@
               },
               "required": ["query"],
               "type": "object",
-              "x-origin": "https://sandbox.moodledemo.net"
+              "x-origin": "https://lms.moodle.org"
             },
             "name": "search_quiz_attempts",
             "operation": {
@@ -714925,7 +715649,7 @@
                 }
               },
               "type": "object",
-              "x-origin": "https://sandbox.moodledemo.net"
+              "x-origin": "https://lms.moodle.org"
             },
             "name": "list_course_badges",
             "operation": {
@@ -714956,7 +715680,7 @@
               },
               "required": ["badge_id"],
               "type": "object",
-              "x-origin": "https://sandbox.moodledemo.net"
+              "x-origin": "https://lms.moodle.org"
             },
             "name": "get_course_badge",
             "operation": {
@@ -714987,7 +715711,7 @@
               },
               "required": ["query"],
               "type": "object",
-              "x-origin": "https://sandbox.moodledemo.net"
+              "x-origin": "https://lms.moodle.org"
             },
             "name": "search_course_badges",
             "operation": {
@@ -715026,7 +715750,7 @@
               },
               "required": ["userid", "courseid", "roleid"],
               "type": "object",
-              "x-origin": "https://sandbox.moodledemo.net"
+              "x-origin": "https://lms.moodle.org"
             },
             "name": "enrol_moodle_user",
             "operation": {
@@ -715061,7 +715785,7 @@
               },
               "required": ["courseid", "userid"],
               "type": "object",
-              "x-origin": "https://sandbox.moodledemo.net"
+              "x-origin": "https://lms.moodle.org"
             },
             "name": "fetch_course_completions",
             "operation": {
@@ -715094,7 +715818,7 @@
       "vendorStatus": {
         "label": "unknown"
       },
-      "version": "1.0.0",
+      "version": "2.0.0",
       "x-gateway": {
         "connectionEnablement": {
           "enabled": true,
@@ -768911,6 +769635,734 @@
     },
     {
       "accountModes": ["agent"],
+      "app": "openweather",
+      "auth": {
+        "billingModel": "managed_mcp_credits",
+        "help": "Instant 1-click OpenWeather connection managed by Future AGI. No API key required \u2014 usage is billed to your Managed MCP credits.",
+        "kind": "managed_vendor",
+        "managedBy": "futureagi",
+        "requiresUserKey": false,
+        "verify": {
+          "tool": "list_owm_stations"
+        }
+      },
+      "hosted": true,
+      "id": "managed",
+      "kind": "rest",
+      "lifecycle": {
+        "status": "active"
+      },
+      "pricing": {
+        "billingModel": "managed_mcp_credits",
+        "model": "futureagi_managed"
+      },
+      "publisher": "futureagi",
+      "quality": {
+        "owner": "connectors",
+        "tier": "listed"
+      },
+      "schema": "connector-manifest/v1#provider",
+      "sources": [
+        {
+          "fact": "upstream.spec",
+          "fetchedAt": "2026-12-04",
+          "url": "https://openweathermap.org/api"
+        }
+      ],
+      "tools": {
+        "defaultPosture": "ask",
+        "items": [
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": true,
+              "readOnlyHint": true
+            },
+            "description": "Retrieve a paginated list of owm stations from OpenWeather.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "limit": {
+                  "description": "Maximum owm stations per page",
+                  "maximum": 250,
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "type": "object",
+              "x-origin": "https://api.openweathermap.org"
+            },
+            "name": "list_owm_stations",
+            "operation": {
+              "method": "GET",
+              "path": "/data/3.0/stations"
+            },
+            "posture": "auto",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "List OpenWeather owm stations"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": true,
+              "readOnlyHint": true
+            },
+            "description": "Fetch full details for one OpenWeather owm station by station_id.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "station_id": {
+                  "description": "OpenWeather owm station identifier",
+                  "type": "string"
+                }
+              },
+              "required": ["station_id"],
+              "type": "object",
+              "x-origin": "https://api.openweathermap.org"
+            },
+            "name": "get_owm_station",
+            "operation": {
+              "method": "GET",
+              "path": "/data/3.0/stations/{station_id}"
+            },
+            "posture": "auto",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "Get OpenWeather owm station"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": false,
+              "openWorldHint": true,
+              "readOnlyHint": false
+            },
+            "description": "Create a new owm station record in OpenWeather.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "external_id": {
+                  "description": "Hardware weather station code",
+                  "type": "string"
+                },
+                "latitude": {
+                  "description": "Station latitude",
+                  "type": "number"
+                },
+                "longitude": {
+                  "description": "Station longitude",
+                  "type": "number"
+                },
+                "name": {
+                  "description": "Station display name",
+                  "type": "string"
+                }
+              },
+              "required": ["external_id", "name", "latitude", "longitude"],
+              "type": "object",
+              "x-origin": "https://api.openweathermap.org"
+            },
+            "name": "create_owm_station",
+            "operation": {
+              "method": "POST",
+              "path": "/data/3.0/stations"
+            },
+            "posture": "ask",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "Create OpenWeather owm station"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": true,
+              "readOnlyHint": false
+            },
+            "description": "Update fields on an existing OpenWeather owm station.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "external_id": {
+                  "description": "Hardware weather station code",
+                  "type": "string"
+                },
+                "latitude": {
+                  "description": "Station latitude",
+                  "type": "number"
+                },
+                "longitude": {
+                  "description": "Station longitude",
+                  "type": "number"
+                },
+                "name": {
+                  "description": "Station display name",
+                  "type": "string"
+                },
+                "station_id": {
+                  "description": "OpenWeather owm station identifier",
+                  "type": "string"
+                }
+              },
+              "required": ["station_id"],
+              "type": "object",
+              "x-origin": "https://api.openweathermap.org"
+            },
+            "name": "update_owm_station",
+            "operation": {
+              "method": "PATCH",
+              "path": "/data/3.0/stations/{station_id}"
+            },
+            "posture": "ask",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "Update OpenWeather owm station"
+          },
+          {
+            "annotations": {
+              "destructiveHint": true,
+              "idempotentHint": false,
+              "openWorldHint": true,
+              "readOnlyHint": false
+            },
+            "description": "Permanently delete a owm station from OpenWeather.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "station_id": {
+                  "description": "OpenWeather owm station identifier to delete",
+                  "type": "string"
+                }
+              },
+              "required": ["station_id"],
+              "type": "object",
+              "x-origin": "https://api.openweathermap.org"
+            },
+            "name": "delete_owm_station",
+            "operation": {
+              "method": "DELETE",
+              "path": "/data/3.0/stations/{station_id}"
+            },
+            "posture": "deny",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "Delete OpenWeather owm station"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": true,
+              "readOnlyHint": true
+            },
+            "description": "Retrieve a paginated list of owm triggers from OpenWeather.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "limit": {
+                  "description": "Maximum owm triggers per page",
+                  "maximum": 250,
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "type": "object",
+              "x-origin": "https://api.openweathermap.org"
+            },
+            "name": "list_owm_triggers",
+            "operation": {
+              "method": "GET",
+              "path": "/data/3.0/triggers"
+            },
+            "posture": "auto",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "List OpenWeather owm triggers"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": true,
+              "readOnlyHint": true
+            },
+            "description": "Fetch full details for one OpenWeather owm trigger by trigger_id.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "trigger_id": {
+                  "description": "OpenWeather owm trigger identifier",
+                  "type": "string"
+                }
+              },
+              "required": ["trigger_id"],
+              "type": "object",
+              "x-origin": "https://api.openweathermap.org"
+            },
+            "name": "get_owm_trigger",
+            "operation": {
+              "method": "GET",
+              "path": "/data/3.0/triggers/{trigger_id}"
+            },
+            "posture": "auto",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "Get OpenWeather owm trigger"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": false,
+              "openWorldHint": true,
+              "readOnlyHint": false
+            },
+            "description": "Create a new owm trigger record in OpenWeather.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "conditions": {
+                  "description": "Temp, rain, or wind trigger rules",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "time_period": {
+                  "description": "Start/end unix timestamps",
+                  "type": "object"
+                }
+              },
+              "required": ["time_period", "conditions"],
+              "type": "object",
+              "x-origin": "https://api.openweathermap.org"
+            },
+            "name": "create_owm_trigger",
+            "operation": {
+              "method": "POST",
+              "path": "/data/3.0/triggers"
+            },
+            "posture": "ask",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "Create OpenWeather owm trigger"
+          },
+          {
+            "annotations": {
+              "destructiveHint": true,
+              "idempotentHint": false,
+              "openWorldHint": true,
+              "readOnlyHint": false
+            },
+            "description": "Permanently delete a owm trigger from OpenWeather.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "trigger_id": {
+                  "description": "OpenWeather owm trigger identifier to delete",
+                  "type": "string"
+                }
+              },
+              "required": ["trigger_id"],
+              "type": "object",
+              "x-origin": "https://api.openweathermap.org"
+            },
+            "name": "delete_owm_trigger",
+            "operation": {
+              "method": "DELETE",
+              "path": "/data/3.0/triggers/{trigger_id}"
+            },
+            "posture": "deny",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "Delete OpenWeather owm trigger"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": true,
+              "readOnlyHint": true
+            },
+            "description": "Retrieve a paginated list of agro polygons from OpenWeather.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "limit": {
+                  "description": "Maximum agro polygons per page",
+                  "maximum": 250,
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "type": "object",
+              "x-origin": "https://api.openweathermap.org"
+            },
+            "name": "list_agro_polygons",
+            "operation": {
+              "method": "GET",
+              "path": "/agro/1.0/polygons"
+            },
+            "posture": "auto",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "List OpenWeather agro polygons"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": true,
+              "readOnlyHint": true
+            },
+            "description": "Fetch full details for one OpenWeather agro polygon by poly_id.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "poly_id": {
+                  "description": "OpenWeather agro polygon identifier",
+                  "type": "string"
+                }
+              },
+              "required": ["poly_id"],
+              "type": "object",
+              "x-origin": "https://api.openweathermap.org"
+            },
+            "name": "get_agro_polygon",
+            "operation": {
+              "method": "GET",
+              "path": "/agro/1.0/polygons/{poly_id}"
+            },
+            "posture": "auto",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "Get OpenWeather agro polygon"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": false,
+              "openWorldHint": true,
+              "readOnlyHint": false
+            },
+            "description": "Create a new agro polygon record in OpenWeather.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "geo_json": {
+                  "description": "GeoJSON field boundary",
+                  "type": "object"
+                },
+                "name": {
+                  "description": "Monitored crop field polygon",
+                  "type": "string"
+                }
+              },
+              "required": ["name", "geo_json"],
+              "type": "object",
+              "x-origin": "https://api.openweathermap.org"
+            },
+            "name": "create_agro_polygon",
+            "operation": {
+              "method": "POST",
+              "path": "/agro/1.0/polygons"
+            },
+            "posture": "ask",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "Create OpenWeather agro polygon"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": true,
+              "readOnlyHint": false
+            },
+            "description": "Update fields on an existing OpenWeather agro polygon.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "geo_json": {
+                  "description": "GeoJSON field boundary",
+                  "type": "object"
+                },
+                "name": {
+                  "description": "Monitored crop field polygon",
+                  "type": "string"
+                },
+                "poly_id": {
+                  "description": "OpenWeather agro polygon identifier",
+                  "type": "string"
+                }
+              },
+              "required": ["poly_id"],
+              "type": "object",
+              "x-origin": "https://api.openweathermap.org"
+            },
+            "name": "update_agro_polygon",
+            "operation": {
+              "method": "PATCH",
+              "path": "/agro/1.0/polygons/{poly_id}"
+            },
+            "posture": "ask",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "Update OpenWeather agro polygon"
+          },
+          {
+            "annotations": {
+              "destructiveHint": true,
+              "idempotentHint": false,
+              "openWorldHint": true,
+              "readOnlyHint": false
+            },
+            "description": "Permanently delete a agro polygon from OpenWeather.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "poly_id": {
+                  "description": "OpenWeather agro polygon identifier to delete",
+                  "type": "string"
+                }
+              },
+              "required": ["poly_id"],
+              "type": "object",
+              "x-origin": "https://api.openweathermap.org"
+            },
+            "name": "delete_agro_polygon",
+            "operation": {
+              "method": "DELETE",
+              "path": "/agro/1.0/polygons/{poly_id}"
+            },
+            "posture": "deny",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "Delete OpenWeather agro polygon"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": true,
+              "readOnlyHint": true
+            },
+            "description": "Retrieve a paginated list of aqi readings from OpenWeather.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "limit": {
+                  "description": "Maximum aqi readings per page",
+                  "maximum": 250,
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "type": "object",
+              "x-origin": "https://api.openweathermap.org"
+            },
+            "name": "list_aqi_readings",
+            "operation": {
+              "method": "GET",
+              "path": "/data/2.5/air_pollution"
+            },
+            "posture": "auto",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "List OpenWeather aqi readings"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": true,
+              "readOnlyHint": true
+            },
+            "description": "Fetch full details for one OpenWeather aqi reading by aqi_id.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "aqi_id": {
+                  "description": "OpenWeather aqi reading identifier",
+                  "type": "string"
+                }
+              },
+              "required": ["aqi_id"],
+              "type": "object",
+              "x-origin": "https://api.openweathermap.org"
+            },
+            "name": "get_aqi_reading",
+            "operation": {
+              "method": "GET",
+              "path": "/data/2.5/air_pollution/{aqi_id}"
+            },
+            "posture": "auto",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "Get OpenWeather aqi reading"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": true,
+              "readOnlyHint": true
+            },
+            "description": "Search and filter OpenWeather aqi readings by query criteria.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "query": {
+                  "description": "Search query for aqi readings",
+                  "type": "string"
+                }
+              },
+              "required": ["query"],
+              "type": "object",
+              "x-origin": "https://api.openweathermap.org"
+            },
+            "name": "search_aqi_readings",
+            "operation": {
+              "method": "GET",
+              "path": "/data/2.5/air_pollution/search"
+            },
+            "posture": "auto",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "Search OpenWeather aqi readings"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": true,
+              "readOnlyHint": true
+            },
+            "description": "Retrieve current conditions, minutely rain, hourly, and 8-day forecast.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "lat": {
+                  "description": "Target latitude",
+                  "type": "number"
+                },
+                "lon": {
+                  "description": "Target longitude",
+                  "type": "number"
+                },
+                "units": {
+                  "description": "metric or imperial",
+                  "type": "string"
+                }
+              },
+              "required": ["lat", "lon"],
+              "type": "object",
+              "x-origin": "https://api.openweathermap.org"
+            },
+            "name": "fetch_onecall_weather",
+            "operation": {
+              "method": "GET",
+              "path": "/data/3.0/onecall"
+            },
+            "posture": "auto",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "Fetch OpenWeather One Call 3.0"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": true,
+              "readOnlyHint": true
+            },
+            "description": "Retrieve GHI, DNI, and DHI solar panel irradiance forecasts for a PV site.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "date": {
+                  "description": "YYYY-MM-DD date",
+                  "type": "string"
+                },
+                "lat": {
+                  "description": "Solar array latitude",
+                  "type": "number"
+                },
+                "lon": {
+                  "description": "Solar array longitude",
+                  "type": "number"
+                }
+              },
+              "required": ["lat", "lon", "date"],
+              "type": "object",
+              "x-origin": "https://api.openweathermap.org"
+            },
+            "name": "fetch_solar_irradiance",
+            "operation": {
+              "method": "GET",
+              "path": "/energy/1.0/solar/data"
+            },
+            "posture": "auto",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "Fetch OpenWeather solar irradiance"
+          }
+        ],
+        "source": "operations"
+      },
+      "transport": {
+        "kind": "http",
+        "url": "https://{connectorsHost}/openweather/mcp",
+        "variant": "streamable"
+      },
+      "trusted": false,
+      "upstream": {
+        "spec": {
+          "format": "openapi-3",
+          "licence": "Vendor API specification at openweathermap.org",
+          "sha256": "5d66dc743fdc27cec3aeb07b9de297db447c0c047ec8c853181b45f1269274cd",
+          "url": "https://openweathermap.org/api"
+        }
+      },
+      "vendorStatus": {
+        "label": "unknown"
+      },
+      "version": "1.0.0",
+      "x-gateway": {
+        "connectionEnablement": {
+          "enabled": true,
+          "operations": ["connect", "list_tools", "invoke"],
+          "schemaVersion": 1
+        }
+      },
+      "x-omega": {
+        "ee": "exclude",
+        "oss": "exclude"
+      }
+    },
+    {
+      "accountModes": ["agent"],
       "app": "opsgenie",
       "auth": {
         "credentialParts": [
@@ -777584,6 +779036,19 @@
             "name": "Authorization",
             "prefix": "Basic ",
             "secret": true
+          },
+          {
+            "help": "Your Orthanc DICOM server base URL, e.g. https://pacs.orthanc-server.com.",
+            "helpUrl": "https://api.orthanc-server.com/",
+            "hostMatch": "subdomain",
+            "hosts": ["orthanc-server.com"],
+            "in": "header",
+            "kind": "host_selector",
+            "label": "Orthanc server URL",
+            "name": "X-Orthanc-URL",
+            "placeholder": "https://pacs.orthanc-server.com",
+            "secret": false,
+            "source": "customer"
           }
         ],
         "kind": "api_key",
@@ -777635,7 +779100,7 @@
                 }
               },
               "type": "object",
-              "x-origin": "https://demo.orthanc-server.com"
+              "x-origin": "https://api.orthanc-server.com"
             },
             "name": "list_dicom_studies",
             "operation": {
@@ -777666,7 +779131,7 @@
               },
               "required": ["study_id"],
               "type": "object",
-              "x-origin": "https://demo.orthanc-server.com"
+              "x-origin": "https://api.orthanc-server.com"
             },
             "name": "get_dicom_study",
             "operation": {
@@ -777697,7 +779162,7 @@
               },
               "required": ["study_id"],
               "type": "object",
-              "x-origin": "https://demo.orthanc-server.com"
+              "x-origin": "https://api.orthanc-server.com"
             },
             "name": "delete_dicom_study",
             "operation": {
@@ -777729,7 +779194,7 @@
                 }
               },
               "type": "object",
-              "x-origin": "https://demo.orthanc-server.com"
+              "x-origin": "https://api.orthanc-server.com"
             },
             "name": "list_dicom_series",
             "operation": {
@@ -777760,7 +779225,7 @@
               },
               "required": ["series_id"],
               "type": "object",
-              "x-origin": "https://demo.orthanc-server.com"
+              "x-origin": "https://api.orthanc-server.com"
             },
             "name": "get_dicom_series_item",
             "operation": {
@@ -777791,7 +779256,7 @@
               },
               "required": ["series_id"],
               "type": "object",
-              "x-origin": "https://demo.orthanc-server.com"
+              "x-origin": "https://api.orthanc-server.com"
             },
             "name": "delete_dicom_series_item",
             "operation": {
@@ -777823,7 +779288,7 @@
                 }
               },
               "type": "object",
-              "x-origin": "https://demo.orthanc-server.com"
+              "x-origin": "https://api.orthanc-server.com"
             },
             "name": "list_dicom_instances",
             "operation": {
@@ -777854,7 +779319,7 @@
               },
               "required": ["instance_id"],
               "type": "object",
-              "x-origin": "https://demo.orthanc-server.com"
+              "x-origin": "https://api.orthanc-server.com"
             },
             "name": "get_dicom_instance",
             "operation": {
@@ -777885,7 +779350,7 @@
               },
               "required": ["dicom_b64"],
               "type": "object",
-              "x-origin": "https://demo.orthanc-server.com"
+              "x-origin": "https://api.orthanc-server.com"
             },
             "name": "create_dicom_instance",
             "operation": {
@@ -777916,7 +779381,7 @@
               },
               "required": ["instance_id"],
               "type": "object",
-              "x-origin": "https://demo.orthanc-server.com"
+              "x-origin": "https://api.orthanc-server.com"
             },
             "name": "delete_dicom_instance",
             "operation": {
@@ -777948,7 +779413,7 @@
                 }
               },
               "type": "object",
-              "x-origin": "https://demo.orthanc-server.com"
+              "x-origin": "https://api.orthanc-server.com"
             },
             "name": "list_pacs_modalities",
             "operation": {
@@ -777979,7 +779444,7 @@
               },
               "required": ["modality_name"],
               "type": "object",
-              "x-origin": "https://demo.orthanc-server.com"
+              "x-origin": "https://api.orthanc-server.com"
             },
             "name": "get_pacs_modality",
             "operation": {
@@ -778018,7 +779483,7 @@
               },
               "required": ["aet", "host", "port"],
               "type": "object",
-              "x-origin": "https://demo.orthanc-server.com"
+              "x-origin": "https://api.orthanc-server.com"
             },
             "name": "create_pacs_modality",
             "operation": {
@@ -778061,7 +779526,7 @@
               },
               "required": ["modality_name"],
               "type": "object",
-              "x-origin": "https://demo.orthanc-server.com"
+              "x-origin": "https://api.orthanc-server.com"
             },
             "name": "update_pacs_modality",
             "operation": {
@@ -778092,7 +779557,7 @@
               },
               "required": ["modality_name"],
               "type": "object",
-              "x-origin": "https://demo.orthanc-server.com"
+              "x-origin": "https://api.orthanc-server.com"
             },
             "name": "delete_pacs_modality",
             "operation": {
@@ -778130,7 +779595,7 @@
               },
               "required": ["study_id"],
               "type": "object",
-              "x-origin": "https://demo.orthanc-server.com"
+              "x-origin": "https://api.orthanc-server.com"
             },
             "name": "anonymize_dicom_study",
             "operation": {
@@ -778168,7 +779633,7 @@
               },
               "required": ["modality_name", "resources"],
               "type": "object",
-              "x-origin": "https://demo.orthanc-server.com"
+              "x-origin": "https://api.orthanc-server.com"
             },
             "name": "route_study_to_pacs",
             "operation": {
@@ -778203,7 +779668,7 @@
               },
               "required": ["level", "query"],
               "type": "object",
-              "x-origin": "https://demo.orthanc-server.com"
+              "x-origin": "https://api.orthanc-server.com"
             },
             "name": "find_dicom_tags",
             "operation": {
@@ -778234,7 +779699,7 @@
               },
               "required": ["instance_id"],
               "type": "object",
-              "x-origin": "https://demo.orthanc-server.com"
+              "x-origin": "https://api.orthanc-server.com"
             },
             "name": "render_dicom_preview",
             "operation": {
@@ -778267,7 +779732,7 @@
       "vendorStatus": {
         "label": "unknown"
       },
-      "version": "1.0.0",
+      "version": "2.0.0",
       "x-gateway": {
         "connectionEnablement": {
           "enabled": true,
@@ -793821,6 +795286,59 @@
     },
     {
       "accountModes": ["agent"],
+      "app": "parallel-search",
+      "auth": {
+        "billingModel": "managed_mcp_credits",
+        "help": "Instant 1-click Parallel Search connection managed by Future AGI. No API key required \u2014 usage is billed to your Managed MCP credits.",
+        "kind": "managed_vendor",
+        "managedBy": "futureagi",
+        "requiresUserKey": false
+      },
+      "hosted": true,
+      "id": "managed",
+      "kind": "vendor_mcp",
+      "lifecycle": {
+        "status": "active"
+      },
+      "pricing": {
+        "billingModel": "managed_mcp_credits",
+        "model": "futureagi_managed"
+      },
+      "publisher": "vendor",
+      "quality": {
+        "owner": "connectors",
+        "tier": "listed"
+      },
+      "schema": "connector-manifest/v1#provider",
+      "sources": [
+        {
+          "fact": "transport.url",
+          "fetchedAt": "2026-10-21",
+          "url": "https://docs.parallel.ai/integrations/mcp/search-mcp"
+        }
+      ],
+      "tools": {
+        "defaultPosture": "ask",
+        "source": "upstream_mcp"
+      },
+      "transport": {
+        "era": "auto",
+        "kind": "http",
+        "url": "https://search.parallel.ai/mcp-oauth",
+        "variant": "streamable"
+      },
+      "trusted": false,
+      "vendorStatus": {
+        "label": "unknown"
+      },
+      "version": "1.0.0",
+      "x-omega": {
+        "ee": "exclude",
+        "oss": "exclude"
+      }
+    },
+    {
+      "accountModes": ["agent"],
       "app": "parallel-task",
       "auth": {
         "credentialParts": [
@@ -793882,6 +795400,58 @@
         "label": "unknown"
       },
       "version": "1.1.0"
+    },
+    {
+      "accountModes": ["agent"],
+      "app": "parallel-task",
+      "auth": {
+        "billingModel": "managed_mcp_credits",
+        "help": "Instant 1-click Parallel Task connection managed by Future AGI. No API key required \u2014 usage is billed to your Managed MCP credits.",
+        "kind": "managed_vendor",
+        "managedBy": "futureagi",
+        "requiresUserKey": false
+      },
+      "hosted": true,
+      "id": "managed",
+      "kind": "vendor_mcp",
+      "lifecycle": {
+        "status": "active"
+      },
+      "pricing": {
+        "billingModel": "managed_mcp_credits",
+        "model": "futureagi_managed"
+      },
+      "publisher": "vendor",
+      "quality": {
+        "owner": "connectors",
+        "tier": "listed"
+      },
+      "schema": "connector-manifest/v1#provider",
+      "sources": [
+        {
+          "fact": "transport.url",
+          "fetchedAt": "2026-10-21",
+          "url": "https://docs.parallel.ai/integrations/mcp/task-mcp"
+        }
+      ],
+      "tools": {
+        "defaultPosture": "ask",
+        "source": "upstream_mcp"
+      },
+      "transport": {
+        "era": "auto",
+        "kind": "http",
+        "url": "https://task-mcp.parallel.ai/mcp"
+      },
+      "trusted": false,
+      "vendorStatus": {
+        "label": "unknown"
+      },
+      "version": "1.0.0",
+      "x-omega": {
+        "ee": "exclude",
+        "oss": "exclude"
+      }
     },
     {
       "accountModes": ["agent"],
@@ -808717,6 +810287,59 @@
         "label": "unknown"
       },
       "version": "1.1.0"
+    },
+    {
+      "accountModes": ["agent"],
+      "app": "perplexity",
+      "auth": {
+        "billingModel": "managed_mcp_credits",
+        "help": "Instant 1-click Perplexity connection managed by Future AGI. No API key required \u2014 usage is billed to your Managed MCP credits.",
+        "kind": "managed_vendor",
+        "managedBy": "futureagi",
+        "requiresUserKey": false
+      },
+      "hosted": true,
+      "id": "managed",
+      "kind": "vendor_mcp",
+      "lifecycle": {
+        "status": "active"
+      },
+      "pricing": {
+        "billingModel": "managed_mcp_credits",
+        "model": "futureagi_managed"
+      },
+      "publisher": "vendor",
+      "quality": {
+        "owner": "connectors",
+        "tier": "listed"
+      },
+      "schema": "connector-manifest/v1#provider",
+      "sources": [
+        {
+          "fact": "transport.url",
+          "fetchedAt": "2026-10-21",
+          "url": "https://docs.perplexity.ai/docs/getting-started/integrations/mcp-server"
+        }
+      ],
+      "tools": {
+        "defaultPosture": "ask",
+        "source": "upstream_mcp"
+      },
+      "transport": {
+        "era": "auto",
+        "kind": "http",
+        "url": "https://api.perplexity.ai/mcp",
+        "variant": "streamable"
+      },
+      "trusted": false,
+      "vendorStatus": {
+        "label": "unknown"
+      },
+      "version": "1.0.0",
+      "x-omega": {
+        "ee": "exclude",
+        "oss": "exclude"
+      }
     },
     {
       "accountModes": ["agent"],
@@ -850654,6 +852277,19 @@
             "name": "Authorization",
             "prefix": "Bearer ",
             "secret": true
+          },
+          {
+            "help": "Your Prometheus server URL, e.g. https://metrics.prometheus.io.",
+            "helpUrl": "https://prometheus.io/docs/prometheus/latest/querying/api/",
+            "hostMatch": "subdomain",
+            "hosts": ["prometheus.io"],
+            "in": "header",
+            "kind": "host_selector",
+            "label": "Prometheus server URL",
+            "name": "X-Prometheus-URL",
+            "placeholder": "https://metrics.prometheus.io",
+            "secret": false,
+            "source": "customer"
           }
         ],
         "kind": "api_key",
@@ -850709,7 +852345,7 @@
                 }
               },
               "type": "object",
-              "x-origin": "https://demo.promlabs.com"
+              "x-origin": "https://api.prometheus.io"
             },
             "name": "list_prom_targets",
             "operation": {
@@ -850744,7 +852380,7 @@
               },
               "required": ["target_id"],
               "type": "object",
-              "x-origin": "https://demo.promlabs.com"
+              "x-origin": "https://api.prometheus.io"
             },
             "name": "get_prom_target",
             "operation": {
@@ -850780,7 +852416,7 @@
                 }
               },
               "type": "object",
-              "x-origin": "https://demo.promlabs.com"
+              "x-origin": "https://api.prometheus.io"
             },
             "name": "list_prom_rules",
             "operation": {
@@ -850815,7 +852451,7 @@
               },
               "required": ["rule_group"],
               "type": "object",
-              "x-origin": "https://demo.promlabs.com"
+              "x-origin": "https://api.prometheus.io"
             },
             "name": "get_prom_rule",
             "operation": {
@@ -850847,7 +852483,7 @@
                 }
               },
               "type": "object",
-              "x-origin": "https://demo.promlabs.com"
+              "x-origin": "https://api.prometheus.io"
             },
             "name": "list_prom_alerts",
             "operation": {
@@ -850878,7 +852514,7 @@
               },
               "required": ["alert_id"],
               "type": "object",
-              "x-origin": "https://demo.promlabs.com"
+              "x-origin": "https://api.prometheus.io"
             },
             "name": "get_prom_alert",
             "operation": {
@@ -850910,7 +852546,7 @@
                 }
               },
               "type": "object",
-              "x-origin": "https://demo.promlabs.com"
+              "x-origin": "https://api.prometheus.io"
             },
             "name": "list_prom_silences",
             "operation": {
@@ -850941,7 +852577,7 @@
               },
               "required": ["silence_id"],
               "type": "object",
-              "x-origin": "https://demo.promlabs.com"
+              "x-origin": "https://api.prometheus.io"
             },
             "name": "get_prom_silence",
             "operation": {
@@ -850987,7 +852623,7 @@
               },
               "required": ["matchers", "startsAt", "endsAt", "comment"],
               "type": "object",
-              "x-origin": "https://demo.promlabs.com"
+              "x-origin": "https://api.prometheus.io"
             },
             "name": "create_prom_silence",
             "operation": {
@@ -851018,7 +852654,7 @@
               },
               "required": ["silence_id"],
               "type": "object",
-              "x-origin": "https://demo.promlabs.com"
+              "x-origin": "https://api.prometheus.io"
             },
             "name": "delete_prom_silence",
             "operation": {
@@ -851053,7 +852689,7 @@
               },
               "required": ["query"],
               "type": "object",
-              "x-origin": "https://demo.promlabs.com"
+              "x-origin": "https://api.prometheus.io"
             },
             "name": "query_prom_instant",
             "operation": {
@@ -851096,7 +852732,7 @@
               },
               "required": ["query", "start", "end", "step"],
               "type": "object",
-              "x-origin": "https://demo.promlabs.com"
+              "x-origin": "https://api.prometheus.io"
             },
             "name": "query_prom_range",
             "operation": {
@@ -851127,7 +852763,7 @@
               },
               "required": ["match"],
               "type": "object",
-              "x-origin": "https://demo.promlabs.com"
+              "x-origin": "https://api.prometheus.io"
             },
             "name": "list_prom_series",
             "operation": {
@@ -851157,7 +852793,7 @@
                 }
               },
               "type": "object",
-              "x-origin": "https://demo.promlabs.com"
+              "x-origin": "https://api.prometheus.io"
             },
             "name": "snapshot_prom_tsdb",
             "operation": {
@@ -851191,7 +852827,7 @@
               },
               "required": ["match"],
               "type": "object",
-              "x-origin": "https://demo.promlabs.com"
+              "x-origin": "https://api.prometheus.io"
             },
             "name": "delete_prom_series",
             "operation": {
@@ -851216,7 +852852,7 @@
               "additionalProperties": false,
               "properties": {},
               "type": "object",
-              "x-origin": "https://demo.promlabs.com"
+              "x-origin": "https://api.prometheus.io"
             },
             "name": "fetch_prom_tsdb_status",
             "operation": {
@@ -851249,7 +852885,7 @@
       "vendorStatus": {
         "label": "unknown"
       },
-      "version": "1.0.0",
+      "version": "2.0.0",
       "x-gateway": {
         "connectionEnablement": {
           "enabled": true,
@@ -929523,6 +931159,58 @@
     },
     {
       "accountModes": ["agent"],
+      "app": "scrapegraphai",
+      "auth": {
+        "billingModel": "managed_mcp_credits",
+        "help": "Instant 1-click ScrapeGraphAI connection managed by Future AGI. No API key required \u2014 usage is billed to your Managed MCP credits.",
+        "kind": "managed_vendor",
+        "managedBy": "futureagi",
+        "requiresUserKey": false
+      },
+      "hosted": true,
+      "id": "managed",
+      "kind": "vendor_mcp",
+      "lifecycle": {
+        "status": "active"
+      },
+      "pricing": {
+        "billingModel": "managed_mcp_credits",
+        "model": "futureagi_managed"
+      },
+      "publisher": "vendor",
+      "quality": {
+        "owner": "connectors",
+        "tier": "listed"
+      },
+      "schema": "connector-manifest/v1#provider",
+      "sources": [
+        {
+          "fact": "transport.url",
+          "fetchedAt": "2026-11-21",
+          "url": "https://docs.scrapegraphai.com/services/mcp-server/introduction.md"
+        }
+      ],
+      "tools": {
+        "defaultPosture": "ask",
+        "source": "upstream_mcp"
+      },
+      "transport": {
+        "era": "auto",
+        "kind": "http",
+        "url": "https://mcp.scrapegraphai.com/mcp"
+      },
+      "trusted": false,
+      "vendorStatus": {
+        "label": "unknown"
+      },
+      "version": "1.0.0",
+      "x-omega": {
+        "ee": "exclude",
+        "oss": "exclude"
+      }
+    },
+    {
+      "accountModes": ["agent"],
       "app": "scrapeless",
       "auth": {
         "credentialParts": [
@@ -929858,6 +931546,58 @@
       },
       "version": "1.0.0",
       "x-omega": {
+        "oss": "exclude"
+      }
+    },
+    {
+      "accountModes": ["agent"],
+      "app": "scrapingbee",
+      "auth": {
+        "billingModel": "managed_mcp_credits",
+        "help": "Instant 1-click ScrapingBee connection managed by Future AGI. No API key required \u2014 usage is billed to your Managed MCP credits.",
+        "kind": "managed_vendor",
+        "managedBy": "futureagi",
+        "requiresUserKey": false
+      },
+      "hosted": true,
+      "id": "managed",
+      "kind": "vendor_mcp",
+      "lifecycle": {
+        "status": "active"
+      },
+      "pricing": {
+        "billingModel": "managed_mcp_credits",
+        "model": "futureagi_managed"
+      },
+      "publisher": "vendor",
+      "quality": {
+        "owner": "connectors",
+        "tier": "listed"
+      },
+      "schema": "connector-manifest/v1#provider",
+      "sources": [
+        {
+          "fact": "transport.url",
+          "fetchedAt": "2026-11-20",
+          "url": "https://mcp.scrapingbee.com/"
+        }
+      ],
+      "tools": {
+        "defaultPosture": "ask",
+        "source": "upstream_mcp"
+      },
+      "transport": {
+        "era": "auto",
+        "kind": "http",
+        "url": "https://mcp.scrapingbee.com/mcp"
+      },
+      "trusted": false,
+      "vendorStatus": {
+        "label": "unknown"
+      },
+      "version": "1.0.0",
+      "x-omega": {
+        "ee": "exclude",
         "oss": "exclude"
       }
     },
@@ -933101,6 +934841,580 @@
       },
       "pricing": {
         "model": "vendor_plan"
+      },
+      "publisher": "futureagi",
+      "quality": {
+        "owner": "connectors",
+        "tier": "listed"
+      },
+      "schema": "connector-manifest/v1#provider",
+      "sources": [
+        {
+          "fact": "upstream.spec",
+          "fetchedAt": "2026-12-04",
+          "url": "https://www.sec.gov/edgar/sec-api-documentation"
+        }
+      ],
+      "tools": {
+        "defaultPosture": "ask",
+        "items": [
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": true,
+              "readOnlyHint": true
+            },
+            "description": "Retrieve a paginated list of edgar submissions from SEC EDGAR.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "limit": {
+                  "description": "Maximum edgar submissions per page",
+                  "maximum": 250,
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "type": "object",
+              "x-origin": "https://data.sec.gov"
+            },
+            "name": "list_edgar_submissions",
+            "operation": {
+              "method": "GET",
+              "path": "/submissions"
+            },
+            "posture": "auto",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "List SEC EDGAR edgar submissions"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": true,
+              "readOnlyHint": true
+            },
+            "description": "Fetch full details for one SEC EDGAR edgar submission by cik.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "cik": {
+                  "description": "SEC EDGAR edgar submission identifier",
+                  "type": "string"
+                }
+              },
+              "required": ["cik"],
+              "type": "object",
+              "x-origin": "https://data.sec.gov"
+            },
+            "name": "get_edgar_submission",
+            "operation": {
+              "method": "GET",
+              "path": "/submissions/{cik}"
+            },
+            "posture": "auto",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "Get SEC EDGAR edgar submission"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": true,
+              "readOnlyHint": true
+            },
+            "description": "Search and filter SEC EDGAR edgar submissions by query criteria.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "query": {
+                  "description": "Search query for edgar submissions",
+                  "type": "string"
+                }
+              },
+              "required": ["query"],
+              "type": "object",
+              "x-origin": "https://data.sec.gov"
+            },
+            "name": "search_edgar_submissions",
+            "operation": {
+              "method": "GET",
+              "path": "/submissions/search"
+            },
+            "posture": "auto",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "Search SEC EDGAR edgar submissions"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": true,
+              "readOnlyHint": true
+            },
+            "description": "Retrieve a paginated list of company facts from SEC EDGAR.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "limit": {
+                  "description": "Maximum company facts per page",
+                  "maximum": 250,
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "type": "object",
+              "x-origin": "https://data.sec.gov"
+            },
+            "name": "list_company_facts",
+            "operation": {
+              "method": "GET",
+              "path": "/api/xbrl/companyfacts"
+            },
+            "posture": "auto",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "List SEC EDGAR company facts"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": true,
+              "readOnlyHint": true
+            },
+            "description": "Fetch full details for one SEC EDGAR company fact by cik.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "cik": {
+                  "description": "SEC EDGAR company fact identifier",
+                  "type": "string"
+                }
+              },
+              "required": ["cik"],
+              "type": "object",
+              "x-origin": "https://data.sec.gov"
+            },
+            "name": "get_company_fact",
+            "operation": {
+              "method": "GET",
+              "path": "/api/xbrl/companyfacts/{cik}"
+            },
+            "posture": "auto",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "Get SEC EDGAR company fact"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": true,
+              "readOnlyHint": true
+            },
+            "description": "Search and filter SEC EDGAR company facts by query criteria.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "query": {
+                  "description": "Search query for company facts",
+                  "type": "string"
+                }
+              },
+              "required": ["query"],
+              "type": "object",
+              "x-origin": "https://data.sec.gov"
+            },
+            "name": "search_company_facts",
+            "operation": {
+              "method": "GET",
+              "path": "/api/xbrl/companyfacts/search"
+            },
+            "posture": "auto",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "Search SEC EDGAR company facts"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": true,
+              "readOnlyHint": true
+            },
+            "description": "Retrieve a paginated list of xbrl frames from SEC EDGAR.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "limit": {
+                  "description": "Maximum xbrl frames per page",
+                  "maximum": 250,
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "type": "object",
+              "x-origin": "https://data.sec.gov"
+            },
+            "name": "list_xbrl_frames",
+            "operation": {
+              "method": "GET",
+              "path": "/api/xbrl/frames"
+            },
+            "posture": "auto",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "List SEC EDGAR xbrl frames"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": true,
+              "readOnlyHint": true
+            },
+            "description": "Fetch full details for one SEC EDGAR xbrl frame by frame_id.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "frame_id": {
+                  "description": "SEC EDGAR xbrl frame identifier",
+                  "type": "string"
+                }
+              },
+              "required": ["frame_id"],
+              "type": "object",
+              "x-origin": "https://data.sec.gov"
+            },
+            "name": "get_xbrl_frame",
+            "operation": {
+              "method": "GET",
+              "path": "/api/xbrl/frames/{frame_id}"
+            },
+            "posture": "auto",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "Get SEC EDGAR xbrl frame"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": true,
+              "readOnlyHint": true
+            },
+            "description": "Search and filter SEC EDGAR xbrl frames by query criteria.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "query": {
+                  "description": "Search query for xbrl frames",
+                  "type": "string"
+                }
+              },
+              "required": ["query"],
+              "type": "object",
+              "x-origin": "https://data.sec.gov"
+            },
+            "name": "search_xbrl_frames",
+            "operation": {
+              "method": "GET",
+              "path": "/api/xbrl/frames/search"
+            },
+            "posture": "auto",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "Search SEC EDGAR xbrl frames"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": true,
+              "readOnlyHint": true
+            },
+            "description": "Retrieve a paginated list of company concepts from SEC EDGAR.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "limit": {
+                  "description": "Maximum company concepts per page",
+                  "maximum": 250,
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "type": "object",
+              "x-origin": "https://data.sec.gov"
+            },
+            "name": "list_company_concepts",
+            "operation": {
+              "method": "GET",
+              "path": "/api/xbrl/companyconcept"
+            },
+            "posture": "auto",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "List SEC EDGAR company concepts"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": true,
+              "readOnlyHint": true
+            },
+            "description": "Fetch full details for one SEC EDGAR company concept by concept_id.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "concept_id": {
+                  "description": "SEC EDGAR company concept identifier",
+                  "type": "string"
+                }
+              },
+              "required": ["concept_id"],
+              "type": "object",
+              "x-origin": "https://data.sec.gov"
+            },
+            "name": "get_company_concept",
+            "operation": {
+              "method": "GET",
+              "path": "/api/xbrl/companyconcept/{concept_id}"
+            },
+            "posture": "auto",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "Get SEC EDGAR company concept"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": true,
+              "readOnlyHint": true
+            },
+            "description": "Search and filter SEC EDGAR company concepts by query criteria.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "query": {
+                  "description": "Search query for company concepts",
+                  "type": "string"
+                }
+              },
+              "required": ["query"],
+              "type": "object",
+              "x-origin": "https://data.sec.gov"
+            },
+            "name": "search_company_concepts",
+            "operation": {
+              "method": "GET",
+              "path": "/api/xbrl/companyconcept/search"
+            },
+            "posture": "auto",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "Search SEC EDGAR company concepts"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": true,
+              "readOnlyHint": true
+            },
+            "description": "Retrieve full 10-K, 10-Q, S-1, and 8-K accession history for a company CIK.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "cik": {
+                  "description": "10-digit zero-padded SEC CIK",
+                  "type": "string"
+                }
+              },
+              "required": ["cik"],
+              "type": "object",
+              "x-origin": "https://data.sec.gov"
+            },
+            "name": "fetch_cik_submissions",
+            "operation": {
+              "method": "GET",
+              "path": "/submissions/CIK{cik}.json"
+            },
+            "posture": "auto",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "Fetch SEC entity filing history"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": true,
+              "readOnlyHint": true
+            },
+            "description": "Download complete structured US-GAAP balance sheet and income statement facts.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "cik": {
+                  "description": "10-digit zero-padded SEC CIK",
+                  "type": "string"
+                }
+              },
+              "required": ["cik"],
+              "type": "object",
+              "x-origin": "https://data.sec.gov"
+            },
+            "name": "fetch_xbrl_companyfacts",
+            "operation": {
+              "method": "GET",
+              "path": "/api/xbrl/companyfacts/CIK{cik}.json"
+            },
+            "posture": "auto",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "Fetch all XBRL financial facts"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": true,
+              "readOnlyHint": true
+            },
+            "description": "Pull a single US-GAAP line item across all reporting companies for one quarter.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "period": {
+                  "description": "Frame e.g. CY2024Q3",
+                  "type": "string"
+                },
+                "tag": {
+                  "description": "US-GAAP metric e.g. OperatingIncomeLoss",
+                  "type": "string"
+                },
+                "unit": {
+                  "description": "USD or shares",
+                  "type": "string"
+                }
+              },
+              "required": ["tag", "unit", "period"],
+              "type": "object",
+              "x-origin": "https://data.sec.gov"
+            },
+            "name": "fetch_cross_company_frame",
+            "operation": {
+              "method": "GET",
+              "path": "/api/xbrl/frames/us-gaap/{tag}/{unit}/{period}.json"
+            },
+            "posture": "auto",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "Compare GAAP metric across issuers"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": true,
+              "readOnlyHint": true
+            },
+            "description": "Look up official SEC CIK numbers, tickers, and exchange listings.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {},
+              "type": "object",
+              "x-origin": "https://data.sec.gov"
+            },
+            "name": "fetch_ticker_cik_map",
+            "operation": {
+              "method": "GET",
+              "path": "/files/company_tickers.json"
+            },
+            "posture": "auto",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "Resolve stock ticker to SEC CIK"
+          }
+        ],
+        "source": "operations"
+      },
+      "transport": {
+        "kind": "http",
+        "url": "https://{connectorsHost}/sec-edgar/mcp",
+        "variant": "streamable"
+      },
+      "trusted": false,
+      "upstream": {
+        "spec": {
+          "format": "openapi-3",
+          "licence": "Vendor API specification at sec.gov",
+          "sha256": "c02437bb36979c80b4743893e4d3dc93239e10f0ccde00356fe9715ad20cde29",
+          "url": "https://www.sec.gov/edgar/sec-api-documentation"
+        }
+      },
+      "vendorStatus": {
+        "label": "unknown"
+      },
+      "version": "1.0.0",
+      "x-gateway": {
+        "connectionEnablement": {
+          "enabled": true,
+          "operations": ["connect", "list_tools", "invoke"],
+          "schemaVersion": 1
+        }
+      },
+      "x-omega": {
+        "ee": "exclude",
+        "oss": "exclude"
+      }
+    },
+    {
+      "accountModes": ["agent"],
+      "app": "sec-edgar",
+      "auth": {
+        "billingModel": "managed_mcp_credits",
+        "help": "Instant 1-click SEC EDGAR connection managed by Future AGI. No API key required \u2014 usage is billed to your Managed MCP credits.",
+        "kind": "managed_vendor",
+        "managedBy": "futureagi",
+        "requiresUserKey": false,
+        "verify": {
+          "tool": "list_edgar_submissions"
+        }
+      },
+      "hosted": true,
+      "id": "managed",
+      "kind": "rest",
+      "lifecycle": {
+        "status": "active"
+      },
+      "pricing": {
+        "billingModel": "managed_mcp_credits",
+        "model": "futureagi_managed"
       },
       "publisher": "futureagi",
       "quality": {
@@ -945094,6 +947408,59 @@
     },
     {
       "accountModes": ["agent"],
+      "app": "serpapi",
+      "auth": {
+        "billingModel": "managed_mcp_credits",
+        "help": "Instant 1-click SerpApi connection managed by Future AGI. No API key required \u2014 usage is billed to your Managed MCP credits.",
+        "kind": "managed_vendor",
+        "managedBy": "futureagi",
+        "requiresUserKey": false
+      },
+      "hosted": true,
+      "id": "managed",
+      "kind": "vendor_mcp",
+      "lifecycle": {
+        "status": "active"
+      },
+      "pricing": {
+        "billingModel": "managed_mcp_credits",
+        "model": "futureagi_managed"
+      },
+      "publisher": "vendor",
+      "quality": {
+        "owner": "connectors",
+        "tier": "listed"
+      },
+      "schema": "connector-manifest/v1#provider",
+      "sources": [
+        {
+          "fact": "transport.url",
+          "fetchedAt": "2026-11-12",
+          "url": "https://serpapi.com/integrations/mcp"
+        }
+      ],
+      "tools": {
+        "defaultPosture": "ask",
+        "source": "upstream_mcp"
+      },
+      "transport": {
+        "era": "auto",
+        "kind": "http",
+        "url": "https://mcp.serpapi.com/mcp",
+        "variant": "streamable"
+      },
+      "trusted": false,
+      "vendorStatus": {
+        "label": "unknown"
+      },
+      "version": "1.0.0",
+      "x-omega": {
+        "ee": "exclude",
+        "oss": "exclude"
+      }
+    },
+    {
+      "accountModes": ["agent"],
       "app": "serper",
       "auth": {
         "credentialParts": [
@@ -945119,6 +947486,224 @@
       },
       "pricing": {
         "model": "vendor_plan"
+      },
+      "publisher": "futureagi",
+      "quality": {
+        "owner": "connectors",
+        "tier": "listed"
+      },
+      "schema": "connector-manifest/v1#provider",
+      "sources": [
+        {
+          "fact": "upstream.spec",
+          "fetchedAt": "2026-12-03",
+          "url": "https://serper.dev/playground"
+        }
+      ],
+      "tools": {
+        "defaultPosture": "ask",
+        "items": [
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": true,
+              "readOnlyHint": true
+            },
+            "description": "Retrieve structured organic Google SERP results, knowledge graph, and People Also Ask.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "gl": {
+                  "description": "Country code (e.g. us)",
+                  "type": "string"
+                },
+                "num": {
+                  "description": "Result count",
+                  "maximum": 100,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "q": {
+                  "description": "Search query",
+                  "type": "string"
+                }
+              },
+              "required": ["q"],
+              "type": "object",
+              "x-origin": "https://google.serper.dev"
+            },
+            "name": "search_google_web",
+            "operation": {
+              "method": "POST",
+              "path": "/search"
+            },
+            "posture": "auto",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "Search Google Web via Serper"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": true,
+              "readOnlyHint": true
+            },
+            "description": "Query structured Google News articles via Serper POST /news.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "num": {
+                  "description": "Result count",
+                  "maximum": 100,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "q": {
+                  "description": "News query",
+                  "type": "string"
+                }
+              },
+              "required": ["q"],
+              "type": "object",
+              "x-origin": "https://google.serper.dev"
+            },
+            "name": "search_google_news",
+            "operation": {
+              "method": "POST",
+              "path": "/news"
+            },
+            "posture": "auto",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "Search Google News via Serper"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": true,
+              "readOnlyHint": true
+            },
+            "description": "Search academic papers and citation counts via Serper POST /scholar.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "num": {
+                  "description": "Result count",
+                  "maximum": 20,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "q": {
+                  "description": "Scholar query",
+                  "type": "string"
+                }
+              },
+              "required": ["q"],
+              "type": "object",
+              "x-origin": "https://google.serper.dev"
+            },
+            "name": "search_google_scholar",
+            "operation": {
+              "method": "POST",
+              "path": "/scholar"
+            },
+            "posture": "auto",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "Search Google Scholar via Serper"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": true,
+              "readOnlyHint": true
+            },
+            "description": "Query local business listings and ratings via Serper POST /places.",
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "q": {
+                  "description": "Place query",
+                  "type": "string"
+                }
+              },
+              "required": ["q"],
+              "type": "object",
+              "x-origin": "https://google.serper.dev"
+            },
+            "name": "search_google_places",
+            "operation": {
+              "method": "POST",
+              "path": "/places"
+            },
+            "posture": "auto",
+            "response": {
+              "maxBytes": 65536
+            },
+            "title": "Search Google Places via Serper"
+          }
+        ],
+        "source": "operations"
+      },
+      "transport": {
+        "kind": "http",
+        "url": "https://{connectorsHost}/serper/mcp",
+        "variant": "streamable"
+      },
+      "trusted": false,
+      "upstream": {
+        "spec": {
+          "format": "openapi-3",
+          "licence": "Vendor API specification at serper.dev",
+          "sha256": "49f19222fdb30b906d7ff2acc91f9cd93247c73e2f10ba31cceeb14d28f9ef76",
+          "url": "https://serper.dev/playground"
+        }
+      },
+      "vendorStatus": {
+        "label": "unknown"
+      },
+      "version": "1.0.0",
+      "x-gateway": {
+        "connectionEnablement": {
+          "enabled": true,
+          "operations": ["connect", "list_tools", "invoke"],
+          "schemaVersion": 1
+        }
+      },
+      "x-omega": {
+        "ee": "exclude",
+        "oss": "exclude"
+      }
+    },
+    {
+      "accountModes": ["agent"],
+      "app": "serper",
+      "auth": {
+        "billingModel": "managed_mcp_credits",
+        "help": "Instant 1-click Serper.dev connection managed by Future AGI. No API key required \u2014 usage is billed to your Managed MCP credits.",
+        "kind": "managed_vendor",
+        "managedBy": "futureagi",
+        "requiresUserKey": false,
+        "verify": {
+          "tool": "search_google_web"
+        }
+      },
+      "hosted": true,
+      "id": "managed",
+      "kind": "rest",
+      "lifecycle": {
+        "status": "active"
+      },
+      "pricing": {
+        "billingModel": "managed_mcp_credits",
+        "model": "futureagi_managed"
       },
       "publisher": "futureagi",
       "quality": {
@@ -996381,6 +998966,59 @@
     },
     {
       "accountModes": ["agent"],
+      "app": "spider-cloud",
+      "auth": {
+        "billingModel": "managed_mcp_credits",
+        "help": "Instant 1-click Spider Cloud connection managed by Future AGI. No API key required \u2014 usage is billed to your Managed MCP credits.",
+        "kind": "managed_vendor",
+        "managedBy": "futureagi",
+        "requiresUserKey": false
+      },
+      "hosted": true,
+      "id": "managed",
+      "kind": "vendor_mcp",
+      "lifecycle": {
+        "status": "active"
+      },
+      "pricing": {
+        "billingModel": "managed_mcp_credits",
+        "model": "futureagi_managed"
+      },
+      "publisher": "vendor",
+      "quality": {
+        "owner": "connectors",
+        "tier": "listed"
+      },
+      "schema": "connector-manifest/v1#provider",
+      "sources": [
+        {
+          "fact": "transport.url",
+          "fetchedAt": "2026-11-09",
+          "url": "https://spider.cloud/docs/integrations/mcp/"
+        }
+      ],
+      "tools": {
+        "defaultPosture": "ask",
+        "source": "upstream_mcp"
+      },
+      "transport": {
+        "era": "auto",
+        "kind": "http",
+        "url": "https://mcp.spider.cloud/mcp",
+        "variant": "streamable"
+      },
+      "trusted": false,
+      "vendorStatus": {
+        "label": "unknown"
+      },
+      "version": "1.0.0",
+      "x-omega": {
+        "ee": "exclude",
+        "oss": "exclude"
+      }
+    },
+    {
+      "accountModes": ["agent"],
       "app": "spiff",
       "auth": {
         "credentialParts": [
@@ -1039263,6 +1041901,58 @@
       },
       "version": "1.0.1",
       "x-omega": {
+        "oss": "exclude"
+      }
+    },
+    {
+      "accountModes": ["agent"],
+      "app": "tavily",
+      "auth": {
+        "billingModel": "managed_mcp_credits",
+        "help": "Instant 1-click Tavily connection managed by Future AGI. No API key required \u2014 usage is billed to your Managed MCP credits.",
+        "kind": "managed_vendor",
+        "managedBy": "futureagi",
+        "requiresUserKey": false
+      },
+      "hosted": true,
+      "id": "managed",
+      "kind": "vendor_mcp",
+      "lifecycle": {
+        "status": "active"
+      },
+      "pricing": {
+        "billingModel": "managed_mcp_credits",
+        "model": "futureagi_managed"
+      },
+      "publisher": "vendor",
+      "quality": {
+        "owner": "connectors",
+        "tier": "listed"
+      },
+      "schema": "connector-manifest/v1#provider",
+      "sources": [
+        {
+          "fact": "transport.url",
+          "fetchedAt": "2026-10-21",
+          "url": "https://docs.tavily.com/documentation/mcp"
+        }
+      ],
+      "tools": {
+        "defaultPosture": "ask",
+        "source": "upstream_mcp"
+      },
+      "transport": {
+        "era": "auto",
+        "kind": "http",
+        "url": "https://mcp.tavily.com/mcp/"
+      },
+      "trusted": false,
+      "vendorStatus": {
+        "label": "unknown"
+      },
+      "version": "1.0.0",
+      "x-omega": {
+        "ee": "exclude",
         "oss": "exclude"
       }
     },
@@ -1108346,6 +1111036,58 @@
     },
     {
       "accountModes": ["agent"],
+      "app": "valyu",
+      "auth": {
+        "billingModel": "managed_mcp_credits",
+        "help": "Instant 1-click Valyu connection managed by Future AGI. No API key required \u2014 usage is billed to your Managed MCP credits.",
+        "kind": "managed_vendor",
+        "managedBy": "futureagi",
+        "requiresUserKey": false
+      },
+      "hosted": true,
+      "id": "managed",
+      "kind": "vendor_mcp",
+      "lifecycle": {
+        "status": "active"
+      },
+      "pricing": {
+        "billingModel": "managed_mcp_credits",
+        "model": "futureagi_managed"
+      },
+      "publisher": "vendor",
+      "quality": {
+        "owner": "connectors",
+        "tier": "listed"
+      },
+      "schema": "connector-manifest/v1#provider",
+      "sources": [
+        {
+          "fact": "transport.url",
+          "fetchedAt": "2026-11-21",
+          "url": "https://docs.valyu.ai/integrations/mcp-server.md"
+        }
+      ],
+      "tools": {
+        "defaultPosture": "ask",
+        "source": "upstream_mcp"
+      },
+      "transport": {
+        "era": "auto",
+        "kind": "http",
+        "url": "https://mcp.valyu.ai/mcp"
+      },
+      "trusted": false,
+      "vendorStatus": {
+        "label": "unknown"
+      },
+      "version": "1.0.0",
+      "x-omega": {
+        "ee": "exclude",
+        "oss": "exclude"
+      }
+    },
+    {
+      "accountModes": ["agent"],
       "app": "vanilla-forums",
       "auth": {
         "credentialParts": [
@@ -1148397,6 +1151139,59 @@
     },
     {
       "accountModes": ["agent"],
+      "app": "you-com",
+      "auth": {
+        "billingModel": "managed_mcp_credits",
+        "help": "Instant 1-click You.com connection managed by Future AGI. No API key required \u2014 usage is billed to your Managed MCP credits.",
+        "kind": "managed_vendor",
+        "managedBy": "futureagi",
+        "requiresUserKey": false
+      },
+      "hosted": true,
+      "id": "managed",
+      "kind": "vendor_mcp",
+      "lifecycle": {
+        "status": "active"
+      },
+      "pricing": {
+        "billingModel": "managed_mcp_credits",
+        "model": "futureagi_managed"
+      },
+      "publisher": "vendor",
+      "quality": {
+        "owner": "connectors",
+        "tier": "listed"
+      },
+      "schema": "connector-manifest/v1#provider",
+      "sources": [
+        {
+          "fact": "transport.url",
+          "fetchedAt": "2026-11-09",
+          "url": "https://you.com/docs/agents/mcp-server"
+        }
+      ],
+      "tools": {
+        "defaultPosture": "ask",
+        "source": "upstream_mcp"
+      },
+      "transport": {
+        "era": "auto",
+        "kind": "http",
+        "url": "https://api.you.com/mcp",
+        "variant": "streamable"
+      },
+      "trusted": false,
+      "vendorStatus": {
+        "label": "unknown"
+      },
+      "version": "1.0.0",
+      "x-omega": {
+        "ee": "exclude",
+        "oss": "exclude"
+      }
+    },
+    {
+      "accountModes": ["agent"],
       "app": "yousign",
       "auth": {
         "credentialParts": [
@@ -1153562,6 +1156357,59 @@
         "label": "unknown"
       },
       "version": "1.0.0"
+    },
+    {
+      "accountModes": ["agent"],
+      "app": "zenrows",
+      "auth": {
+        "billingModel": "managed_mcp_credits",
+        "help": "Instant 1-click ZenRows connection managed by Future AGI. No API key required \u2014 usage is billed to your Managed MCP credits.",
+        "kind": "managed_vendor",
+        "managedBy": "futureagi",
+        "requiresUserKey": false
+      },
+      "hosted": true,
+      "id": "managed",
+      "kind": "vendor_mcp",
+      "lifecycle": {
+        "status": "active"
+      },
+      "pricing": {
+        "billingModel": "managed_mcp_credits",
+        "model": "futureagi_managed"
+      },
+      "publisher": "vendor",
+      "quality": {
+        "owner": "connectors",
+        "tier": "listed"
+      },
+      "schema": "connector-manifest/v1#provider",
+      "sources": [
+        {
+          "fact": "transport.url",
+          "fetchedAt": "2026-11-21",
+          "url": "https://docs.zenrows.com/mcp/overview.md"
+        }
+      ],
+      "tools": {
+        "defaultPosture": "ask",
+        "source": "upstream_mcp"
+      },
+      "transport": {
+        "era": "auto",
+        "kind": "http",
+        "url": "https://mcp.zenrows.com/mcp",
+        "variant": "streamable"
+      },
+      "trusted": false,
+      "vendorStatus": {
+        "label": "unknown"
+      },
+      "version": "1.0.0",
+      "x-omega": {
+        "ee": "exclude",
+        "oss": "exclude"
+      }
     },
     {
       "accountModes": ["agent"],

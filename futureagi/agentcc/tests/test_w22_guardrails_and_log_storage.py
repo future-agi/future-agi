@@ -176,8 +176,8 @@ class TestC0940GatewayLogStorageZDRAndBilling:
         assert added == 0
         mock_store.assert_not_called()
         mock_after.assert_not_called()
-        # Managed request still meters request count; zero GATEWAY_LOG_STORAGE events emitted.
-        assert all(ev.event_type != BillingEventType.GATEWAY_LOG_STORAGE for ev in emitted)
+        # Managed request still meters request count; zero GATEWAY_LOG_BYTES events emitted.
+        assert all(ev.event_type != BillingEventType.GATEWAY_LOG_BYTES for ev in emitted)
         assert any(ev.event_type == BillingEventType.GATEWAY_REQUEST for ev in emitted)
 
     def test_log_storage_on_meters_exact_utf8_bytes_for_raw_and_observe_modes(self):
@@ -212,22 +212,24 @@ class TestC0940GatewayLogStorageZDRAndBilling:
 
             assert added == 2
             storage_events = [
-                ev for ev in emitted if ev.event_type == BillingEventType.GATEWAY_LOG_STORAGE
+                ev for ev in emitted if ev.event_type == BillingEventType.GATEWAY_LOG_BYTES
             ]
             assert len(storage_events) == 1
             ev = storage_events[0]
+            assert ev.event_type == "gateway_log_bytes"
             expected_bytes = sum(
                 log_ingestion._stored_log_payload_bytes(e, r) for e, r in stored_rows
             )
             assert ev.amount == expected_bytes
             assert ev.amount > 400
-            assert ev.properties["dimension"] == "gateway_logs"
+            assert ev.properties["dimension"] == "gateway_logs_gb"
             assert ev.properties["unit"] == "bytes"
             assert ev.properties["storage_mode"] == mode
             assert ev.properties["rate_usd_per_gb"] == expected_rate
             assert ev.properties["log_count"] == 2
             assert ev.properties["bytes"] == expected_bytes
-            assert Decimal(ev.properties["estimated_usd"]) >= Decimal("0")
+            expected_usd = Decimal(expected_bytes) / Decimal("1000000000") * Decimal(expected_rate)
+            assert ev.properties["estimated_usd"] == f"{expected_usd:.8f}"
 
     def test_log_storage_duplicate_redelivery_is_not_double_billed(self):
         org = _fake_org()
@@ -281,3 +283,84 @@ class TestC0940GatewayLogStorageZDRAndBilling:
         dumped = config_push.dump_stored_org_config({"privacy": privacy})
         assert dumped["privacy"]["gateway_log_storage_mode"] == "off"
         assert dumped["privacy"]["content_mode"] == "full"
+
+    def test_missing_retention_row_and_failing_lookup_fail_closed_to_off(self):
+        org = _fake_org()
+        entry = self._make_entry("req-fail-closed-1", billing_mode="managed", prompt="secret")
+
+        # 1) Missing retention policy row defaults to 'off' (matching model & billing.yaml).
+        empty_qs = MagicMock()
+        empty_qs.values_list.return_value.first.return_value = None
+        with patch(
+            "ee.usage.models.retention_policy.OrganizationRetentionPolicy.objects.filter",
+            return_value=empty_qs,
+        ):
+            assert log_ingestion._gateway_log_storage_mode(org) == "off"
+            assert config_push._privacy_payload(org.id, None) == {
+                "gateway_log_storage_mode": "off"
+            }
+
+        # 2) Lookup exception logs an error and FAILS CLOSED to 'off' — storing 0 rows!
+        emitted = []
+        with (
+            patch(
+                "ee.usage.models.retention_policy.OrganizationRetentionPolicy.objects.filter",
+                side_effect=RuntimeError("db lookup failed"),
+            ),
+            patch.object(log_ingestion, "_retention_cutoff", return_value=None),
+            patch.object(log_ingestion.transaction, "atomic", return_value=nullcontext()),
+            patch.object(log_ingestion, "_lock_org_ingestion"),
+            patch.object(log_ingestion, "_existing_request_ids", return_value=set()),
+            patch.object(log_ingestion, "_store_new_entries") as mock_store,
+            patch.object(log_ingestion, "_platform_key_ids", return_value=frozenset()),
+            patch("ee.usage.deployment.DeploymentMode.is_oss", return_value=False),
+            patch("ee.usage.services.emitter.emit", side_effect=emitted.append),
+        ):
+            assert log_ingestion._gateway_log_storage_mode(org) == "off"
+            assert config_push._privacy_payload(org.id, {"content_mode": "full"}) == {
+                "content_mode": "full",
+                "gateway_log_storage_mode": "off",
+            }
+            added = log_ingestion._ingest_org_logs(org, [entry])
+
+        assert added == 0
+        mock_store.assert_not_called()
+        assert any(ev.event_type == BillingEventType.GATEWAY_REQUEST for ev in emitted)
+        assert all(ev.event_type != BillingEventType.GATEWAY_LOG_BYTES for ev in emitted)
+
+    def test_push_active_org_config_passes_org_id_and_config_to_push_org_config(self):
+        org_id = uuid.uuid4()
+        active_cfg = SimpleNamespace(version=3, organization_id=org_id)
+        qs = MagicMock()
+        qs.first.return_value = active_cfg
+
+        with (
+            patch(
+                "agentcc.services.config_push.AgentccOrgConfig.no_workspace_objects.filter",
+                return_value=qs,
+            ),
+            patch.object(config_push, "push_org_config", return_value=True) as mock_push,
+        ):
+            ok = config_push.push_active_org_config(str(org_id))
+
+        assert ok is True
+        mock_push.assert_called_once_with(str(org_id), active_cfg)
+
+        # Even when the org has no AgentccOrgConfig yet, push_active_org_config builds a
+        # minimal default config so gateway_log_storage_mode still reaches the gateway immediately.
+        qs_empty = MagicMock()
+        qs_empty.first.return_value = None
+        with (
+            patch(
+                "agentcc.services.config_push.AgentccOrgConfig.no_workspace_objects.filter",
+                return_value=qs_empty,
+            ),
+            patch.object(config_push, "push_org_config", return_value=True) as mock_push2,
+        ):
+            ok2 = config_push.push_active_org_config(str(org_id))
+
+        assert ok2 is True
+        assert mock_push2.call_count == 1
+        called_org_id, called_cfg = mock_push2.call_args.args
+        assert called_org_id == str(org_id)
+        assert called_cfg.version == 0

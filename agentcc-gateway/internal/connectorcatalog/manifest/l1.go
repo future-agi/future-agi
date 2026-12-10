@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 )
@@ -90,9 +91,64 @@ func checkProviderL1(p *Provider) []error {
 		}
 	}
 	errs = append(errs, checkScopeUnion(p, tools)...)
+	errs = append(errs, checkRestDemoOrigins(p, tools)...)
 	if p.Tools.Source == ToolsOperations || p.Quality.Tier == "optimized" {
 		if n := ToolListTokens(tools); n > ToolListTokenBudget {
 			errs = append(errs, fmt.Errorf("%s: tools/list is about %d tokens; the budget is %d", p.path, n, ToolListTokenBudget))
+		}
+	}
+	return errs
+}
+
+// checkRestDemoOrigins is the build-time admission gate (OME-1686 / OME-1436):
+// no active REST provider may ship a public demo or sandbox x-origin host,
+// and a placeholder origin (your-*) is admitted only when the provider
+// declares a customer host_selector credential part that overrides it at call time.
+func checkRestDemoOrigins(p *Provider, tools []Tool) []error {
+	if p.Kind != KindREST || p.Lifecycle.Status == "sunset" {
+		return nil
+	}
+	hasHostSelector := false
+	for _, cp := range p.Auth.CredentialParts {
+		if cp.Kind == "host_selector" {
+			hasHostSelector = true
+			break
+		}
+	}
+	var errs []error
+	for i, t := range tools {
+		if len(t.InputSchema) == 0 {
+			continue
+		}
+		var root struct {
+			Origin string `json:"x-origin"`
+		}
+		if err := json.Unmarshal(t.InputSchema, &root); err != nil || strings.TrimSpace(root.Origin) == "" {
+			continue
+		}
+		u, err := url.Parse(strings.TrimSpace(root.Origin))
+		if err != nil {
+			continue
+		}
+		host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+		if host == "" || host == "localhost" || strings.HasSuffix(host, ".test") || strings.HasSuffix(host, ".invalid") || strings.HasSuffix(host, ".localhost") {
+			continue
+		}
+		isPublicDemo := host == "moodledemo.net" || strings.HasSuffix(host, ".moodledemo.net")
+		isPlaceholder := false
+		for _, label := range strings.Split(host, ".") {
+			if label == "demo" || label == "sandbox" || label == "example" ||
+				strings.HasPrefix(label, "demo-") || strings.HasPrefix(label, "sandbox-") {
+				isPublicDemo = true
+			}
+			if strings.HasPrefix(label, "your-") {
+				isPlaceholder = true
+			}
+		}
+		if isPublicDemo {
+			errs = append(errs, fmt.Errorf("%s: tool %s x-origin host %s targets a public demo, sandbox, or example host and cannot be shipped", p.toolFile(i), t.Name, host))
+		} else if isPlaceholder && !hasHostSelector {
+			errs = append(errs, fmt.Errorf("%s: tool %s x-origin host %s is a placeholder host and requires a host_selector credential part", p.toolFile(i), t.Name, host))
 		}
 	}
 	return errs

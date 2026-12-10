@@ -215,7 +215,7 @@ func checkAuthBlocks(p *Provider) []error {
 	if a.ClientApproval != nil && a.Kind != AuthOAuth2 && a.Kind != AuthMCPOAuth {
 		errs = append(errs, fmt.Errorf("/auth/clientApproval: only an OAuth provider needs client approval"))
 	}
-	if a.Help != "" && a.Kind != AuthOAuth2 && a.Kind != AuthMCPOAuth {
+	if a.Help != "" && a.Kind != AuthOAuth2 && a.Kind != AuthMCPOAuth && a.Kind != AuthManagedVendor {
 		errs = append(errs, fmt.Errorf("/auth/help: only an OAuth provider has sign-in help; a key's help is on its credential part"))
 	}
 	if v := a.Verify; v != nil && (v.Tool == "") == (v.HTTP == nil) {

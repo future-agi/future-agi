@@ -725,3 +725,45 @@ func TestOME1532_PhoneAndDOBFalsePositives(t *testing.T) {
 		})
 	}
 }
+
+// TestOME1532_EntityOptOutOmittingPhoneAndDOBStillBlocksSSN verifies that
+// configuring a non-empty entity selection that omits phone and dob while
+// retaining ssn allows delimited phones and cued DOBs to pass while continuing
+// to block synthetic SSNs (OME-1532 opt-out regression).
+func TestOME1532_EntityOptOutOmittingPhoneAndDOBStillBlocksSSN(t *testing.T) {
+	configs := []struct {
+		name     string
+		entities []interface{}
+	}{
+		{"ssn_only", []interface{}{"ssn"}},
+		{"ssn_and_email_without_phone_or_dob", []interface{}{"ssn", "email"}},
+	}
+	for _, cfg := range configs {
+		t.Run(cfg.name, func(t *testing.T) {
+			g := New(map[string]interface{}{
+				"entities": cfg.entities,
+			})
+			for _, allowed := range []struct {
+				label string
+				text  string
+			}{
+				{"delimited_phone_parens", "Call me at (555) 123-4567."},
+				{"delimited_phone_plus1", "Phone: +1-555-123-4567"},
+				{"cued_dob_iso", "DOB: 1990-05-14"},
+				{"cued_dob_phrase", "Date of birth: 05/14/1990"},
+			} {
+				r := g.Check(context.Background(), makeInput(allowed.text))
+				if !r.Pass {
+					t.Errorf("%s (%q) should PASS when phone/dob omitted from entities=%v, got blocked: %s (%+v)",
+						allowed.label, allowed.text, cfg.entities, r.Message, r.Details)
+				}
+			}
+
+			r := g.Check(context.Background(), makeInput("Employee SSN 123-45-6789"))
+			if r.Pass {
+				t.Fatalf("synthetic SSN must STILL block when entities=%v", cfg.entities)
+			}
+			assertEntityFound(t, r, "ssn")
+		})
+	}
+}

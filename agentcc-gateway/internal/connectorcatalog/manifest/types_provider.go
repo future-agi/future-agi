@@ -108,10 +108,13 @@ type Auth struct {
 	ClientApproval  *ClientApproval  `json:"clientApproval,omitempty"`
 	Partner         *PartnerAuth     `json:"partner,omitempty"`
 	Verify          *Verify          `json:"verify,omitempty"`
-	// Help is an OAuth provider's sign-in help, for its sign-in card and
-	// Configure OAuth panel: an oauth2 or mcp_oauth provider's only; a key's
-	// help is on its credential part.
-	Help string `json:"help,omitempty" schema:"len=1..300"`
+	// Help is an OAuth or managed-vendor provider's sign-in help, for its
+	// sign-in card and Configure OAuth panel; a key's help is on its
+	// credential part.
+	Help            string `json:"help,omitempty" schema:"len=1..300"`
+	ManagedBy       string `json:"managedBy,omitempty" schema:"len=1..64"`
+	BillingModel    string `json:"billingModel,omitempty" schema:"len=1..64"`
+	RequiresUserKey *bool  `json:"requiresUserKey,omitempty"`
 }
 
 // OAuth2 is a declared OAuth 2 spec: EE's IntegrationOAuthSpec field for
@@ -287,9 +290,10 @@ type Retry struct {
 
 // Pricing is the pricing model only, never a number.
 type Pricing struct {
-	Model  string `json:"model" schema:"ref=pricingModel"`
-	Notes  string `json:"notes,omitempty" schema:"len=1..200"`
-	Source string `json:"source,omitempty" schema:"ref=httpsUrl"`
+	Model        string `json:"model" schema:"ref=pricingModel"`
+	BillingModel string `json:"billingModel,omitempty" schema:"len=1..64"`
+	Notes        string `json:"notes,omitempty" schema:"len=1..200"`
+	Source       string `json:"source,omitempty" schema:"ref=httpsUrl"`
 }
 
 // Upstream names the official registry entry and the REST spec a provider

@@ -1,13 +1,12 @@
 schema: "connector-manifest/v1#app"
 id: "moodle-lms"
-version: "1.0.0"
+version: "1.0.1"
 name: "Moodle"
 description: "Manage open-source Moodle courses, learner cohorts, quiz attempts, and completions via Web Services."
 vendor:
   name: "Moodle HQ"
   domains:
     - "moodle.org"
-    - "moodledemo.net"
 eeCategory: "productivity"
 group: "other"
 categories:

@@ -102,7 +102,7 @@ func (e *CompileError) Error() string {
 func Compile(cat *manifest.Catalog) ([]*App, error) {
 	var apps []*App
 	var refused []Refusal
-	paths := map[string]string{}
+	paths := map[string]*App{}
 	for _, a := range cat.Apps {
 		for _, p := range a.Providers {
 			if !servedProvider(p) {
@@ -114,11 +114,31 @@ func Compile(cat *manifest.Catalog) ([]*App, error) {
 				continue
 			}
 			if other, dup := paths[app.Path]; dup {
+				// A platform-managed REST sibling (auth.kind == managed_vendor)
+				// shares the app's /<app-id>/mcp route with the BYO api_key
+				// REST provider so the gateway can authenticate managed calls
+				// with Authorization: Bearer <platform_key> while BYO calls
+				// keep sending the provider's declared API-key header/query.
+				if other.ID == app.ID && ((p.Auth.Kind == manifest.AuthManagedVendor && !other.cred.bearer) || (other.cred.bearer && p.Auth.Kind == manifest.AuthAPIKey)) {
+					if other.cred.bearer && p.Auth.Kind == manifest.AuthAPIKey {
+						app.cred.managedBearerFallback = true
+						for i := range apps {
+							if apps[i] == other {
+								apps[i] = app
+								break
+							}
+						}
+						paths[app.Path] = app
+					} else {
+						other.cred.managedBearerFallback = true
+					}
+					continue
+				}
 				refused = append(refused, Refusal{App: a.ID, Provider: p.ID,
-					Reason: fmt.Sprintf("%s is already served by %s", app.Path, other)})
+					Reason: fmt.Sprintf("%s is already served by %s", app.Path, other.ID+"/"+other.Provider)})
 				continue
 			}
-			paths[app.Path] = a.ID + "/" + p.ID
+			paths[app.Path] = app
 			apps = append(apps, app)
 		}
 	}
@@ -165,7 +185,7 @@ func compileApp(a *manifest.App, p *manifest.Provider) (*App, []Refusal) {
 	sum := sha256.New()
 	retry := compileRetry(p.Retry)
 	for _, mt := range p.AllTools() {
-		t, err := compileTool(a, mt, retry)
+		t, err := compileToolWithSelector(a, mt, retry, cred.host != nil)
 		if err != nil {
 			toolRefused(mt.Name, err.Error())
 			continue
@@ -200,6 +220,10 @@ func compileApp(a *manifest.App, p *manifest.Provider) (*App, []Refusal) {
 }
 
 func compileTool(a *manifest.App, mt manifest.Tool, retry retryPolicy) (*Tool, error) {
+	return compileToolWithSelector(a, mt, retry, false)
+}
+
+func compileToolWithSelector(a *manifest.App, mt manifest.Tool, retry retryPolicy, hasHostSelector bool) (*Tool, error) {
 	if mt.Operation == nil {
 		return nil, errors.New("has no operation (a rest tool makes one REST call)")
 	}
@@ -210,6 +234,15 @@ func compileTool(a *manifest.App, mt manifest.Tool, retry retryPolicy) (*Tool, e
 	origin, host, err := vendorOrigin(schema.origin, a.Vendor.Domains)
 	if err != nil {
 		return nil, err
+	}
+	// Build-time demo/sandbox/placeholder admission check (OME-1686 / OME-1436):
+	// never admit public demo/sandbox origins, and never admit placeholder
+	// origins (your-*) unless the provider declares a customer host_selector.
+	if isPublicDemoOrSandboxHost(host) {
+		return nil, fmt.Errorf("%s host %s targets a public demo, sandbox, or example host and cannot be compiled", keyOrigin, host)
+	}
+	if !hasHostSelector && isBlockedDemoOrPlaceholderHost(host) {
+		return nil, fmt.Errorf("%s host %s is a placeholder host and requires a host_selector credential part", keyOrigin, host)
 	}
 	t := &Tool{Name: mt.Name, annotations: mt.Annotations, method: mt.Operation.Method,
 		origin: origin, host: host, path: mt.Operation.Path, schema: schema, maxBytes: DefaultMaxBytes, retry: retry}

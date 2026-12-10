@@ -114,4 +114,49 @@ describe("W21-CON-013: useConnectorCatalog parallel multi-page fetch", () => {
       "cursor-p3",
     ]);
   });
+
+  it("renders page 1 immediately and clears isLoading while pages 2..N load progressively", async () => {
+    let releaseRest;
+    const restGate = new Promise((resolve) => {
+      releaseRest = resolve;
+    });
+
+    api.get.mockImplementation(async (_url, { params }) => {
+      const { page } = params;
+      if (page > 1) {
+        await restGate;
+      }
+      return {
+        data: {
+          results: [{ id: `prog-p${page}`, name: `Progressive ${page}` }],
+          next: page < 3 ? `/agentcc/connectors/catalog/?page=${page + 1}` : null,
+          total_pages: 3,
+          catalog: { version: "v1" },
+        },
+      };
+    });
+
+    const wrapper = ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(
+      () => useConnectorCatalog({ gatewayId: "gw-prog" }),
+      { wrapper },
+    );
+
+    // Page 1 must clear isLoading and render immediately while pages 2..3 are still pending.
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.data.apps.map((a) => a.id)).toEqual(["prog-p1"]);
+    expect(result.current.isLoadingMore).toBe(true);
+
+    // Release remaining pages and verify full ordered list arrives cleanly.
+    releaseRest();
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.isLoadingMore).toBe(false);
+    expect(result.current.data.apps.map((a) => a.id)).toEqual([
+      "prog-p1",
+      "prog-p2",
+      "prog-p3",
+    ]);
+  });
 });

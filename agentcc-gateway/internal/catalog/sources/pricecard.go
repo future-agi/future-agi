@@ -16,9 +16,17 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/catalog/pricecards"
 )
 
-// StaleAfter is how old a price card may be (from its as_of date) before its
-// models are marked stale_price and drop out of managed eligibility.
-const StaleAfter = 90 * 24 * time.Hour
+const (
+	// StaleAfter is how old a price card may be (from its as_of date) before its
+	// models are marked stale_price and drop out of managed eligibility.
+	StaleAfter = 90 * 24 * time.Hour
+	// CIFreshnessMinRemainingDays is the minimum rolling days remaining required
+	// by CI before a bundled price card must be re-verified (OME-1518).
+	CIFreshnessMinRemainingDays = 60
+	// PreExpiryWarningLead is the lead window before StaleAfter during which
+	// ExpiryStatus emits a near-expiry warning metric/banner (OME-1518).
+	PreExpiryWarningLead = 14 * 24 * time.Hour
+)
 
 // PriceCard is a direct provider's list prices: the catalog of a managed
 // provider whose catalog_source is price_card (catalog/pricecards/
@@ -214,6 +222,51 @@ func (c *PriceCard) NearStale(now time.Time, lead time.Duration) bool {
 		lead = 0
 	}
 	return now.Sub(c.asOf) > StaleAfter-lead
+}
+
+// CheckCIFreshness enforces the rolling remaining-freshness CI gate (e.g., 60
+// days remaining before the 90-day stale cutoff) so CI fails proactively as a
+// bundled price card ages (OME-1518).
+func (c *PriceCard) CheckCIFreshness(now time.Time, minRemainingDays int) error {
+	rem := c.DaysUntilStale(now)
+	if rem < minRemainingDays {
+		return fmt.Errorf("price card %q (as_of %s) has only %d days remaining before 90-day expiry (minimum required: %d days)",
+			c.Provider, c.AsOf, rem, minRemainingDays)
+	}
+	return nil
+}
+
+// PriceCardExpiryStatus summarizes a price card's freshness and pre-expiry
+// warning banner/metric state for monitoring and admin inspection.
+type PriceCardExpiryStatus struct {
+	Provider          string `json:"provider"`
+	AsOf              string `json:"as_of"`
+	DaysUntilStale    int    `json:"days_until_stale"`
+	Stale             bool   `json:"stale"`
+	NearExpiryWarning bool   `json:"near_expiry_warning"`
+	WarningBanner     string `json:"warning_banner,omitempty"`
+}
+
+// ExpiryStatus evaluates the card at now using PreExpiryWarningLead (14 days)
+// and emits an actionable warning banner when expiring soon or already stale.
+func (c *PriceCard) ExpiryStatus(now time.Time) PriceCardExpiryStatus {
+	rem := c.DaysUntilStale(now)
+	stale := c.Stale(now)
+	near := c.NearStale(now, PreExpiryWarningLead)
+	status := PriceCardExpiryStatus{
+		Provider:          c.Provider,
+		AsOf:              c.AsOf,
+		DaysUntilStale:    rem,
+		Stale:             stale,
+		NearExpiryWarning: near,
+	}
+	switch {
+	case stale:
+		status.WarningBanner = fmt.Sprintf("Price card %s (as_of %s) has expired and is no longer eligible for managed routing.", c.Provider, c.AsOf)
+	case near:
+		status.WarningBanner = fmt.Sprintf("Price card %s (as_of %s) expires in %d days; re-verify and refresh before 90-day cutoff.", c.Provider, c.AsOf, rem)
+	}
+	return status
 }
 
 // Snapshot is the card as providerID's catalog at now. A model with prices

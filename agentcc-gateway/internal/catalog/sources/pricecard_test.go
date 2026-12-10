@@ -282,3 +282,58 @@ func TestBundledAnthropicDirectCardFreshAndUncertifiedRowsExcluded(t *testing.T)
 		}
 	}
 }
+
+// TestBundledAnthropicDirectCardRolling60DayCIGate enforces OME-1518's rolling
+// 60-day remaining freshness gate against the real wall clock (so CI actually
+// fails as the bundled card ages), plus clock-injected checks for >60d pass,
+// 59d fail, 14-day pre-expiry warning banner/metric, and >90d stale_price cutoff.
+func TestBundledAnthropicDirectCardRolling60DayCIGate(t *testing.T) {
+	card, err := LoadPriceCard("", "anthropic-direct")
+	if err != nil {
+		t.Fatalf("load bundled anthropic-direct card: %v", err)
+	}
+
+	// 1) Real-clock rolling CI gate: bundled card must retain >= 60 days until 90-day expiry.
+	if err := card.CheckCIFreshness(time.Now().UTC(), CIFreshnessMinRemainingDays); err != nil {
+		t.Fatalf("rolling 60-day CI freshness gate failed on real clock: %v", err)
+	}
+
+	// 2) Clock-injected >60 days remaining passes; 59 days remaining fails.
+	passClock := card.asOf.Add(29 * 24 * time.Hour) // 61 days remaining
+	if err := card.CheckCIFreshness(passClock, CIFreshnessMinRemainingDays); err != nil {
+		t.Fatalf("expected >60d remaining (%d days) to pass CI gate: %v", card.DaysUntilStale(passClock), err)
+	}
+	failClock := card.asOf.Add(31 * 24 * time.Hour) // 59 days remaining
+	if err := card.CheckCIFreshness(failClock, CIFreshnessMinRemainingDays); err == nil {
+		t.Fatalf("expected 59d remaining (%d days) to fail CI gate", card.DaysUntilStale(failClock))
+	}
+
+	// 3) 14-day pre-expiry warning helper emits metric/banner inside lead window.
+	freshStatus := card.ExpiryStatus(passClock)
+	if freshStatus.Stale || freshStatus.NearExpiryWarning || freshStatus.WarningBanner != "" {
+		t.Fatalf("unexpected warning for fresh card: %+v", freshStatus)
+	}
+	nearClock := card.asOf.Add(80 * 24 * time.Hour) // 10 days remaining (< 14d lead)
+	nearStatus := card.ExpiryStatus(nearClock)
+	if nearStatus.Stale || !nearStatus.NearExpiryWarning || nearStatus.WarningBanner == "" {
+		t.Fatalf("expected 14-day pre-expiry warning banner at 10 days remaining, got %+v", nearStatus)
+	}
+
+	// 4) Beyond 90 days: stale_price is set on every model, endpoints are empty,
+	//    and managed routing refuses all rows including Sonnet 5, 5.5, Fable, and Mythos.
+	expiredClock := card.asOf.Add(91 * 24 * time.Hour)
+	expiredStatus := card.ExpiryStatus(expiredClock)
+	if !expiredStatus.Stale || !expiredStatus.NearExpiryWarning || expiredStatus.WarningBanner == "" {
+		t.Fatalf("expected expired status + banner past 90d, got %+v", expiredStatus)
+	}
+	staleSnap := card.Snapshot("anthropic-direct", expiredClock)
+	store := catalog.NewStore()
+	store.Put(staleSnap)
+	cat := store.Load()
+	for _, id := range []string{"claude-sonnet-5", "claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2", "claude-mythos-5-2"} {
+		m := staleSnap.Models[id]
+		if m == nil || !m.StalePrice || len(m.Endpoints) != 0 || cat.ServesManaged("anthropic-direct", id) {
+			t.Fatalf("past 90d, %s must be stale_price with 0 endpoints and not managed-served; got %+v", id, m)
+		}
+	}
+}

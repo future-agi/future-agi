@@ -1,8 +1,8 @@
 {
   "schema": "connector-gateway-servers/v1",
   "bundle": {
-    "version": "2026.12.10.0",
-    "sha256": "dba88d1396a7dccc7f4b55b5a5c5fca8d17280d24168c85fa2cb9c6eb94564df"
+    "version": "2026.12.11.0",
+    "sha256": "da9a501670ff2453ae1ff82492be015cd9e94789fadd81b5d8426e6047333f7a"
   },
   "servers": [
     {
@@ -1316,7 +1316,7 @@
       }
     },
     {
-      "catalogRef": "akeneo/futureagi-rest@1.0.0",
+      "catalogRef": "akeneo/futureagi-rest@2.0.0",
       "app": "akeneo",
       "provider": "futureagi-rest",
       "default": true,
@@ -1329,12 +1329,18 @@
           "name": "Authorization",
           "secret": true,
           "from": "customer"
+        },
+        {
+          "in": "header",
+          "name": "X-Akeneo-URL",
+          "secret": false,
+          "from": "customer"
         }
       ],
       "server": {
         "url": "https://{connectorsHost}/akeneo/mcp",
         "transport": "http",
-        "catalog_ref": "akeneo/futureagi-rest@1.0.0"
+        "catalog_ref": "akeneo/futureagi-rest@2.0.0"
       }
     },
     {
@@ -2203,6 +2209,20 @@
         "url": "https://mcp.apify.com",
         "transport": "http",
         "catalog_ref": "apify/api-key@1.2.0"
+      }
+    },
+    {
+      "catalogRef": "apify/managed@1.0.0",
+      "app": "apify",
+      "provider": "managed",
+      "default": false,
+      "kind": "vendor_mcp",
+      "auth": "managed_vendor",
+      "credentialModes": ["shared"],
+      "server": {
+        "url": "https://mcp.apify.com",
+        "transport": "http",
+        "catalog_ref": "apify/managed@1.0.0"
       }
     },
     {
@@ -4106,7 +4126,7 @@
       }
     },
     {
-      "catalogRef": "backstage-spotify/futureagi-rest@1.0.0",
+      "catalogRef": "backstage-spotify/futureagi-rest@2.0.0",
       "app": "backstage-spotify",
       "provider": "futureagi-rest",
       "default": true,
@@ -4119,12 +4139,18 @@
           "name": "Authorization",
           "secret": true,
           "from": "customer"
+        },
+        {
+          "in": "header",
+          "name": "X-Backstage-URL",
+          "secret": false,
+          "from": "customer"
         }
       ],
       "server": {
         "url": "https://{connectorsHost}/backstage-spotify/mcp",
         "transport": "http",
-        "catalog_ref": "backstage-spotify/futureagi-rest@1.0.0"
+        "catalog_ref": "backstage-spotify/futureagi-rest@2.0.0"
       }
     },
     {
@@ -5716,6 +5742,20 @@
       }
     },
     {
+      "catalogRef": "brave-search/managed@1.0.0",
+      "app": "brave-search",
+      "provider": "managed",
+      "default": false,
+      "kind": "rest",
+      "auth": "managed_vendor",
+      "credentialModes": ["shared"],
+      "server": {
+        "url": "https://{connectorsHost}/brave-search/mcp",
+        "transport": "http",
+        "catalog_ref": "brave-search/managed@1.0.0"
+      }
+    },
+    {
       "catalogRef": "braze/futureagi-rest@1.0.0",
       "app": "braze",
       "provider": "futureagi-rest",
@@ -6043,6 +6083,20 @@
         "url": "https://mcp.browserbase.com/mcp",
         "transport": "http",
         "catalog_ref": "browserbase/api-key@1.0.1"
+      }
+    },
+    {
+      "catalogRef": "browserbase/managed@1.0.0",
+      "app": "browserbase",
+      "provider": "managed",
+      "default": false,
+      "kind": "vendor_mcp",
+      "auth": "managed_vendor",
+      "credentialModes": ["shared"],
+      "server": {
+        "url": "https://mcp.browserbase.com/mcp",
+        "transport": "http",
+        "catalog_ref": "browserbase/managed@1.0.0"
       }
     },
     {
@@ -12766,6 +12820,20 @@
       }
     },
     {
+      "catalogRef": "diffbot/managed@1.0.0",
+      "app": "diffbot",
+      "provider": "managed",
+      "default": false,
+      "kind": "vendor_mcp",
+      "auth": "managed_vendor",
+      "credentialModes": ["shared"],
+      "server": {
+        "url": "https://mcp.diffbot.com/mcp",
+        "transport": "http",
+        "catalog_ref": "diffbot/managed@1.0.0"
+      }
+    },
+    {
       "catalogRef": "dify-ai/futureagi-rest@1.0.0",
       "app": "dify-ai",
       "provider": "futureagi-rest",
@@ -15482,6 +15550,20 @@
       }
     },
     {
+      "catalogRef": "exa/managed@1.0.0",
+      "app": "exa",
+      "provider": "managed",
+      "default": false,
+      "kind": "vendor_mcp",
+      "auth": "managed_vendor",
+      "credentialModes": ["shared"],
+      "server": {
+        "url": "https://mcp.exa.ai/mcp",
+        "transport": "http",
+        "catalog_ref": "exa/managed@1.0.0"
+      }
+    },
+    {
       "catalogRef": "exabeam/futureagi-rest@1.0.0",
       "app": "exabeam",
       "provider": "futureagi-rest",
@@ -16294,7 +16376,7 @@
       }
     },
     {
-      "catalogRef": "finix/futureagi-rest@1.0.0",
+      "catalogRef": "finix/futureagi-rest@2.0.0",
       "app": "finix",
       "provider": "futureagi-rest",
       "default": true,
@@ -16307,12 +16389,18 @@
           "name": "Authorization",
           "secret": true,
           "from": "customer"
+        },
+        {
+          "in": "header",
+          "name": "X-Finix-API-URL",
+          "secret": false,
+          "from": "customer"
         }
       ],
       "server": {
         "url": "https://{connectorsHost}/finix/mcp",
         "transport": "http",
-        "catalog_ref": "finix/futureagi-rest@1.0.0"
+        "catalog_ref": "finix/futureagi-rest@2.0.0"
       }
     },
     {
@@ -16379,6 +16467,20 @@
         "url": "https://mcp.firecrawl.dev/v2/mcp",
         "transport": "http",
         "catalog_ref": "firecrawl/api-key@1.2.0"
+      }
+    },
+    {
+      "catalogRef": "firecrawl/managed@1.0.0",
+      "app": "firecrawl",
+      "provider": "managed",
+      "default": false,
+      "kind": "vendor_mcp",
+      "auth": "managed_vendor",
+      "credentialModes": ["shared"],
+      "server": {
+        "url": "https://mcp.firecrawl.dev/v2/mcp",
+        "transport": "http",
+        "catalog_ref": "firecrawl/managed@1.0.0"
       }
     },
     {
@@ -19968,7 +20070,7 @@
       }
     },
     {
-      "catalogRef": "harbor-registry/futureagi-rest@1.0.0",
+      "catalogRef": "harbor-registry/futureagi-rest@2.0.0",
       "app": "harbor-registry",
       "provider": "futureagi-rest",
       "default": true,
@@ -19981,12 +20083,18 @@
           "name": "Authorization",
           "secret": true,
           "from": "customer"
+        },
+        {
+          "in": "header",
+          "name": "X-Harbor-URL",
+          "secret": false,
+          "from": "customer"
         }
       ],
       "server": {
         "url": "https://{connectorsHost}/harbor-registry/mcp",
         "transport": "http",
-        "catalog_ref": "harbor-registry/futureagi-rest@1.0.0"
+        "catalog_ref": "harbor-registry/futureagi-rest@2.0.0"
       }
     },
     {
@@ -22998,6 +23106,20 @@
       }
     },
     {
+      "catalogRef": "jina-ai/managed@1.0.0",
+      "app": "jina-ai",
+      "provider": "managed",
+      "default": false,
+      "kind": "vendor_mcp",
+      "auth": "managed_vendor",
+      "credentialModes": ["shared"],
+      "server": {
+        "url": "https://mcp.jina.ai/v1",
+        "transport": "http",
+        "catalog_ref": "jina-ai/managed@1.0.0"
+      }
+    },
+    {
       "catalogRef": "jira/futureagi-rest@2.0.0",
       "app": "jira",
       "provider": "futureagi-rest",
@@ -23381,6 +23503,20 @@
         "url": "https://mcp.kagi.com/mcp",
         "transport": "http",
         "catalog_ref": "kagi/api-key@1.1.0"
+      }
+    },
+    {
+      "catalogRef": "kagi/managed@1.0.0",
+      "app": "kagi",
+      "provider": "managed",
+      "default": false,
+      "kind": "vendor_mcp",
+      "auth": "managed_vendor",
+      "credentialModes": ["shared"],
+      "server": {
+        "url": "https://mcp.kagi.com/mcp",
+        "transport": "http",
+        "catalog_ref": "kagi/managed@1.0.0"
       }
     },
     {
@@ -25528,6 +25664,20 @@
       }
     },
     {
+      "catalogRef": "linkup/managed@1.0.0",
+      "app": "linkup",
+      "provider": "managed",
+      "default": false,
+      "kind": "vendor_mcp",
+      "auth": "managed_vendor",
+      "credentialModes": ["shared"],
+      "server": {
+        "url": "https://mcp.linkup.so/mcp",
+        "transport": "http",
+        "catalog_ref": "linkup/managed@1.0.0"
+      }
+    },
+    {
       "catalogRef": "linnworks/futureagi-rest@1.0.0",
       "app": "linnworks",
       "provider": "futureagi-rest",
@@ -26864,7 +27014,7 @@
       }
     },
     {
-      "catalogRef": "marqeta/futureagi-rest@1.0.0",
+      "catalogRef": "marqeta/futureagi-rest@2.0.0",
       "app": "marqeta",
       "provider": "futureagi-rest",
       "default": true,
@@ -26877,12 +27027,18 @@
           "name": "Authorization",
           "secret": true,
           "from": "customer"
+        },
+        {
+          "in": "header",
+          "name": "X-Marqeta-API-URL",
+          "secret": false,
+          "from": "customer"
         }
       ],
       "server": {
         "url": "https://{connectorsHost}/marqeta/mcp",
         "transport": "http",
-        "catalog_ref": "marqeta/futureagi-rest@1.0.0"
+        "catalog_ref": "marqeta/futureagi-rest@2.0.0"
       }
     },
     {
@@ -28655,7 +28811,7 @@
       }
     },
     {
-      "catalogRef": "moodle-lms/futureagi-rest@1.0.0",
+      "catalogRef": "moodle-lms/futureagi-rest@2.0.0",
       "app": "moodle-lms",
       "provider": "futureagi-rest",
       "default": true,
@@ -28668,12 +28824,18 @@
           "name": "X-API-Key",
           "secret": true,
           "from": "customer"
+        },
+        {
+          "in": "header",
+          "name": "X-Moodle-URL",
+          "secret": false,
+          "from": "customer"
         }
       ],
       "server": {
         "url": "https://{connectorsHost}/moodle-lms/mcp",
         "transport": "http",
-        "catalog_ref": "moodle-lms/futureagi-rest@1.0.0"
+        "catalog_ref": "moodle-lms/futureagi-rest@2.0.0"
       }
     },
     {
@@ -31349,6 +31511,20 @@
       }
     },
     {
+      "catalogRef": "openweather/managed@1.0.0",
+      "app": "openweather",
+      "provider": "managed",
+      "default": false,
+      "kind": "rest",
+      "auth": "managed_vendor",
+      "credentialModes": ["shared"],
+      "server": {
+        "url": "https://{connectorsHost}/openweather/mcp",
+        "transport": "http",
+        "catalog_ref": "openweather/managed@1.0.0"
+      }
+    },
+    {
       "catalogRef": "opsgenie/futureagi-rest@1.0.0",
       "app": "opsgenie",
       "provider": "futureagi-rest",
@@ -31745,7 +31921,7 @@
       }
     },
     {
-      "catalogRef": "orthanc-dicom/futureagi-rest@1.0.0",
+      "catalogRef": "orthanc-dicom/futureagi-rest@2.0.0",
       "app": "orthanc-dicom",
       "provider": "futureagi-rest",
       "default": true,
@@ -31758,12 +31934,18 @@
           "name": "Authorization",
           "secret": true,
           "from": "customer"
+        },
+        {
+          "in": "header",
+          "name": "X-Orthanc-URL",
+          "secret": false,
+          "from": "customer"
         }
       ],
       "server": {
         "url": "https://{connectorsHost}/orthanc-dicom/mcp",
         "transport": "http",
-        "catalog_ref": "orthanc-dicom/futureagi-rest@1.0.0"
+        "catalog_ref": "orthanc-dicom/futureagi-rest@2.0.0"
       }
     },
     {
@@ -32449,6 +32631,20 @@
       }
     },
     {
+      "catalogRef": "parallel-search/managed@1.0.0",
+      "app": "parallel-search",
+      "provider": "managed",
+      "default": false,
+      "kind": "vendor_mcp",
+      "auth": "managed_vendor",
+      "credentialModes": ["shared"],
+      "server": {
+        "url": "https://search.parallel.ai/mcp-oauth",
+        "transport": "http",
+        "catalog_ref": "parallel-search/managed@1.0.0"
+      }
+    },
+    {
       "catalogRef": "parallel-task/api-key@1.1.0",
       "app": "parallel-task",
       "provider": "api-key",
@@ -32468,6 +32664,20 @@
         "url": "https://task-mcp.parallel.ai/mcp",
         "transport": "http",
         "catalog_ref": "parallel-task/api-key@1.1.0"
+      }
+    },
+    {
+      "catalogRef": "parallel-task/managed@1.0.0",
+      "app": "parallel-task",
+      "provider": "managed",
+      "default": false,
+      "kind": "vendor_mcp",
+      "auth": "managed_vendor",
+      "credentialModes": ["shared"],
+      "server": {
+        "url": "https://task-mcp.parallel.ai/mcp",
+        "transport": "http",
+        "catalog_ref": "parallel-task/managed@1.0.0"
       }
     },
     {
@@ -33171,6 +33381,20 @@
         "url": "https://api.perplexity.ai/mcp",
         "transport": "http",
         "catalog_ref": "perplexity/api-key@1.1.0"
+      }
+    },
+    {
+      "catalogRef": "perplexity/managed@1.0.0",
+      "app": "perplexity",
+      "provider": "managed",
+      "default": false,
+      "kind": "vendor_mcp",
+      "auth": "managed_vendor",
+      "credentialModes": ["shared"],
+      "server": {
+        "url": "https://api.perplexity.ai/mcp",
+        "transport": "http",
+        "catalog_ref": "perplexity/managed@1.0.0"
       }
     },
     {
@@ -35093,7 +35317,7 @@
       }
     },
     {
-      "catalogRef": "prometheus-api/futureagi-rest@1.0.0",
+      "catalogRef": "prometheus-api/futureagi-rest@2.0.0",
       "app": "prometheus-api",
       "provider": "futureagi-rest",
       "default": true,
@@ -35106,12 +35330,18 @@
           "name": "Authorization",
           "secret": true,
           "from": "customer"
+        },
+        {
+          "in": "header",
+          "name": "X-Prometheus-URL",
+          "secret": false,
+          "from": "customer"
         }
       ],
       "server": {
         "url": "https://{connectorsHost}/prometheus-api/mcp",
         "transport": "http",
-        "catalog_ref": "prometheus-api/futureagi-rest@1.0.0"
+        "catalog_ref": "prometheus-api/futureagi-rest@2.0.0"
       }
     },
     {
@@ -38737,6 +38967,20 @@
       }
     },
     {
+      "catalogRef": "scrapegraphai/managed@1.0.0",
+      "app": "scrapegraphai",
+      "provider": "managed",
+      "default": false,
+      "kind": "vendor_mcp",
+      "auth": "managed_vendor",
+      "credentialModes": ["shared"],
+      "server": {
+        "url": "https://mcp.scrapegraphai.com/mcp",
+        "transport": "http",
+        "catalog_ref": "scrapegraphai/managed@1.0.0"
+      }
+    },
+    {
       "catalogRef": "scrapeless/api-key@1.0.0",
       "app": "scrapeless",
       "provider": "api-key",
@@ -38844,6 +39088,20 @@
         "url": "https://mcp.scrapingbee.com/mcp",
         "transport": "http",
         "catalog_ref": "scrapingbee/api-key@1.0.0"
+      }
+    },
+    {
+      "catalogRef": "scrapingbee/managed@1.0.0",
+      "app": "scrapingbee",
+      "provider": "managed",
+      "default": false,
+      "kind": "vendor_mcp",
+      "auth": "managed_vendor",
+      "credentialModes": ["shared"],
+      "server": {
+        "url": "https://mcp.scrapingbee.com/mcp",
+        "transport": "http",
+        "catalog_ref": "scrapingbee/managed@1.0.0"
       }
     },
     {
@@ -39020,6 +39278,20 @@
         "url": "https://{connectorsHost}/sec-edgar/mcp",
         "transport": "http",
         "catalog_ref": "sec-edgar/futureagi-rest@1.0.0"
+      }
+    },
+    {
+      "catalogRef": "sec-edgar/managed@1.0.0",
+      "app": "sec-edgar",
+      "provider": "managed",
+      "default": false,
+      "kind": "rest",
+      "auth": "managed_vendor",
+      "credentialModes": ["shared"],
+      "server": {
+        "url": "https://{connectorsHost}/sec-edgar/mcp",
+        "transport": "http",
+        "catalog_ref": "sec-edgar/managed@1.0.0"
       }
     },
     {
@@ -39543,6 +39815,20 @@
       }
     },
     {
+      "catalogRef": "serpapi/managed@1.0.0",
+      "app": "serpapi",
+      "provider": "managed",
+      "default": false,
+      "kind": "vendor_mcp",
+      "auth": "managed_vendor",
+      "credentialModes": ["shared"],
+      "server": {
+        "url": "https://mcp.serpapi.com/mcp",
+        "transport": "http",
+        "catalog_ref": "serpapi/managed@1.0.0"
+      }
+    },
+    {
       "catalogRef": "serper/futureagi-rest@1.0.0",
       "app": "serper",
       "provider": "futureagi-rest",
@@ -39562,6 +39848,20 @@
         "url": "https://{connectorsHost}/serper/mcp",
         "transport": "http",
         "catalog_ref": "serper/futureagi-rest@1.0.0"
+      }
+    },
+    {
+      "catalogRef": "serper/managed@1.0.0",
+      "app": "serper",
+      "provider": "managed",
+      "default": false,
+      "kind": "rest",
+      "auth": "managed_vendor",
+      "credentialModes": ["shared"],
+      "server": {
+        "url": "https://{connectorsHost}/serper/mcp",
+        "transport": "http",
+        "catalog_ref": "serper/managed@1.0.0"
       }
     },
     {
@@ -41815,6 +42115,20 @@
       }
     },
     {
+      "catalogRef": "spider-cloud/managed@1.0.0",
+      "app": "spider-cloud",
+      "provider": "managed",
+      "default": false,
+      "kind": "vendor_mcp",
+      "auth": "managed_vendor",
+      "credentialModes": ["shared"],
+      "server": {
+        "url": "https://mcp.spider.cloud/mcp",
+        "transport": "http",
+        "catalog_ref": "spider-cloud/managed@1.0.0"
+      }
+    },
+    {
       "catalogRef": "spiff/vendor-mcp@1.0.0",
       "app": "spiff",
       "provider": "vendor-mcp",
@@ -43882,6 +44196,20 @@
         "url": "https://mcp.tavily.com/mcp/",
         "transport": "http",
         "catalog_ref": "tavily/api-key@1.0.1"
+      }
+    },
+    {
+      "catalogRef": "tavily/managed@1.0.0",
+      "app": "tavily",
+      "provider": "managed",
+      "default": false,
+      "kind": "vendor_mcp",
+      "auth": "managed_vendor",
+      "credentialModes": ["shared"],
+      "server": {
+        "url": "https://mcp.tavily.com/mcp/",
+        "transport": "http",
+        "catalog_ref": "tavily/managed@1.0.0"
       }
     },
     {
@@ -47135,6 +47463,20 @@
       }
     },
     {
+      "catalogRef": "valyu/managed@1.0.0",
+      "app": "valyu",
+      "provider": "managed",
+      "default": false,
+      "kind": "vendor_mcp",
+      "auth": "managed_vendor",
+      "credentialModes": ["shared"],
+      "server": {
+        "url": "https://mcp.valyu.ai/mcp",
+        "transport": "http",
+        "catalog_ref": "valyu/managed@1.0.0"
+      }
+    },
+    {
       "catalogRef": "vanilla-forums/futureagi-rest@1.0.0",
       "app": "vanilla-forums",
       "provider": "futureagi-rest",
@@ -49177,6 +49519,20 @@
       }
     },
     {
+      "catalogRef": "you-com/managed@1.0.0",
+      "app": "you-com",
+      "provider": "managed",
+      "default": false,
+      "kind": "vendor_mcp",
+      "auth": "managed_vendor",
+      "credentialModes": ["shared"],
+      "server": {
+        "url": "https://api.you.com/mcp",
+        "transport": "http",
+        "catalog_ref": "you-com/managed@1.0.0"
+      }
+    },
+    {
       "catalogRef": "yousign/futureagi-rest@1.0.0",
       "app": "yousign",
       "provider": "futureagi-rest",
@@ -49378,6 +49734,20 @@
         "url": "https://mcp.zenrows.com/mcp",
         "transport": "http",
         "catalog_ref": "zenrows/api-key@1.0.0"
+      }
+    },
+    {
+      "catalogRef": "zenrows/managed@1.0.0",
+      "app": "zenrows",
+      "provider": "managed",
+      "default": false,
+      "kind": "vendor_mcp",
+      "auth": "managed_vendor",
+      "credentialModes": ["shared"],
+      "server": {
+        "url": "https://mcp.zenrows.com/mcp",
+        "transport": "http",
+        "catalog_ref": "zenrows/managed@1.0.0"
       }
     },
     {

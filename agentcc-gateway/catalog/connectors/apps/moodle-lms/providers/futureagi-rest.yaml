@@ -1,7 +1,7 @@
 schema: "connector-manifest/v1#provider"
 app: "moodle-lms"
 id: "futureagi-rest"
-version: "1.0.0"
+version: "2.0.0"
 kind: "rest"
 publisher: "futureagi"
 vendorStatus:
@@ -22,6 +22,18 @@ auth:
       secret: true
       label: "Moodle API key"
       help: "API credential from your Moodle developer settings."
+      helpUrl: "https://docs.moodle.org/dev/Web_services"
+    - in: "header"
+      name: "X-Moodle-URL"
+      secret: false
+      source: "customer"
+      kind: "host_selector"
+      hosts:
+        - "moodle.org"
+      hostMatch: "subdomain"
+      placeholder: "https://campus.moodle.org"
+      label: "Moodle site URL"
+      help: "Your Moodle site base URL, e.g. https://campus.moodle.org."
       helpUrl: "https://docs.moodle.org/dev/Web_services"
   verify:
     tool: "list_moodle_courses"

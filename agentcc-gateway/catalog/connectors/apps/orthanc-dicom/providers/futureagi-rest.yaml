@@ -1,7 +1,7 @@
 schema: "connector-manifest/v1#provider"
 app: "orthanc-dicom"
 id: "futureagi-rest"
-version: "1.0.0"
+version: "2.0.0"
 kind: "rest"
 publisher: "futureagi"
 vendorStatus:
@@ -23,6 +23,18 @@ auth:
       secret: true
       label: "Orthanc DICOM API key"
       help: "API credential from your Orthanc DICOM developer settings."
+      helpUrl: "https://api.orthanc-server.com/"
+    - in: "header"
+      name: "X-Orthanc-URL"
+      secret: false
+      source: "customer"
+      kind: "host_selector"
+      hosts:
+        - "orthanc-server.com"
+      hostMatch: "subdomain"
+      placeholder: "https://pacs.orthanc-server.com"
+      label: "Orthanc server URL"
+      help: "Your Orthanc DICOM server base URL, e.g. https://pacs.orthanc-server.com."
       helpUrl: "https://api.orthanc-server.com/"
   verify:
     tool: "list_dicom_studies"

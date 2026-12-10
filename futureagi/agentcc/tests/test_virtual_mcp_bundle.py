@@ -43,7 +43,7 @@ def _sample_mcp():
                 "members": ["shopify"],
                 "tools": {"exclude": ["shopify_graphql_mutation"]},
                 "approval": {"require": "listed", "tools": ["shopify_graphql_mutation"]},
-                "access": {"rules": [{"principals": ["*"], "deny": ["delete_store"]}]},
+                "access": {"rules": [{"match": {}, "deny": ["delete_store"]}]},
             },
             "okta": {
                 "id": "vs-okta",
@@ -93,7 +93,7 @@ def test_save_virtual_bundle_persists_members_policy_and_preserves_member_guards
     assert result["members"] == ["shopify", "okta"]
     assert result["mode"] == "search"
     assert result["require_approval_for_write"] is True
-    assert result["approval"]["require"] == "destructive"
+    assert result["approval"]["require"] == "write"
     assert result["approval"]["validity"] == "once"
     assert "okta__suspend_user" in result["approval"]["tools"]
     assert "shopify__shopify_graphql_mutation" in result["approval"]["tools"]
@@ -101,8 +101,22 @@ def test_save_virtual_bundle_persists_members_policy_and_preserves_member_guards
     saved_vs = captured.mcp["virtual_servers"]["sec-ops"]
     assert saved_vs["tools"]["exclude"] == ["shopify__shopify_graphql_mutation"]
     assert saved_vs["access"]["rules"] == [
-        {"principals": ["*"], "deny": ["shopify__delete_store"]}
+        {"match": {}, "deny": ["shopify__delete_store"]}
     ]
+
+    # Validate the persisted approval.require="write" against the real gateway admin contract.
+    from agentcc.contracts.gateway_admin import MCPOrgConfig
+
+    parsed_mcp = MCPOrgConfig.model_validate(captured.mcp)
+    assert parsed_mcp.virtual_servers["sec-ops"].approval.require == "write"
+
+    # Round-trip through list_virtual_bundles
+    with patch.object(catalog, "_active_mcp", return_value=captured.mcp):
+        listed = catalog.list_virtual_bundles(fake_org)
+    bundle_row = next((b for b in listed if b["slug"] == "sec-ops"), None)
+    assert bundle_row is not None
+    assert bundle_row["require_approval_for_write"] is True
+    assert bundle_row["members"] == ["shopify", "okta"]
 
     ser = ConnectorVirtualBundleResultSerializer(data=result)
     assert ser.is_valid(), ser.errors

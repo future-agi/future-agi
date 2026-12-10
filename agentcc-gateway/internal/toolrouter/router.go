@@ -292,16 +292,27 @@ func loadEmbeddedCatalogTruth() map[string]catalogTruth {
 				ID string `json:"id"`
 			} `json:"apps"`
 			Providers []struct {
-				App     string `json:"app"`
-				Kind    string `json:"kind"`
+				App       string `json:"app"`
+				Kind      string `json:"kind"`
+				Lifecycle struct {
+					Status string `json:"status"`
+				} `json:"lifecycle"`
 				Quality struct {
 					Tier string `json:"tier"`
 				} `json:"quality"`
 				Auth struct {
+					Kind            string `json:"kind"`
 					CredentialParts []struct {
 						Kind string `json:"kind"`
 					} `json:"credentialParts"`
 				} `json:"auth"`
+				Tools struct {
+					Items []struct {
+						InputSchema struct {
+							Origin string `json:"x-origin"`
+						} `json:"inputSchema"`
+					} `json:"items"`
+				} `json:"tools"`
 			} `json:"providers"`
 		}
 		if err := json.Unmarshal(connectors.BundleJSON, &raw); err != nil || len(raw.Apps) == 0 {
@@ -328,12 +339,28 @@ func loadEmbeddedCatalogTruth() map[string]catalogTruth {
 			if tierRank(tier) > tierRank(truth.tier) {
 				truth.tier = tier
 			}
-			if p.Kind == "rest" {
-				truth.hasRestRuntime = true
-			}
+			provHasHostSelector := false
 			for _, part := range p.Auth.CredentialParts {
 				if part.Kind == "host_selector" {
+					provHasHostSelector = true
 					truth.hasHostSelector = true
+				}
+			}
+			if p.Kind == "rest" && p.Lifecycle.Status != "sunset" {
+				// Only count a REST provider as runtime-served when its auth is
+				// actually served by the REST runtime (matching restmcp/credential.go)
+				// and none of its tool origins target a blocked demo/placeholder host
+				// without a selector.
+				authServed := p.Auth.Kind == "api_key" || p.Auth.Kind == "oauth2" || p.Auth.Kind == "managed_vendor" || p.Auth.Kind == "none"
+				originClean := true
+				for _, item := range p.Tools.Items {
+					if item.InputSchema.Origin != "" && !provHasHostSelector && isDemoOrPlaceholderHost(item.InputSchema.Origin) {
+						originClean = false
+						break
+					}
+				}
+				if authServed && originClean {
+					truth.hasRestRuntime = true
 				}
 			}
 			truth.verified = truth.tier == "verified" || truth.tier == "optimized"
@@ -416,9 +443,10 @@ func LoadFromGzip(gzBytes []byte) (*Catalog, error) {
 			c.ListedConnectorCount++
 		}
 
-		// Exclude REST tools for apps that have no REST provider in the catalog
-		// (e.g., vendor_mcp-only apps that no REST runtime serves).
-		if len(conn.Tools) > 0 && truthBySlug != nil && !truth.hasRestRuntime {
+		// Exclude REST tools for apps that have no served REST provider in the
+		// catalog (and fail closed if embedded catalog truth failed to load,
+		// OME-1433).
+		if len(conn.Tools) > 0 && (truthBySlug == nil || !truth.hasRestRuntime) {
 			c.UnservedRestExcludedCount++
 			conn.Tools = nil
 			conn.RestRuntimeServed = false

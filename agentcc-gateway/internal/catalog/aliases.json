@@ -17,6 +17,8 @@
     "claude-opus-4-20250514": "anthropic/claude-opus-4",
     "claude-4-opus-20250514": "anthropic/claude-opus-4",
     "claude-fable-5-2": "anthropic/claude-fable-5.2",
+    "claude-mythos-5-1": "anthropic/claude-mythos-5.1",
+    "claude-mythos-5-2": "anthropic/claude-mythos-5.2",
     "meta-llama/llama-3.3-70b-instruct-turbo": "meta-llama/llama-3.3-70b-instruct",
     "llama-3.3-70b-versatile": "meta-llama/llama-3.3-70b-instruct",
     "llama-3.3-70b-specdec": "meta-llama/llama-3.3-70b-instruct",

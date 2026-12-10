@@ -35,7 +35,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.promlabs.com"
+        "x-origin": "https://api.prometheus.io"
       },
       "response": {
         "maxBytes": 65536
@@ -69,7 +69,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.promlabs.com",
+        "x-origin": "https://api.prometheus.io",
         "required": [
           "target_id"
         ]
@@ -108,7 +108,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.promlabs.com"
+        "x-origin": "https://api.prometheus.io"
       },
       "response": {
         "maxBytes": 65536
@@ -142,7 +142,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.promlabs.com",
+        "x-origin": "https://api.prometheus.io",
         "required": [
           "rule_group"
         ]
@@ -177,7 +177,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.promlabs.com"
+        "x-origin": "https://api.prometheus.io"
       },
       "response": {
         "maxBytes": 65536
@@ -207,7 +207,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.promlabs.com",
+        "x-origin": "https://api.prometheus.io",
         "required": [
           "alert_id"
         ]
@@ -242,7 +242,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.promlabs.com"
+        "x-origin": "https://api.prometheus.io"
       },
       "response": {
         "maxBytes": 65536
@@ -272,7 +272,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.promlabs.com",
+        "x-origin": "https://api.prometheus.io",
         "required": [
           "silence_id"
         ]
@@ -320,7 +320,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.promlabs.com",
+        "x-origin": "https://api.prometheus.io",
         "required": [
           "matchers",
           "startsAt",
@@ -356,7 +356,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.promlabs.com",
+        "x-origin": "https://api.prometheus.io",
         "required": [
           "silence_id"
         ]
@@ -393,7 +393,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.promlabs.com",
+        "x-origin": "https://api.prometheus.io",
         "required": [
           "query"
         ]
@@ -438,7 +438,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.promlabs.com",
+        "x-origin": "https://api.prometheus.io",
         "required": [
           "query",
           "start",
@@ -474,7 +474,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.promlabs.com",
+        "x-origin": "https://api.prometheus.io",
         "required": [
           "match"
         ]
@@ -507,7 +507,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.promlabs.com"
+        "x-origin": "https://api.prometheus.io"
       },
       "response": {
         "maxBytes": 65536
@@ -540,7 +540,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.promlabs.com",
+        "x-origin": "https://api.prometheus.io",
         "required": [
           "match"
         ]
@@ -568,7 +568,7 @@
         "type": "object",
         "properties": {},
         "additionalProperties": false,
-        "x-origin": "https://demo.promlabs.com"
+        "x-origin": "https://api.prometheus.io"
       },
       "response": {
         "maxBytes": 65536

@@ -31,7 +31,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.orthanc-server.com"
+        "x-origin": "https://api.orthanc-server.com"
       },
       "response": {
         "maxBytes": 65536
@@ -61,7 +61,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.orthanc-server.com",
+        "x-origin": "https://api.orthanc-server.com",
         "required": [
           "study_id"
         ]
@@ -94,7 +94,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.orthanc-server.com",
+        "x-origin": "https://api.orthanc-server.com",
         "required": [
           "study_id"
         ]
@@ -129,7 +129,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.orthanc-server.com"
+        "x-origin": "https://api.orthanc-server.com"
       },
       "response": {
         "maxBytes": 65536
@@ -159,7 +159,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.orthanc-server.com",
+        "x-origin": "https://api.orthanc-server.com",
         "required": [
           "series_id"
         ]
@@ -192,7 +192,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.orthanc-server.com",
+        "x-origin": "https://api.orthanc-server.com",
         "required": [
           "series_id"
         ]
@@ -227,7 +227,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.orthanc-server.com"
+        "x-origin": "https://api.orthanc-server.com"
       },
       "response": {
         "maxBytes": 65536
@@ -257,7 +257,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.orthanc-server.com",
+        "x-origin": "https://api.orthanc-server.com",
         "required": [
           "instance_id"
         ]
@@ -290,7 +290,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.orthanc-server.com",
+        "x-origin": "https://api.orthanc-server.com",
         "required": [
           "dicom_b64"
         ]
@@ -323,7 +323,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.orthanc-server.com",
+        "x-origin": "https://api.orthanc-server.com",
         "required": [
           "instance_id"
         ]
@@ -358,7 +358,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.orthanc-server.com"
+        "x-origin": "https://api.orthanc-server.com"
       },
       "response": {
         "maxBytes": 65536
@@ -388,7 +388,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.orthanc-server.com",
+        "x-origin": "https://api.orthanc-server.com",
         "required": [
           "modality_name"
         ]
@@ -429,7 +429,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.orthanc-server.com",
+        "x-origin": "https://api.orthanc-server.com",
         "required": [
           "aet",
           "host",
@@ -476,7 +476,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.orthanc-server.com",
+        "x-origin": "https://api.orthanc-server.com",
         "required": [
           "modality_name"
         ]
@@ -509,7 +509,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.orthanc-server.com",
+        "x-origin": "https://api.orthanc-server.com",
         "required": [
           "modality_name"
         ]
@@ -549,7 +549,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.orthanc-server.com",
+        "x-origin": "https://api.orthanc-server.com",
         "required": [
           "study_id"
         ]
@@ -589,7 +589,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.orthanc-server.com",
+        "x-origin": "https://api.orthanc-server.com",
         "required": [
           "modality_name",
           "resources"
@@ -627,7 +627,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.orthanc-server.com",
+        "x-origin": "https://api.orthanc-server.com",
         "required": [
           "level",
           "query"
@@ -661,7 +661,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.orthanc-server.com",
+        "x-origin": "https://api.orthanc-server.com",
         "required": [
           "instance_id"
         ]

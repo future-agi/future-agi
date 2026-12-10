@@ -280,3 +280,35 @@ describe("AutoRoutingSection ranking on a phone", () => {
     );
   });
 });
+
+describe("BillingSection unpriced model alert (OME-1479)", () => {
+  it("shows an alert when cost_source is unpriced for BYOK requests as well as managed", () => {
+    const { rerender } = render(
+      <BillingSection
+        log={{
+          billing: {
+            mode: "byok",
+            cost_source: "unpriced",
+          },
+        }}
+      />,
+    );
+    expect(screen.getByTestId("unpriced-cost-alert")).toHaveTextContent(
+      /cost_source=unpriced/i,
+    );
+
+    rerender(
+      <BillingSection
+        log={{
+          billing: {
+            mode: "managed",
+            cost_source: "unpriced",
+          },
+        }}
+      />,
+    );
+    expect(screen.getByTestId("unpriced-cost-alert")).toHaveTextContent(
+      /not billed/i,
+    );
+  });
+});

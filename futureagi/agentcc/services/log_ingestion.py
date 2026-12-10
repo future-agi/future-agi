@@ -382,7 +382,8 @@ GATEWAY_LOG_STORAGE_RATES_USD_PER_GB = {
     "raw_050": Decimal("0.50"),
     "observe_100": Decimal("1.00"),
 }
-BYTES_PER_GIB = Decimal(1024**3)
+# Decimal GB (1e9 bytes) matches EE billing.yaml `gateway_log_bytes` divisor.
+BYTES_PER_GB = Decimal("1000000000")
 # usage-event-v1: the meters' source system, and where a meter's time came from.
 USAGE_EVENT_SOURCE = "fa_gateway_ingest"
 OCCURRED_AT_SOURCE_TIME = "source_time"
@@ -719,8 +720,15 @@ def _split_records(logs):
     return entries, events, tool_calls
 
 
-def _gateway_log_storage_mode(org) -> str | None:
-    """Return the org's active Gateway Log Storage mode ('off', 'raw_050', 'observe_100') or None."""
+def _gateway_log_storage_mode(org) -> str:
+    """Resolve the org's active Gateway Log Storage mode ('off', 'raw_050', 'observe_100').
+
+    Defaults to 'off' when no gateway_logs retention policy row exists yet
+    (matching OrganizationRetentionPolicy default and billing.yaml
+    default_gateway_log_storage_mode='off'), and fails closed to 'off' with an
+    error log if the policy lookup raises so a failing lookup can never store
+    request log rows.
+    """
     try:
         from ee.usage.models.retention_policy import (
             GatewayLogStorageModeChoices,
@@ -739,14 +747,25 @@ def _gateway_log_storage_mode(org) -> str | None:
         )
         if mode in GatewayLogStorageModeChoices.values:
             return mode
-        return None
+        return GatewayLogStorageModeChoices.OFF
     except Exception:
-        return None
+        logger.exception(
+            "gateway_log_storage_mode_lookup_failed",
+            org_id=str(getattr(org, "id", "")),
+        )
+        return "off"
 
 
 def _gateway_log_storage_disabled(org) -> bool:
     """True when the org selected Gateway Log Storage OFF ($0 ZDR passthrough)."""
     return _gateway_log_storage_mode(org) == "off"
+
+
+def _entry_marked_zdr_off(entry) -> bool:
+    if not isinstance(entry, dict):
+        return False
+    meta = entry.get("metadata")
+    return isinstance(meta, dict) and meta.get("gateway_log_storage_mode") == "off"
 
 
 def _ingest_org_logs(org, logs):
@@ -759,7 +778,12 @@ def _ingest_org_logs(org, logs):
             new, past_retention = [], _new_entries(org, logs)
             stored = []
         else:
-            new, past_retention = _split_past_retention(_new_entries(org, logs), cutoff)
+            candidates = _new_entries(org, logs)
+            zdr_entries = [e for e in candidates if _entry_marked_zdr_off(e)]
+            storable = [e for e in candidates if not _entry_marked_zdr_off(e)]
+            new, past_retention = _split_past_retention(storable, cutoff)
+            if zdr_entries:
+                past_retention = list(past_retention) + zdr_entries
             stored = _store_new_entries(org, new)
     if stored:
         _after_ingest(
@@ -1392,7 +1416,7 @@ def _emit_log_storage_usage_events(org, entries, rows, storage_mode: str):
             total_bytes = bucket["bytes"]
             if total_bytes <= 0:
                 continue
-            gb = Decimal(total_bytes) / BYTES_PER_GIB
+            gb = Decimal(total_bytes) / BYTES_PER_GB
             estimated_usd = gb * rate_usd_per_gb
             request_ids = bucket["request_ids"]
             emit(
@@ -1403,14 +1427,14 @@ def _emit_log_storage_usage_events(org, entries, rows, storage_mode: str):
                         request_ids,
                     ),
                     org_id=str(org.id),
-                    event_type=BillingEventType.GATEWAY_LOG_STORAGE,
+                    event_type=BillingEventType.GATEWAY_LOG_BYTES,
                     amount=total_bytes,
                     timestamp=bucket["occurred_at"],
                     properties={
                         "source": USAGE_EVENT_SOURCE,
                         "source_id": _request_ids_digest(request_ids),
                         "workspace_id": workspace_id,
-                        "dimension": "gateway_logs",
+                        "dimension": "gateway_logs_gb",
                         "unit": "bytes",
                         "storage_mode": storage_mode,
                         "bytes": total_bytes,

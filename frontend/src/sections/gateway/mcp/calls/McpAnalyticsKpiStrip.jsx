@@ -69,7 +69,8 @@ export default function McpAnalyticsKpiStrip({ summary }) {
         gridTemplateColumns: {
           xs: "1fr",
           sm: "repeat(2, minmax(0, 1fr))",
-          lg: "repeat(5, minmax(0, 1fr))",
+          md: "repeat(3, minmax(0, 1fr))",
+          lg: "repeat(6, minmax(0, 1fr))",
         },
         gap: 1.5,
         minWidth: 0,
@@ -91,7 +92,13 @@ export default function McpAnalyticsKpiStrip({ summary }) {
         testId="mcp-kpi-latency"
         label="p50 Latency"
         value={`${Math.round(Number(p50))} ms`}
-        detail={p95 > 0 ? `p95: ${Math.round(Number(p95))} ms` : "Median tool execution latency"}
+        detail="Median tool execution latency"
+      />
+      <KpiTile
+        testId="mcp-kpi-p95-latency"
+        label="p95 Latency"
+        value={`${Math.round(Number(p95))} ms`}
+        detail="95th percentile tool latency"
       />
       <KpiTile
         testId="mcp-kpi-guardrails"

@@ -358,6 +358,32 @@ func approvalPolicy(cc *CallContext) (tenant.MCPApprovalSettings, bool, error) {
 			}
 		}
 		return policy, vserver.Any(policy.Tools, names...), nil
+	case "write":
+		// Every write / mutating tool requires approval, not destructive-only (OME-1466).
+		// Only tools explicitly annotated readOnlyHint=true (and not destructive) on a
+		// trusted-annotations server bypass approval.
+		a := cc.Tool.Annotations
+		if a != nil && a.DestructiveHint != nil && *a.DestructiveHint {
+			return policy, true, nil
+		}
+		srv, _ := cc.OrgConfig.MCPServer(cc.Upstream.ServerID)
+		trusted := srv.TrustedAnnotations
+		if pool := TenantPoolOf(cc); pool != nil {
+			resolved, ok := pool.Server(cc.Upstream.ServerID)
+			if !ok {
+				return policy, false, errors.New("approval upstream unavailable")
+			}
+			trusted = resolved.TrustedAnnotations
+		}
+		if !trusted {
+			return policy, true, nil
+		}
+		if a != nil && a.ReadOnlyHint != nil && *a.ReadOnlyHint {
+			return policy, false, nil
+		}
+		// Any non-read-only tool (including harmless writes with destructiveHint=false
+		// or missing readOnlyHint) requires approval.
+		return policy, true, nil
 	case "destructive":
 		a := cc.Tool.Annotations
 		if a != nil && a.DestructiveHint != nil && *a.DestructiveHint {

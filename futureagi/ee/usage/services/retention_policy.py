@@ -309,7 +309,7 @@ def _get_measured_stored_gb_30d(
             UsageDailyRollup.objects.filter(
                 organization=organization,
                 date__gte=cutoff,
-                dimension__in=("storage", "gateway_logs", "tracing_events"),
+                dimension__in=("storage", "gateway_logs", "gateway_logs_gb", "tracing_events"),
             )
             .values("dimension")
             .annotate(total=Sum("total_quantity"))
@@ -321,7 +321,7 @@ def _get_measured_stored_gb_30d(
                 continue
             if dim == "storage":
                 result[RetentionDataTypeChoices.TRACES] = _q2(qty)
-            elif dim == "gateway_logs":
+            elif dim in ("gateway_logs", "gateway_logs_gb"):
                 result[RetentionDataTypeChoices.GATEWAY_LOGS] = _q2(qty)
     except Exception:
         pass
@@ -882,9 +882,9 @@ def apply_retention_change(
     # storage changes take effect immediately without waiting for periodic sync.
     if proposed_gw_mode is not None:
         try:
-            from agentcc.services.config_push import push_org_config
+            from agentcc.services.config_push import push_active_org_config
 
-            push_org_config(str(organization.pk))
+            push_active_org_config(str(organization.pk))
         except Exception:
             logger.warning(
                 "retention_gateway_config_push_failed",

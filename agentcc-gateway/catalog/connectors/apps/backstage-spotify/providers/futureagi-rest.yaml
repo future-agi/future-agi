@@ -1,7 +1,7 @@
 schema: "connector-manifest/v1#provider"
 app: "backstage-spotify"
 id: "futureagi-rest"
-version: "1.0.0"
+version: "2.0.0"
 kind: "rest"
 publisher: "futureagi"
 vendorStatus:
@@ -23,6 +23,18 @@ auth:
       secret: true
       label: "Backstage API key"
       help: "API credential from your Backstage developer settings."
+      helpUrl: "https://backstage.io/docs/features/software-catalog/software-catalog-api/"
+    - in: "header"
+      name: "X-Backstage-URL"
+      secret: false
+      source: "customer"
+      kind: "host_selector"
+      hosts:
+        - "backstage.io"
+      hostMatch: "subdomain"
+      placeholder: "https://portal.backstage.io"
+      label: "Backstage instance URL"
+      help: "Your Backstage portal base URL, e.g. https://portal.backstage.io."
       helpUrl: "https://backstage.io/docs/features/software-catalog/software-catalog-api/"
   verify:
     tool: "list_bs_entities"

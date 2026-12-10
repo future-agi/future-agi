@@ -55,6 +55,7 @@ type Plugin struct {
 
 	unpricedWarned      sync.Map     // model -> struct{}: models already warned about
 	unpricedWarnedCount atomic.Int32 // size of unpricedWarned, for the cap
+	unpricedAlertCount  atomic.Int64 // total requests hitting cost_source=unpriced in budget metering
 
 	// seedPending is set from RequireSpendSeed until MarkSpendSeeded: the
 	// start-up spend seed has not read the recorded spend yet, so every
@@ -1061,13 +1062,24 @@ func (p *Plugin) calculateCost(rc *models.RequestContext) float64 {
 	return cost
 }
 
-// warnUnpriced logs, once per model, that spend for the model cannot be
-// metered. Returning a silent zero here is what let budgets pass unpriced
-// traffic without any sign that they were not counting it. Budgets price from
-// their own table, not the model database the cost plugin reads, so the hint
-// names both keys: setting only one leaves the other gap open.
+// UnpricedAlertCount returns the total number of requests with token usage
+// that fell through budget metering with cost_source=unpriced (OME-1479).
+func (p *Plugin) UnpricedAlertCount() int64 {
+	return p.unpricedAlertCount.Load()
+}
+
+// warnUnpriced records an unpriced-model budget alert counter on every hit
+// and logs once per model that spend for the model cannot be metered.
+// Returning a silent zero here is what let budgets pass unpriced traffic
+// without any sign that they were not counting it. Budgets price from their
+// own table, not the model database the cost plugin reads, so the hint names
+// both keys: setting only one leaves the other gap open.
 func (p *Plugin) warnUnpriced(rc *models.RequestContext, model string) {
-	if !p.enabled || p.unpricedWarnedCount.Load() >= maxUnpricedWarnings {
+	if !p.enabled {
+		return
+	}
+	p.unpricedAlertCount.Add(1)
+	if p.unpricedWarnedCount.Load() >= maxUnpricedWarnings {
 		return
 	}
 	if _, seen := p.unpricedWarned.LoadOrStore(model, struct{}{}); seen {
@@ -1075,6 +1087,8 @@ func (p *Plugin) warnUnpriced(rc *models.RequestContext, model string) {
 	}
 	p.unpricedWarnedCount.Add(1)
 	slog.Warn("budget: no pricing for model; its requests are not counted against any budget",
+		"alert", "budget_cost_source_unpriced",
+		"cost_source", string(models.CostSourceUnpriced),
 		"model", model,
 		"provider", rc.Provider,
 		"request_id", rc.RequestID,

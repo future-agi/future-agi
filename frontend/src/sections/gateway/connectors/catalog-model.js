@@ -107,14 +107,17 @@ export function isManagedVendorReady(
   ) {
     return false;
   }
+  const explicitReady =
+    provider?.managed_ready === true ||
+    provider?.credential?.managed_ready === true ||
+    (provider?.connect?.served === true &&
+      provider?.connect?.state === "ready");
   if (!managedInstantEnabled) {
-    return (
-      provider?.connect?.served === true ||
-      provider?.managed_ready === true ||
-      provider?.credential?.managed_ready === true
-    );
+    return provider?.connect?.served === true && explicitReady;
   }
-  return true;
+  // Never treat omitted readiness as ready (OME-1440): require an affirmative
+  // managed_ready or connect.state === "ready" signal from the backend.
+  return explicitReady;
 }
 
 function connectable(
@@ -947,15 +950,12 @@ export function isOneClickOAuthProvider(provider) {
   if (provider?.one_click_ready === false) return false;
   const connect = provider?.connect;
   if (!connect || typeof connect !== "object" || Array.isArray(connect)) {
-    // Live catalog cards always attach `connect`; absent `connect` only occurs
-    // in minimal fixtures where the parent app's `supports_one_click_oauth`
-    // flag (checked in `isOAuthApp`) governs readiness.
-    return true;
+    return false;
   }
   if (connect.served === false) return false;
   if (connect.one_click_ready === false) return false;
   if (connect.own_app?.required === true) return false;
-  if (connect.state === "registration_required") return false;
+  if (connect.state !== "ready") return false;
   return connect.one_click_ready === true || connect.served === true;
 }
 

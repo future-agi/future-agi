@@ -14,8 +14,19 @@ import ToolRouterDrawer from "./ToolRouterDrawer";
 
 vi.mock("src/utils/axios", () => ({
   default: {
+    get: vi.fn(),
     post: vi.fn(),
   },
+}));
+
+vi.mock("../../mcp/hooks/useMCPReleaseFeatures", () => ({
+  useMCPReleaseFeatures: () => ({
+    catalog: true,
+    credentialVault: true,
+    virtualServers: true,
+    shown: { catalog: true, credentialVault: true, virtualServers: true },
+    off: { catalog: false, credentialVault: false, virtualServers: false },
+  }),
 }));
 
 beforeEach(() => {
@@ -62,17 +73,18 @@ describe("Dynamic BM25-IDF Tool Router & Virtual MCP Bundle Builder", () => {
     ).toBe(false);
     expect(res.tokenReductionPct).toBeGreaterThanOrEqual(99.9);
 
-    // Tenant-specific REST apps with host_selector (Okta, Jira) are now reachable (OME-1436)
+    // Tenant-specific REST apps with host_selector (Okta, Jira, Akeneo) are now reachable (OME-1436 / OME-1686)
     const oktaRes = routeCatalogTools("list okta users", { topK: 5 });
     expect(oktaRes.matches.some((m) => m.connector === "okta")).toBe(true);
     const jiraRes = routeCatalogTools("get jira myself", { topK: 5 });
     expect(jiraRes.matches.some((m) => m.connector === "jira")).toBe(true);
+    const akeneoRes = routeCatalogTools("akeneo products", { topK: 5 });
+    expect(akeneoRes.matches.some((m) => m.connector === "akeneo")).toBe(true);
 
     // Dead hosts AND the 80 unserved vendor_mcp-only apps are excluded from REST routing (OME-1433)
     for (const [query, blocked] of [
       ["marketo leads programs", "marketo"],
       ["clarifai inference", "clarifai"],
-      ["akeneo products", "akeneo"],
       ["create a GitHub pull request", "github"],
       ["issue a Stripe payment refund", "stripe"],
       ["post a message to a Slack channel", "slack"],
@@ -82,14 +94,19 @@ describe("Dynamic BM25-IDF Tool Router & Virtual MCP Bundle Builder", () => {
     }
   });
 
-  it("persists Virtual MCP bundles to /agentcc/connectors/virtual-bundles/ and binds config to /mcp/v/<slug> (OME-1466)", async () => {
+  it("persists Virtual MCP bundles to /agentcc/connectors/virtual-bundles/ and binds config to returned /mcp/v/<slug> (OME-1466)", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
     axios.post.mockResolvedValue({
       data: {
         status: true,
         result: {
-          slug: "ops-bundle",
+          slug: "ops-bundle-srv",
           virtual_server_id: "vs-ops-bundle",
-          endpoint_path: "/mcp/v/ops-bundle",
+          endpoint_path: "/mcp/v/ops-bundle-srv",
           members: ["aws-s3", "aws-lambda"],
           mode: "search",
           require_approval_for_write: true,
@@ -141,7 +158,7 @@ describe("Dynamic BM25-IDF Tool Router & Virtual MCP Bundle Builder", () => {
     expect(screen.getByTestId("copy-virtual-mcp-config")).toBeDisabled();
     expect(screen.getByTestId("virtual-mcp-unsaved-banner")).toBeInTheDocument();
 
-    // Change bundle name to "Ops Bundle" and click Save
+    // Change bundle name to "Ops Bundle" (requests slug "ops-bundle", backend returns "ops-bundle-srv")
     fireEvent.change(screen.getByLabelText("Virtual MCP bundle name"), {
       target: { value: "Ops Bundle" },
     });
@@ -161,12 +178,20 @@ describe("Dynamic BM25-IDF Tool Router & Virtual MCP Bundle Builder", () => {
     });
 
     expect(await screen.findByTestId("virtual-mcp-saved-banner")).toHaveTextContent(
-      "/mcp/v/ops-bundle",
+      "/mcp/v/ops-bundle-srv",
     );
     expect(screen.getByTestId("virtual-mcp-config")).toHaveTextContent(
-      "https://gw.example.com/mcp/v/ops-bundle",
+      "https://gw.example.com/mcp/v/ops-bundle-srv",
     );
-    expect(screen.getByTestId("copy-virtual-mcp-config")).toBeEnabled();
+    const copyBtn = screen.getByTestId("copy-virtual-mcp-config");
+    expect(copyBtn).toBeEnabled();
+
+    // Clicking Copy writes the exact backend-returned /mcp/v/ops-bundle-srv config to clipboard
+    fireEvent.click(copyBtn);
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    expect(writeText.mock.calls[0][0]).toContain(
+      "https://gw.example.com/mcp/v/ops-bundle-srv",
+    );
 
     // Toggling write-approval switch marks the bundle unsaved again until re-saved
     fireEvent.click(
@@ -174,6 +199,74 @@ describe("Dynamic BM25-IDF Tool Router & Virtual MCP Bundle Builder", () => {
     );
     expect(screen.getByTestId("copy-virtual-mcp-config")).toBeDisabled();
     expect(screen.getByTestId("virtual-mcp-unsaved-banner")).toBeInTheDocument();
+  });
+
+  it("refuses Copy and avoids enforced claim on unsynced save, and shows preview-only state when virtual servers are disabled (OME-1466)", async () => {
+    axios.post.mockResolvedValue({
+      data: {
+        status: true,
+        result: {
+          slug: "enterprise-agent-bundle",
+          endpoint_path: "/mcp/v/enterprise-agent-bundle",
+          members: ["aws-s3"],
+          mode: "search",
+          require_approval_for_write: true,
+          version: 5,
+          gateway_synced: false,
+          gateway_warning: "Gateway offline",
+        },
+      },
+    });
+    const apps = [
+      {
+        id: "aws-s3",
+        name: "AWS S3",
+        servers: [{ server_id: "aws-s3", catalog_ref: "aws-s3/futureagi-rest@1.0.0", connected: true }],
+        providers: [{ id: "futureagi-rest", tier: "listed", tools: [{ name: "list_buckets" }] }],
+      },
+    ];
+    const { unmount } = renderMcp(
+      <ToolRouterDrawer
+        open
+        onClose={vi.fn()}
+        gatewayId="gw-1"
+        baseUrl="https://gw.example.com/v1"
+        apps={apps}
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("tab", { name: /Virtual MCP bundle builder/i }),
+    );
+    fireEvent.click(screen.getByTestId("save-virtual-mcp-bundle"));
+    const banner = await screen.findByTestId("virtual-mcp-saved-banner");
+    expect(banner).not.toHaveTextContent(/\benforced\b/i);
+    expect(banner).toHaveTextContent(/pending gateway sync/i);
+    expect(screen.getByTestId("copy-virtual-mcp-config")).toBeDisabled();
+    unmount();
+
+    // When virtual servers are disabled, drawer must show preview/not-enforced,
+    // hide the approval switch, and disable Save + Copy.
+    renderMcp(
+      <ToolRouterDrawer
+        open
+        onClose={vi.fn()}
+        gatewayId="gw-1"
+        baseUrl="https://gw.example.com/v1"
+        apps={apps}
+        virtualServersEnabled={false}
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("tab", { name: /Virtual MCP bundle builder/i }),
+    );
+    expect(screen.getByTestId("virtual-mcp-preview-banner")).toHaveTextContent(
+      /Preview only.*not mounted or enforced/i,
+    );
+    expect(
+      screen.queryByLabelText("Require human approval for write and destructive tools"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId("save-virtual-mcp-bundle")).toBeDisabled();
+    expect(screen.getByTestId("copy-virtual-mcp-config")).toBeDisabled();
   });
 
   it("uses live served catalog counts when apps are provided and only mentions verified when verified > 0", () => {

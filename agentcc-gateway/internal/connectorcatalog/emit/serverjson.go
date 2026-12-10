@@ -94,7 +94,7 @@ func ServerJSONLeftOutServers(cat *manifest.Catalog) []ServerJSONLeftOut {
 	var out []ServerJSONLeftOut
 	for _, a := range cat.Apps {
 		for _, p := range a.Providers {
-			if p.Kind != manifest.KindREST {
+			if p.Kind != manifest.KindREST || p.Auth.Kind == manifest.AuthManagedVendor {
 				continue
 			}
 			if reason := serverJSONLeftOutReason(p, RuntimeServesProtectedResourceMetadata); reason != "" {
@@ -123,7 +123,7 @@ func serverJSONFiles(cat *manifest.Catalog, meta Meta, runtimePRM bool) (Files, 
 	for _, a := range cat.Apps {
 		var rest []*manifest.Provider
 		for _, p := range a.Providers {
-			if p.Kind == manifest.KindREST {
+			if p.Kind == manifest.KindREST && p.Auth.Kind != manifest.AuthManagedVendor {
 				rest = append(rest, p)
 			}
 		}

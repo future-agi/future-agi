@@ -606,20 +606,24 @@ describe("settings routes", () => {
     expect(findChildRoute(settings, "falcon-ai-connectors")).toBeUndefined();
   });
 
-  // Connectors' address is "connectors"; the old "falcon-ai-connectors"
-  // address sends saved links there. Both follow the same Falcon AI answer.
-  it("serves Connectors at its address and sends the old address there", () => {
+  // Retired Settings connector addresses redirect cleanly to Gateway > Connectors (OME-1464).
+  it("redirects retired Settings connector addresses to Gateway Connectors", () => {
     const { routes, settings } = settingsOf({
       isCloud: true,
       falconAI: "allowed",
     });
-    expect(findChildRoute(settings, "connectors")).toBeTruthy();
+    const connectorsRoute = findChildRoute(settings, "connectors");
+    expect(connectorsRoute).toBeTruthy();
     expect(matchedPath(routes, "/dashboard/settings/connectors")).toBe(
       "dashboard/settings/connectors",
     );
+    expect(connectorsRoute.element.type).toBe(Navigate);
+    expect(connectorsRoute.element.props.to).toBe(
+      "/dashboard/gateway/connectors",
+    );
     const oldAddress = findChildRoute(settings, "falcon-ai-connectors");
     expect(oldAddress.element.type).toBe(Navigate);
-    expect(oldAddress.element.props.to).toBe("/dashboard/settings/connectors");
+    expect(oldAddress.element.props.to).toBe("/dashboard/gateway/connectors");
   });
 
   it("has no Connectors address where the deployment does not allow Falcon AI", () => {

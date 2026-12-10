@@ -99,7 +99,7 @@ var stringDefs = map[string]stringDef{
 	"toolsSource":          enum(ToolsUpstreamMCP, ToolsOperations, ToolsPartner),
 	"posture":              enum(PostureAuto, PostureAsk, PostureDeny),
 	"httpMethod":           enum("GET", "POST", "PUT", "PATCH", "DELETE"),
-	"pricingModel":         enum("free", "vendor_plan", "vendor_metered", "partner_metered"),
+	"pricingModel":         enum("free", "vendor_plan", "vendor_metered", "partner_metered", "futureagi_managed"),
 	"tier":                 enum("listed", "verified", "optimized"),
 	"conformanceLevel":     enum("L0", "L1", "L2", "L3", "L4", "L5"),
 	"specFormat":           enum("openapi-3", "swagger-2", "postman-2.1", "google-discovery"),

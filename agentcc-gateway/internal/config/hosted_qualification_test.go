@@ -131,7 +131,33 @@ func TestHostedQualificationAllowlistShipsReleaseRecords(t *testing.T) {
 		t.Fatalf("shipped qualification allowlist must cover both mcp and tools, got %v", surfaces)
 	}
 
-	t.Run("hosted mcp, managed servers, tools and triggers load out of the box with deployment environment", func(t *testing.T) {
+	t.Run("missing digests fail closed even with deployment environment set", func(t *testing.T) {
+		for _, tc := range []struct {
+			name  string
+			mcp   bool
+			tools bool
+			env   string
+			cloud string
+		}{
+			{name: "mcp missing digest with env", mcp: true, env: "production"},
+			{name: "tools missing digest with env", tools: true, env: "staging"},
+			{name: "mcp and tools missing digest with CLOUD_DEPLOYMENT", mcp: true, tools: true, cloud: "US"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				text := qualFixture(t, tc.mcp, tc.tools)
+				t.Setenv("AGENTCC_MCP_STATE_KEYS", strings.Repeat("k", 40))
+				t.Setenv(EnvDeploymentEnvironment, tc.env)
+				t.Setenv("CLOUD_DEPLOYMENT", tc.cloud)
+				t.Setenv(EnvHostedMCPQualification, "")
+				t.Setenv(EnvHostedToolsQualification, "")
+				if err := loadHostedFixture(t, text); err == nil {
+					t.Fatal("hosted profile admitted surface without an operator-supplied qualification digest")
+				}
+			})
+		}
+	})
+
+	t.Run("hosted mcp, managed servers, tools and triggers load with explicit release digests", func(t *testing.T) {
 		text := qualFixture(t, true, true)
 		text = strings.Replace(
 			text,
@@ -141,44 +167,50 @@ func TestHostedQualificationAllowlistShipsReleaseRecords(t *testing.T) {
 		)
 		text += "admin: {trigger_admin_token_sha256: " + triggerTestDigest + "}\n"
 		t.Setenv("AGENTCC_MCP_STATE_KEYS", strings.Repeat("k", 40))
-		t.Setenv(EnvDeploymentEnvironment, "production")
-		t.Setenv(EnvHostedMCPQualification, "")
-		t.Setenv(EnvHostedToolsQualification, "")
-		if err := loadHostedFixture(t, text); err != nil {
-			t.Fatalf("hosted profile refused MCP/tools/triggers with shipped qualification: %v", err)
-		}
-	})
-
-	t.Run("hosted mcp and tools load with explicit release digests", func(t *testing.T) {
-		text := qualFixture(t, true, true)
-		t.Setenv("AGENTCC_MCP_STATE_KEYS", strings.Repeat("k", 40))
 		t.Setenv(EnvDeploymentEnvironment, "staging")
 		t.Setenv(EnvHostedMCPQualification, DefaultHostedMCPQualificationDigest)
 		t.Setenv(EnvHostedToolsQualification, DefaultHostedToolsQualificationDigest)
 		if err := loadHostedFixture(t, text); err != nil {
-			t.Fatalf("hosted profile refused explicit shipped digests: %v", err)
+			t.Fatalf("hosted profile refused MCP/tools/triggers with explicit shipped digests: %v", err)
 		}
 	})
 
-	t.Run("CLOUD_DEPLOYMENT infers deployment environment", func(t *testing.T) {
+	t.Run("CLOUD_DEPLOYMENT infers deployment environment when explicit digests are supplied", func(t *testing.T) {
 		text := qualFixture(t, true, true)
 		t.Setenv("AGENTCC_MCP_STATE_KEYS", strings.Repeat("k", 40))
 		t.Setenv(EnvDeploymentEnvironment, "")
 		t.Setenv("CLOUD_DEPLOYMENT", "US")
-		t.Setenv(EnvHostedMCPQualification, "")
-		t.Setenv(EnvHostedToolsQualification, "")
+		t.Setenv(EnvHostedMCPQualification, DefaultHostedMCPQualificationDigest)
+		t.Setenv(EnvHostedToolsQualification, DefaultHostedToolsQualificationDigest)
 		if err := loadHostedFixture(t, text); err != nil {
-			t.Fatalf("hosted profile refused MCP/tools under CLOUD_DEPLOYMENT=US: %v", err)
+			t.Fatalf("hosted profile refused MCP/tools under CLOUD_DEPLOYMENT=US with explicit digests: %v", err)
 		}
 	})
 
-	t.Run("explicit invalid digest still fails closed", func(t *testing.T) {
-		text := qualFixture(t, true, false)
-		t.Setenv("AGENTCC_MCP_STATE_KEYS", strings.Repeat("k", 40))
-		t.Setenv(EnvDeploymentEnvironment, "production")
-		t.Setenv(EnvHostedMCPQualification, testDigestA)
-		if err := loadHostedFixture(t, text); err == nil {
-			t.Fatal("hosted profile accepted unknown explicit digest")
+	t.Run("wrong digest, wrong surface, and unknown environment fail closed", func(t *testing.T) {
+		for _, tc := range []struct {
+			name       string
+			mcp, tools bool
+			mcpDigest  string
+			toolDigest string
+			env        string
+		}{
+			{name: "unknown digest", mcp: true, mcpDigest: testDigestA, env: "production"},
+			{name: "tools digest supplied for mcp", mcp: true, mcpDigest: DefaultHostedToolsQualificationDigest, env: "staging"},
+			{name: "mcp digest supplied for tools", tools: true, toolDigest: DefaultHostedMCPQualificationDigest, env: "staging"},
+			{name: "unknown environment", mcp: true, mcpDigest: DefaultHostedMCPQualificationDigest, env: "moon"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				text := qualFixture(t, tc.mcp, tc.tools)
+				t.Setenv("AGENTCC_MCP_STATE_KEYS", strings.Repeat("k", 40))
+				t.Setenv(EnvDeploymentEnvironment, tc.env)
+				t.Setenv("CLOUD_DEPLOYMENT", "")
+				t.Setenv(EnvHostedMCPQualification, tc.mcpDigest)
+				t.Setenv(EnvHostedToolsQualification, tc.toolDigest)
+				if err := loadHostedFixture(t, text); err == nil {
+					t.Fatalf("hosted profile accepted invalid qualification (%s)", tc.name)
+				}
+			})
 		}
 	})
 }

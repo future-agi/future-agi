@@ -1,13 +1,13 @@
 schema: "connector-manifest/v1#app"
 id: "finix"
-version: "1.0.0"
+version: "1.0.1"
 name: "Finix"
 description: "Embedded payment processor and PayFac infrastructure for software platforms and marketplaces."
 vendor:
   name: "Finix"
   domains:
     - "finix.com"
-    - "sandbox-payments-api.com"
+    - "live-payments-api.com"
 eeCategory: "developer"
 group: "other"
 categories:

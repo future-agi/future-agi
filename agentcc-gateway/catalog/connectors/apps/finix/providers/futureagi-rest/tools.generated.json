@@ -35,7 +35,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://finix.sandbox-payments-api.com"
+        "x-origin": "https://finix.live-payments-api.com"
       },
       "response": {
         "maxBytes": 65536
@@ -69,7 +69,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://finix.sandbox-payments-api.com",
+        "x-origin": "https://finix.live-payments-api.com",
         "required": [
           "finix_identity_id"
         ]
@@ -113,7 +113,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://finix.sandbox-payments-api.com",
+        "x-origin": "https://finix.live-payments-api.com",
         "required": [
           "entity"
         ]
@@ -161,7 +161,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://finix.sandbox-payments-api.com",
+        "x-origin": "https://finix.live-payments-api.com",
         "required": [
           "finix_identity_id"
         ]
@@ -196,7 +196,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://finix.sandbox-payments-api.com"
+        "x-origin": "https://finix.live-payments-api.com"
       },
       "response": {
         "maxBytes": 65536
@@ -226,7 +226,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://finix.sandbox-payments-api.com",
+        "x-origin": "https://finix.live-payments-api.com",
         "required": [
           "finix_instrument_id"
         ]
@@ -263,7 +263,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://finix.sandbox-payments-api.com",
+        "x-origin": "https://finix.live-payments-api.com",
         "required": [
           "identity",
           "type"
@@ -305,7 +305,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://finix.sandbox-payments-api.com",
+        "x-origin": "https://finix.live-payments-api.com",
         "required": [
           "finix_instrument_id"
         ]
@@ -344,7 +344,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://finix.sandbox-payments-api.com"
+        "x-origin": "https://finix.live-payments-api.com"
       },
       "response": {
         "maxBytes": 65536
@@ -378,7 +378,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://finix.sandbox-payments-api.com",
+        "x-origin": "https://finix.live-payments-api.com",
         "required": [
           "finix_transfer_id"
         ]
@@ -415,7 +415,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://finix.sandbox-payments-api.com",
+        "x-origin": "https://finix.live-payments-api.com",
         "required": [
           "query"
         ]
@@ -460,7 +460,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://finix.sandbox-payments-api.com",
+        "x-origin": "https://finix.live-payments-api.com",
         "required": [
           "amount",
           "currency",
@@ -511,7 +511,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://finix.sandbox-payments-api.com",
+        "x-origin": "https://finix.live-payments-api.com",
         "required": [
           "finix_transfer_id"
         ]
@@ -550,7 +550,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://finix.sandbox-payments-api.com"
+        "x-origin": "https://finix.live-payments-api.com"
       },
       "response": {
         "maxBytes": 65536
@@ -584,7 +584,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://finix.sandbox-payments-api.com",
+        "x-origin": "https://finix.live-payments-api.com",
         "required": [
           "finix_settlement_id"
         ]
@@ -621,7 +621,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://finix.sandbox-payments-api.com",
+        "x-origin": "https://finix.live-payments-api.com",
         "required": [
           "query"
         ]
@@ -658,7 +658,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://finix.sandbox-payments-api.com",
+        "x-origin": "https://finix.live-payments-api.com",
         "required": [
           "transfer_id"
         ]
@@ -695,7 +695,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://finix.sandbox-payments-api.com",
+        "x-origin": "https://finix.live-payments-api.com",
         "required": [
           "identity_id",
           "processor"

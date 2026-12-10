@@ -1,0 +1,703 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://openweathermap.org/api",
+    "sha256": "5d66dc743fdc27cec3aeb07b9de297db447c0c047ec8c853181b45f1269274cd"
+  },
+  "tools": [
+    {
+      "name": "list_owm_stations",
+      "title": "List OpenWeather owm stations",
+      "description": "Retrieve a paginated list of owm stations from OpenWeather.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/3.0/stations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum owm stations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openweathermap.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_owm_station",
+      "title": "Get OpenWeather owm station",
+      "description": "Fetch full details for one OpenWeather owm station by station_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/3.0/stations/{station_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "station_id": {
+            "type": "string",
+            "description": "OpenWeather owm station identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openweathermap.org",
+        "required": [
+          "station_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_owm_station",
+      "title": "Create OpenWeather owm station",
+      "description": "Create a new owm station record in OpenWeather.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/data/3.0/stations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "external_id": {
+            "type": "string",
+            "description": "Hardware weather station code"
+          },
+          "name": {
+            "type": "string",
+            "description": "Station display name"
+          },
+          "latitude": {
+            "type": "number",
+            "description": "Station latitude"
+          },
+          "longitude": {
+            "type": "number",
+            "description": "Station longitude"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openweathermap.org",
+        "required": [
+          "external_id",
+          "name",
+          "latitude",
+          "longitude"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_owm_station",
+      "title": "Update OpenWeather owm station",
+      "description": "Update fields on an existing OpenWeather owm station.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/data/3.0/stations/{station_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "station_id": {
+            "type": "string",
+            "description": "OpenWeather owm station identifier"
+          },
+          "external_id": {
+            "type": "string",
+            "description": "Hardware weather station code"
+          },
+          "name": {
+            "type": "string",
+            "description": "Station display name"
+          },
+          "latitude": {
+            "type": "number",
+            "description": "Station latitude"
+          },
+          "longitude": {
+            "type": "number",
+            "description": "Station longitude"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openweathermap.org",
+        "required": [
+          "station_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_owm_station",
+      "title": "Delete OpenWeather owm station",
+      "description": "Permanently delete a owm station from OpenWeather.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/data/3.0/stations/{station_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "station_id": {
+            "type": "string",
+            "description": "OpenWeather owm station identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openweathermap.org",
+        "required": [
+          "station_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_owm_triggers",
+      "title": "List OpenWeather owm triggers",
+      "description": "Retrieve a paginated list of owm triggers from OpenWeather.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/3.0/triggers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum owm triggers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openweathermap.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_owm_trigger",
+      "title": "Get OpenWeather owm trigger",
+      "description": "Fetch full details for one OpenWeather owm trigger by trigger_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/3.0/triggers/{trigger_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trigger_id": {
+            "type": "string",
+            "description": "OpenWeather owm trigger identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openweathermap.org",
+        "required": [
+          "trigger_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_owm_trigger",
+      "title": "Create OpenWeather owm trigger",
+      "description": "Create a new owm trigger record in OpenWeather.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/data/3.0/triggers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "time_period": {
+            "type": "object",
+            "description": "Start/end unix timestamps"
+          },
+          "conditions": {
+            "type": "array",
+            "description": "Temp, rain, or wind trigger rules",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openweathermap.org",
+        "required": [
+          "time_period",
+          "conditions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_owm_trigger",
+      "title": "Delete OpenWeather owm trigger",
+      "description": "Permanently delete a owm trigger from OpenWeather.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/data/3.0/triggers/{trigger_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trigger_id": {
+            "type": "string",
+            "description": "OpenWeather owm trigger identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openweathermap.org",
+        "required": [
+          "trigger_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_agro_polygons",
+      "title": "List OpenWeather agro polygons",
+      "description": "Retrieve a paginated list of agro polygons from OpenWeather.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/agro/1.0/polygons"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum agro polygons per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openweathermap.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_agro_polygon",
+      "title": "Get OpenWeather agro polygon",
+      "description": "Fetch full details for one OpenWeather agro polygon by poly_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/agro/1.0/polygons/{poly_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "poly_id": {
+            "type": "string",
+            "description": "OpenWeather agro polygon identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openweathermap.org",
+        "required": [
+          "poly_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_agro_polygon",
+      "title": "Create OpenWeather agro polygon",
+      "description": "Create a new agro polygon record in OpenWeather.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/agro/1.0/polygons"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Monitored crop field polygon"
+          },
+          "geo_json": {
+            "type": "object",
+            "description": "GeoJSON field boundary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openweathermap.org",
+        "required": [
+          "name",
+          "geo_json"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_agro_polygon",
+      "title": "Update OpenWeather agro polygon",
+      "description": "Update fields on an existing OpenWeather agro polygon.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/agro/1.0/polygons/{poly_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "poly_id": {
+            "type": "string",
+            "description": "OpenWeather agro polygon identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Monitored crop field polygon"
+          },
+          "geo_json": {
+            "type": "object",
+            "description": "GeoJSON field boundary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openweathermap.org",
+        "required": [
+          "poly_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_agro_polygon",
+      "title": "Delete OpenWeather agro polygon",
+      "description": "Permanently delete a agro polygon from OpenWeather.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/agro/1.0/polygons/{poly_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "poly_id": {
+            "type": "string",
+            "description": "OpenWeather agro polygon identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openweathermap.org",
+        "required": [
+          "poly_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_aqi_readings",
+      "title": "List OpenWeather aqi readings",
+      "description": "Retrieve a paginated list of aqi readings from OpenWeather.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/2.5/air_pollution"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aqi readings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openweathermap.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aqi_reading",
+      "title": "Get OpenWeather aqi reading",
+      "description": "Fetch full details for one OpenWeather aqi reading by aqi_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/2.5/air_pollution/{aqi_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "aqi_id": {
+            "type": "string",
+            "description": "OpenWeather aqi reading identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openweathermap.org",
+        "required": [
+          "aqi_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_aqi_readings",
+      "title": "Search OpenWeather aqi readings",
+      "description": "Search and filter OpenWeather aqi readings by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/2.5/air_pollution/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for aqi readings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openweathermap.org",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_onecall_weather",
+      "title": "Fetch OpenWeather One Call 3.0",
+      "description": "Retrieve current conditions, minutely rain, hourly, and 8-day forecast.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/3.0/onecall"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lat": {
+            "type": "number",
+            "description": "Target latitude"
+          },
+          "lon": {
+            "type": "number",
+            "description": "Target longitude"
+          },
+          "units": {
+            "type": "string",
+            "description": "metric or imperial"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openweathermap.org",
+        "required": [
+          "lat",
+          "lon"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_solar_irradiance",
+      "title": "Fetch OpenWeather solar irradiance",
+      "description": "Retrieve GHI, DNI, and DHI solar panel irradiance forecasts for a PV site.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/energy/1.0/solar/data"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lat": {
+            "type": "number",
+            "description": "Solar array latitude"
+          },
+          "lon": {
+            "type": "number",
+            "description": "Solar array longitude"
+          },
+          "date": {
+            "type": "string",
+            "description": "YYYY-MM-DD date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openweathermap.org",
+        "required": [
+          "lat",
+          "lon",
+          "date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

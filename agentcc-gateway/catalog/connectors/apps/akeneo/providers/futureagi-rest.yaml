@@ -1,7 +1,7 @@
 schema: "connector-manifest/v1#provider"
 app: "akeneo"
 id: "futureagi-rest"
-version: "1.0.0"
+version: "2.0.0"
 kind: "rest"
 publisher: "futureagi"
 vendorStatus:
@@ -23,6 +23,18 @@ auth:
       secret: true
       label: "Akeneo PIM API key"
       help: "API credential from your Akeneo PIM developer settings."
+      helpUrl: "https://api.akeneo.com/api-reference-index.html"
+    - in: "header"
+      name: "X-Akeneo-URL"
+      secret: false
+      source: "customer"
+      kind: "host_selector"
+      hosts:
+        - "akeneo.com"
+      hostMatch: "subdomain"
+      placeholder: "https://my-pim.cloud.akeneo.com"
+      label: "Akeneo PIM URL"
+      help: "Your Akeneo PIM instance URL, e.g. https://my-pim.cloud.akeneo.com."
       helpUrl: "https://api.akeneo.com/api-reference-index.html"
   verify:
     tool: "list_pim_products"

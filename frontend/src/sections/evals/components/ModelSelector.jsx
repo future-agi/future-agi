@@ -864,12 +864,39 @@ const ModelSelector = ({
   const effectiveMode = isJevModel ? "quick" : mode;
   const currentMode = MODES.find((m) => m.value === effectiveMode) || MODES[1];
 
-  // Fetch real MCP connectors from Falcon AI API. Falcon AI needs a
-  // license/plan; skip the call when locked so the 402 doesn't fire a
-  // snackbar.
+  // Fetch connected MCP connectors from Gateway Connectors catalog and active
+  // gateway MCP server registrations (OME-1464), rather than the retired Falcon
+  // Settings connectors endpoint. Skip when Falcon AI is locked so a 402
+  // doesn't fire a snackbar.
   const { data: connectorsData } = useInfiniteQuery({
-    queryKey: ["falcon-mcp-connectors"],
-    queryFn: () => axios.get(endpoints.falconAI.connectors),
+    queryKey: ["gateway-connected-connectors"],
+    queryFn: async () => {
+      const requests = [
+        axios.get(endpoints.gateway.connectorCatalog, {
+          params: { connected: "true", limit: 200 },
+        }),
+      ];
+      if (endpoints.gateway?.orgConfig?.active) {
+        requests.push(axios.get(endpoints.gateway.orgConfig.active));
+      }
+      const [catalogRes, orgConfigRes] = await Promise.allSettled(requests);
+      if (
+        catalogRes.status === "rejected" &&
+        orgConfigRes?.status !== "fulfilled"
+      ) {
+        throw catalogRes.reason;
+      }
+      return {
+        catalog:
+          catalogRes.status === "fulfilled" ? catalogRes.value?.data : null,
+        orgConfig:
+          orgConfigRes?.status === "fulfilled"
+            ? orgConfigRes.value?.data?.result?.config ||
+              orgConfigRes.value?.data?.config ||
+              null
+            : null,
+      };
+    },
     getNextPageParam: () => null,
     initialPageParam: 1,
     staleTime: 60000,
@@ -877,11 +904,54 @@ const ModelSelector = ({
   });
 
   const connectors = useMemo(() => {
-    const results =
-      connectorsData?.pages?.[0]?.data?.results ||
-      connectorsData?.pages?.[0]?.data ||
-      [];
-    return Array.isArray(results) ? results : [];
+    const page = connectorsData?.pages?.[0];
+    const catalogRaw =
+      page?.catalog?.results || page?.catalog || page?.data?.results || [];
+    const merged = [];
+    const seenIds = new Set();
+
+    if (Array.isArray(catalogRaw)) {
+      for (const item of catalogRaw) {
+        if (!item) continue;
+        if (Array.isArray(item.servers)) {
+          const primaryServer =
+            item.servers.find((s) => s?.connected) || item.servers[0];
+          const id = primaryServer?.server_id || item.id;
+          if (!id || seenIds.has(id)) continue;
+          seenIds.add(id);
+          for (const srv of item.servers) {
+            if (srv?.server_id) seenIds.add(srv.server_id);
+          }
+          merged.push({
+            id,
+            name: item.name || item.id,
+            is_verified: Boolean(item.connected ?? primaryServer?.connected),
+            source: "gateway",
+          });
+        } else if (item.id && !seenIds.has(item.id)) {
+          seenIds.add(item.id);
+          merged.push(item);
+        }
+      }
+    }
+
+    const customServers = page?.orgConfig?.mcp?.servers;
+    if (customServers && typeof customServers === "object") {
+      for (const [serverId, cfg] of Object.entries(customServers)) {
+        if (!serverId || seenIds.has(serverId) || cfg?.enabled === false) {
+          continue;
+        }
+        seenIds.add(serverId);
+        merged.push({
+          id: serverId,
+          name: cfg?.name || cfg?.display_name || serverId,
+          is_verified: true,
+          source: "gateway",
+        });
+      }
+    }
+
+    return merged;
   }, [connectorsData]);
 
   const {

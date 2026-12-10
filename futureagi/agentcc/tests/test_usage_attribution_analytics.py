@@ -900,6 +900,97 @@ def test_mcp_analytics_honors_gateway_id_and_emits_hourly_buckets():
     assert r_gw3.data["buckets"] == []
 
 
+def test_mcp_ingestion_retains_physical_gateway_id_without_double_counting():
+    """OME-1467: Physical gateway_id flows through mcp_tool_call_ingestion into
+    evidence and isolates per-gateway counts, buckets, and p95 without default
+    fallback double-counting virtual-server rows."""
+    from accounts.models import Organization
+    from agentcc.services import mcp_tool_call_ingestion as ingestion
+
+    now = timezone.now()
+    org = Organization(id="00000000-0000-0000-0000-000000000001")
+
+    def _ingested_row(idx, *, gateway_id, virtual_server_id, server_id, tool, latency_ms, mins_ago):
+        started = now - timedelta(minutes=mins_ago)
+        rec = {
+            "event_id": f"evt-{idx}",
+            "org_id": "org-1",
+            "tool_call_id": f"tc-{idx}",
+            "request_id": f"req-{idx}",
+            "ts_ms": int(started.timestamp() * 1000),
+            "started_at": started.isoformat(),
+            "server_id": server_id,
+            "virtual_server_id": virtual_server_id,
+            "tool": tool,
+            "api_key_id": "k1",
+            "user_id": "u1",
+            "client_id": "cursor",
+            "outcome": "success",
+            "latency_ms": latency_ms,
+            **({"gateway_id": gateway_id} if gateway_id else {}),
+        }
+        obj = ingestion._row(f"evt-{idx}", org, rec)
+        assert obj is not None
+        return {
+            "id": idx,
+            "organization_id": "org-1",
+            "started_at": obj.started_at,
+            "ts_ms": obj.ts_ms,
+            "server_id": obj.server_id,
+            "virtual_server_id": obj.virtual_server_id,
+            "tool": obj.tool,
+            "api_key_id": obj.api_key_id,
+            "user_id": obj.user_id,
+            "client_id": obj.client_id,
+            "billing_mode": obj.billing_mode,
+            "credential_type": obj.credential_type,
+            "billed_cost_micros": obj.billed_cost_micros,
+            "outcome": obj.outcome,
+            "denied_by": obj.denied_by,
+            "is_error": obj.is_error,
+            "error_code": obj.error_code,
+            "guardrail": obj.guardrail,
+            "latency_ms": obj.latency_ms,
+            "credential_source": obj.credential_source,
+            "evidence": obj.evidence,
+        }
+
+    rows = [
+        _ingested_row(1, gateway_id="gw-alpha", virtual_server_id="vs-shared", server_id="slack", tool="post", latency_ms=50, mins_ago=10),
+        _ingested_row(2, gateway_id="gw-alpha", virtual_server_id="vs-shared", server_id="slack", tool="post", latency_ms=100, mins_ago=20),
+        _ingested_row(3, gateway_id="gw-alpha", virtual_server_id="vs-shared", server_id="slack", tool="post", latency_ms=200, mins_ago=30),
+        _ingested_row(4, gateway_id="gw-beta", virtual_server_id="vs-shared", server_id="github", tool="pr", latency_ms=400, mins_ago=15),
+        _ingested_row(5, gateway_id="gw-beta", virtual_server_id="vs-shared", server_id="github", tool="pr", latency_ms=900, mins_ago=25),
+        # Virtual-server row with empty gateway_id must NOT leak into "default"
+        _ingested_row(6, gateway_id="", virtual_server_id="vs-named-only", server_id="linear", tool="list", latency_ms=150, mins_ago=5),
+    ]
+    assert rows[0]["evidence"]["gateway_id"] == "gw-alpha"
+    assert rows[3]["evidence"]["gateway_id"] == "gw-beta"
+
+    with (
+        patch("agentcc.views.mcp_analytics.AgentccToolCall.objects", _FakeQuerySet(rows)),
+        patch("agentcc.views.mcp_analytics._credential_scopes_for_org", return_value={}),
+        patch("agentcc.views.mcp_analytics.resolve_api_keys", return_value={}),
+        patch("agentcc.views.mcp_analytics.resolve_users", return_value={}),
+    ):
+        r_alpha = _dispatch_mcp(_make_request("/gateways/gw-alpha/mcp-analytics/?range=7d"))
+        r_beta = _dispatch_mcp(_make_request("/gateways/gw-beta/mcp-analytics/?range=7d"))
+        r_default = _dispatch_mcp(_make_request("/gateways/default/mcp-analytics/?range=7d"))
+        r_all = _dispatch_mcp(_make_request("/mcp/analytics/?range=7d"))
+
+    assert r_alpha.data["summary"]["total_calls"] == 3
+    assert r_alpha.data["summary"]["p95_latency_ms"] == 200
+    assert sum(b["total_calls"] for b in r_alpha.data["buckets"]) == 3
+
+    assert r_beta.data["summary"]["total_calls"] == 2
+    assert r_beta.data["summary"]["p95_latency_ms"] == 900
+    assert sum(b["total_calls"] for b in r_beta.data["buckets"]) == 2
+
+    # default must NOT double-count gw-alpha, gw-beta, or vs-named-only
+    assert r_default.data["summary"]["total_calls"] == 0
+    assert r_all.data["summary"]["total_calls"] == 6
+
+
 # ===========================================================================
 # 5. MCPToolCallListView Filters (`connector_id`, `server_id`, `api_key_id`, `user_id`)
 # ===========================================================================

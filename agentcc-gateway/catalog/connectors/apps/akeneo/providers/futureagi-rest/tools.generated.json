@@ -31,7 +31,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.akeneo.com"
+        "x-origin": "https://cloud.akeneo.com"
       },
       "response": {
         "maxBytes": 65536
@@ -61,7 +61,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.akeneo.com",
+        "x-origin": "https://cloud.akeneo.com",
         "required": [
           "uuid"
         ]
@@ -105,7 +105,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.akeneo.com",
+        "x-origin": "https://cloud.akeneo.com",
         "required": [
           "family",
           "values"
@@ -154,7 +154,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.akeneo.com",
+        "x-origin": "https://cloud.akeneo.com",
         "required": [
           "uuid"
         ]
@@ -187,7 +187,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.akeneo.com",
+        "x-origin": "https://cloud.akeneo.com",
         "required": [
           "uuid"
         ]
@@ -222,7 +222,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.akeneo.com"
+        "x-origin": "https://cloud.akeneo.com"
       },
       "response": {
         "maxBytes": 65536
@@ -252,7 +252,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.akeneo.com",
+        "x-origin": "https://cloud.akeneo.com",
         "required": [
           "family_code"
         ]
@@ -292,7 +292,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.akeneo.com",
+        "x-origin": "https://cloud.akeneo.com",
         "required": [
           "code",
           "attributes"
@@ -337,7 +337,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.akeneo.com",
+        "x-origin": "https://cloud.akeneo.com",
         "required": [
           "family_code"
         ]
@@ -372,7 +372,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.akeneo.com"
+        "x-origin": "https://cloud.akeneo.com"
       },
       "response": {
         "maxBytes": 65536
@@ -402,7 +402,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.akeneo.com",
+        "x-origin": "https://cloud.akeneo.com",
         "required": [
           "attribute_code"
         ]
@@ -439,7 +439,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.akeneo.com",
+        "x-origin": "https://cloud.akeneo.com",
         "required": [
           "code",
           "type"
@@ -481,7 +481,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.akeneo.com",
+        "x-origin": "https://cloud.akeneo.com",
         "required": [
           "attribute_code"
         ]
@@ -516,7 +516,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.akeneo.com"
+        "x-origin": "https://cloud.akeneo.com"
       },
       "response": {
         "maxBytes": 65536
@@ -546,7 +546,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.akeneo.com",
+        "x-origin": "https://cloud.akeneo.com",
         "required": [
           "asset_family_code"
         ]
@@ -583,7 +583,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.akeneo.com",
+        "x-origin": "https://cloud.akeneo.com",
         "required": [
           "code"
         ]
@@ -616,7 +616,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.akeneo.com",
+        "x-origin": "https://cloud.akeneo.com",
         "required": [
           "asset_family_code"
         ]
@@ -652,7 +652,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.akeneo.com",
+        "x-origin": "https://cloud.akeneo.com",
         "required": [
           "products"
         ]
@@ -685,7 +685,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.akeneo.com",
+        "x-origin": "https://cloud.akeneo.com",
         "required": [
           "uuid"
         ]

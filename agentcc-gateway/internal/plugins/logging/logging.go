@@ -83,21 +83,30 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		return pipeline.ResultContinue()
 	}
 
-	// Gateway Log Storage OFF (ZDR passthrough): emit and ship zero request
-	// logs even when privacy.content_mode permits full request/response bodies.
-	if p.logStorageDisabled(rc) {
-		return pipeline.ResultContinue()
-	}
-
 	record := buildRecord(rc, p.cfg)
+	zdrOff := p.logStorageDisabled(rc)
 	content := p.contentMode(rc)
-	// A request refused while the gateway chose its provider is logged for
-	// the refusal only: no request or response body, whatever the mode.
-	includeBodies := content == models.ContentModeFull && !rc.Flags.RouteRefused
-	if rc.Flags.RouteRefused {
+	if zdrOff {
+		// Gateway Log Storage OFF (ZDR passthrough): never emit local traces or
+		// ship request/response bodies, headers, error text, guardrail quotes,
+		// or custom metadata. Only minimal body-free accounting metadata is
+		// flushed so Django can continue metering GATEWAY_REQUEST usage while
+		// persisting zero request-log rows.
+		content = models.ContentModeNone
+	}
+	// A request refused while the gateway chose its provider (or when Gateway
+	// Log Storage is OFF) carries no request or response body, whatever the mode.
+	includeBodies := !zdrOff && content == models.ContentModeFull && !rc.Flags.RouteRefused
+	if rc.Flags.RouteRefused || zdrOff {
 		record.RequestBody, record.ResponseBody = nil, nil
 		record.RequestBodyJSON, record.ResponseBodyJSON = nil, nil
 		record.RequestHeaders = nil
+	}
+	if zdrOff {
+		if record.Metadata == nil {
+			record.Metadata = map[string]string{}
+		}
+		record.Metadata["gateway_log_storage_mode"] = "off"
 	}
 
 	// An empty key_log_content only says the key sets no content mode. The
@@ -124,7 +133,9 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		delete(record.Metadata, guardrailWarningsMetadata)
 	}
 
-	p.emitter.Emit(record)
+	if !zdrOff {
+		p.emitter.Emit(record)
+	}
 
 	if p.flusher != nil {
 		p.flusher.EnqueueRequest(record, rc, LogEntryOptions{IncludeBodies: includeBodies, ContentMode: content})

@@ -70,6 +70,9 @@ func TestAnthropicDirectCertifiedPrices(t *testing.T) {
 		"claude-sonnet-5-5":        {true, 1000000, [4]int64{2000000, 10000000, 100000, 2500000}},
 		"claude-opus-5-5":          {true, 1000000, [4]int64{4000000, 20000000, 200000, 5000000}},
 		"claude-fable-5-2":         {true, 1000000, [4]int64{8000000, 40000000, 200000, 10000000}},
+		"claude-mythos-5":          {true, 1000000, [4]int64{10000000, 50000000, 1000000, 12500000}},
+		"claude-mythos-5-1":        {true, 1000000, [4]int64{10000000, 50000000, 250000, 12500000}},
+		"claude-mythos-5-2":        {true, 1000000, [4]int64{8000000, 40000000, 200000, 10000000}},
 	}
 	if len(card.Models) != len(want) {
 		t.Fatalf("models = %d, want %d", len(card.Models), len(want))
@@ -123,7 +126,7 @@ func TestAnthropicDirectCertifiedPrices(t *testing.T) {
 			}
 		})
 	}
-	if certifiedCount != 13 {
-		t.Errorf("certified rows = %d, want 13", certifiedCount)
+	if certifiedCount != 16 {
+		t.Errorf("certified rows = %d, want 16", certifiedCount)
 	}
 }

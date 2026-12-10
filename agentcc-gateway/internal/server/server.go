@@ -1360,6 +1360,15 @@ func (s *Server) configHandler(w http.ResponseWriter, r *http.Request) {
 			"batch":      s.delegated != nil && (!s.cfg.Cluster.Enabled || (s.delegated.Shared() && s.batchProcessor.Shared())),
 			"cluster":    s.cfg.Cluster.Enabled,
 		},
+		"mcp": map[string]interface{}{
+			"enabled":                 s.cfg.MCP.Enabled,
+			"virtual_servers_enabled": s.cfg.MCP.VirtualServersEnabled,
+			"catalog_enabled":         s.cfg.MCP.CatalogEnabled,
+			"managed_servers_count":   len(s.cfg.MCP.ManagedServers),
+		},
+		"tools": map[string]interface{}{
+			"enabled": s.cfg.Tools.Enabled,
+		},
 		"providers_count": s.registry.ProviderCount(),
 		"models_count":    len(s.cfg.ModelMap),
 		"plugins_count":   s.engine.PluginCount(),

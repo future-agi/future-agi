@@ -28,6 +28,7 @@ import { recordAppliedCatalogAdd } from "./useAppliedCatalogReadiness";
 import { withOAuthSwitchRead } from "./useMCPSwitch";
 import { mcpSwitch } from "../mcp-turn-on";
 import { enrichFallbackCatalogApp } from "../managed-pricing";
+import { registerCatalogHostSelectors } from "../tool-router-client";
 
 // The connector catalog API and the MCP credential vault. The
 // page reads every app the org can add or has added in one list and filters
@@ -39,7 +40,7 @@ const PAGE_SIZE = 200; // the API's largest page
 const MAX_PAGES = 50;
 const CATALOG_PAGE_CONCURRENCY = 6;
 
-async function fetchCatalog() {
+async function fetchCatalog({ onPartial, signal } = {}) {
   const fetchPage = async (page) => {
     const { data } = await axios.get(endpoints.gateway.connectorCatalog, {
       params: { limit: PAGE_SIZE, page },
@@ -48,29 +49,44 @@ async function fetchCatalog() {
   };
 
   const first = await fetchPage(1);
+  if (signal?.aborted) {
+    return { apps: [], catalog: first.catalog || null };
+  }
   const apps = [...(first.results || []).map(enrichFallbackCatalogApp)];
   let catalog = first.catalog || null;
+  registerCatalogHostSelectors(apps);
 
   if (!first.next) {
     return { apps, catalog };
   }
+
+  // Render page 1 immediately so the connectors grid clears "Loading apps..."
+  // as soon as the first page returns, then append pages 2..N progressively.
+  onPartial?.({ apps: [...apps], catalog });
 
   const totalPages = Number.isInteger(first.total_pages)
     ? Math.min(first.total_pages, MAX_PAGES)
     : 1;
 
   if (totalPages > 1) {
-    // W21-CON-013: Fetch remaining catalog pages in bounded parallel batches instead
-    // of 13+ sequential round-trips, while preserving exact page order.
+    // Fetch remaining catalog pages in bounded parallel batches while preserving
+    // exact page order and emitting progressive snapshots after each batch.
     const remainingPages = [];
     for (let p = 2; p <= totalPages; p += 1) remainingPages.push(p);
 
     for (let i = 0; i < remainingPages.length; i += CATALOG_PAGE_CONCURRENCY) {
+      if (signal?.aborted) break;
       const batch = remainingPages.slice(i, i + CATALOG_PAGE_CONCURRENCY);
       const responses = await Promise.all(batch.map((p) => fetchPage(p)));
+      if (signal?.aborted) break;
       for (const data of responses) {
-        apps.push(...(data.results || []).map(enrichFallbackCatalogApp));
+        const pageApps = (data.results || []).map(enrichFallbackCatalogApp);
+        apps.push(...pageApps);
+        registerCatalogHostSelectors(pageApps);
         catalog = data.catalog || catalog;
+      }
+      if (i + CATALOG_PAGE_CONCURRENCY < remainingPages.length) {
+        onPartial?.({ apps: [...apps], catalog });
       }
     }
     return { apps, catalog };
@@ -78,10 +94,15 @@ async function fetchCatalog() {
 
   // Fallback for cursor-only responses that omit `total_pages`.
   for (let page = 2; page <= MAX_PAGES; page += 1) {
+    if (signal?.aborted) break;
     const data = await fetchPage(page);
-    apps.push(...(data.results || []).map(enrichFallbackCatalogApp));
+    if (signal?.aborted) break;
+    const pageApps = (data.results || []).map(enrichFallbackCatalogApp);
+    apps.push(...pageApps);
+    registerCatalogHostSelectors(pageApps);
     catalog = data.catalog || catalog;
     if (!data.next || (Number.isInteger(data.total_pages) && page >= data.total_pages)) break;
+    onPartial?.({ apps: [...apps], catalog });
   }
   return { apps, catalog };
 }
@@ -101,24 +122,61 @@ export function useConnectorCatalog({
   // fails, as v1.56 did); a catalog switch that is off holds the read.
   const catalog = features.shown?.catalog ?? features.catalog;
   const requireFeature = useMCPReleaseGuard(gatewayId);
+  const queryKey = [
+    ...CATALOG_QUERY_KEY,
+    gatewayId,
+    catalog,
+    upstreamOAuth,
+    k2Apps,
+    ...(orgId || viewerId ? [orgId, viewerId] : []),
+  ];
+  const keySig = JSON.stringify(queryKey);
+  const [progressive, setProgressive] = useState(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    setProgressive(null);
+  }, [keySig]);
+
   const query = useQuery({
     // A capability change must not reuse a catalogue fetched while a feature was ON.
-    queryKey: [
-      ...CATALOG_QUERY_KEY,
-      gatewayId,
-      catalog,
-      upstreamOAuth,
-      k2Apps,
-      ...(orgId || viewerId ? [orgId, viewerId] : []),
-    ],
-    queryFn: () => {
+    queryKey,
+    queryFn: async ({ signal }) => {
       requireFeature("catalog", { read: true });
-      return fetchCatalog();
+      const result = await fetchCatalog({
+        signal,
+        onPartial: (snapshot) => {
+          if (mountedRef.current && !signal?.aborted) {
+            setProgressive({ keySig, data: snapshot });
+          }
+        },
+      });
+      if (mountedRef.current && !signal?.aborted) {
+        setProgressive(null);
+      }
+      return result;
     },
     staleTime: 30_000,
     enabled: enabled && catalog,
   });
-  return catalog && enabled ? query : { ...query, data: undefined };
+
+  if (!catalog || !enabled) {
+    return { ...query, data: undefined };
+  }
+  const partialData =
+    progressive && progressive.keySig === keySig ? progressive.data : undefined;
+  const data = query.data ?? partialData;
+  return {
+    ...query,
+    data,
+    isLoading: query.isLoading && !data,
+    isLoadingMore: Boolean(partialData && !query.data && query.isFetching),
+  };
 }
 
 // `awaitMCP`: the caller settles only once the organization's saved MCP

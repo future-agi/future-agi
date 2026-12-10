@@ -82,6 +82,12 @@ jobs:
         working-directory: agentcc-gateway
         run: test -z "$(gofmt -l internal/contracts/generated)"
 
+      - name: Verify bundled model pricing freshness and price cards (litellm.json & anthropic-direct)
+        working-directory: agentcc-gateway
+        run: |
+          go test -count=1 ./internal/modeldb/... -run "TestModelDBBundledFreshnessAndFrontierAgreement|TestFrontierCatalogCompletenessAndPricing"
+          go test -count=1 ./internal/catalog/... -run "TestBundledAnthropicDirectCardRolling60DayCIGate|TestAnthropicDirectCertifiedPrices"
+
       - name: Run gateway tests
         working-directory: agentcc-gateway
         run: make test

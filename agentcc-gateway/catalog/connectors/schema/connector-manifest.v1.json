@@ -255,7 +255,13 @@
     },
     "httpMethod": { "enum": ["GET", "POST", "PUT", "PATCH", "DELETE"] },
     "pricingModel": {
-      "enum": ["free", "vendor_plan", "vendor_metered", "partner_metered"]
+      "enum": [
+        "free",
+        "vendor_plan",
+        "vendor_metered",
+        "partner_metered",
+        "futureagi_managed"
+      ]
     },
     "tier": { "enum": ["listed", "verified", "optimized"] },
     "conformanceLevel": { "enum": ["L0", "L1", "L2", "L3", "L4", "L5"] },
@@ -958,8 +964,11 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 300,
-          "description": "An oauth2 or mcp_oauth provider's sign-in help, shown on its sign-in card and Configure OAuth panel: one or two short sentences, no promises, no URL. A key's help is on its credential part."
-        }
+          "description": "An oauth2, mcp_oauth, or managed_vendor provider's sign-in help, shown on its sign-in card and Configure OAuth panel: one or two short sentences, no promises, no URL. A key's help is on its credential part."
+        },
+        "managedBy": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "billingModel": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "requiresUserKey": { "type": "boolean" }
       },
       "allOf": [
         {
@@ -987,7 +996,15 @@
           "if": {
             "properties": { "kind": { "enum": ["oauth2", "mcp_oauth"] } }
           },
-          "else": { "properties": { "clientApproval": false, "help": false } }
+          "else": { "properties": { "clientApproval": false } }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": { "enum": ["oauth2", "mcp_oauth", "managed_vendor"] }
+            }
+          },
+          "else": { "properties": { "help": false } }
         }
       ]
     },
@@ -1430,6 +1447,7 @@
       "required": ["model"],
       "properties": {
         "model": { "$ref": "#/$defs/pricingModel" },
+        "billingModel": { "type": "string", "minLength": 1, "maxLength": 64 },
         "notes": { "type": "string", "minLength": 1, "maxLength": 200 },
         "source": { "$ref": "#/$defs/httpsUrl" }
       }

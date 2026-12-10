@@ -2190,9 +2190,13 @@ def estimate_call_cost(
             calculate_total_cost,
         )
 
-        amount = _to_decimal(
-            calculate_total_cost(model_name or "", usage).get("total_cost")
-        )
+        cost_info = calculate_total_cost(model_name or "", usage)
+        # Never size a managed hold from fabricated DEFAULT_FALLBACK_PRICING or
+        # custom display prices when the model is absent from the catalog (OME-1597).
+        if cost_info.get("pricing_source") == "available_models":
+            amount = _to_decimal(cost_info.get("total_cost"))
+        else:
+            amount = None
     except Exception:
         amount = None
     if amount is None or amount <= 0:
@@ -2203,9 +2207,9 @@ def estimate_call_cost(
 def cost_from_value_info(value_info: Any) -> Decimal | None:
     """``metadata.cost.total_cost`` of a RunPrompt ``value_info``.
 
-    A cost priced at a custom model's saved price (pricing_source
-    "custom_model") is a display price the organization set for its own
-    model; it is never a credits amount, so it is not read here.
+    A cost priced at a custom model's saved price (``custom_model``) or
+    unpriced fallback rates (``default`` / ``fallback``) is never a real
+    credits amount, so it is not read here.
     """
     if not isinstance(value_info, dict):
         return None
@@ -2214,7 +2218,7 @@ def cost_from_value_info(value_info: Any) -> Decimal | None:
         metadata = value_info
     cost = metadata.get("cost")
     if isinstance(cost, dict):
-        if cost.get("pricing_source") == "custom_model":
+        if cost.get("pricing_source") in ("custom_model", "default", "fallback"):
             return None
         cost = cost.get("total_cost")
     amount = _to_decimal(cost)
@@ -2255,11 +2259,11 @@ def cost_from_response(model_name: str | None, response: Any) -> Decimal | None:
             )
 
             priced_model = getattr(response, "model", None) or model_name or ""
-            amount = _to_decimal(
-                calculate_total_cost(priced_model, usage).get("total_cost")
-            )
-            if amount is not None and amount >= 0:
-                return amount
+            cost_info = calculate_total_cost(priced_model, usage)
+            if cost_info.get("pricing_source") == "available_models":
+                amount = _to_decimal(cost_info.get("total_cost"))
+                if amount is not None and amount >= 0:
+                    return amount
         except Exception:
             logger.warning("credit_cost_from_usage_failed", model=model_name)
     hidden = getattr(response, "_hidden_params", None)

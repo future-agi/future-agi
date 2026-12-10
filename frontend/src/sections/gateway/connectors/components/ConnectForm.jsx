@@ -1549,7 +1549,7 @@ export default function ConnectForm({
                   ? "Connecting…"
                   : turnsOn
                     ? CONNECT_AND_TURN_ON
-                    : `Continue with ${app.name}`
+                    : `Sign in with ${app.name}`
                 : takesKey && pending
                   ? step === "add"
                     ? "Connecting…"

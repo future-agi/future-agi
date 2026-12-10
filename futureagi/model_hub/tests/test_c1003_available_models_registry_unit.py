@@ -83,7 +83,7 @@ pytestmark = pytest.mark.unit
         ("xai/grok-4.6", "xai", 2.0, 6.0),
         ("xai/grok-4.5", "xai", 2.0, 6.0),
         # DeepSeek V4
-        ("deepseek/deepseek-v4.1-flash", "deepseek", 0.12, 0.48),
+        ("deepseek/deepseek-v4.1-flash", "deepseek", 0.3, 1.2),
         ("deepseek/deepseek-v4.1-flash-1017", "deepseek", 0.3, 1.2),
         ("deepseek/deepseek-v4-pro-0813", "deepseek", 1.32, 3.96),
         ("deepseek/deepseek-v4-flash-0731", "deepseek", 0.06, 0.18),
@@ -130,7 +130,7 @@ def test_flagship_models_present_in_catalog_with_accurate_pricing(
         ("moonshotai/kimi-k3", 3.0, 15.0),
         ("moonshotai/kimi-k3.1-pro", 0.253, 8.1),
         ("meta/muse-spark-1.3-contributor", 0.1, 0.2),
-        ("meta-llama/llama-4-maverick", 0.35, 1.0),
+        ("meta-llama/llama-4-maverick", 0.2, 0.696),
     ],
 )
 def test_upstream_vendor_ids_resolve_without_wrong_fuzzy_match(
@@ -439,3 +439,191 @@ def test_c0869_custom_model_lookup_validates_credentials_and_sets_provider():
 
     with pytest.raises(CustomModelCredentialError):
         litellm_credential_kwargs("gpt-6.2-astra", "sk-openai-val", None)
+
+
+# ---------------------------------------------------------------------------
+# 5. OME-1597: Exact pricing parity, 1% gateway drift gate, no cross-version
+#    prefix fallback, and credit_ledger_port display/hold/reconcile regression
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("model_id", "expected_in", "expected_out"),
+    [
+        ("gpt-4o-mini", 0.15, 0.60),
+        ("gpt-4o", 2.50, 10.00),
+        ("o3", 2.00, 8.00),
+        ("claude-sonnet-5", 2.00, 10.00),
+        ("gemini/gemini-3.6-flash", 0.75, 3.75),
+        ("command-r-plus", 2.50, 10.00),
+        ("command-r-plus-08-2024", 2.50, 10.00),
+        ("xai/grok-4.7", 2.00, 6.00),
+        ("gpt-6.2-sol", 2.00, 10.00),
+    ],
+)
+def test_ome1597_named_models_match_vendor_list_prices(model_id, expected_in, expected_out):
+    pricing = get_model_pricing(model_id)
+    assert pricing is not None
+    assert pricing["input_per_1M_tokens"] == pytest.approx(expected_in, rel=0.01)
+    assert pricing["output_per_1M_tokens"] == pytest.approx(expected_out, rel=0.01)
+
+    res = calculate_total_cost(
+        model_id,
+        {"prompt_tokens": 1_000_000, "completion_tokens": 1_000_000},
+    )
+    assert res["pricing_source"] == "available_models"
+    assert res["prompt_cost"] == pytest.approx(expected_in, rel=0.01)
+    assert res["completion_cost"] == pytest.approx(expected_out, rel=0.01)
+
+
+@pytest.mark.parametrize(
+    "unknown_id",
+    [
+        "grok-4.9",
+        "xai/grok-4.9",
+        "claude-sonnet-5-9",
+        "anthropic/claude-sonnet-5-9",
+        "deepseek-v4",
+        "deepseek/deepseek-v4",
+        "gpt-6.9-sol",
+        "gpt-4o-super",
+    ],
+)
+def test_ome1597_cross_version_unknown_models_return_none_never_neighbor_price(unknown_id):
+    assert get_model_pricing(unknown_id) is None
+    assert get_model_info(unknown_id) is None
+
+
+def test_ome1597_fa_available_models_prices_within_1pct_of_gateway_litellm_catalog():
+    """CI drift gate: every exact-matched model shared by FA AVAILABLE_MODELS
+    and gateway litellm.json must agree on input/output price within 1%.
+    """
+    import json
+    from pathlib import Path
+
+    litellm_path = (
+        Path(__file__).resolve().parents[3]
+        / "agentcc-gateway"
+        / "internal"
+        / "modeldb"
+        / "litellm.json"
+    )
+    assert litellm_path.exists(), f"missing gateway catalog at {litellm_path}"
+    gateway_db = json.loads(litellm_path.read_text(encoding="utf-8"))
+
+    drifts = []
+    checked = 0
+    for model in AVAILABLE_MODELS:
+        name = model.get("model_name")
+        pricing = model.get("pricing") or {}
+        in_fa = pricing.get("input_per_1M_tokens")
+        out_fa = pricing.get("output_per_1M_tokens")
+        if not name or in_fa is None or out_fa is None:
+            continue
+        gw = gateway_db.get(name)
+        if not isinstance(gw, dict):
+            continue
+        in_gw = gw.get("input_cost_per_token")
+        out_gw = gw.get("output_cost_per_token")
+        if in_gw is None or out_gw is None:
+            continue
+        in_gw_m = float(in_gw) * 1_000_000.0
+        out_gw_m = float(out_gw) * 1_000_000.0
+        if in_gw_m <= 0 and out_gw_m <= 0:
+            continue
+        checked += 1
+        in_err = abs(float(in_fa) - in_gw_m) / max(in_gw_m, 1e-9)
+        out_err = abs(float(out_fa) - out_gw_m) / max(out_gw_m, 1e-9)
+        if in_err > 0.01 or out_err > 0.01:
+            drifts.append(
+                f"{name}: FA=({in_fa}, {out_fa}) vs GW=({in_gw_m:.6g}, {out_gw_m:.6g})"
+            )
+
+    assert checked >= 200, f"expected >=200 shared models checked, got {checked}"
+    assert drifts == [], f"FA vs gateway price drift > 1%: {drifts[:10]}"
+
+
+def test_ome1597_credit_ledger_port_display_hold_and_reconciliation_for_known_and_mismatched_models():
+    """Verify display, hold sizing, provisional cost, and reconciliation across
+    both a known catalog model (gpt-4o-mini) and an unknown/mismatched model
+    (grok-4.9) with no gateway record.
+    """
+    from datetime import UTC, datetime
+    from decimal import Decimal
+
+    from model_hub.services import credit_ledger_port as clp
+
+    # 1. Known model: display, hold, and response cost all reflect list price ($0.15/$0.60 per 1M).
+    display_known = calculate_total_cost(
+        "gpt-4o-mini", {"prompt_tokens": 1000, "completion_tokens": 1000}
+    )
+    assert display_known["pricing_source"] == "available_models"
+    assert display_known["total_cost"] == pytest.approx(0.00075, rel=1e-6)
+
+    hold_known = clp.estimate_call_cost(
+        "gpt-4o-mini", [{"role": "user", "content": "hello world"}], max_tokens=1000
+    )
+    assert hold_known < Decimal("0.001")  # sized from $0.15/$0.60, NOT stale $2/$4!
+
+    resp_known = SimpleNamespace(
+        model="gpt-4o-mini",
+        usage={"prompt_tokens": 1000, "completion_tokens": 1000},
+    )
+    assert clp.cost_from_response("gpt-4o-mini", resp_known) == Decimal("0.00075")
+
+    # 2. Unknown/mismatched model (grok-4.9): MUST NOT borrow xai/grok-4 or
+    #    DEFAULT_FALLBACK_PRICING to size holds or provisional settlement.
+    assert get_model_pricing("grok-4.9") is None
+    hold_unknown = clp.estimate_call_cost(
+        "grok-4.9", [{"role": "user", "content": "a" * 40_000}], max_tokens=8000
+    )
+    assert hold_unknown == clp.FALLBACK_HOLD_ESTIMATE
+
+    resp_unknown = SimpleNamespace(
+        model="grok-4.9",
+        usage={"prompt_tokens": 10_000, "completion_tokens": 4_000},
+    )
+    assert clp.cost_from_response("grok-4.9", resp_unknown) is None
+    assert (
+        clp.cost_from_value_info(
+            {
+                "metadata": {
+                    "cost": calculate_total_cost(
+                        "grok-4.9", {"prompt_tokens": 10_000, "completion_tokens": 4_000}
+                    )
+                }
+            }
+        )
+        is None
+    )
+
+    # Reconciliation settles strictly from the authoritative gateway settle_record.
+    ledger = clp.MockCreditLedger(balances={"org-1": Decimal("10.00")})
+    clp.configure_credit_ledger(ledger)
+    try:
+        hold_id = ledger.hold(
+            org="org-1",
+            workspace="ws-1",
+            amount_estimate=hold_unknown,
+            idempotency_key="dsx:req-unknown-1",
+            purpose=clp.PURPOSE_RUN_PROMPT_PREVIEW,
+            metadata={"gateway_request_id": "gw-req-unknown-1"},
+        )
+        held = ledger.get_hold(hold_id)
+        rec = SimpleNamespace(
+            organization_id="org-1",
+            gateway_request_id="gw-req-unknown-1",
+            actual_amount=Decimal("0.012300"),
+        )
+        reconciled = clp.reconcile_pending_hold(
+            organization_id="org-1",
+            gateway_request_id="gw-req-unknown-1",
+            hold_id=hold_id,
+            amount_estimate=hold_unknown,
+            opened_at=held["opened_at"],
+            settle_record=rec,
+        )
+        assert reconciled == "settled"
+        assert ledger.get_hold(hold_id)["settled_amount"] == Decimal("0.012300")
+    finally:
+        clp.configure_credit_ledger(None)

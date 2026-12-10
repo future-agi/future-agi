@@ -2057,6 +2057,9 @@ export default function IntegrationsSection() {
             gatewayId={gatewayId}
             baseUrl={snippetBase}
             apps={apps}
+            virtualServersEnabled={
+              !mcpOff && !releaseSwitchesOff(statusRead).virtualServers
+            }
             onSelectApp={(slug) => {
               setRouterOpen(false);
               const found = apps.find((item) => item.id === slug);

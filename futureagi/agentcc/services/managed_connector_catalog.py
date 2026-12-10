@@ -93,9 +93,87 @@ def resolve_platform_vendor_key(app_id: str) -> tuple[str | None, str]:
     return None, "unconfigured"
 
 
-def is_platform_vendor_key_configured(app_id: str) -> bool:
+def active_managed_vault_slots() -> set[str]:
+    """Return all active ``AgentccManagedUpstreamKey.provider_id`` values in one query.
+
+    Used by catalog listing to avoid N+1 DB lookups across 2,400+ catalog apps.
+    """
+    try:
+        from agentcc.models.managed_upstream_key import AgentccManagedUpstreamKey
+
+        return {
+            str(pid).strip().lower()
+            for pid in AgentccManagedUpstreamKey.objects.filter(
+                status=AgentccManagedUpstreamKey.Status.ACTIVE,
+            )
+            .exclude(encrypted_key="")
+            .values_list("provider_id", flat=True)
+            if isinstance(pid, str) and pid.strip()
+        }
+    except Exception:
+        return set()
+
+
+def is_platform_vendor_key_configured(
+    app_id: str, *, active_vault_slots: set[str] | None = None
+) -> bool:
+    if not is_valid_managed_app_id(app_id):
+        return False
+    if active_vault_slots is not None:
+        slot = managed_provider_slot(app_id)
+        if slot in active_vault_slots or app_id.strip().lower() in active_vault_slots:
+            return True
+        var_name = env_key_name(app_id)
+        configured = getattr(settings, var_name, None) or os.environ.get(var_name, "")
+        return isinstance(configured, str) and bool(configured.strip())
     secret, _ = resolve_platform_vendor_key(app_id)
     return bool(secret)
+
+
+def is_managed_provider_ready(
+    app_id: str,
+    record: Mapping[str, Any] | None,
+    *,
+    active_vault_slots: set[str] | None = None,
+) -> bool:
+    """Return True ONLY when a managed_vendor provider is actually ready to serve:
+    - active managed_vendor record with reachable transport/origin
+    - for REST providers, a configured connectors runtime URL
+    - a real platform vendor API key configured in vault or env (OME-1440).
+    """
+    if not isinstance(record, Mapping):
+        return False
+    auth = record.get("auth")
+    if not isinstance(auth, Mapping) or auth.get("kind") != MANAGED_VENDOR_AUTH_KIND:
+        return False
+    if (record.get("lifecycle") or {}).get("status") == "sunset":
+        return False
+    try:
+        from agentcc.services import unreachable_hosts
+
+        if unreachable_hosts.transport_url_bad_host(record) is not None:
+            return False
+        if record.get("kind") == "rest":
+            if unreachable_hosts.rest_provider_demo_or_placeholder_host(record) is not None:
+                return False
+            if unreachable_hosts.rest_provider_unreachable_origin_host(record) is not None:
+                return False
+            runtime_url = (
+                getattr(settings, "AGENTCC_CONNECTORS_RUNTIME_URL", None)
+                or os.environ.get("AGENTCC_CONNECTORS_RUNTIME_URL", "")
+            )
+            if not (isinstance(runtime_url, str) and runtime_url.strip()):
+                return False
+    except Exception:
+        return False
+    return is_platform_vendor_key_configured(
+        app_id, active_vault_slots=active_vault_slots
+    )
+
+
+def _dcr_one_click_enabled() -> bool:
+    raw = str(os.environ.get("AGENTCC_MCP_DCR_ONE_CLICK_ENABLED", "") or "").strip().lower()
+    return raw in ("1", "true", "yes", "on")
 
 
 def is_platform_oauth_client_configured(
@@ -104,14 +182,16 @@ def is_platform_oauth_client_configured(
     """Return True ONLY when an OAuth provider can actually complete 1-click sign-in
     in this deployment without the customer registering their own OAuth app.
 
-    Requirements:
+    Requirements (OME-1453):
     - Upstream OAuth feature must be enabled (``UPSTREAM_OAUTH``).
     - No pending ``clientApproval``.
-    - Either the provider supports dynamic client registration (``mcp_oauth`` or
-      ``dcr`` / ``cimd``), OR a real Future AGI platform OAuth client ID + secret
-      is configured in the operator clients file (for pre-registered platform apps)
-      or via ``AGENTCC_CONNECTOR_CLIENT_<GROUP>_ID`` + ``_SECRET`` (when no URL
-      variable selects the token/revocation host).
+    - A real Future AGI platform OAuth client ID + secret is configured in the
+      operator clients file (for pre-registered platform apps) or via
+      ``AGENTCC_CONNECTOR_CLIENT_<GROUP>_ID`` + ``_SECRET`` (when no URL
+      variable selects the token/revocation host); OR the operator explicitly
+      opted into dynamic client registration 1-click via
+      ``AGENTCC_MCP_DCR_ONE_CLICK_ENABLED=true`` for ``mcp_oauth`` / ``dcr`` /
+      ``cimd`` providers.
     """
     if not isinstance(record, Mapping):
         return False
@@ -139,13 +219,33 @@ def is_platform_oauth_client_configured(
         return False
 
     if kind == "mcp_oauth":
-        return True
+        if _dcr_one_click_enabled():
+            return True
+        # Without explicit DCR opt-in, require a configured platform OAuth client.
+        try:
+            from agentcc.services import connector_oauth_clients as oauth_clients
+            from agentcc.services import microsoft_client_identity as ms_identity
+
+            if not oauth_clients.CATALOG_NAME.fullmatch(app_id):
+                return False
+            id_name, secret_name = oauth_clients.env_names(app_id)
+            if (os.environ.get(id_name) or "").strip() and (
+                os.environ.get(secret_name) or ""
+            ).strip():
+                return True
+            clients_path = (os.environ.get(oauth_clients.CLIENTS_FILE_ENV) or "").strip()
+            if not clients_path:
+                return False
+            entries, problem = ms_identity.file_metadata(clients_path)
+            return problem is None and app_id in entries
+        except Exception:
+            return False
 
     oauth2 = auth.get("oauth2")
     if not isinstance(oauth2, Mapping):
         return False
     registration = oauth2.get("registration") or []
-    if "dcr" in registration or "cimd" in registration:
+    if ("dcr" in registration or "cimd" in registration) and _dcr_one_click_enabled():
         return True
 
     client_sources = oauth2.get("clientSources") or []

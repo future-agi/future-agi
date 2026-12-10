@@ -1,13 +1,12 @@
 schema: "connector-manifest/v1#app"
 id: "prometheus-api"
-version: "1.0.0"
+version: "1.0.1"
 name: "Prometheus"
 description: "Query Prometheus PromQL time-series metrics, active scrape targets, alerting rules, and TSDB status."
 vendor:
   name: "Cloud Native Computing Foundation"
   domains:
     - "prometheus.io"
-    - "promlabs.com"
 eeCategory: "developer"
 group: "other"
 categories:

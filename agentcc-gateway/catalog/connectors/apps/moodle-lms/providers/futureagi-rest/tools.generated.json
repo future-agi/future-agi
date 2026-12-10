@@ -31,7 +31,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://sandbox.moodledemo.net"
+        "x-origin": "https://lms.moodle.org"
       },
       "response": {
         "maxBytes": 65536
@@ -61,7 +61,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://sandbox.moodledemo.net",
+        "x-origin": "https://lms.moodle.org",
         "required": [
           "course_id"
         ]
@@ -94,7 +94,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://sandbox.moodledemo.net",
+        "x-origin": "https://lms.moodle.org",
         "required": [
           "query"
         ]
@@ -135,7 +135,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://sandbox.moodledemo.net",
+        "x-origin": "https://lms.moodle.org",
         "required": [
           "fullname",
           "shortname",
@@ -182,7 +182,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://sandbox.moodledemo.net",
+        "x-origin": "https://lms.moodle.org",
         "required": [
           "course_id"
         ]
@@ -215,7 +215,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://sandbox.moodledemo.net",
+        "x-origin": "https://lms.moodle.org",
         "required": [
           "course_id"
         ]
@@ -250,7 +250,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://sandbox.moodledemo.net"
+        "x-origin": "https://lms.moodle.org"
       },
       "response": {
         "maxBytes": 65536
@@ -280,7 +280,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://sandbox.moodledemo.net",
+        "x-origin": "https://lms.moodle.org",
         "required": [
           "cohort_id"
         ]
@@ -317,7 +317,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://sandbox.moodledemo.net",
+        "x-origin": "https://lms.moodle.org",
         "required": [
           "name",
           "idnumber"
@@ -359,7 +359,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://sandbox.moodledemo.net",
+        "x-origin": "https://lms.moodle.org",
         "required": [
           "cohort_id"
         ]
@@ -392,7 +392,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://sandbox.moodledemo.net",
+        "x-origin": "https://lms.moodle.org",
         "required": [
           "cohort_id"
         ]
@@ -427,7 +427,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://sandbox.moodledemo.net"
+        "x-origin": "https://lms.moodle.org"
       },
       "response": {
         "maxBytes": 65536
@@ -457,7 +457,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://sandbox.moodledemo.net",
+        "x-origin": "https://lms.moodle.org",
         "required": [
           "attempt_id"
         ]
@@ -490,7 +490,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://sandbox.moodledemo.net",
+        "x-origin": "https://lms.moodle.org",
         "required": [
           "query"
         ]
@@ -525,7 +525,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://sandbox.moodledemo.net"
+        "x-origin": "https://lms.moodle.org"
       },
       "response": {
         "maxBytes": 65536
@@ -555,7 +555,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://sandbox.moodledemo.net",
+        "x-origin": "https://lms.moodle.org",
         "required": [
           "badge_id"
         ]
@@ -588,7 +588,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://sandbox.moodledemo.net",
+        "x-origin": "https://lms.moodle.org",
         "required": [
           "query"
         ]
@@ -629,7 +629,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://sandbox.moodledemo.net",
+        "x-origin": "https://lms.moodle.org",
         "required": [
           "userid",
           "courseid",
@@ -668,7 +668,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://sandbox.moodledemo.net",
+        "x-origin": "https://lms.moodle.org",
         "required": [
           "courseid",
           "userid"

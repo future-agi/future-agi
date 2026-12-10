@@ -68,6 +68,7 @@ import json
 import os
 import re
 import threading
+import time
 import typing
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -1803,6 +1804,40 @@ def _is_dns_host(url: str, authority: str) -> bool:
 
 # --- Reads -------------------------------------------------------------------
 
+_CATALOG_LIST_CACHE_LOCK = threading.Lock()
+_CATALOG_LIST_CACHE: dict[tuple, tuple[float, list[dict]]] = {}
+_CATALOG_LIST_CACHE_TTL_SECONDS = 60.0
+_CATALOG_LIST_CACHE_MAX_ENTRIES = 64
+
+
+def invalidate_catalog_cache() -> None:
+    """Clear the in-process filtered connector catalog snapshot cache."""
+    with _CATALOG_LIST_CACHE_LOCK:
+        _CATALOG_LIST_CACHE.clear()
+
+
+def _catalog_env_fingerprint(active_vault_slots: set[str]) -> str:
+    """Cheap fingerprint of runtime/managed/OAuth env & vault readiness."""
+    relevant_env = sorted(
+        (k, v)
+        for k, v in os.environ.items()
+        if k.startswith(
+            (
+                "MANAGED_VENDOR_KEY_",
+                "AGENTCC_CONNECTOR_CLIENT_",
+                "AGENTCC_CONNECTOR_OAUTH_",
+                "AGENTCC_CONNECTORS_RUNTIME_URL",
+                "AGENTCC_MCP_",
+            )
+        )
+    )
+    parts = [
+        f"vault:{','.join(sorted(active_vault_slots))}",
+        f"env:{hash(tuple(relevant_env))}",
+        f"oauth:{mcp_features.enabled(mcp_features.UPSTREAM_OAUTH)}",
+    ]
+    return "|".join(parts)
+
 
 def catalog_for_org(
     org: Organization,
@@ -1820,6 +1855,34 @@ def catalog_for_org(
     disconnected = _disconnected_apps(
         org, user, [app_id for app_id in bundle.apps if not servers.get(app_id)]
     )
+    active_vault_slots = managed_connector_catalog.active_managed_vault_slots()
+    bundle_mtime = 0
+    try:
+        bundle_mtime = BUNDLE_PATH.stat().st_mtime_ns
+    except OSError:
+        bundle_mtime = 0
+
+    servers_fp = json.dumps(servers, sort_keys=True, default=str)
+    cache_key = (
+        str(getattr(org, "pk", "")),
+        str(getattr(user, "pk", "")),
+        bundle.sha256,
+        bundle_mtime,
+        category,
+        q,
+        kind,
+        tier,
+        connected,
+        hash(servers_fp),
+        frozenset(disconnected),
+        _catalog_env_fingerprint(active_vault_slots),
+    )
+    now = time.monotonic()
+    with _CATALOG_LIST_CACHE_LOCK:
+        cached = _CATALOG_LIST_CACHE.get(cache_key)
+        if cached is not None and (now - cached[0]) < _CATALOG_LIST_CACHE_TTL_SECONDS:
+            return bundle, cached[1]
+
     needle = q.casefold() if q else None
     apps = []
     for app_id, entry in bundle.apps.items():
@@ -1829,7 +1892,12 @@ def catalog_for_org(
         if needle and needle not in entry.search_text:
             continue
         record = _app_record(
-            entry, servers.get(app_id, []), kind=kind, tier=tier, org=org
+            entry,
+            servers.get(app_id, []),
+            kind=kind,
+            tier=tier,
+            org=org,
+            active_vault_slots=active_vault_slots,
         )
         if record is None:
             continue
@@ -1839,6 +1907,14 @@ def catalog_for_org(
             record["disconnected"] = True
         apps.append(record)
     apps.sort(key=lambda record: (record["name"].casefold(), record["id"]))
+
+    with _CATALOG_LIST_CACHE_LOCK:
+        if len(_CATALOG_LIST_CACHE) >= _CATALOG_LIST_CACHE_MAX_ENTRIES:
+            oldest_key = min(
+                _CATALOG_LIST_CACHE, key=lambda k: _CATALOG_LIST_CACHE[k][0]
+            )
+            _CATALOG_LIST_CACHE.pop(oldest_key, None)
+        _CATALOG_LIST_CACHE[cache_key] = (time.monotonic(), apps)
     return bundle, apps
 
 
@@ -1947,6 +2023,7 @@ def _app_record(
     kind: str | None = None,
     tier: str | None = None,
     org: Organization | None = None,
+    active_vault_slots: set[str] | None = None,
 ) -> dict | None:
     """An app as the API shows it, or None when it is not listed: it has no
     provider the org can add now that matches ``kind`` and ``tier``, and, with
@@ -1966,9 +2043,7 @@ def _app_record(
     )
 
     records = load_bundle().providers
-    managed_key_ready = managed_connector_catalog.is_platform_vendor_key_configured(
-        app_id
-    )
+    managed_key_ready = False
     providers = []
     for plan in entry.plans.values():
         if (
@@ -2006,11 +2081,19 @@ def _app_record(
                 and cred_obj.get("kind")
                 == managed_connector_catalog.MANAGED_VENDOR_AUTH_KIND
             ):
-                card["managed_ready"] = managed_key_ready
-                cred_obj["managed_ready"] = managed_key_ready
+                provider_managed_ready = (
+                    managed_connector_catalog.is_managed_provider_ready(
+                        app_id,
+                        raw_rec,
+                        active_vault_slots=active_vault_slots,
+                    )
+                )
+                managed_key_ready = managed_key_ready or provider_managed_ready
+                card["managed_ready"] = provider_managed_ready
+                cred_obj["managed_ready"] = provider_managed_ready
                 card["connect"] = (
                     {"served": True, "state": "ready"}
-                    if managed_key_ready
+                    if provider_managed_ready
                     else {
                         "served": False,
                         "state": "unavailable",
@@ -2030,6 +2113,7 @@ def _app_record(
                     connect["one_click_ready"] = False
                 elif one_click and connect.get("state") != "registration_required":
                     connect["one_click_ready"] = True
+                    connect["state"] = "ready"
                 else:
                     connect["one_click_ready"] = False
                     oauth2_cfg = (
@@ -2669,6 +2753,7 @@ def add_connector(
             ),
             user=actor,
         )
+    invalidate_catalog_cache()
     logger.info(
         "connector_added",
         org_id=str(org.pk),
@@ -3800,7 +3885,7 @@ def list_virtual_bundles(org: Organization) -> list[dict]:
         if not members:
             continue
         approval = vs.get("approval") if isinstance(vs.get("approval"), Mapping) else {}
-        req_write = approval.get("require") == "destructive"
+        req_write = approval.get("require") in ("write", "destructive")
         bundles.append(
             {
                 "slug": slug,
@@ -3929,7 +4014,7 @@ def save_virtual_bundle(
             bundle_vs["tools"] = {"exclude": sorted(merged_excludes)}
         if require_approval_for_write:
             bundle_vs["approval"] = {
-                "require": "destructive",
+                "require": "write",
                 "validity": "once",
                 **(
                     {"tools": sorted(merged_approval_tools)}
@@ -3947,7 +4032,7 @@ def save_virtual_bundle(
             bundle_vs["approval"] = {"require": "none"}
         if merged_deny_tools:
             bundle_vs["access"] = {
-                "rules": [{"principals": ["*"], "deny": sorted(merged_deny_tools)}]
+                "rules": [{"match": {}, "deny": sorted(merged_deny_tools)}]
             }
 
         if mcp_turn_on(mcp, org, actor):

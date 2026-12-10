@@ -3,6 +3,7 @@ package modeldb
 import (
 	"math"
 	"testing"
+	"time"
 )
 
 func TestFrontierCatalogCompletenessAndPricing(t *testing.T) {
@@ -156,5 +157,56 @@ func TestFrontierCatalogCompletenessAndPricing(t *testing.T) {
 	catalog := FrontierCatalog()
 	if len(catalog) < len(required) {
 		t.Fatalf("FrontierCatalog len = %d, want >= %d", len(catalog), len(required))
+	}
+}
+
+// TestModelDBBundledFreshnessAndFrontierAgreement is the CI gate for OME-1479:
+// 1) Fails when bundled litellm.json exceeds BundledPricingMaxAge against real wall clock (and verifies clock-injected expiry fails).
+// 2) Fails when any FrontierModelSpec disagrees with its matching raw litellm.json entry on pricing (>1%), context window, or vision capability.
+func TestModelDBBundledFreshnessAndFrontierAgreement(t *testing.T) {
+	if err := CheckBundledPricingFreshness(time.Now().UTC()); err != nil {
+		t.Fatalf("bundled pricing freshness gate failed: %v", err)
+	}
+	staleClock := time.Date(2027, 4, 1, 0, 0, 0, 0, time.UTC)
+	if err := CheckBundledPricingFreshness(staleClock); err == nil {
+		t.Fatalf("expected CheckBundledPricingFreshness(%s) to fail as stale", staleClock.Format(time.DateOnly))
+	}
+
+	rawModels, err := parseLiteLLM(liteLLMData)
+	if err != nil {
+		t.Fatalf("parseLiteLLM(liteLLMData): %v", err)
+	}
+
+	checked := 0
+	for _, spec := range frontierModelSpecs {
+		m, ok := rawModels[spec.ID]
+		if !ok && spec.Provider != "" {
+			m, ok = rawModels[spec.Provider+"/"+spec.ID]
+		}
+		if !ok || m == nil {
+			continue
+		}
+		checked++
+		if spec.InputPerMTok > 0 && m.Pricing.InputPerToken > 0 {
+			gotIn := m.Pricing.InputPerMTok()
+			if math.Abs(gotIn-spec.InputPerMTok)/spec.InputPerMTok > 0.01 {
+				t.Errorf("frontier spec %q input price %.4f disagrees with litellm.json %.4f (>1%%)", spec.ID, spec.InputPerMTok, gotIn)
+			}
+		}
+		if spec.OutputPerMTok > 0 && m.Pricing.OutputPerToken > 0 {
+			gotOut := m.Pricing.OutputPerMTok()
+			if math.Abs(gotOut-spec.OutputPerMTok)/spec.OutputPerMTok > 0.01 {
+				t.Errorf("frontier spec %q output price %.4f disagrees with litellm.json %.4f (>1%%)", spec.ID, spec.OutputPerMTok, gotOut)
+			}
+		}
+		if spec.MaxInputTokens > 0 && m.MaxInputTokens > 0 && m.MaxInputTokens != spec.MaxInputTokens {
+			t.Errorf("frontier spec %q max_input_tokens=%d disagrees with litellm.json %d", spec.ID, spec.MaxInputTokens, m.MaxInputTokens)
+		}
+		if !m.Capabilities.VisionUnstated && m.Capabilities.Vision != spec.Capabilities.Vision {
+			t.Errorf("frontier spec %q vision=%v disagrees with litellm.json vision=%v", spec.ID, spec.Capabilities.Vision, m.Capabilities.Vision)
+		}
+	}
+	if checked < 20 {
+		t.Fatalf("expected >=20 frontier specs matched against litellm.json, got %d", checked)
 	}
 }

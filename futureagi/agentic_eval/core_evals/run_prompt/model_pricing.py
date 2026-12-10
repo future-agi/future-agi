@@ -1,10 +1,18 @@
 from functools import lru_cache
+import re
 from typing import Any, Optional
 
 from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
 from tfc.utils.model_price_key import claude_price_key
 
 _MATCH_BOUNDARY_CHARS = {"-", "/", ".", "@", ":"}
+# Only genuine snapshot/alias suffixes (date stamps, -latest, or Bedrock -vN:M)
+# may inherit pricing from a base model. Cross-version suffixes like ".9"
+# (grok-4.9), "-9" (claude-sonnet-5-9), or ".1-flash" (deepseek-v4 -> v4.1-flash)
+# MUST NOT inherit another model's price (OME-1597).
+_SNAPSHOT_SUFFIX_RE = re.compile(
+    r"^(?:-latest|-\d{4}-\d{2}-\d{2}|-\d{8}|@\d{8}|-\d{8}-v\d+:\d+|-v\d+:\d+)$"
+)
 _ROUTER_PROVIDERS = {"openrouter"}
 _PROVIDER_PRIORITY = (
     "openai",
@@ -56,23 +64,12 @@ def _is_boundary_match(prefix: str, full: str) -> bool:
     return full[len(prefix)] in _MATCH_BOUNDARY_CHARS
 
 
+def _is_snapshot_suffix(suffix: str) -> bool:
+    return bool(suffix and _SNAPSHOT_SUFFIX_RE.match(suffix))
+
+
 def _looks_like_version_suffix(suffix: str) -> bool:
-    if not suffix:
-        return False
-    if suffix[0] not in _MATCH_BOUNDARY_CHARS:
-        return False
-    tail = suffix[1:]
-    if not tail:
-        return False
-    if tail.startswith("latest"):
-        return True
-    if tail.startswith("preview"):
-        return True
-    if tail[0].isdigit():
-        return True
-    if tail.startswith("v") and len(tail) > 1 and tail[1].isdigit():
-        return True
-    return False
+    return _is_snapshot_suffix(suffix)
 
 
 def _version_sort_key(suffix: str) -> tuple[int, int, str]:
@@ -238,7 +235,10 @@ def _find_best_match(
         provider_hint is None and "/" not in requested_key and "." not in requested_key
     )
 
-    # 3) Requested is more specific than available (e.g., version suffix)
+    # 3) Requested carries a dated/latest snapshot suffix on an exact catalog base
+    #    (e.g., "gpt-4o-mini-2024-07-18" -> "gpt-4o-mini", "claude-sonnet-5-5-latest"
+    #    -> "claude-sonnet-5-5"). Never cross-match different model versions like
+    #    "grok-4.9" -> "grok-4" or "claude-sonnet-5-9" -> "claude-sonnet-5".
     best_prefix_len = -1
     prefix_candidates: list[dict] = []
     for model in models:
@@ -248,9 +248,12 @@ def _find_best_match(
         available_key = claude_price_key(_normalize_model_name(available_name))
         for available_variant in _aliases(available_key):
             for requested_variant in requested_alias_keys:
-                if requested_variant != available_variant and _is_boundary_match(
-                    available_variant, requested_variant
+                if requested_variant != available_variant and requested_variant.startswith(
+                    available_variant
                 ):
+                    suffix = requested_variant[len(available_variant) :]
+                    if not _is_snapshot_suffix(suffix):
+                        continue
                     match_len = len(available_variant)
                     if match_len > best_prefix_len:
                         best_prefix_len = match_len

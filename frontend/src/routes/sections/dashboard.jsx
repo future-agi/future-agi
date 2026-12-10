@@ -187,9 +187,6 @@ const _DeveloperSettingsPage = lazyWithRetry(
 const MCPServerPage = lazyWithRetry(
   () => import("src/pages/dashboard/settings/MCPServer"),
 );
-const FalconAIConnectorsPage = lazyWithRetry(
-  () => import("src/pages/dashboard/settings/FalconAIConnectors"),
-);
 const IntegrationDetailPage = lazyWithRetry(
   () => import("src/sections/settings/integrations/IntegrationDetail"),
 );
@@ -1073,26 +1070,14 @@ export const dashboardRoutes = (
   // app's 404 answers.
   if (falconAI === "allowed" || falconAI === "pending") {
     settingsRoute.push(
-      // Old address of Connectors (was "Falcon AI Connectors"); keeps saved links working.
+      // Retired Settings connector addresses now redirect cleanly to Gateway > Connectors (OME-1464).
       {
         path: "falcon-ai-connectors",
-        element: <Navigate to="/dashboard/settings/connectors" replace />,
+        element: <Navigate to={paths.dashboard.gateway.connectors} replace />,
       },
       {
         path: "connectors",
-        element: (
-          <RoleProtection
-            allowedRoles={[
-              "Owner",
-              "Admin",
-              "Member",
-              "workspace_admin",
-              "workspace_member",
-            ]}
-          >
-            <FalconAIConnectorsPage />
-          </RoleProtection>
-        ),
+        element: <Navigate to={paths.dashboard.gateway.connectors} replace />,
       },
     );
   }

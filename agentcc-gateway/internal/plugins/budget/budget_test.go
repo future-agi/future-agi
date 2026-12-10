@@ -1182,3 +1182,21 @@ func TestPlugin_NoSpendCallIsNotRefused(t *testing.T) {
 		t.Fatalf("a call that cannot spend was refused: %v", result.Error.Message)
 	}
 }
+
+func TestOME1479_UnpricedModelRecordsAlertCounterAndStructuredWarning(t *testing.T) {
+	buf := captureSlog(t)
+	p := New(testTracker(), testPricing(), true, nil)
+
+	p.ProcessResponse(context.Background(), rcWithUsage("unpriced-byok-model", 1000, 500))
+	p.ProcessResponse(context.Background(), rcWithUsage("unpriced-byok-model", 1000, 500))
+
+	if got := p.UnpricedAlertCount(); got != 2 {
+		t.Fatalf("UnpricedAlertCount() = %d, want 2", got)
+	}
+	out := buf.String()
+	for _, want := range []string{"alert=budget_cost_source_unpriced", "cost_source=unpriced", "model=unpriced-byok-model"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("unpriced alert log missing %q:\n%s", want, out)
+		}
+	}
+}

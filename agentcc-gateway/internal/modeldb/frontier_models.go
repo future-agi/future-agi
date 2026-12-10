@@ -56,7 +56,7 @@ var frontierModelSpecs = []FrontierModelSpec{
 		ID: "gpt-6.1-sol", Provider: "openai",
 		Aliases:           []string{"gpt-6.1-sol-pro"},
 		FallbackProviders: []string{"azure", "openrouter"},
-		MaxInputTokens:    1050000, MaxOutputTokens: 128000,
+		MaxInputTokens:    922000, MaxOutputTokens: 128000,
 		InputPerMTok: 2.00, OutputPerMTok: 10.00, CachedInputPerM: 0.20,
 		SourceURL: "https://openai.com/api/pricing/",
 		Capabilities: CapabilityFlags{
@@ -68,7 +68,7 @@ var frontierModelSpecs = []FrontierModelSpec{
 		ID: "gpt-6-sol", Provider: "openai",
 		Aliases:           []string{"gpt-6-sol-pro"},
 		FallbackProviders: []string{"azure", "openrouter"},
-		MaxInputTokens:    1050000, MaxOutputTokens: 128000,
+		MaxInputTokens:    922000, MaxOutputTokens: 128000,
 		InputPerMTok: 2.00, OutputPerMTok: 10.00, CachedInputPerM: 0.20,
 		SourceURL: "https://openai.com/api/pricing/",
 		Capabilities: CapabilityFlags{
@@ -80,7 +80,7 @@ var frontierModelSpecs = []FrontierModelSpec{
 	{
 		ID: "gpt-5", Provider: "openai",
 		FallbackProviders: []string{"azure", "openrouter"},
-		MaxInputTokens:    400000, MaxOutputTokens: 128000,
+		MaxInputTokens:    272000, MaxOutputTokens: 128000,
 		InputPerMTok: 1.25, OutputPerMTok: 10.00, CachedInputPerM: 0.125,
 		DeprecationDate: "2026-12-11",
 		SourceURL:       "https://platform.openai.com/docs/deprecations",
@@ -92,7 +92,7 @@ var frontierModelSpecs = []FrontierModelSpec{
 	{
 		ID: "gpt-5-mini", Provider: "openai",
 		FallbackProviders: []string{"azure", "openrouter"},
-		MaxInputTokens:    400000, MaxOutputTokens: 128000,
+		MaxInputTokens:    272000, MaxOutputTokens: 128000,
 		InputPerMTok: 0.25, OutputPerMTok: 2.00, CachedInputPerM: 0.025,
 		DeprecationDate: "2026-12-11",
 		SourceURL:       "https://platform.openai.com/docs/deprecations",
@@ -104,7 +104,7 @@ var frontierModelSpecs = []FrontierModelSpec{
 	{
 		ID: "gpt-5-nano", Provider: "openai",
 		FallbackProviders: []string{"azure", "openrouter"},
-		MaxInputTokens:    400000, MaxOutputTokens: 128000,
+		MaxInputTokens:    272000, MaxOutputTokens: 128000,
 		InputPerMTok: 0.05, OutputPerMTok: 0.40, CachedInputPerM: 0.005,
 		DeprecationDate: "2026-12-11",
 		SourceURL:       "https://platform.openai.com/docs/deprecations",
@@ -441,7 +441,7 @@ var frontierModelSpecs = []FrontierModelSpec{
 	{
 		ID: "deepseek-v3", Provider: "deepseek",
 		FallbackProviders: []string{"together", "fireworks", "bedrock", "azure", "openrouter"},
-		MaxInputTokens:    131072, MaxOutputTokens: 8192,
+		MaxInputTokens:    65536, MaxOutputTokens: 8192,
 		InputPerMTok: 0.27, OutputPerMTok: 1.10, CachedInputPerM: 0.07,
 		Capabilities: CapabilityFlags{
 			FunctionCalling: true, ParallelToolCalls: true,
@@ -452,7 +452,7 @@ var frontierModelSpecs = []FrontierModelSpec{
 		ID: "deepseek-chat", Provider: "deepseek",
 		FallbackProviders: []string{"together", "fireworks", "openrouter"},
 		MaxInputTokens:    131072, MaxOutputTokens: 8192,
-		InputPerMTok: 0.27, OutputPerMTok: 1.10, CachedInputPerM: 0.07,
+		InputPerMTok: 0.28, OutputPerMTok: 0.42, CachedInputPerM: 0.028,
 		Capabilities: CapabilityFlags{
 			FunctionCalling: true, ParallelToolCalls: true,
 			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true,
@@ -463,7 +463,7 @@ var frontierModelSpecs = []FrontierModelSpec{
 		Aliases:           []string{"deepseek-r1", "r1"},
 		FallbackProviders: []string{"together", "fireworks", "bedrock", "azure", "openrouter"},
 		MaxInputTokens:    131072, MaxOutputTokens: 65536,
-		InputPerMTok: 0.55, OutputPerMTok: 2.19, CachedInputPerM: 0.14,
+		InputPerMTok: 0.28, OutputPerMTok: 0.42, CachedInputPerM: 0.028,
 		Capabilities: CapabilityFlags{
 			FunctionCalling: true, ParallelToolCalls: true,
 			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true, Reasoning: true,
@@ -486,7 +486,7 @@ var frontierModelSpecs = []FrontierModelSpec{
 		ID: "grok-4", Provider: "xai",
 		FallbackProviders: []string{"azure", "openrouter"},
 		MaxInputTokens:    256000, MaxOutputTokens: 65536,
-		InputPerMTok: 3.00, OutputPerMTok: 15.00, CachedInputPerM: 0.75,
+		InputPerMTok: 1.25, OutputPerMTok: 2.50, CachedInputPerM: 0.20,
 		Capabilities: CapabilityFlags{
 			FunctionCalling: true, ParallelToolCalls: true, Vision: true,
 			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true, Reasoning: true,
@@ -496,7 +496,7 @@ var frontierModelSpecs = []FrontierModelSpec{
 		ID: "grok-3", Provider: "xai",
 		FallbackProviders: []string{"azure", "openrouter"},
 		MaxInputTokens:    131072, MaxOutputTokens: 32768,
-		InputPerMTok: 3.00, OutputPerMTok: 15.00, CachedInputPerM: 0.75,
+		InputPerMTok: 1.25, OutputPerMTok: 2.50, CachedInputPerM: 0.20,
 		Capabilities: CapabilityFlags{
 			FunctionCalling: true, ParallelToolCalls: true,
 			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true,
@@ -506,7 +506,7 @@ var frontierModelSpecs = []FrontierModelSpec{
 		ID: "grok-3-mini", Provider: "xai",
 		FallbackProviders: []string{"azure", "openrouter"},
 		MaxInputTokens:    131072, MaxOutputTokens: 32768,
-		InputPerMTok: 0.30, OutputPerMTok: 0.50, CachedInputPerM: 0.075,
+		InputPerMTok: 1.25, OutputPerMTok: 2.50, CachedInputPerM: 0.20,
 		Capabilities: CapabilityFlags{
 			FunctionCalling: true, ParallelToolCalls: true,
 			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true, Reasoning: true,

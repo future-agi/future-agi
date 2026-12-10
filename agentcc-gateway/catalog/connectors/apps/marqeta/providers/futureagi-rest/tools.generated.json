@@ -35,7 +35,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://sandbox-api.marqeta.com"
+        "x-origin": "https://api.marqeta.com"
       },
       "response": {
         "maxBytes": 65536
@@ -69,7 +69,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://sandbox-api.marqeta.com",
+        "x-origin": "https://api.marqeta.com",
         "required": [
           "marqeta_cardholder_id"
         ]
@@ -114,7 +114,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://sandbox-api.marqeta.com",
+        "x-origin": "https://api.marqeta.com",
         "required": [
           "first_name",
           "last_name"
@@ -164,7 +164,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://sandbox-api.marqeta.com",
+        "x-origin": "https://api.marqeta.com",
         "required": [
           "marqeta_cardholder_id"
         ]
@@ -203,7 +203,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://sandbox-api.marqeta.com"
+        "x-origin": "https://api.marqeta.com"
       },
       "response": {
         "maxBytes": 65536
@@ -237,7 +237,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://sandbox-api.marqeta.com",
+        "x-origin": "https://api.marqeta.com",
         "required": [
           "marqeta_card_id"
         ]
@@ -278,7 +278,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://sandbox-api.marqeta.com",
+        "x-origin": "https://api.marqeta.com",
         "required": [
           "user_token",
           "card_product_token"
@@ -324,7 +324,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://sandbox-api.marqeta.com",
+        "x-origin": "https://api.marqeta.com",
         "required": [
           "marqeta_card_id"
         ]
@@ -363,7 +363,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://sandbox-api.marqeta.com"
+        "x-origin": "https://api.marqeta.com"
       },
       "response": {
         "maxBytes": 65536
@@ -397,7 +397,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://sandbox-api.marqeta.com",
+        "x-origin": "https://api.marqeta.com",
         "required": [
           "marqeta_vel_control_id"
         ]
@@ -442,7 +442,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://sandbox-api.marqeta.com",
+        "x-origin": "https://api.marqeta.com",
         "required": [
           "amount_limit",
           "currency_code",
@@ -493,7 +493,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://sandbox-api.marqeta.com",
+        "x-origin": "https://api.marqeta.com",
         "required": [
           "marqeta_vel_control_id"
         ]
@@ -532,7 +532,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://sandbox-api.marqeta.com"
+        "x-origin": "https://api.marqeta.com"
       },
       "response": {
         "maxBytes": 65536
@@ -566,7 +566,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://sandbox-api.marqeta.com",
+        "x-origin": "https://api.marqeta.com",
         "required": [
           "marqeta_gpa_order_id"
         ]
@@ -603,7 +603,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://sandbox-api.marqeta.com",
+        "x-origin": "https://api.marqeta.com",
         "required": [
           "query"
         ]
@@ -644,7 +644,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://sandbox-api.marqeta.com",
+        "x-origin": "https://api.marqeta.com",
         "required": [
           "card_token",
           "state",
@@ -679,7 +679,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://sandbox-api.marqeta.com",
+        "x-origin": "https://api.marqeta.com",
         "required": [
           "user_token"
         ]
@@ -720,7 +720,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://sandbox-api.marqeta.com",
+        "x-origin": "https://api.marqeta.com",
         "required": [
           "card_token",
           "amount",

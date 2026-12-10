@@ -51,6 +51,10 @@ vi.mock("src/utils/axios", () => ({
       },
     },
     falconAI: { connectors: "/falcon-ai/connectors/" },
+    gateway: {
+      connectorCatalog: "/agentcc/connectors/catalog/",
+      orgConfig: { active: "/agentcc/org-configs/active/" },
+    },
     knowledge: { list: "/knowledge/list/" },
   },
 }));
@@ -236,15 +240,66 @@ describe("ModelSelector — Connectors where Falcon AI is allowed", () => {
     },
   );
 
-  it("offers Connectors and Manage connectors where Falcon AI is allowed", async () => {
-    answerCapabilities("allowed");
+  it("offers Connectors from Gateway Connectors and Manage connectors where Falcon AI is allowed", async () => {
+    mockGet.mockImplementation((url) => {
+      if (url === "/api/capabilities/") {
+        return Promise.resolve({
+          data: {
+            features: {
+              falcon_ai: { allowed: true, reason_code: null },
+            },
+          },
+        });
+      }
+      if (url === "/agentcc/connectors/catalog/") {
+        return Promise.resolve({
+          data: {
+            results: [
+              {
+                id: "gw-unique-app",
+                name: "Gateway Unique Connector",
+                connected: true,
+                servers: [{ server_id: "gw-unique-app", connected: true }],
+              },
+            ],
+          },
+        });
+      }
+      if (url === "/agentcc/org-configs/active/") {
+        return Promise.resolve({
+          data: {
+            result: {
+              config: {
+                mcp: {
+                  servers: {
+                    "gw-custom-mcp": { name: "Custom Gateway MCP" },
+                  },
+                },
+              },
+            },
+          },
+        });
+      }
+      return Promise.resolve({ data: { results: [] } });
+    });
     const qc = renderWithClient();
     await openPlusMenu();
     await waitFor(() => expect(capabilitiesStatus(qc)).toBe("success"));
     await userEvent.click(await screen.findByText("Connectors"));
     expect(
-      await screen.findByText("No connectors configured"),
+      await screen.findByText("Gateway Unique Connector"),
     ).toBeInTheDocument();
+    expect(await screen.findByText("Custom Gateway MCP")).toBeInTheDocument();
+    expect(
+      mockGet.mock.calls.some(
+        ([url, cfg]) =>
+          url === "/agentcc/connectors/catalog/" &&
+          cfg?.params?.connected === "true",
+      ),
+    ).toBe(true);
+    expect(
+      mockGet.mock.calls.some(([url]) => url === "/falcon-ai/connectors/"),
+    ).toBe(false);
     await userEvent.click(screen.getByText("Manage connectors"));
     expect(window.location.pathname).toBe("/dashboard/gateway/connectors");
   });

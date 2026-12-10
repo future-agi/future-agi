@@ -252,7 +252,14 @@ def _resolve_gateway_match_ids(org, gateway_id):
 
 
 def _row_matches_gateway(row, gateway_id, match_ids):
-    """Return True if an ``AgentccToolCall`` row belongs to ``gateway_id``."""
+    """Return True if an ``AgentccToolCall`` row belongs to ``gateway_id``.
+
+    Physical gateway attribution (``evidence.gateway_id``) is authoritative when
+    present so calls from one gateway never double-count into another gateway or
+    into ``default``. Only legacy rows lacking ``evidence.gateway_id`` fall back
+    to virtual-server ID matching, and ``default`` never admits rows bound to a
+    named virtual server (OME-1467).
+    """
     evidence = row.get("evidence")
     ev = evidence if isinstance(evidence, dict) else {}
     ev_gateway = str(ev.get("gateway_id") or "").strip()
@@ -260,10 +267,15 @@ def _row_matches_gateway(row, gateway_id, match_ids):
     ev_vs_slug = str(ev.get("virtual_server_slug") or "").strip()
     row_vs = str(row.get("virtual_server_id") or "").strip()
 
-    if gateway_id.lower() == "default":
-        return not ev_gateway or ev_gateway.lower() == "default"
+    if ev_gateway:
+        if gateway_id.lower() == "default":
+            return ev_gateway.lower() == "default"
+        return ev_gateway in match_ids or ev_gateway.lower() == gateway_id.lower()
 
-    candidates = {c for c in (row_vs, ev_gateway, ev_vs_id, ev_vs_slug) if c}
+    if gateway_id.lower() == "default":
+        return (not row_vs or row_vs.lower() == "default") and not ev_vs_id and not ev_vs_slug
+
+    candidates = {c for c in (row_vs, ev_vs_id, ev_vs_slug) if c}
     return bool(candidates & match_ids)
 
 

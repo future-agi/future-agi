@@ -1,7 +1,7 @@
 schema: "connector-manifest/v1#provider"
 app: "prometheus-api"
 id: "futureagi-rest"
-version: "1.0.0"
+version: "2.0.0"
 kind: "rest"
 publisher: "futureagi"
 vendorStatus:
@@ -23,6 +23,18 @@ auth:
       secret: true
       label: "Prometheus API key"
       help: "API credential from your Prometheus developer settings."
+      helpUrl: "https://prometheus.io/docs/prometheus/latest/querying/api/"
+    - in: "header"
+      name: "X-Prometheus-URL"
+      secret: false
+      source: "customer"
+      kind: "host_selector"
+      hosts:
+        - "prometheus.io"
+      hostMatch: "subdomain"
+      placeholder: "https://metrics.prometheus.io"
+      label: "Prometheus server URL"
+      help: "Your Prometheus server URL, e.g. https://metrics.prometheus.io."
       helpUrl: "https://prometheus.io/docs/prometheus/latest/querying/api/"
   verify:
     tool: "list_prom_targets"

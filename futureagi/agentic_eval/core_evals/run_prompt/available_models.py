@@ -812,7 +812,7 @@ OSS_AVAILABLE_MODELS = [
         "supported_formats": ["pcm16"],
         "rate_limits": {"requests_per_minute": 60},
         "latency": 150,
-        "pricing": {"input_per_1M_tokens": 0.075, "output_per_1M_tokens": 0.3},
+        "pricing": {"input_per_1M_tokens": 0.5, "output_per_1M_tokens": 10.0},
     },
     {
         "model_name": "vertex_ai/gemini-2.5-pro-preview-tts",
@@ -1261,7 +1261,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 90,
-        "pricing": {"input_per_1M_tokens": 10, "output_per_1M_tokens": 30},
+        "pricing": {"input_per_1M_tokens": 30.0, "output_per_1M_tokens": 60.0},
     },
     {
         "model_name": "gpt-4.1",
@@ -1341,7 +1341,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 90,
-        "pricing": {"input_per_1M_tokens": 5, "output_per_1M_tokens": 15},
+        "pricing": {"input_per_1M_tokens": 2.5, "output_per_1M_tokens": 10.0},
     },
     {
         "model_name": "gpt-4o-mini",
@@ -1356,7 +1356,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 90,
-        "pricing": {"input_per_1M_tokens": 2, "output_per_1M_tokens": 4},
+        "pricing": {"input_per_1M_tokens": 0.15, "output_per_1M_tokens": 0.6},
     },
     {
         "model_name": "o3",
@@ -1452,7 +1452,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 90,
-        "pricing": {"input_per_1M_tokens": 5, "output_per_1M_tokens": 15},
+        "pricing": {"input_per_1M_tokens": 2.5, "output_per_1M_tokens": 10.0},
     },
     {
         "model_name": "text-embedding-3-large",
@@ -1782,7 +1782,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 90,
-        "pricing": {"input_per_1M_tokens": 5, "output_per_1M_tokens": 15},
+        "pricing": {"input_per_1M_tokens": 2.5, "output_per_1M_tokens": 10.0},
     },
     {
         "model_name": "azure/gpt-4o-2024-05-13",
@@ -1820,7 +1820,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 90,
-        "pricing": {"input_per_1M_tokens": 2, "output_per_1M_tokens": 8},
+        "pricing": {"input_per_1M_tokens": 0.15, "output_per_1M_tokens": 0.6},
     },
     {
         "model_name": "azure/gpt-4o-mini",
@@ -1835,7 +1835,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 90,
-        "pricing": {"input_per_1M_tokens": 2, "output_per_1M_tokens": 8},
+        "pricing": {"input_per_1M_tokens": 0.15, "output_per_1M_tokens": 0.6},
     },
     {
         "model_name": "azure/gpt-4",
@@ -1874,7 +1874,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 90,
-        "pricing": {"input_per_1M_tokens": 10, "output_per_1M_tokens": 30},
+        "pricing": {"input_per_1M_tokens": 11.0, "output_per_1M_tokens": 33.0},
     },
     {
         "model_name": "azure/mistral-large-latest",
@@ -1889,7 +1889,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 70,
-        "pricing": {"input_per_1M_tokens": 3, "output_per_1M_tokens": 6},
+        "pricing": {"input_per_1M_tokens": 8.0, "output_per_1M_tokens": 24.0},
     },
     {
         "model_name": "azure/mistral-large-2402",
@@ -1904,7 +1904,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 70,
-        "pricing": {"input_per_1M_tokens": 3, "output_per_1M_tokens": 6},
+        "pricing": {"input_per_1M_tokens": 8.0, "output_per_1M_tokens": 24.0},
     },
     {
         "model_name": "azure/command-r-plus",
@@ -1923,7 +1923,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 70,
-        "pricing": {"input_per_1M_tokens": 2, "output_per_1M_tokens": 4},
+        "pricing": {"input_per_1M_tokens": 3.0, "output_per_1M_tokens": 15.0},
     },
     {
         "model_name": "azure/ada",
@@ -2803,7 +2803,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 50,
-        "pricing": {"input_per_1M_tokens": 0.2, "output_per_1M_tokens": 0.8},
+        "pricing": {"input_per_1M_tokens": 0.1, "output_per_1M_tokens": 0.3},
     },
     {
         "model_name": "mistral/mistral-small-latest",
@@ -2818,7 +2818,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 50,
-        "pricing": {"input_per_1M_tokens": 0.2, "output_per_1M_tokens": 0.8},
+        "pricing": {"input_per_1M_tokens": 0.15, "output_per_1M_tokens": 0.6},
     },
     {
         "model_name": "mistral/mistral-medium-latest",
@@ -2834,8 +2834,8 @@ OSS_AVAILABLE_MODELS = [
         },
         "latency": 60,
         "pricing": {
-            "input_per_1M_tokens": 2.7399999999999998,
-            "output_per_1M_tokens": 8.21,
+            "input_per_1M_tokens": 1.5,
+            "output_per_1M_tokens": 7.5,
         },
     },
     {
@@ -2855,7 +2855,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 80,
-        "pricing": {"input_per_1M_tokens": 5, "output_per_1M_tokens": 15},
+        "pricing": {"input_per_1M_tokens": 0.5, "output_per_1M_tokens": 1.5},
     },
     {
         "model_name": "mistral/mistral-large-2407",
@@ -2874,7 +2874,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 80,
-        "pricing": {"input_per_1M_tokens": 5, "output_per_1M_tokens": 15},
+        "pricing": {"input_per_1M_tokens": 3.0, "output_per_1M_tokens": 9.0},
     },
     {
         "model_name": "mistral/pixtral-12b-2409",
@@ -2893,7 +2893,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 8, "requests_per_day": 800},
         },
         "latency": 100,
-        "pricing": {"input_per_1M_tokens": 7, "output_per_1M_tokens": 20},
+        "pricing": {"input_per_1M_tokens": 0.15, "output_per_1M_tokens": 0.15},
     },
     {
         "model_name": "mistral/open-mistral-7b",
@@ -2912,7 +2912,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 15, "requests_per_day": 1000},
         },
         "latency": 60,
-        "pricing": {"input_per_1M_tokens": 1.5, "output_per_1M_tokens": 5},
+        "pricing": {"input_per_1M_tokens": 0.25, "output_per_1M_tokens": 0.25},
     },
     {
         "model_name": "mistral/open-mixtral-8x7b",
@@ -2931,7 +2931,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 15, "requests_per_day": 1000},
         },
         "latency": 60,
-        "pricing": {"input_per_1M_tokens": 2, "output_per_1M_tokens": 6},
+        "pricing": {"input_per_1M_tokens": 0.7, "output_per_1M_tokens": 0.7},
     },
     {
         "model_name": "mistral/open-mixtral-8x22b",
@@ -2950,7 +2950,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 70,
-        "pricing": {"input_per_1M_tokens": 4, "output_per_1M_tokens": 12},
+        "pricing": {"input_per_1M_tokens": 2.0, "output_per_1M_tokens": 6.0},
     },
     {
         "model_name": "mistral/codestral-latest",
@@ -2969,7 +2969,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 15, "requests_per_day": 1000},
         },
         "latency": 70,
-        "pricing": {"input_per_1M_tokens": 3, "output_per_1M_tokens": 9},
+        "pricing": {"input_per_1M_tokens": 0.3, "output_per_1M_tokens": 0.9},
     },
     {
         "model_name": "mistral/codestral-2405",
@@ -2988,7 +2988,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 15, "requests_per_day": 1000},
         },
         "latency": 70,
-        "pricing": {"input_per_1M_tokens": 3, "output_per_1M_tokens": 9},
+        "pricing": {"input_per_1M_tokens": 1.0, "output_per_1M_tokens": 3.0},
     },
     {
         "model_name": "mistral/open-mistral-nemo",
@@ -3007,7 +3007,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 15, "requests_per_day": 1000},
         },
         "latency": 60,
-        "pricing": {"input_per_1M_tokens": 1.5, "output_per_1M_tokens": 5},
+        "pricing": {"input_per_1M_tokens": 0.3, "output_per_1M_tokens": 0.3},
     },
     {
         "model_name": "mistral/open-mistral-nemo-2407",
@@ -3026,7 +3026,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 15, "requests_per_day": 1000},
         },
         "latency": 60,
-        "pricing": {"input_per_1M_tokens": 1.5, "output_per_1M_tokens": 5},
+        "pricing": {"input_per_1M_tokens": 0.3, "output_per_1M_tokens": 0.3},
     },
     {
         "model_name": "mistral/mistral-embed",
@@ -3068,7 +3068,7 @@ OSS_AVAILABLE_MODELS = [
         "use_case": ["evaluations", "prompt engineering", "chatbots"],
         "cutoff": "09-2026",
         "context_window": 1048576,
-        "pricing": {"input_per_1M_tokens": 0.12, "output_per_1M_tokens": 0.48},
+        "pricing": {"input_per_1M_tokens": 0.3, "output_per_1M_tokens": 1.2},
         "notes": "DeepSeek V4.1 Flash; 1M context window.",
     },
     {
@@ -3092,7 +3092,7 @@ OSS_AVAILABLE_MODELS = [
         "use_case": ["research", "evaluations", "software engineering"],
         "cutoff": "08-2026",
         "context_window": 1048576,
-        "pricing": {"input_per_1M_tokens": 0.3922, "output_per_1M_tokens": 1.578},
+        "pricing": {"input_per_1M_tokens": 1.32, "output_per_1M_tokens": 3.96},
         "notes": "DeepSeek V4 Pro; 1M context window.",
     },
     {
@@ -3116,7 +3116,7 @@ OSS_AVAILABLE_MODELS = [
         "use_case": ["evaluations", "chatbots", "automation"],
         "cutoff": "07-2026",
         "context_window": 1048576,
-        "pricing": {"input_per_1M_tokens": 0.09, "output_per_1M_tokens": 0.18},
+        "pricing": {"input_per_1M_tokens": 0.3, "output_per_1M_tokens": 1.2},
         "notes": "DeepSeek V4 Flash; 1M context window.",
     },
     {
@@ -3128,7 +3128,7 @@ OSS_AVAILABLE_MODELS = [
         "use_case": ["image analysis", "multimodal evaluations", "visual QA"],
         "cutoff": "08-2026",
         "context_window": 1048576,
-        "pricing": {"input_per_1M_tokens": 0.2156, "output_per_1M_tokens": 0.6468},
+        "pricing": {"input_per_1M_tokens": 0.3, "output_per_1M_tokens": 1.2},
         "notes": "DeepSeek V4 Flash Vision Experimental; 1M context window.",
     },
     {
@@ -3140,7 +3140,7 @@ OSS_AVAILABLE_MODELS = [
         "use_case": ["chatbots", "code generation", "evaluations"],
         "cutoff": "09-2025",
         "context_window": 163840,
-        "pricing": {"input_per_1M_tokens": 0.28, "output_per_1M_tokens": 0.42},
+        "pricing": {"input_per_1M_tokens": 0.28, "output_per_1M_tokens": 0.4},
         "notes": "DeepSeek V3.2; 163K context window.",
     },
     {
@@ -3156,7 +3156,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 60,
-        "pricing": {"input_per_1M_tokens": 1, "output_per_1M_tokens": 3},
+        "pricing": {"input_per_1M_tokens": 0.28, "output_per_1M_tokens": 0.42},
     },
     {
         "model_name": "deepseek/deepseek-reasoner",
@@ -3171,7 +3171,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 60,
-        "pricing": {"input_per_1M_tokens": 2, "output_per_1M_tokens": 6},
+        "pricing": {"input_per_1M_tokens": 0.28, "output_per_1M_tokens": 0.42},
     },
     {
         "model_name": "codestral/codestral-latest",
@@ -3262,7 +3262,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 20, "requests_per_day": 1000},
         },
         "latency": 10,
-        "pricing": {"input_per_1M_tokens": 0.5, "output_per_1M_tokens": 0.5},
+        "pricing": {"input_per_1M_tokens": 0.11, "output_per_1M_tokens": 0.34},
     },
     {
         "model_name": "groq/llama3-8b-8192",
@@ -3307,7 +3307,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 20, "requests_per_day": 1000},
         },
         "latency": 10,
-        "pricing": {"input_per_1M_tokens": 0.5, "output_per_1M_tokens": 0.5},
+        "pricing": {"input_per_1M_tokens": 0.59, "output_per_1M_tokens": 0.79},
     },
     {
         "model_name": "groq/llama-3.1-8b-instant",
@@ -3322,7 +3322,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 20, "requests_per_day": 1000},
         },
         "latency": 10,
-        "pricing": {"input_per_1M_tokens": 0.5, "output_per_1M_tokens": 0.5},
+        "pricing": {"input_per_1M_tokens": 0.05, "output_per_1M_tokens": 0.08},
     },
     {
         "model_name": "groq/gemma2-9b-it",
@@ -3371,7 +3371,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 500},
         },
         "latency": 12,
-        "pricing": {"input_per_1M_tokens": 1.2, "output_per_1M_tokens": 1.2},
+        "pricing": {"input_per_1M_tokens": 0.15, "output_per_1M_tokens": 0.6},
     },
     {
         "model_name": "groq/meta-llama/llama-guard-4-12b",
@@ -3386,7 +3386,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 50, "requests_per_day": 2000},
         },
         "latency": 5,
-        "pricing": {"input_per_1M_tokens": 0.3, "output_per_1M_tokens": 0.3},
+        "pricing": {"input_per_1M_tokens": 0.2, "output_per_1M_tokens": 0.2},
     },
     {
         "model_name": "groq/distil-whisper-large-v3-en",
@@ -3416,7 +3416,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 15, "requests_per_day": 700},
         },
         "latency": 9,
-        "pricing": {"input_per_1M_tokens": 0.8, "output_per_1M_tokens": 0.8},
+        "pricing": {"input_per_1M_tokens": 0.29, "output_per_1M_tokens": 0.59},
     },
     {
         "model_name": "groq/meta-llama/llama-4-maverick-17b-128e-instruct",
@@ -3431,7 +3431,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 20, "requests_per_day": 1000},
         },
         "latency": 7,
-        "pricing": {"input_per_1M_tokens": 0.5, "output_per_1M_tokens": 0.5},
+        "pricing": {"input_per_1M_tokens": 0.2, "output_per_1M_tokens": 0.6},
     },
     {
         "model_name": "groq/compound-beta",
@@ -3461,7 +3461,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 100, "requests_per_day": 3000},
         },
         "latency": 2,
-        "pricing": {"input_per_1M_tokens": 0.2, "output_per_1M_tokens": 0.2},
+        "pricing": {"input_per_1M_tokens": 0.03, "output_per_1M_tokens": 0.03},
     },
     {
         "model_name": "groq/meta-llama/llama-prompt-guard-2-86m",
@@ -3476,7 +3476,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 80, "requests_per_day": 2500},
         },
         "latency": 3,
-        "pricing": {"input_per_1M_tokens": 0.25, "output_per_1M_tokens": 0.25},
+        "pricing": {"input_per_1M_tokens": 0.04, "output_per_1M_tokens": 0.04},
     },
     {
         "model_name": "groq/whisper-large-v3-turbo",
@@ -3594,7 +3594,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 15, "requests_per_day": 700},
         },
         "latency": 8,
-        "pricing": {"input_per_1M_tokens": 0.7, "output_per_1M_tokens": 0.7},
+        "pricing": {"input_per_1M_tokens": 0.075, "output_per_1M_tokens": 0.3},
     },
     {
         "model_name": "groq/whisper-large-v3",
@@ -3699,7 +3699,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 60, "requests_per_day": 1000},
         },
         "latency": 12,
-        "pricing": {"input_per_1M_tokens": 3.0, "output_per_1M_tokens": 15.0},
+        "pricing": {"input_per_1M_tokens": 1.25, "output_per_1M_tokens": 2.5},
     },
     {
         "model_name": "xai/grok-3",
@@ -3714,7 +3714,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 60, "requests_per_day": 1000},
         },
         "latency": 10,
-        "pricing": {"input_per_1M_tokens": 3.0, "output_per_1M_tokens": 15.0},
+        "pricing": {"input_per_1M_tokens": 1.25, "output_per_1M_tokens": 2.5},
     },
     {
         "model_name": "xai/grok-3-mini",
@@ -3729,7 +3729,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 60, "requests_per_day": 1000},
         },
         "latency": 6,
-        "pricing": {"input_per_1M_tokens": 0.3, "output_per_1M_tokens": 0.5},
+        "pricing": {"input_per_1M_tokens": 1.25, "output_per_1M_tokens": 2.5},
     },
     {
         "model_name": "cerebras/llama3.1-8b",
@@ -3744,7 +3744,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 20,
-        "pricing": {"input_per_1M_tokens": 0.05, "output_per_1M_tokens": 0.08},
+        "pricing": {"input_per_1M_tokens": 0.1, "output_per_1M_tokens": 0.1},
         "notes": "Cerebras delivers up to 1,800 tokens/sec for 8B models, 450 tokens/sec for 70B "
         "models, with pricing starting at $0.10/M tokens for some models[6][9].",
     },
@@ -3765,7 +3765,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 20,
-        "pricing": {"input_per_1M_tokens": 0.59, "output_per_1M_tokens": 0.79},
+        "pricing": {"input_per_1M_tokens": 0.6, "output_per_1M_tokens": 0.6},
         "notes": "Cerebras Llama3.1-70B delivers ~450 tokens/sec and top-tier accuracy in reasoning "
         "and coding[6][9].",
     },
@@ -4043,7 +4043,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 20,
-        "pricing": {"input_per_1M_tokens": 0.005, "output_per_1M_tokens": 0.015},
+        "pricing": {"input_per_1M_tokens": 2.0, "output_per_1M_tokens": 6.0},
     },
     {
         "model_name": "vertex_ai/mistral-large@2407",
@@ -4134,7 +4134,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 20, "requests_per_day": 1000},
         },
         "latency": 40,
-        "pricing": {"input_per_1M_tokens": 1, "output_per_1M_tokens": 4},
+        "pricing": {"input_per_1M_tokens": 0.2, "output_per_1M_tokens": 0.4},
     },
     {
         "model_name": "vertex_ai/jamba-1.5-mini",
@@ -4191,7 +4191,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 15, "requests_per_day": 1000},
         },
         "latency": 25,
-        "pricing": {"input_per_1M_tokens": 0.15, "output_per_1M_tokens": 0.15},
+        "pricing": {"input_per_1M_tokens": 3.0, "output_per_1M_tokens": 3.0},
     },
     {
         "model_name": "vertex_ai/codestral@latest",
@@ -4210,7 +4210,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 15, "requests_per_day": 1000},
         },
         "latency": 70,
-        "pricing": {"input_per_1M_tokens": 0.3, "output_per_1M_tokens": 0.9},
+        "pricing": {"input_per_1M_tokens": 0.2, "output_per_1M_tokens": 0.6},
     },
     {
         "model_name": "vertex_ai/codestral@2405",
@@ -4229,7 +4229,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 15, "requests_per_day": 1000},
         },
         "latency": 70,
-        "pricing": {"input_per_1M_tokens": 0.3, "output_per_1M_tokens": 0.9},
+        "pricing": {"input_per_1M_tokens": 0.2, "output_per_1M_tokens": 0.6},
     },
     {
         "model_name": "vertex_ai/imagegeneration@006",
@@ -4758,7 +4758,7 @@ OSS_AVAILABLE_MODELS = [
         "cutoff": "05-2024",
         "rate_limits": {"requests_per_minute": 10},
         "latency": 50,
-        "pricing": {"input_per_1M_tokens": 300, "output_per_1M_tokens": 900},
+        "pricing": {"input_per_1M_tokens": 0.15, "output_per_1M_tokens": 0.6},
         "notes": "Cohere Command R is a general-purpose LLM for chat and reasoning. Multilingual "
         "support. Pricing as of 2024.",
     },
@@ -4772,7 +4772,7 @@ OSS_AVAILABLE_MODELS = [
         "cutoff": "08-2024",
         "rate_limits": {"requests_per_minute": 10},
         "latency": 50,
-        "pricing": {"input_per_1M_tokens": 300, "output_per_1M_tokens": 900},
+        "pricing": {"input_per_1M_tokens": 0.15, "output_per_1M_tokens": 0.6},
         "notes": "Cohere Command R, August 2024 revision. Same pricing and capabilities as Command R.",
     },
     {
@@ -4785,7 +4785,7 @@ OSS_AVAILABLE_MODELS = [
         "cutoff": "05-2024",
         "rate_limits": {"requests_per_minute": 15},
         "latency": 40,
-        "pricing": {"input_per_1M_tokens": 120, "output_per_1M_tokens": 360},
+        "pricing": {"input_per_1M_tokens": 0.3, "output_per_1M_tokens": 0.6},
         "notes": "Cohere Command Light is optimized for fast, lightweight chat at lower cost.",
     },
     {
@@ -4802,7 +4802,7 @@ OSS_AVAILABLE_MODELS = [
         "cutoff": "05-2024",
         "rate_limits": {"requests_per_minute": 10},
         "latency": 60,
-        "pricing": {"input_per_1M_tokens": 1000, "output_per_1M_tokens": 3000},
+        "pricing": {"input_per_1M_tokens": 2.5, "output_per_1M_tokens": 10.0},
         "notes": "Cohere Command R Plus is designed for high-end enterprise and reasoning tasks.",
     },
     {
@@ -4819,7 +4819,7 @@ OSS_AVAILABLE_MODELS = [
         "cutoff": "08-2024",
         "rate_limits": {"requests_per_minute": 10},
         "latency": 60,
-        "pricing": {"input_per_1M_tokens": 1000, "output_per_1M_tokens": 3000},
+        "pricing": {"input_per_1M_tokens": 2.5, "output_per_1M_tokens": 10.0},
         "notes": "Cohere Command R Plus, August 2024 revision. Same pricing and capabilities as "
         "Command R Plus.",
     },
@@ -4833,7 +4833,7 @@ OSS_AVAILABLE_MODELS = [
         "cutoff": "05-2025",
         "rate_limits": {"requests_per_minute": 10},
         "latency": 50,
-        "pricing": {"input_per_1M_tokens": 120, "output_per_1M_tokens": 360},
+        "pricing": {"input_per_1M_tokens": 1.0, "output_per_1M_tokens": 2.0},
         "notes": "Nightly build of Cohere Command. May change frequently; for early adopters.",
     },
     {
@@ -4846,7 +4846,7 @@ OSS_AVAILABLE_MODELS = [
         "cutoff": "05-2024",
         "rate_limits": {"requests_per_minute": 10},
         "latency": 50,
-        "pricing": {"input_per_1M_tokens": 120, "output_per_1M_tokens": 360},
+        "pricing": {"input_per_1M_tokens": 1.0, "output_per_1M_tokens": 2.0},
         "notes": "Cohere Command is the standard text generation model for most applications.",
     },
     {
@@ -5808,7 +5808,7 @@ OSS_AVAILABLE_MODELS = [
         "use_case": ["prompt engineering", "evaluations", "chatbots"],
         "cutoff": "2026-08",
         "context_window": 1048576,
-        "pricing": {"input_per_1M_tokens": 0.3922, "output_per_1M_tokens": 1.578},
+        "pricing": {"input_per_1M_tokens": 1.32, "output_per_1M_tokens": 3.96},
         "notes": "DeepSeek V4 Pro via OpenRouter.",
     },
     {
@@ -5820,7 +5820,7 @@ OSS_AVAILABLE_MODELS = [
         "use_case": ["prompt engineering", "evaluations", "chatbots"],
         "cutoff": "2026-07",
         "context_window": 1048576,
-        "pricing": {"input_per_1M_tokens": 0.06, "output_per_1M_tokens": 0.18},
+        "pricing": {"input_per_1M_tokens": 0.065, "output_per_1M_tokens": 0.18},
         "notes": "DeepSeek V4 Flash (0731) via OpenRouter.",
     },
     {
@@ -5832,7 +5832,7 @@ OSS_AVAILABLE_MODELS = [
         "use_case": ["prompt engineering", "evaluations", "chatbots"],
         "cutoff": "2026-07",
         "context_window": 1048576,
-        "pricing": {"input_per_1M_tokens": 0.09, "output_per_1M_tokens": 0.18},
+        "pricing": {"input_per_1M_tokens": 0.08778, "output_per_1M_tokens": 0.17556},
         "notes": "DeepSeek V4 Flash via OpenRouter.",
     },
     {
@@ -5844,7 +5844,7 @@ OSS_AVAILABLE_MODELS = [
         "use_case": ["prompt engineering", "evaluations", "visual QA"],
         "cutoff": "2026-08",
         "context_window": 1048576,
-        "pricing": {"input_per_1M_tokens": 0.2156, "output_per_1M_tokens": 0.6468},
+        "pricing": {"input_per_1M_tokens": 0.22, "output_per_1M_tokens": 0.66},
         "notes": "DeepSeek V4 Flash Vision Experimental via OpenRouter.",
     },
     {
@@ -5856,7 +5856,7 @@ OSS_AVAILABLE_MODELS = [
         "use_case": ["prompt engineering", "evaluations", "chatbots"],
         "cutoff": "2025-09",
         "context_window": 163840,
-        "pricing": {"input_per_1M_tokens": 0.28, "output_per_1M_tokens": 0.42},
+        "pricing": {"input_per_1M_tokens": 0.269, "output_per_1M_tokens": 0.4},
         "notes": "DeepSeek V3.2 via OpenRouter.",
     },
     {
@@ -5867,7 +5867,7 @@ OSS_AVAILABLE_MODELS = [
         "best_for": ["coding", "reasoning", "cost-effective"],
         "use_case": ["prompt engineering", "evaluations", "chatbots"],
         "cutoff": "2025-08",
-        "pricing": {"input_per_1M_tokens": 0.27, "output_per_1M_tokens": 1.1},
+        "pricing": {"input_per_1M_tokens": 0.2, "output_per_1M_tokens": 0.8},
         "notes": "DeepSeek V3.1 via OpenRouter.",
     },
     {
@@ -5878,7 +5878,7 @@ OSS_AVAILABLE_MODELS = [
         "best_for": ["coding", "general chat", "cost-effective"],
         "use_case": ["prompt engineering", "evaluations", "chatbots"],
         "cutoff": "2025-03",
-        "pricing": {"input_per_1M_tokens": 0.25, "output_per_1M_tokens": 0.88},
+        "pricing": {"input_per_1M_tokens": 0.25, "output_per_1M_tokens": 1.0},
         "notes": "DeepSeek V3 (0324) via OpenRouter.",
     },
     {
@@ -5889,7 +5889,7 @@ OSS_AVAILABLE_MODELS = [
         "best_for": ["deep reasoning", "math", "coding"],
         "use_case": ["prompt engineering", "evaluations", "chatbots"],
         "cutoff": "2025-05",
-        "pricing": {"input_per_1M_tokens": 0.5, "output_per_1M_tokens": 2.18},
+        "pricing": {"input_per_1M_tokens": 0.5, "output_per_1M_tokens": 2.15},
         "notes": "DeepSeek R1 (0528) via OpenRouter.",
     },
     {
@@ -6009,7 +6009,7 @@ OSS_AVAILABLE_MODELS = [
         "use_case": ["prompt engineering", "evaluations", "chatbots"],
         "cutoff": "2025-04",
         "context_window": 524288,
-        "pricing": {"input_per_1M_tokens": 0.35, "output_per_1M_tokens": 1.0},
+        "pricing": {"input_per_1M_tokens": 0.2, "output_per_1M_tokens": 0.696},
         "notes": "Meta Llama 4 Maverick via OpenRouter.",
     },
     {
@@ -6033,7 +6033,7 @@ OSS_AVAILABLE_MODELS = [
         "use_case": ["prompt engineering", "evaluations", "chatbots"],
         "cutoff": "2024-12",
         "context_window": 131072,
-        "pricing": {"input_per_1M_tokens": 0.59, "output_per_1M_tokens": 0.79},
+        "pricing": {"input_per_1M_tokens": 0.1, "output_per_1M_tokens": 0.32},
         "notes": "Meta Llama 3.3 70B Instruct via OpenRouter.",
     },
     {
@@ -6249,7 +6249,7 @@ OSS_AVAILABLE_MODELS = [
         "use_case": ["prompt engineering", "evaluations", "chatbots"],
         "cutoff": "2026-08",
         "context_window": 1000000,
-        "pricing": {"input_per_1M_tokens": 0.113, "output_per_1M_tokens": 0.382},
+        "pricing": {"input_per_1M_tokens": 0.15, "output_per_1M_tokens": 0.47},
         "notes": "Alibaba Qwen 3.8 Flash via OpenRouter.",
     },
     {
@@ -6261,7 +6261,7 @@ OSS_AVAILABLE_MODELS = [
         "use_case": ["prompt engineering", "evaluations", "chatbots"],
         "cutoff": "2026-08",
         "context_window": 1000000,
-        "pricing": {"input_per_1M_tokens": 0.425, "output_per_1M_tokens": 2.55},
+        "pricing": {"input_per_1M_tokens": 0.42, "output_per_1M_tokens": 3.0},
         "notes": "Alibaba Qwen 3.8 27B via OpenRouter.",
     },
     {
@@ -6297,7 +6297,7 @@ OSS_AVAILABLE_MODELS = [
         "use_case": ["prompt engineering", "evaluations", "chatbots"],
         "cutoff": "2026-06",
         "context_window": 1000000,
-        "pricing": {"input_per_1M_tokens": 0.2208, "output_per_1M_tokens": 0.8808},
+        "pricing": {"input_per_1M_tokens": 0.32, "output_per_1M_tokens": 1.28},
         "notes": "Alibaba Qwen 3.7 Plus via OpenRouter.",
     },
     {
@@ -6308,7 +6308,7 @@ OSS_AVAILABLE_MODELS = [
         "best_for": ["coding", "multilingual", "instruction following"],
         "use_case": ["prompt engineering", "evaluations", "chatbots"],
         "cutoff": "2024-09",
-        "pricing": {"input_per_1M_tokens": 0.15, "output_per_1M_tokens": 0.4},
+        "pricing": {"input_per_1M_tokens": 0.36, "output_per_1M_tokens": 0.4},
         "notes": "Qwen 2.5 72B Instruct via OpenRouter.",
     },
     {
@@ -6344,7 +6344,7 @@ OSS_AVAILABLE_MODELS = [
         "use_case": ["prompt engineering", "evaluations", "code generation"],
         "cutoff": "2026-06",
         "context_window": 262144,
-        "pricing": {"input_per_1M_tokens": 0.95, "output_per_1M_tokens": 4.0},
+        "pricing": {"input_per_1M_tokens": 0.66, "output_per_1M_tokens": 3.4},
         "notes": "Moonshot AI Kimi K2.7 Code via OpenRouter.",
     },
     {
@@ -6368,7 +6368,7 @@ OSS_AVAILABLE_MODELS = [
         "use_case": ["prompt engineering", "evaluations", "chatbots"],
         "cutoff": "2026-03",
         "context_window": 262144,
-        "pricing": {"input_per_1M_tokens": 0.5, "output_per_1M_tokens": 2.5},
+        "pricing": {"input_per_1M_tokens": 0.45, "output_per_1M_tokens": 2.25},
         "notes": "Moonshot AI Kimi K2.5 via OpenRouter.",
     },
     {
@@ -6417,7 +6417,7 @@ OSS_AVAILABLE_MODELS = [
         "cutoff": "05-2024",
         "rate_limits": {"requests_per_minute": 20},
         "latency": 40,
-        "pricing": {"input_per_1M_tokens": 1, "output_per_1M_tokens": 4},
+        "pricing": {"input_per_1M_tokens": 0.2, "output_per_1M_tokens": 0.4},
         "notes": "Jamba 1.5 is a mid-tier AI21 chat model, offering a balance of speed, cost, and "
         "capability.",
     },
@@ -6481,7 +6481,7 @@ OSS_AVAILABLE_MODELS = [
         "languages": ["English"],
         "rate_limits": {"requests_per_minute": 10},
         "latency": 50,
-        "pricing": {"input_per_1M_tokens": 0.3, "output_per_1M_tokens": 0.4},
+        "pricing": {"input_per_1M_tokens": 0.15, "output_per_1M_tokens": 0.2},
         "notes": "Lightweight and efficient model ideal for fine-tuning of English-language tasks with "
         "cost-effectiveness and high customizability.",
     },
@@ -6514,7 +6514,7 @@ OSS_AVAILABLE_MODELS = [
         "languages": ["English (GA)", "100+ languages (Preview)"],
         "rate_limits": {"requests_per_minute": 10},
         "latency": 60,
-        "pricing": {"input_per_1M_tokens": 0.8, "output_per_1M_tokens": 1.6},
+        "pricing": {"input_per_1M_tokens": 0.2, "output_per_1M_tokens": 0.6},
         "notes": "Optimized for English with preview multilingual support, suitable for RAG and "
         "advanced general language tasks.",
     },
@@ -6549,7 +6549,7 @@ OSS_AVAILABLE_MODELS = [
         "languages": ["English"],
         "rate_limits": {"requests_per_minute": 5},
         "latency": 70,
-        "pricing": {"input_per_1M_tokens": 1.5, "output_per_1M_tokens": 2.5},
+        "pricing": {"input_per_1M_tokens": 0.5, "output_per_1M_tokens": 1.5},
         "notes": "Large language model with 32K token context window, integrated with Bedrock "
         "Knowledge Base and Agents, supporting custom fine-tuning (preview).",
     },
@@ -6620,7 +6620,7 @@ OSS_AVAILABLE_MODELS = [
         "cutoff": "05-2024",
         "rate_limits": {"requests_per_minute": 10},
         "latency": 40,
-        "pricing": {"input_per_1M_tokens": 28, "output_per_1M_tokens": 54},
+        "pricing": {"input_per_1M_tokens": 0.15, "output_per_1M_tokens": 0.2},
         "notes": "Mistral 7B Instruct is a 7.3B parameter open-source model with 32K context window, "
         "instruction-tuned for chat and reasoning tasks.",
     },
@@ -6634,7 +6634,7 @@ OSS_AVAILABLE_MODELS = [
         "cutoff": "05-2024",
         "rate_limits": {"requests_per_minute": 5},
         "latency": 60,
-        "pricing": {"input_per_1M_tokens": 120, "output_per_1M_tokens": 360},
+        "pricing": {"input_per_1M_tokens": 0.45, "output_per_1M_tokens": 0.7},
         "notes": "Mixtral 8x7B Instruct is a Mixture-of-Experts model with 8 experts of 7B parameters "
         "each, optimized for instruction following, reasoning, and multilingual tasks.",
     },
@@ -6652,7 +6652,7 @@ OSS_AVAILABLE_MODELS = [
         "cutoff": "02-2024",
         "rate_limits": {"requests_per_minute": 10},
         "latency": 50,
-        "pricing": {"input_per_1M_tokens": 70, "output_per_1M_tokens": 210},
+        "pricing": {"input_per_1M_tokens": 4.0, "output_per_1M_tokens": 12.0},
         "notes": "Mistral Large 2402 is an advanced open-weight LLM optimized for reasoning, code, and "
         "multilingual tasks with a 32K token context window.",
     },
@@ -6670,7 +6670,7 @@ OSS_AVAILABLE_MODELS = [
         "cutoff": "07-2024",
         "rate_limits": {"requests_per_minute": 10},
         "latency": 50,
-        "pricing": {"input_per_1M_tokens": 70, "output_per_1M_tokens": 210},
+        "pricing": {"input_per_1M_tokens": 2.0, "output_per_1M_tokens": 6.0},
         "notes": "Mistral Large 2407 is a newer version of the advanced open-weight LLM optimized for "
         "reasoning, code, and multilingual tasks with a 32K token context window.",
     },
@@ -6684,7 +6684,7 @@ OSS_AVAILABLE_MODELS = [
         "cutoff": "02-2024",
         "rate_limits": {"requests_per_minute": 20},
         "latency": 30,
-        "pricing": {"input_per_1M_tokens": 3, "output_per_1M_tokens": 6},
+        "pricing": {"input_per_1M_tokens": 1.0, "output_per_1M_tokens": 3.0},
         "notes": "Mistral Small 2402 is designed for fast, low-cost chat and text generation tasks. "
         "Suitable for high-volume, lightweight applications.",
     },
@@ -6699,7 +6699,7 @@ OSS_AVAILABLE_MODELS = [
         "region": "us-west-2",
         "rate_limits": {"requests_per_minute": 5},
         "latency": 60,
-        "pricing": {"input_per_1M_tokens": 120, "output_per_1M_tokens": 360},
+        "pricing": {"input_per_1M_tokens": 0.45, "output_per_1M_tokens": 0.7},
         "notes": "Mixtral 8x7B Instruct (US West 2) is a Mixture-of-Experts model, optimized for "
         "instruction following, reasoning, and multilingual tasks.",
     },
@@ -6714,7 +6714,7 @@ OSS_AVAILABLE_MODELS = [
         "region": "us-east-1",
         "rate_limits": {"requests_per_minute": 5},
         "latency": 60,
-        "pricing": {"input_per_1M_tokens": 120, "output_per_1M_tokens": 360},
+        "pricing": {"input_per_1M_tokens": 0.45, "output_per_1M_tokens": 0.7},
         "notes": "Mixtral 8x7B Instruct (US East 1) is a Mixture-of-Experts model, optimized for "
         "instruction following, reasoning, and multilingual tasks.",
     },
@@ -6729,7 +6729,7 @@ OSS_AVAILABLE_MODELS = [
         "region": "eu-west-3",
         "rate_limits": {"requests_per_minute": 5},
         "latency": 60,
-        "pricing": {"input_per_1M_tokens": 120, "output_per_1M_tokens": 360},
+        "pricing": {"input_per_1M_tokens": 0.59, "output_per_1M_tokens": 0.91},
         "notes": "Mixtral 8x7B Instruct (EU West 3) is a Mixture-of-Experts model, optimized for "
         "instruction following, reasoning, and multilingual tasks.",
     },
@@ -6744,7 +6744,7 @@ OSS_AVAILABLE_MODELS = [
         "region": "us-west-2",
         "rate_limits": {"requests_per_minute": 10},
         "latency": 40,
-        "pricing": {"input_per_1M_tokens": 28, "output_per_1M_tokens": 54},
+        "pricing": {"input_per_1M_tokens": 0.15, "output_per_1M_tokens": 0.2},
         "notes": "Mistral 7B Instruct (US West 2) is an instruction-tuned model for chat, reasoning, "
         "and code, with a 32K context window.",
     },
@@ -6759,7 +6759,7 @@ OSS_AVAILABLE_MODELS = [
         "region": "us-east-1",
         "rate_limits": {"requests_per_minute": 10},
         "latency": 40,
-        "pricing": {"input_per_1M_tokens": 28, "output_per_1M_tokens": 54},
+        "pricing": {"input_per_1M_tokens": 0.15, "output_per_1M_tokens": 0.2},
         "notes": "Mistral 7B Instruct (US East 1) is an instruction-tuned model for chat, reasoning, "
         "and code, with a 32K context window.",
     },
@@ -6774,7 +6774,7 @@ OSS_AVAILABLE_MODELS = [
         "region": "eu-west-3",
         "rate_limits": {"requests_per_minute": 10},
         "latency": 40,
-        "pricing": {"input_per_1M_tokens": 28, "output_per_1M_tokens": 54},
+        "pricing": {"input_per_1M_tokens": 0.2, "output_per_1M_tokens": 0.26},
         "notes": "Mistral 7B Instruct (EU West 3) is an instruction-tuned model for chat, reasoning, "
         "and code, with a 32K context window.",
     },
@@ -6793,7 +6793,7 @@ OSS_AVAILABLE_MODELS = [
         "region": "us-east-1",
         "rate_limits": {"requests_per_minute": 10},
         "latency": 50,
-        "pricing": {"input_per_1M_tokens": 70, "output_per_1M_tokens": 210},
+        "pricing": {"input_per_1M_tokens": 4.0, "output_per_1M_tokens": 12.0},
         "notes": "Mistral Large 2402 (US East 1) is an advanced open-weight LLM for reasoning, code, "
         "and multilingual tasks with a 32K token context window.",
     },
@@ -6812,7 +6812,7 @@ OSS_AVAILABLE_MODELS = [
         "region": "us-west-2",
         "rate_limits": {"requests_per_minute": 10},
         "latency": 50,
-        "pricing": {"input_per_1M_tokens": 70, "output_per_1M_tokens": 210},
+        "pricing": {"input_per_1M_tokens": 4.0, "output_per_1M_tokens": 12.0},
         "notes": "Mistral Large 2402 (US West 2) is an advanced open-weight LLM for reasoning, code, "
         "and multilingual tasks with a 32K token context window.",
     },
@@ -6831,7 +6831,7 @@ OSS_AVAILABLE_MODELS = [
         "region": "eu-west-3",
         "rate_limits": {"requests_per_minute": 10},
         "latency": 50,
-        "pricing": {"input_per_1M_tokens": 70, "output_per_1M_tokens": 210},
+        "pricing": {"input_per_1M_tokens": 5.2, "output_per_1M_tokens": 15.6},
         "notes": "Mistral Large 2402 (EU West 3) is an advanced open-weight LLM for reasoning, code, "
         "and multilingual tasks with a 32K token context window.",
     },
@@ -7288,7 +7288,7 @@ OSS_AVAILABLE_MODELS = [
             "summarization",
         ],
         "speed": "standard",
-        "pricing": {"input_per_1M_tokens": 0.3, "output_per_1M_tokens": 0.4},
+        "pricing": {"input_per_1M_tokens": 3.18, "output_per_1M_tokens": 4.2},
         "languages": ["English", "multilingual (partial)"],
         "notes": "Meta Llama 3 70B Instruct is an instruction-tuned large language model optimized for "
         "dialogue and reasoning, with an 8K token context window and knowledge cutoff "
@@ -7312,7 +7312,7 @@ OSS_AVAILABLE_MODELS = [
             "summarization",
         ],
         "speed": "standard",
-        "pricing": {"input_per_1M_tokens": 0.3, "output_per_1M_tokens": 0.4},
+        "pricing": {"input_per_1M_tokens": 3.05, "output_per_1M_tokens": 4.03},
         "languages": ["English", "multilingual (partial)"],
         "notes": "Meta Llama 3 70B Instruct in Canada Central region, identical to other regional "
         "endpoints with 8K context and strong performance[1][2][4][5][9].",
@@ -7334,7 +7334,7 @@ OSS_AVAILABLE_MODELS = [
             "summarization",
         ],
         "speed": "standard",
-        "pricing": {"input_per_1M_tokens": 0.3, "output_per_1M_tokens": 0.4},
+        "pricing": {"input_per_1M_tokens": 2.86, "output_per_1M_tokens": 3.78},
         "languages": ["English", "multilingual (partial)"],
         "notes": "Meta Llama 3 70B Instruct in EU West 1 region, same capabilities and pricing as "
         "other regions[1][2][4][5][9].",
@@ -7356,7 +7356,7 @@ OSS_AVAILABLE_MODELS = [
             "summarization",
         ],
         "speed": "standard",
-        "pricing": {"input_per_1M_tokens": 0.3, "output_per_1M_tokens": 0.4},
+        "pricing": {"input_per_1M_tokens": 3.45, "output_per_1M_tokens": 4.55},
         "languages": ["English", "multilingual (partial)"],
         "notes": "Meta Llama 3 70B Instruct in EU West 2 region, identical to other regional "
         "endpoints[1][2][4][5][9].",
@@ -7378,7 +7378,7 @@ OSS_AVAILABLE_MODELS = [
             "summarization",
         ],
         "speed": "standard",
-        "pricing": {"input_per_1M_tokens": 0.3, "output_per_1M_tokens": 0.4},
+        "pricing": {"input_per_1M_tokens": 4.45, "output_per_1M_tokens": 5.88},
         "languages": ["English", "multilingual (partial)"],
         "notes": "Meta Llama 3 70B Instruct in South America East 1 region, same features and pricing "
         "as other endpoints[1][2][4][5][9].",

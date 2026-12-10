@@ -19,13 +19,14 @@ import (
 // credentialSpec is where a provider's credential arrives on an MCP request
 // and where it goes on the vendor request: the same place for both.
 type credentialSpec struct {
-	app    string
-	bearer bool       // oauth2: Authorization: Bearer <the user's vendor token>
-	scopes []string   // oauth2 scopes, named in the challenge
-	parts  []credPart // api_key: each part the caller must send
-	consts []credPart // api_key: non-secret constants from the manifest
-	basic  *basicSpec // api_key: the runtime assembles the vendor's Basic header
-	host   *hostSpec  // api_key: the connection names the vendor host
+	app                   string
+	bearer                bool       // oauth2 / managed_vendor: Authorization: Bearer <token>
+	managedBearerFallback bool       // sibling managed_vendor shares route: Bearer maps to single secret part
+	scopes                []string   // oauth2 scopes, named in the challenge
+	parts                 []credPart // api_key: each part the caller must send
+	consts                []credPart // api_key: non-secret constants from the manifest
+	basic                 *basicSpec // api_key: the runtime assembles the vendor's Basic header
+	host                  *hostSpec  // api_key: the connection names the vendor host
 }
 
 // basicSpec is a rest provider's Basic form that the runtime assembles: a
@@ -58,9 +59,9 @@ var reservedHeaders = map[string]bool{
 
 // credPart is one credential part: a header or a query parameter.
 type credPart struct {
-	in, name, value string
-	secret          bool
-	basic           bool // an Authorization part the gateway composed as Basic
+	in, name, value, prefix string
+	secret                  bool
+	basic                   bool // an Authorization part the gateway composed as Basic
 }
 
 // credential is one request's credential, ready to place on the vendor
@@ -109,7 +110,7 @@ func compileCredential(app string, domains []string, auth manifest.Auth) (*crede
 		var basic basicSpec
 		hasPart := false
 		for _, p := range auth.CredentialParts {
-			part := credPart{in: p.In, name: p.Name, value: p.Value, secret: p.Secret}
+			part := credPart{in: p.In, name: p.Name, value: p.Value, prefix: p.Prefix, secret: p.Secret}
 			switch {
 			case p.Kind == "host_selector":
 				if spec.host != nil {
@@ -272,6 +273,12 @@ func (s *credentialSpec) extract(r *http.Request) (*credential, *challenge) {
 		v := r.Header.Get(p.name)
 		if p.in == "query" {
 			v = query.Get(p.name)
+		}
+		if strings.TrimSpace(v) == "" && s.managedBearerFallback && len(s.parts) == 1 && p.secret && s.basic == nil {
+			if token, ok := bearerToken(r.Header.Get("Authorization")); ok {
+				v = p.prefix + token
+				c.addSecret(token)
+			}
 		}
 		if strings.TrimSpace(v) == "" {
 			return nil, &challenge{

@@ -246,6 +246,44 @@ func describeTransport(ctx context.Context, host string, timeout time.Duration, 
 	return outcomeTransport, fmt.Sprintf("%s could not be reached", host)
 }
 
+// isPublicDemoOrSandboxHost matches third-party public demo, sandbox, or
+// example hosts (e.g. demo.goharbor.io, demo.promlabs.com, demo.backstage.io,
+// demo.orthanc-server.com, sandbox.moodledemo.net, sandbox-api.marqeta.com,
+// finix.sandbox-payments-api.com, demo.akeneo.com, api.example.com).
+func isPublicDemoOrSandboxHost(host string) bool {
+	h := normalizeDemoCheckHost(host)
+	if h == "" {
+		return false
+	}
+	if h == "moodledemo.net" || strings.HasSuffix(h, ".moodledemo.net") {
+		return true
+	}
+	for _, label := range strings.Split(h, ".") {
+		if label == "demo" || label == "sandbox" || label == "example" {
+			return true
+		}
+		if strings.HasPrefix(label, "demo-") || strings.HasPrefix(label, "sandbox-") {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeDemoCheckHost(host string) string {
+	h := strings.ToLower(strings.TrimSpace(host))
+	if h == "" {
+		return ""
+	}
+	if idx := strings.LastIndex(h, ":"); idx >= 0 && !strings.Contains(h, "]") {
+		h = h[:idx]
+	}
+	h = strings.TrimSuffix(h, ".")
+	if h == "localhost" || strings.HasSuffix(h, ".test") || strings.HasSuffix(h, ".invalid") || strings.HasSuffix(h, ".localhost") {
+		return ""
+	}
+	return h
+}
+
 // isBlockedDemoOrPlaceholderHost refuses to transmit credentials to public
 // third-party demo, sandbox, or placeholder hosts (e.g. demo.goharbor.io,
 // demo.promlabs.com, demo.backstage.io, demo.orthanc-server.com,
@@ -253,26 +291,15 @@ func describeTransport(ctx context.Context, host string, timeout time.Duration, 
 // Local RFC-2606/loopback test suffixes (.test, .invalid, .localhost) are
 // excluded so unit tests using synthetic fixtures continue to run.
 func isBlockedDemoOrPlaceholderHost(host string) bool {
-	h := strings.ToLower(strings.TrimSpace(host))
+	if isPublicDemoOrSandboxHost(host) {
+		return true
+	}
+	h := normalizeDemoCheckHost(host)
 	if h == "" {
 		return false
 	}
-	if idx := strings.LastIndex(h, ":"); idx >= 0 && !strings.Contains(h, "]") {
-		h = h[:idx]
-	}
-	h = strings.TrimSuffix(h, ".")
-	if h == "localhost" || strings.HasSuffix(h, ".test") || strings.HasSuffix(h, ".invalid") || strings.HasSuffix(h, ".localhost") {
-		return false
-	}
-	if h == "moodledemo.net" || strings.HasSuffix(h, ".moodledemo.net") {
-		return true
-	}
-	labels := strings.Split(h, ".")
-	for _, label := range labels {
-		if label == "demo" || label == "sandbox" || label == "example" {
-			return true
-		}
-		if strings.HasPrefix(label, "demo-") || strings.HasPrefix(label, "sandbox-") || strings.HasPrefix(label, "your-") {
+	for _, label := range strings.Split(h, ".") {
+		if strings.HasPrefix(label, "your-") {
 			return true
 		}
 	}

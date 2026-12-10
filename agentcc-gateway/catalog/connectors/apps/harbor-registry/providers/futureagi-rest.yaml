@@ -1,7 +1,7 @@
 schema: "connector-manifest/v1#provider"
 app: "harbor-registry"
 id: "futureagi-rest"
-version: "1.0.0"
+version: "2.0.0"
 kind: "rest"
 publisher: "futureagi"
 vendorStatus:
@@ -23,6 +23,18 @@ auth:
       secret: true
       label: "Harbor API key"
       help: "API credential from your Harbor developer settings."
+      helpUrl: "https://goharbor.io/docs/main/build-customize-contribute/configure-swagger/"
+    - in: "header"
+      name: "X-Harbor-URL"
+      secret: false
+      source: "customer"
+      kind: "host_selector"
+      hosts:
+        - "goharbor.io"
+      hostMatch: "subdomain"
+      placeholder: "https://registry.goharbor.io"
+      label: "Harbor registry URL"
+      help: "Your Harbor registry base URL, e.g. https://registry.goharbor.io."
       helpUrl: "https://goharbor.io/docs/main/build-customize-contribute/configure-swagger/"
   verify:
     tool: "list_harbor_projects"

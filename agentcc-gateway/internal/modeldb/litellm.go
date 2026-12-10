@@ -4,7 +4,32 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"time"
 )
+
+const (
+	// BundledPricingAuditedDate is the ISO date (UTC) when litellm.json and
+	// frontierModelSpecs were last audited against vendor price cards.
+	BundledPricingAuditedDate = "2026-12-10"
+	// BundledPricingMaxAge is the maximum age allowed in CI before bundled
+	// model pricing data must be refreshed via scripts/update-litellm-pricing.sh.
+	BundledPricingMaxAge = 90 * 24 * time.Hour
+)
+
+// CheckBundledPricingFreshness returns an error if the bundled litellm.json
+// audit date is older than BundledPricingMaxAge at now (or malformed).
+func CheckBundledPricingFreshness(now time.Time) error {
+	audited, err := time.Parse(time.DateOnly, BundledPricingAuditedDate)
+	if err != nil {
+		return fmt.Errorf("invalid BundledPricingAuditedDate %q: %w", BundledPricingAuditedDate, err)
+	}
+	age := now.Sub(audited)
+	if age > BundledPricingMaxAge {
+		return fmt.Errorf("bundled litellm.json pricing audited %s is stale (%d days old, max %d days); refresh via scripts/update-litellm-pricing.sh",
+			BundledPricingAuditedDate, int(age/(24*time.Hour)), int(BundledPricingMaxAge/(24*time.Hour)))
+	}
+	return nil
+}
 
 type liteLLMEntry struct {
 	InputCostPerToken               float64  `json:"input_cost_per_token"`

@@ -254,11 +254,10 @@ def test_flipped_dual_mode_apps_default_to_oauth2_and_keep_api_key(app_id, monke
     assert card_oauth_off["supports_one_click_oauth"] is False
     assert card_oauth_off["supports_platform_oauth"] is False
 
-    # OME-1453: With UPSTREAM_OAUTH on but NO platform client configured, ONLY
-    # apps supporting dynamic registration (DCR/CIMD) may claim 1-click OAuth;
-    # pre-registered-only apps (e.g. github, intercom, snowflake) must NOT.
-    reg = default_rec["auth"]["oauth2"].get("registration") or []
-    is_dynamic = ("dcr" in reg) or ("cimd" in reg)
+    # OME-1453: With UPSTREAM_OAUTH on but NO platform client configured, NO app
+    # (including DCR/CIMD or mcp_oauth apps) may claim 1-click OAuth unless
+    # AGENTCC_MCP_DCR_ONE_CLICK_ENABLED is explicitly opted in.
+    monkeypatch.delenv("AGENTCC_MCP_DCR_ONE_CLICK_ENABLED", raising=False)
     with patch("agentcc.mcp_features.enabled", return_value=True):
         card_no_client = catalog._app_record(entry, [], org=None)
     assert card_no_client is not None
@@ -267,12 +266,16 @@ def test_flipped_dual_mode_apps_default_to_oauth2_and_keep_api_key(app_id, monke
         (p.get("credential") or {}).get("kind") == "oauth"
         for p in card_no_client["providers"]
     )
-    if oauth_served and not is_dynamic:
+    if oauth_served:
         assert card_no_client["supports_one_click_oauth"] is False
         assert card_no_client["supports_platform_oauth"] is False
+        for p in card_no_client["providers"]:
+            if (p.get("credential") or {}).get("kind") == "oauth":
+                assert p["connect"]["one_click_ready"] is False
+                assert p["connect"]["state"] == "registration_required"
 
     # When UPSTREAM_OAUTH is on and a real platform OAuth client is configured,
-    # live card advertises 1-Click OAuth cleanly.
+    # live card advertises 1-Click OAuth cleanly and sets connect.state == "ready".
     with (
         patch("agentcc.mcp_features.enabled", return_value=True),
         patch(
@@ -286,6 +289,12 @@ def test_flipped_dual_mode_apps_default_to_oauth2_and_keep_api_key(app_id, monke
     if oauth_served:
         assert ready_card["supports_one_click_oauth"] is True
         assert ready_card["supports_platform_oauth"] is True
+        assert any(
+            (p.get("credential") or {}).get("kind") == "oauth"
+            and p["connect"].get("state") == "ready"
+            and p["connect"].get("one_click_ready") is True
+            for p in ready_card["providers"]
+        )
 
 
 @pytest.mark.parametrize("app_id", FLAGSHIP_OAUTH_APPS)
@@ -578,3 +587,126 @@ def test_django_admin_registers_platform_oauth_and_managed_vendor_keys_with_mask
     )
     assert vendor_admin.readiness_indicator(empty_vendor_key) == "Needs Key"
     assert vendor_admin.masked_key(empty_vendor_key) == "Not configured"
+
+
+# --- 8. OME-1686 + OME-1436: Demo/sandbox origin blocking & catalog-wide lint ---
+
+
+def test_is_demo_or_placeholder_host_and_rest_provider_demo_guard():
+    """OME-1686 AC4: Verify demo/sandbox/placeholder detection and REST guard."""
+    from agentcc.services.unreachable_hosts import (
+        is_demo_or_placeholder_host,
+        rest_provider_demo_or_placeholder_host,
+    )
+
+    for bad_host in (
+        "demo.goharbor.io",
+        "demo.promlabs.com",
+        "demo.backstage.io",
+        "demo.orthanc-server.com",
+        "sandbox.moodledemo.net",
+        "demo.akeneo.com",
+        "finix.sandbox-payments-api.com",
+        "sandbox-api.marqeta.com",
+        "your-org.okta.com",
+        "your-tenant.us.auth0.com",
+    ):
+        assert is_demo_or_placeholder_host(bad_host) is True, bad_host
+
+    for ok_host in (
+        "api.github.com",
+        "registry.goharbor.io",
+        "api.prometheus.io",
+        "finix.live-payments-api.com",
+        "api.marqeta.com",
+        "localhost",
+        "demo.example.test",
+    ):
+        assert is_demo_or_placeholder_host(ok_host) is False, ok_host
+
+    provider_without_selector = {
+        "id": "futureagi-rest",
+        "kind": "rest",
+        "auth": {"kind": "api_key", "credentialParts": [{"in": "header", "name": "Authorization", "secret": True}]},
+        "tools": {
+            "items": [
+                {"name": "list_harbor_projects", "inputSchema": {"type": "object", "x-origin": "https://demo.goharbor.io"}},
+            ]
+        },
+    }
+    assert rest_provider_demo_or_placeholder_host(provider_without_selector) == "demo.goharbor.io"
+
+    provider_with_selector = {
+        "id": "futureagi-rest",
+        "kind": "rest",
+        "auth": {
+            "kind": "api_key",
+            "credentialParts": [
+                {"in": "header", "name": "Authorization", "secret": True},
+                {"in": "header", "name": "X-Okta-Domain-URL", "secret": False, "source": "customer", "kind": "host_selector", "hosts": ["okta.com"]},
+            ],
+        },
+        "tools": {
+            "items": [
+                {"name": "list_users", "inputSchema": {"type": "object", "x-origin": "https://your-org.okta.com"}},
+            ]
+        },
+    }
+    assert rest_provider_demo_or_placeholder_host(provider_with_selector) is None
+
+
+def test_shipped_catalog_has_zero_demo_or_unselected_placeholder_rest_origins(monkeypatch):
+    """OME-1686 AC2/AC3 + OME-1436 AC4: Catalog-wide lint across EVERY active REST
+    provider — fails if any REST provider has a public demo/sandbox origin or a
+    placeholder origin without a customer host_selector."""
+    from agentcc.services.unreachable_hosts import (
+        extract_static_host,
+        provider_has_host_selector,
+        rest_provider_demo_or_placeholder_host,
+    )
+
+    raw = _raw_bundle()
+    unselected_violations = []
+    public_demo_violations = []
+    for p in raw["providers"]:
+        if p.get("kind") != "rest" or (p.get("lifecycle") or {}).get("status") == "sunset":
+            continue
+        bad = rest_provider_demo_or_placeholder_host(p)
+        if bad:
+            unselected_violations.append((p["app"], p["id"], bad))
+        for item in (p.get("tools") or {}).get("items") or []:
+            origin = (item.get("inputSchema") or {}).get("x-origin") or ""
+            host = extract_static_host(origin)
+            if not host:
+                continue
+            labels = host.split(".")
+            if (
+                host == "moodledemo.net"
+                or host.endswith(".moodledemo.net")
+                or any(
+                    lb in ("demo", "sandbox", "example") or lb.startswith(("demo-", "sandbox-"))
+                    for lb in labels
+                )
+            ):
+                public_demo_violations.append((p["app"], p["id"], item.get("name"), host))
+
+    assert unselected_violations == [], f"REST providers with placeholder/demo origin and no host_selector: {unselected_violations}"
+    assert public_demo_violations == [], f"REST providers shipping public demo/sandbox origins: {public_demo_violations}"
+
+    # Verify the 6 self-hosted apps + Finix + Marqeta now expose host_selector and plan cleanly
+    monkeypatch.setenv("AGENTCC_CONNECTORS_RUNTIME_URL", "https://runtime.test")
+    bundle = catalog.load_bundle()
+    for slug in (
+        "harbor-registry",
+        "prometheus-api",
+        "backstage-spotify",
+        "orthanc-dicom",
+        "moodle-lms",
+        "akeneo",
+        "finix",
+        "marqeta",
+    ):
+        rec = bundle.providers[(slug, "futureagi-rest")]
+        assert provider_has_host_selector(rec), slug
+        plan = bundle.apps[slug].plans["futureagi-rest"]
+        assert isinstance(plan, catalog.Plan), (slug, plan)

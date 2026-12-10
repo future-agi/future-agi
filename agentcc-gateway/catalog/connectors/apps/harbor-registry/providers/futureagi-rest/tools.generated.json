@@ -31,7 +31,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.goharbor.io"
+        "x-origin": "https://registry.goharbor.io"
       },
       "response": {
         "maxBytes": 65536
@@ -61,7 +61,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.goharbor.io",
+        "x-origin": "https://registry.goharbor.io",
         "required": [
           "project_name"
         ]
@@ -98,7 +98,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.goharbor.io",
+        "x-origin": "https://registry.goharbor.io",
         "required": [
           "name"
         ]
@@ -139,7 +139,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.goharbor.io",
+        "x-origin": "https://registry.goharbor.io",
         "required": [
           "project_name"
         ]
@@ -172,7 +172,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.goharbor.io",
+        "x-origin": "https://registry.goharbor.io",
         "required": [
           "project_name"
         ]
@@ -215,7 +215,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.goharbor.io",
+        "x-origin": "https://registry.goharbor.io",
         "required": [
           "project_name",
           "repo_name"
@@ -257,7 +257,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.goharbor.io",
+        "x-origin": "https://registry.goharbor.io",
         "required": [
           "project_name",
           "repo_name",
@@ -300,7 +300,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.goharbor.io",
+        "x-origin": "https://registry.goharbor.io",
         "required": [
           "project_name",
           "repo_name",
@@ -337,7 +337,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.goharbor.io"
+        "x-origin": "https://registry.goharbor.io"
       },
       "response": {
         "maxBytes": 65536
@@ -367,7 +367,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.goharbor.io",
+        "x-origin": "https://registry.goharbor.io",
         "required": [
           "policy_id"
         ]
@@ -408,7 +408,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.goharbor.io",
+        "x-origin": "https://registry.goharbor.io",
         "required": [
           "name",
           "dest_registry",
@@ -455,7 +455,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.goharbor.io",
+        "x-origin": "https://registry.goharbor.io",
         "required": [
           "policy_id"
         ]
@@ -488,7 +488,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.goharbor.io",
+        "x-origin": "https://registry.goharbor.io",
         "required": [
           "policy_id"
         ]
@@ -523,7 +523,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.goharbor.io"
+        "x-origin": "https://registry.goharbor.io"
       },
       "response": {
         "maxBytes": 65536
@@ -553,7 +553,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.goharbor.io",
+        "x-origin": "https://registry.goharbor.io",
         "required": [
           "robot_id"
         ]
@@ -597,7 +597,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.goharbor.io",
+        "x-origin": "https://registry.goharbor.io",
         "required": [
           "name",
           "level",
@@ -632,7 +632,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.goharbor.io",
+        "x-origin": "https://registry.goharbor.io",
         "required": [
           "robot_id"
         ]
@@ -673,7 +673,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.goharbor.io",
+        "x-origin": "https://registry.goharbor.io",
         "required": [
           "project_name",
           "repo_name",
@@ -712,7 +712,7 @@
           }
         },
         "additionalProperties": false,
-        "x-origin": "https://demo.goharbor.io"
+        "x-origin": "https://registry.goharbor.io"
       },
       "response": {
         "maxBytes": 65536

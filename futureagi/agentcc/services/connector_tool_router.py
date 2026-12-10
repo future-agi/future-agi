@@ -54,6 +54,7 @@ def _load_catalog_honesty_stats(
     """Compute honest connector tier, inline tool, and reachability counts from catalog.json."""
     if not bundle_path.exists():
         return {
+            "bundle_loaded": False,
             "app_count": 0,
             "provider_count": 0,
             "verified_connector_count": 0,
@@ -62,19 +63,40 @@ def _load_catalog_honesty_stats(
             "app_has_host_selector": set(),
             "rest_served_apps": set(),
         }
-    raw = json.loads(bundle_path.read_text(encoding="utf-8"))
+    try:
+        raw = json.loads(bundle_path.read_text(encoding="utf-8"))
+    except Exception:
+        return {
+            "bundle_loaded": False,
+            "app_count": 0,
+            "provider_count": 0,
+            "verified_connector_count": 0,
+            "inline_tool_count": 0,
+            "app_tiers": {},
+            "app_has_host_selector": set(),
+            "rest_served_apps": set(),
+        }
     apps = raw.get("apps") or []
     providers = raw.get("providers") or []
     tier_rank = {"listed": 0, "official": 1, "verified": 2, "optimized": 3}
     app_tiers: dict[str, str] = {}
     app_has_host_selector: set[str] = set()
     rest_served_apps: set[str] = set()
+    served_rest_auth_kinds = {"api_key", "oauth2", "managed_vendor", "none"}
     inline_tool_count = 0
     for provider in providers:
         app_id = provider.get("app")
         if not isinstance(app_id, str):
             continue
-        if provider.get("kind") == "rest":
+        lifecycle_status = str(((provider.get("lifecycle") or {}).get("status")) or "active")
+        auth_kind = str(((provider.get("auth") or {}).get("kind")) or "")
+        if (
+            provider.get("kind") == "rest"
+            and lifecycle_status != "sunset"
+            and auth_kind in served_rest_auth_kinds
+            and _UNREACHABLE.rest_provider_demo_or_placeholder_host(provider) is None
+            and _UNREACHABLE.rest_provider_unreachable_origin_host(provider) is None
+        ):
             rest_served_apps.add(app_id)
         tier = str(((provider.get("quality") or {}).get("tier")) or "listed")
         prev = app_tiers.get(app_id)
@@ -89,6 +111,7 @@ def _load_catalog_honesty_stats(
         1 for tier in app_tiers.values() if tier in _VERIFIED_TIERS
     )
     return {
+        "bundle_loaded": True,
         "app_count": len(apps),
         "provider_count": len(providers),
         "verified_connector_count": verified_connector_count,
@@ -240,9 +263,14 @@ class ConnectorToolRouter:
 
             raw_tools = conn.get("tools") or []
             adapter_kind = conn["adapterKind"]
-            if raw_tools and rest_served_apps and slug not in rest_served_apps:
-                # Never offer fabricated REST tools for vendor_mcp-only apps that
-                # have no REST runtime provider in catalog.json (OME-1433).
+            bundle_loaded = honesty.get("bundle_loaded", True)
+            if raw_tools and (
+                not bundle_loaded
+                or (rest_served_apps and slug not in rest_served_apps)
+                or (bundle_loaded and not rest_served_apps)
+            ):
+                # Fail closed if the catalog bundle could not be parsed, and never
+                # offer fabricated REST tools for vendor_mcp-only or unserved REST apps (OME-1433).
                 indexed_tools = []
                 adapter_kind = "mcp-remote"
                 rest_runtime_served = False

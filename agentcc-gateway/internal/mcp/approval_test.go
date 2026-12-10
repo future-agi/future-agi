@@ -112,6 +112,11 @@ func TestW5ApprovalPolicy(t *testing.T) {
 		{name: "destructive wins", require: "destructive", annotations: &ToolAnnotations{ReadOnlyHint: &yes, DestructiveHint: &yes}, want: true},
 		{name: "trusted false", require: "destructive", annotations: &ToolAnnotations{DestructiveHint: &no}, trusted: true},
 		{name: "trusted missing defaults destructive", require: "destructive", trusted: true, want: true},
+		{name: "write policy blocks harmless non-destructive write on trusted server", require: "write", annotations: &ToolAnnotations{ReadOnlyHint: &no, DestructiveHint: &no}, trusted: true, want: true},
+		{name: "write policy blocks unannotated tool on trusted server", require: "write", annotations: &ToolAnnotations{DestructiveHint: &no}, trusted: true, want: true},
+		{name: "write policy allows explicit readOnly on trusted server", require: "write", annotations: &ToolAnnotations{ReadOnlyHint: &yes, DestructiveHint: &no}, trusted: true, want: false},
+		{name: "write policy blocks destructive even with readOnly true", require: "write", annotations: &ToolAnnotations{ReadOnlyHint: &yes, DestructiveHint: &yes}, trusted: true, want: true},
+		{name: "write policy blocks readOnly on untrusted server", require: "write", annotations: &ToolAnnotations{ReadOnlyHint: &yes, DestructiveHint: &no}, trusted: false, want: true},
 		{name: "step closed", require: "listed", validity: "step", invalid: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

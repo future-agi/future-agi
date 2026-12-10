@@ -1,8 +1,8 @@
 {
   "schema": "connector-ee-settings/v1",
   "bundle": {
-    "version": "2026.12.10.0",
-    "sha256": "dba88d1396a7dccc7f4b55b5a5c5fca8d17280d24168c85fa2cb9c6eb94564df"
+    "version": "2026.12.11.0",
+    "sha256": "da9a501670ff2453ae1ff82492be015cd9e94789fadd81b5d8426e6047333f7a"
   },
   "apps": [
     {
