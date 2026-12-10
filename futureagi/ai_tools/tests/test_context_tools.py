@@ -344,6 +344,47 @@ class TestReadTaxonomyTool:
         assert "zz-orphan-user" not in result.content
         assert "zz-other-org-system" not in result.content
 
+    def _context_without_workspace(self, tool_context):
+        # Before this change the tools read EvalTemplate.objects, scoped to the
+        # organization with workspace IS NULL when no workspace is resolved.
+        self._eval_template("zz-nows-system", "system")
+        self._eval_template("zz-nows-org-template", "user", tool_context.organization)
+        self._eval_template(
+            "zz-nows-named-workspace",
+            "user",
+            tool_context.organization,
+            tool_context.workspace,
+        )
+        return ToolContext(
+            user=tool_context.user,
+            organization=tool_context.organization,
+            workspace=None,
+        )
+
+    def test_read_schema_without_workspace_lists_org_and_system_templates(
+        self, tool_context
+    ):
+        context = self._context_without_workspace(tool_context)
+
+        result = run_tool("read_schema", {"entity_type": "evaluations"}, context)
+
+        assert not result.is_error, result.content
+        assert "zz-nows-system" in result.content
+        assert "zz-nows-org-template" in result.content
+        assert "zz-nows-named-workspace" not in result.content
+
+    def test_taxonomy_eval_types_without_workspace_lists_org_and_system_templates(
+        self, tool_context
+    ):
+        context = self._context_without_workspace(tool_context)
+
+        result = run_tool("read_taxonomy", {"category": "eval_types"}, context)
+
+        assert not result.is_error, result.content
+        assert "zz-nows-system" in result.content
+        assert "zz-nows-org-template" in result.content
+        assert "zz-nows-named-workspace" not in result.content
+
     def test_taxonomy_eval_types(self, tool_context):
         tool = registry.get("read_taxonomy")
         result = tool.run({"category": "eval_types"}, tool_context)
