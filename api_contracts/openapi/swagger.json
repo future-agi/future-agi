@@ -103892,7 +103892,7 @@
             "post": {
                 "operationId": "tracer_observation-span_update_tags",
                 "summary": "Update tags for a span of one of the caller's projects.",
-                "description": "The saved-tags table is written for any span that exists, with or\nwithout a Postgres row, and is written first so a failed write leaves\nPostgres untouched. A Postgres row is kept in step.",
+                "description": "``tags`` is a list of strings or ``{name, color}`` objects, checked by\n``normalize_tag_items`` (the trace tags endpoint applies the same rule)\nand stored as validated.\n\nThe saved-tags table is written for any span that exists, with or\nwithout a Postgres row, and is written first so a failed write leaves\nPostgres untouched. A Postgres row is kept in step.",
                 "parameters": [
                     {
                         "name": "data",
@@ -272194,9 +272194,11 @@
                 "tags": {
                     "type": "array",
                     "items": {
-                        "type": "string",
-                        "minLength": 1
-                    }
+                        "type": "object",
+                        "x-string-or-object": true,
+                        "description": "A tag name, or a {name, color} object."
+                    },
+                    "maxItems": 50
                 }
             }
         },
