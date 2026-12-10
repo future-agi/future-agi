@@ -156,9 +156,47 @@ class MCPToolWrapper(BaseTool):
             return connector, None
         return None, f"Tool '{self._remote_tool_name}' is no longer available"
 
+    def _caller_has_access(self, connector, context) -> bool:
+        """Whether the turn's user can still use the connector's workspace
+        and the turn's own workspace."""
+        from accounts.models import Workspace
+        from accounts.models.user import User
+
+        caller = getattr(context, "user", None)
+        if caller is None:
+            return False
+        user = User.objects.filter(pk=caller.pk, is_active=True).first()
+        if user is None or not user.can_access_organization(connector.organization):
+            return False
+        turn_workspace = getattr(context, "workspace", None)
+        workspace_ids = {connector.workspace_id, getattr(turn_workspace, "id", None)}
+        for workspace_id in workspace_ids - {None}:
+            live = Workspace.no_workspace_objects.filter(
+                id=workspace_id,
+                organization_id=connector.organization_id,
+                is_active=True,
+            ).first()
+            if live is None or not user.can_access_workspace(live):
+                return False
+        return True
+
+    def _connector_for_attempt(self, context):
+        """The connector settings and the user's access, read now."""
+        connector, error = self._get_connector_for_call()
+        if error is None and not self._caller_has_access(connector, context):
+            return None, f"Tool '{self._remote_tool_name}' is no longer available"
+        return connector, error
+
+    def _check_attempt(self, context) -> None:
+        from ee.falcon_ai.mcp_proxy import AttemptRefused
+
+        _, error = self._connector_for_attempt(context)
+        if error:
+            raise AttemptRefused(error)
+
     def execute(self, params: PydanticBaseModel, context: ToolContext) -> ToolResult:
         """Execute by calling the MCP server synchronously (fallback)."""
-        result = self._call_mcp_sync(params)
+        result = self._call_mcp_sync(params, context)
         content = result.get("content", "No response")
         is_error = result.get("is_error", False)
         if is_error:
@@ -188,12 +226,19 @@ class MCPToolWrapper(BaseTool):
         )
         raw_params = {k: v for k, v in raw_params.items() if v is not None}
 
-        connector, error = await database_sync_to_async(self._get_connector_for_call)()
+        async def before_send():
+            await database_sync_to_async(self._check_attempt)(context)
+
+        connector, error = await database_sync_to_async(self._connector_for_attempt)(
+            context
+        )
         if error:
             return ToolResult.error(error)
 
         proxy = MCPConnectorProxy()
-        result = await proxy.execute_tool(connector, self._remote_tool_name, raw_params)
+        result = await proxy.execute_tool(
+            connector, self._remote_tool_name, raw_params, before_send=before_send
+        )
 
         content = result.get("content", "No response")
         is_error = result.get("is_error", False)
@@ -201,7 +246,7 @@ class MCPToolWrapper(BaseTool):
             return ToolResult.error(content)
         return ToolResult(content=content)
 
-    def _call_mcp_sync(self, params):
+    def _call_mcp_sync(self, params, context):
         """Sync MCP call — used only as fallback from BaseTool.run()."""
         from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
 
@@ -212,12 +257,17 @@ class MCPToolWrapper(BaseTool):
         )
         raw_params = {k: v for k, v in raw_params.items() if v is not None}
 
-        connector, error = self._get_connector_for_call()
+        connector, error = self._connector_for_attempt(context)
         if error:
             return {"content": error, "is_error": True}
 
         proxy = MCPConnectorProxy()
-        return proxy.execute_tool_sync(connector, self._remote_tool_name, raw_params)
+        return proxy.execute_tool_sync(
+            connector,
+            self._remote_tool_name,
+            raw_params,
+            before_send=lambda: self._check_attempt(context),
+        )
 
 
 def load_mcp_tools(organization, workspace=None) -> list[MCPToolWrapper]:
