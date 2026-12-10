@@ -1180,7 +1180,7 @@ const EnvAllowPrivateProviderURLs = "AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS"
 // plane (not the ones in this file's providers section, which are trusted).
 type OrgProvidersConfig struct {
 	// AllowPrivateURLs lets an org provider's base_url point at private and
-	// LAN addresses (RFC 1918, 100.64.0.0/10, fc00::/7, and host names such
+	// LAN addresses (RFC 1918, 100.64.0.0/10, fc00::/7, fec0::/10, and host names such
 	// as Docker service names that resolve to them): a local Ollama or vLLM.
 	// Off by default, since on a shared gateway it lets any org reach
 	// internal hosts. Loopback, link-local, cloud metadata, multicast and

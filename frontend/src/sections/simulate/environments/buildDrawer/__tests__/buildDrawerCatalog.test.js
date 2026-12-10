@@ -3,6 +3,7 @@ import {
   CATALOG_ITEMS,
   CATALOG_TABS,
   CODE_SECTIONS,
+  FRAMEWORK_ITEMS,
   connectItemsFor,
   searchCatalog,
 } from "../buildDrawerCatalog";
@@ -82,5 +83,15 @@ describe("build drawer catalog", () => {
   it("says only the name on SDK rows", () => {
     for (const it of inTab("code").filter((i) => i.section === "sdk"))
       expect(it.next).toBeUndefined();
+  });
+
+  it("lists all 19 SDK frameworks with unique fw-* ids and no em dashes", () => {
+    expect(FRAMEWORK_ITEMS).toHaveLength(19);
+    const ids = FRAMEWORK_ITEMS.map((it) => it.id);
+    expect(new Set(ids).size).toBe(19);
+    for (const id of ids) expect(id.startsWith("fw-")).toBe(true);
+    expect(ids).toContain("fw-langchain");
+    expect(ids).toContain("fw-deepagents");
+    for (const it of FRAMEWORK_ITEMS) expect(it.name).not.toMatch(/—/);
   });
 });

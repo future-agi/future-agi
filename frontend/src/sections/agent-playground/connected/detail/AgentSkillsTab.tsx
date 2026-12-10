@@ -30,7 +30,7 @@ import {
 
 interface ActivationObservedCardProps {
   agent: SkillsAgentSummary;
-  canEdit: boolean;
+  canLinkTracingProject: boolean;
   checking: boolean;
   readFailed: boolean;
   observed: boolean;
@@ -40,7 +40,7 @@ interface ActivationObservedCardProps {
 // tab renders it only while skill traces are on.
 function ActivationObservedCard({
   agent,
-  canEdit,
+  canLinkTracingProject,
   checking,
   readFailed,
   observed,
@@ -102,7 +102,7 @@ function ActivationObservedCard({
             </Stack>
             <AgentTracingProjectNote
               agent={agent}
-              canEdit={canEdit}
+              canEdit={canLinkTracingProject}
               showObservabilitySwitch={false}
             />
           </Stack>
@@ -129,9 +129,11 @@ export default function AgentSkillsTab() {
   const changeVersion = useChangeVersion(agentId);
 
   const { role = "" } = useAuthContext() as { role?: string };
+  const canLinkTracingProject = Boolean(
+    RolePermission.SIMULATION_AGENT[PERMISSIONS.UPDATE][role],
+  );
   const canEdit = Boolean(
-    RolePermission.SIMULATION_AGENT[PERMISSIONS.UPDATE][role] &&
-      !agent?.managedByEnvironment,
+    canLinkTracingProject && !agent?.managedByEnvironment,
   );
 
   const [attachOpen, setAttachOpen] = useState(false);
@@ -448,7 +450,7 @@ export default function AgentSkillsTab() {
       {skillTracesOn && (
         <ActivationObservedCard
           agent={agent}
-          canEdit={canEdit}
+          canLinkTracingProject={canLinkTracingProject}
           checking={runtimeQuery.isPending}
           readFailed={runtimeQuery.isError}
           observed={runtimeRows.length > 0}

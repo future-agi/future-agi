@@ -9,9 +9,11 @@ import {
 //   1. setSkillTracesOverride(true | false), for tests and previews;
 //   2. PostHog answering false for `skillTraces` is the off switch. It turns
 //      skill traces off on every build, including one that ships them on;
-//   3. the build setting VITE_SKILL_TRACES=on (or true/1) turns them on. The
-//      standalone e2e stack and self-hosted installs use it, since PostHog is
-//      not initialised there;
+//   3. the container environment (window.__FUTURE_AGI_CONFIG__.VITE_SKILL_TRACES,
+//      written by frontend/docker-entrypoint.sh) or deployment build sets
+//      VITE_SKILL_TRACES=on (or true/1), which is how the E2E stack and
+//      self-hosted installs enable it, since PostHog is not initialised there.
+//      A non-empty runtime value overrides the build setting;
 //   4. PostHog answering true turns them on once the signed-in organization's
 //      flags have arrived. Until then PostHog may still hold the answer it
 //      gave the previous organization.
@@ -35,10 +37,18 @@ const ON_VALUES = new Set(["on", "true", "1"]);
 let override = null;
 const listeners = new Set();
 
-function buildSetting() {
+function configuredSetting() {
   try {
-    const value = import.meta.env.VITE_SKILL_TRACES;
-    return ON_VALUES.has(String(value ?? "").trim().toLowerCase());
+    const runtime =
+      typeof window !== "undefined" ? window.__FUTURE_AGI_CONFIG__ : undefined;
+    const runtimeValue = String(runtime?.VITE_SKILL_TRACES ?? "").trim();
+    const value =
+      runtimeValue !== "" ? runtimeValue : import.meta.env.VITE_SKILL_TRACES;
+    return ON_VALUES.has(
+      String(value ?? "")
+        .trim()
+        .toLowerCase(),
+    );
   } catch {
     return false;
   }
@@ -75,7 +85,7 @@ export function isSkillTracesEnabled() {
   if (override !== null) return override;
   const remote = remoteAnswer();
   if (remote === false) return false;
-  if (buildSetting()) return true;
+  if (configuredSetting()) return true;
   // While a new organization's flags are owed, a held "on" is not its answer.
   return Boolean(remote) && !organizationFlagsPending();
 }
@@ -97,7 +107,9 @@ export function useSkillTracesEnabled() {
     listeners.add(update);
     let unsubscribe;
     try {
-      unsubscribe = posthog?.__loaded ? posthog.onFeatureFlags(update) : undefined;
+      unsubscribe = posthog?.__loaded
+        ? posthog.onFeatureFlags(update)
+        : undefined;
     } catch {
       unsubscribe = undefined;
     }

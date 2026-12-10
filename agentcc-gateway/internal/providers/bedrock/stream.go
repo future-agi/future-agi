@@ -8,6 +8,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/anthropicfmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -24,7 +25,8 @@ type eventStreamMessage struct {
 type bedrockStreamState struct {
 	messageID                 string
 	model                     string
-	inputTokens               int
+	usage                     bedrockUsage
+	hasOutput                 bool
 	created                   int64
 	toolCallIndex             int
 	blockIndexToToolCallIndex map[int]int
@@ -170,8 +172,7 @@ func parseHeaders(data []byte) map[string]string {
 
 // Bedrock stream chunk envelope (for Claude on Bedrock).
 type bedrockStreamChunk struct {
-	Type  string          `json:"type"`
-	Bytes json.RawMessage `json:"bytes,omitempty"`
+	Bytes []byte `json:"bytes"`
 }
 
 // parseStreamPayload parses a Bedrock event stream payload into a StreamChunk.
@@ -186,26 +187,32 @@ func (s *bedrockStreamState) parseStreamPayload(msg *eventStreamMessage) (*model
 		return nil, false, nil
 	}
 
-	// The payload for Bedrock Claude streaming is the Anthropic event JSON.
-	// Parse it as a stream event.
+	data := msg.Payload
+	if msg.Headers[":event-type"] == "chunk" {
+		var chunk bedrockStreamChunk
+		if err := json.Unmarshal(data, &chunk); err != nil || len(chunk.Bytes) == 0 {
+			return nil, false, fmt.Errorf("invalid Bedrock chunk envelope")
+		}
+		data = chunk.Bytes
+	}
 	var event struct {
-		Type    string          `json:"type"`
-		Message json.RawMessage `json:"message,omitempty"`
-		Delta   json.RawMessage `json:"delta,omitempty"`
-		Index   int             `json:"index,omitempty"`
-		Usage   *bedrockUsage   `json:"usage,omitempty"`
+		Type    string                    `json:"type"`
+		Message json.RawMessage           `json:"message,omitempty"`
+		Delta   json.RawMessage           `json:"delta,omitempty"`
+		Index   int                       `json:"index,omitempty"`
+		Usage   *anthropicfmt.UsageUpdate `json:"usage,omitempty"`
 	}
 
-	if err := json.Unmarshal(msg.Payload, &event); err != nil {
+	if err := json.Unmarshal(data, &event); err != nil {
 		return nil, false, nil
 	}
 
 	switch event.Type {
 	case "message_start":
 		var msgStart struct {
-			ID    string       `json:"id"`
-			Model string       `json:"model"`
-			Usage bedrockUsage `json:"usage"`
+			ID    string                   `json:"id"`
+			Model string                   `json:"model"`
+			Usage anthropicfmt.UsageUpdate `json:"usage"`
 		}
 		if event.Message != nil {
 			json.Unmarshal(event.Message, &msgStart)
@@ -214,14 +221,19 @@ func (s *bedrockStreamState) parseStreamPayload(msg *eventStreamMessage) (*model
 		if msgStart.Model != "" {
 			s.model = msgStart.Model
 		}
-		s.inputTokens = msgStart.Usage.InputTokens
+		msgStart.Usage.Apply(&s.usage)
+		var provisional *models.Usage
+		if msgStart.Usage.HasInput() {
+			provisional = s.usage.Canonical()
+		}
 
 		role := "assistant"
 		return &models.StreamChunk{
-			ID:      s.messageID,
-			Object:  "chat.completion.chunk",
-			Model:   s.model,
-			Created: s.created,
+			ID:               s.messageID,
+			Object:           "chat.completion.chunk",
+			Model:            s.model,
+			Created:          s.created,
+			ProvisionalUsage: provisional,
 			Choices: []models.StreamChoice{
 				{Index: 0, Delta: models.Delta{Role: role}},
 			},
@@ -290,7 +302,7 @@ func (s *bedrockStreamState) parseStreamPayload(msg *eventStreamMessage) (*model
 				Name string `json:"name,omitempty"`
 			} `json:"content_block"`
 		}
-		json.Unmarshal(msg.Payload, &payload)
+		json.Unmarshal(data, &payload)
 		block = payload.ContentBlock
 		if block.Type == "tool_use" {
 			idx := s.toolCallIndex
@@ -314,29 +326,29 @@ func (s *bedrockStreamState) parseStreamPayload(msg *eventStreamMessage) (*model
 		return nil, false, nil
 
 	case "message_delta":
-		if event.Delta == nil {
-			return nil, false, nil
-		}
-		var delta struct {
-			StopReason string `json:"stop_reason"`
-		}
-		json.Unmarshal(event.Delta, &delta)
-		finishReason := mapStopReason(delta.StopReason)
-
 		chunk := &models.StreamChunk{
 			ID:      s.messageID,
 			Object:  "chat.completion.chunk",
 			Model:   s.model,
 			Created: s.created,
-			Choices: []models.StreamChoice{
-				{Index: 0, FinishReason: &finishReason},
-			},
+			Choices: []models.StreamChoice{},
+		}
+		var delta struct {
+			StopReason string `json:"stop_reason"`
+		}
+		if json.Unmarshal(event.Delta, &delta) == nil && delta.StopReason != "" {
+			reason := mapStopReason(delta.StopReason)
+			chunk.Choices = append(chunk.Choices, models.StreamChoice{Index: 0, FinishReason: &reason})
+		} else if event.Usage == nil {
+			return nil, false, nil
 		}
 		if event.Usage != nil {
-			chunk.Usage = &models.Usage{
-				PromptTokens:     s.inputTokens,
-				CompletionTokens: event.Usage.OutputTokens,
-				TotalTokens:      s.inputTokens + event.Usage.OutputTokens,
+			event.Usage.Apply(&s.usage)
+			s.hasOutput = s.hasOutput || event.Usage.OutputTokens != nil
+			if s.hasOutput {
+				chunk.Usage = s.usage.Canonical()
+			} else if event.Usage.HasInput() {
+				chunk.ProvisionalUsage = s.usage.Canonical()
 			}
 		}
 		return chunk, false, nil
