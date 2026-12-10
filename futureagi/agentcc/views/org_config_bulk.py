@@ -17,7 +17,7 @@ from agentcc.serializers.contracts import (
 )
 from agentcc.services.config_push import (
     BULK_RESULT_MAX_BYTES,
-    OrgPayloadUnbuildable,
+    UNBUILDABLE_ERRORS,
     _build_payload,
     error_log_fields,
     log_org_config_unbuilt,
@@ -78,7 +78,14 @@ def _claim_warnings(unbuilt: list[_Unbuilt]) -> list[bool]:
     return claims
 
 
-def _record_and_warn_unbuilt(unbuilt: list[_Unbuilt]) -> list[str]:
+def _record_and_warn_unbuilt(
+    unbuilt: list[_Unbuilt], deferred: list[str] | None = None
+) -> list[str]:
+    """Record and warn for the unbuilt orgs; return their ids.
+
+    ``deferred`` orgs (over the response budget) are only recorded, so a later
+    write for one still reports it as not synced; they are not returned.
+    """
     skipped = sorted(row.org_id for row in unbuilt)
     try:
         claims = _claim_warnings(unbuilt) if unbuilt else []
@@ -87,7 +94,7 @@ def _record_and_warn_unbuilt(unbuilt: list[_Unbuilt]) -> list[str]:
 
     # Claim first so marker writes cannot evict this sync's last-unbuilt record.
     # Replace the record even if there were no omissions or the claims failed.
-    recorded = remember_last_bulk_unbuilt(skipped)
+    recorded = remember_last_bulk_unbuilt([*skipped, *(deferred or ())])
     if not recorded or claims is None:
         logger.warning(
             "org_config_bulk_warning_cache_failed", skipped_count=len(unbuilt)
@@ -106,7 +113,8 @@ class OrgConfigBulkView(APIView):
     """
     Bulk endpoint for gateway startup sync.
     Returns all active org configs keyed by org ID, plus the ids of orgs whose
-    payload could not be built, so the gateway keeps their last good config.
+    payload cannot be built. A transient error fails the request instead, and
+    orgs over the response budget are left out to be served on a later sync.
     Authenticated by admin token (not user JWT).
     """
 
@@ -147,37 +155,46 @@ class OrgConfigBulkView(APIView):
                     # over the per-org size limit, fails this org only, not
                     # the response for every org.
                     size = len(rendered_org_payload(payload)) + len(org_id) + 4
-                except Exception as e:  # noqa: BLE001 - one org never fails the sync
+                except UNBUILDABLE_ERRORS as e:
+                    # Only a config that cannot be built is unbuilt. Any other
+                    # error (database, network, timeout) is not a property of
+                    # the config: it fails the sync, which the gateway keeps
+                    # every org's last config through, and the next one retries.
                     unbuilt.append(_Unbuilt.from_error(org_id, cfg.pk, cfg.version, e))
                     continue
                 built.append((size, org_id, cfg.pk, cfg.version, payload))
 
             # The gateway decodes none of a response over its read limit, so
-            # the orgs the budget has no room for are left out. It is filled
-            # smallest first (org id between equal sizes): an org is only
-            # ever left out for orgs no larger than itself, so the ones left
-            # out are the largest, not the ones whose ids sort last.
+            # the orgs the budget has no room for are left out of this
+            # response. They are well-formed, so they are deferred to a later
+            # sync, never named unbuilt (which would suspend their providers
+            # because of other orgs' sizes). It is filled smallest first (org
+            # id between equal sizes): an org is only ever deferred for orgs
+            # no larger than itself.
             result = {}
+            deferred = []
             result_bytes = 0
-            for size, org_id, row_id, version, payload in sorted(
+            for size, org_id, _row_id, _version, payload in sorted(
                 built, key=lambda item: item[:2]
             ):
                 if result_bytes + size > BULK_RESULT_MAX_BYTES:
-                    unbuilt.append(
-                        _Unbuilt.from_error(
-                            org_id, row_id, version, OrgPayloadUnbuildable("too_large")
-                        )
-                    )
+                    deferred.append(org_id)
                     continue
                 result[org_id] = payload
                 result_bytes += size
 
             # The gateway needs every unbuilt ID, even when its warning is quiet.
-            skipped = _record_and_warn_unbuilt(unbuilt)
+            skipped = _record_and_warn_unbuilt(unbuilt, deferred)
             if skipped:
                 logger.error(
                     "org_config_bulk_partial",
                     skipped_count=len(skipped),
+                    served_count=len(result),
+                )
+            if deferred:
+                logger.warning(
+                    "org_config_bulk_deferred",
+                    deferred_count=len(deferred),
                     served_count=len(result),
                 )
 

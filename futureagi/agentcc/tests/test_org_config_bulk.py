@@ -314,8 +314,9 @@ class TestOrgConfigBulk:
         self, admin_client, organization, db
     ):
         # The gateway decodes none of a response over its read limit, so the
-        # orgs that would take the response past the budget are named as
-        # unbuilt instead, in org id order, and the rest still sync.
+        # orgs that would take the response past the budget are left out of
+        # it, in org id order, and not named unbuilt: they are served on a
+        # later sync, and the rest still sync.
         _make_active_config(organization)
         org_b = Organization.objects.create(name="Bulk Sync Peer Org")
         _make_active_config(org_b)
@@ -336,14 +337,9 @@ class TestOrgConfigBulk:
         assert response.status_code == status.HTTP_200_OK
         body = response.json()
         assert body["result"] == {first: {"routing": {}}}
-        assert body["unbuilt_org_ids"] == [second]
-        push_logger.warning.assert_any_call(
-            "org_config_unbuilt",
-            org_id=second,
-            version=1,
-            reason="too_large",
-            error_type="OrgPayloadUnbuildable",
-        )
+        assert body["unbuilt_org_ids"] == []
+        push_logger.warning.assert_not_called()
+        assert org_left_out_of_last_bulk(second) is True
 
     def test_the_budget_leaves_out_the_largest_org_not_the_last_by_id(
         self, admin_client, organization, db
@@ -372,14 +368,36 @@ class TestOrgConfigBulk:
         assert response.status_code == status.HTTP_200_OK
         body = response.json()
         assert body["result"] == {second: small}
-        assert body["unbuilt_org_ids"] == [first]
-        push_logger.warning.assert_any_call(
-            "org_config_unbuilt",
-            org_id=first,
-            version=1,
-            reason="too_large",
-            error_type="OrgPayloadUnbuildable",
-        )
+        assert body["unbuilt_org_ids"] == []
+        push_logger.warning.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "error", [RuntimeError("synthetic"), TimeoutError(), ConnectionError()]
+    )
+    def test_a_transient_error_fails_the_sync_and_marks_no_org_unbuilt(
+        self, admin_client, organization, error, db
+    ):
+        # A database, network or timeout error says nothing about the
+        # config: no org is named unbuilt (its providers suspended) for it.
+        _make_active_config(organization)
+        org_b = Organization.objects.create(name="Bulk Sync Healthy Org")
+        _make_active_config(org_b)
+
+        def _payload(org_id, cfg):
+            if org_id == str(organization.id):
+                raise error
+            return {"routing": {}}
+
+        with (
+            patch("agentcc.views.org_config_bulk._build_payload", side_effect=_payload),
+            patch("agentcc.services.config_push.logger") as push_logger,
+        ):
+            response = admin_client.get("/agentcc/org-configs/bulk/")
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "unbuilt_org_ids" not in response.json()
+        push_logger.warning.assert_not_called()
+        assert org_left_out_of_last_bulk(organization.id) is False
 
     def test_a_number_the_gateway_cannot_decode_leaves_the_org_out(
         self, admin_client, organization, db
@@ -466,24 +484,25 @@ def test_one_pipeline_for_build_and_budget_warnings(db, count):
         patch.object(bulk, "_build_payload", side_effect=payload),
         patch.object(bulk, "BULK_RESULT_MAX_BYTES", 0),
     ):
-        pipe.execute.return_value = [True] * count
+        pipe.execute.return_value = [True] * ((count + 1) // 2)
         response = bulk.OrgConfigBulkView().get(None)
 
+    # The ones over the budget are deferred, not named unbuilt.
+    unbuilt = [cfg for cfg in configs if cfg.version % 2]
     assert response.data["unbuilt_org_ids"] == sorted(
-        str(cfg.organization_id) for cfg in configs
+        str(cfg.organization_id) for cfg in unbuilt
     )
     client.pipeline.assert_called_once_with(transaction=False)
     pipe.execute.assert_called_once_with()
     client.set.assert_called_once()  # Only the last-unbuilt record is not pipelined.
     expected = []
-    for cfg in configs:
-        reason = "non_finite" if cfg.version % 2 else "too_large"
+    for cfg in unbuilt:
         key = (
             f"bulk-test:1:agentcc:org_config_bulk:warn:{cfg.organization_id}:"
-            f"{cfg.pk}:{cfg.version}:{reason}"
+            f"{cfg.pk}:{cfg.version}:non_finite"
         )
         expected.append(call(key, 1, nx=True, ex=3600))
-    assert pipe.set.call_count == count
+    assert pipe.set.call_count == len(unbuilt)
     pipe.set.assert_has_calls(expected, any_order=True)
 
 

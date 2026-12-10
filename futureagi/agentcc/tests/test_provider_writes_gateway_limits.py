@@ -335,7 +335,9 @@ class TestProviderWritesAreMeasured:
         # No room in the response budget: the bulk sync leaves the org out.
         with patch("agentcc.views.org_config_bulk.BULK_RESULT_MAX_BYTES", 1):
             bulk = _bulk()
-        assert bulk.json()["unbuilt_org_ids"] == [str(organization.id)]
+        # Left out of this response, to be served later: not named unbuilt.
+        assert bulk.json()["unbuilt_org_ids"] == []
+        assert str(organization.id) not in bulk.json()["result"]
 
         with patch(CLIENT) as client:
             left_out = auth_client.delete(f"{CREDENTIALS_URL}{first.id}/")

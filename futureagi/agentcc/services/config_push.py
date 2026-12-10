@@ -59,11 +59,11 @@ logger = structlog.get_logger(__name__)
 # the bulk sync leaves the organization out (over its size limit, or over
 # the response budget). Where only the push failed, running gateways keep
 # the last config they loaded for the organization, provider keys included,
-# until a sync sends them the new one. In every other case the bulk sync
-# names the organization unbuilt: running gateways that hold a config for
-# it keep its other settings but drop its providers, so its requests get a
-# retryable error. A push that reaches one replica serves the organization
-# there only until that replica's next sync. Nothing here promises that a
+# until a sync sends them the new one. Where the config cannot be built or
+# sent, the bulk sync names the organization unbuilt: running gateways that
+# hold a config for it keep its other settings but drop its providers, so its
+# requests get a retryable error. A push that reaches one replica serves the
+# organization there only until that replica's next sync. Nothing here promises that a
 # later sync fixes it: one does only once the organization's config can be
 # built and sent again.
 GATEWAY_SYNC_WARNING = (
@@ -105,7 +105,8 @@ ORG_PAYLOAD_MAX_BYTES = 1 << 20
 
 # What the configs in one bulk response may take together: the read limit
 # less 1 MiB for the envelope, the org ids that key the configs and the
-# unbuilt_org_ids list.
+# unbuilt_org_ids list. An org the budget has no room for is deferred, not
+# named unbuilt: it is only left out of this response.
 BULK_RESULT_MAX_BYTES = GATEWAY_BULK_READ_LIMIT - (1 << 20)
 
 # Map org-config rule names → gateway registry names
@@ -1613,6 +1614,13 @@ def rendered_org_payload(body, max_bytes=ORG_PAYLOAD_MAX_BYTES):
     return data
 
 
+# The errors that say a config cannot be built: the contract's
+# ValidationError and the payload errors are among them. A database, network
+# or timeout error is not one: it is not a property of the config, so it never
+# marks an organization unbuilt.
+UNBUILDABLE_ERRORS = (TypeError, ValueError, OverflowError, RecursionError)
+
+
 def unbuilt_reason(exc):
     """The reason class logged for an org whose config could not be sent."""
     if isinstance(exc, OrgPayloadUnbuildable):
@@ -1761,9 +1769,7 @@ def _built_for_push(org_id, config):
     try:
         payload = _build_payload(org_id, config)
         size = len(rendered_org_payload(payload, max_bytes=None))
-    except (TypeError, ValueError, OverflowError, RecursionError) as e:
-        # The contract's ValidationError and the payload errors are among
-        # these. A database error is not: it is not a property of the config.
+    except UNBUILDABLE_ERRORS as e:
         log_org_config_unbuilt(org_id, unbuilt_reason(e))
         logger.warning("config_push_error", org_id=org_id, **error_log_fields(e))
         return None
