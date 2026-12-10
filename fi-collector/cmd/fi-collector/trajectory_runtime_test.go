@@ -297,6 +297,9 @@ func TestShippedCollectorYAMLTrajectoryDefaults(t *testing.T) {
 	if cfg.Trajectory.CompactSpanAttrs || cfg.Trajectory.Normalize().Active() {
 		t.Fatal("the shipped config must keep trajectory dedup off")
 	}
+	if cfg.Trajectory.SeenRedisMaxMB != 0 {
+		t.Fatalf("seen_redis_max_mb must be 0 in the shipped config (got %d): by default only the fraction of Redis maxmemory bounds the shared seen store's reservations", cfg.Trajectory.SeenRedisMaxMB)
+	}
 	n := cfg.Trajectory.Normalize()
 	if n.ItemsMaxRetries != trajectory.DefaultItemsMaxRetries || n.ItemsInsertTimeout != trajectory.DefaultItemsInsertTimeout ||
 		n.MaxReuseAge != trajectory.DefaultMaxReuseAge || !n.SeenRedisEnabled() {
