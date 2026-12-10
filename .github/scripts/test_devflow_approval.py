@@ -1152,6 +1152,41 @@ class RenameTests(unittest.TestCase):
         self.assertEqual(scan(moved, base={"frontend/package.json": same}, head={"web/package.json": same}), [])
 
 
+class ScanPrMergeBaseTests(unittest.TestCase):
+    """scan_pr reads the base side of a changed manifest at the merge base,
+    and only a full commit sha names that merge base."""
+
+    PR = {"head": {"sha": "b" * 40}, "base": {"sha": "c" * 40}}
+    FILES = [{"filename": "web/package.json", "status": "modified"}]
+    SAME = '{"dependencies": {"a": "1"}}'
+
+    def scan(self, merge_base):
+        reads = []
+
+        def read_file(repo, path, ref):
+            reads.append(ref)
+            return self.SAME
+
+        with mock.patch.object(da, "gh_list", return_value=self.FILES), \
+                mock.patch.object(da, "gh", return_value=merge_base + "\n"), \
+                mock.patch.object(da, "read_file", side_effect=read_file):
+            return da.scan_pr("future-agi/future-agi", 1, self.PR), reads
+
+    def test_a_merge_base_that_is_not_a_sha_is_a_hit_and_is_never_read(self):
+        for value in ("null", "", "dev", "a" * 39, "A" * 40):
+            with self.subTest(merge_base=value):
+                hits, reads = self.scan(value)
+                self.assertIn("the merge base could not be read, so the scan could not compare against it", hits)
+                self.assertIn("web/package.json could not be read", hits)
+                self.assertNotIn(value, reads)
+                self.assertEqual(reads, ["b" * 40])  # the head side only
+
+    def test_a_full_sha_merge_base_is_read_and_an_unchanged_manifest_is_clean(self):
+        hits, reads = self.scan("d" * 40)
+        self.assertEqual(hits, [])
+        self.assertEqual(sorted(reads), sorted(["b" * 40, "d" * 40]))
+
+
 class MainTests(unittest.TestCase):
     def test_help_survives_a_missing_docstring(self):
         # python -OO strips docstrings, so __doc__ is None.

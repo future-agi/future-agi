@@ -506,7 +506,10 @@ def tree_problems(trees: dict) -> list:
     # The decision can be made on an older dev commit than the one the merge
     # lands on. If dev has since changed one of main's paths, or the
     # changelog, the merge would combine both changes with no person looking,
-    # so those entries must still be what parent 1 has.
+    # so those entries must still be what parent 1 has. This holds at decision
+    # time; a batch train rollup that also carries another approved change to
+    # one of main's paths is combined by the train itself, so keeping such a
+    # back-merge apart from those members is the train's job.
     moved = {p for p in main_side | {CHANGELOG} if tree_entry(dev, p) != tree_entry(parent1, p)}
     if moved:
         problems.append(f"dev moved: changed on dev after parent 1, a person merges {path_list(moved)}")
@@ -870,21 +873,29 @@ def scan_pr(repo: str, number: int, pr: dict) -> list:
     """risk_scan() on the pull request's files, read live. The base side is the
     merge base, which is what the files listing compares against."""
     files = gh_list(f"repos/{repo}/pulls/{number}/files?per_page=100")
-    head, merge_base = pr["head"]["sha"], {}
+    head, merge_base, unread = pr["head"]["sha"], {}, []
 
     def read(path, side):
         if side == "head":
             return read_file(repo, path, head)
         if "sha" not in merge_base:
-            merge_base["sha"] = gh(
+            sha = gh(
                 "api",
                 f"repos/{repo}/compare/{pr['base']['sha']}...{head}",
                 "--jq",
                 ".merge_base_commit.sha",
             ).strip()
+            # Only a full commit sha names the merge base: anything else, such
+            # as "null", could name a branch, so the base side is not read.
+            merge_base["sha"] = sha if SHA.fullmatch(sha) else None
+            if merge_base["sha"] is None:
+                unread.append("the merge base could not be read, so the scan could not compare against it")
+        if merge_base["sha"] is None:
+            return None
         return read_file(repo, path, merge_base["sha"])
 
-    return risk_scan(files, read)
+    hits = risk_scan(files, read)
+    return hits + unread
 
 
 def tag_commit(repo: str, tag: str) -> Optional[str]:
