@@ -90,9 +90,11 @@ export default function JwtRegisterView() {
     isOSS: ossMode,
     isCloud: cloudMode,
     isSuccess: modeConfirmed,
+    signupEnabled = true,
   } = useDeploymentMode();
   const isOSS = modeConfirmed && ossMode;
   const requireWorkEmail = modeConfirmed && cloudMode;
+  const signupDisabled = modeConfirmed && !signupEnabled;
   const postLoginPath = usePostLoginPath();
   const password = useBoolean();
   const confirmPassword = useBoolean();
@@ -854,7 +856,31 @@ export default function JwtRegisterView() {
           }}
         >
           <FormProvider methods={methods} onSubmit={onSubmit}>
-            {registerSuccess ? (
+            {signupDisabled && !onboarding_token && !onboarding_gcp_token ? (
+              <Stack spacing={3}>
+                {renderHead}
+                <Alert severity="info">
+                  Public sign-up is disabled on this instance. Ask your
+                  administrator for an invitation to join an existing
+                  organization.
+                </Alert>
+                <Typography
+                  variant="body2"
+                  color="text.secondary"
+                  sx={{ textAlign: "center" }}
+                >
+                  Already have an account?{" "}
+                  <Link
+                    variant="subtitle2"
+                    component={RouterLink}
+                    to={paths.auth.jwt.login + search}
+                    sx={{ color: "primary.main" }}
+                  >
+                    Sign in
+                  </Link>
+                </Typography>
+              </Stack>
+            ) : registerSuccess ? (
               <PasswordSentView
                 email={email}
                 isSubmitting={loading}

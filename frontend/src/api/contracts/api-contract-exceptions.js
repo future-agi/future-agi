@@ -73,7 +73,19 @@ const PROJECT_OTLP_FORWARDING = Object.freeze({
   next: "Publish the OTLP forwarding request and response schemas, regenerate contracts, switch the callers to apiPath(), and remove these entries.",
 });
 
+const ACCOUNTS_CHANGE_PASSWORD = Object.freeze({
+  group: "accounts",
+  status: API_CONTRACT_EXCEPTION_STATUSES.ACTIVE_UNCONTRACTED,
+  reason:
+    "Authenticated password-change route is implemented; the generated Swagger surface predates it.",
+  next: "Regenerate Swagger with EE present and API surface, switch endpoints.auth.changePassword to apiPath(), and remove this entry.",
+});
+
 export const API_CONTRACT_EXCEPTIONS = Object.freeze({
+  "/accounts/change-password/": {
+    ...ACCOUNTS_CHANGE_PASSWORD,
+    methods: ["post"],
+  },
   "/tracer/project/{project_id}/otlp-forwarding/": {
     ...PROJECT_OTLP_FORWARDING,
     methods: ["get", "put", "delete"],

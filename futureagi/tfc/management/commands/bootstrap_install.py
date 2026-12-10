@@ -121,6 +121,22 @@ def datastore_endpoints(env=None) -> list[tuple[str, str, int]]:
     return found
 
 
+def _redis_port_mismatch_hint(name: str, host: str, port: int) -> str:
+    """Detect when standalone compose expects gateway Redis on 6380 but only 6379 listens."""
+    if name != "Redis" or port != 6380 or host not in ("127.0.0.1", "localhost"):
+        return ""
+    try:
+        socket.create_connection((host, 6379), timeout=1).close()
+    except OSError:
+        return ""
+    return (
+        " Redis is listening on 127.0.0.1:6379 but not 127.0.0.1:6380 — this "
+        "standalone image predates docker-compose.yml's dual-Redis layout. "
+        "Pin FUTURE_AGI_VERSION to a matching release tag or run "
+        "`./bin/install --from-source`."
+    )
+
+
 def wait_tcp(
     name: str,
     host: str,
@@ -139,13 +155,15 @@ def wait_tcp(
             return
         except OSError:
             now = clock()
+            hint = _redis_port_mismatch_hint(name, host, port)
             if now >= deadline:
                 raise BootstrapError(
                     f"{name} at {host}:{port} is not reachable after {timeout:.0f}s. "
                     "Check its host and port, and any network policy in between."
+                    f"{hint}"
                 ) from None
             if announced is None or now - announced >= 30:
-                log(f"waiting for {name} at {host}:{port}")
+                log(f"waiting for {name} at {host}:{port}{hint}")
                 announced = now
             sleep(1)
 
@@ -246,6 +264,19 @@ def migrate_and_seed(log: Callable[[str], None]) -> None:
     call("migrate", log, interactive=False, verbosity=1)
     call("seed_system_evals", log)
     ready_environments(log)
+    seed_selfhost_omega_rollout(log)
+
+
+def seed_selfhost_omega_rollout(log: Callable[[str], None]) -> None:
+    """Admit self-hosted organizations to the Omega products at GA by default."""
+    try:
+        from omega_rollout.service import seed_selfhost_defaults
+
+        created = seed_selfhost_defaults()
+        if created:
+            log(f"omega_rollout self-host defaults seeded: {', '.join(created)}")
+    except Exception as exc:  # noqa: BLE001 - advisory during bootstrap
+        log(f"omega_rollout self-host seed skipped: {exc}")
 
 
 def ready_environments(log: Callable[[str], None]) -> None:

@@ -16,6 +16,7 @@ import { LoadingButton } from "@mui/lab";
 import TotpSection from "src/sections/settings/Security/TotpSection";
 import PasskeySection from "src/sections/settings/Security/PasskeySection";
 import RecoveryCodesSection from "src/sections/settings/Security/RecoveryCodesSection";
+import ChangePasswordSection from "src/sections/settings/Security/ChangePasswordSection";
 import ContentSkeleton from "src/components/content-skeleton";
 import { isPrototypeMode } from "src/utils/prototype";
 
@@ -419,6 +420,7 @@ const ProfileSettings = () => {
                   gap: theme.spacing(2),
                 }}
               >
+                <ChangePasswordSection />
                 <TotpSection
                   totp={twoFaStatus?.methods?.totp}
                   onStatusChange={refetch2fa}

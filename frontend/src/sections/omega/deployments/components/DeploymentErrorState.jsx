@@ -161,6 +161,7 @@ export function errorCopy(
       icon: "cloudOff",
       title: "Deployments aren't enabled here",
       description: message,
+      hint: "Self-hosted operators: provision a dedicated Omega EE deployment engine with the selfhost/deploy-host profile (OMEGA_DEPLOYMENTS_PREVIEW=accept, see Omega EE deploy/selfhost/README.md and Future AGI INSTALLATION.md).",
     };
   }
   if (state === OMEGA_STATE.UNAVAILABLE) {
@@ -201,6 +202,7 @@ export default function DeploymentErrorState({
       icon={copy.icon}
       title={copy.title}
       description={copy.description}
+      hint={copy.hint}
       action={
         action ||
         (copy.signIn ? (

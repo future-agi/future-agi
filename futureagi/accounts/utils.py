@@ -485,6 +485,34 @@ def first_signup(data, mode=None, telemetry_source="web", *, seed_demo_data=True
             provision_default_workspace(
                 organization, user, organization_membership=org_membership
             )
+            if not is_cloud:
+                # Self-hosted installs admit new orgs to Omega products (Studio,
+                # Deployments, Sandboxes, Hub, Console) and enable MCP connectors
+                # by default unless an operator has explicitly configured otherwise.
+                try:
+                    from omega_rollout.service import seed_selfhost_defaults
+
+                    seed_selfhost_defaults()
+                except Exception:
+                    logger.debug(
+                        "omega_rollout_selfhost_default_seed_skipped", exc_info=True
+                    )
+                try:
+                    from agentcc.models.org_config import AgentccOrgConfig
+
+                    if not AgentccOrgConfig.no_workspace_objects.filter(
+                        organization=organization, deleted=False
+                    ).exists():
+                        AgentccOrgConfig.no_workspace_objects.create(
+                            organization=organization,
+                            version=1,
+                            is_active=True,
+                            mcp={"enabled": True},
+                        )
+                except Exception:
+                    logger.debug(
+                        "agentcc_selfhost_mcp_default_seed_skipped", exc_info=True
+                    )
             # The intent and account commit together. Only the E2E image's
             # explicit clean-actor endpoint opts out; public signup always uses
             # the default. Inside the issuance entry: the hard-erase lifecycle

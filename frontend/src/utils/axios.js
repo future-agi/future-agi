@@ -546,6 +546,7 @@ export const endpoints = {
     register: apiPath("/accounts/signup/"),
     user_onboarding_info: apiPath("/accounts/onboarding/"),
     passwordResetInitiate: apiPath("/accounts/password-reset-initiate/"),
+    changePassword: uncontractedApiPath("/accounts/change-password/"),
     passwordReset: (uidb64, token) =>
       apiPath("/accounts/password-reset-confirm/{uidb64}/{token}/", {
         uidb64,

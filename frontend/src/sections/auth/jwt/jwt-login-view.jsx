@@ -95,8 +95,19 @@ export default function JwtLoginView() {
 
   // Only apply OSS treatment on a confirmed "oss" response; a failed
   // deployment-info read falls back to the full login (social/SSO shown).
-  const { isOSS, isSuccess: modeConfirmed } = useDeploymentMode();
+  // Passkey sign-in is independent of social buttons: offered whenever the
+  // browser supports WebAuthn and the backend passkey endpoints are enabled,
+  // including Standalone/OSS.
+  const {
+    isOSS,
+    isSuccess: modeConfirmed,
+    signupEnabled = true,
+    passkeyEnabled = true,
+  } = useDeploymentMode();
   const showSocial = !(modeConfirmed && isOSS);
+  const showPasskey = browserSupportsWebAuthn() && passkeyEnabled;
+  const showAlternativeSignIn = showSocial || showPasskey;
+  const showSignUpLink = !(modeConfirmed && !signupEnabled);
 
   const [inviteFailed, setInviteFailed] = useState(false);
   // No reCAPTCHA token could be obtained for the last submit.
@@ -760,7 +771,7 @@ export default function JwtLoginView() {
         </Link>
         .
       </Typography>
-      {showSocial && (
+      {showAlternativeSignIn && (
         <Divider>
           <Typography variant="body2" sx={{ color: "text.disabled" }}>
             or
@@ -768,7 +779,7 @@ export default function JwtLoginView() {
         </Divider>
       )}
       <Stack spacing={1.5}>
-        {showSocial && browserSupportsWebAuthn() && (
+        {showPasskey && (
           <LoadingButton
             size="large"
             variant="outlined"
@@ -877,24 +888,26 @@ export default function JwtLoginView() {
           </>
         )}
 
-        {/* ✅ Added Create Account Link */}
-        <Typography
-          fontSize={"12px"}
-          fontWeight={"fontWeightMedium"}
-          color="text.secondary"
-          sx={{ textAlign: "center" }}
-        >
-          Don’t have an account?
-          <Link
-            variant="subtitle2"
-            component={RouterLink}
-            to={paths.auth.jwt.register + search}
-            sx={{ color: "primary.main" }}
+        {/* Create Account Link (hidden when public sign-up is locked) */}
+        {showSignUpLink && (
+          <Typography
+            fontSize={"12px"}
+            fontWeight={"fontWeightMedium"}
+            color="text.secondary"
+            sx={{ textAlign: "center" }}
           >
-            {" "}
-            Sign up
-          </Link>
-        </Typography>
+            Don’t have an account?
+            <Link
+              variant="subtitle2"
+              component={RouterLink}
+              to={paths.auth.jwt.register + search}
+              sx={{ color: "primary.main" }}
+            >
+              {" "}
+              Sign up
+            </Link>
+          </Typography>
+        )}
       </Stack>
     </Stack>
   );

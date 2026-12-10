@@ -145,9 +145,9 @@ x-backend-env: &backend-env
   # provider URLs. Which backends and gateways read it:
   # https://docs.futureagi.com/docs/self-hosting/configuration/reference#application-behaviour
   AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS: ${AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS:-false}
-  AGENTCC_MCP_UPSTREAM_OAUTH_ENABLED: ${AGENTCC_MCP_UPSTREAM_OAUTH_ENABLED:-false}
-  AGENTCC_MCP_CLIENT_OAUTH_ENABLED: ${AGENTCC_MCP_CLIENT_OAUTH_ENABLED:-false}
-  AGENTCC_MCP_K2_APPS_ENABLED: ${AGENTCC_MCP_K2_APPS_ENABLED:-false}
+  AGENTCC_MCP_UPSTREAM_OAUTH_ENABLED: ${AGENTCC_MCP_UPSTREAM_OAUTH_ENABLED:-true}
+  AGENTCC_MCP_CLIENT_OAUTH_ENABLED: ${AGENTCC_MCP_CLIENT_OAUTH_ENABLED:-true}
+  AGENTCC_MCP_K2_APPS_ENABLED: ${AGENTCC_MCP_K2_APPS_ENABLED:-true}
   # FutureAGI's REST connectors runtime (the "connectors" profile). Empty: its
   # REST apps stay "coming soon". With the profile on, set
   # http://agentcc-connectors:8790 in .env (backend and workers read it).
@@ -170,6 +170,10 @@ x-backend-env: &backend-env
   AGENTCC_ALLOW_INSECURE_ADMIN_TOKEN: ${AGENTCC_ALLOW_INSECURE_ADMIN_TOKEN:-}
   RECAPTCHA_ENABLED: ${RECAPTCHA_ENABLED:-false}
   RECAPTCHA_SECRET_KEY: ${RECAPTCHA_SECRET_KEY:-}
+  SIGNUP_MODE: ${SIGNUP_MODE:-auto}
+  AUTH_DISABLE_SIGNUP: ${AUTH_DISABLE_SIGNUP:-false}
+  SIGNUP_OSS_MAX_PER_IP_PER_DAY: ${SIGNUP_OSS_MAX_PER_IP_PER_DAY:-20}
+  OMEGA_SELFHOST_DEFAULT_ADMIT: ${OMEGA_SELFHOST_DEFAULT_ADMIT:-true}
   MAILGUN_API_KEY: ${MAILGUN_API_KEY:-}
   MAILGUN_SENDER_DOMAIN: ${MAILGUN_SENDER_DOMAIN:-}
   DEFAULT_FROM_EMAIL: ${DEFAULT_FROM_EMAIL:-}
@@ -408,6 +412,7 @@ services:
       # 1 shows the Omega products (the Hub among them) to the organisations
       # their rollout admits (manage.py omega_rollout); empty: none.
       VITE_OMEGA_CONSOLE: ${VITE_OMEGA_CONSOLE:-}
+      VITE_OMEGA_CONSOLE_URL: ${VITE_OMEGA_CONSOLE_URL:-}
       # The npm package the Studio tab's install step names.
       VITE_OMEGA_CLI_PACKAGE: ${VITE_OMEGA_CLI_PACKAGE:-}
     depends_on:
@@ -702,9 +707,9 @@ services:
       # https://docs.futureagi.com/docs/self-hosting/configuration/reference#application-behaviour
       AGENTCC_SYNC_INTERVAL: ${AGENTCC_SYNC_INTERVAL:-60s}
       AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS: ${AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS:-false}
-      AGENTCC_MCP_UPSTREAM_OAUTH_ENABLED: ${AGENTCC_MCP_UPSTREAM_OAUTH_ENABLED:-false}
-      AGENTCC_MCP_CLIENT_OAUTH_ENABLED: ${AGENTCC_MCP_CLIENT_OAUTH_ENABLED:-false}
-      AGENTCC_MCP_K2_APPS_ENABLED: ${AGENTCC_MCP_K2_APPS_ENABLED:-false}
+      AGENTCC_MCP_UPSTREAM_OAUTH_ENABLED: ${AGENTCC_MCP_UPSTREAM_OAUTH_ENABLED:-true}
+      AGENTCC_MCP_CLIENT_OAUTH_ENABLED: ${AGENTCC_MCP_CLIENT_OAUTH_ENABLED:-true}
+      AGENTCC_MCP_K2_APPS_ENABLED: ${AGENTCC_MCP_K2_APPS_ENABLED:-true}
       # The one private dial the gateway may make to the connectors runtime,
       # and only for a catalog REST server's exact <runtime>/<app>/mcp URL
       # (never a broad private allow). Empty: off. With the "connectors"

@@ -119,9 +119,15 @@ def test_answers_the_mode_and_both_budget_features_as_booleans(monkeypatch):
         "mode",
         "total_spend_budgets_enforced",
         "budget_notices_delivered",
+        "host_update_status",
+        "sdk_urls",
+        "signup_enabled",
+        "passkey_enabled",
     }
     assert isinstance(result["total_spend_budgets_enforced"], bool)
     assert isinstance(result["budget_notices_delivered"], bool)
+    assert isinstance(result["signup_enabled"], bool)
+    assert result["passkey_enabled"] is True
 
 
 def test_total_spend_budgets_are_enforced_and_notices_delivered_when_the_package_provides_both(

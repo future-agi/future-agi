@@ -40,6 +40,8 @@ export function useDeploymentMode() {
   return {
     mode,
     hostUpdateStatus: data?.host_update_status === true,
+    signupEnabled: data?.signup_enabled !== false,
+    passkeyEnabled: data?.passkey_enabled !== false,
     isCloud: mode === "cloud",
     isOSS: mode === "oss",
     isEE: mode === "ee",

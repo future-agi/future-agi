@@ -170,14 +170,17 @@ adds is admitted as soon as EE serves it, and no route list lives in this public
   `unchanged` or `closed`), `reason` when closed, the manifest's `sha256` and route count when
   loaded. No line holds the secret, a signature or the secrets file's contents.
 
-**Route policy.** What the gateway decides per route beyond EE's manifest names routes too, so it
-is deployment configuration read from the JSON file `OMEGA_GATEWAY_ROUTE_POLICY_FILE` names
-(`src/route-policy.mjs`), never a file in this repository: `{"schemaVersion":
+**Route policy.** What the gateway decides per route beyond EE's manifest is read from the JSON
+file `OMEGA_GATEWAY_ROUTE_POLICY_FILE` names (`src/route-policy.mjs`): `{"schemaVersion":
 "omega-gateway-route-policy/v1","about","products","sessionOnly","rateClasses",
 "triggerSignature"}`, where `products` is the `omega-route-products/v1` table of the product wall,
 `sessionOnly` the `"METHOD /template"` ids only a signed-in person may use, `rateClasses` the ids
 that draw on a gateway rate class, and `triggerSignature` the ids that may take trigger
-signatures. Without a valid policy file the gateway loads no manifest and serves no Console route.
+signatures. Self-hosted installs can point `OMEGA_GATEWAY_ROUTE_POLICY_FILE` at the shipped
+default policy `services/omega-gateway/config/selfhost-route-policy.json` (which maps each
+Omega EE route family explicitly to its product with no catch-all `/workspace` rule) and generate
+a `0600` `omega-host-events-secrets/v1` file with `services/omega-gateway/scripts/init-selfhost.sh`.
+Without a valid policy file the gateway loads no manifest and serves no Console route.
 
 The tests use a synthetic manifest and policy with made-up routes (`test/fixtures/`) and a fake
 EE that serves them under this contract.

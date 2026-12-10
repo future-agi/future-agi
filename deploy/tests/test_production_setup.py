@@ -18,20 +18,28 @@ URL_SAFE_BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012345678
 APPLICATION_SECRETS = (
     "SECRET_KEY", "FI_API_SECRET_PEPPER", "AGENTCC_INTERNAL_API_KEY", "AGENTCC_ADMIN_TOKEN",
     "AGENTCC_WEBHOOK_SECRET", "OMEGA_HUB_CHECKER_TOKEN", "FI_COLLECTOR_MEDIA_SECRET",
-    "CODE_EXECUTOR_API_TOKEN", "PG_PASSWORD", "MINIO_ROOT_PASSWORD", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
+    "CODE_EXECUTOR_API_TOKEN", "PG_PASSWORD",
+    "CH_PASSWORD", "REDIS_PASSWORD", "MINIO_ROOT_PASSWORD",
+    "PEERDB_CATALOG_PASSWORD", "PEERDB_MINIO_ROOT_PASSWORD", "PEERDB_SERVER_PASSWORD",
+    "PEERDB_UI_PASSWORD", "PEERDB_UI_NEXTAUTH_SECRET",
+    "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
     "GOOGLE_API_KEY", "INTEGRATION_ENCRYPTION_KEY", "EE_LICENSE_KEY",
     "RECAPTCHA_SECRET_KEY", "MAILGUN_API_KEY", "AWS_ACCESS_KEY_ID",
     "AWS_SECRET_ACCESS_KEY", "FUTURE_AGI_CLOUD_API_KEY",
     "GOOGLE_APPLICATION_CREDENTIALS",
 )
-# A Fernet key, a webhook secret and an API secret pepper the tests own, as a
-# retained file keeps them.
+# A Fernet key, a webhook secret, a media secret, an executor token, and an API
+# secret pepper the tests own, as a retained file keeps them.
 RETAINED_KEY = base64.urlsafe_b64encode(b"k" * 32).decode()
 RETAINED_KEY_LINE = f'INTEGRATION_ENCRYPTION_KEY="{RETAINED_KEY}"\n'.encode()
 RETAINED_WEBHOOK_LINE = f'AGENTCC_WEBHOOK_SECRET="{"w" * 64}"\n'.encode()
 RETAINED_MEDIA_LINE = f'FI_COLLECTOR_MEDIA_SECRET="{"m" * 64}"\n'.encode()
+RETAINED_EXECUTOR_LINE = f'CODE_EXECUTOR_API_TOKEN="{"c" * 64}"\n'.encode()
 RETAINED_PEPPER_LINE = f'FI_API_SECRET_PEPPER="{"p" * 64}"\n'.encode()
-RETAINED_LINES = RETAINED_KEY_LINE + RETAINED_WEBHOOK_LINE + RETAINED_MEDIA_LINE + RETAINED_PEPPER_LINE
+RETAINED_LINES = (
+    RETAINED_KEY_LINE + RETAINED_WEBHOOK_LINE + RETAINED_MEDIA_LINE
+    + RETAINED_EXECUTOR_LINE + RETAINED_PEPPER_LINE
+)
 PUBLISHED_PEPPER = "local-dev-only-api-secret-pepper-replace-me"
 PLACEHOLDER_PEPPER = "CHANGEME-api-secret-pepper"
 OLDER_PEPPER = "an-older-operator-pepper-0123456789abcdef"
@@ -61,7 +69,13 @@ with open(os.environ["SETUP_TEST_RECORD"], "a") as log:
 if tool == "openssl":
     assert args[0] == "rand" and args[1] in ("-hex", "-base64"), args
     if args[1] == "-hex":
-        print("a" * (2 * int(args[2])))
+        counter = Path(os.environ["SETUP_TEST_RECORD"] + ".openssl")
+        n = int(counter.read_text()) + 1 if counter.exists() else 1
+        counter.write_text(str(n))
+        if n == 1:
+            print("a" * (2 * int(args[2])))
+        else:
+            print(format(n, "x").rjust(2 * int(args[2]), "a"))
     else:  # standard base64, with the + and / that setup.sh must translate
         import base64
         print(base64.b64encode((bytes([0xFB, 0xEF, 0xFF]) * 11)[:int(args[2])]).decode())
@@ -405,6 +419,7 @@ else:
             "AGENTCC_WEBHOOK_SECRET": "e" * 64,
             "FI_API_SECRET_PEPPER": "f" * 64,
             "FI_COLLECTOR_MEDIA_SECRET": "d" * 64,
+            "CODE_EXECUTOR_API_TOKEN": "c" * 64,
         }
         result = self.run_setup("--non-interactive", "--skip-up", **supplied)
         self.assertEqual(result.returncode, 0)
@@ -451,7 +466,11 @@ else:
         )
         for index, line in enumerate(forms):
             with self.subTest(form=index):
-                original = line + RETAINED_WEBHOOK_LINE + RETAINED_MEDIA_LINE + RETAINED_PEPPER_LINE + b'SECRET_KEY="retained"\n'
+                original = (
+                    line + RETAINED_WEBHOOK_LINE + RETAINED_MEDIA_LINE
+                    + RETAINED_EXECUTOR_LINE + RETAINED_PEPPER_LINE
+                    + b'SECRET_KEY="retained"\n'
+                )
                 self.config.write_bytes(original)
                 before = len(self.calls()) if self.record.exists() else 0
                 result = self.run_setup("--non-interactive", "--skip-up")
@@ -469,7 +488,7 @@ else:
 
     def test_an_existing_file_without_a_pepper_gets_one_once(self):
         original = (b"# retained configuration from before the keyed-hash release\n"
-                    + RETAINED_KEY_LINE + RETAINED_WEBHOOK_LINE + RETAINED_MEDIA_LINE)
+                    + RETAINED_KEY_LINE + RETAINED_WEBHOOK_LINE + RETAINED_MEDIA_LINE + RETAINED_EXECUTOR_LINE)
         self.config.write_bytes(original)
         result = self.run_setup("--non-interactive", "--skip-up")
         self.assertEqual(result.returncode, 0)
@@ -489,7 +508,7 @@ else:
         self.assertFalse(any(call[0] == "openssl" for call in self.calls()[before:]))
 
     def test_a_set_pepper_and_its_retired_list_are_kept(self):
-        original = (RETAINED_KEY_LINE + RETAINED_WEBHOOK_LINE + RETAINED_MEDIA_LINE + RETAINED_PEPPER_LINE
+        original = (RETAINED_LINES
                     + f"FI_API_SECRET_PEPPERS_RETIRED='{OLDER_PEPPER}'\n".encode())
         self.config.write_bytes(original)
         self.assertEqual(self.run_setup("--non-interactive", "--skip-up").returncode, 0)
@@ -500,7 +519,8 @@ else:
         for previous in (PUBLISHED_PEPPER, PLACEHOLDER_PEPPER):
             for form in ("{}", '"{}"', "'{}'"):
                 with self.subTest(previous=previous, form=form):
-                    original = (RETAINED_KEY_LINE + RETAINED_WEBHOOK_LINE + RETAINED_MEDIA_LINE
+                    Path(str(self.record) + ".openssl").unlink(missing_ok=True)
+                    original = (RETAINED_KEY_LINE + RETAINED_WEBHOOK_LINE + RETAINED_MEDIA_LINE + RETAINED_EXECUTOR_LINE
                                 + f"FI_API_SECRET_PEPPER={form.format(previous)}\n".encode()
                                 + f"FI_API_SECRET_PEPPERS_RETIRED='{OLDER_PEPPER}'\n".encode())
                     self.config.write_bytes(original)
@@ -517,7 +537,8 @@ else:
         for exported, expected in (("e" * 64, "e" * 64), (PUBLISHED_PEPPER, NEW_PEPPER),
                                    (PLACEHOLDER_PEPPER, NEW_PEPPER), ("", NEW_PEPPER)):
             with self.subTest(index=len(exported)):
-                self.config.write_bytes(RETAINED_KEY_LINE + RETAINED_WEBHOOK_LINE + RETAINED_MEDIA_LINE)
+                Path(str(self.record) + ".openssl").unlink(missing_ok=True)
+                self.config.write_bytes(RETAINED_KEY_LINE + RETAINED_WEBHOOK_LINE + RETAINED_MEDIA_LINE + RETAINED_EXECUTOR_LINE)
                 result = self.run_setup("--non-interactive", "--skip-up", FI_API_SECRET_PEPPER=exported)
                 self.assertEqual(result.returncode, 0)
                 self.assertTrue(self.last_value("FI_API_SECRET_PEPPER") == expected, "not the expected pepper")
@@ -527,7 +548,7 @@ else:
         for line in ('FI_API_SECRET_PEPPERS_RETIRED="a$b"\n', "FI_API_SECRET_PEPPERS_RETIRED=\"it's\"\n",
                      "FI_API_SECRET_PEPPERS_RETIRED=$OTHER\n"):
             with self.subTest(line=line):
-                original = (RETAINED_KEY_LINE + RETAINED_WEBHOOK_LINE + RETAINED_MEDIA_LINE
+                original = (RETAINED_KEY_LINE + RETAINED_WEBHOOK_LINE + RETAINED_MEDIA_LINE + RETAINED_EXECUTOR_LINE
                             + f"FI_API_SECRET_PEPPER={PUBLISHED_PEPPER}\n".encode() + line.encode())
                 self.config.write_bytes(original)
                 result = self.run_setup("--non-interactive", "--skip-up")
@@ -603,7 +624,21 @@ else:
         self.assertEqual(services["backend"]["environment"]["OMEGA_HUB_APP_URL"],
                          "https://app.example.invalid/dashboard/hub")
         self.assertEqual(services["backend"]["environment"]["OMEGA_HUB_PUBLIC_API_URL"],
-                         "https://api.example.invalid/omega-hub/v1")
+                         "https://app.example.invalid/api/omega-hub/v1")
+        self.assertEqual(services["backend"]["environment"]["BASE_URL"],
+                         "https://app.example.invalid/api")
+        ch_pw = self.generated_value("CH_PASSWORD")
+        redis_pw = self.generated_value("REDIS_PASSWORD")
+        self.assertTrue(len(ch_pw) >= 32 and len(redis_pw) >= 32)
+        self.assertTrue(services["clickhouse"]["environment"]["CLICKHOUSE_PASSWORD"] == ch_pw)
+        self.assertTrue(services["backend"]["environment"]["CH_PASSWORD"] == ch_pw)
+        self.assertTrue(services["redis"]["environment"]["REDISCLI_AUTH"] == redis_pw)
+        self.assertTrue(services["backend"]["environment"]["REDIS_PASSWORD"] == redis_pw)
+        for peerdb_key in (
+            "PEERDB_CATALOG_PASSWORD", "PEERDB_MINIO_ROOT_PASSWORD",
+            "PEERDB_SERVER_PASSWORD", "PEERDB_UI_PASSWORD", "PEERDB_UI_NEXTAUTH_SECRET",
+        ):
+            self.assertTrue(len(self.generated_value(peerdb_key)) >= 32, peerdb_key)
 
     def test_hub_runner_must_be_a_pinned_image_on_a_tcp_runner_host(self):
         for key, value, why in (

@@ -14,6 +14,7 @@ export default function StatePanel({
   icon = "rocket",
   title,
   description,
+  hint,
   action,
   compact = false,
   testId,
@@ -74,6 +75,16 @@ export default function StatePanel({
               {description}
             </Typography>
           )}
+          {hint && (
+            <Typography
+              typography="s2"
+              color="text.secondary"
+              component="p"
+              sx={{ mt: 1, overflowWrap: "anywhere" }}
+            >
+              {hint}
+            </Typography>
+          )}
         </Box>
         {action}
       </Box>
@@ -85,6 +96,7 @@ StatePanel.propTypes = {
   icon: PropTypes.oneOf(DEPLOY_ICON_NAMES),
   title: PropTypes.node.isRequired,
   description: PropTypes.node,
+  hint: PropTypes.node,
   action: PropTypes.node,
   compact: PropTypes.bool,
   testId: PropTypes.string,

@@ -114,6 +114,13 @@ class DeploymentInfoView(APIView):
     )
     def get(self, request, *args, **kwargs):
         mode = deployment_mode.get_deployment_mode()
+        try:
+            from accounts.views.signup import is_public_signup_open
+
+            signup_enabled = is_public_signup_open()
+        except Exception:
+            # Non-DB unit tests or unmigrated boot: default open.
+            signup_enabled = True
         gm = GeneralMethods(request)
         return gm.success_response(
             {
@@ -122,5 +129,7 @@ class DeploymentInfoView(APIView):
                 "host_update_status": supported_installation() is not None,
                 # A Cloud mode never carries URLs, whatever the settings say.
                 "sdk_urls": None if mode == "cloud" else sdk_urls(),
+                "signup_enabled": signup_enabled,
+                "passkey_enabled": True,
             }
         )

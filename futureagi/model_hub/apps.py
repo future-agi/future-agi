@@ -390,6 +390,12 @@ def guarded_management_command(argv: list[str]) -> str | None:
         # above. The migration itself is an operator command.
         if argv[argv.index(command) + 1 :] == ["--check"]:
             return None
+    if command == "agentcc_console_run_signer_keys":
+        # Listing active/revoked console-run signer keys (no arguments) is
+        # read-only and writes nothing; --add and --revoke remain operator
+        # commands authorized via OPERATOR_STARTUP_MUTATION_COMMANDS.
+        if not argv[argv.index(command) + 1 :]:
+            return None
     return command
 
 

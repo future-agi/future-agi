@@ -29,7 +29,14 @@ name: futureagi
 
 services:
   app:
-    image: futureagi/standalone:${FUTURE_AGI_VERSION:-latest}
+    # Pinned to the release this compose file ships with (kept in sync by
+    # release-please) instead of floating :latest, so a checkout never pulls an
+    # older standalone image lacking this file's second Redis listener (6380).
+    # On an unreleased checkout before this tag is published, run
+    # `./bin/install --from-source` (writes FUTURE_AGI_VERSION=local).
+    # x-release-please-start-version
+    image: futureagi/standalone:${FUTURE_AGI_VERSION:-v1.67.0}
+    # x-release-please-end
     env_file:
       - path: .env
         required: false
@@ -61,7 +68,9 @@ services:
       # Temporal drain inside the app, no PeerDB.
       FI_CDC_MODE: ${FI_CDC_MODE:-outbox}
       OTEL_ENABLED: ${OTEL_ENABLED:-false}
-      FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-unknown}
+      # x-release-please-start-version
+      FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-v1.67.0}
+      # x-release-please-end
       FUTURE_AGI_DEPLOYMENT_TYPE: ${FUTURE_AGI_DEPLOYMENT_TYPE:-docker}
       FUTURE_AGI_TELEMETRY_DISABLED: ${FUTURE_AGI_TELEMETRY_DISABLED:-false}
       # Opt-in: add the owner/admin/staff emails and domains to the registration.
@@ -273,9 +282,9 @@ services:
       # APIs read it:
       # https://docs.futureagi.com/docs/self-hosting/configuration/reference#application-behaviour
       AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS: ${AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS:-false}
-      AGENTCC_MCP_UPSTREAM_OAUTH_ENABLED: ${AGENTCC_MCP_UPSTREAM_OAUTH_ENABLED:-false}
-      AGENTCC_MCP_CLIENT_OAUTH_ENABLED: ${AGENTCC_MCP_CLIENT_OAUTH_ENABLED:-false}
-      AGENTCC_MCP_K2_APPS_ENABLED: ${AGENTCC_MCP_K2_APPS_ENABLED:-false}
+      AGENTCC_MCP_UPSTREAM_OAUTH_ENABLED: ${AGENTCC_MCP_UPSTREAM_OAUTH_ENABLED:-true}
+      AGENTCC_MCP_CLIENT_OAUTH_ENABLED: ${AGENTCC_MCP_CLIENT_OAUTH_ENABLED:-true}
+      AGENTCC_MCP_K2_APPS_ENABLED: ${AGENTCC_MCP_K2_APPS_ENABLED:-true}
       AGENTCC_MCP_CLIENT_INSTALLS_ENABLED: ${AGENTCC_MCP_CLIENT_INSTALLS_ENABLED:-true}
       AGENTCC_MCP_TOOL_CALL_EXPLORER_ENABLED: ${AGENTCC_MCP_TOOL_CALL_EXPLORER_ENABLED:-true}
       AGENTCC_MCP_TOOL_CALL_DOWNLOAD_ENABLED: ${AGENTCC_MCP_TOOL_CALL_DOWNLOAD_ENABLED:-true}
@@ -296,6 +305,10 @@ services:
       AGENTCC_ALLOW_INSECURE_ADMIN_TOKEN: ${AGENTCC_ALLOW_INSECURE_ADMIN_TOKEN:-}
       RECAPTCHA_ENABLED: ${RECAPTCHA_ENABLED:-false}
       RECAPTCHA_SECRET_KEY: ${RECAPTCHA_SECRET_KEY:-}
+      SIGNUP_MODE: ${SIGNUP_MODE:-auto}
+      AUTH_DISABLE_SIGNUP: ${AUTH_DISABLE_SIGNUP:-false}
+      SIGNUP_OSS_MAX_PER_IP_PER_DAY: ${SIGNUP_OSS_MAX_PER_IP_PER_DAY:-20}
+      OMEGA_SELFHOST_DEFAULT_ADMIT: ${OMEGA_SELFHOST_DEFAULT_ADMIT:-true}
       MAILGUN_API_KEY: ${MAILGUN_API_KEY:-}
       MAILGUN_SENDER_DOMAIN: ${MAILGUN_SENDER_DOMAIN:-}
       DEFAULT_FROM_EMAIL: ${DEFAULT_FROM_EMAIL:-}
@@ -396,6 +409,9 @@ services:
       # their rollout admits (manage.py omega_rollout); empty: none, unless
       # COMPOSE_PROFILES has `hub` (bin/start).
       VITE_OMEGA_CONSOLE: ${VITE_OMEGA_CONSOLE:-}
+      # Optional embed URL for Omega Console (e.g. https://console.example.com/?embed=1
+      # or /omega/console/?embed=1 behind the nginx/Caddy proxy in INSTALLATION.md).
+      VITE_OMEGA_CONSOLE_URL: ${VITE_OMEGA_CONSOLE_URL:-}
       # The npm package the Studio tab's install step names.
       VITE_OMEGA_CLI_PACKAGE: ${VITE_OMEGA_CLI_PACKAGE:-}
     ports:
@@ -508,7 +524,9 @@ services:
   # --profile ml: embedding model server for embedding-based evals and
   # knowledge bases (a few GB of RAM once models load).
   serving:
-    image: futureagi/serving:${SERVING_VERSION:-latest}
+    # x-release-please-start-version
+    image: futureagi/serving:${SERVING_VERSION:-v1.67.0}
+    # x-release-please-end
     profiles: ["ml"]
     env_file:
       - path: .env

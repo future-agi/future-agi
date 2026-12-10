@@ -50,7 +50,7 @@ from accounts.models.auth_token import (
     AuthTokenType,
 )
 from accounts.models.organization import Organization
-from accounts.permissions import RefuseOrgApiKeyChanges
+from accounts.permissions import RefuseOrgApiKeyChanges, RequiresPersonalSignIn
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     AcceptInvitationPreviewResponseSerializer,
@@ -62,6 +62,8 @@ from accounts.serializers.contracts import (
     AccountsStringResultResponseSerializer,
     AccountsTokenPairResponseSerializer,
     AccountsUserProfileResponseSerializer,
+    ChangePasswordRequestSerializer,
+    ChangePasswordResponseSerializer,
     LogoutRequestSerializer,
     PasswordResetConfirmRequestSerializer,
     PasswordResetInitiateRequestSerializer,
@@ -510,6 +512,144 @@ def _reserve_signup_slots(request, email):
     return None, reserved
 
 
+SIGNUP_DISABLED_MESSAGE = (
+    "Public sign-up is disabled on this instance. "
+    "Ask your administrator for an invitation."
+)
+SIGNUP_UNABLE_MESSAGE = (
+    "Unable to complete sign-up. If you already have an account, "
+    "please sign in or reset your password."
+)
+SIGNUP_CLOUD_SUCCESS_MESSAGE = (
+    "User Created Successfully, Please Check your email to proceed"
+)
+
+
+def _owner_exists() -> bool:
+    """True when at least one active organization Owner exists on this instance."""
+    from accounts.models.organization_membership import OrganizationMembership
+
+    if OrganizationMembership.no_workspace_objects.filter(
+        role=OrganizationRoles.OWNER.value, is_active=True
+    ).exists():
+        return True
+    return User.objects.filter(
+        is_active=True, organization_role=OrganizationRoles.OWNER.value
+    ).exists()
+
+
+def _configured_signup_mode() -> str:
+    """Return configured SIGNUP_MODE ('open', 'invite_only', or 'auto').
+
+    Also honors ``AUTH_DISABLE_SIGNUP=true`` (Langfuse parity) as an alias for
+    ``invite_only`` when ``SIGNUP_MODE`` is not explicitly set.
+    """
+    raw = getattr(settings, "SIGNUP_MODE", None)
+    if raw is None:
+        raw = os.getenv("SIGNUP_MODE", "")
+    normalized = str(raw or "").strip().lower()
+    if normalized in {"open", "invite_only"}:
+        return normalized
+    if normalized in {"closed", "disabled", "off", "false"}:
+        return "invite_only"
+    disable_flag = getattr(settings, "AUTH_DISABLE_SIGNUP", None)
+    if disable_flag is None:
+        disable_flag = os.getenv("AUTH_DISABLE_SIGNUP", "")
+    if str(disable_flag).strip().lower() in {"true", "1", "yes", "on"}:
+        return "invite_only"
+    return "auto"
+
+
+def is_public_signup_open() -> bool:
+    """Whether unauthenticated public sign-up is currently open.
+
+    - ``SIGNUP_MODE=open`` keeps public sign-up open (admin override).
+    - ``SIGNUP_MODE=invite_only`` (or ``AUTH_DISABLE_SIGNUP=true``) closes it.
+    - Default (``auto``): open on Cloud; on self-hosted (``is_oss()``), open
+      until the first active Owner exists, then automatically locked to
+      invite-only so an exposed instance cannot be joined by strangers.
+    """
+    mode = _configured_signup_mode()
+    if mode == "open":
+        return True
+    if mode == "invite_only":
+        return False
+    if not is_oss():
+        return True
+    return not _owner_exists()
+
+
+def _oss_signup_ip_bucket(request) -> str | None:
+    """Client IP bucket for self-hosted OSS signup rate limiting.
+
+    Unlike Cloud's public-only bucket, self-hosted installs frequently run on a
+    LAN or behind a local reverse proxy, so private/loopback addresses are still
+    bucketed (IPv4 exact, IPv6 /64) when no public IP is present.
+    """
+    client_ip, _ = get_client_ip(request)
+    candidate = client_ip or request.META.get("REMOTE_ADDR") or ""
+    try:
+        address = ipaddress.ip_address(str(candidate).strip())
+    except ValueError:
+        return None
+    if address.version == 6 and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
+    if address.version == 6:
+        return str(ipaddress.IPv6Network((int(address), 64), strict=False))
+    return str(address)
+
+
+def _reserve_oss_signup_ip_slot(request):
+    """Apply a looser per-IP daily signup cap on self-hosted OSS installs."""
+    raw_limit = getattr(settings, "SIGNUP_OSS_MAX_PER_IP_PER_DAY", None)
+    if raw_limit is None:
+        raw_env = os.getenv("SIGNUP_OSS_MAX_PER_IP_PER_DAY", "20")
+        try:
+            ip_limit = int(raw_env)
+        except ValueError:
+            ip_limit = 20
+    else:
+        ip_limit = int(raw_limit)
+    if ip_limit <= 0:
+        return None, []
+    bucket = _oss_signup_ip_bucket(request)
+    if bucket is None:
+        return None, []
+    key = f"signup_oss_created_ip_{bucket}"
+    try:
+        count = _take_signup_slot(key)
+        if count > ip_limit:
+            _refund_signup_slots([key])
+            logger.warning("signup_oss_rate_limited", ip_bucket=bucket)
+            return (
+                _gm.custom_error_response(
+                    status.HTTP_429_TOO_MANY_REQUESTS,
+                    {
+                        "error": SIGNUP_CAP_MESSAGES["SIGNUP_IP_RATE_LIMITED"],
+                        "error_code": "SIGNUP_IP_RATE_LIMITED",
+                    },
+                ),
+                [],
+            )
+    except _CACHE_UNAVAILABLE_ERRORS as exc:
+        if _cache_transport_category(exc) is None:
+            raise
+        logger.warning(
+            "auth_rate_limit_cache_unavailable",
+            component="signup_oss_rate_limit",
+            fallback="service_unavailable",
+            **_cache_unavailable_metadata(exc),
+        )
+        return (
+            _gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                login_service_unavailable_result(),
+            ),
+            [],
+        )
+    return None, [key]
+
+
 def _login_payload(user):
     """The body ``POST /accounts/token/`` returns on a successful login, built for
     a user who has just signed up.
@@ -581,6 +721,18 @@ def user_signup(request):
                 old_email=bool(request.data.get("old_email")),
             )
 
+        # Refuse public sign-up BEFORE checking whether the email exists, so
+        # locked self-hosted installs never leak registered addresses.
+        if not is_public_signup_open():
+            logger.info("signup_refused_invite_only")
+            return _gm.custom_error_response(
+                status.HTTP_403_FORBIDDEN,
+                {
+                    "error": SIGNUP_DISABLED_MESSAGE,
+                    "error_code": "SIGNUP_DISABLED",
+                },
+            )
+
         is_local = os.getenv("ENV_TYPE") == "local"
 
         if is_local or is_oss():
@@ -595,9 +747,31 @@ def user_signup(request):
         else:
             logger.info("recaptcha verification passed")
 
-        # Check if a user with the provided email already exists
+        # Reserve rate-limit slots before email existence lookup so probes are
+        # capped too; refunded below if no new account is created.
+        reserved_slots = []
+        if not is_local:
+            if is_oss():
+                refused, reserved_slots = _reserve_oss_signup_ip_slot(request)
+            else:
+                refused, reserved_slots = _reserve_signup_slots(request, email)
+            if refused is not None:
+                return refused
+
+        # Check if a user with the provided email already exists without
+        # revealing registered addresses (uniform timing via password hash).
         if User.objects.filter(email=email).exists():
-            return _gm.bad_request("User with this email already exists.")
+            _refund_signup_slots(reserved_slots)
+            make_password(data.get("password") or "signup-timing-equalizer")
+            if not is_oss():
+                return _gm.success_response({"message": SIGNUP_CLOUD_SUCCESS_MESSAGE})
+            return _gm.custom_error_response(
+                status.HTTP_400_BAD_REQUEST,
+                {
+                    "error": SIGNUP_UNABLE_MESSAGE,
+                    "error_code": "SIGNUP_UNABLE_TO_COMPLETE",
+                },
+            )
 
         # Allowlist fields to prevent hidden-parameter attacks
         if is_oss():
@@ -617,14 +791,6 @@ def user_signup(request):
 
         sanitized_data = {k: v for k, v in data.items() if k in allowed_fields}
 
-        # Cap the accounts one client IP or one email domain can create, under
-        # the same condition as reCAPTCHA: an OSS or local install serves its
-        # own users, often from one address, so it is never capped.
-        reserved_slots = []
-        if not (is_local or is_oss()):
-            refused, reserved_slots = _reserve_signup_slots(request, email)
-            if refused is not None:
-                return refused
         try:
             user = first_signup(sanitized_data)
         except Exception:
@@ -650,9 +816,7 @@ def user_signup(request):
                 )
             return _gm.success_response(_login_payload(user), status=status.HTTP_200_OK)
 
-        return _gm.success_response(
-            {"message": "User Created Successfully, Please Check your email to proceed"}
-        )
+        return _gm.success_response({"message": SIGNUP_CLOUD_SUCCESS_MESSAGE})
 
     except WorkEmailRequired as exc:
         logger.info(
@@ -1714,4 +1878,117 @@ def get_user_profile_details(request):
         logger.exception("Error retrieving user profile")
         return _gm.internal_server_error_response(
             "An error occurred while retrieving profile."
+        )
+
+
+@swagger_auto_schema(
+    method="post",
+    request_body=ChangePasswordRequestSerializer,
+    responses={200: ChangePasswordResponseSerializer, **ACCOUNTS_ERROR_RESPONSES},
+)
+@allows_no_organization
+@allows_no_workspace("POST")
+@api_view(["POST"])
+@permission_classes([IsAuthenticated, RequiresPersonalSignIn])
+@validated_api_request(
+    request_serializer=ChangePasswordRequestSerializer,
+    responses={200: ChangePasswordResponseSerializer, **ACCOUNTS_ERROR_RESPONSES},
+    document=False,
+    reject_unknown_fields=True,
+)
+def change_password(request):
+    """Authenticated password change for a signed-in user.
+
+    Verifies the current password, validates the new password against Django's
+    configured password validators, updates the password hash, revokes all prior
+    sessions (access, refresh, and reset tokens) in both DB and cache, and
+    returns a fresh token pair for the active session.
+    """
+    current_password = request.validated_data.get("current_password") or ""
+    new_password = request.validated_data.get("new_password") or ""
+    confirm_password = request.validated_data.get("confirm_password") or ""
+
+    if new_password != confirm_password:
+        return _gm.bad_request("New passwords do not match.")
+
+    try:
+        with transaction.atomic():
+            user = User.objects.select_for_update(no_key=True).get(pk=request.user.id)
+
+            if not user.is_active:
+                return _gm.forbidden_response("Account is inactive.")
+
+            if _signs_in_with_sso(user):
+                return _gm.forbidden_response(
+                    "Password changes are managed by your SSO identity provider."
+                )
+
+            if not check_password(current_password, user.password):
+                return _gm.bad_request("Current password is incorrect.")
+
+            if check_password(new_password, user.password):
+                return _gm.bad_request(
+                    "New password cannot be the same as the current password."
+                )
+
+            try:
+                validate_password(new_password, user=user)
+            except ValidationError as exc:
+                return _gm.bad_request("\n".join(exc.messages))
+
+            invalidate_challenges(user)
+
+            user.password = make_password(new_password)
+            user.save(update_fields=["password"])
+
+            # Revoke all prior refresh tokens first, then access and reset tokens,
+            # so every other device/session is signed out immediately.
+            refresh_ids = list(
+                AuthToken.objects.filter(
+                    user=user,
+                    is_active=True,
+                    auth_type=AuthTokenType.REFRESH.value,
+                ).values_list("id", flat=True)
+            )
+            AuthToken.objects.filter(id__in=refresh_ids).update(is_active=False)
+
+            AuthToken.objects.filter(
+                user=user,
+                is_active=True,
+                auth_type=AuthTokenType.PASSWORD_RESET.value,
+            ).update(is_active=False)
+
+            token_ids = list(
+                AuthToken.objects.filter(
+                    user=user,
+                    is_active=True,
+                    auth_type__in=[
+                        AuthTokenType.ACCESS.value,
+                        AuthTokenType.REFRESH.value,
+                    ],
+                ).values_list("id", flat=True)
+            )
+            for token_id in [*refresh_ids, *token_ids]:
+                revoke_cached_access_token(str(token_id), cache_backend=cache)
+                cache.delete(f"refresh_token_{str(token_id)}")
+
+            AuthToken.objects.filter(id__in=token_ids).update(is_active=False)
+
+            fresh_tokens = issue_tokens(user)
+
+        logger.info("password_changed", user_id=str(user.id))
+        return _gm.success_response(
+            {
+                "message": "Password changed successfully.",
+                "access": fresh_tokens["access"],
+                "refresh": fresh_tokens["refresh"],
+            },
+            status=status.HTTP_200_OK,
+        )
+    except User.DoesNotExist:
+        return _gm.not_found("User does not exist.")
+    except Exception:
+        logger.exception("Error changing password")
+        return _gm.internal_server_error_response(
+            "An error occurred while changing your password."
         )

@@ -8,6 +8,7 @@ does not object, because these products are admitted by rollout, not sold by pla
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 
 import structlog
@@ -175,3 +176,49 @@ def org_overview(organization_id, workspace_id) -> dict[str, dict]:
             and not _hosted_withheld(product),
         }
     return overview
+
+
+def seed_selfhost_defaults() -> list[str]:
+    """Admit self-hosted organizations to the Omega products by default.
+
+    On self-hosted deployments (``DeploymentLocation.SELF_HOSTED``), creates any
+    missing ``ProductRollout`` rows at GA (``S3``, ``100%``, not paused) unless
+    opted out with ``OMEGA_SELFHOST_DEFAULT_ADMIT=false``. Existing rollout rows
+    (operator stage changes, pauses, or explicit ``ProductAccess`` deny rules)
+    are preserved untouched. Cloud deployments are always a no-op.
+    """
+    from tfc.capabilities import service as capability_service
+    from tfc.licensing.types import DeploymentLocation
+
+    if capability_service.get_deployment_location() != DeploymentLocation.SELF_HOSTED:
+        return []
+    opt = os.getenv("OMEGA_SELFHOST_DEFAULT_ADMIT", "true").strip().lower()
+    if opt in {"false", "0", "no", "off"}:
+        return []
+
+    from django.db import transaction
+    from django.db.models import F
+
+    from omega_rollout.models import ProductRollout, RolloutEpoch
+
+    created: list[str] = []
+    with transaction.atomic():
+        for product in p.HOSTED_PRODUCTS:
+            _, was_created = ProductRollout.objects.get_or_create(
+                product=product,
+                defaults={
+                    "stage": p.S3,
+                    "percentage": 100,
+                    "paused": False,
+                },
+            )
+            if was_created:
+                created.append(product)
+        if created:
+            epoch_row, _ = RolloutEpoch.objects.get_or_create(
+                pk=1, defaults={"epoch": 0}
+            )
+            RolloutEpoch.objects.filter(pk=epoch_row.pk).update(epoch=F("epoch") + 1)
+    if created:
+        logger.info("omega_rollout_selfhost_defaults_seeded", products=created)
+    return created

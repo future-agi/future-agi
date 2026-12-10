@@ -264,6 +264,8 @@ class DeploymentInfoResultSerializer(serializers.Serializer):
     host_update_status = serializers.BooleanField()
     # Null on Future AGI Cloud, where the SDK defaults are right.
     sdk_urls = SdkUrlsSerializer(allow_null=True)
+    signup_enabled = serializers.BooleanField(default=True)
+    passkey_enabled = serializers.BooleanField(default=True)
 
 
 class DeploymentInfoResponseSerializer(serializers.Serializer):
