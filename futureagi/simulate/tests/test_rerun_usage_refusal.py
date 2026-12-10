@@ -96,9 +96,7 @@ def test_resume_is_refused_before_the_run_is_requeued(
     )
 
     with (
-        patch(
-            "simulate.selectors.run_resume.resumable_job", return_value=finished_run
-        ),
+        patch("simulate.selectors.run_resume.resumable_job", return_value=finished_run),
         pytest.raises(HostedHarnessError) as refused,
     ):
         resume_run(execution, user=None)

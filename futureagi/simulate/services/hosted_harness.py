@@ -2872,9 +2872,9 @@ def rerun_calls_in_run(
     from simulate.services.harness_usage import refuse_call_run_over_usage
 
     # Refused as the Run endpoint refuses, before any call row is reset.
-    run_job = HostedHarnessJob.no_workspace_objects.select_related(
-        "environment"
-    ).get(id=job_id)
+    run_job = HostedHarnessJob.no_workspace_objects.select_related("environment").get(
+        id=job_id
+    )
     refuse_call_run_over_usage(run_job.environment or run_job)
     # The job and run turn terminal before the previous gateway workflow returns, and
     # starting its id again while it is still exiting would attach to it, not launch.
