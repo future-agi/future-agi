@@ -71,7 +71,37 @@ function Card({ card }) {
 }
 Card.propTypes = { card: PropTypes.object.isRequired };
 
-function Checks({ tiers }) {
+// What a reviewer must know before trusting the winner, in the server's words:
+// the pull request lists the same sentences.
+function Caveats({ caveats }) {
+  if (!caveats.length) return null;
+  return (
+    <Box
+      data-testid="verdict-caveats"
+      sx={{ px: 2, py: 0.75, borderTop: "1px solid", borderColor: "divider" }}
+    >
+      {caveats.map((caveat) => (
+        <Stack key={caveat} direction="row" spacing={1} alignItems="baseline">
+          <Iconify
+            icon="solar:danger-triangle-linear"
+            width={14}
+            sx={{
+              color: "status.warning.fg",
+              flexShrink: 0,
+              alignSelf: "center",
+            }}
+          />
+          <Typography sx={{ typography: "s1", color: "text.secondary" }}>
+            {caveat}
+          </Typography>
+        </Stack>
+      ))}
+    </Box>
+  );
+}
+Caveats.propTypes = { caveats: PropTypes.arrayOf(PropTypes.string).isRequired };
+
+function Checks({ tiers, caveats }) {
   const [all, setAll] = useState(false);
   const failed = tiers.filter((t) => t.status === "failed");
   return (
@@ -114,6 +144,20 @@ function Checks({ tiers }) {
         >
           {failed.map((t) => t.label || t.name).join(" · ")}
         </Typography>
+        {caveats.length > 0 && (
+          <Stack
+            direction="row"
+            alignItems="center"
+            spacing={0.5}
+            data-testid="verdict-caveat-count"
+            sx={{ flexShrink: 0, color: "status.warning.fg" }}
+          >
+            <Iconify icon="solar:danger-triangle-linear" width={14} />
+            <Typography noWrap sx={{ typography: "s1", fontWeight: 600 }}>
+              {`${caveats.length} ${caveats.length === 1 ? "note" : "notes"}`}
+            </Typography>
+          </Stack>
+        )}
         <Button
           size="small"
           onClick={() => setAll((o) => !o)}
@@ -162,40 +206,14 @@ function Checks({ tiers }) {
           ))}
         </Box>
       )}
+      {all && <Caveats caveats={caveats} />}
     </Box>
   );
 }
-Checks.propTypes = { tiers: PropTypes.array.isRequired };
-
-// What a reviewer must know before trusting the winner, in the server's words:
-// the pull request lists the same sentences.
-function Caveats({ caveats }) {
-  if (!caveats.length) return null;
-  return (
-    <Box
-      data-testid="verdict-caveats"
-      sx={{ px: 2, py: 0.75, borderTop: "1px solid", borderColor: "divider" }}
-    >
-      {caveats.map((caveat) => (
-        <Stack key={caveat} direction="row" spacing={1} alignItems="baseline">
-          <Iconify
-            icon="solar:danger-triangle-linear"
-            width={14}
-            sx={{
-              color: "status.warning.fg",
-              flexShrink: 0,
-              alignSelf: "center",
-            }}
-          />
-          <Typography sx={{ typography: "s1", color: "text.secondary" }}>
-            {caveat}
-          </Typography>
-        </Stack>
-      ))}
-    </Box>
-  );
-}
-Caveats.propTypes = { caveats: PropTypes.arrayOf(PropTypes.string).isRequired };
+Checks.propTypes = {
+  tiers: PropTypes.array.isRequired,
+  caveats: PropTypes.arrayOf(PropTypes.string).isRequired,
+};
 
 // Platform evals the winner scores worse on than the base version. They are
 // shown, never counted: the verdict stands on the scenarios' own checks.
@@ -320,9 +338,7 @@ export default function FixVerdict({ fix }) {
             data-testid="verified-held-back-badge"
           />
         )}
-        <Typography
-          sx={{ typography: "s1", fontWeight: 600 }}
-        >
+        <Typography sx={{ typography: "s1", fontWeight: 600 }}>
           {text}
         </Typography>
       </Stack>
@@ -362,7 +378,8 @@ export default function FixVerdict({ fix }) {
           <Card key={card.id} card={card} />
         ))}
       </Box>
-      {winner.verdict.tiers?.length > 0 && (
+      {/* Checks and caveats share one line; their detail opens with Show all. */}
+      {winner.verdict.tiers?.length > 0 ? (
         <Checks
           tiers={describeChecks(
             winner.verdict.tiers,
@@ -370,9 +387,11 @@ export default function FixVerdict({ fix }) {
             winner.verdict,
             winner.wording,
           )}
+          caveats={winner.wording?.caveats || []}
         />
+      ) : (
+        <Caveats caveats={winner.wording?.caveats || []} />
       )}
-      <Caveats caveats={winner.wording?.caveats || []} />
       {fix.eval_warnings?.length > 0 && (
         <EvalWarnings warnings={fix.eval_warnings} />
       )}

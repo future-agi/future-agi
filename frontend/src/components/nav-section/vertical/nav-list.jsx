@@ -5,7 +5,10 @@ import { useState, useEffect, useCallback } from "react";
 import Collapse from "@mui/material/Collapse";
 
 import { usePathname } from "src/routes/hooks";
-import { useActiveLink } from "src/routes/hooks/use-active-link";
+import {
+  useActiveLink,
+  withActiveMatch,
+} from "src/routes/hooks/use-active-link";
 
 import NavItem from "./nav-item";
 import { Box } from "@mui/material";
@@ -19,9 +22,13 @@ export default function NavList({ data, depth, slotProps }) {
 
   // activePath lets an item that links to a child route stay active for its
   // whole section (e.g. Agents → /agents/connected, active under /agents).
-  const active = useActiveLink(
-    data.activePath || data.path,
-    !!data.children || !!data.hasChildren,
+  const active = withActiveMatch(
+    useActiveLink(
+      data.activePath || data.path,
+      !!data.children || !!data.hasChildren,
+    ),
+    data,
+    pathname,
   );
 
   const [openMenu, setOpenMenu] = useState(active);
