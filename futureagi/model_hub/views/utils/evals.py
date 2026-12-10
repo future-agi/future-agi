@@ -68,6 +68,11 @@ _SETUP_ERRORS = (
     ServingUnavailableError,
 )
 
+# The agent evaluator refuses a mapping that lacks a required input with a
+# ValueError that starts with this text. It names only the mapping's keys,
+# never their values, and says what to change, so a failed run records it.
+MISSING_INPUT_PREFIX = "Missing required input(s) for eval: "
+
 try:
     from ee.usage.utils.usage_entries import log_and_deduct_cost_for_api_request
 except ImportError:
@@ -77,8 +82,9 @@ except ImportError:
 def failed_evaluation_reason(error: BaseException) -> str:
     """The reason recorded for a run that failed with ``error``.
 
-    A failed Jev run gets its fixed text and a setup error its own text; any
-    other failure gets ``EVALUATION_FAILED_REASON``, never its own text.
+    A failed Jev run gets its fixed text, and a setup error or a missing input
+    its own text; any other failure gets ``EVALUATION_FAILED_REASON``, never
+    its own text.
     """
     from tfc.ee_gates import jev_error_message
 
@@ -86,6 +92,8 @@ def failed_evaluation_reason(error: BaseException) -> str:
     if jev_message is not None:
         return jev_message
     if isinstance(error, _SETUP_ERRORS):
+        return str(error)
+    if isinstance(error, ValueError) and str(error).startswith(MISSING_INPUT_PREFIX):
         return str(error)
     return EVALUATION_FAILED_REASON
 

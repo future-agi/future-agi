@@ -244,6 +244,40 @@ def test_the_reason_for_any_other_error_is_fixed(error_class):
     assert reason == evals_module.EVALUATION_FAILED_REASON
 
 
+MISSING_INPUT = (
+    "Missing required input(s) for eval: conversation. "
+    "Required keys: ['conversation']. Optional keys: []. "
+    "Mapped inputs: ['transcript']. Map each missing key to a field "
+    "in this evaluator's variable mapping."
+)
+
+
+def test_the_reason_for_a_missing_input_is_its_own_text():
+    reason = evals_module.failed_evaluation_reason(ValueError(MISSING_INPUT))
+
+    assert reason == MISSING_INPUT
+
+
+def test_another_value_error_gets_the_fixed_reason():
+    reason = evals_module.failed_evaluation_reason(ValueError(f"judge: {MARKER}"))
+
+    assert reason == evals_module.EVALUATION_FAILED_REASON
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ValueError(f"{MARKER}: Missing required input(s) for eval: conversation."),
+        RuntimeError(MISSING_INPUT),
+    ],
+    ids=["prefix-mid-string", "not-a-value-error"],
+)
+def test_the_missing_input_text_counts_only_at_the_start_of_a_value_error(error):
+    reason = evals_module.failed_evaluation_reason(error)
+
+    assert reason == evals_module.EVALUATION_FAILED_REASON
+
+
 def test_a_failed_feedback_recalculate_logs_only_the_error_class(
     organization, monkeypatch
 ):
