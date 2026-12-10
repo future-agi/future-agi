@@ -259,24 +259,30 @@ def test_delete_sandbox_fetches_log_first_and_still_deletes_on_failure(
 def test_remember_unserved_persists_on_lock_and_checks_bundle_key(
     chat_agent, monkeypatch
 ):
-    monkeypatch.setattr(rl_built, "_bundle_key", lambda _lock: "bundle-v1")
+    monkeypatch.setattr(
+        rl_built, "active_bundle_identity", lambda _lock: ("bundle-v1", None)
+    )
+    monkeypatch.setattr(
+        rl_built, "_filter_unserved_to_lock", lambda _lock, raw: dict(raw)
+    )
     cache.clear()
     rl_built.remember_unserved(chat_agent, {"sc-1": "local_tool"})
 
     chat_agent.refresh_from_db()
-    assert chat_agent.unserved_scenarios == {"sc-1": "local_tool"}
-    assert chat_agent.unserved_bundle_key == "bundle-v1"
-    assert rl_built.unserved_known(chat_agent) is True
+    assert chat_agent.rl_unserved == {
+        "bundle_digest": "bundle-v1",
+        "unserved": {"sc-1": "local_tool"},
+    }
 
     # Cache miss still reads from the persisted lock field for the same bundle.
     cache.clear()
     assert rl_built.unserved(chat_agent) == {"sc-1": "local_tool"}
-    assert rl_built.unserved_known(chat_agent) is True
 
     # Bundle change invalidates the stored list.
-    monkeypatch.setattr(rl_built, "_bundle_key", lambda _lock: "bundle-v2")
+    monkeypatch.setattr(
+        rl_built, "active_bundle_identity", lambda _lock: ("bundle-v2", None)
+    )
     assert rl_built.unserved(chat_agent) == {}
-    assert rl_built.unserved_known(chat_agent) is False
 
 
 def test_terminal_hosted_run_starts_auto_evaluation_and_key_survives_sweep(

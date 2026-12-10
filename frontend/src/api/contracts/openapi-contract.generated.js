@@ -108314,6 +108314,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
           maximum: 20,
           minimum: 1,
         },
+        lock_id: {
+          title: "Lock id",
+          type: "string",
+          "x-nullable": true,
+        },
+        release_digest: {
+          title: "Release digest",
+          type: "string",
+          maxLength: 160,
+          "x-nullable": true,
+        },
         policy: {
           $ref: "#/definitions/RlPolicy",
         },
