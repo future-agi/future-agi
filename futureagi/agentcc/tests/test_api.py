@@ -1301,6 +1301,24 @@ class TestAgentccAPIKeyAPI:
         assert str(key.id) not in ids
 
     @patch("agentcc.views.api_key.auth_bridge")
+    def test_destroy_error_answers_a_fixed_message(
+        self, mock_bridge, auth_client, organization, workspace
+    ):
+        key = AgentccAPIKey.objects.create(
+            gateway_key_id="gw-destroy-error",
+            name="destroy-error",
+            organization=organization,
+            workspace=workspace,
+        )
+        mock_bridge.revoke_key.side_effect = RuntimeError("synthetic-internal-detail")
+
+        response = auth_client.delete(f"/agentcc/api-keys/{key.id}/")
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "The API key could not be deleted" in response.content.decode()
+        assert "synthetic-internal-detail" not in response.content.decode()
+
+    @patch("agentcc.views.api_key.auth_bridge")
     def test_sync_api_keys_calls_bridge_sync_keys(
         self, mock_bridge, auth_client, organization
     ):

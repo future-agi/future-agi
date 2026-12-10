@@ -151,8 +151,8 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         except Http404:
             return self._gm.not_found("API key not found")
         except Exception as e:
-            logger.exception("api_key_destroy_error", error=str(e))
-            return self._gm.bad_request(str(e))
+            logger.exception("api_key_destroy_error", error_type=type(e).__name__)
+            return self._gm.bad_request("The API key could not be deleted")
 
     @action(detail=True, methods=["post"])
     def revoke(self, request, pk=None):
