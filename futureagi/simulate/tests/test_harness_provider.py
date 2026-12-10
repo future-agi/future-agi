@@ -2049,11 +2049,11 @@ def test_a_model_key_the_code_does_not_read_does_not_satisfy_the_choice(settings
 
 def test_check_creation_credentials_enforces_nullable_choice_and_hard_reads(settings):
     from simulate.services.harness_agent_versions import (
+        CredentialSet,
         SubmittedCredentials,
         check_creation_credentials,
     )
     from simulate.services.hosted_harness import HostedHarnessError
-    from simulate.services.hosted_harness_gateway import HostedSecretSet
 
     settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
     settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
@@ -2088,7 +2088,7 @@ def test_check_creation_credentials_enforces_nullable_choice_and_hard_reads(sett
             None,
             _payload({"OPENAI_API_KEY": agent_version_secret_ref("OPENAI_API_KEY")}),
             SubmittedCredentials(
-                secret_set=HostedSecretSet(env={"OPENAI_API_KEY": "sk-test"}),
+                secret_set=CredentialSet(env={"OPENAI_API_KEY": "sk-test"}),
                 provider_secrets={},
             ),
             nullable_scan,
@@ -2105,7 +2105,7 @@ def test_check_creation_credentials_enforces_nullable_choice_and_hard_reads(sett
                 None,
                 _payload({}),
                 SubmittedCredentials(
-                    secret_set=HostedSecretSet(env={}),
+                    secret_set=CredentialSet(env={}),
                     provider_secrets={},
                 ),
                 nullable_scan,
@@ -2124,7 +2124,7 @@ def test_check_creation_credentials_enforces_nullable_choice_and_hard_reads(sett
                     {"OPENAI_API_KEY": agent_version_secret_ref("OPENAI_API_KEY")}
                 ),
                 SubmittedCredentials(
-                    secret_set=HostedSecretSet(env={"OPENAI_API_KEY": "sk-test"}),
+                    secret_set=CredentialSet(env={"OPENAI_API_KEY": "sk-test"}),
                     provider_secrets={},
                 ),
                 hard_scan,
