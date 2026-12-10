@@ -855,6 +855,9 @@ def test_ready_release_tools_keeps_pure_relay_behavior_before_ready(
     )
 
     monkeypatch.setattr(rl_sessions, "_start_boot", lambda _sid: None)
+    monkeypatch.setattr(
+        rl_sessions, "_start_tools_discovery", lambda *_a, **_kw: None
+    )
 
     # No session header -> ORS pre-session discovery (503 starting on cold cache).
     no_sid = trainer.get(f"{BASE}/{ENV}/tools")
