@@ -66,6 +66,7 @@ from sdk.utils.evaluations import (
     SKIPPED_STEP_KEY,
     SKIPPED_STEP_NOT_ATTACHED_TO_SPAN,
     SKIPPED_STEP_NOT_STORED,
+    StandaloneEvalRequestError,
     StandaloneEvaluationError,
     _run_batched_standalone_eval,
     _run_protect,
@@ -558,12 +559,12 @@ class StandaloneEvalView_v2(APIView):
             return self._gm.custom_error_response(
                 exc.status, exc.message, code=exc.code
             )
-        if idempotency_key is None:
-            return self._run_new_eval(request)
-
         organization = (
             getattr(request, "organization", None) or request.user.organization
         )
+        if idempotency_key is None:
+            return self._run_new_eval(request, organization)
+
         organization_id = getattr(organization, "id", None)
         if organization_id is None:
             return unavailable_response(self._gm)
@@ -601,12 +602,12 @@ class StandaloneEvalView_v2(APIView):
 
         response = None
         try:
-            response = self._run_new_eval(request, claim)
+            response = self._run_new_eval(request, organization, claim)
         finally:
             claim.finish(response)
         return response
 
-    def _run_new_eval(self, request, claim=None):
+    def _run_new_eval(self, request, organization, claim=None):
         # The hooks are only passed when an Idempotency-Key is present, so the
         # no-key path makes the same calls as before.
         async_hook: dict[str, Any] = {}
@@ -625,9 +626,6 @@ class StandaloneEvalView_v2(APIView):
             error_localizer_enabled = request.validated_data.get(
                 "error_localizer", False
             )
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
 
             eval_config = {
                 "eval_templates": eval_name,
@@ -636,19 +634,36 @@ class StandaloneEvalView_v2(APIView):
                 "config": request.validated_data.get("config", {}),
             }
 
+            # Resolve the template here, before the serializer, so an unknown
+            # or ambiguous name maps to a typed 400. The serializer receives
+            # the resolved row in its context and does not look it up again.
+            try:
+                eval_template = EvalTemplate.no_workspace_objects.get(
+                    Q(name=eval_name)
+                    & (
+                        Q(organization=organization, workspace=request.workspace)
+                        | Q(organization__isnull=True)
+                    )
+                )
+            except EvalTemplate.DoesNotExist:
+                return self._gm.custom_error_response(
+                    400, "Evaluation template not found.", code="eval_not_found"
+                )
+            except EvalTemplate.MultipleObjectsReturned:
+                logger.warning("sdk_eval_template_ambiguous", eval_name=eval_name)
+                return self._gm.custom_error_response(
+                    400,
+                    "More than one evaluation template matches this name.",
+                    code="eval_ambiguous",
+                )
+
             serializer = ConfigureEvaluationsSerializer(
-                data=eval_config, context={"request": request}
+                data=eval_config,
+                context={"request": request, "eval_template": eval_template},
             )
             if not serializer.is_valid():
                 return sdk_validation_error_response(serializer.errors)
 
-            eval_template = EvalTemplate.no_workspace_objects.get(
-                Q(name=eval_name)
-                & (
-                    Q(organization=organization, workspace=request.workspace)
-                    | Q(organization__isnull=True)
-                )
-            )
             if claim is not None:
                 claim.eval_template_id = str(eval_template.id)
 
@@ -690,6 +705,7 @@ class StandaloneEvalView_v2(APIView):
                     inputs=inputs,
                     model=model,
                     user=request.user,
+                    organization=organization,
                     workspace=request.workspace,
                     eval_config=serializer.validated_data.get("config", {}),
                     error_localizer_enabled=error_localizer_enabled,
@@ -717,6 +733,7 @@ class StandaloneEvalView_v2(APIView):
                     inputs=inputs,
                     model=model,
                     user=request.user,
+                    organization=organization,
                     workspace=request.workspace,
                     eval_config=serializer.validated_data.get("config", {}),
                     error_localizer_enabled=error_localizer_enabled,
@@ -743,6 +760,23 @@ class StandaloneEvalView_v2(APIView):
 
         except StandaloneEvaluationError as e:
             return _standalone_error_response(self._gm, e)
+
+        except StandaloneEvalRequestError as e:
+            # Typed refusal or configuration error from outside the engine
+            # run: fixed code and generic message only. A batch stopped here
+            # keeps the earlier items' entries and the failed item's index.
+            logger.warning("sdk_standalone_eval_request_error", code=e.code)
+            response = self._gm.custom_error_response(
+                e.status_code, e.message, code=e.code
+            )
+            completed_results = getattr(e, "completed_results", None)
+            if completed_results is not None:
+                response.data.update(
+                    completed_results=completed_results,
+                    failed_index=getattr(e, "failed_index", None),
+                )
+                mark_batch_error(response)
+            return response
 
         except EvaluationDenied as denial:
             logger.warning("sdk_evaluation_denied", code=denial.code)
@@ -856,9 +890,8 @@ class ConfigureEvaluationsView(APIView):
             if not serializer.is_valid():
                 return sdk_validation_error_response(serializer.errors)
 
-            eval_template = EvalTemplate.objects.get(
-                name=serializer.validated_data.get("eval_templates")
-            )
+            # The row the serializer validated, not a second lookup by name.
+            eval_template = serializer.eval_template
             from model_hub.utils.jev_templates import validate_jev_binding
 
             # Rejected here, as the dataset run path does, rather than
