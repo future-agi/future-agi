@@ -876,6 +876,19 @@ describe("harnessJobQuery", () => {
     expect(asked).toEqual([undefined, { eventsAfter: 0 }, { eventsAfter: 3 }]);
   });
 
+  it("leaves a finished design's older chat unread", async () => {
+    const done = (conversation) => ({
+      ...answer(conversation),
+      status: { stage: "completed" },
+      job: { metadata: { design: {} } },
+    });
+    const { asked } = await held(
+      done({ events: events(4, 5), history: starts(4, true) }),
+      done({ events: [], history: {} }),
+    );
+    expect(asked).toEqual([undefined, { eventsAfter: 5 }]);
+  });
+
   it("reads the job whole where the provider refuses the cursor", async () => {
     const { sequences, asked } = await held(
       answer({ events: events(1, 2) }),

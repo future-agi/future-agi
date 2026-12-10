@@ -126,9 +126,10 @@ const ran = (event, tools) =>
 const used = (event, tools) => ran(event, tools) && !event.payload?.is_error;
 
 // A later step implies the ones before it, even when its own tool failed or went unlogged.
-const designReached = (conversation) => {
+// A continued design was approved in the job it continues.
+const designReached = (conversation, resumed) => {
   const reached = designProgress(conversation);
-  if (conversation?.events?.some((event) => used(event, EDITS)))
+  if (resumed || conversation?.events?.some((event) => used(event, EDITS)))
     reached.add("approved");
   if (conversation?.events?.some((event) => ran(event, ON_A_WORLD)))
     reached.add("world");
@@ -136,8 +137,8 @@ const designReached = (conversation) => {
   return DESIGN_STEPS.slice(0, last + 1).map((one) => one.key);
 };
 
-export function designBuildStep(conversation) {
-  const at = designReached(conversation).length;
+export function designBuildStep(conversation, { resumed = false } = {}) {
+  const at = designReached(conversation, resumed).length;
   return DESIGN_BUILD_STEPS[Math.min(at, DESIGN_BUILD_STEPS.length - 1)];
 }
 

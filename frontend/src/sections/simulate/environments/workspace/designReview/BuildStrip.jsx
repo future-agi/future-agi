@@ -1,6 +1,15 @@
 import PropTypes from "prop-types";
-import { useEffect, useState } from "react";
-import { Box, Button, Stack, Typography } from "@mui/material";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  Box,
+  Button,
+  ButtonBase,
+  Collapse,
+  Stack,
+  Typography,
+  useMediaQuery,
+} from "@mui/material";
+import Iconify from "src/components/iconify";
 import BuildPhaseTable from "../BuildPhaseTable";
 import { phaseOfStep, phaseRows, stepTotal } from "../buildSteps";
 import { BUILD_COPY, elapsedWords } from "./designReview.constants";
@@ -112,19 +121,7 @@ export default function BuildStrip({
             </Button>
           )}
         </Stack>
-        {brief && (
-          <Typography
-            sx={{
-              typography: "s3",
-              color: "text.secondary",
-              px: 2,
-              pb: 1.25,
-              whiteSpace: "pre-wrap",
-            }}
-          >
-            {BUILD_COPY.brief(brief)}
-          </Typography>
-        )}
+        {brief && <Brief text={BUILD_COPY.brief(brief)} />}
         {step && (
           <BuildPhaseTable rows={phaseRows(step, { stopping, readsAgent })} />
         )}
@@ -132,6 +129,67 @@ export default function BuildStrip({
     </Box>
   );
 }
+
+// A brief can run to pages, so it shows two lines until opened.
+function Brief({ text }) {
+  const ref = useRef(null);
+  const [limit, setLimit] = useState(null);
+  const [opened, setOpened] = useState(false);
+  const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return undefined;
+    const measure = () => {
+      const clamp = parseFloat(getComputedStyle(el).lineHeight) * 2 || 0;
+      setLimit(clamp && el.scrollHeight > clamp + 1 ? clamp : null);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [text]);
+  return (
+    <Box sx={{ px: 2, pb: 1.25 }}>
+      <Collapse
+        in={!limit || opened}
+        collapsedSize={limit ?? 0}
+        timeout={reduceMotion ? 0 : "auto"}
+      >
+        <Typography
+          ref={ref}
+          sx={{
+            typography: "s3",
+            color: "text.secondary",
+            whiteSpace: "pre-wrap",
+            overflowWrap: "anywhere",
+          }}
+        >
+          {text}
+        </Typography>
+      </Collapse>
+      {limit ? (
+        <ButtonBase
+          aria-expanded={opened}
+          onClick={() => setOpened((was) => !was)}
+          sx={{ mt: 0.5, gap: 0.25, typography: "s3", color: "text.secondary" }}
+        >
+          {opened ? BUILD_COPY.briefLess : BUILD_COPY.briefMore}
+          <Iconify
+            icon="solar:alt-arrow-down-linear"
+            width={12}
+            sx={{
+              transform: opened ? "rotate(180deg)" : "none",
+              transition: (t) => t.transitions.create("transform"),
+              "@media (prefers-reduced-motion: reduce)": { transition: "none" },
+            }}
+          />
+        </ButtonBase>
+      ) : null}
+    </Box>
+  );
+}
+Brief.propTypes = { text: PropTypes.string.isRequired };
 
 BuildStrip.propTypes = {
   name: PropTypes.string,

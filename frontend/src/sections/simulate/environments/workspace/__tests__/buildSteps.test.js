@@ -216,7 +216,8 @@ describe("a design build", () => {
     expect(designBuildStep(built("check_design")).no).toBe(4);
   });
 
-  it("puts a continued design past the world once it works on scenarios", () => {
+  it("starts a continued design past its approval, and past the world once it works on scenarios", () => {
+    expect(designBuildStep({ events: [] }, { resumed: true }).no).toBe(2);
     const failedCheck = {
       kind: "tool_result",
       payload: { tool: "check_design", is_error: true },

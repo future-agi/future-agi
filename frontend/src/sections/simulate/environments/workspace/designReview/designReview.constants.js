@@ -206,6 +206,8 @@ export const BUILD_COPY = {
   stoppingAfter: "Stopping takes a moment",
   count: (no, total) => ` · ${no} of ${total}`,
   brief: (text) => `Requested environment: ${text}`,
+  briefMore: "Show more",
+  briefLess: "Show less",
   after: (elapsed) => `Runs start once it's ready · ${elapsed} so far`,
   afterNoClock: "Runs start once it's ready",
   // A manual Run it again also counts up the attempt, so this doesn't say "retrying".

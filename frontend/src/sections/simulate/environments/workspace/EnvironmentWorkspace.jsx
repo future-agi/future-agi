@@ -562,7 +562,9 @@ export default function EnvironmentWorkspace() {
   // A design build reports no job stages; it advances by its own design steps.
   const liveStep =
     design && building
-      ? designBuildStep(jobQuery.data?.conversation)
+      ? designBuildStep(jobQuery.data?.conversation, {
+          resumed: Boolean(design.resume_from),
+        })
       : stopping
         ? stoppingStep({
             events: jobEvents,
@@ -597,8 +599,10 @@ export default function EnvironmentWorkspace() {
         })
       : {};
   const buildStartedAt = design
-    ? designStartTime(jobQuery.data?.conversation) ||
-      (design.resume_from && jobStatus?.attempt_started_at)
+    ? (design.resume_from &&
+        jobStatus?.stage !== "queued" &&
+        jobStatus?.attempt_started_at) ||
+      designStartTime(jobQuery.data?.conversation)
     : buildStartTime(jobStatus, {
         events: jobEvents,
         approvedAt: env?.designApproved
