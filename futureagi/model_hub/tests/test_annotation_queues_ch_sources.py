@@ -36,6 +36,8 @@ import pytest
 from rest_framework import status
 from structlog.testing import capture_logs
 
+from accounts.models.organization import Organization
+from accounts.models.workspace import Workspace
 from model_hub.models.annotation_queues import (
     AnnotationQueue,
     AnnotationQueueLabel,
@@ -48,8 +50,11 @@ from model_hub.models.choices import (
 )
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.develop_dataset import Cell, Row
+from model_hub.models.evals_metric import EvalTemplate
+from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import EvalLogger
 from tracer.models.project import Project
+from tracer.models.trace import Trace
 from tracer.services.clickhouse.v2.span_reader import CHSpan
 
 QUEUE_URL = "/model-hub/annotation-queues/"
@@ -537,6 +542,8 @@ class TestExportEvalMetrics:
         item = _span_item(organization, workspace, queue, span, project)
 
         # A PG EvalLogger row keyed to the span (span target → span + trace set).
+        # It has no eval config, so the project's live Trace row owns it.
+        Trace.no_workspace_objects.create(id=uuid.UUID(span.trace_id), project=project)
         EvalLogger.objects.create(
             observation_span_id=span.id,
             trace_id=span.trace_id,
@@ -557,6 +564,134 @@ class TestExportEvalMetrics:
         tox = evals["toxicity"]
         tox = tox[0] if isinstance(tox, list) else tox
         assert tox["score"] == 0.9
+
+
+def _eval_config(project, name):
+    template = EvalTemplate.objects.create(
+        name=f"tpl-{uuid.uuid4().hex[:8]}",
+        organization=project.organization,
+        workspace=project.workspace,
+        config={"type": "pass_fail", "criteria": "c"},
+    )
+    return CustomEvalConfig.objects.create(
+        name=name,
+        project=project,
+        eval_template=template,
+        config={},
+        mapping={},
+        filters={},
+    )
+
+
+def _eval_result(config, trace_id, span_id, score, eval_type_id="check"):
+    return EvalLogger.objects.create(
+        trace_id=trace_id,
+        observation_span_id=span_id,
+        custom_eval_config=config,
+        eval_type_id=eval_type_id,
+        output_float=score,
+    )
+
+
+@pytest.mark.django_db
+class TestExportEvalMetricsOwnerFence:
+    def _export_evals(self, auth_client, queue, span):
+        with mock.patch(CH_READER_PATH, return_value=_ReaderCM(span)):
+            resp = auth_client.get(
+                f"{QUEUE_URL}{queue.id}/export/", {"export_format": "json"}
+            )
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        return {r["item_id"]: set(r["evals"] or {}) for r in _result(resp)}
+
+    def _foreign_projects(self, organization, workspace, user):
+        other_org = Organization.objects.create(name="Foreign eval owner org")
+        other_ws = Workspace.objects.create(
+            name=f"Foreign ws {uuid.uuid4().hex[:8]}",
+            organization=other_org,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        return (
+            _project(other_org, other_ws),
+            _project(organization, workspace),
+        )
+
+    def test_only_results_owned_by_the_items_project_and_organization(
+        self, auth_client, organization, workspace, user
+    ):
+        project = _project(organization, workspace)
+        foreign_org_project, sibling_project = self._foreign_projects(
+            organization, workspace, user
+        )
+        span = _make_chspan(project_id=project.id)
+        queue = _queue(organization, workspace, user, project)
+        span_item = _span_item(organization, workspace, queue, span, project)
+        trace_item = _trace_item(organization, workspace, queue, span, project)
+        Trace.no_workspace_objects.create(id=uuid.UUID(span.trace_id), project=project)
+        # Another trace id with no Trace row at all.
+        orphan_trace_id = str(uuid.uuid4())
+
+        _eval_result(_eval_config(project, "own-cfg"), span.trace_id, span.id, 1.0)
+        _eval_result(None, span.trace_id, span.id, 0.5, eval_type_id="linked-legacy")
+        _eval_result(
+            _eval_config(foreign_org_project, "foreign-org-cfg"),
+            span.trace_id,
+            span.id,
+            0.0,
+        )
+        _eval_result(
+            _eval_config(sibling_project, "other-project-cfg"),
+            span.trace_id,
+            span.id,
+            0.0,
+        )
+        _eval_result(
+            None, orphan_trace_id, span.id, 0.2, eval_type_id="unlinked-legacy"
+        )
+
+        evals = self._export_evals(auth_client, queue, span)
+
+        assert evals[str(span_item.id)] == {"own-cfg", "linked-legacy"}
+        assert evals[str(trace_item.id)] == {"own-cfg", "linked-legacy"}
+
+    def test_config_less_result_without_a_trace_row_is_left_out(
+        self, auth_client, organization, workspace, user
+    ):
+        project = _project(organization, workspace)
+        span = _make_chspan(project_id=project.id)
+        queue = _queue(organization, workspace, user, project)
+        span_item = _span_item(organization, workspace, queue, span, project)
+        trace_item = _trace_item(organization, workspace, queue, span, project)
+
+        # No Trace row exists for the trace: the config-backed result is kept
+        # and the config-less one has no owner evidence.
+        _eval_result(_eval_config(project, "own-cfg"), span.trace_id, span.id, 1.0)
+        _eval_result(None, span.trace_id, span.id, 0.5, eval_type_id="unlinked-legacy")
+
+        evals = self._export_evals(auth_client, queue, span)
+
+        assert evals[str(span_item.id)] == {"own-cfg"}
+        assert evals[str(trace_item.id)] == {"own-cfg"}
+
+    def test_items_that_record_no_project_get_no_eval_results(
+        self, auth_client, organization, workspace, user
+    ):
+        project = _project(organization, workspace)
+        span = _make_chspan(project_id=project.id)
+        queue = _queue(organization, workspace, user, project)
+        span_item = _span_item(organization, workspace, queue, span, None)
+        trace_item = _trace_item(organization, workspace, queue, span, None)
+        Trace.no_workspace_objects.create(id=uuid.UUID(span.trace_id), project=project)
+        # The items record no project, so there is no owner to check these
+        # results against, and none of them is exported.
+        _eval_result(_eval_config(project, "own-cfg"), span.trace_id, span.id, 1.0)
+        _eval_result(None, span.trace_id, span.id, 0.5, eval_type_id="linked-legacy")
+
+        evals = self._export_evals(auth_client, queue, span)
+
+        assert evals[str(span_item.id)] == set()
+        assert evals[str(trace_item.id)] == set()
 
 
 @pytest.mark.django_db

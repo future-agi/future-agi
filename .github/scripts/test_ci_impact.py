@@ -449,6 +449,21 @@ class LogTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("::warning title=Impact log::no record", out.getvalue())
 
+    def test_main_inventory_unions_disjoint_main_shards_and_rejects_missing(self):
+        receipts = self.repo.parent / f"{self.repo.name}-disjoint-receipts"
+        self.addCleanup(shutil.rmtree, receipts, True)
+        receipts.mkdir(parents=True)
+        with self.assertRaises(FileNotFoundError):
+            impact["main_inventory"](receipts)
+
+        for group, files in ((1, [CHEAP]), (2, [OTHER]), (3, [SLOW])):
+            shard = receipts / f"collected-ids-main-{group}"
+            shard.mkdir()
+            rows = [[f"k{group}", f.removeprefix("futureagi/") + "::test_x", "pass"] for f in files]
+            (shard / "eligible.json").write_text(json.dumps(rows), encoding="utf-8")
+
+        self.assertEqual(impact["main_inventory"](receipts), {CHEAP, OTHER, SLOW})
+
 
 def shard_log(*lines):
     return "".join(f"2026-12-07T20:34:14.4738403Z {line}\n" for line in lines)

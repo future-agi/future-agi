@@ -702,7 +702,7 @@ def store():
 # ---------------------------------------------------------------------------
 
 
-def test_seed_exercises_every_version_and_session_shape(store):
+def _check_seed_exercises_every_version_and_session_shape(store):
     facts = store.seed.facts
     assert facts["reversion"] >= 30 and facts["tombstone"] >= 20
     for name in (
@@ -729,9 +729,7 @@ def test_seed_exercises_every_version_and_session_shape(store):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("case", FILTER_CASES)
-@pytest.mark.parametrize("metric", METRICS)
-def test_every_bucket_equals_devs_statement(store, case, metric):
+def _check_every_bucket_equals_devs_statement(store, case, metric):
     lean = _graph_call(store.reads[("lean", case, metric)].calls).rows
     dev = _graph_call(store.reads[("dev", case, metric)].calls).rows
     assert [row["time_bucket"] for row in lean] == [row["time_bucket"] for row in dev]
@@ -751,8 +749,7 @@ def test_every_bucket_equals_devs_statement(store, case, metric):
         assert abs(mine["value"] - theirs["value"]) <= TOLERANCE + 1e-12
 
 
-@pytest.mark.parametrize("case", FILTER_CASES)
-def test_every_session_row_equals_devs_statement(store, case):
+def _check_every_session_row_equals_devs_statement(store, case):
     lean = store.inner[("lean", case)]
     dev = store.inner[("dev", case)]
     assert [row["session_id"] for row in lean] == [row["session_id"] for row in dev]
@@ -774,8 +771,7 @@ def _final_scans(sql):
     return len(re.findall(r"\bFROM\s+spans\s+FINAL\b", sql))
 
 
-@pytest.mark.parametrize("case", FILTER_CASES)
-def test_statement_reads_spans_final_once_per_needed_relation(store, case):
+def _check_statement_reads_spans_final_once_per_needed_relation(store, case):
     lean = _graph_call(store.reads[("lean", case, "latency")].calls).sql
     dev = _graph_call(store.reads[("dev", case, "latency")].calls).sql
     # Dev: candidates + aggregate as text, four physical scans (see below).
@@ -794,8 +790,7 @@ def test_statement_reads_spans_final_once_per_needed_relation(store, case):
     assert "candidate_session_remap_candidate_array" in lean
 
 
-@pytest.mark.parametrize("case", FILTER_CASES)
-def test_query_log_reads_fewer_rows_on_background_threads(store, case):
+def _check_query_log_reads_fewer_rows_on_background_threads(store, case):
     lean = _graph_call(store.reads[("lean", case, "latency")].calls)
     dev = _graph_call(store.reads[("dev", case, "latency")].calls)
     lean_log, dev_log = store.log[lean.comment], store.log[dev.comment]
@@ -831,6 +826,22 @@ def test_query_log_reads_fewer_rows_on_background_threads(store, case):
             dev_log,
         )
         assert lean_log.read_bytes <= 0.75 * dev_log.read_bytes, (lean_log, dev_log)
+
+
+def test_lean_session_graph_matches_dev_and_reads_fewer_rows(store, subtests):
+    """Run all 66 parity and cost checks against one ``store`` fixture build."""
+    with subtests.test(msg="seed-shapes"):
+        _check_seed_exercises_every_version_and_session_shape(store)
+    for case in FILTER_CASES:
+        for metric in METRICS:
+            with subtests.test(msg="bucket-parity", case=case, metric=metric):
+                _check_every_bucket_equals_devs_statement(store, case, metric)
+        with subtests.test(msg="session-rows", case=case):
+            _check_every_session_row_equals_devs_statement(store, case)
+        with subtests.test(msg="final-scans", case=case):
+            _check_statement_reads_spans_final_once_per_needed_relation(store, case)
+        with subtests.test(msg="query-log", case=case):
+            _check_query_log_reads_fewer_rows_on_background_threads(store, case)
 
 
 # ---------------------------------------------------------------------------
@@ -1112,7 +1123,7 @@ def tie_store():
     )
 
 
-def test_tie_seed_has_tied_roots_across_parts(tie_store):
+def _check_tie_seed_has_tied_roots_across_parts(tie_store):
     assert tie_store.active_parts >= 2
     dev_all = tie_store.inner[("dev", "first_not_contains_alpha", 0)]
     dev_alpha = tie_store.inner[("dev", "first_contains_alpha", 0)]
@@ -1134,8 +1145,7 @@ def test_tie_seed_has_tied_roots_across_parts(tie_store):
     assert tied <= last_selected
 
 
-@pytest.mark.parametrize("case", tuple(TIE_CASES))
-def test_message_filtered_chart_keeps_devs_single_thread_settings(tie_store, case):
+def _check_message_filtered_chart_keeps_devs_single_thread_settings(tie_store, case):
     graph = tie_store.graph
     dev = _graph_call(tie_store.reads[("dev", case, "latency", 0)].calls)
     for repeat in range(TIE_REPEATS):
@@ -1152,9 +1162,7 @@ def test_message_filtered_chart_keeps_devs_single_thread_settings(tie_store, cas
         assert lean_log.read_rows <= 0.6 * dev_log.read_rows, (lean_log, dev_log)
 
 
-@pytest.mark.parametrize("case", tuple(TIE_CASES))
-@pytest.mark.parametrize("metric", TIE_METRICS)
-def test_message_filtered_chart_equals_dev_on_tied_roots(tie_store, case, metric):
+def _check_message_filtered_chart_equals_dev_on_tied_roots(tie_store, case, metric):
     dev = _graph_call(tie_store.reads[("dev", case, metric, 0)].calls).rows
     for repeat in range(TIE_REPEATS):
         lean = _graph_call(tie_store.reads[("lean", case, metric, repeat)].calls).rows
@@ -1170,8 +1178,7 @@ def test_message_filtered_chart_equals_dev_on_tied_roots(tie_store, case, metric
             assert abs(float(mine["value"]) - float(theirs["value"])) <= TOLERANCE
 
 
-@pytest.mark.parametrize("case", tuple(TIE_CASES))
-def test_message_filtered_session_rows_equal_dev_on_tied_roots(tie_store, case):
+def _check_message_filtered_session_rows_equal_dev_on_tied_roots(tie_store, case):
     dev = tie_store.inner[("dev", case, 0)]
     for repeat in range(TIE_REPEATS):
         lean = tie_store.inner[("lean", case, repeat)]
@@ -1186,3 +1193,23 @@ def test_message_filtered_session_rows_equal_dev_on_tied_roots(tie_store, case):
                     assert abs(mine[name] - value) <= TOLERANCE, (name, mine, theirs)
                 else:
                     assert mine[name] == value, (name, mine, theirs)
+
+
+def test_message_filtered_tied_roots_match_dev(tie_store, subtests):
+    """Run all 21 tied-root checks against one ``tie_store`` fixture build."""
+    with subtests.test(msg="tie-seed"):
+        _check_tie_seed_has_tied_roots_across_parts(tie_store)
+    for case in TIE_CASES:
+        with subtests.test(msg="single-thread-settings", case=case):
+            _check_message_filtered_chart_keeps_devs_single_thread_settings(
+                tie_store, case
+            )
+        for metric in TIE_METRICS:
+            with subtests.test(msg="chart-parity", case=case, metric=metric):
+                _check_message_filtered_chart_equals_dev_on_tied_roots(
+                    tie_store, case, metric
+                )
+        with subtests.test(msg="session-rows", case=case):
+            _check_message_filtered_session_rows_equal_dev_on_tied_roots(
+                tie_store, case
+            )
