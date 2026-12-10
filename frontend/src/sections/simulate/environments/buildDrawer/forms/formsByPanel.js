@@ -1,4 +1,5 @@
 import { GitHubCodeForm, UploadCodeForm } from "./ConnectCodeForm";
+import CuaEndpointForm from "./CuaEndpointForm";
 import HostedPlatformForm from "./HostedPlatformForm";
 import { UI_ONLY_FORMS } from "./uiOnly";
 import ScratchForm from "../starts/ScratchForm";
@@ -15,6 +16,7 @@ export const FORMS_BY_PANEL = {
   hosted: HostedPlatformForm,
   livekit: HostedPlatformForm,
   phone: HostedPlatformForm,
+  cuaEndpoint: CuaEndpointForm,
   scratch: ScratchForm,
   fromCode: FromCodeForm,
   containerImage: ContainerImageForm,

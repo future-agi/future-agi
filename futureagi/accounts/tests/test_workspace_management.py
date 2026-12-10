@@ -545,6 +545,46 @@ class TestWorkspaceInviteAPIView:
         ).exists()
         assert not _has_active_ws_row(target, workspace)
 
+    @pytest.mark.parametrize("deleted", [False, True])
+    def test_reinvite_of_removed_member_keeps_their_old_workspace_seat_removed(
+        self, deleted, ws_admin_client, organization, workspace
+    ):
+        """A removed member's old seat in the invited workspace stays removed
+        when the invite is refused, as does their organization membership."""
+        target, row = _removed_org_admin(
+            organization, "removedseat@futureagi.com", deleted=deleted
+        )
+        removed_at = datetime(2026, 11, 30, 12, 0, 0, tzinfo=UTC)
+        seat = WorkspaceMembership._base_manager.create(
+            workspace=workspace,
+            user=target,
+            role=OrganizationRoles.WORKSPACE_MEMBER,
+            level=Level.WORKSPACE_MEMBER,
+            organization_membership=row,
+            is_active=False,
+            deleted=True,
+            deleted_at=removed_at,
+        )
+
+        response = _workspace_invite(
+            ws_admin_client,
+            target.email,
+            workspace,
+            OrganizationRoles.WORKSPACE_VIEWER,
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+        assert get_error_message("INVITE_MEMBERSHIP_REMOVED") in str(response.json())
+        row = OrganizationMembership.all_objects.get(pk=row.pk)
+        assert row.is_active is False
+        assert row.deleted is deleted
+        seat = WorkspaceMembership._base_manager.get(pk=seat.pk)
+        assert seat.deleted is True
+        assert seat.deleted_at == removed_at
+        assert seat.is_active is False
+        assert seat.role == OrganizationRoles.WORKSPACE_MEMBER
+        assert not _has_active_ws_row(target, workspace)
+
     @pytest.mark.parametrize(
         "role",
         [OrganizationRoles.MEMBER, OrganizationRoles.WORKSPACE_VIEWER],
@@ -1987,10 +2027,8 @@ class TestUserRoleUpdateSetsLevel:
         assert get_error_message("WS_ADMIN_REQUIRED") in str(response.json())
         assert _ws_membership(other, second_workspace).level == Level.WORKSPACE_VIEWER
 
-    def _reinvite(self, client, target, role, workspace):
-        # The legacy workspace invite, sent from inside the workspace so the
-        # endpoint finds the target's soft-deleted row there.
-        client.set_workspace(workspace)
+    def _reinvite(self, client, target, role, workspace, *, request_workspace=None):
+        client.set_workspace(request_workspace or workspace)
         return client.post(
             "/accounts/workspace/invite/",
             {
@@ -2094,14 +2132,12 @@ class TestUserRoleUpdateSetsLevel:
         target = _member_with_levels(
             organization, workspace, Level.MEMBER, Level.WORKSPACE_MEMBER, name="t"
         )
-        WorkspaceMembership._base_manager.create(
+        deleted = WorkspaceMembership._base_manager.create(
             workspace=second_workspace,
             user=target,
             role=OrganizationRoles.WORKSPACE_ADMIN,
             level=Level.WORKSPACE_ADMIN,
-            organization_membership=OrganizationMembership.no_workspace_objects.get(
-                user=target, organization=organization
-            ),
+            organization_membership=None,
             is_active=False,
             deleted=True,
             deleted_at=datetime(2026, 11, 30, 12, 0, 0, tzinfo=UTC),
@@ -2114,10 +2150,21 @@ class TestUserRoleUpdateSetsLevel:
             name="o",
         )
 
-        response = self._reinvite(auth_client, target, invite_role, second_workspace)
+        response = self._reinvite(
+            auth_client,
+            target,
+            invite_role,
+            second_workspace,
+            request_workspace=workspace,
+        )
 
         assert response.status_code == status.HTTP_200_OK
         restored = _ws_membership(target, second_workspace)
+        assert restored.pk == deleted.pk
+        assert restored.organization_membership_id == (
+            _ws_membership(target, workspace).organization_membership_id
+        )
+        assert restored.deleted_at is None
         assert restored.deleted is False
         assert restored.is_active is True
         assert restored.role == expected_role

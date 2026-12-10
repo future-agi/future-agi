@@ -8,6 +8,13 @@ case "$PROFILE" in
   tuned) sync_flags=(--no-compile-bytecode --link-mode hardlink) ;;
   *) echo 'Unknown backend setup profile' >&2; exit 2 ;;
 esac
+if [[ ${INCLUDE_TORCH:-false} != true && -f uv.lock ]]; then
+  lock_wheels="$(dirname "${BASH_SOURCE[0]}")/../../../../futureagi/.ci/lock_wheels.py"
+  torch_pkgs=$(python3 -I "$lock_wheels" skip-torch-cuda uv.lock)
+  while IFS= read -r pkg; do
+    [[ -n $pkg ]] && sync_flags+=(--no-install-package "$pkg")
+  done <<< "$torch_pkgs"
+fi
 # `up` never pulls (--pull never), so a registry error cannot fail the health
 # gate unretried. The images come from the retried prefetch the job started in
 # the background (backend-ci.yml); a job with no prefetch pulls them here.
