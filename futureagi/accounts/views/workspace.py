@@ -287,8 +287,16 @@ class WorkspaceManagementView(APIView):
                 # Addresses are stored lower-case, as the other invite paths do.
                 email = email.strip().lower()
                 try:
-                    # Find user by email in the organization
-                    member = User.objects.filter(email__iexact=email).first()
+                    # Find user by email in the organization. Two accounts
+                    # that differ only by case are never resolved by picking
+                    # one: the address is reported as not added.
+                    matches = list(User.objects.filter(email__iexact=email)[:2])
+                    if len(matches) > 1:
+                        failed_users.append(
+                            {"email": email, "error": INVITE_FAILED_MESSAGE}
+                        )
+                        continue
+                    member = matches[0] if matches else None
                     if member is None:
                         raise User.DoesNotExist
                     if not OrganizationMembership.no_workspace_objects.filter(
