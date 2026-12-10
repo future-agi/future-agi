@@ -1665,17 +1665,19 @@ def _forget_sandbox_for_retry(session_id) -> bool:
 
 
 def _boot(
-    session: RlSession | uuid.UUID | str,
+    session_or_id: RlSession | uuid.UUID | str,
     provider: hosted_sandbox.SandboxRuntimeProvider | None = None,
 ) -> None:
-    if isinstance(session, (str, uuid.UUID)):
-        session = RlSession.no_workspace_objects.select_related(
+    if isinstance(session_or_id, (str, uuid.UUID)):
+        session: RlSession = RlSession.no_workspace_objects.select_related(
             "locked_version__environment",
             "locked_version__environment_version",
             "locked_version__suite_version",
             "environment_release",
             "suite_release__environment",
-        ).get(id=session)
+        ).get(id=session_or_id)
+    else:
+        session = session_or_id
     if provider is None:
         provider = hosted_sandbox.get_sandbox_provider()
     from simulate.services.browser_sites import browser_sites_at_pin
