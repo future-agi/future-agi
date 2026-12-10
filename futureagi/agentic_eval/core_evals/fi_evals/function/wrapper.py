@@ -275,6 +275,18 @@ class NumericSimilarity(FunctionEvaluator):
         )
 
 
+class SymbolicMath(FunctionEvaluator):
+    def __init__(self, display_name: str | None = None):
+        """
+        Initialize the SymbolicMath function evaluator.
+        """
+        super().__init__(
+            function_name=FunctionEvalTypeId.SYMBOLIC_MATH.value,
+            function_arguments={},
+            display_name=display_name,
+        )
+
+
 class EmbeddingSimilarity(FunctionEvaluator):
     def __init__(self, display_name: str | None = None):
         """
