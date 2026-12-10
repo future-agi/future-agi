@@ -81,6 +81,10 @@ const EXPECTED_COUNTS = [1, 0, 0, 0, 2, 0, 0, 0, 0, 1];
 const EXPECTED_UNSCORED = 0;
 const EXPECTED_AGGREGATION = 'count'; // query_builders/dashboard.py:3312; widgetUtils.js:51-54.
 const EXPECTED_QUERY_MODE = 'distribution'; // widgetUtils.js:50.
+// A template row's catalog source is "all" (property_catalog/source_adapters.py:544, :584),
+// labelled "All sources" in the picker (WidgetEditorView.jsx:495); seen on the green runs.
+const EXPECTED_METRIC_SOURCE = 'all';
+const METRIC_SOURCE_LABEL = 'All sources';
 const EXPECTED_CHART_TYPE = 'distribution'; // futureagi/tracer/serializers/dashboard.py:427; WidgetEditorDistribution.test.jsx:189.
 const EXPECTED_TIME_RANGE = { preset: '7D' }; // frontend/src/sections/dashboards/dashboardDateRange.js:75-82.
 // Bucket labels: three decimals at width 0.05, joined by an en dash (widgetUtils.js:59-81).
@@ -153,7 +157,8 @@ const sortedBy = <T>(rows: T[], key: (row: T) => string) => [...rows].sort((a, b
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // One drawn bar per bucket carrying its value in `val` (flows/dashboards/widget-y-axis.spec.ts:
 // 288, :304-314); animations are off (WidgetScoreDistribution.jsx:77). A missing `val` reads
-// as null, never 0. First-run check: whether zero-count buckets draw a path with val="0".
+// as null, never 0. Zero-count buckets draw a path with val="0" (seen on the green runs
+// 48495628083 and 48495669982), so the bar values assertion pins all ten buckets.
 const barValues = async (histogram: Locator) => (await histogram
   .locator('.apexcharts-series path.apexcharts-bar-area')
   .evaluateAll(nodes => nodes.map(node => node.getAttribute('val'))))
@@ -246,15 +251,13 @@ test('DASH-E2E-019: a Distribution widget buckets one trace eval by score and co
     expect(rest, 'preview body: query shape').toEqual({ project_ids: [], time_range: EXPECTED_TIME_RANGE,
       query_mode: EXPECTED_QUERY_MODE, filters: [], breakdowns: [] });
     expect(metrics, 'preview body: one metric').toHaveLength(1);
-    // First-run capture, attached rather than pinned: the catalog row's source and whether
-    // config_id is sent. The serializer bounds the source (serializers/dashboard.py:615-632);
-    // a wrong config_id would move the counts asserted on every response.
-    const { source, config_id: configIdSent, ...picked } = metrics[0];
-    expect(picked, 'preview body: the picked eval').toEqual({ id: templateId, name: templateId,
+    // The serializer bounds the source (serializers/dashboard.py:615-632). No config_id is sent
+    // for a template row (seen on the green runs); a stray one would move every count below.
+    expect(metrics[0], 'preview body: the picked eval').toEqual({ id: templateId, name: templateId,
       property_id: `eval_template:${templateId}`, display_name: templateName, type: 'eval_metric',
-      aggregation: EXPECTED_AGGREGATION, output_type: 'SCORE' });
-    expect(['traces', 'both', 'all'], 'preview body: metric source').toContain(source);
-    return { source, config_id: configIdSent };
+      source: EXPECTED_METRIC_SOURCE, aggregation: EXPECTED_AGGREGATION, output_type: 'SCORE' });
+    expect(metrics[0], 'preview body: no config_id').not.toHaveProperty('config_id');
+    return { source: metrics[0].source };
   };
   const checkDistribution = (body: QueryEnvelope, label: string) => {
     expect(body.result, `${label}: read state`).toMatchObject({ query_complete: true, query_exact: true });
@@ -447,12 +450,10 @@ test('DASH-E2E-019: a Distribution widget buckets one trace eval by score and co
       await search.fill('');
       await search.fill(templateName);
       // WidgetCatalogOption is named "<display name> (score, <source label>)"
-      // (WidgetEditorView.jsx:493-517). Anchored on the minted name and the score label;
-      // first-run check: the source label ("All sources" or "Traces").
+      // (WidgetEditorView.jsx:493-517), anchored on the minted name.
       const option = page.getByRole('button', {
-        name: new RegExp(`^${escapeRegExp(templateName)} \\(score, [^()]+\\)$`) });
+        name: new RegExp(`^${escapeRegExp(templateName)} \\(score, ${escapeRegExp(METRIC_SOURCE_LABEL)}\\)$`) });
       await uiExpect(option).toHaveCount(1);
-      await attach('first-run-metric-option', { accessibleName: await option.getAttribute('aria-label') });
       await option.click();
     }, { timeout: UI_READY });
 
@@ -463,7 +464,7 @@ test('DASH-E2E-019: a Distribution widget buckets one trace eval by score and co
       const preview = await distributionReceipt(since, 'editor-preview');
       previewBody = preview.request!;
       await attach('captured-distribution-query-body', previewBody);
-      await attach('first-run-metric-wire', assertPreviewBody(previewBody));
+      await attach('editor-preview-metric', assertPreviewBody(previewBody));
       checkDistribution(preview.body!, 'editor preview response');
       await checkHistogram(page.locator('body'), 'editor-preview');
     }, { timeout: UI_READY });
