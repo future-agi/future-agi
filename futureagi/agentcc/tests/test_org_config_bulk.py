@@ -99,6 +99,35 @@ class TestOrgConfigBulk:
         assert str(organization.id) in result
         assert isinstance(result[str(organization.id)], dict)
 
+    def test_stored_check_named_twice_is_served_not_unbuilt(
+        self, admin_client, organization
+    ):
+        # A fresh replica must still get the org config (guardrails, key
+        # policies, budgets) when stored data names one check twice.
+        _make_active_config(
+            organization,
+            guardrails={
+                "checks": {
+                    "secrets-detector": {"enabled": True, "action": "log"},
+                    "secret-detection": {"enabled": False, "action": "block"},
+                    "pii-detector": {"enabled": True, "action": "warn"},
+                    "pii-detection": {"enabled": True, "action": "block"},
+                }
+            },
+        )
+
+        body = admin_client.get(BULK_URL).json()
+
+        assert body["unbuilt_org_ids"] == []
+        checks = body["result"][str(organization.id)]["guardrails"]["checks"]
+        # Each colliding check is present once, with its strongest setting.
+        assert sorted(checks) == ["pii-detection", "secret-detection"]
+        assert checks["pii-detection"]["enabled"] is True
+        assert checks["pii-detection"]["action"] == "block"
+        # Only the enabled entry counts: the disabled block does not.
+        assert checks["secret-detection"]["enabled"] is True
+        assert checks["secret-detection"]["action"] == "log"
+
     def test_multi_org_configs_all_returned(self, admin_client, organization, db):
         _make_active_config(organization)
         org_b = Organization.objects.create(name="Bulk Sync Peer Org")
@@ -432,6 +461,31 @@ class TestOrgConfigBulk:
 
         result = admin_client.get("/agentcc/org-configs/bulk/").json()["result"]
         assert str(organization.id) not in result
+
+    def test_stored_check_named_twice_is_served_with_the_strongest_entry(
+        self, admin_client, organization
+    ):
+        # A replica that starts empty must still get the org's config.
+        _make_active_config(
+            organization,
+            guardrails={
+                "checks": {
+                    "secret-detection": {"enabled": False, "action": "log"},
+                    "secrets-detector": {"enabled": True, "action": "block"},
+                    "pii-detection": {"enabled": True, "action": "warn"},
+                }
+            },
+        )
+
+        body = admin_client.get("/agentcc/org-configs/bulk/").json()
+
+        assert body["unbuilt_org_ids"] == []
+        checks = body["result"][str(organization.id)]["guardrails"]["checks"]
+        assert "secrets-detector" not in checks
+        assert checks["secret-detection"]["enabled"] is True
+        assert checks["secret-detection"]["action"] == "block"
+        # The rest of the config builds as it was saved.
+        assert checks["pii-detection"]["action"] == "warn"
 
 
 @contextmanager

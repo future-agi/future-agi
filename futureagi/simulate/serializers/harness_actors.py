@@ -44,11 +44,17 @@ class HarnessActorRecordField(JsonObjectRequestField):
 
     def to_internal_value(self, data):
         value = super().to_internal_value(data)
-        size = len(json.dumps(value, ensure_ascii=False, separators=(",", ":")))
-        if size > ACTOR_RECORD_MAX_CHARS:
+        text = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+        if len(text) > ACTOR_RECORD_MAX_CHARS:
             raise serializers.ValidationError(
                 f"Keep an actor under {ACTOR_RECORD_MAX_CHARS} characters."
             )
+        try:
+            text.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise serializers.ValidationError(
+                "Actor text must be valid Unicode."
+            ) from exc
         return value
 
 

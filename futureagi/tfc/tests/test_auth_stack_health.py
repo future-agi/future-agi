@@ -8,21 +8,26 @@ when one of them is down. It never calls reCAPTCHA, never reads a user and
 never writes to the database.
 """
 
+import re
 import socket
 import time
 from unittest.mock import MagicMock, patch
+from uuid import uuid4
 
 import pytest
 from django.core.cache import cache
 from django.db import OperationalError, connection
-from django.test import override_settings
+from django.http import HttpResponse
+from django.test import RequestFactory, override_settings
 from django.test.utils import CaptureQueriesContext
 from redis.exceptions import ResponseError
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.settings import api_settings
 from rest_framework.test import APIClient
 
+from accounts.authentication import AuthMonitoringMiddleware
 from tfc.settings.settings import MIDDLEWARE as DEPLOYED_MIDDLEWARE
+from tfc.views import health as health_view
 
 URL = "/health/auth/"
 OK_BODY = {"status": True, "result": "auth-stack-ok"}
@@ -36,7 +41,22 @@ UNAVAILABLE_BODY = {
     "result": "auth-stack-unavailable",
 }
 PROBE_SQL = "SELECT pg_is_in_recovery(), current_setting('transaction_read_only')"
-BLOCKED_ADDRESS = "203.0.113.41"
+REFUSED_ADDRESS = "203.0.113.41"
+# A proxy range that does not list REFUSED_ADDRESS, so admission keys it on its
+# own address and the peer budget applies.
+PROXIES = "198.51.100.0/24"
+
+
+# One comment that ends a statement, such as the trace context that SQL
+# commenting adds when instrumentation is on. It cannot span a "*/", so an
+# earlier comment and the text after it are kept.
+_TRAILING_COMMENT = re.compile(r"\s*/\*(?:(?!\*/).)*\*/\s*$", re.DOTALL)
+
+
+def _statements(captured):
+    """The captured SQL statements, each without a trailing comment."""
+    sql = (query["sql"] for query in captured.captured_queries)
+    return [_TRAILING_COMMENT.sub("", statement) for statement in sql]
 
 
 def _closed_port():
@@ -58,6 +78,17 @@ def deployed_middleware():
         yield
 
 
+@pytest.fixture(autouse=True)
+def probe_every_request():
+    """These tests check the probes themselves, so every request probes
+    afresh. Sharing a result across requests is tested in
+    test_auth_health_probe_reuse.py."""
+    health_view._auth_probe_result.clear()
+    with patch.object(health_view, "_AUTH_PROBE_RESULT_SECONDS", 0):
+        yield
+    health_view._auth_probe_result.clear()
+
+
 @pytest.fixture
 def authenticator_spy():
     """A pass-through spy on the project's default authenticator, so a test
@@ -73,13 +104,35 @@ def authenticator_spy():
 
 
 @pytest.fixture
-def blocked_address():
-    """A hosted deployment whose sign-in IP limit has blocked one address."""
-    key = f"blocked_ip_{BLOCKED_ADDRESS}"
-    cache.set(key, True, 60)
-    with patch("accounts.authentication.is_oss", return_value=False):
-        yield BLOCKED_ADDRESS
-    cache.delete(key)
+def refused_address():
+    """A hosted deployment whose sign-in admission budget refuses one address.
+
+    The address's sign-in peer budget is one slot, spent by a failed sign-in,
+    on a cache of its own.
+    """
+    with (
+        override_settings(
+            CACHES={
+                "default": {
+                    "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+                    "LOCATION": f"auth-health-{uuid4().hex}",
+                }
+            },
+            AUTH_TRUSTED_PROXY_CIDRS=PROXIES,
+            AUTH_SECURITY_RATE_LIMIT_ENABLED=True,
+            AUTH_SECURITY_IP_LIMIT=1,
+        ),
+        patch("accounts.authentication.is_oss", return_value=False),
+    ):
+        failed = AuthMonitoringMiddleware(lambda request: HttpResponse(status=400))
+        first = RequestFactory().post(
+            "/accounts/token/",
+            data={"email": "first@example.test"},
+            content_type="application/json",
+            REMOTE_ADDR=REFUSED_ADDRESS,
+        )
+        assert failed(first).status_code == 400
+        yield REFUSED_ADDRESS
 
 
 @pytest.fixture
@@ -136,16 +189,21 @@ def test_auth_health_returns_marker_through_deployed_middleware(
 
 
 @pytest.mark.django_db
-def test_auth_health_answers_an_address_the_sign_in_limit_blocks(
-    anon_client, deployed_middleware, blocked_address
+def test_auth_health_answers_an_address_the_sign_in_limit_refuses(
+    anon_client, deployed_middleware, refused_address
 ):
-    """The block is active (sign-up refuses the address), and this endpoint
-    still answers it: the sign-in IP limits never count or block it."""
-    refused = anon_client.get("/accounts/signup/", REMOTE_ADDR=blocked_address)
-    assert refused.status_code == 403
-    assert refused.json()["result"]["error_code"] == "LOGIN_IP_BLOCKED"
+    """Admission refuses the address (a sign-in from it, for any email, answers
+    429), and this endpoint still answers it: admission never counts it."""
+    refused = anon_client.post(
+        "/accounts/token/",
+        {"email": "second@example.test"},
+        format="json",
+        REMOTE_ADDR=refused_address,
+    )
+    assert refused.status_code == 429
+    assert refused.json()["result"]["error_code"] == "AUTH_RATE_LIMITED"
 
-    response = anon_client.get(URL, REMOTE_ADDR=blocked_address)
+    response = anon_client.get(URL, REMOTE_ADDR=refused_address)
 
     assert response.status_code == 200
     assert response.json() == OK_BODY
@@ -178,16 +236,18 @@ def test_auth_health_answers_head(anon_client):
 
 
 @pytest.mark.django_db
-def test_auth_health_runs_one_query_and_reads_no_user(
-    anon_client, django_assert_num_queries
-):
+def test_auth_health_runs_one_query_and_reads_no_user(anon_client):
     """The only query is the database probe: no user lookup, no write."""
-    with django_assert_num_queries(1) as captured:
+    # The first request in a process can also run one-time setup that queries
+    # the database. It is made first, so only this request's own queries are
+    # measured; every request probes afresh here.
+    assert anon_client.get(URL).status_code == 200
+    with CaptureQueriesContext(connection) as captured:
         response = anon_client.get(URL)
 
     assert response.status_code == 200
-    sql = [query["sql"] for query in captured.captured_queries]
-    assert sql == [PROBE_SQL]
+    sql = _statements(captured)
+    assert sql == [PROBE_SQL], sql
 
 
 @pytest.mark.django_db
@@ -200,8 +260,8 @@ def test_auth_health_reads_no_user_and_writes_nothing_through_deployed_middlewar
         response = anon_client.get(URL)
 
     assert response.status_code == 200
-    sql = [query["sql"] for query in captured.captured_queries]
-    assert PROBE_SQL in sql
+    sql = _statements(captured)
+    assert PROBE_SQL in sql, sql
     assert all(statement.lstrip().upper().startswith("SELECT") for statement in sql)
     assert not any("user" in statement.lower() for statement in sql)
 
