@@ -566,6 +566,20 @@ def _scheduled(history: WorkflowHistory) -> list[str]:
     ]
 
 
+def _event_ids(history: WorkflowHistory, name: str) -> tuple[int, int]:
+    """The scheduled and completed event ids of the one ``name`` activity."""
+    (source,) = [
+        event.event_id
+        for event in history.events
+        if event.event_type == SCHEDULED and _activity_name(event) == name
+    ]
+    for event in history.events:
+        attributes = event.activity_task_completed_event_attributes
+        if event.event_type == COMPLETED and attributes.scheduled_event_id == source:
+            return source, event.event_id
+    raise AssertionError(f"{name} did not complete")
+
+
 async def _replay(history: WorkflowHistory) -> None:
     await Replayer(
         workflows=[voice.CallExecutionWorkflow],
@@ -791,6 +805,11 @@ async def test_m28_new_histories_replay(
     scheduled = _scheduled(history)
     read = scheduled.index("fetch_and_persist_call_result")
     assert scheduled[read + 1 :] == after_read
+    if "fetch_verified_client_call_data" in after_read:
+        # Enrichment is scheduled only after the metrics activity completed.
+        _, metrics_done = _event_ids(history, "calculate_conversation_metrics")
+        enrichment, _ = _event_ids(history, "fetch_verified_client_call_data")
+        assert metrics_done < enrichment
     assert any(TRUST_MARKER.encode() in data for data in _markers(history))
     await _replay(history)
 
@@ -864,7 +883,9 @@ async def test_m29_run_in_flight_takes_the_new_path_after_its_read(
 
     def completes_the_read(event: Any) -> bool:
         attributes = event.activity_task_completed_event_attributes
-        return event.event_type == COMPLETED and attributes.scheduled_event_id == read_id
+        return (
+            event.event_type == COMPLETED and attributes.scheduled_event_id == read_id
+        )
 
     read_done = next(i for i, event in enumerate(events) if completes_the_read(event))
     # The trust marker is the first command after the read's result.
@@ -957,7 +978,9 @@ async def test_m12_older_workers_result_is_unverified(
     temporal_test_server_options: dict[str, str],
 ) -> None:
     @activity.defn(name="fetch_and_persist_call_result")
-    async def older_fetch(arg: args.FetchAndPersistCallResultInput) -> _OlderFetchOutput:
+    async def older_fetch(
+        arg: args.FetchAndPersistCallResultInput,
+    ) -> _OlderFetchOutput:
         return _OlderFetchOutput(success=True, **SPOKEN)
 
     async with await WorkflowEnvironment.start_time_skipping(
@@ -1009,9 +1032,17 @@ async def test_m22_older_status_write_never_sees_the_duration(
         )
 
     assert result.status == "failed"
+    sent = [
+        json.loads(payload.data)
+        for status in _scheduled_attributes(history, "update_call_status")
+        for payload in status.input.payloads
+        if b"analyzing" in payload.data
+    ]
+    # The new workflow sends the monitored duration with ANALYZING.
+    assert [arg["duration_seconds"] for arg in sent] == [120]
     analyzing = next(arg for arg in received if arg["status"] == "analyzing")
-    # The new workflow sends the duration; the older worker's input drops it,
-    # so that worker stores no duration and the deduct bills nothing.
+    # The older worker's input drops it, so that worker stores no duration
+    # and the deduct bills nothing.
     assert set(analyzing) == {
         "call_id",
         "status",

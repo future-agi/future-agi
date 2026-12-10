@@ -105,7 +105,9 @@ def _is_unavailable_result_read(error: ActivityError) -> bool:
     cause = error.cause
     if isinstance(cause, ActivityTimeoutError):
         return True
-    return isinstance(cause, ApplicationError) and cause.type == "VapiCallDataFetchError"
+    return (
+        isinstance(cause, ApplicationError) and cause.type == "VapiCallDataFetchError"
+    )
 
 
 @workflow.defn
@@ -144,7 +146,7 @@ class CallExecutionWorkflow:
         # Provider tracking (default LiveKit for new executions)
         self._provider: str = ProviderChoices.LIVEKIT.value
         self._initiate_provider_data: dict = {}
-        # Credentials of the account that owns the call result, for every read.
+        # Credentials for every read of a Vapi-owned SIP outbound call result.
         self._result_provider_config: dict = {}
 
         # LiveKit call-ended signal state
@@ -452,8 +454,9 @@ class CallExecutionWorkflow:
             # Start bridge or direct LiveKit simulation for web calls
             bridge_task = None
             bridge_type = self._initiate_provider_data.get("bridge_type")
-            # SIP outbound results live in the customer's account: every result
-            # read uses the customer's key, whoever monitored the call.
+            # SIP outbound results live in the customer's account: every read of
+            # a Vapi-owned result uses the customer's key, whoever monitored the
+            # call. Reads of any other owner's result keep their own config.
             if self._is_outbound and not bridge_type and prepare_result.client_api_key:
                 self._result_provider_config = {
                     "api_key": prepare_result.client_api_key
@@ -735,7 +738,11 @@ class CallExecutionWorkflow:
                     duration_seconds=monitor_result.duration_seconds,
                     end_reason=monitor_result.end_reason,
                     provider_data=self._initiate_provider_data,
-                    provider_config=self._result_provider_config,
+                    provider_config=(
+                        self._result_provider_config
+                        if vapi_result
+                        else monitor_provider_config
+                    ),
                 ),
                 start_to_close_timeout=(
                     _MAIN_READ_ATTEMPT_TIMEOUT if vapi_result else timedelta(minutes=5)
@@ -1545,7 +1552,9 @@ class CallExecutionWorkflow:
                         client_provider=self._client_provider,
                         end_reason=error,
                         provider_data=self._initiate_provider_data,
-                        provider_config=self._result_provider_config,
+                        provider_config=(
+                            self._result_provider_config if vapi_result else {}
+                        ),
                     ),
                     start_to_close_timeout=(
                         _CLEANUP_READ_ATTEMPT_TIMEOUT
@@ -1884,7 +1893,9 @@ class CallExecutionWorkflow:
                         client_provider=self._client_provider,
                         end_reason="cancelled",
                         provider_data=self._initiate_provider_data,
-                        provider_config=self._result_provider_config,
+                        provider_config=(
+                            self._result_provider_config if vapi_result else {}
+                        ),
                     ),
                     start_to_close_timeout=(
                         _CLEANUP_READ_ATTEMPT_TIMEOUT

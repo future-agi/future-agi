@@ -1372,7 +1372,8 @@ class TestFetchAndPersistCallResultActivity:
             pytest.param(b'{"status":"ended"}', 1, id="missing-call-id"),
             pytest.param(b'{"id":"other-call"}', 1, id="other-call-id"),
             pytest.param(
-                b'{"artifact":{"messages":[{"role":"user","message":{"text":"hi"}}]}}',
+                b'{"id":"vapi-call",'
+                b'"artifact":{"messages":[{"role":"user","message":{"text":"hi"}}]}}',
                 1,
                 id="non-string-message",
             ),
@@ -3050,6 +3051,51 @@ class TestVapiResultRead:
         assert not await call_execution.transcripts.aexists()
         assert linked.status == CreateCallExecution.CallStatus.FAILED
 
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.asyncio
+    async def test_m48_margin_reached_during_the_rehost_saves_nothing_further(
+        self, call_execution: CallExecution
+    ) -> None:
+        from ee.voice.exceptions import VapiCallDataFetchError
+
+        activity = _ee_voice_large().fetch_and_persist_call_result
+        linked = await CreateCallExecution.objects.acreate(
+            phone_number_id="phone-id",
+            to_number="+15555550100",
+            system_prompt="",
+            metadata={},
+            voice_settings={},
+            call_execution=call_execution,
+            status=CreateCallExecution.CallStatus.FAILED,
+        )
+        http = _VapiHttp(_vapi_response(200, _vapi_call("vapi-call")))
+        # A 90 s attempt: the read ends with time to spare, then the rehost
+        # runs to 80 s, inside the 15 s write margin.
+        clock = _Clock(0)
+
+        async def slow_rehost(*args: Any, **_kwargs: Any) -> tuple[str, int]:
+            clock.offsets = [80.0]
+            return f"s3://{args[2]}", 10
+
+        with (
+            patch.dict(os.environ, VAPI_TEST_ENV),
+            _serve_vapi(http),
+            patch("ee.voice.services.vapi_service._utc_now", clock),
+            patch(_REHOST_TARGET, new=AsyncMock(side_effect=slow_rehost)) as rehost,
+            patch("ee.usage.services.emitter.emit"),
+            pytest.raises(VapiCallDataFetchError),
+        ):
+            await _result_read_env().run(activity, _read_input(call_execution))
+
+        assert len(http.requests) == 1
+        rehost.assert_awaited()
+        await call_execution.arefresh_from_db()
+        await linked.arefresh_from_db()
+        # Step 5 saves nothing: no rehosted recording and no linked status.
+        assert call_execution.recording_url != "s3://recording"
+        assert not call_execution.recording_available
+        assert linked.status == CreateCallExecution.CallStatus.FAILED
+
 
 _TIMING_PROBES: list[tuple[int, datetime, datetime, datetime, Any]] = []
 
@@ -3175,7 +3221,7 @@ class TestVapiResultReadRetries:
             _serve_vapi(http),
             patch("ee.voice.services.voice_engine.time.sleep") as sleep,
             _rehost_stub(),
-            patch("ee.usage.services.emitter.emit"),
+            patch("ee.usage.services.emitter.emit") as emit,
         ):
             failure = await _run_result_read(
                 temporal_test_server_options, _read_input(call_execution)
@@ -3184,6 +3230,11 @@ class TestVapiResultReadRetries:
         assert failure is None, case
         assert len(http.requests) == len(failures) + 1
         sleep.assert_not_called()
+        # One usage event: only the attempt that read the call meters it.
+        emit.assert_called_once()
+        assert emit.call_args.args[0].event_id == _storage_event_id(
+            call_execution.pk, "vapi-call", "recording"
+        )
         await call_execution.arefresh_from_db()
         assert call_execution.provider_call_data["vapi"]["id"] == "vapi-call"
         assert await _transcript_rows(call_execution) == [
@@ -4348,10 +4399,12 @@ async def _run_call_workflow(
     monitor_duration: int | None = 120,
     livekit: bool = False,
     markers: Callable[[str], bool] | None = None,
+    stubs: dict[str, Callable[[Any], Awaitable[Any]]] | None = None,
 ) -> tuple[Any, list[tuple[str, Any, dict[str, Any]]], MagicMock]:
     """Run CallExecutionWorkflow with stub activities.
 
     update_call_status and deduct_call_cost run for real against the database.
+    ``stubs`` answers the named activities in place of the fixed responses.
     Returns the workflow result, every scheduled activity and the runtime mock.
     """
     from temporalio.testing import ActivityEnvironment
@@ -4382,6 +4435,8 @@ async def _run_call_workflow(
 
     async def execute(name: str, arg: Any = None, **kwargs: Any) -> Any:
         calls.append((name, arg, kwargs))
+        if stubs and name in stubs:
+            return await stubs[name](arg)
         if name == "update_call_status":
             return await ActivityEnvironment().run(update_call_status, arg)
         if name == "deduct_call_cost":
@@ -4440,6 +4495,48 @@ def _verified_fetch(provider_call_id: str = "vapi-call") -> Any:
     return fetch
 
 
+_CUSTOMER_KEY = {"api_key": "customer-key"}
+
+
+async def _read_provider_configs(
+    call_execution: CallExecution,
+    interrupt: BaseException | None,
+    *,
+    prepare: dict[str, Any],
+    initiate: dict[str, Any],
+    livekit: bool,
+) -> list[dict[str, Any]]:
+    """Run the workflow once; return the provider_config of every result read.
+
+    ``interrupt`` is raised by the ONGOING status write, so the run ends in
+    the failure cleanup (any error) or in the cancellation cleanup.
+    """
+    verified = _verified_fetch()
+    configs: list[dict[str, Any]] = []
+
+    async def fetch(arg: Any) -> Any:
+        configs.append(arg.provider_config)
+        return await verified(arg)
+
+    async def interrupted_status(arg: Any) -> None:
+        if interrupt is not None and arg.status == CallExecution.CallStatus.ONGOING:
+            raise interrupt
+
+    stubs: dict[str, Callable[[Any], Awaitable[Any]]] = {}
+    if interrupt is not None:
+        stubs["update_call_status"] = interrupted_status
+    with patch("ee.usage.services.emitter.emit"):
+        await _run_call_workflow(
+            call_execution,
+            fetch,
+            prepare=prepare,
+            initiate=initiate,
+            livekit=livekit,
+            stubs=stubs,
+        )
+    return configs
+
+
 @pytest.mark.integration
 @pytest.mark.requires_ee
 class TestCallResultTrustWorkflow:
@@ -4475,6 +4572,64 @@ class TestCallResultTrustWorkflow:
         execution._client_provider = client_provider
         execution._initiate_provider_data = {"bridge_type": bridge} if bridge else {}
         assert execution._result_owner_is_vapi() is vapi
+
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("client_provider", "provider", "bridge", "main", "cleanup"),
+        [
+            pytest.param(
+                "vapi", "livekit", None, _CUSTOMER_KEY, _CUSTOMER_KEY, id="vapi-sip"
+            ),
+            pytest.param("bland", "livekit", None, {}, {}, id="bland-sip"),
+            pytest.param(
+                "bland", "vapi", None, _CUSTOMER_KEY, {}, id="bland-sip-polled"
+            ),
+            pytest.param(
+                "retell", "livekit", "web_retell", {}, {}, id="retell-sip-bridge"
+            ),
+            pytest.param("retell", "livekit", None, {}, {}, id="retell-sip"),
+        ],
+    )
+    async def test_read_credentials_per_result_owner(
+        self,
+        call_execution: CallExecution,
+        client_provider: str,
+        provider: str,
+        bridge: str | None,
+        main: dict[str, str],
+        cleanup: dict[str, str],
+    ) -> None:
+        """Every read of a Vapi-owned result uses the customer's key.
+
+        For any other owner the main read passes the monitor's config and the
+        failure and cancellation cleanup reads pass none.
+        """
+        options: dict[str, Any] = {
+            "prepare": {
+                "is_outbound": True,
+                "provider": provider,
+                "client_provider": client_provider,
+                "client_api_key": "customer-key",
+            },
+            "initiate": {
+                "success": True,
+                "provider_call_id": "vapi-call",
+                "provider_data": {"bridge_type": bridge} if bridge else {},
+            },
+            "livekit": provider == "livekit",
+        }
+        main_reads = await _read_provider_configs(call_execution, None, **options)
+        failed_reads = await _read_provider_configs(
+            call_execution, RuntimeError("Status write failed"), **options
+        )
+        cancelled_reads = await _read_provider_configs(
+            call_execution, asyncio.CancelledError(), **options
+        )
+
+        assert main_reads == [main]
+        assert failed_reads == [cleanup]
+        assert cancelled_reads == [cleanup]
 
     def _assert_unavailable(
         self,
@@ -4678,6 +4833,19 @@ class TestCallResultTrustWorkflow:
     async def test_m10_metrics_finish_before_the_customer_leg_is_read(
         self, call_execution: CallExecution
     ) -> None:
+        mod = _ee_call_execution_workflow()
+        metrics_done = asyncio.Event()
+        leg_read_after_metrics: list[bool] = []
+
+        async def slow_metrics(_arg: Any) -> None:
+            # An activity started alongside metrics would run during this wait.
+            await asyncio.sleep(0.05)
+            metrics_done.set()
+
+        async def read_leg(_arg: Any) -> Any:
+            leg_read_after_metrics.append(metrics_done.is_set())
+            return mod.FetchClientCallOutput(success=True)
+
         with patch("ee.usage.services.emitter.emit") as emit:
             result, calls, _ = await _run_call_workflow(
                 call_execution,
@@ -4687,12 +4855,18 @@ class TestCallResultTrustWorkflow:
                     "client_uses_own_provider": True,
                     "client_api_key": "customer-key",
                 },
+                stubs={
+                    "calculate_conversation_metrics": slow_metrics,
+                    "fetch_verified_client_call_data": read_leg,
+                },
             )
 
         names = _names(calls)
         assert result.status == CallExecution.CallStatus.COMPLETED
         assert names.count("deduct_call_cost") == 1
         emit.assert_called_once()
+        # The leg is read once, and only after the metrics activity finished.
+        assert leg_read_after_metrics == [True]
         metrics = names.index("calculate_conversation_metrics")
         enrichment = names.index("fetch_verified_client_call_data")
         assert metrics < enrichment
