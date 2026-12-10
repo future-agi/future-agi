@@ -94,6 +94,7 @@ services:
       RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF: "2026-10-01T00:00:00Z"
       # Environment versions and drafts, as production runs them. Evidence imports and
       # the suite's unsaved changes exist only with versioning on.
+      HARNESS_BUNDLE_GENERATOR_VERSIONS: "2" # fixtures/bundle_v2_min.tgz
       HARNESS_VERSIONING_ENABLED: "true"
       HARNESS_BUNDLE_CERTIFY_ENABLED: "true"
       # Actors and test conditions, which the actor flows cover.
@@ -119,6 +120,7 @@ services:
     # Keep the worker mount-free for the managed-mock attestation as well.
     volumes: !reset []
     environment:
+      HARNESS_BUNDLE_GENERATOR_VERSIONS: "2" # fixtures/bundle_v2_min.tgz
       HARNESS_VERSIONING_ENABLED: "true"
       HARNESS_ACTORS_ENABLED: "true"
       HARNESS_AGENT_READING_ENABLED: "true"
@@ -134,6 +136,9 @@ services:
       HARNESS_BUNDLE_CERTIFY_ENABLED: "true"
       # Metric activities re-check the rollout flag at execution (see backend).
       METRICS_ENABLED: "1"
+      # Route unlicensed agent evaluator calls through the mock gateway instead of live providers.
+      FALCON_AI_LLM_URL: http://agentcc-gateway:8080
+      FALCON_AI_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
     depends_on:
       metrics-schema-bootstrap:
         condition: service_completed_successfully
@@ -209,6 +214,7 @@ services:
     restart: "no"
     volumes: !reset []
     environment:
+      HARNESS_BUNDLE_GENERATOR_VERSIONS: "2" # fixtures/bundle_v2_min.tgz
       HARNESS_VERSIONING_ENABLED: "true"
       HARNESS_ACTORS_ENABLED: "true"
       HARNESS_BUNDLE_CERTIFY_ENABLED: "true"

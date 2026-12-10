@@ -18,6 +18,7 @@ from evaluations.constants import FUTUREAGI_EVAL_TYPES
 from model_hub.models.choices import ModelChoices
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.services.ground_truth_service import GroundTruthService
+from model_hub.services.provider_key_auth import ProviderKeyRejectedError
 from model_hub.utils.eval_input_validation import (
     EvalConfigError,
     validate_eval_configuration,
@@ -258,6 +259,11 @@ def run_eval_func(
             kb_id=kb_id,
             runtime_config=config,
         )
+        if kwargs.get("read_inputs_as_text"):
+            # An ask's inputs are read as text: the evaluator takes none for media.
+            # Set on the instance, not passed in the run's keywords, which reach the
+            # evaluator as template variables.
+            eval_instance.read_inputs_as_text = True
 
         if not mappings:
             for key, value in config.items():
@@ -336,12 +342,18 @@ def run_eval_func(
         # name (source, reference_id, model, ...) does not replace the value
         # built here. A caller's dataset_id (the eval dataset column) and
         # input_tokens (the row's token count and cost) are not recorded:
-        # this function builds neither. Every other caller key is kept. The
-        # version stamp below is also written after the caller's keys. The
-        # caller's dict is not modified.
+        # this function builds neither. A caller's inputs_as_text is not
+        # recorded either: only the keyword below sets the meter's text mark.
+        # Every other caller key is kept. The version stamp below is also
+        # written after the caller's keys. The caller's dict is not modified.
         source_config = merge_under_server_fields(
-            source_config, config, server_only_keys=("dataset_id", "input_tokens")
+            source_config,
+            config,
+            server_only_keys=("dataset_id", "input_tokens", "inputs_as_text"),
         )
+        if kwargs.get("read_inputs_as_text"):
+            # The meter reads this caller's inputs as text too.
+            source_config["inputs_as_text"] = True
         # The simulation call the eval playground checked this run against,
         # so a later run from this log (feedback recalculate) is checked
         # against the same call. Set after the caller's config, which can
@@ -483,11 +495,17 @@ def run_eval_func(
         if partial_input_warning:
             response["warnings"] = [partial_input_warning]
 
-        response["ground_truth_examples"] = GroundTruthService.resolve_preview_examples(
-            eval_template=template,
-            eval_inputs=_run_kwargs,
-            organization_id=org.id if org else None,
-            workspace_id=workspace.id if workspace else None,
+        # Examples are for a caller that wants them: with examples off the stores
+        # are not read and the response holds none.
+        response["ground_truth_examples"] = (
+            GroundTruthService.resolve_preview_examples(
+                eval_template=template,
+                eval_inputs=_run_kwargs,
+                organization_id=org.id if org else None,
+                workspace_id=workspace.id if workspace else None,
+            )
+            if with_examples
+            else None
         )
 
         metadata = response.get("metadata")
@@ -711,7 +729,9 @@ def run_eval_func(
                 error_type=type(e).__name__,
                 model=e.model_name,
             )
-        elif isinstance(e, (EvalConfigError, MissingProviderKeyError)):
+        elif isinstance(
+            e, (EvalConfigError, MissingProviderKeyError, ProviderKeyRejectedError)
+        ):
             logger.warning(
                 "evaluation_configuration_invalid", error_type=type(e).__name__
             )

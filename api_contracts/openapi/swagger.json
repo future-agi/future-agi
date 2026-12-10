@@ -19840,6 +19840,82 @@
                 }
             ]
         },
+        "/model-hub/annotation-queues/{id}/remove-member/": {
+            "post": {
+                "operationId": "model-hub_annotation-queues_remove_member",
+                "summary": "Remove one queue membership by its exact id.",
+                "description": "Works on active and archived queues: the queue is resolved through\n``all_objects`` scoped to the request's workspace and organization,\nnot ``get_object()`` (which only sees active queues). Any member may\nremove their own membership. Removing someone else takes org or\nworkspace admin access, or the queue manager role plus write access\nto the workspace.\n\nThe membership is soft-deleted (``deleted`` + ``deleted_at``). Item\nassignments to the removed user are left as they are, and a manager\ncan still unassign them. Score writes that resolve the default queue\n(no explicit queue item), get-or-create-default and item assignment\non a default queue add the writer back as a manager.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/QueueRemoveMemberRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/QueueRemoveMemberResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "description": "A UUID string identifying this annotation queue.",
+                    "required": true,
+                    "type": "string",
+                    "format": "uuid"
+                }
+            ]
+        },
         "/model-hub/annotation-queues/{id}/restore/": {
             "post": {
                 "operationId": "model-hub_annotation-queues_restore",
@@ -80677,6 +80753,56 @@
                 }
             ]
         },
+        "/simulate/api/harness-environments/{id}/secrets/compare/": {
+            "post": {
+                "operationId": "simulate_api_harness-environments_secrets_secret_compare",
+                "summary": "The environments surface: list, delete, and start a simulation.",
+                "description": "An environment is the job that built it (the world itself lives in object\nstorage, addressed from the job's metadata), so these endpoints project the\nsame rows the harness-jobs API serves. They exist separately because the\nlist needs a row, not a run: the jobs list returns every event, receipt and\nstage-output payload for up to a hundred jobs, which is a detail document\nrepeated a hundred times.\n\nRunning and grading a simulation are deliberately not here. ``run`` starts\none and returns 202; progress is read from the job.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/HarnessSecretCompare"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessSecretCompareResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/api/harness-environments/{id}/sources/": {
             "get": {
                 "operationId": "simulate_api_harness-environments_sources",
@@ -82283,6 +82409,51 @@
             },
             "parameters": []
         },
+        "/simulate/api/harness-jobs/bundles/": {
+            "post": {
+                "operationId": "simulate_api_harness-jobs_bundle_upload",
+                "summary": "Provider-neutral control plane for hosted ALK harness jobs.",
+                "description": "Validates the v1.6 request contract and delegates execution to the public backend selected by\n``settings.HARNESS_PROVIDER`` (``hosted`` or ``sandbox``). The hosted backend independently\nselects its managed sandbox runtime.",
+                "parameters": [
+                    {
+                        "name": "file",
+                        "in": "formData",
+                        "description": "Environment authoring archive.",
+                        "required": true,
+                        "type": "file"
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessBundleUploadResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "consumes": [
+                    "multipart/form-data"
+                ],
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/simulate/api/harness-jobs/health/": {
             "get": {
                 "operationId": "simulate_api_harness-jobs_health",
@@ -82367,7 +82538,8 @@
                         "in": "formData",
                         "description": "Environment variable that will point to the mounted file.",
                         "required": true,
-                        "type": "string"
+                        "type": "string",
+                        "minLength": 1
                     }
                 ],
                 "responses": {
@@ -82395,7 +82567,9 @@
                 ],
                 "tags": [
                     "simulate"
-                ]
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": []
         },
@@ -91671,6 +91845,45 @@
                     "simulate"
                 ],
                 "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "test_execution_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/v3/test-executions/{test_execution_id}/asks/evaluations/": {
+            "get": {
+                "operationId": "simulate_v3_test_execution_ask_evaluations",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AskEvaluationsResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
                 "x-runtime-response-validation": true
             },
             "parameters": [
@@ -143244,6 +143457,53 @@
                 }
             }
         },
+        "QueueRemoveMemberRequest": {
+            "required": [
+                "member_id"
+            ],
+            "type": "object",
+            "properties": {
+                "member_id": {
+                    "title": "Member id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "QueueRemoveMemberResult": {
+            "required": [
+                "removed",
+                "member_id"
+            ],
+            "type": "object",
+            "properties": {
+                "removed": {
+                    "title": "Removed",
+                    "type": "boolean"
+                },
+                "member_id": {
+                    "title": "Member id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "QueueRemoveMemberResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/QueueRemoveMemberResult"
+                }
+            }
+        },
         "EmptyRequest": {
             "type": "object",
             "properties": {},
@@ -145783,6 +146043,20 @@
                 "masked_actual_key": {
                     "title": "Masked actual key",
                     "type": "object",
+                    "x-nullable": true
+                },
+                "auth_failed_at": {
+                    "title": "Auth failed at",
+                    "description": "When the provider last rejected this key; null once it is accepted or replaced.",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "auth_error_class": {
+                    "title": "Auth error class",
+                    "description": "The provider's error class for that rejection.",
+                    "type": "string",
+                    "minLength": 1,
                     "x-nullable": true
                 }
             }
@@ -151197,6 +151471,13 @@
                     "title": "Id",
                     "type": "string",
                     "format": "uuid",
+                    "x-nullable": true
+                },
+                "auth_failed_at": {
+                    "title": "Auth failed at",
+                    "description": "When the provider last rejected the saved key; null once it is accepted or replaced, or when no key is saved.",
+                    "type": "string",
+                    "format": "date-time",
                     "x-nullable": true
                 }
             }
@@ -189478,6 +189759,14 @@
                         "type": "string",
                         "minLength": 1
                     }
+                },
+                "calls": {
+                    "title": "Calls",
+                    "type": "integer"
+                },
+                "limit": {
+                    "title": "Limit",
+                    "type": "integer"
                 }
             },
             "x-nullable": true
@@ -209752,6 +210041,27 @@
                     "minLength": 1,
                     "x-nullable": true
                 },
+                "source_kind": {
+                    "title": "Source kind",
+                    "type": "string",
+                    "enum": [
+                        "bundle",
+                        "platform"
+                    ],
+                    "x-nullable": true
+                },
+                "bundle_digest": {
+                    "title": "Bundle digest",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "built_at": {
+                    "title": "Built at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
                 "summary": {
                     "title": "Summary",
                     "type": "string"
@@ -212564,6 +212874,12 @@
                 "label": {
                     "title": "Label",
                     "type": "string"
+                },
+                "source_execution_id": {
+                    "title": "Source execution id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 }
             },
             "x-nullable": true
@@ -212777,7 +213093,8 @@
                 },
                 "ordinal": {
                     "title": "Ordinal",
-                    "type": "integer"
+                    "type": "integer",
+                    "x-nullable": true
                 },
                 "agent_version": {
                     "title": "Agent version",
@@ -215379,6 +215696,27 @@
                     "title": "Origin",
                     "type": "string",
                     "minLength": 1,
+                    "x-nullable": true
+                },
+                "source_kind": {
+                    "title": "Source kind",
+                    "type": "string",
+                    "enum": [
+                        "bundle",
+                        "platform"
+                    ],
+                    "x-nullable": true
+                },
+                "bundle_digest": {
+                    "title": "Bundle digest",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "built_at": {
+                    "title": "Built at",
+                    "type": "string",
+                    "format": "date-time",
                     "x-nullable": true
                 },
                 "summary": {
@@ -222180,6 +222518,33 @@
                 }
             }
         },
+        "HarnessSecretCompare": {
+            "required": [
+                "values"
+            ],
+            "type": "object",
+            "properties": {
+                "values": {
+                    "title": "Values",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "HarnessSecretCompareResponse": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": {
+                "type": "string",
+                "enum": [
+                    "new",
+                    "unchanged",
+                    "different"
+                ]
+            }
+        },
         "HarnessSourceSummary": {
             "required": [
                 "draft",
@@ -223615,6 +223980,7 @@
                     "enum": [
                         "github",
                         "archive",
+                        "bundle",
                         "remote",
                         "provider"
                     ]
@@ -223661,6 +224027,12 @@
                 },
                 "archive_artifact_id": {
                     "title": "Archive artifact id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "bundle_artifact_id": {
+                    "title": "Bundle artifact id",
                     "type": "string",
                     "format": "uuid",
                     "x-nullable": true
@@ -223971,6 +224343,37 @@
                 }
             }
         },
+        "HarnessBundleUploadResponse": {
+            "required": [
+                "bundle_artifact_id",
+                "digest",
+                "source_digest",
+                "generator_version"
+            ],
+            "type": "object",
+            "properties": {
+                "bundle_artifact_id": {
+                    "title": "Bundle artifact id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "digest": {
+                    "title": "Digest",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "source_digest": {
+                    "title": "Source digest",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "generator_version": {
+                    "title": "Generator version",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
         "HarnessPreflight": {
             "required": [
                 "agent",
@@ -224243,7 +224646,7 @@
                 "size": {
                     "title": "Size",
                     "type": "integer",
-                    "minimum": 1
+                    "minimum": 0
                 }
             }
         },
@@ -242379,6 +242782,28 @@
                 }
             }
         },
+        "AskConfiguredEvalSummary": {
+            "required": [
+                "name",
+                "mapping"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "mapping": {
+                    "title": "Mapping",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
         "AskRate": {
             "required": [
                 "answered",
@@ -242462,6 +242887,7 @@
                 "answer_type",
                 "labels",
                 "kinds",
+                "configured_eval",
                 "counts"
             ],
             "type": "object",
@@ -242494,6 +242920,14 @@
                         "type": "string",
                         "minLength": 1
                     }
+                },
+                "configured_eval": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/AskConfiguredEvalSummary"
+                        }
+                    ],
+                    "x-nullable": true
                 },
                 "counts": {
                     "$ref": "#/definitions/AskCounts"
@@ -242644,11 +243078,26 @@
                 }
             }
         },
-        "AskQuestion": {
+        "AskConfiguredEvalRef": {
             "required": [
-                "question",
-                "kinds"
+                "name"
             ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "eval_config_id": {
+                    "title": "Eval config id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "AskQuestion": {
             "type": "object",
             "properties": {
                 "question": {
@@ -242703,6 +243152,17 @@
                         ]
                     },
                     "minItems": 1
+                },
+                "configured_eval": {
+                    "$ref": "#/definitions/AskConfiguredEvalRef"
+                },
+                "mapping": {
+                    "title": "Mapping",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 255
+                    }
                 }
             }
         },
@@ -242722,6 +243182,11 @@
                     "title": "Credits estimate",
                     "type": "number",
                     "x-nullable": true
+                },
+                "answers": {
+                    "title": "Answers",
+                    "type": "integer",
+                    "minimum": 0
                 }
             }
         },
@@ -242920,6 +243385,97 @@
                     "default": []
                 },
                 "refusal": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/AskRefusal"
+                        }
+                    ],
+                    "x-nullable": true
+                }
+            }
+        },
+        "AskEvaluationInput": {
+            "required": [
+                "key",
+                "label",
+                "kind"
+            ],
+            "type": "object",
+            "properties": {
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "transcript",
+                        "agent_instructions",
+                        "scenario",
+                        "tool_calls",
+                        "world_changes",
+                        "world_state_end",
+                        "world_state_start",
+                        "check_results",
+                        "agent_traces"
+                    ],
+                    "x-nullable": true
+                }
+            }
+        },
+        "AskEvaluation": {
+            "required": [
+                "name",
+                "description",
+                "eval_config_id",
+                "inputs"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "eval_config_id": {
+                    "title": "Eval config id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "inputs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AskEvaluationInput"
+                    }
+                }
+            }
+        },
+        "AskEvaluationsResponse": {
+            "required": [
+                "evaluations",
+                "unavailable"
+            ],
+            "type": "object",
+            "properties": {
+                "evaluations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AskEvaluation"
+                    }
+                },
+                "unavailable": {
                     "allOf": [
                         {
                             "$ref": "#/definitions/AskRefusal"
