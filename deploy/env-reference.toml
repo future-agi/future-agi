@@ -2050,9 +2050,9 @@ default renders and behaves as before. The enable steps are in
 
     [[part.section.row]]
     keys = ["FI_TRAJECTORY_STORE_READ_ENABLED"]
-    default = "unset (auto)"
+    default = "unset (readers off)"
     setups = ["H"]
-    text = "Readers hydrate deduplicated spans once the 040 schema is on every probed replica. `true` probes the same way and logs when it refuses; `false` is honoured only while trajectory_items is empty. Helm: `backend.trajectoryStore.readMode`, rendered on the API, the workers and the bootstrap job."
+    text = "Unset (the default) or any unrecognised value keeps readers off, as before the store existed. `auto` hydrates deduplicated spans once the 040 schema is on every probed replica; `true` probes the same way and logs when it refuses; `false` is honoured only while trajectory_items is empty. Helm: `backend.trajectoryStore.readMode` (empty by default, so not rendered), rendered on the API, the workers and the bootstrap job when set."
 
     [[part.section.row]]
     keys = ["FI_TRAJECTORY_READ_PROBE_CLUSTER"]

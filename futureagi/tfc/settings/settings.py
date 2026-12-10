@@ -2265,7 +2265,8 @@ CH25_EVAL_LOGGER_TABLE = os.getenv("CH25_EVAL_LOGGER_TABLE", "tracer_eval_logger
 # Phase 1 Trajectory Store read state (040_trajectory_items.sql). Readers
 # probe the schema (trajectory_hydration.trajectory_read_state): before 040 is
 # applied no pointer column or trajectory_items reference is emitted.
-#   unset / ""  auto: READY once all six 040 spans columns and the table exist;
+#   unset / "" / unrecognised  false (readers off, as before the store existed);
+#   auto        READY once all six 040 spans columns and the table exist;
 #   true        same probe; refused (logged, NOT_READY) while columns are absent;
 #               READY (uncached) when no probe can run at all;
 #   false       NOT_READY only while trajectory_items is known to be empty

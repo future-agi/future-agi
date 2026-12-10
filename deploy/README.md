@@ -192,7 +192,8 @@ pass validation; upgrading does not require deleting that mirror or its data.
 
 This release adds the trajectory store schema to the native ClickHouse layout: a
 new, empty `trajectory_items` table and six pointer columns on `spans`. The store
-stays off; nothing reads or writes them yet. A fresh install creates them in step
+stays off: nothing writes to it, and readers stay off while
+`FI_TRAJECTORY_STORE_READ_ENABLED` is unset (leave it unset). A fresh install creates them in step
 2. A retained install gets them through one named upgrade,
 `native:040_trajectory_store`, which is the first native step that ALTERs an
 existing `spans` table.
@@ -201,7 +202,10 @@ The production overlay runs the native job inspect-only, so after pulling this
 release that job reports `"ready": false` with
 `"pending_upgrades": ["native:040_trajectory_store"]` and exits 1. Every job
 that waits on it, including `clickhouse-cdc-bootstrap`, then blocks boot until
-you apply it once:
+you apply it once. With `./bin/update --production`, run it as one of the
+release's initialization jobs, between `apply --stage` and `apply` (see
+[Upgrading a production install](#upgrading-a-production-install)); the final
+`apply` then restarts onto the release:
 
 ```bash
 # Stop the span writers first (recommended): the collector and the services
@@ -211,7 +215,8 @@ $COMPOSE run --rm \
   clickhouse-native-bootstrap --phase native --apply
 $COMPOSE run --rm \
   clickhouse-native-bootstrap --phase native   # expect "ready": true
-$COMPOSE up -d
+# Then restart: ./bin/update --production apply, or, for a manual update
+# without bin/update, $COMPOSE up -d
 ```
 
 The upgrade runs only the packaged `CREATE TABLE IF NOT EXISTS trajectory_items`
@@ -224,8 +229,10 @@ run the same `--apply` again until nothing is pending: it resumes from the
 columns already added. Do this before any downgrade, because the previous
 release refuses a partial set of the six columns.
 
-Downgrade to the previous release stays supported after this upgrade: it
-accepts `spans` with all six columns and ignores `trajectory_items`. Do not set
+Downgrading to v1.60 or later stays supported after this upgrade: those
+releases accept `spans` with all six columns and ignore `trajectory_items`.
+Releases before v1.60 refuse the new columns, so going back to one of them needs
+the backup taken before this upgrade restored. Do not set
 `FI_TRAJECTORY_DEDUP_MODE`, `FI_TRAJECTORY_DEDUP_PROJECTS`, `FI_COMPACT_SPAN_ATTRS`
 or `FI_BILL_DEDUPED_BYTES`: the collector refuses to start with any of them set
 in this release, and that refusal is what keeps the downgrade safe.
