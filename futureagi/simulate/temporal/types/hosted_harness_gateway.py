@@ -3,9 +3,9 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class HostedHarnessGatewayCheckpoint:
-    """State between polls. Attempt numbers and retry limits live on the job."""
+    """State between polls or certification waits. Attempt numbers and retry limits live on the job."""
 
-    attempt_id: str
+    attempt_id: str | None
     backoff_seconds: float
     cancel_requested: bool
     cancel_started_at_iso: str | None = None
@@ -35,8 +35,9 @@ class HostedHarnessAttemptInput:
 
 @dataclass(frozen=True)
 class HostedHarnessLaunchOutput:
-    attempt_id: str
+    attempt_id: str | None = None
     canceled: bool = False
+    wait_seconds: float | None = None
 
 
 @dataclass(frozen=True)

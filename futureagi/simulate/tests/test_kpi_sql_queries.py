@@ -141,7 +141,7 @@ def test_execution(db, run_test, simulator_agent, agent_definition):
 def voice_call_executions(db, test_execution, scenario):
     """Create call executions with voice metrics."""
     calls = []
-    statuses = ["completed", "completed", "failed", "pending", "registered"]
+    statuses = ["completed", "completed", "failed", "pending", "queued"]
     for i, call_status in enumerate(statuses):
         ce = CallExecution.objects.create(
             test_execution=test_execution,

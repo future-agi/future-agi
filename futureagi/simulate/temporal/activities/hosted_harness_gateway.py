@@ -47,7 +47,7 @@ async def _run_db_unshared(fn, /, *args, **kwargs):
     return await sync_to_async(_call, thread_sensitive=False)()
 
 
-def _consume_background_launch_exception(task: asyncio.Task[tuple[str, bool]]) -> None:
+def _consume_background_launch_exception(task: asyncio.Task[HostedHarnessLaunchOutput]) -> None:
     if task.cancelled():
         return
     exc = task.exception()
@@ -149,6 +149,7 @@ async def launch_hosted_harness_job(
     input: HostedHarnessGatewayInput,
 ) -> HostedHarnessLaunchOutput:
     from simulate.models import HostedHarnessAttempt, HostedHarnessJob
+    from simulate.services.harness_versioning.assembly import CertifyWaitRequired
     from simulate.services.hosted_harness import HostedHarnessError, LaunchStopped
     from simulate.services.hosted_harness_gateway import (
         HostedHarnessGateway,
@@ -156,7 +157,7 @@ async def launch_hosted_harness_job(
         launch_cancellation_scope,
     )
 
-    def _launch(cancel_event: threading.Event) -> tuple[str, bool]:
+    def _launch(cancel_event: threading.Event) -> HostedHarnessLaunchOutput:
         job = HostedHarnessJob.no_workspace_objects.select_related("organization").get(
             id=input.job_id
         )
@@ -165,11 +166,13 @@ async def launch_hosted_harness_job(
                 attempt = HostedHarnessGateway().launch(
                     job, endpoint_base_url=input.endpoint_base_url
                 )
+        except CertifyWaitRequired as wait:
+            return HostedHarnessLaunchOutput(wait_seconds=wait.wait_seconds)
         except LaunchCancelledError:
-            return "", True
+            return HostedHarnessLaunchOutput(attempt_id="", canceled=True)
         except LaunchStopped:
             if cancel_event.is_set() or _is_job_cancel_requested(input.job_id):
-                return "", True
+                return HostedHarnessLaunchOutput(attempt_id="", canceled=True)
             raise
         except Exception:
             if cancel_event.is_set() or _is_job_cancel_requested(input.job_id):
@@ -184,7 +187,9 @@ async def launch_hosted_harness_job(
                     .values_list("id", flat=True)
                     .first()
                 )
-                return str(current_attempt_id or ""), True
+                return HostedHarnessLaunchOutput(
+                    attempt_id=str(current_attempt_id or ""), canceled=True
+                )
             raise
         canceled = (
             attempt.state == HostedHarnessAttempt.State.CANCELED
@@ -192,7 +197,9 @@ async def launch_hosted_harness_job(
             or attempt.job.cancel_requested_at is not None
             or cancel_event.is_set()
         )
-        return str(attempt.id), canceled
+        return HostedHarnessLaunchOutput(
+            attempt_id=str(attempt.id), canceled=canceled
+        )
 
     cancel_event = threading.Event()
     stop_watcher = threading.Event()
@@ -221,10 +228,17 @@ async def launch_hosted_harness_job(
                 return_when=asyncio.FIRST_COMPLETED,
             )
             if launch_task in done:
-                attempt_id, canceled = launch_task.result()
+                launch_result = launch_task.result()
+                if launch_result.attempt_id is None and not (
+                    launch_result.canceled or cancel_event.is_set()
+                ):
+                    return HostedHarnessLaunchOutput(
+                        wait_seconds=launch_result.wait_seconds
+                    )
                 return HostedHarnessLaunchOutput(
-                    attempt_id=attempt_id,
-                    canceled=canceled or cancel_event.is_set(),
+                    attempt_id=launch_result.attempt_id or "",
+                    canceled=launch_result.canceled or cancel_event.is_set(),
+                    wait_seconds=launch_result.wait_seconds,
                 )
             if heartbeat_task is not None and heartbeat_task in done:
                 try:
@@ -267,11 +281,13 @@ async def launch_hosted_harness_job(
                 )
         cancel_event.set()
         try:
-            attempt_id, _ = await asyncio.wait_for(
+            launch_result = await asyncio.wait_for(
                 asyncio.shield(launch_task),
                 timeout=_LAUNCH_CANCEL_UNWIND_SECONDS,
             )
-            return HostedHarnessLaunchOutput(attempt_id=attempt_id, canceled=True)
+            return HostedHarnessLaunchOutput(
+                attempt_id=launch_result.attempt_id or "", canceled=True
+            )
         except TimeoutError:
             launch_task.add_done_callback(_consume_background_launch_exception)
             return HostedHarnessLaunchOutput(attempt_id="", canceled=True)
@@ -351,6 +367,9 @@ async def record_hosted_harness_launch_failure(
     from django.db.models import Q
 
     from simulate.models import CallExecution, HostedHarnessJob
+    from simulate.services.harness_versioning.assembly import (
+        release_certify_claim_best_effort,
+    )
     from simulate.services.hosted_harness import project_terminal_job_onto_run
 
     def _fail(job: HostedHarnessJob) -> HostedHarnessLaunchRecoveryOutput:
@@ -393,6 +412,7 @@ async def record_hosted_harness_launch_failure(
                     CallExecution.CallStatus.ONGOING,
                 ),
             ).update(error_message=job.failure["message"])
+        release_certify_claim_best_effort(job)
         project_terminal_job_onto_run(job, job.terminal_at)
         return HostedHarnessLaunchRecoveryOutput(state=job.state)
 
