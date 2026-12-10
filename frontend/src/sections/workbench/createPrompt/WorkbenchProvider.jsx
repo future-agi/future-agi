@@ -725,15 +725,16 @@ const WorkbenchProvider = ({ children }) => {
                 reject,
                 buildRejection: (reason) => ({ version, error: reason }),
               });
-              // Any other close also settles the version (a no-op once it
-              // completed); the run is not sent again.
-              if (!handled) {
-                setLoadingStatusByIndex(versionIndex, false);
-                reject({
-                  version,
-                  error: "Connection closed before the run finished",
-                });
-              }
+              if (handled) return;
+              // Any other close also settles this version, so its spinner
+              // stops and Promise.allSettled does not wait on it. The run is
+              // not sent again. A version that already completed keeps its
+              // result: rejecting a settled promise does nothing.
+              setLoadingStatusByIndex(versionIndex, false);
+              reject({
+                version,
+                error: "Connection closed before the run finished",
+              });
             },
           });
           activeSocketsRef.current[`compare-${versionIndex}`] = socket;

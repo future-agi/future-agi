@@ -11,13 +11,11 @@ import logger from "src/utils/logger";
 
 const RECONNECT_BASE_DELAY = 1000;
 const MAX_RECONNECT_DELAY = 30000;
+// A socket that stayed open this long before it closed was a working
+// connection, so the next reconnect starts again from the base delay.
+const STABLE_CONNECTION_MS = 10000;
 
-// An open socket that lasts this long resets the reconnect back-off.
-const STABLE_OPEN_MS = 10000;
-
-// Exponential backoff, capped. Token rejections back off on their own count:
-// the server accepts the handshake before it checks the token, so "open"
-// alone does not mean the token was accepted.
+// Exponential back-off, capped.
 const backoffDelay = (attempt) =>
   Math.min(RECONNECT_BASE_DELAY * 2 ** attempt, MAX_RECONNECT_DELAY);
 
@@ -25,6 +23,8 @@ const backoffDelay = (attempt) =>
  * Opens a dedicated WebSocket to `ws/simulation-updates/` for the given
  * testId and invokes `onUpdate` whenever a `simulation_update` message
  * arrives.  Auto-reconnects on close with exponential back-off.
+ *
+ * The access token travels in the subprotocol offer, never in the URL.
  *
  * Usage:
  *   useSimulationSocket(testId, () => refreshGrid());
@@ -35,16 +35,13 @@ export const useSimulationSocket = (testId, onUpdate) => {
   const onUpdateRef = useRef(onUpdate);
   onUpdateRef.current = onUpdate;
   const retriesRef = useRef(0);
-  // When the current socket opened; a socket that stays open this long
-  // counts as a good connection for the back-off.
-  const openedAtRef = useRef(null);
   const timerRef = useRef(null);
   // Track whether the hook is still mounted
   const mountedRef = useRef(true);
   const connectRef = useRef(null);
   const contextTokenRef = useRef(null);
   const authFailuresRef = useRef(0);
-  // Each socket gets an id; a token refresh only acts for the socket whose
+  // Every socket gets an id. A token refresh acts only for the socket whose
   // rejection started it, and only while no newer socket has been opened.
   const socketIdRef = useRef(0);
   const refreshingRef = useRef(null);
@@ -58,9 +55,9 @@ export const useSimulationSocket = (testId, onUpdate) => {
     }, delay);
   }, []);
 
-  // After the server rejects a token, make sure the next attempt carries a
-  // current one before reconnecting.
-  const refreshTokenThenReconnect = useCallback(
+  // After the server rejects the token, get a current one before the next
+  // attempt, then reconnect with the back-off for the rejection count.
+  const refreshThenReconnect = useCallback(
     async (rejectedToken, socketId) => {
       if (refreshingRef.current === socketId) return;
 
@@ -77,17 +74,16 @@ export const useSimulationSocket = (testId, onUpdate) => {
         if (refreshingRef.current === socketId) refreshingRef.current = null;
       }
 
-      // A newer socket was opened while refreshing (for example after a
-      // test switch); its own close decides whether to reconnect.
+      // A newer socket was opened, or the hook switched tests or unmounted,
+      // while the refresh ran; this refresh no longer decides anything.
       if (socketIdRef.current !== socketId) return;
 
       if (!canRetry) {
-        // Nothing to refresh with; a new sign-in brings a new token.
+        // There is nothing to refresh with; wait for a new sign-in.
         authFailuresRef.current = MAX_AUTH_FAILURES;
         return;
       }
 
-      // Unmounted, or the hook already reconnected while refreshing.
       if (!mountedRef.current || socketRef.current) return;
       scheduleReconnect(backoffDelay(authFailuresRef.current - 1));
     },
@@ -95,18 +91,17 @@ export const useSimulationSocket = (testId, onUpdate) => {
   );
 
   const connect = useCallback(() => {
+    // The auth context decides whether there is a session. The stored token
+    // is the one the REST client keeps current, so the socket sends that one.
     const contextToken = user?.accessToken;
+    if (!contextToken || !testId) return;
     if (contextTokenRef.current !== contextToken) {
-      // A new sign-in gets a fresh budget of token rejections.
+      // A new sign-in starts with a full budget of token rejections.
       authFailuresRef.current = 0;
       contextTokenRef.current = contextToken;
     }
-    // The REST client refreshes the stored token without updating the auth
-    // context, so each attempt, including a reconnect, reads the current one.
-    const token = getCurrentAccessToken(contextToken);
-    if (!token || !testId) return;
 
-    // The server keeps rejecting the token; only a new token reconnects.
+    // The server kept rejecting the token; only a new token reconnects.
     if (authFailuresRef.current >= MAX_AUTH_FAILURES) return;
 
     // Don't open a second socket if one is already connecting/open
@@ -118,23 +113,23 @@ export const useSimulationSocket = (testId, onUpdate) => {
       return;
     }
 
-    // The token travels in the subprotocol offer, never in the URL.
+    const token = getCurrentAccessToken(contextToken);
     const ws = openAuthenticatedSocket("/ws/simulation-updates/", token, {
       test_id: testId,
     });
     socketIdRef.current += 1;
     const socketId = socketIdRef.current;
     socketRef.current = ws;
+    let openedAt = null;
 
     ws.onopen = () => {
-      // The server can accept only to deliver a close code (1011 when it
-      // cannot check the sign-in), so opening alone does not reset the
-      // back-off. A server frame, or staying open STABLE_OPEN_MS, does.
-      openedAtRef.current = Date.now();
+      // The server can accept the handshake and then close with a code, so
+      // opening alone leaves the back-off as it is.
+      openedAt = Date.now();
     };
 
     ws.onmessage = (event) => {
-      // A server frame means the token was accepted.
+      // A server message shows the token was accepted.
       retriesRef.current = 0;
       authFailuresRef.current = 0;
       try {
@@ -152,19 +147,23 @@ export const useSimulationSocket = (testId, onUpdate) => {
     };
 
     ws.onclose = (event) => {
-      // Only act if this is still the current socket — prevents stale
-      // sockets (e.g. from React StrictMode double-mount) from wiping
-      // the ref or triggering spurious reconnects.
+      // Only act if this is still the current socket. A replaced socket (for
+      // example after a React StrictMode double-mount or a test switch) must
+      // not clear the ref or schedule a reconnect.
       if (socketRef.current !== ws) return;
       socketRef.current = null;
+      if (!mountedRef.current) return;
 
-      // Auth-related errors → do NOT retry
+      // Auth-related errors: do NOT retry
       if ([4001, 4401, 4403, 1008].includes(event.code)) {
         logger.warn("WebSocket auth/policy error:", event.code);
         return;
       }
 
-      if (!mountedRef.current) return;
+      // A connection that stayed open long enough was working.
+      if (openedAt !== null && Date.now() - openedAt >= STABLE_CONNECTION_MS) {
+        retriesRef.current = 0;
+      }
 
       if (event.code === AUTH_REJECTED_CLOSE_CODE) {
         authFailuresRef.current += 1;
@@ -172,21 +171,14 @@ export const useSimulationSocket = (testId, onUpdate) => {
           logger.warn("Simulation WebSocket token rejected; not reconnecting");
           return;
         }
-        refreshTokenThenReconnect(token, socketId);
+        refreshThenReconnect(token, socketId);
         return;
       }
 
-      if (
-        openedAtRef.current !== null &&
-        Date.now() - openedAtRef.current >= STABLE_OPEN_MS
-      ) {
-        retriesRef.current = 0;
-      }
-      openedAtRef.current = null;
       scheduleReconnect(backoffDelay(retriesRef.current));
       retriesRef.current += 1;
     };
-  }, [user?.accessToken, testId, scheduleReconnect, refreshTokenThenReconnect]);
+  }, [user?.accessToken, testId, scheduleReconnect, refreshThenReconnect]);
 
   useEffect(() => {
     connectRef.current = connect;
@@ -194,13 +186,13 @@ export const useSimulationSocket = (testId, onUpdate) => {
     connect();
     return () => {
       mountedRef.current = false;
-      // An in-flight token refresh belongs to this socket only.
-      socketIdRef.current += 1;
-      // Retry budgets belong to this test and token; the next effect starts
-      // over.
-      authFailuresRef.current = 0;
-      retriesRef.current = 0;
       clearTimeout(timerRef.current);
+      timerRef.current = null;
+      // A refresh still running belongs to the old socket; invalidate it.
+      socketIdRef.current += 1;
+      refreshingRef.current = null;
+      retriesRef.current = 0;
+      authFailuresRef.current = 0;
       if (socketRef.current) {
         socketRef.current.close();
         socketRef.current = null;
