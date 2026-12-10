@@ -107,7 +107,7 @@ test(
     // Check 2: the bound row, read through the environment's own run test.
     const bound = await probe.pg<{ name: string }>(
       `SELECT t.name FROM simulate_eval_config c
-         JOIN eval_settings t ON t.id = c.eval_template_id
+         JOIN model_hub_evaltemplate t ON t.id = c.eval_template_id
          JOIN simulate_hosted_harness_job j ON j.run_test_id = c.run_test_id
         WHERE j.id = $1 AND j.organization_id = $2 AND c.deleted = false`,
       [env, actor.organizationId]);
