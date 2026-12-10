@@ -142,19 +142,75 @@ describe("reportColorOrder", () => {
   });
 
   it.each(["pending", "running", "failed"])(
-    "keeps the latest completed slots while the next run is %s",
+    "keeps the latest completed run first while a newer run is %s",
     (status) => {
-      const next = run("r3", "2026-10-03", [["p", "Partial", 60]], { status });
-      expect(
-        reportColorOrder({
-          ...detail,
-          latest_run: next,
-          runs: [next, latest, oldest],
-        }),
-      ).toEqual(["y", "w", "x"]);
-      expect(railSegments({ ...listItem, latest_run: next })).toEqual([]);
+      // The newer run has counts: a category of its own, and X, both larger
+      // than anything completed.
+      const newer = run(
+        "r3",
+        "2026-10-03",
+        [
+          ["p", "P", 90],
+          ["x", "X", 80],
+        ],
+        { status },
+      );
+      const config = {
+        ...detail,
+        latest_run: newer,
+        runs: [newer, latest, oldest],
+      };
+      expect(reportColorOrder(config)).toEqual(["y", "w", "x"]);
+      expect(reportColorOrder(config)).toEqual(reportColorOrder(detail));
     },
   );
+
+  it("gives saved categories their saved slots, and otherwise counts completed runs only", () => {
+    // A failed run between the two completed ones, with counts.
+    const failed = run(
+      "r1b",
+      "2026-10-01T12:00:00Z",
+      [
+        ["q", "Q", 70],
+        ["y", "Y", 60],
+      ],
+      { status: "failed" },
+    );
+    const runs = [latest, failed, oldest];
+    expect(reportColorOrder({ ...detail, runs })).toEqual(["y", "w", "x"]);
+    const taxonomy = {
+      tops: [
+        { id: "w", name: "W" },
+        { id: "x", name: "X" },
+      ],
+    };
+    expect(
+      reportColorOrder({ ...detail, taxonomy, runs }).slice(0, 2),
+    ).toEqual(["w", "x"]);
+  });
+
+  it("breaks count ties by name, in the latest run and in older ones", () => {
+    const newest = run("r3", "2026-10-03", [
+      ["z", "Zed", 5],
+      ["a", "Ant", 5],
+    ]);
+    const middle = run("r2", "2026-10-02", [
+      ["n", "Newt", 4],
+      ["m", "Moth", 4],
+    ]);
+    const first = run("r1", "2026-10-01", [
+      ["y", "Yak", 3],
+      ["b", "Bee", 3],
+    ]);
+    // The latest run leads; what only older runs have follows, oldest first.
+    expect(
+      reportColorOrder({
+        taxonomy: {},
+        latest_run: newest,
+        runs: [newest, middle, first],
+      }),
+    ).toEqual(["a", "z", "b", "y", "m", "n"]);
+  });
 
   it("keeps the order of a report with saved categories as it was", () => {
     const taxonomy = {
@@ -197,28 +253,61 @@ describe("railSegments", () => {
     ]);
   });
 
-  it("keeps the first slots visible when tied topics exceed the legend", () => {
-    const tied = [..."GFEDCBA"].map((id) => [id, id, 1]);
-    const latest = run("r1", "2026-10-01", tied);
-    const segments = railSegments({ latest_run: latest }, { max: 6 });
-    expect(segments.map((s) => s.id)).toEqual([..."ABCDE", OTHER_ID]);
-    expect(segments.at(-1).count).toBe(2);
-    expect(segments.at(-1).members.map((item) => item.id)).toEqual(["F", "G"]);
-  });
-
-  it("keeps the saved categories' first slots visible when tied topics exceed the legend", () => {
-    const taxonomy = { tops: [..."ABCDEFG"].map((id) => ({ id, name: id })) };
-    const tied = [..."GFEDCBA"].map((id) => [id, id, 1]);
-    const latest = run("r1", "2026-10-01", tied);
-    const segments = railSegments({ taxonomy, latest_run: latest }, { max: 6 });
-    expect(segments.map((s) => s.id)).toEqual([..."ABCDE", OTHER_ID]);
-    expect(segments[0].color).toBe(CATEGORY_PALETTE.light[0]);
-    expect(segments.at(-1).members.map((item) => item.id)).toEqual(["F", "G"]);
-  });
-
-  it("draws nothing when there is no run", () => {
+  it("draws nothing until the latest run is complete", () => {
+    // Each unfinished run has counts, so only its status keeps the bar empty.
+    ["pending", "running", "failed"].forEach((status) => {
+      const unfinished = run(
+        "r3",
+        "2026-10-03",
+        [
+          ["y", "Y", 50],
+          ["x", "X", 5],
+        ],
+        { status },
+      );
+      expect(railSegments({ taxonomy: {}, latest_run: unfinished })).toEqual(
+        [],
+      );
+    });
     expect(railSegments({ latest_run: null })).toEqual([]);
   });
+
+  it.each([
+    ["no saved categories", undefined, ["a", "b", "c", "d", "e"]],
+    [
+      "saved categories",
+      ["d", "a", "g", "b", "e", "c", "f"],
+      ["d", "a", "g", "b", "e"],
+    ],
+  ])(
+    "shows the topics the report colours first when counts tie, with %s",
+    (_, saved, shown) => {
+      // Seven topics as common as each other, listed G to A, on a card
+      // legend of six entries.
+      const tied = run(
+        "r1",
+        "2026-10-01",
+        ["g", "f", "e", "d", "c", "b", "a"].map((id) => [
+          id,
+          id.toUpperCase(),
+          5,
+        ]),
+      );
+      const config = {
+        taxonomy: saved
+          ? { tops: saved.map((id) => ({ id, name: id.toUpperCase() })) }
+          : {},
+        latest_run: tied,
+      };
+      const segments = railSegments(config, { max: 6 });
+      expect(reportColorOrder(config).slice(0, 5)).toEqual(shown);
+      expect(segments.map((s) => s.id)).toEqual([...shown, OTHER_ID]);
+      segments.slice(0, 4).forEach((segment, slot) => {
+        expect(segment.color).toBe(CATEGORY_PALETTE.light[slot]);
+      });
+      expect(segments.at(-1).members).toHaveLength(2);
+    },
+  );
 });
 
 describe("buildSegments", () => {
