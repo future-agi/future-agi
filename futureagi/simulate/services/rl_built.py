@@ -312,14 +312,8 @@ def remember_unserved(
         )
 
 
-def unserved(lock: HarnessLockedVersion) -> Mapping[str, str]:
-    """The scenarios of this lock and bundle that cannot be served, with why.
-
-    Reads Redis first (so live sandbox ``remember_unserved`` reports win), then the lock's
-    persisted ``rl_unserved`` (when matching the active ``bundle_digest``), and finally the
-    READY ``HarnessAssembledBundle.rl_certify_data`` (warming only Redis; never writes DB on
-    GET and never reads archives).
-    """
+def _resolve_unserved(lock: HarnessLockedVersion) -> dict[str, str] | None:
+    """Return unserved scenarios for the active bundle if recorded, else ``None``."""
     digest, data = active_bundle_identity(lock)
     cached = cache.get(_unserved_key(lock, digest))
     if isinstance(cached, dict):
@@ -335,7 +329,24 @@ def unserved(lock: HarnessLockedVersion) -> Mapping[str, str]:
         filtered = _filter_unserved_to_lock(lock, data["unserved"])
         cache.set(_unserved_key(lock, digest), filtered, _UNSERVED_SECONDS)
         return filtered
-    return {}
+    return None
+
+
+def unserved_known(lock: HarnessLockedVersion) -> bool:
+    """True when an unserved-scenarios report is recorded for ``lock``'s active bundle."""
+    return _resolve_unserved(lock) is not None
+
+
+def unserved(lock: HarnessLockedVersion) -> Mapping[str, str]:
+    """The scenarios of this lock and bundle that cannot be served, with why.
+
+    Reads Redis first (so live sandbox ``remember_unserved`` reports win), then the lock's
+    persisted ``rl_unserved`` (when matching the active ``bundle_digest``), and finally the
+    READY ``HarnessAssembledBundle.rl_certify_data`` (warming only Redis; never writes DB on
+    GET and never reads archives).
+    """
+    resolved = _resolve_unserved(lock)
+    return resolved if resolved is not None else {}
 
 
 def published_tools(lock: HarnessLockedVersion) -> dict[str, Any]:
