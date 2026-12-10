@@ -30,6 +30,8 @@ from model_hub.serializers.scores import ScoreSerializer
 from model_hub.utils.annotation_queue_helpers import (
     FIELD_MAPPING,
     CollectorSourceCache,
+    _coerce_range_value,
+    duration_from_seconds,
     get_fk_field_name,
     resolve_source_content,
     resolve_source_object,
@@ -1483,6 +1485,26 @@ AUTOMATION_RULE_RULES_SCHEMA = {
 }
 
 
+# Rule field IDs whose value is a number of seconds (see FIELD_MAPPING).
+_DURATION_RULE_FIELDS = frozenset({"duration", "duration_seconds"})
+
+
+def _refuse_unusable_duration(value, op, index):
+    """Refuse a duration value the rule evaluator cannot use: text that is not
+    a number, inf/nan, or a duration too long for a timedelta."""
+    if op in ("between", "not_between"):
+        values = _coerce_range_value(value)
+    else:
+        values = (value,)
+    try:
+        for seconds in values:
+            duration_from_seconds(seconds)
+    except (ValueError, TypeError, OverflowError):
+        raise serializers.ValidationError(
+            f"rules[{index}].value must be a finite number of seconds."
+        ) from None
+
+
 class AutomationRuleRulesField(serializers.JSONField):
     class Meta:
         swagger_schema_fields = AUTOMATION_RULE_RULES_SCHEMA
@@ -1511,6 +1533,11 @@ class AutomationRuleRulesField(serializers.JSONField):
 
             cleaned_rule = {"field": field, "op": op}
             if "value" in rule:
+                if field in _DURATION_RULE_FIELDS and op not in (
+                    "is_null",
+                    "is_not_null",
+                ):
+                    _refuse_unusable_duration(rule["value"], op, index)
                 cleaned_rule["value"] = rule["value"]
             cleaned.append(cleaned_rule)
         return cleaned
