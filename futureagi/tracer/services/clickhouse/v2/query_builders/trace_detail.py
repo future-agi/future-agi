@@ -358,9 +358,14 @@ def retrieve_trace_detail_ch(
     from tracer.models.custom_eval_config import CustomEvalConfig
     from tracer.models.project import Project
     from tracer.models.trace import Trace
+    from tracer.services.clickhouse.v2.saved_tags_writer import (
+        ENTITY_SPAN,
+        ENTITY_TRACE,
+    )
     from tracer.services.clickhouse.v2.trace_detail_reads import (
         MAX_TRACE_DETAIL_EVAL_CONFIGS,
         TraceDetailNotFound,
+        read_saved_tags,
         read_trace_detail,
     )
     from tracer.views.trace import _project_workspace_scope_q
@@ -447,6 +452,25 @@ def retrieve_trace_detail_ch(
         raise
     trace_data = view.get_serializer(trace).data if trace is not None else None
 
+    # Tags saved through Observe replace the ingested tags, for a trace with a
+    # Postgres row and for a collector-only one alike. An explicit empty saved
+    # list shows no tags.
+    saved_trace_tags = read_saved_tags(
+        analytics=analytics,
+        project_id=project_id,
+        entity_type=ENTITY_TRACE,
+        entity_ids=[str(trace_id)],
+    ).get(str(trace_id))
+    saved_span_tags = read_saved_tags(
+        analytics=analytics,
+        project_id=project_id,
+        entity_type=ENTITY_SPAN,
+        entity_ids=[str(row.get("id", "")) for row in span_rows],
+    )
+    if trace_data is not None and saved_trace_tags is not None:
+        trace_data["tags"] = saved_trace_tags
+    ingested_span_tags: dict[str, Any] = {}
+
     # Build span tree
     span_map = {}  # id -> span data
     root_spans = []
@@ -494,6 +518,7 @@ def retrieve_trace_detail_ch(
             if row.get("custom_eval_config_id")
             else None
         )
+        ingested_span_tags[span_id] = _parse_json(row.get("tags"), default=[])
         span_data = {
             "id": span_id,
             "project": project_id,
@@ -528,7 +553,7 @@ def retrieve_trace_detail_ch(
             ),
             "status": row.get("status"),
             "status_message": row.get("status_message"),
-            "tags": _parse_json(row.get("tags"), default=[]),
+            "tags": saved_span_tags.get(span_id, ingested_span_tags[span_id]),
             "metadata": metadata,
             "span_events": _parse_json(row.get("span_events"), default=[]),
             "provider": provider,
@@ -841,7 +866,11 @@ def retrieve_trace_detail_ch(
             "error": summary["error_count"] > 0,
             "session": session_id,
             "external_id": None,
-            "tags": root_obs.get("tags") or [],
+            "tags": (
+                saved_trace_tags
+                if saved_trace_tags is not None
+                else ingested_span_tags.get(str(root_obs.get("id"))) or []
+            ),
         }
 
     result: TraceDetail = {

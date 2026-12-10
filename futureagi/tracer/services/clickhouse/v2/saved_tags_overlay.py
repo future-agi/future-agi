@@ -21,6 +21,28 @@ from typing import Any
 from tracer.services.clickhouse.v2.saved_tags_writer import ENTITY_TYPES
 
 
+def saved_tags_select_sql(
+    *, project_predicate: str, entity_type_sql: str, entity_filter: str = ""
+) -> str:
+    """The latest-live-row SELECT shared by every reader.
+
+    Returns ``entity_id, latest_tags, latest_is_deleted, project_id`` for each
+    entity with a live saved row. ``project_predicate`` is the caller's project
+    scope on ``project_id``, ``entity_type_sql`` a SQL literal or parameter for
+    the entity type and ``entity_filter`` an optional ``" AND ..."`` fragment
+    that bounds ``entity_id``."""
+    return (
+        "SELECT entity_id, argMax(tags, version) AS latest_tags,"
+        " argMax(is_deleted, version) AS latest_is_deleted, project_id"
+        " FROM saved_tags"
+        f" WHERE {project_predicate}"
+        f" AND entity_type = {entity_type_sql}"
+        f"{entity_filter}"
+        " GROUP BY project_id, entity_id"
+        " HAVING latest_is_deleted = 0"
+    )
+
+
 def build_saved_tags_query(
     *, project_id: Any, entity_type: str, entity_ids: Iterable[Any]
 ) -> tuple[str, dict[str, Any]]:
@@ -33,15 +55,10 @@ def build_saved_tags_query(
     if entity_type not in ENTITY_TYPES:
         raise ValueError(f"unknown entity_type {entity_type!r}")
     ids = tuple(dict.fromkeys(str(entity_id) for entity_id in entity_ids))
-    sql = (
-        "SELECT entity_id, argMax(tags, version) AS latest_tags,"
-        " argMax(is_deleted, version) AS latest_is_deleted"
-        " FROM saved_tags"
-        " WHERE project_id = %(saved_project_id)s"
-        " AND entity_type = %(saved_entity_type)s"
-        " AND entity_id IN %(saved_entity_ids)s"
-        " GROUP BY entity_id"
-        " HAVING latest_is_deleted = 0"
+    sql = saved_tags_select_sql(
+        project_predicate="project_id = %(saved_project_id)s",
+        entity_type_sql="%(saved_entity_type)s",
+        entity_filter=" AND entity_id IN %(saved_entity_ids)s",
     )
     params = {
         "saved_project_id": str(project_id),
