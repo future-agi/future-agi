@@ -44,6 +44,7 @@ from accounts.serializers.contracts import (
 )
 from accounts.serializers.user import UserOnboardingSerializer
 from accounts.services.simulate_access import restrict_simulate_to_environments
+from accounts.throttles import TokenRefreshRateThrottle
 
 # from accounts.user_onboard import upload_demo_dataset
 from accounts.utils import record_hubspot_login
@@ -449,6 +450,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
 class CustomTokenRefreshView(APIView):
     _gm = GeneralMethods()
     permission_classes = [AllowAny]
+    throttle_classes = [TokenRefreshRateThrottle]
 
     @validated_request(
         request_serializer=TokenRefreshRequestSerializer,
