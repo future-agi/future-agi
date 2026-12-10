@@ -848,6 +848,11 @@ def test_public_dashboard_read_refuses_skill_evidence_key_before_any_snapshot(
         {"metrics": [{"attribute_key": "fi.skill.files_read.sha256"}]},
         {"metrics": [{"filters": [{"column_id": "fi.skill.files_read.name"}]}]},
         {"metrics": [{"filters": [{"metric_name": "fi.skill.files_read.name"}]}]},
+        # An unknown system metric is read as the attribute it names.
+        {"metrics": [{"name": "fi.skill.files_read.size"}]},
+        {"metrics": [{"name": "fi", "type": "system_metric"}]},
+        {"metrics": [{"id": "fi.skill.files_read.size", "type": "system_metric"}]},
+        {"metrics": [{"name": "FI.Skill.Files_Read.size", "type": "system_metric"}]},
     ],
 )
 def test_dashboard_query_refusal_covers_every_key_position_and_filter_shape(
@@ -866,6 +871,11 @@ def test_dashboard_query_refusal_covers_every_key_position_and_filter_shape(
         {"filters": [{"column_id": "fi.skill.load.name"}]},
         {"metrics": [{"attribute_key": "fi.skill.files_reader"}]},
         {"metrics": [{"filters": [{"column_id": "latency"}]}]},
+        {"metrics": [{"name": "latency", "type": "system_metric"}]},
+        {"metrics": [{"name": SKILL_EVIDENCE_NEIGHBOUR_KEY}]},
+        # Eval and annotation metric names are identifiers, not attribute keys.
+        {"metrics": [{"name": "fi", "type": "eval_metric"}]},
+        {"metrics": [{"name": "fi.skill", "type": "annotation_metric"}]},
     ],
 )
 def test_dashboard_query_refusal_leaves_neighbouring_keys_alone(query_config):

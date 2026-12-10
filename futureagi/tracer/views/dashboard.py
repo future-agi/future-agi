@@ -327,6 +327,13 @@ def _dashboard_query_attribute_keys(query_config: Any) -> Iterator[Any]:
         if not isinstance(metric, dict):
             continue
         yield metric.get("attribute_key")
+        if metric.get("type", "system_metric") == "system_metric":
+            # An unknown system metric is read as the span attribute it names,
+            # after the builder lowercases it.
+            for name in (metric.get("id"), metric.get("name")):
+                yield name
+                if isinstance(name, str):
+                    yield name.lower()
         metric_filters = metric.get("filters")
         if isinstance(metric_filters, list):
             filters.extend(metric_filters)
