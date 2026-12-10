@@ -16,7 +16,7 @@ from django.test.utils import CaptureQueriesContext
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
-from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.models.workspace import Workspace
 from evaluations.engine import instance as instance_module
 from evaluations.engine.instance import resolve_version
 from evaluations.engine.runner import EvalResult
@@ -70,6 +70,8 @@ def _add_owner_membership(org, workspace, user):
     """The Owner membership and default-workspace seat the product gives the
     user who creates an organization, as the root conftest ``user`` fixture
     does. A view reads the request's workspace scope through them."""
+    from accounts.models.workspace import WorkspaceMembership
+
     membership, _ = OrganizationMembership.no_workspace_objects.get_or_create(
         user=user,
         organization=org,
