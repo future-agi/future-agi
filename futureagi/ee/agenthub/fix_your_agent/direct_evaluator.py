@@ -28,6 +28,10 @@ from model_hub.utils.scoring import score_eval_output
 logger = structlog.get_logger(__name__)
 
 
+class ExecutionModelCallFailed(Exception):
+    """The execution model call failed, so there is no output to grade."""
+
+
 def _not_measured_reason(entry: dict[str, Any]) -> str:
     return f"Not measured: {entry['eval']} ({entry['reason']})"
 
@@ -213,7 +217,10 @@ class DirectEvaluator:
                 if filled_prompt
                 else "(empty)",
             )
-            llm_output = await self._call_llm_async(filled_prompt)
+            try:
+                llm_output = await self._call_llm_async(filled_prompt)
+            except ExecutionModelCallFailed as failed:
+                return self._row_not_measured(input_data, failed)
 
             loop = asyncio.get_event_loop()
             # One (score, reason) pair per eval config, in order: the stored
@@ -396,6 +403,8 @@ class DirectEvaluator:
                 seed=47,
                 model=self.execution_model,
                 messages=[{"role": "user", "content": prompt}],
+                # Reasoning models reject a fixed temperature or seed.
+                drop_params=True,
             )
             output = response.choices[0].message.content
             logger.info(
@@ -403,9 +412,14 @@ class DirectEvaluator:
                 output_len=len(output) if output else 0,
             )
             return output
+        except EvaluationDenied:
+            raise
         except Exception as e:
             logger.error(f"LLM call failed: {e}", exc_info=True)
-            return f"Error: {e}"
+            # Error text must never be graded as if the model had said it.
+            raise ExecutionModelCallFailed(
+                f"model call failed: {type(e).__name__}: {e}"
+            ) from e
 
     def _run_eval_with_config(
         self,
