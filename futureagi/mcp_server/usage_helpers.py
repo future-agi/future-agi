@@ -1,5 +1,6 @@
 """Shared helpers for MCP usage tracking (used by both transport.py and mcp_app.py)."""
 
+import hashlib
 import json
 import uuid
 
@@ -160,6 +161,11 @@ class _UUIDEncoder(json.JSONEncoder):
 
 REDACTED = "[Filtered]"
 
+# The tool-argument check in the executor starts its error text with this.
+ARGUMENT_ERROR_PREFIX = "Invalid tool arguments: "
+# Tools whose ``files`` argument carries whole file texts.
+FILE_TEXT_TOOLS = frozenset({"publish_skill"})
+
 
 def _param_name(key: object) -> str:
     return str(key).lower().replace("-", "_")
@@ -245,6 +251,42 @@ def _sanitize_params(params):
     return redact_params(json.loads(json.dumps(params, cls=_UUIDEncoder)))
 
 
+def _file_summary(item: object) -> object:
+    """A file argument reduced to its path, size and sha256."""
+    if not isinstance(item, dict):
+        return REDACTED
+    path = item.get("path")
+    summary: dict[str, object] = {"path": path if isinstance(path, str) else REDACTED}
+    content = item.get("content")
+    if isinstance(content, str):
+        data = content.encode("utf-8", "surrogatepass")
+        summary["size_bytes"] = len(data)
+        summary["sha256"] = hashlib.sha256(data).hexdigest()
+    return summary
+
+
+def _keep_file_digests_only(tool_name: str, params: object) -> object:
+    """Drop the text of the files a publishing tool was called with.
+
+    The usage record is an audit log, not a copy of the skill. Text that a
+    secret warning flagged would otherwise be stored verbatim. Dry runs send the
+    same files, so they are covered too.
+    """
+    if tool_name not in FILE_TEXT_TOOLS or not isinstance(params, dict):
+        return params
+    files = params.get("files")
+    if files is None:
+        return params
+    return {
+        **params,
+        "files": (
+            [_file_summary(item) for item in files]
+            if isinstance(files, list)
+            else REDACTED
+        ),
+    }
+
+
 def record_usage(session, tool_name, tool_group, params, status, error_msg, latency_ms):
     """Record a tool call in MCPUsageRecord."""
     sanitized = _sanitize_params(params)
@@ -256,6 +298,13 @@ def record_usage(session, tool_name, tool_group, params, status, error_msg, late
         error_msg = (
             "Tool call failed; credential-bearing details omitted from audit log."
         )
+    elif (
+        error_msg
+        and tool_name in FILE_TEXT_TOOLS
+        and error_msg.startswith(ARGUMENT_ERROR_PREFIX)
+    ):
+        # Argument validation quotes the offending value, here a file's text.
+        error_msg = "Tool call failed; invalid arguments omitted from audit log."
     MCPUsageRecord.objects.create(
         session=session,
         organization=session.organization,
@@ -263,7 +312,7 @@ def record_usage(session, tool_name, tool_group, params, status, error_msg, late
         user=session.user,
         tool_name=tool_name,
         tool_group=tool_group,
-        request_params=sanitized,
+        request_params=_keep_file_digests_only(tool_name, sanitized),
         response_status=status,
         error_message=error_msg,
         latency_ms=latency_ms,

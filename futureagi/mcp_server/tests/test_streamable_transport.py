@@ -1,3 +1,4 @@
+import hashlib
 import json
 import time
 from contextlib import asynccontextmanager
@@ -630,6 +631,77 @@ async def test_streamable_http_keeps_env_values_out_of_usage_records(
         assert database_url not in stored
         assert '"x"' not in stored
     assert database_url not in connected.content[0].text
+
+
+async def test_streamable_http_keeps_skill_text_out_of_usage_records(
+    protocol_client, user
+):
+    marker = "Quote the customer request back before answering."
+    text = (
+        "---\nname: transport-skill\n"
+        "description: Use when a workspace needs reusable instructions for reviewing a request.\n"
+        f"---\n\n{marker}\n"
+    )
+    files = [{"path": "SKILL.md", "content": text}]
+    async with protocol_client() as client:
+        preview = await client.call_tool(
+            "publish_skill", {"files": files, "dry_run": True}
+        )
+        published = await client.call_tool("publish_skill", {"files": files})
+
+    assert not preview.isError, preview
+    assert preview.structuredContent["action"] == "create"
+    assert not published.isError, published
+    records = await sync_to_async(
+        lambda: list(
+            MCPUsageRecord.objects.filter(
+                session__user=user, tool_name="publish_skill"
+            ).order_by("called_at")
+        )
+    )()
+    assert len(records) == 2
+    for record in records:
+        assert record.request_params["files"] == [
+            {
+                "path": "SKILL.md",
+                "size_bytes": len(text.encode()),
+                "sha256": hashlib.sha256(text.encode()).hexdigest(),
+            }
+        ]
+        assert marker not in json.dumps(record.request_params) + record.error_message
+    assert records[0].request_params["dry_run"] is True
+
+
+async def test_whoami_names_the_workspace_the_credential_publishes_to(
+    protocol_client, oauth_protocol_client, user, workspace
+):
+    """The first-skill playbook compares whoami with the ids it was copied with.
+
+    A key or token bound to a non-default workspace must report that workspace,
+    not the user's default, or the comparison could pass for the wrong one.
+    """
+    from accounts.models.workspace import Workspace
+
+    elsewhere = await sync_to_async(Workspace.objects.create)(
+        name="Playbook workspace",
+        organization=user.organization,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+    assert elsewhere.id != workspace.id
+    for connect, bound in (
+        (protocol_client, {"key_workspace": elsewhere}),
+        (oauth_protocol_client, {"token_workspace": elsewhere}),
+    ):
+        async with connect(**bound) as client:
+            result = await client.call_tool("whoami", {})
+        assert not result.isError, result
+        assert result.structuredContent["organization"]["id"] == str(
+            user.organization.id
+        )
+        assert result.structuredContent["default_workspace_id"] == str(elsewhere.id)
+        assert result.structuredContent["default_workspace_id"] != str(workspace.id)
 
 
 async def test_streamable_http_hands_the_api_key_to_the_executor(

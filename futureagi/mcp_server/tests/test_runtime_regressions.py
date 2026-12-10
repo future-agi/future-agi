@@ -1,3 +1,5 @@
+import hashlib
+import json
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
@@ -159,6 +161,83 @@ def test_usage_still_filters_token_names_with_unexpected_values(mcp_session):
     assert record.request_params["candidate_id"] == "[Filtered]"
     assert record.request_params["access_token"] == "[Filtered]"
     assert "sk-live-secret" not in record.error_message
+
+
+@pytest.mark.django_db
+def test_usage_keeps_only_path_size_and_sha256_of_published_skill_files(mcp_session):
+    from mcp_server.usage_helpers import record_usage
+
+    text = "---\nname: usage-skill\n---\n\nPRIVATE-SKILL-TEXT-MARKER 雪\n"
+    files = [
+        {"path": "SKILL.md", "content": text},
+        {"path": "references/empty.md", "content": ""},
+    ]
+    for dry_run in (True, False):
+        record_usage(
+            mcp_session,
+            "publish_skill",
+            "skills",
+            {"files": files, "dry_run": dry_run, "note": "first version"},
+            "success",
+            "",
+            10,
+        )
+    dry, real = mcp_session.usage_records.order_by("called_at")
+    expected = [
+        {
+            "path": "SKILL.md",
+            "size_bytes": len(text.encode()),
+            "sha256": hashlib.sha256(text.encode()).hexdigest(),
+        },
+        {
+            "path": "references/empty.md",
+            "size_bytes": 0,
+            "sha256": hashlib.sha256(b"").hexdigest(),
+        },
+    ]
+    for record, dry_run in ((dry, True), (real, False)):
+        assert record.request_params["files"] == expected
+        assert record.request_params["dry_run"] is dry_run
+        assert record.request_params["note"] == "first version"
+        assert "PRIVATE-SKILL-TEXT-MARKER" not in json.dumps(record.request_params)
+    assert files[0]["content"] == text
+
+
+@pytest.mark.django_db
+def test_usage_filters_malformed_publish_files_and_argument_errors(mcp_session):
+    from mcp_server.usage_helpers import record_usage
+
+    marker = "PRIVATE-SKILL-TEXT-MARKER"
+    record_usage(
+        mcp_session,
+        "publish_skill",
+        "skills",
+        {"files": marker},
+        "error",
+        f"Invalid tool arguments: '{marker}' is not of type 'array'",
+        10,
+    )
+    record_usage(
+        mcp_session,
+        "publish_skill",
+        "skills",
+        {
+            "files": [
+                marker,
+                {"path": 7, "content": {"text": marker}, "extra": marker},
+            ]
+        },
+        "error",
+        "Review and acknowledge the warnings before publishing.",
+        10,
+    )
+    malformed, odd = mcp_session.usage_records.order_by("called_at")
+    assert malformed.request_params["files"] == "[Filtered]"
+    assert marker not in malformed.error_message
+    assert odd.request_params["files"] == ["[Filtered]", {"path": "[Filtered]"}]
+    assert marker not in json.dumps(odd.request_params)
+    # Errors the publish endpoint raises hold no file text and stay readable.
+    assert odd.error_message == "Review and acknowledge the warnings before publishing."
 
 
 def test_minimal_dataset_request_has_a_valid_model_type():
