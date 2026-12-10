@@ -4007,7 +4007,7 @@ def test_fail_fast_ignores_non_agent_failures_and_single_trainer_failure(
             scenario=executions[idx].source_scenario,
             attempt=attempt,
             attempt_number=1,
-            digest=f"sha256:{idx}" + "a" * 63,
+            digest=f"sha256:{idx:064x}",
             status=status_val,
             body={"status": status_val, "call": call_val, "failure": failure_val},
         )
@@ -4129,8 +4129,12 @@ def test_episodes_page_transcript_uses_prefetch_without_n_plus_one(
     from django.test.utils import CaptureQueriesContext
 
     from simulate.models import CallExecution, CallTranscript, ChatMessageModel
+    from simulate.services.hosted_harness import register_attempt
 
     run = HostedHarnessJob.no_workspace_objects.get(id=_start(trainer).json()["run_id"])
+    attempt = register_attempt(
+        run.id, endpoint_base_url="https://platform.example.com"
+    ).attempt
     execs = list(
         run.scenario_executions.select_related("call_execution").order_by("id")
     )
@@ -4157,7 +4161,19 @@ def test_episodes_page_transcript_uses_prefetch_without_n_plus_one(
             role="assistant",
             content=[{"role": "assistant", "content": f"reply {idx}"}],
         )
+        HostedHarnessReceipt.no_workspace_objects.create(
+            job=run,
+            execution=ex,
+            scenario=ex.source_scenario,
+            attempt=attempt,
+            attempt_number=1,
+            digest=f"sha256:{idx:064x}",
+            status="passed",
+            body={"status": "passed", "call": {"policy_calls": 1}},
+        )
 
+    # Warm up run-level FK caches so q_one and q_many measure only episode queries.
+    rl_runs.episodes_page(run, limit=1, offset=0)
     with CaptureQueriesContext(connection) as q_one:
         page_one = rl_runs.episodes_page(run, limit=1, offset=0)
     with CaptureQueriesContext(connection) as q_many:
@@ -4165,4 +4181,5 @@ def test_episodes_page_transcript_uses_prefetch_without_n_plus_one(
 
     assert len(page_one["episodes"]) == 1
     assert len(page_many["episodes"]) == len(execs)
+    assert all(ep["transcript"] for ep in page_many["episodes"])
     assert len(q_many) == len(q_one)

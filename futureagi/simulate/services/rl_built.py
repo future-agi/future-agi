@@ -228,7 +228,10 @@ def serve_secrets(lock: HarnessLockedVersion) -> dict[str, dict[str, str]]:
     its purpose and value: what a hosted run of the lock's environment resolves for its
     pinned agent (falling back to the environment's default for older locks), by the same
     resolver. Empty when the agent has none."""
-    from simulate.services.harness_agent_versions import version_credential_names
+    from simulate.services.harness_agent_versions import (
+        own_credential_set,
+        version_credential_names,
+    )
     from simulate.services.harness_credentials import agent_version_secret_ref
     from simulate.services.hosted_harness_gateway import PlatformSecretResolver
 
@@ -237,7 +240,7 @@ def serve_secrets(lock: HarnessLockedVersion) -> dict[str, dict[str, str]]:
     resolve_job = job
     if lock.agent_version_id is not None:
         runtime = _agent_runtime(job, agent_version_id=lock.agent_version_id)
-        if runtime is not None:
+        if runtime is not None and own_credential_set(runtime):
             refs = {
                 name: agent_version_secret_ref(name)
                 for name in version_credential_names(runtime)
