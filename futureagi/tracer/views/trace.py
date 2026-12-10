@@ -4781,6 +4781,15 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             resource_marks.get(str(row.get("id"))),
             *(resource_marks.get(str(span.get("id"))) for span in observation_span),
         ]
+        # A span of the trace that is not one of the rows above (another root)
+        # is read too, as one more row with no attributes: the trace detail
+        # reads every span of the trace.
+        gate_ids = {str(row.get("id")), *(str(s.get("id")) for s in observation_span)}
+        for span_id, marks in resource_marks.items():
+            if str(span_id) not in gate_ids:
+                gate_attributes.append({})
+                gate_metadata.append(None)
+                gate_resources.append(marks)
         trace_metadata = trace_row_metadata(trace_id, project_id)
         if trace_metadata is not None:
             # One more row with no attributes, as the trace detail adds it.
