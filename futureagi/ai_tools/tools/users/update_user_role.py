@@ -152,15 +152,23 @@ class UpdateUserRoleTool(BaseTool):
         from accounts.models.user import User
         from accounts.models.workspace import Workspace, WorkspaceMembership
         from accounts.services.organization_access import membership_level
+        from ai_tools.tools.users._membership import org_member_user_ids
         from tfc.constants.levels import Level
 
-        # Even a pending invite here does not expose an account homed elsewhere.
-        # Resolve under the first lock so every check sees the same home and email.
+        # Even a pending invite here does not expose an account that is not a
+        # member here. A member is found through the organization's membership,
+        # whichever organization the account is homed in.
+        # Resolve under the first lock so every check sees the same home and
+        # email. The locking read names the account row alone, so the lock
+        # order stays the account first; membership is checked after it in a
+        # read that locks nothing.
         try:
             target_user = User.objects.select_for_update(no_key=True).get(
-                id=params.user_id, organization=org
+                id=params.user_id
             )
         except User.DoesNotExist:
+            return ToolResult.error("User not found.", error_code="NOT_FOUND")
+        if not org_member_user_ids(org).filter(id=target_user.id).exists():
             return ToolResult.error("User not found.", error_code="NOT_FOUND")
 
         # Prevent changing own role to a lower level
