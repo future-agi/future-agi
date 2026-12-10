@@ -23,7 +23,6 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
-import ContentSkeleton from "src/components/content-skeleton";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
@@ -52,6 +51,8 @@ import ReadyAgentConnectSidebar, {
 import AgentPicker, { useWorldAgents } from "./AgentPicker";
 import { StartCard } from "./startBits";
 import WorldFitReport from "./WorldFitReport";
+import AdaptProgress from "./AdaptProgress";
+import { adaptSteps } from "./adaptSteps";
 import { useAdaptedVersion, useFit } from "./useAgentFit";
 import BuildSourceFields from "../forms/shared/BuildSourceFields";
 import useBuildSources from "../forms/shared/useBuildSources";
@@ -608,19 +609,45 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
   const blocked = !agent
     ? null
     : versionsError && !version
-      ? {
-          error: `Couldn't read the agent's versions: ${errorMessage(versionsError)}`,
-          retry: refetchVersions,
-        }
+      ? { adapting: true }
       : versionLoading
-        ? { loading: "Reading the agent's versions" }
+        ? { adapting: true }
         : !version
           ? { text: "This agent has no version to use yet" }
-          : fitQuery.error
-            ? { error: errorMessage(fitQuery.error), retry: fitQuery.retry }
-            : !fit
-              ? { loading: "Reading your agent's tools" }
+          : !fit
+            ? { adapting: true }
+            : fitQuery.error
+              ? { error: errorMessage(fitQuery.error), retry: fitQuery.retry }
               : null;
+  // While the environment is adapted to the agent: each step as it goes, and the one that
+  // failed and why.
+  const adaptStepsShown = blocked?.adapting
+    ? adaptSteps({
+        version:
+          versionsError && !version
+            ? {
+                failed: `Couldn't read the agent's versions: ${errorMessage(versionsError)}`,
+              }
+            : versionLoading
+              ? "running"
+              : "done",
+        progress: version ? fitQuery.progress : null,
+        fitRunning: Boolean(version) && (fitQuery.running || fitQuery.reading),
+        error:
+          fitQuery.error && !fitQuery.reading
+            ? errorMessage(fitQuery.error)
+            : null,
+      }).map((step) =>
+        // A just-connected code agent's tools are still being read: not a failure yet.
+        fitQuery.reading && step.key === "agent"
+          ? {
+              ...step,
+              state: "running",
+              detail: "Your agent's code is still being read",
+            }
+          : step,
+      )
+    : null;
   const waiting =
     !fit ||
     !fitQuery.counted ||
@@ -709,9 +736,6 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
             {blocked.text}
           </Typography>
         )}
-        {blocked?.loading && (
-          <ContentSkeleton rows={3} label={blocked.loading} />
-        )}
         {blocked?.error && (
           <Alert
             severity="error"
@@ -728,6 +752,15 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
           >
             {blocked.error}
           </Alert>
+        )}
+        {adaptStepsShown && (
+          <AdaptProgress
+            agentName={agent.name}
+            steps={adaptStepsShown}
+            onRetry={
+              versionsError && !version ? refetchVersions : fitQuery.retry
+            }
+          />
         )}
         <Stack
           spacing={0.75}

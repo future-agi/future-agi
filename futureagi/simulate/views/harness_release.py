@@ -33,6 +33,7 @@ from simulate.serializers.harness_release import (
     HarnessHostedAgentResponseSerializer,
     HarnessReleaseAgentRequestSerializer,
     HarnessReleaseCustomizeRequestSerializer,
+    HarnessReleaseFitProgressSerializer,
     HarnessReleaseFitRequestSerializer,
     HarnessReleaseFitResponseSerializer,
     HarnessReleaseListResponseSerializer,
@@ -42,7 +43,12 @@ from simulate.services.harness_catalogue import (
     list_catalogue,
     record_catalogue_interest,
 )
-from simulate.services.harness_fit import adaptation_design, release_fit
+from simulate.services.harness_fit import (
+    FitProgress,
+    adaptation_design,
+    fit_progress,
+    release_fit,
+)
 from simulate.services.harness_provider import (
     HostedHarnessProvider,
     request_organization,
@@ -214,6 +220,9 @@ class HarnessReleaseViewSet(viewsets.ViewSet):
         if organization is None:
             return _no_organization()
         data = request.validated_data
+        progress = FitProgress.for_request(
+            organization, str(data["progress_id"]) if data.get("progress_id") else None
+        )
         try:
             return Response(
                 release_fit(
@@ -225,10 +234,35 @@ class HarnessReleaseViewSet(viewsets.ViewSet):
                         for_adaptation=True,
                     ),
                     data.get("pairing"),
+                    progress=progress,
                 )
             )
         except HostedHarnessError as exc:
+            progress.failed(exc.message)
             return Response(exc.as_dict(), status=exc.status_code)
+
+    @validated_request(
+        responses={
+            200: HarnessReleaseFitProgressSerializer,
+            404: ApiTextErrorResponseSerializer,
+        },
+    )
+    @action(
+        detail=False,
+        methods=["get"],
+        url_path=r"fit/progress/(?P<progress_id>[0-9a-fA-F-]{36})",
+    )
+    def fit_progress(self, request, progress_id=None):
+        """Where a fit asked with this `progress_id` has got, step by step, while it runs: the
+        step under way, how many are finished, and the step that failed and why. Every step is
+        pending until the fit starts."""
+        organization = request_organization(request)
+        if organization is None:
+            return _no_organization()
+        return Response(
+            fit_progress(organization, progress_id.lower())
+            or FitProgress.silent().state()
+        )
 
     @viewer_denied("customize a ready environment")
     @validated_request(

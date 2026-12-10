@@ -167,7 +167,7 @@ INSTRUCTIONS = (
 def _model_says(monkeypatch, answer):
     """The model answers `answer`, or raises it when it is an exception."""
 
-    def ask(task, material):
+    def ask(task, material, **_options):
         if isinstance(answer, Exception):
             raise answer
         return answer
@@ -337,6 +337,101 @@ class TestReleaseFit:
         with pytest.raises(HostedHarnessError) as refused:
             release_fit(retail, shopmate)
         assert refused.value.code == "agent_tools_unavailable"
+
+    def test_the_page_reads_each_step_of_a_fit_while_it_runs(
+        self, auth_client, retail, shopmate, fitted
+    ):
+        progress_id = str(uuid.uuid4())
+        url = f"/simulate/api/harness-releases/fit/progress/{progress_id}/"
+        before = auth_client.get(url)
+        assert before.status_code == 200, before.content
+        before = before.json().get("result", before.json())
+        assert before["done"] == 0
+        assert {step["state"] for step in before["steps"]} == {"pending"}
+
+        response = auth_client.post(
+            "/simulate/api/harness-releases/fit/",
+            {
+                "suite_id": str(retail.id),
+                "agent_version_id": str(shopmate.id),
+                "progress_id": progress_id,
+            },
+            format="json",
+        )
+        assert response.status_code == 200, response.content
+
+        after = auth_client.get(url).json()
+        after = after.get("result", after)
+        steps = {step["key"]: step for step in after["steps"]}
+        assert [step["key"] for step in after["steps"]] == [
+            "agent",
+            "map",
+            "check",
+            "count",
+        ]
+        assert steps["agent"] == {
+            "key": "agent",
+            "label": "Reading your agent's tools",
+            "state": "done",
+            "detail": "5 tools",
+        }
+        assert steps["map"]["state"] == "done"
+        assert steps["map"]["detail"].endswith("tools mapped")
+        # The model is down in this fixture: the rules answer for what they left unclear.
+        assert steps["check"]["state"] in ("done", "skipped")
+        assert steps["count"] == {
+            "key": "count",
+            "label": "Counting the cases it can measure",
+            "state": "done",
+            "detail": "4 of 5 cases",
+        }
+        assert after["done"] == after["total"] == 4
+        assert after["current"] is None and after["failed"] is False
+
+    def test_a_failed_fit_names_the_step_and_why(
+        self, auth_client, retail, shopmate, fitted, monkeypatch
+    ):
+        monkeypatch.setattr(harness_fit, "profile_for_version", lambda version: None)
+        progress_id = str(uuid.uuid4())
+
+        response = auth_client.post(
+            "/simulate/api/harness-releases/fit/",
+            {
+                "suite_id": str(retail.id),
+                "agent_version_id": str(shopmate.id),
+                "progress_id": progress_id,
+            },
+            format="json",
+        )
+        assert response.status_code == 409
+
+        body = auth_client.get(
+            f"/simulate/api/harness-releases/fit/progress/{progress_id}/"
+        ).json()
+        body = body.get("result", body)
+        assert body["failed"] is True
+        assert body["steps"][0] == {
+            "key": "agent",
+            "label": "Reading your agent's tools",
+            "state": "failed",
+            "detail": "this agent's tools can't be read from its provider",
+        }
+        assert {step["state"] for step in body["steps"][1:]} == {"pending"}
+
+    def test_a_fit_is_followed_only_within_its_organization(
+        self, auth_client, retail, shopmate, fitted, organization
+    ):
+        progress_id = str(uuid.uuid4())
+        harness_fit.cache.set(
+            f"harness-fit:progress:{uuid.uuid4()}:{progress_id}",
+            {"steps": [], "done": 9, "total": 9, "current": None, "failed": False},
+        )
+
+        body = auth_client.get(
+            f"/simulate/api/harness-releases/fit/progress/{progress_id}/"
+        ).json()
+        body = body.get("result", body)
+        assert body["done"] == 0
 
     def test_the_fit_is_served_for_the_organizations_release(
         self, auth_client, retail, shopmate, fitted
