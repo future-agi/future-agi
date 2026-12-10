@@ -412,7 +412,8 @@ def get_kpi_metrics_query(test_execution_id):
         -- Counts
         COUNT(*) AS total_calls,
         COUNT(*) FILTER (WHERE status = 'pending') AS pending_calls,
-        COUNT(*) FILTER (WHERE status = 'registered') AS queued_calls,
+        -- 'queued' is the stored value of CallExecution.CallStatus.REGISTERED
+        COUNT(*) FILTER (WHERE status = 'queued') AS queued_calls,
         COUNT(*) FILTER (WHERE status = 'failed') AS failed_calls,
         COUNT(*) FILTER (WHERE status = 'completed') AS completed_calls,
         COUNT(*) FILTER (WHERE duration_seconds > 0) AS connected_voice_calls,
