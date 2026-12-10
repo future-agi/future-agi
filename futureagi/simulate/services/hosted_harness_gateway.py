@@ -64,6 +64,11 @@ from simulate.services.agent_contracts import (
     approved_design_ignored,
     store_build_contract,
 )
+from simulate.services.agent_fix_tree_counts import (
+    TreeSize,
+    checkout_size_key,
+    keep_size,
+)
 from simulate.services.chat_sandbox_cleanup import stop_detached_sandbox
 from simulate.services.code_archives import (
     store_commit_archive,
@@ -134,10 +139,12 @@ from simulate.services.hosted_harness_diagnostics import (
     redaction_values,
 )
 from simulate.services.hosted_sandbox import (
+    SANDBOX_ISOLATION_UNAVAILABLE,
     SandboxCommandRequest,
     SandboxCommandStep,
     SandboxConflictError,
     SandboxFileNotFoundError,
+    SandboxIsolationUnavailable,
     SandboxLaunchSpec,
     SandboxNotFoundError,
     SandboxProviderConfigurationError,
@@ -2488,7 +2495,7 @@ def acquire_source_archive(
     kind = source["kind"]
     if kind in {"remote", "provider"}:
         return _empty_source_archive(), ""
-    if kind == "archive":
+    if kind in {"archive", "bundle"}:
         return (
             load_source_archive(organization_id, source.get("archive_artifact_id")),
             "",
@@ -2507,6 +2514,7 @@ def acquire_source_archive(
         )
     if ".." in ref or not _SOURCE_REF.fullmatch(ref):
         raise HostedHarnessError("github_ref_invalid", "invalid GitHub ref")
+    installation_id = None
     if source.get("visibility") == "private":
         from integrations.services.github_app import installation_connected
 
@@ -2533,8 +2541,7 @@ def acquire_source_archive(
         if stored is not None:
             return stored, pinned_commit
     credential = nullcontext("")
-    if source.get("visibility") == "private":
-        installation_id = str(source.get("installation_id") or "")
+    if installation_id is not None:
         credential = GitHubAppTokenProvider.from_settings().credential(installation_id)
     with (
         credential as token,
@@ -2563,6 +2570,7 @@ def acquire_source_archive(
         archive = io.BytesIO()
         with tarfile.open(fileobj=archive, mode="w:gz") as tar:
             tar.add(checkout, arcname="source", recursive=True)
+            counts = TreeSize.from_members(tar.getmembers(), stop_at_limit=False)
         max_bytes = getattr(settings, "ALK_HOSTED_SOURCE_MAX_BYTES", 256 * 1024 * 1024)
         if archive.tell() > max_bytes:
             raise HostedHarnessError(
@@ -2571,12 +2579,19 @@ def acquire_source_archive(
                 status_code=413,
             )
         body = archive.getvalue()
+        keep_size(
+            checkout_size_key(
+                organization_id, workspace_id, installation_id, repository, commit_sha
+            ),
+            counts,
+        )
         archived = store_commit_archive(
             organization_id=organization_id,
             workspace_id=workspace_id,
             repository=repository,
             commit_sha=commit_sha,
             body=body,
+            counts=counts,
         )
         if require_stored and not archived:
             raise HostedHarnessError(
@@ -2649,6 +2664,35 @@ def resolve_secret_reference(
             status_code=422,
         )
     return secret.get_value()
+
+
+def mount_credential_files(sandbox, secret_values: dict[str, str]) -> list[str]:
+    """Mount encrypted file envelopes; return only private paths, never file contents."""
+    from simulate.services.harness_credentials import decode_credential_file
+
+    paths = []
+    for alias, secret_value in list(secret_values.items()):
+        secret_file = decode_credential_file(secret_value)
+        if secret_file is None:
+            continue
+        if secret_file[0] != alias:
+            raise HostedHarnessError(
+                "credential_file_invalid",
+                "Credential file alias does not match",
+                status_code=422,
+            )
+        path = f"/run/futureagi/credential-{alias}"
+        sandbox.fs.upload_file(secret_file[1], path)
+        result = sandbox.process.exec(f"chmod 0600 {shlex.quote(path)}", timeout=30)
+        if result.exit_code:
+            raise HostedHarnessError(
+                "credential_file_mount_failed",
+                "Credential file permissions could not be set",
+                status_code=502,
+            )
+        secret_values[alias] = path
+        paths.append(path)
+    return paths
 
 
 class PlatformSecretResolver:
@@ -3133,13 +3177,22 @@ def _with_used_scenario_keys(
     document = dict(payload)
     if not isinstance(job, HostedHarnessJob):
         return document
+    owner = job.environment or job
+    rows = HostedHarnessScenario.all_objects.filter(job_id=owner.id).exclude(
+        scenario_key=""
+    )
+    if owner.environment_id is None and owner.state != HostedHarnessJob.State.COMPLETED:
+        # A build that never finished: an earlier attempt indexed these as it wrote them, and
+        # nothing ran them. The attempt starting now writes the suite again, so a case it writes
+        # under the same name is that case under its own key, not a copy under a numbered one.
+        rows = rows.exclude(
+            scenario__isnull=True,
+            dataset_row__isnull=True,
+            call_execution__isnull=True,
+        )
     metadata = dict(document.get("metadata") or {})
     metadata["used_scenario_keys"] = sorted(
-        set(
-            HostedHarnessScenario.all_objects.filter(job_id=(job.environment or job).id)
-            .exclude(scenario_key="")
-            .values_list("scenario_key", flat=True)
-        )
+        set(rows.values_list("scenario_key", flat=True))
     )
     document["metadata"] = metadata
     return document
@@ -4341,6 +4394,9 @@ class HostedHarnessGateway:
         launched = launched_attempt(job.id)
         if launched is not None:
             return launched
+        provided_bundle = bool(
+            (job.payload.get("metadata") or {}).get("provided_bundle")
+        )
         from simulate.services.phone_telephony import (
             refuse_while_platform_telephony_paused,
         )
@@ -4356,22 +4412,30 @@ class HostedHarnessGateway:
         validation = certify_only(job)
         # A certified pairing's check only reads its agent version's tools, or only proves its scenarios.
         only_reading = validation and (reading_only(job) or proving_only(job))
-        if validation and not only_reading and bundle_cache.assembled_bundle_ready(job):
+        if (
+            validation
+            and not provided_bundle
+            and not only_reading
+            and bundle_cache.assembled_bundle_ready(job)
+        ):
             # Certified meanwhile, by a run or another validation: nothing to launch.
             return self._complete_without_sandbox(job, endpoint_base_url)
         reviewed = reviewed_builds.launch_material(job)
         _mark_stage(job, "acquiring_source")
         source_archive, commit_sha = HostedSourceAcquirer().acquire(job)
         # A pinned run replays its assembled pair; on a cache miss it certifies it first.
-        assembled, assembly_error = (None, None) if reviewed else _prepare_assembly(job)
+        assembled, assembly_error = (
+            (None, None) if provided_bundle or reviewed else _prepare_assembly(job)
+        )
         if (
             validation
+            and not provided_bundle
             and not only_reading
             and assembly_error is None
             and (assembled is None or assembled.hit)
         ):
             assembly_error = bundle_cache.assembly_unavailable()
-        certify = assembled is not None and not assembled.hit
+        certify = provided_bundle or (assembled is not None and not assembled.hit)
         authoring_archive = None if reviewed else _authoring_archive_for(job)
         from simulate.services.harness_designs import (
             design_launch_for,
@@ -4787,6 +4851,7 @@ class HostedHarnessGateway:
                 )
             for path, body in staged.uploads if staged is not None else ():
                 sandbox.fs.upload_file(body, path)
+            mount_credential_files(sandbox, secrets_map)
             sandbox.fs.upload_file(
                 json.dumps(secrets_map, sort_keys=True, separators=(",", ":")).encode(),
                 "/run/futureagi/secrets.json",
@@ -4942,6 +5007,7 @@ class HostedHarnessGateway:
             harness_builds = (
                 authoring_archive is None
                 and not simulation_only
+                and not provided_bundle
                 and release is None
                 and adaptation is None
                 and design is None
@@ -4964,6 +5030,11 @@ class HostedHarnessGateway:
                     "cp -a /work/bundle /work/authoring/environment-bundle"
                 )
             )
+            if provided_bundle:
+                bundle_command = (
+                    "rm -rf /work/bundle && "
+                    "cp -a /work/authoring/environment-bundle /work/bundle"
+                )
             # ALK stops proving before the outer stop and the check's own end, so what it proved is written and read.
             deadline_at = (
                 check_deadline(job).timestamp()
@@ -4978,7 +5049,54 @@ class HostedHarnessGateway:
                 bundle_cache.agent_reading_command().removesuffix("; ")
             )
             bundle_steps: list[SandboxCommandStep] = []
-            if certify:
+            if provided_bundle:
+                bundle_steps.append(
+                    SandboxCommandStep(
+                        "rm -f /work/runtime-validation.json /work/authoring/runtime-validation.json "
+                        "/work/authoring/environment-bundle/runtime-validation.json"
+                    )
+                )
+                bundle_steps.extend(
+                    bundle_cache.certify_steps(prove=False, deadline_at=deadline_at)
+                )
+                expected_digest = (dispatch_payload.get("metadata") or {}).get(
+                    "bundle_digest"
+                )
+                digest_check = (
+                    "import json, sys\n"
+                    "from pathlib import Path\n"
+                    f"expected = {expected_digest!r}\n"
+                    "try:\n"
+                    "    manifest = json.loads(Path('/work/bundle/manifest.json').read_text())\n"
+                    "    actual = manifest.get('digest') if isinstance(manifest, dict) else None\n"
+                    "except (OSError, ValueError):\n"
+                    "    actual = None\n"
+                    "if not expected or actual != expected:\n"
+                    "    failure = {'domain': 'artifact', 'stage': 'validating_runtime', "
+                    "'code': 'bundle_changed_by_certification', "
+                    "'message': 'Certification changed the uploaded bundle digest', "
+                    "'retryable': False, 'details': {}}\n"
+                    "    Path('/work/authoring/failure.json').write_text(json.dumps(failure))\n"
+                    "    sys.stderr.write('bundle_changed_by_certification\\n')\n"
+                    "    sys.exit(78)\n"
+                )
+                bundle_steps.append(
+                    SandboxCommandStep("python -c " + shlex.quote(digest_check))
+                )
+                source_check = bundle_cache.source_check_command(
+                    (dispatch_payload.get("metadata") or {}).get("bundle_source_digest")
+                )
+                if not source_check:
+                    raise HostedHarnessError(
+                        "bundle_source_digest_missing",
+                        "Provided bundle has no source digest",
+                        status_code=422,
+                    )
+                bundle_steps.append(
+                    SandboxCommandStep(source_check.removesuffix(" && "))
+                )
+                bundle_steps.append(SandboxCommandStep(bundle_command))
+            elif certify:
                 if reads_agent(job):
                     bundle_steps.append(reading)
                 # A run's own certify on a cache miss never proves: its proofs would be discarded.
@@ -5034,6 +5152,9 @@ class HostedHarnessGateway:
             elif release is not None:
                 # A release run composes its bundle from the staged releases, then runs it.
                 steps = [SandboxCommandStep(release.bundle_command)]
+            elif provided_bundle:
+                # An uploaded bundle is certified as given; nothing is authored here.
+                steps = list(bundle_steps)
             elif validation:
                 # A validation certifies the pair and runs nothing.
                 steps = bundle_steps
@@ -5082,17 +5203,28 @@ class HostedHarnessGateway:
                 _hold_chat(attempt, _seed_hold_end(), dispatch_to=endpoint_base_url)
             # The last point a Stop can keep the guest from starting at all.
             ensure_launch_not_stopped(attempt)
-            command = sandbox.process.execute_session_command(
-                _ENTRYPOINT_SESSION,
-                SandboxCommandRequest(
-                    command=" && ".join(step.command for step in steps),
-                    env=authoring_exports,
-                    run_async=True,
-                    suppress_input_echo=True,
-                    # The suite's held-back cases sit in this sandbox; the agent must not read them.
-                    steps=tuple(steps),
-                ),
-            )
+            require_isolation = bool(
+                getattr(settings, "RL_SESSION_REQUIRE_ISOLATION", False)
+            ) and any(step.harness for step in steps)
+            try:
+                command = sandbox.process.execute_session_command(
+                    _ENTRYPOINT_SESSION,
+                    SandboxCommandRequest(
+                        command=" && ".join(step.command for step in steps),
+                        env=authoring_exports,
+                        run_async=True,
+                        suppress_input_echo=True,
+                        # The suite's held-back cases sit in this sandbox; the agent must not read them.
+                        steps=tuple(steps),
+                        require_isolation=require_isolation,
+                    ),
+                )
+            except SandboxIsolationUnavailable as exc:
+                raise HostedHarnessError(
+                    SANDBOX_ISOLATION_UNAVAILABLE,
+                    "Sandbox isolation is unavailable on this runtime.",
+                    retryable=False,
+                ) from exc
             sandbox.fs.upload_file(
                 str(command.cmd_id).encode(), _ENTRYPOINT_COMMAND_ID_FILE
             )
@@ -6468,9 +6600,28 @@ class HostedHarnessGateway:
         frozen_key = own_key(
             job, metadata.get("authoring_object_key"), AUTHORING_KEY_ROOTS
         )
+        # The upload already has an own key, but it is not the certified snapshot.
+        # Consume this marker in the same save that freezes/records the certified archive.
+        certificate = (
+            _json("/work/runtime-validation.json")
+            if metadata.get("provided_bundle")
+            else None
+        )
+        provided_bundle_complete = bool(
+            metadata.get("provided_bundle")
+            and not metadata.get("provided_bundle_recorded")
+            and isinstance(bundle, dict)
+            and bundle.get("digest") == job.bundle_digest
+            and isinstance(certificate, dict)
+            and str(certificate.get("status", "")).lower() in {"certified", "passed"}
+        )
         if (
             authoring_complete
-            and (not frozen_key or metadata.get("scenario_extend"))
+            and (
+                not frozen_key
+                or metadata.get("scenario_extend")
+                or provided_bundle_complete
+            )
             and _freeze_failures(metadata, attempt_number) < FREEZE_FAILURE_LIMIT
         ):
             try:
@@ -8690,6 +8841,14 @@ _SERVER_ONLY_METADATA = (
 def guest_job_document(payload: dict[str, Any]) -> dict[str, Any]:
     """A copy of the job payload without metadata only the server reads."""
     document = dict(payload)
+    if (document.get("source") or {}).get("kind") == "bundle":
+        # Bundle provenance stays in the platform; the guest acquires the original archive.
+        document["source"] = {
+            key: value
+            for key, value in document["source"].items()
+            if key != "bundle_artifact_id"
+        }
+        document["source"]["kind"] = "archive"
     if isinstance(document.get("metadata"), dict):
         document["metadata"] = {
             key: value
@@ -10125,6 +10284,31 @@ def freeze_authoring_archive(
     )
 
     origin = "extend" if extending else "authoring"
+    provided_bundle = bool((job.payload.get("metadata") or {}).get("provided_bundle"))
+
+    def prepared_payload(payload):
+        payload = _authored_payload(payload, body)
+        if provided_bundle:
+            payload["metadata"]["provided_bundle_recorded"] = True
+        return payload
+
+    if provided_bundle and not extending and job.environment_id is None:
+        # Unlike ordinary first builds, failure must leave the upload eligible for
+        # another poll: a pre-existing upload key is not evidence of versioning.
+        recorded = record_authoring(
+            job,
+            body,
+            origin=origin,
+            proved_since=proved_since,
+            prepare_payload=prepared_payload,
+        )
+        if recorded is not None:
+            return
+        # Preserve the legacy path when versioning is disabled.
+        store_authoring_archive(job, body, advance_lifecycle=False)
+        job.payload.setdefault("metadata", {})["provided_bundle_recorded"] = True
+        job.save(update_fields=["payload", "updated_at"])
+        return
     # Read fresh: a backfill can version the environment while the archive downloads.
     if job.environment_id is None and is_versioned(job):
         record_authoring(

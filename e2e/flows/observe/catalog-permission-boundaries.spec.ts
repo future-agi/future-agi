@@ -21,6 +21,14 @@ const DISABLE = '/accounts/key/disable_key/';
 const UPLOAD = '/model-hub/develops/create-dataset-from-local-file/';
 const CSV = readFileSync(new URL('../../fixtures/catalog-regions.csv', import.meta.url));
 const CHOICES = ['catalog-east', 'catalog-west'];
+// accounts/services/scope_selection.py:selection_denied, rendered by
+// accounts/authentication.py:custom_exception_handler (tfc/utils/api_errors.py
+// build_error_envelope). A workspace header from another organization is
+// refused outright; the body carries no catalog page.
+const FOREIGN_WORKSPACE = 'Access denied to this workspace';
+const FOREIGN_WORKSPACE_REFUSAL = { status: false, type: 'permission_error', code: 'tenant_selection_unavailable',
+  detail: FOREIGN_WORKSPACE, message: FOREIGN_WORKSPACE, error: FOREIGN_WORKSPACE, result: FOREIGN_WORKSPACE,
+  details: { detail: [FOREIGN_WORKSPACE] } };
 const UI_READY = 60_000; // README: browser first-paint budget.
 const API_CONCURRENCY = 3;
 const SEED_CONCURRENCY = 4;
@@ -79,7 +87,7 @@ test('OBS-E2E-009: catalog permissions follow explicit scope and membership remo
     backendChecks: [
       'actors, memberships and initial empty workspace match the explicit scopes',
       'seeded span and native source identities belong to their exact organization/workspace/project or dataset',
-      'each authorized catalog and UI picker exposes exactly the current source IDs and typed choices with no foreign IDs',
+      'each authorized catalog and UI picker exposes exactly the current source IDs and typed choices; a workspace header from another organization is refused with no catalog data',
       'real property and value cursors reject a different authorized scope without hiding valid first-page results',
       'public membership removal denies fresh and cursor requests for the revoked workspace and removes its visible catalog access',
     ],
@@ -355,24 +363,24 @@ test('OBS-E2E-009: catalog permissions follow explicit scope and membership remo
         checks.push(async () => {
           expect((await scopes.send(scopes.withWorkspace(scopes.viewer, a2.workspaceId), 'POST', METRICS, f.metrics)).status).toBe(403);
         });
-        // Foreign workspace headers do not identify a workspace in the current
-        // org. authentication.py falls back to an own workspace (H1's separate
-        // non-disclosure contract), not necessarily 403. Do not claim its
-        // implicit selection is fixed: accept only an exact authorized ID set.
+        // A workspace header from organization B is refused outright: no fallback
+        // to one of the member's own workspaces and no catalog page in the body.
         checks.push(async () => {
           const { project_ids, ...workspaceQuery } = f.metrics;
-          const fallback = await read<CatalogPage>(scopes.withWorkspace(scopes.member, scopes.ownerB.workspaceId),
-            METRICS, { ...workspaceQuery, page_size: 25 });
-          const allowedSets = [a1.workspaceId, a2.workspaceId].map(workspaceId => [...new Set(seeds
-            .filter(s => s.owner.workspaceId === workspaceId)
-            .flatMap(s => families(s).find(item => item.kind === f.kind)!.ids))].sort());
-          expect(allowedSets).toContainEqual(fallback.result.metrics.map(m => m.property_id).sort());
+          const denied = await scopes.send(scopes.withWorkspace(scopes.member, scopes.ownerB.workspaceId),
+            'POST', METRICS, { ...workspaceQuery, page_size: 25 });
+          receipts.push({ path: METRICS, foreignWorkspace: scopes.ownerB.workspaceId, ...denied });
+          expect(denied.status).toBe(403);
+          expect(denied.body).toEqual(FOREIGN_WORKSPACE_REFUSAL);
         });
       }
+      // B's witness is discoverable to B (above); naming B's workspace is refused the same way.
       checks.push(async () => {
-        const foreignHeaderWitness = await read<CatalogPage>(scopes.withWorkspace(scopes.member, scopes.ownerB.workspaceId), METRICS,
+        const foreignHeaderWitness = await scopes.send(scopes.withWorkspace(scopes.member, scopes.ownerB.workspaceId), 'POST', METRICS,
           { source: 'spans', category: 'custom_attribute', search: witness, cursor_mode: true, page_size: 25 });
-        expect(foreignHeaderWitness.result.metrics).toEqual([]);
+        receipts.push({ path: METRICS, foreignWorkspace: scopes.ownerB.workspaceId, witness, ...foreignHeaderWitness });
+        expect(foreignHeaderWitness.status).toBe(403);
+        expect(foreignHeaderWitness.body).toEqual(FOREIGN_WORKSPACE_REFUSAL);
       });
       for (const other of [seeds[2], seeds[3]]) {
         for (const ids of [other.projectId, `${seeds[0].projectId},${other.projectId}`]) {
@@ -527,7 +535,9 @@ test('OBS-E2E-009: catalog permissions follow explicit scope and membership remo
         page.waitForResponse(r => new URL(r.url()).pathname === SWITCH && r.request().method() === 'POST', { timeout: UI_READY }),
         page.getByRole('tooltip').getByText(toName, { exact: true }).click(),
       ]);
-      await headers(response, from);
+      // WorkspaceContext.jsx:switchWorkspace sends the destination as X-Workspace-Id: the workspace
+      // being left may no longer be available. AUTH-E2E-002 pins the same header.
+      await headers(response, to);
       expect(response.status()).toBe(200);
       expect(response.request().postDataJSON()).toEqual({ old_workspace_id: from.workspaceId, new_workspace_id: to.workspaceId });
       // WorkspaceContext immediately navigates, invalidating Chrome's response
