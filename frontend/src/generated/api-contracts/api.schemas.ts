@@ -28576,6 +28576,30 @@ export interface AgentFixCheckRunApi {
   readonly cost_credits?: number | null;
 }
 
+export type AgentFixVariationsProgressApiPhase =
+  (typeof AgentFixVariationsProgressApiPhase)[keyof typeof AgentFixVariationsProgressApiPhase];
+
+export const AgentFixVariationsProgressApiPhase = {
+  writing: "writing",
+  checking: "checking",
+} as const;
+
+export interface AgentFixVariationsProgressApi {
+  phase: AgentFixVariationsProgressApiPhase;
+  /** @minimum 0 */
+  target_count: number;
+  /** @minimum 0 */
+  submitted_count: number;
+  /** @minimum 0 */
+  written_count: number;
+  /** @minimum 0 */
+  checked_count: number;
+  /** @minimum 0 */
+  check_total: number;
+  /** @minimum 0 */
+  elapsed_seconds: number;
+}
+
 export type AgentFixCandidateApiOutcome =
   (typeof AgentFixCandidateApiOutcome)[keyof typeof AgentFixCandidateApiOutcome];
 
@@ -28661,6 +28685,7 @@ export interface AgentFixRunApi {
   readonly from_issue?: boolean;
   /** The base version's runs; each candidate lists its own. */
   readonly check_runs?: readonly AgentFixCheckRunApi[];
+  variations_progress?: AgentFixVariationsProgressApi | null;
   readonly candidates?: readonly AgentFixCandidateApi[];
   started_at?: string | null;
   finished_at?: string | null;
@@ -29128,6 +29153,7 @@ export interface AgentFixRunDetailApi {
   readonly from_issue?: boolean;
   /** The base version's runs; each candidate lists its own. */
   readonly check_runs?: readonly AgentFixCheckRunApi[];
+  variations_progress?: AgentFixVariationsProgressApi | null;
   readonly candidates?: readonly AgentFixCandidateDetailApi[];
   started_at?: string | null;
   finished_at?: string | null;

@@ -187,6 +187,7 @@ const EPOCH_NULLABLE_REFS = [
   "checked_version",
   "current_agent_version",
   "closed_by",
+  "variations_progress",
   "queue",
 ];
 const AGENT_FIX_ISSUE_NULLABLE_REFS = {
@@ -228,6 +229,7 @@ const AGENT_FIX_ISSUE_NULLABLE_REFS = {
   AgentFixCandidate: ["verdict"],
   AgentFixCandidateDetail: ["verdict"],
   AgentFixCheckRun: [],
+  AgentFixVariationsProgress: [],
   AgentFixBaselineRun: [],
   AgentFixCheckedVersion: [],
   AgentFixVerifyChangeSpec: [],
