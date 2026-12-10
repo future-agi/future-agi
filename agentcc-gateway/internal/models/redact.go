@@ -81,6 +81,7 @@ func RedactCredentials(message string) string {
 	var out strings.Builder
 	var secrets []string
 	rest := message
+	inOuterQuery := false
 	for {
 		i, sepLen := schemeSeparator(rest)
 		if i < 0 {
@@ -90,6 +91,9 @@ func RedactCredentials(message string) string {
 		start := i
 		for start > 0 && isSchemeByte(rest[start-1]) {
 			start--
+		}
+		if inOuterQuery && strings.ContainsAny(rest[:start], " \n\r") {
+			inOuterQuery = false
 		}
 		end, escaped, inQuery := urlEnd(rest, i+sepLen)
 		escaped = escaped || sepLen != len("://")
@@ -104,15 +108,16 @@ func RedactCredentials(message string) string {
 		// a sensitive pair the walk never reached: that pair's value and
 		// the rest of the word go (fail closed).
 		tailEnd, valueAt := -1, -1
-		if inQuery && end < len(rest) && strings.IndexByte(`<>"\,'`+"\t", rest[end]) >= 0 {
+		atQueryBoundary := (inQuery || inOuterQuery) && end < len(rest) && strings.IndexByte(`<>"\,'`+"\t", rest[end]) >= 0
+		if atQueryBoundary {
 			tailEnd, valueAt = sensitiveTail(rest, end)
 		}
 		// The text between URLs may hold a scheme-relative one: //user:pw@host.
 		out.WriteString(redactSchemeRelative(rest[:start], 0, &secrets))
 		if escaped {
-			out.WriteString(redactEscapedURL(rest[start:end], &secrets))
+			out.WriteString(redactEscapedURL(rest[start:end], inOuterQuery, &secrets))
 		} else {
-			out.WriteString(redactURL(rest[start:end], 0, &secrets))
+			out.WriteString(redactURLInner(rest[start:end], 0, inOuterQuery, &secrets))
 		}
 		if valueAt >= 0 {
 			// A "//" before the sensitive name may start a scheme-relative
@@ -134,6 +139,11 @@ func RedactCredentials(message string) string {
 			secrets = append(secrets, rest[valueAt:tailEnd])
 			end = tailEnd
 		}
+		// When a URL ended inside a query at a non-whitespace terminator and
+		// sensitiveTail stopped at a nested URL's "://", carry query context
+		// across to that nested URL so outer "&key=..." pairs appended to its
+		// authority or path are still redacted.
+		inOuterQuery = atQueryBoundary
 		rest = rest[end:]
 	}
 	out.WriteString(redactSchemeRelative(rest, 0, &secrets))
@@ -538,7 +548,7 @@ func urlEscape(s string) (byte, int) {
 // through its escapes and redacts it. The bytes before the first change and
 // after the last are copied as written; between them each byte that was
 // escaped is written back in the escape it was written with.
-func redactEscapedURL(raw string, secrets *[]string) string {
+func redactEscapedURL(raw string, inOuterQuery bool, secrets *[]string) string {
 	var plain strings.Builder
 	rawAt := make([]int, 0, len(raw)+1) // where each decoded byte starts in raw
 	escapes := map[byte]string{}
@@ -557,7 +567,7 @@ func redactEscapedURL(raw string, secrets *[]string) string {
 	}
 	rawAt = append(rawAt, len(raw))
 	decoded := plain.String()
-	redactedURL := redactURL(decoded, 0, secrets)
+	redactedURL := redactURLInner(decoded, 0, inOuterQuery, secrets)
 	if redactedURL == decoded {
 		return raw
 	}
@@ -623,6 +633,10 @@ func brokenAuthority(authority string) bool {
 // userinfo and its sensitive query values. Every byte that is not a
 // credential stays as written.
 func redactURL(raw string, depth int, secrets *[]string) string {
+	return redactURLInner(raw, depth, false, secrets)
+}
+
+func redactURLInner(raw string, depth int, inOuterQuery bool, secrets *[]string) string {
 	// Find the boundary first, then slice once. Growing a string a byte at a
 	// time is quadratic, and the input is a caller's: a model name of
 	// "https://host/" followed by a hundred thousand brackets reaches here
@@ -641,14 +655,23 @@ func redactURL(raw string, depth int, secrets *[]string) string {
 
 	// The authority runs to the first "/", "?" or "#", as net/url reads it;
 	// the userinfo is everything before its last "@". When that authority
-	// is broken and an "@" follows, the "/", "?" or "#" was the password's:
-	// the userinfo runs to the last "@" before the host's end.
+	// (or the host part after an "@" in the username) is broken or carries a
+	// userinfo delimiter and an "@" follows, the "/", "?" or "#" was the
+	// credential's: the userinfo runs to the last "@" before the host's end.
 	authEnd := strings.IndexAny(rest, "/?#")
 	if authEnd < 0 {
 		authEnd = len(rest)
 	}
-	if !strings.Contains(rest[:authEnd], "@") && (brokenAuthority(rest[:authEnd]) || hashOrQueryInUserinfo(rest, authEnd) || slashInUserinfo(rest, authEnd)) {
-		if a := strings.IndexByte(rest, '@'); a > 0 && !strings.Contains(rest[:a], "://") {
+	hostPart := rest[:authEnd]
+	hasAt := false
+	if at := strings.LastIndexByte(hostPart, '@'); at >= 0 {
+		hostPart, hasAt = hostPart[at+1:], true
+	}
+	if brokenAuthority(hostPart) ||
+		(!hasAt || (!strings.ContainsAny(hostPart, ".[]") && !strings.EqualFold(hostPart, "localhost"))) &&
+			(hashOrQueryInUserinfo(rest, authEnd) || slashInUserinfo(rest, authEnd)) {
+		if a := strings.IndexByte(rest[authEnd:], '@'); a > 0 && !strings.Contains(rest[:authEnd+a], "://") {
+			a += authEnd
 			authEnd = len(rest)
 			if k := strings.IndexAny(rest[a:], "/?#"); k >= 0 {
 				authEnd = a + k
@@ -656,6 +679,17 @@ func redactURL(raw string, depth int, secrets *[]string) string {
 		}
 	}
 	authority, rest := rest[:authEnd], rest[authEnd:]
+	var outerTail string
+	if inOuterQuery {
+		hostFrom := 0
+		if at := strings.LastIndexByte(authority, '@'); at >= 0 {
+			hostFrom = at + 1
+		}
+		if amp := strings.IndexByte(authority[hostFrom:], '&'); amp >= 0 {
+			outerTail = authority[hostFrom+amp:] + rest
+			authority, rest = authority[:hostFrom+amp], ""
+		}
+	}
 	if !strings.Contains(authority, "@") {
 		// A port that is not a number, with no "@" left: Go cut the URL at
 		// a "#" in the password before quoting it, so the "port" is the
@@ -674,13 +708,32 @@ func redactURL(raw string, depth int, secrets *[]string) string {
 			*secrets = append(*secrets, userinfo)
 		}
 	}
+	if outerTail != "" {
+		fragment := ""
+		if f := strings.IndexByte(outerTail, '#'); f >= 0 {
+			outerTail, fragment = outerTail[:f], outerTail[f:]
+		}
+		outerParams := redactOuterQuery(outerTail[1:], depth, secrets)
+		if len(fragment) > 1 {
+			fragment = "#" + redactFragment(fragment[1:], depth, secrets)
+		}
+		return head + authority + "&" + outerParams + fragment + trailing
+	}
 
 	// The query runs from the first "?" to the fragment.
 	path, query, fragment := rest, "", ""
 	if f := strings.IndexByte(rest, '#'); f >= 0 {
 		path, fragment = rest[:f], rest[f:]
 	}
-	if q := strings.IndexByte(path, '?'); q >= 0 {
+	q := strings.IndexByte(path, '?')
+	if inOuterQuery {
+		if amp := strings.IndexByte(path, '&'); amp >= 0 && (q < 0 || amp < q) {
+			outerParams := redactOuterQuery(path[amp+1:], depth, secrets)
+			path = path[:amp+1] + outerParams
+			q = -1
+		}
+	}
+	if q >= 0 {
 		path, query = path[:q+1], path[q+1:]
 	}
 	if query != "" {
@@ -702,6 +755,18 @@ func redactURL(raw string, depth int, secrets *[]string) string {
 	}
 
 	return head + authority + path + query + fragment + trailing
+}
+
+// redactOuterQuery redacts "&"-separated query pairs that belong to an
+// enclosing URL's query rather than the nested URL they are concatenated onto.
+func redactOuterQuery(params string, depth int, secrets *[]string) string {
+	if params == "" {
+		return ""
+	}
+	if _, err := url.ParseQuery(params); err != nil {
+		return redacted
+	}
+	return redactQueryValues(params, depth, secrets)
 }
 
 // redactFragment redacts a fragment written as parameters, as an OAuth
@@ -876,6 +941,9 @@ func slashInUserinfo(rest string, authEnd int) bool {
 		return false
 	}
 	host := rest[:authEnd]
+	if a := strings.LastIndexByte(host, '@'); a >= 0 {
+		host = host[a+1:]
+	}
 	numericPort := false
 	if c := strings.LastIndexByte(host, ':'); c >= 0 && isDigits(host[c+1:]) {
 		host, numericPort = host[:c], true
@@ -883,18 +951,18 @@ func slashInUserinfo(rest string, authEnd int) bool {
 	if host == "" || strings.ContainsAny(host, ".[]") || strings.EqualFold(host, "localhost") {
 		return false
 	}
-	tail := rest[authEnd+1:]
-	at := strings.IndexByte(tail, '@')
-	if at < 0 || strings.ContainsAny(tail[:at], "/?#") {
+	seg := rest[authEnd+1:]
+	if e := strings.IndexAny(seg, "/?#"); e >= 0 {
+		seg = seg[:e]
+	}
+	at := strings.LastIndexByte(seg, '@')
+	if at < 0 {
 		return false
 	}
-	after := tail[at+1:]
-	if e := strings.IndexAny(after, "/?#"); e >= 0 {
-		after = after[:e]
-	}
+	after := seg[at+1:]
 	// After "user:digits/" the host need not be dotted (user:1234/pw@host):
 	// a path segment holding an "@" after a port is a password's rest.
-	return (strings.Contains(after, ".") || numericPort && at > 0 && after != "") && !strings.Contains(after, "@")
+	return strings.Contains(after, ".") || numericPort && at > 0 && after != ""
 }
 
 // redactSchemeRelative removes the userinfo from each scheme-relative URL
@@ -939,6 +1007,19 @@ func redactSchemeRelative(s string, depth int, secrets *[]string) string {
 				}
 			}
 			continue
+		} else if hostPart := authority[at+1:]; brokenAuthority(hostPart) || (!strings.ContainsAny(hostPart, ".[]") && !strings.EqualFold(hostPart, "localhost")) {
+			// An "@" inside the username or password before a "/", "?" or "#"
+			// (//us@er:pw#tail@host) leaves a broken or dotless "host" after
+			// it and the real "@host" after s[e].
+			if h := schemeRelativeHostEnd(s, e); h > e {
+				cand := "s:" + s[j:h]
+				if r := redactURL(cand, max(depth, maxNestedURLDepth), secrets); r != cand {
+					out.WriteString(s[last:j])
+					out.WriteString(strings.TrimPrefix(r, "s:"))
+					last, i = h, h
+					continue
+				}
+			}
 		}
 		out.WriteString(s[last:j])
 		out.WriteString(strings.TrimPrefix(redactURL("s:"+s[j:e], 0, secrets), "s:"))
@@ -971,7 +1052,7 @@ func schemeRelativeHostEnd(s string, e int) int {
 	}
 	at := -1
 	for k := e + 1; k < len(s) && k < e+1+maxLookahead; k++ {
-		if isURLTerminator(s[k]) {
+		if isURLTerminator(s[k]) || schemeSeparatorAt(s, k) {
 			break
 		}
 		if s[k] == '@' {
@@ -1086,7 +1167,28 @@ func hashOrQueryInUserinfo(rest string, authEnd int) bool {
 		return false
 	}
 	if slash := strings.IndexByte(tail, '/'); slash >= 0 && slash < at {
-		return false
+		if rest[authEnd] != '#' {
+			return false
+		}
+		// A "#" followed by "/" then "@" is still a userinfo token
+		// (https://TOKEN#x/y@host.invalid/) when the authority before "#" is a
+		// dotless label (not localhost) and a dotted host follows "@".
+		host := rest[:authEnd]
+		if a := strings.LastIndexByte(host, '@'); a >= 0 {
+			host = host[a+1:]
+		}
+		if c := strings.LastIndexByte(host, ':'); c >= 0 && isDigits(host[c+1:]) {
+			host = host[:c]
+		}
+		if host == "" || strings.ContainsAny(host, ".[]") || strings.EqualFold(host, "localhost") {
+			return false
+		}
+		segEnd := len(tail)
+		if k := strings.IndexAny(tail[at:], "/?#"); k >= 0 {
+			segEnd = at + k
+		}
+		lastAt := strings.LastIndexByte(tail[:segEnd], '@')
+		return strings.Contains(tail[lastAt+1:segEnd], ".")
 	}
 	return rest[authEnd] == '#' || !strings.ContainsAny(tail[:at], "=&")
 }
