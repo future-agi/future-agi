@@ -3,6 +3,25 @@
 from django.db.models import F, OuterRef, Q, Subquery
 from django.db.models.functions import Coalesce
 
+from ai_tools.base import ToolContext, ToolResult
+
+# The wording the REST routes give a session support started for the user.
+SUPPORT_SESSION_MESSAGE = (
+    "Sign in to the web app yourself to do this; a session started by support cannot"
+)
+
+
+def refuse_support_session(context: ToolContext) -> ToolResult | None:
+    """The refusal for a session support started for the user, else None.
+
+    Every tool that changes members, roles, invites, seats or API keys calls
+    this first in ``execute``, before any read or write, as the REST routes
+    for the same changes turn such a session away.
+    """
+    if context.support_session:
+        return ToolResult.error(SUPPORT_SESSION_MESSAGE, error_code="PERMISSION_DENIED")
+    return None
+
 
 def _organization_id(organization):
     return getattr(organization, "pk", organization)

@@ -379,6 +379,92 @@ def test_a_support_session_cannot_create_an_api_key_through_the_assistant(
     assert OrgApiKey.no_workspace_objects.filter(name=name).exists()
 
 
+def _members_and_keys(organization):
+    """Everything the member, role, invite, seat and key tools write, as plain
+    values, so a refused call can be shown to have changed none of it."""
+    from accounts.models.organization_invite import OrganizationInvite
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.user import OrgApiKey, User
+    from accounts.models.workspace import WorkspaceMembership
+
+    return {
+        "users": sorted(User.objects.values_list("id", "is_active"), key=str),
+        "org_members": sorted(
+            OrganizationMembership.no_workspace_objects.filter(
+                organization=organization
+            ).values_list("user_id", "role", "level", "is_active"),
+            key=str,
+        ),
+        "seats": sorted(
+            WorkspaceMembership.no_workspace_objects.filter(
+                workspace__organization=organization
+            ).values_list("user_id", "workspace_id", "role", "is_active"),
+            key=str,
+        ),
+        "invites": OrganizationInvite._base_manager.filter(
+            organization=organization
+        ).count(),
+        "keys": sorted(
+            OrgApiKey.no_workspace_objects.filter(
+                organization=organization
+            ).values_list("id", "enabled"),
+            key=str,
+        ),
+    }
+
+
+@pytest.mark.parametrize(
+    "tool_name",
+    [
+        "create_api_key",
+        "revoke_api_key",
+        "update_user_role",
+        "remove_user",
+        "deactivate_user",
+        "add_workspace_member",
+        "invite_users",
+    ],
+)
+def test_a_support_session_cannot_change_members_roles_or_keys_through_the_assistant(
+    tool_context, tool_name
+):
+    import dataclasses
+
+    params_for = dict(USER_WRITE_TOOLS)[tool_name]
+    target = _member_in_the_organization(tool_context)
+    params = params_for(tool_context, target)
+    support = dataclasses.replace(tool_context, support_session=True)
+    before = _members_and_keys(tool_context.organization)
+
+    refused = run_tool(tool_name, params, support)
+
+    assert refused.is_error, refused.content
+    assert refused.error_code == "PERMISSION_DENIED", refused.content
+    assert "support" in refused.content
+    assert _members_and_keys(tool_context.organization) == before
+
+
+@pytest.mark.parametrize(
+    "tool_name",
+    [
+        "create_api_key",
+        "revoke_api_key",
+        "update_user_role",
+        "remove_user",
+        "deactivate_user",
+        "add_workspace_member",
+        "invite_users",
+    ],
+)
+def test_the_same_tools_still_work_without_a_support_session(tool_context, tool_name):
+    params_for = dict(USER_WRITE_TOOLS)[tool_name]
+    target = _member_in_the_organization(tool_context)
+
+    result = run_tool(tool_name, params_for(tool_context, target), tool_context)
+
+    assert not result.is_error, result.content
+
+
 @pytest.mark.parametrize(
     ("inviter_role", "invited_role", "allowed"),
     [
