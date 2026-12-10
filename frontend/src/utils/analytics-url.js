@@ -3,9 +3,11 @@ import { matchPath } from "react-router";
 // Some links carry a one-time code: in the path (verification, invitation and
 // shared links) or as a query parameter (sign-in landings and callbacks).
 // Analytics report such URLs by their route pattern and without those
-// parameters. The router and the address bar are not changed.
+// parameters. The router and the address bar are not changed. PostHog events
+// use the same two lists to replace those codes in links shown in text
+// (PostHog/posthog.js).
 
-const TOKEN_PAGE_PATTERNS = [
+export const TOKEN_PAGE_PATTERNS = [
   "/auth/jwt/invitation/accept/:uuid/:token",
   "/auth/jwt/invitation/set-password/:uuid/:token",
   "/auth/jwt/verify/:uuid/:token",
@@ -14,7 +16,7 @@ const TOKEN_PAGE_PATTERNS = [
 
 // Query parameters that hold sign-in codes or values tied to one sign-in or
 // authorization request, removed from every address. Compared in lower case.
-const ONE_TIME_PARAMS = new Set([
+export const ONE_TIME_PARAMS = new Set([
   "sso_token",
   "access_token",
   "refresh_token",
