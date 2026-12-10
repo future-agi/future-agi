@@ -482,9 +482,24 @@ def _check(
         )
 
 
+def _complete_check(*runs, held=None):
+    """Mark check runs completed with valid judged receipts on every trial."""
+    outcome = held if held is not None else {"refunded": True}
+    for run in runs:
+        for execution in _executions(run):
+            _receipt(
+                execution.call_execution,
+                execution.source_scenario.scenario_key,
+                outcome,
+            )
+    HostedHarnessJob.no_workspace_objects.filter(
+        id__in=[run.id for run in runs]
+    ).update(state="completed")
+
+
 def _degraded(run, *, to):
     """Finish a check run that really ran at parallelism ``to``."""
-    HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(state="completed")
+    _complete_check(run)
     HostedHarnessAttempt.no_workspace_objects.create(
         job=run,
         attempt_number=1,
@@ -1940,9 +1955,7 @@ class TestRetry:
         failed = _fix_run(source_run, token_hash=hash_secret("t"))
         baseline = _check(failed, label="baseline")
         cut_short = _check(failed, label="c1-target")
-        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
-            state="completed"
-        )
+        _complete_check(baseline)
         # Closing cancels the check run still going.
         close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
         with django_capture_on_commit_callbacks(execute=True):
@@ -1971,9 +1984,7 @@ class TestRetry:
     ):
         failed = _fix_run(source_run, token_hash=hash_secret("t"))
         baseline = _check(failed, label="baseline")
-        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
-            state="completed"
-        )
+        _complete_check(baseline)
         close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
         with django_capture_on_commit_callbacks(execute=True):
             retried = retry_fix_run(
@@ -2014,9 +2025,7 @@ class TestRetry:
         lost = _check(failed, label="baseline-r1")
         again = _check(failed, label="baseline-r1-again")
         HostedHarnessJob.no_workspace_objects.filter(id=lost.id).update(state="failed")
-        HostedHarnessJob.no_workspace_objects.filter(id=again.id).update(
-            state="completed"
-        )
+        _complete_check(again)
         close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
         with django_capture_on_commit_callbacks(execute=True):
             retried = retry_fix_run(
@@ -2031,6 +2040,182 @@ class TestRetry:
         assert not HostedHarnessJob.no_workspace_objects.filter(
             fix_run=retried
         ).exists()
+
+    @pytest.mark.parametrize(
+        ("errored_count", "reused"),
+        [
+            pytest.param(1, True, id="at-25-percent-floor"),
+            pytest.param(2, False, id="above-25-percent-floor"),
+            pytest.param(4, False, id="all-errored"),
+        ],
+    )
+    def test_a_retry_skips_a_completed_baseline_when_over_a_quarter_of_trials_errored(
+        self,
+        source_run,
+        user,
+        temporal,
+        django_capture_on_commit_callbacks,
+        errored_count,
+        reused,
+    ):
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        baseline = _check(failed, label="baseline-r1", keys=KEYS, trials=2)
+        executions = list(_executions(baseline).order_by("execution_key"))
+        assert len(executions) == 4
+        for idx, execution in enumerate(executions):
+            key = execution.source_scenario.scenario_key
+            if idx < errored_count:
+                call = execution.call_execution
+                call.call_metadata = {
+                    **(call.call_metadata or {}),
+                    "hosted_harness_receipt": {
+                        "scenario_key": key,
+                        "status": "errored",
+                        "failure": {
+                            "domain": "harness",
+                            "code": "sealed_without_door",
+                            "message": "pre-door bundle",
+                        },
+                        "sub_goals": [],
+                    },
+                }
+                call.save(update_fields=["call_metadata"])
+            else:
+                _receipt(execution.call_execution, key, {"refunded": False})
+        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
+            state="completed"
+        )
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+
+        got = _check(retried, label="baseline-r1", keys=KEYS, trials=2)
+        assert (got.id == baseline.id) is reused
+
+    @pytest.mark.parametrize(
+        "receipt_payload",
+        [
+            pytest.param(None, id="missing-receipt"),
+            pytest.param(
+                {
+                    "scenario_key": KEYS[0],
+                    "status": "failed",
+                    "sub_goals": [{"name": "refunded", "verdict": "unmeasured"}],
+                },
+                id="unmeasured-sub-goal",
+            ),
+            pytest.param(
+                {
+                    "scenario_key": KEYS[0],
+                    "status": "errored",
+                    "failure": {"domain": "agent", "code": "agent_crashed"},
+                    "sub_goals": [{"name": "refunded", "verdict": "unmeasured"}],
+                },
+                id="agent-failure-with-unmeasured-sub-goal",
+            ),
+        ],
+    )
+    def test_a_retry_skips_completed_baseline_with_unmeasured_or_missing_receipts(
+        self,
+        source_run,
+        user,
+        temporal,
+        django_capture_on_commit_callbacks,
+        receipt_payload,
+    ):
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        baseline = _check(failed, label="baseline-r1")
+        if receipt_payload is not None:
+            for execution in _executions(baseline):
+                call = execution.call_execution
+                call.call_metadata = {
+                    **(call.call_metadata or {}),
+                    "hosted_harness_receipt": receipt_payload,
+                }
+                call.save(update_fields=["call_metadata"])
+        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
+            state="completed"
+        )
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+
+        assert _check(retried, label="baseline-r1").id != baseline.id
+
+    def test_a_retry_reuses_a_completed_baseline_with_agent_domain_failures(
+        self, source_run, user, temporal, django_capture_on_commit_callbacks
+    ):
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        baseline = _check(failed, label="baseline-r1")
+        for execution in _executions(baseline):
+            call = execution.call_execution
+            call.call_metadata = {
+                **(call.call_metadata or {}),
+                "hosted_harness_receipt": {
+                    "scenario_key": execution.source_scenario.scenario_key,
+                    "status": "errored",
+                    "failure": {"domain": "agent", "code": "agent_crashed"},
+                    "sub_goals": [{"name": "refunded", "held": None}],
+                },
+            }
+            call.save(update_fields=["call_metadata"])
+        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
+            state="completed"
+        )
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+
+        assert _check(retried, label="baseline-r1").id == baseline.id
+
+    def test_a_retry_ignores_errored_baseline_parallelism_and_uses_default(
+        self, source_run, user, temporal, django_capture_on_commit_callbacks, settings
+    ):
+        settings.AGENT_FIX_CHECK_RUN_PARALLELISM = 4
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        errored = _check(failed, label="baseline-r1")
+        HostedHarnessJob.no_workspace_objects.filter(id=errored.id).update(
+            state="completed"
+        )
+        HostedHarnessAttempt.no_workspace_objects.create(
+            job=errored,
+            attempt_number=1,
+            token_hash=hash_secret("a"),
+            fence_hash=hash_secret("b"),
+            expires_at=timezone.now(),
+            effective_parallelism=1,
+        )
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+
+        rerun = _check(retried, label="baseline-r1")
+        assert rerun.id != errored.id
+        assert rerun.payload["runtime"]["parallelism"] == 4
 
 
 class TestAddCandidate:
@@ -4049,11 +4234,20 @@ def _finished_and_sealed(run):
     for execution in _executions(run):
         call = execution.call_execution
         call.status = CallExecution.CallStatus.COMPLETED
-        call.call_metadata = {
+        metadata = {
             **(call.call_metadata or {}),
             "eval_started": True,
             "eval_completed": True,
         }
+        if "hosted_harness_receipt" not in metadata:
+            metadata["hosted_harness_receipt"] = {
+                "scenario_key": execution.source_scenario.scenario_key,
+                "status": "passed",
+                "sub_goals": [
+                    {"name": "refunded", "held": True, "reason": "refunded?"}
+                ],
+            }
+        call.call_metadata = metadata
         call.save(update_fields=["status", "call_metadata"])
     HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
         fix_cost_usd=Decimal("0.01")

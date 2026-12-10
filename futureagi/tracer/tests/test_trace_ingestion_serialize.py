@@ -5,13 +5,33 @@ fields broke the Postgres COPY ("invalid input syntax for type json /
 Token 'Infinity' is invalid"). _serialize_json_field_value must scrub them
 to null and never emit bare Infinity/NaN tokens, while leaving clean JSON
 byte-identical.
+
+Also covers span attributes sent as doubles that are not finite: conversion
+reads them as floats, and the COPY and ORM rows have null for them. A session
+id, a user id or a user id hash keeps the text. Code that reads such an
+attribute as text reads a float as no text.
 """
 
 import json
+import math
+from unittest import mock
 
 import pytest
 
+from tracer.models.observation_span import ObservationSpan
+from tracer.utils import trace_ingestion
+from tracer.utils.adapters.base import guess_provider
+from tracer.utils.attribute_text import text_attribute
+from tracer.utils.otel import (
+    NumberFieldError,
+    _as_count,
+    calculate_cost_with_availability,
+)
+from tracer.utils.semantic_conventions import AttributeRegistry, get_attribute
 from tracer.utils.trace_ingestion import (
+    _clear_nonfinite_floats,
+    _convert_attributes,
+    _convert_span_attributes,
     _sanitize_nonfinite_floats,
     _serialize_json_field_value,
 )
@@ -68,3 +88,221 @@ class TestSerializeJsonFieldValue:
         for val in [{"a": float("inf")}, [float("nan")], {"n": {"m": float("-inf")}}]:
             out = _serialize_json_field_value(val)
             json.loads(out)  # must not raise
+
+
+NONFINITE_TEXT = ["NaN", "Infinity", "-Infinity"]
+# The span attributes a session id or an end user's ids are read from.
+IDENTIFIER_KEYS = [
+    "session.id",
+    "gen_ai.conversation.id",
+    "user.id",
+    "enduser.id",
+    "langfuse.session.id",
+    "langfuse.user.id",
+    "user.id.hash",
+]
+
+
+def _pair(key, field, raw):
+    """An OTLP key-value pair as ``MessageToDict`` or OTLP/JSON gives it."""
+    return {"key": key, "value": {field: raw}}
+
+
+class TestNonFiniteDoubleAttributes:
+    """A span attribute sent as a double that is not finite arrives as the text
+    "NaN", "Infinity" or "-Infinity" and is read back as a float. A session id,
+    a user id or a user id hash keeps the text."""
+
+    @pytest.mark.parametrize("field", ["double_value", "doubleValue"])
+    @pytest.mark.parametrize("text", NONFINITE_TEXT)
+    def test_the_double_is_a_float_and_stored_as_null(self, field, text):
+        converted = _convert_span_attributes([_pair("score", field, text)])
+
+        value = converted["score"]
+        assert isinstance(value, float)
+        assert repr(value) == repr(float(text))
+        assert _sanitize_nonfinite_floats(converted) == {"score": None}
+
+    @pytest.mark.parametrize("field", ["string_value", "stringValue"])
+    @pytest.mark.parametrize("text", NONFINITE_TEXT)
+    def test_a_string_with_that_text_stays_text(self, field, text):
+        converted = _convert_span_attributes([_pair("note", field, text)])
+
+        assert converted == {"note": text}
+
+    def test_finite_doubles_and_ints_are_unchanged(self):
+        converted = _convert_span_attributes(
+            [
+                _pair("ratio", "double_value", 1.5),
+                _pair("offset", "doubleValue", -0.25),
+                _pair("count", "int_value", "7"),
+            ]
+        )
+
+        assert converted == {"ratio": 1.5, "offset": -0.25, "count": "7"}
+
+    @pytest.mark.parametrize(
+        "array,kvlist,double,string",
+        [
+            ("array_value", "kvlist_value", "double_value", "string_value"),
+            ("arrayValue", "kvlistValue", "doubleValue", "stringValue"),
+        ],
+    )
+    def test_arrays_and_kvlists_are_converted_throughout(
+        self, array, kvlist, double, string
+    ):
+        mapping = {
+            kvlist: {
+                "values": [
+                    _pair("score", double, "-Infinity"),
+                    _pair("label", string, "Infinity"),
+                ]
+            }
+        }
+        values = [{double: "NaN"}, {double: 1.5}, mapping]
+        converted = _convert_span_attributes(
+            [{"key": "turns", "value": {array: {"values": values}}}]
+        )
+
+        nan, finite, nested = converted["turns"]
+        assert math.isnan(nan)
+        assert finite == 1.5
+        assert nested == {"score": float("-inf"), "label": "Infinity"}
+        assert _sanitize_nonfinite_floats(converted) == {
+            "turns": [None, 1.5, {"score": None, "label": "Infinity"}]
+        }
+
+    def test_other_attribute_lists_keep_the_text(self):
+        # Event, link and resource attributes are converted without
+        # double_values.
+        pairs = [_pair("score", "double_value", "NaN")]
+
+        assert _convert_attributes(pairs) == {"score": "NaN"}
+        assert _convert_attributes(pairs, int_values=True) == {"score": "NaN"}
+
+    def test_the_identifier_keys_are_the_session_and_user_id_keys(self):
+        assert trace_ingestion._IDENTIFIER_KEYS == frozenset(IDENTIFIER_KEYS)
+
+    @pytest.mark.parametrize("key", IDENTIFIER_KEYS)
+    @pytest.mark.parametrize("field", ["double_value", "doubleValue"])
+    @pytest.mark.parametrize("text", NONFINITE_TEXT)
+    def test_a_session_or_user_id_double_keeps_its_text(self, key, field, text):
+        converted = _convert_span_attributes([_pair(key, field, text)])
+
+        value = converted[key]
+        assert isinstance(value, str)
+        assert value == text
+        assert converted == {key: text}
+
+    @pytest.mark.parametrize("key", IDENTIFIER_KEYS)
+    def test_the_last_usable_entry_of_a_repeated_id_is_kept(self, key):
+        double = _pair(key, "double_value", "NaN")
+        string = _pair(key, "string_value", "user-1")
+        empty = {"key": key, "value": {}}
+
+        assert _convert_span_attributes([double, string]) == {key: "user-1"}
+        assert _convert_span_attributes([string, double]) == {key: "NaN"}
+        assert _convert_span_attributes([string, double, empty]) == {key: "NaN"}
+
+    def test_an_id_keeps_its_text_next_to_a_double_that_becomes_a_float(self):
+        converted = _convert_span_attributes(
+            [
+                _pair("user.id", "double_value", "NaN"),
+                _pair("score", "double_value", "NaN"),
+            ]
+        )
+
+        assert converted["user.id"] == "NaN"
+        assert math.isnan(converted["score"])
+
+    @pytest.mark.parametrize("text", NONFINITE_TEXT)
+    def test_a_token_count_is_not_a_number(self, text):
+        attributes = _convert_span_attributes(
+            [_pair("llm.token_count.prompt", "double_value", text)]
+        )
+
+        with pytest.raises(NumberFieldError):
+            _as_count("prompt_tokens", get_attribute(attributes, "input_tokens"))
+
+    @pytest.mark.parametrize("text", NONFINITE_TEXT)
+    def test_a_reported_cost_is_absent(self, text):
+        attributes = _convert_span_attributes(
+            [_pair("gen_ai.cost.total", "double_value", text)]
+        )
+
+        cost = calculate_cost_with_availability(attributes, None, None, None)
+
+        assert cost == (0, False)
+
+    @pytest.mark.parametrize("text", NONFINITE_TEXT)
+    def test_a_text_reader_reads_the_double_as_no_text(self, text):
+        attributes = _convert_span_attributes(
+            [
+                _pair("fi.span.kind", "double_value", text),
+                _pair("llm.model_name", "double_value", text),
+            ]
+        )
+
+        kind = get_attribute(attributes, "span_kind")
+        model = get_attribute(attributes, "model_name")
+        assert text_attribute(kind) == ""
+        assert AttributeRegistry.normalize_span_kind(kind) == "unknown"
+        assert guess_provider(model) == ""
+
+    def test_text_attribute_keeps_only_text(self):
+        assert text_attribute("chat") == "chat"
+        for value in (float("nan"), 1.5, 7, True, None, ["chat"], {"a": "b"}):
+            assert text_attribute(value) == ""
+
+
+def _span_with_nonfinite_floats():
+    """An unsaved span with floats that are not finite in a text column and in
+    JSON fields, next to finite and text values."""
+    attributes = {"score": float("nan"), "note": "NaN", "ratio": 1.5}
+    return ObservationSpan(
+        id="00f067aa0ba902b7",
+        name="chat",
+        model=float("nan"),
+        input=float("inf"),
+        output=[float("-inf"), "text", 1.5],
+        span_attributes=attributes,
+        eval_attributes=attributes,
+        cost=0.25,
+    )
+
+
+def test_orm_rows_get_null_for_nonfinite_floats():
+    span = _span_with_nonfinite_floats()
+
+    _clear_nonfinite_floats([span])
+
+    expected = {"score": None, "note": "NaN", "ratio": 1.5}
+    assert span.model is None
+    assert span.input is None
+    assert span.output == [None, "text", 1.5]
+    assert span.span_attributes == expected
+    assert span.eval_attributes == expected
+    assert span.cost == 0.25
+    assert span.name == "chat"
+
+
+def test_copy_rows_get_null_for_nonfinite_floats(monkeypatch):
+    fake = mock.MagicMock()
+    cursor = fake.cursor.return_value.__enter__.return_value
+    write_row = cursor.copy.return_value.__enter__.return_value.write_row
+    monkeypatch.setattr(trace_ingestion, "connection", fake)
+
+    trace_ingestion._bulk_create_with_copy(
+        ObservationSpan, [_span_with_nonfinite_floats()]
+    )
+
+    (row,), _ = write_row.call_args
+    names = [field.attname for field in ObservationSpan._meta.concrete_fields]
+    stored = dict(zip(names, row, strict=True))
+    assert stored["model"] is None
+    assert json.loads(stored["input"]) is None
+    assert json.loads(stored["output"]) == [None, "text", 1.5]
+    expected = {"score": None, "note": "NaN", "ratio": 1.5}
+    assert json.loads(stored["span_attributes"]) == expected
+    assert stored["cost"] == 0.25
+    assert stored["name"] == "chat"

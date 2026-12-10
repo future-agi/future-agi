@@ -63,8 +63,8 @@ const cacheSweepThreshold = 8192
 
 // CustomPricing resolves per-org model prices from PG with a TTL cache keyed
 // by organization, workspace and model, the scope the query reads. Mirrors
-// Django's Redis cache custom_model_pricing:v2:{org}:{workspace}:{model} (24h,
-// negative results included).
+// Django's Redis cache of the same scope (24h, negative results included),
+// which Django keys by a keyed digest of the model name instead of the name.
 type CustomPricing struct {
 	db  rowQuerier
 	ttl time.Duration

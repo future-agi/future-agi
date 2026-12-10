@@ -11,6 +11,7 @@ import {
   endingSentence,
   endingSpent,
   fixName,
+  formatCredits,
   formatWaitTime,
   headline,
   heldBackCountOf,
@@ -189,7 +190,7 @@ describe("headline", () => {
         failure: { code: "fix_engine_died", message: "x" },
       }),
     ).toBe(
-      "This epoch stopped because of a problem on our side, not your agent. Nothing changed. It was retried once already. Run a new epoch from the run's Debug failures.",
+      "This epoch stopped because of a problem on our side, not your agent. Nothing changed. It was retried once already.",
     );
     // The retry itself, once it started: it was the one retry.
     const retry = {
@@ -199,7 +200,7 @@ describe("headline", () => {
       failure: { code: "fix_engine_died", message: "x" },
     };
     expect(headline(retry)).toBe(
-      "This epoch stopped because of a problem on our side, not your agent. Nothing changed. This epoch was the retry. Run a new epoch from the run's Debug failures.",
+      "This epoch stopped because of a problem on our side, not your agent. Nothing changed. This epoch was the retry.",
     );
     // A retry that never started took no retry: another one did since.
     expect(
@@ -209,7 +210,19 @@ describe("headline", () => {
         failure: { code: "fix_queue_timeout", message: "x" },
       }),
     ).toBe(
-      "Too many epochs were running, so this one could not start. Nothing changed. It was retried once already. Run a new epoch from the run's Debug failures.",
+      "Too many epochs were running, so this one could not start. Nothing changed. It was retried once already.",
+    );
+    // Without an issue or source run (no Run Epoch again button), keep the guidance.
+    expect(
+      headline({
+        ...byId("fix-failed"),
+        retryable: false,
+        issue: null,
+        source_run_id: null,
+        failure: { code: "fix_engine_died", message: "x" },
+      }),
+    ).toBe(
+      "This epoch stopped because of a problem on our side, not your agent. Nothing changed. It was retried once already. Run a new epoch from the run's Debug failures.",
     );
     for (const state of [
       "not_reproduced",
@@ -1000,7 +1013,7 @@ describe("candidateGroups", () => {
       expect.objectContaining({
         attempt: 3,
         target: { score: 100, delta: 67 },
-        held: "17% → 83%",
+        held: { score: 83, delta: 66 },
         result: "Winner",
       }),
     ]);
@@ -1008,7 +1021,7 @@ describe("candidateGroups", () => {
       attempt: 1,
       target: { score: 0, delta: 0 },
       held: null,
-      result: "0% → 0%, not a clear gain.",
+      result: "Not a clear gain.",
       broke: false,
     });
   });
@@ -1097,13 +1110,11 @@ describe("candidateGroups", () => {
       result: "2 must-pass scenarios broke.",
       broke: true,
     });
-    expect(byGroup["held-back"][0].result).toBe(
-      "17% → 33% on scenarios the epoch never saw, not a clear gain.",
-    );
+    expect(byGroup["held-back"][0].result).toBe("Not a clear gain.");
     // High to low on target inside a group.
     expect(byGroup.target.map((r) => r.attempt)).toEqual([8, 7]);
     expect(byGroup.rejected[0]).toMatchObject({
-      result: "Rejected.",
+      result: "",
       target: null,
     });
     expect(groups.flatMap((g) => g.rows)).toHaveLength(8);
@@ -1252,5 +1263,16 @@ describe("queue banner helpers", () => {
       subline: "Waiting for one of your running epochs to finish.",
       wait: null,
     });
+  });
+});
+
+describe("formatCredits", () => {
+  it("delegates to the shared run-credit formatter rules", () => {
+    expect(formatCredits(null)).toBe("0 credits");
+    expect(formatCredits(1)).toBe("1 credit");
+    expect(formatCredits(4.5)).toBe("4.5 credits");
+    expect(formatCredits(23.93)).toBe("24 credits");
+    expect(formatCredits(278.08)).toBe("278 credits");
+    expect(formatCredits(1234.5)).toBe("1,235 credits");
   });
 });

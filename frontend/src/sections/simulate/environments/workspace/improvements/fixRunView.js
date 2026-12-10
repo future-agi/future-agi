@@ -13,6 +13,10 @@ import {
   isVerifyChange,
   verifyTitle,
 } from "src/api/simulate-environments/verifyChange";
+import {
+  formatRunCredits,
+  formatRunCreditsWithUnit,
+} from "src/api/simulate-environments/runCost";
 
 import { mustPassScenarioKeys } from "./scenarioOutcomes";
 
@@ -247,8 +251,7 @@ export const pts = (rate) => Math.round((rate[1] - rate[0]) * 100);
 // A rate pools every repeat, so it is not a count of scenarios: the Scenarios tab has those.
 const rateChange = ([before, after]) => `${pct(before)}% → ${pct(after)}%`;
 
-export const formatCredits = (n) =>
-  `${Number(n ?? 0).toLocaleString("en-US")} credits`;
+export const formatCredits = (n) => formatRunCreditsWithUnit(n ?? 0);
 
 export function formatMinutes(total) {
   const h = Math.floor(total / 60);
@@ -470,11 +473,15 @@ export function endingText(fix) {
     return `This epoch ran out of its time limit ${whenEnded(fix)}. Nothing changed. Run a new epoch with a longer time limit.`;
   // A failed epoch can be retried once; after that, the next one starts from the run. A
   // retry takes it once it started: one that never started leaves it, and offers it too.
-  const next = "Run a new epoch from the run's Debug failures";
-  let again = `It was retried once already. ${next}`;
+  // When the ending card carries the "Run Epoch again" button, drop the Debug failures clause.
+  const hasAction = Boolean(fix.issue || fix.source_run_id);
+  const next = hasAction
+    ? ""
+    : ". Run a new epoch from the run's Debug failures";
+  let again = `It was retried once already${next}`;
   if (fix.retryable) again = "Retry it";
   else if (fix.retried_from_id && fix.started_at)
-    again = `This epoch was the retry. ${next}`;
+    again = `This epoch was the retry${next}`;
   if (code === "fix_queue_timeout")
     return `Too many epochs were running, so this one could not start. Nothing changed. ${again}${fix.retryable ? " in a few minutes" : ""}.`;
   if (!code || OUR_FAILURES.has(code))
@@ -1013,8 +1020,13 @@ function groupLabel(id, fix, live) {
 function candidateResult(c, group, fix, live) {
   if (["winner", "finalist", "pending"].includes(group))
     return { result: outcomeLabel(group, live), broke: false };
-  if (group === "rejected")
-    return { result: oldVerdictLine(c.verdict), broke: false };
+  if (group === "rejected") return { result: "", broke: false };
+  if (group === "target" || group === "held-back") {
+    return {
+      result: rateLine(null, failedTierOf(c)?.status === "passed"),
+      broke: false,
+    };
+  }
   // The server's words for what it broke, as the pull request says them.
   if (group === "must-pass")
     return { result: c.wording?.must_pass || "", broke: true };
@@ -1052,7 +1064,9 @@ export function candidateGroups(fix) {
         target: Array.isArray(target)
           ? { score: pct(target[1]), delta: pts(target) }
           : null,
-        held: Array.isArray(held) ? rateChange(held) : null,
+        held: Array.isArray(held)
+          ? { score: pct(held[1]), delta: pts(held) }
+          : null,
         ...candidateResult(c, id, fix, live),
       },
     ]);
@@ -1352,7 +1366,7 @@ export function heldToRows(fix) {
       ? [
           {
             label: "Spent",
-            value: `${Number(fix.spent_credits ?? 0).toLocaleString("en-US")} of ${formatCredits(request.budget_credits)}`,
+            value: `${formatRunCredits(fix.spent_credits ?? 0)} of ${formatCredits(request.budget_credits)}`,
           },
         ]
       : []),
