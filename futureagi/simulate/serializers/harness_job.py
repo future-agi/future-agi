@@ -766,6 +766,7 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             "authoring_object_key",
             "sealed_bundle_object_key",
             "authoring_revision",
+            "authoring_frozen_evidence",
             "assembly",
             "seeded_contract",
             # Written by builds and default moves; they name each pair's kept archive.

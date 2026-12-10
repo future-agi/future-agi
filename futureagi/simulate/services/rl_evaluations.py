@@ -318,7 +318,7 @@ def start_evaluation(
             422,
         )
     policy = body["policy"]
-    base_url, policy_api_key = rl_runs._policy(policy)
+    base_url, policy_api_key, *_ = rl_runs._policy(policy)
     model = str(policy.get("model") or "").strip()
     if mode == POLICY_ONLY and not model:
         raise _refuse(

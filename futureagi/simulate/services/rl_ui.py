@@ -192,9 +192,7 @@ def _resolve_run_filter(
         if run_id is None or target.lock is None:
             raise _run_not_found()
         hosted = (
-            rl_runs._path_b_runs()
-            .filter(locked_version=target.lock, id=run_id)
-            .first()
+            rl_runs._path_b_runs().filter(locked_version=target.lock, id=run_id).first()
         )
         if hosted is None:
             raise _run_not_found()
@@ -287,9 +285,7 @@ def _train_scenario_keys(target: _UiTarget) -> set[str]:
     if target.playable is None:
         return set()
     return {
-        key
-        for key, split in target.playable.roster.items()
-        if split == TaskSplit.TRAIN
+        key for key, split in target.playable.roster.items() if split == TaskSplit.TRAIN
     }
 
 
@@ -459,6 +455,7 @@ def support(
         require_lock=False,
     )
     if target.suite_release is not None:
+        assert target.playable is not None
         splits = list(target.playable.roster.values())
         return {
             "locked": True,
@@ -591,9 +588,9 @@ def scenarios(
     train_keys = _train_scenario_keys(target)
 
     # Collect (opened_at_iso, passed_or_None, scored, sub_goals, reasons) per scenario.
-    per_scenario: dict[str, list[tuple[str, int | None, bool, dict[str, bool | None], dict[str, str]]]] = {
-        key: [] for key in train_keys
-    }
+    per_scenario: dict[
+        str, list[tuple[str, int | None, bool, dict[str, bool | None], dict[str, str]]]
+    ] = {key: [] for key in train_keys}
 
     for session in sessions:
         key = session.task
@@ -631,9 +628,7 @@ def scenarios(
         scored_count = sum(1 for item in entries if item[2])
         passed_count = sum(1 for item in entries if item[1] == 1)
         not_scored_count = attempts_count - scored_count
-        pass_rate = (
-            round(passed_count / scored_count, 6) if scored_count > 0 else None
-        )
+        pass_rate = round(passed_count / scored_count, 6) if scored_count > 0 else None
         last_20 = [item[1] for item in entries[:20]]
 
         missed_counts: Counter[str] = Counter()
@@ -704,7 +699,9 @@ def _aggregate_rules(
 ) -> dict[str, dict[str, Any]]:
     stats: dict[str, dict[str, Any]] = {}
 
-    def _record(scenario_key: str, goals: dict[str, bool | None], reasons: dict[str, str]):
+    def _record(
+        scenario_key: str, goals: dict[str, bool | None], reasons: dict[str, str]
+    ):
         for rule, held in goals.items():
             if held is None:
                 continue
@@ -798,11 +795,11 @@ def pass_rules(
 # --- 2.6 Attempts list and replay --------------------------------------------------------
 
 
-def _hosted_step_counts(executions: list[tuple[HostedHarnessJob, HostedHarnessExecution]]) -> dict[uuid.UUID, int]:
+def _hosted_step_counts(
+    executions: list[tuple[HostedHarnessJob, HostedHarnessExecution]],
+) -> dict[uuid.UUID, int]:
     call_ids = [
-        ex.call_execution_id
-        for _, ex in executions
-        if ex.call_execution_id is not None
+        ex.call_execution_id for _, ex in executions if ex.call_execution_id is not None
     ]
     if not call_ids:
         return {}
@@ -957,7 +954,9 @@ def attempts(
 
 def _resolve_attempt(
     target: _UiTarget, attempt_ref: str
-) -> tuple[str, RlSession | None, tuple[HostedHarnessJob, HostedHarnessExecution] | None]:
+) -> tuple[
+    str, RlSession | None, tuple[HostedHarnessJob, HostedHarnessExecution] | None
+]:
     """Resolve ``s_<uuid>`` or ``e_<uuid>`` scoped to ``target``, never test-split."""
     if attempt_ref.startswith("s_"):
         uid = _parse_uuid(attempt_ref[2:])
@@ -1034,8 +1033,6 @@ def _outside_replay(session: RlSession) -> list[dict[str, Any]]:
 def _hosted_replay(execution: HostedHarnessExecution) -> list[dict[str, Any]]:
     """Build replay steps from hosted episode chat messages and transcripts."""
     call = execution.call_execution
-    if call is None:
-        return []
     replay: list[dict[str, Any]] = []
     chat_rows = list(
         call.chat_messages.order_by("created_at", "id").only("role", "content")
@@ -1241,10 +1238,7 @@ def _read_session_log_lines(log_key: str) -> list[dict[str, Any]]:
                     "at": row.get("at") or row.get("timestamp"),
                     "level": str(row.get("level") or "info").lower(),
                     "text": str(
-                        row.get("text")
-                        or row.get("message")
-                        or row.get("msg")
-                        or ""
+                        row.get("text") or row.get("message") or row.get("msg") or ""
                     ),
                 }
             )
@@ -1318,11 +1312,7 @@ def run_logs(
     train_keys = _train_scenario_keys(target)
 
     rows: list[dict[str, Any]] = []
-    logged_sessions = [
-        s
-        for s in sessions
-        if s.log_key and s.task in train_keys
-    ]
+    logged_sessions = [s for s in sessions if s.log_key and s.task in train_keys]
     for session in logged_sessions:
         result_label, _, _, _ = _session_result(session)
         rows.append(
