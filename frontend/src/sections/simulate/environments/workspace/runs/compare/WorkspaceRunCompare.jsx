@@ -207,7 +207,7 @@ export function RunCompare({ env, envState }) {
     () =>
       columns
         .filter((c) => c.group === "Sub-goal Results")
-        .map((c) => ({ id: c.key, name: c.label })),
+        .map((c) => ({ id: c.key, name: c.label, kind: "sub_goal" })),
     [columns],
   );
   const shownEvals = useMemo(

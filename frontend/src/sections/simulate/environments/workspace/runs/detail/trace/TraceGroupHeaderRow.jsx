@@ -9,6 +9,7 @@ import {
 } from "@mui/material";
 
 import Iconify from "src/components/iconify";
+import CustomTooltip from "src/components/tooltip";
 import { interpolateColorBasedOnScore } from "src/utils/utils";
 import { TruncTooltip } from "../../../scenarios/ScenarioTableCells";
 import {
@@ -21,6 +22,13 @@ import {
   pinnedLeftSx,
 } from "./traceTable.constants";
 import { CellSkeleton } from "./traceCells";
+import SubGoalTooltip from "./SubGoalTooltip";
+import {
+  FOCUS_RING_SX,
+  SUB_GOAL_TOOLTIP_COPY,
+  SUB_GOAL_VERDICT,
+  subGoalTooltipAccessibleLabel,
+} from "./subGoalTooltip.constants";
 import ScenarioCounts from "../../ScenarioCounts";
 
 const DESC_KEYS = [
@@ -92,24 +100,164 @@ GroupMetricValue.propTypes = {
   aggregation: PropTypes.string,
 };
 
+function groupEvalSummary(rows, evalId, name, isSubGoal) {
+  const candidates = [];
+  (rows || []).forEach((row) => {
+    const evalEntry = evalId
+      ? row.evalResults?.find((entry) => entry.id === evalId)
+      : null;
+    const goalEntry =
+      isSubGoal && name
+        ? row.subGoalResults?.find(
+            (goal) => goal.display_name === name || goal.name === name,
+          )
+        : null;
+    if (evalEntry || goalEntry) {
+      candidates.push({
+        passed: evalEntry?.passed ?? goalEntry?.passed ?? null,
+        reason: evalEntry?.reason || goalEntry?.reason || "",
+        evidence: evalEntry?.evidence ?? goalEntry?.evidence ?? null,
+        citedTurn:
+          evalEntry?.citedTurn ??
+          evalEntry?.cited_turn ??
+          goalEntry?.cited_turn ??
+          null,
+        unscoredResult:
+          evalEntry?.unscoredResult ??
+          evalEntry?.result ??
+          goalEntry?.result ??
+          null,
+      });
+    }
+  });
+  const failedWithReason = candidates.find(
+    (item) => item.passed === false && item.reason.trim(),
+  );
+  if (failedWithReason) return failedWithReason;
+  const anyWithReason = candidates.find((item) => item.reason.trim());
+  if (anyWithReason) return anyWithReason;
+  return (
+    candidates.find((item) => item.passed === false) ||
+    candidates[0] || {
+      passed: null,
+      reason: "",
+      evidence: null,
+      citedTurn: null,
+      unscoredResult: null,
+    }
+  );
+}
+
 // A group's mean score for one eval, heat-tinted, over how many calls it
 // averages; a skeleton while grading and a dash when nothing is scored.
-export function GroupEvalMean({ aggregate, grading = false, sx }) {
-  if (!aggregate?.scored)
-    return grading ? (
-      <CellSkeleton />
-    ) : (
-      <Typography sx={{ typography: "s3", color: "text.disabled" }}>
+export function GroupEvalMean({
+  name = null,
+  isSubGoal = false,
+  aggregate,
+  rows = [],
+  evalId = null,
+  grading = false,
+  sx,
+}) {
+  const summary = groupEvalSummary(rows, evalId, name, isSubGoal);
+  const label = name || evalId || "Sub-goal";
+
+  if (!aggregate?.scored) {
+    if (grading) {
+      const skeletonBox = (
+        <Box
+          tabIndex={0}
+          aria-label={
+            isSubGoal
+              ? subGoalTooltipAccessibleLabel({
+                  name: label,
+                  verdict: SUB_GOAL_VERDICT.PENDING,
+                })
+              : SUB_GOAL_TOOLTIP_COPY.grading
+          }
+          sx={FOCUS_RING_SX}
+        >
+          <CellSkeleton />
+        </Box>
+      );
+      return isSubGoal ? (
+        <SubGoalTooltip name={label} verdict={SUB_GOAL_VERDICT.PENDING}>
+          {skeletonBox}
+        </SubGoalTooltip>
+      ) : (
+        <CustomTooltip
+          show
+          arrow
+          size="small"
+          title={SUB_GOAL_TOOLTIP_COPY.grading}
+        >
+          {skeletonBox}
+        </CustomTooltip>
+      );
+    }
+    const dash = (
+      <Typography
+        tabIndex={isSubGoal ? 0 : undefined}
+        aria-label={
+          isSubGoal
+            ? subGoalTooltipAccessibleLabel({
+                name: label,
+                verdict: SUB_GOAL_VERDICT.SKIPPED,
+                unscoredResult: summary.unscoredResult,
+                reason: summary.reason,
+                evidence: summary.evidence,
+                citedTurn: summary.citedTurn,
+              })
+            : undefined
+        }
+        sx={{
+          typography: "s3",
+          color: "text.disabled",
+          ...(isSubGoal ? FOCUS_RING_SX : {}),
+        }}
+      >
         -
       </Typography>
     );
+    return isSubGoal ? (
+      <SubGoalTooltip
+        name={label}
+        verdict={SUB_GOAL_VERDICT.SKIPPED}
+        unscoredResult={summary.unscoredResult}
+        reason={summary.reason}
+        evidence={summary.evidence}
+        citedTurn={summary.citedTurn}
+      >
+        {dash}
+      </SubGoalTooltip>
+    ) : (
+      dash
+    );
+  }
   const meanScore = aggregate.scoreSum / aggregate.scored;
-  return (
+  const percent = Math.round(meanScore * 100);
+  const verdict =
+    meanScore >= 1 ? SUB_GOAL_VERDICT.PASSED : SUB_GOAL_VERDICT.FAILED;
+  const subtitle = `${percent}% avg · ${aggregate.scored} scored`;
+  const cellBox = (
     <Box
+      tabIndex={isSubGoal ? 0 : undefined}
+      aria-label={
+        isSubGoal
+          ? subGoalTooltipAccessibleLabel({
+              name: label,
+              verdict,
+              reason: summary.reason,
+              evidence: summary.evidence,
+              citedTurn: summary.citedTurn,
+            })
+          : undefined
+      }
       sx={{
         bgcolor: interpolateColorBasedOnScore(meanScore, 1),
         color: "text.primary",
         ...sx,
+        ...(isSubGoal ? FOCUS_RING_SX : {}),
       }}
     >
       <Typography
@@ -120,19 +268,38 @@ export function GroupEvalMean({ aggregate, grading = false, sx }) {
           color: "text.primary",
         }}
       >
-        {Math.round(meanScore * 100)}%
+        {percent}%
       </Typography>
       <Typography sx={{ typography: "s3", color: "text.secondary" }}>
         Avg · {aggregate.scored} scored
       </Typography>
     </Box>
   );
+  if (isSubGoal) {
+    return (
+      <SubGoalTooltip
+        name={label}
+        verdict={verdict}
+        reason={summary.reason}
+        evidence={summary.evidence}
+        citedTurn={summary.citedTurn}
+        subtitle={subtitle}
+      >
+        {cellBox}
+      </SubGoalTooltip>
+    );
+  }
+  return cellBox;
 }
 GroupEvalMean.propTypes = {
+  name: PropTypes.string,
+  isSubGoal: PropTypes.bool,
   aggregate: PropTypes.shape({
     scored: PropTypes.number,
     scoreSum: PropTypes.number,
   }),
+  rows: PropTypes.array,
+  evalId: PropTypes.string,
   grading: PropTypes.bool,
   sx: PropTypes.object,
 };
@@ -360,7 +527,11 @@ export default function TraceGroupHeaderRow({
               sx={ea?.scored ? { ...numCellSx, p: 0 } : numCellSx}
             >
               <GroupEvalMean
+                name={e.name}
+                isSubGoal={e.kind === "sub_goal"}
                 aggregate={ea}
+                rows={group.rows}
+                evalId={e.id}
                 // A finished call can still be waiting on this eval's grade.
                 grading={loading || evalGrading(group.rows, e.id)}
                 sx={evalFillSx}

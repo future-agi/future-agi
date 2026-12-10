@@ -1098,6 +1098,73 @@ describe("toScenarioRows", () => {
     ).toBe("calm");
   });
 
+  it("carries the backend evaluation reason and failing trial sub-goal metadata onto scenario rows", () => {
+    const data = withScores();
+    data.results[0].sub_goal_results = [
+      {
+        name: "resolves_due_dates",
+        display_name: "resolves_due_dates",
+        passed: true,
+        verdict: "passed",
+        reason: "Confirmed due date in trial 1.",
+      },
+    ];
+    data.results[1].sub_goal_results = [
+      {
+        name: "resolves_due_dates",
+        display_name: "resolves_due_dates",
+        passed: false,
+        verdict: "failed",
+        reason: "Quoted Friday instead of Tuesday.",
+        evidence: ["transcript"],
+        cited_turn: 4,
+      },
+    ];
+    data.scenarios[0].evaluations.push({
+      id: "sg-due-dates",
+      name: "resolves_due_dates",
+      type: "Pass/Fail",
+      required: false,
+      passed: 1,
+      failed: 1,
+      scored: 2,
+      total: 2,
+      score_mean: 0.5,
+      status: "succeeded",
+      reason: "Quoted Friday instead of Tuesday.",
+      values: {},
+    });
+
+    const task = mapCallRow(toScenarioRows(data).results[0], [
+      ...evalColumns,
+      { id: "sg-due-dates", name: "resolves_due_dates", kind: "sub_goal" },
+    ]);
+
+    expect(task.subGoalResults).toEqual([
+      {
+        name: "resolves_due_dates",
+        display_name: "resolves_due_dates",
+        passed: false,
+        verdict: "failed",
+        reason: "Quoted Friday instead of Tuesday.",
+        evidence: ["transcript"],
+        cited_turn: 4,
+      },
+    ]);
+    const subGoalCell = task.evalResults.find(
+      (entry) => entry.id === "sg-due-dates",
+    );
+    expect(subGoalCell).toMatchObject({
+      kind: "sub_goal",
+      name: "resolves_due_dates",
+      passed: false,
+      verdict: "failed",
+      reason: "Quoted Friday instead of Tuesday.",
+      evidence: ["transcript"],
+      citedTurn: 4,
+    });
+  });
+
   it("counts a group's header over its rows under the result filter", () => {
     const data = scenarioPayload();
     data.groups[0].matched_result_counts = {

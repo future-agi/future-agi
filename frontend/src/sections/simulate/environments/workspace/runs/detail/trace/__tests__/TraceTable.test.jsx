@@ -403,15 +403,86 @@ describe("TraceTable — sub-goal verdicts", () => {
     ).toHaveLength(2);
     expect(
       within(details).getByText("Refund row").parentElement,
-    ).toHaveAccessibleName("From the world, the agent's calls");
+    ).toHaveAccessibleName(
+      "Refund row — Failed. No reason recorded. From the world, the agent's calls",
+    );
     expect(
       within(details).getByText("Polite").parentElement,
-    ).toHaveAccessibleName("From the transcript");
+    ).toHaveAccessibleName(
+      "Polite — Skipped · Not measured. No reason recorded. From the transcript",
+    );
     expect(
       within(details).getByText("Refund once").parentElement,
     ).toHaveAccessibleName(
-      "From the world. Unmeasured: the world's action log could not be read",
+      "Refund once — Skipped · Not measured. Unmeasured: the world's action log could not be read. From the world",
     );
+  });
+
+  const subGoalTable = () =>
+    table({
+      columns: new Set(["callDetails", "subGoalEvals"]),
+      subGoalEvals: [{ id: "sg-1", name: "resolves_due_dates" }],
+      groups: [
+        {
+          label: "Due dates",
+          count: 1,
+          agg: { evals: { "sg-1": { scored: 1, scoreSum: 0 } } },
+          rows: [
+            {
+              ...row("a1"),
+              status: "failed",
+              subGoalResults: [
+                {
+                  name: "resolves_due_dates",
+                  display_name: "resolves_due_dates",
+                  passed: false,
+                  verdict: "failed",
+                  reason: "Agent quoted Friday instead of Tuesday.",
+                  cited_turn: 4,
+                },
+              ],
+              evalResults: [
+                {
+                  id: "sg-1",
+                  kind: "sub_goal",
+                  name: "resolves_due_dates",
+                  score: 0,
+                  passed: false,
+                  reason: "Agent quoted Friday instead of Tuesday.",
+                  status: "succeeded",
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      activeCallId: "a1",
+    });
+
+  it("shows sub-goal verdict and reason tooltip on group header cells", async () => {
+    render(subGoalTable());
+
+    const groupRow = screen.getByText("Due dates").closest("tr");
+    fireEvent.mouseOver(within(groupRow).getByText("Avg · 1 scored"));
+    const groupTooltip = await screen.findByRole("tooltip");
+    expect(groupTooltip).toHaveTextContent("resolves_due_dates");
+    expect(groupTooltip).toHaveTextContent("Failed");
+    expect(groupTooltip).toHaveTextContent(
+      "Agent quoted Friday instead of Tuesday.",
+    );
+  });
+
+  it("shows sub-goal verdict, reason, and cited turn tooltip on row cells", async () => {
+    render(subGoalTable());
+
+    fireEvent.mouseOver(within(activeRow()).getByText("0%"));
+    const cellTooltip = await screen.findByRole("tooltip");
+    expect(cellTooltip).toHaveTextContent("resolves_due_dates");
+    expect(cellTooltip).toHaveTextContent("Failed");
+    expect(cellTooltip).toHaveTextContent(
+      "Agent quoted Friday instead of Tuesday.",
+    );
+    expect(cellTooltip).toHaveTextContent("Turn 4");
   });
 });
 
@@ -1036,7 +1107,9 @@ describe("TraceTable calls with no pass or fail", () => {
     expect(
       within(line).getByRole("img", { name: STATUS_META.not_applicable.label }),
     ).toBeInTheDocument();
-    expect(line).toHaveAccessibleName("The roommate never spoke");
+    expect(line).toHaveAccessibleName(
+      "noticed — Skipped · Not applicable. The roommate never spoke",
+    );
   });
 
   it("constrains a 500-character group header label within TRACE_HEAD_WIDTH.callDetails without overflowing", () => {

@@ -13,21 +13,34 @@ import { ACTIVE_EXECUTION_STATUSES } from "src/sections/simulate/environments/wo
 
 const to01 = (n) => (n == null ? null : n <= 1 ? n : n / 100);
 
+function matchingSubGoal(row, name) {
+  if (!name) return null;
+  return (
+    (row?.sub_goal_results ?? []).find(
+      (goal) => goal.display_name === name || goal.name === name,
+    ) ?? null
+  );
+}
+
 // One cell from a live `evaluations[]` entry — the array shape the isolated
 // v3 run-results contract sends, where the server has already scored the eval.
-function liveEvalCell(col, data) {
+function liveEvalCell(col, data, row) {
   const stored =
     data.value && typeof data.value === "object"
       ? storedEvalCell(col, data)
       : null;
+  const name = data.name || col.name || col.column_name || col.id;
+  const kind = col.kind ?? "evaluation";
+  const matchedGoal =
+    kind === "sub_goal" ? matchingSubGoal(row, name) : null;
   return {
     id: col.id,
-    kind: col.kind ?? "evaluation",
-    name: data.name || col.name || col.column_name || col.id,
+    kind,
+    name,
     score: data.score ?? stored?.score ?? to01(data.value?.score) ?? null,
     passed: data.passed ?? stored?.passed ?? null,
     label: typeof data.value === "string" ? data.value : stored?.label ?? null,
-    reason: data.reason || "",
+    reason: data.reason || matchedGoal?.reason || "",
     // "pending", "succeeded", "failed", "timed_out" or "skipped" — lets an
     // unscored cell say why.
     status: String(data.status || "succeeded").toLowerCase(),
@@ -36,6 +49,14 @@ function liveEvalCell(col, data) {
     required: data.required === true,
     // On a scenario row: how many trials passed, failed and were scored.
     trials: data.trials ?? null,
+    ...(matchedGoal
+      ? {
+          verdict: matchedGoal.verdict ?? null,
+          unscoredResult: matchedGoal.result ?? null,
+          evidence: matchedGoal.evidence ?? null,
+          citedTurn: matchedGoal.cited_turn ?? null,
+        }
+      : {}),
   };
 }
 
@@ -82,7 +103,7 @@ function storedEvalCell(col, data) {
 // eval only survives in `eval_metrics`, keyed by config id, so fall to it there.
 function evalResultFor(row, col) {
   const live = row?.evaluations?.find((item) => item.id === col.id);
-  if (live) return liveEvalCell(col, live);
+  if (live) return liveEvalCell(col, live, row);
   const stored = row?.eval_metrics?.[col.id];
   if (stored) return storedEvalCell(col, stored);
   return null;
@@ -360,7 +381,7 @@ export function scenarioEvaluation(evaluation) {
     score: evaluation.score_mean ?? null,
     passed: judged ? evaluation.failed === 0 : null,
     value: choiceLabel(evaluation.values),
-    reason: "",
+    reason: evaluation.reason || "",
     trials: {
       passed: evaluation.passed ?? 0,
       failed: evaluation.failed ?? 0,
@@ -371,7 +392,7 @@ export function scenarioEvaluation(evaluation) {
 }
 
 // Each sub-goal over the trials: failed if any trial failed it, passed if all
-// that judged it passed.
+// that judged it passed, carrying the failing trial's reason and evidence.
 function scenarioSubGoals(trialRows) {
   const byName = new Map();
   trialRows.forEach((row) =>
@@ -380,9 +401,13 @@ function scenarioSubGoals(trialRows) {
       if (!seen) {
         byName.set(goal.name, { ...goal });
       } else if (goal.passed === false) {
-        seen.passed = false;
+        if (seen.passed !== false || (!seen.reason && goal.reason)) {
+          byName.set(goal.name, { ...seen, ...goal, passed: false });
+        }
       } else if (seen.passed == null && goal.passed === true) {
-        seen.passed = true;
+        byName.set(goal.name, { ...seen, ...goal, passed: true });
+      } else if (!seen.reason && goal.reason) {
+        seen.reason = goal.reason;
       }
     }),
   );
