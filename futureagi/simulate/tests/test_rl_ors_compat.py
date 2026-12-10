@@ -191,8 +191,13 @@ def test_pre_session_tools_matches_in_session_and_caches(
 ):
     _install_sandbox_tools(monkeypatch, env_name=ENV, include_speech=True)
 
-    # 1. Pre-session discovery (cold cache): fetches sandbox's own ListToolsOutput,
-    # caches all formats, and closes its temporary discovery session.
+    # 1. Pre-session discovery (cold cache): dispatches background discovery and returns 503 starting,
+    # then the retry serves the warmed cache and closes the temporary discovery session.
+    cold = trainer.get(f"{BASE}/{ENV}/tools")
+    assert cold.status_code == 503, cold.content
+    assert cold["X-Backend-State"] == "starting"
+    assert int(cold["Retry-After"]) >= 1
+
     pre_ors = trainer.get(f"{BASE}/{ENV}/tools")
     assert pre_ors.status_code == 200, pre_ors.content
     pre_body = pre_ors.json()
@@ -252,6 +257,10 @@ def test_pre_session_tools_works_for_built_lock_and_matches_in_session(
 
     key = _key(env.organization, workspace, user)
     client = _client_with_headers(HTTP_X_API_KEY=f"{key.api_key}:{key.secret_key}")
+
+    cold = client.get(f"{BASE}/{env_name}/tools")
+    assert cold.status_code == 503, cold.content
+    assert cold["X-Backend-State"] == "starting"
 
     pre = client.get(f"{BASE}/{env_name}/tools")
     assert pre.status_code == 200, pre.content
@@ -353,6 +362,7 @@ def test_bare_path_resolves_sole_environment_without_x_deployment(
     trainer, ors_lock, provider, monkeypatch
 ):
     _install_sandbox_tools(monkeypatch, env_name=ENV)
+    assert trainer.get(f"{BASE}/tools").status_code == 503
     assert trainer.get(f"{BASE}/tools").status_code == 200
     assert trainer.get(f"{BASE}/splits").status_code == 200
     assert trainer.get(f"{BASE}/num_tasks").status_code == 200
@@ -429,6 +439,7 @@ def test_open_reward_spec_style_end_to_end_flow_and_ungraded_null(
     assert APIClient().get(f"{BASE}/health").status_code == 200
     assert ENV in trainer.get(f"{BASE}/list_environments").json()
 
+    assert trainer.get(f"{BASE}/{ENV}/tools").status_code == 503
     tools_resp = trainer.get(f"{BASE}/{ENV}/tools")
     assert tools_resp.status_code == 200
     terminal_name = tools_resp.json()["terminal_tool"]["name"]
@@ -504,6 +515,10 @@ def test_discovery_closes_session_and_caches_negative_on_non_200(
 ):
     # FakeSandbox does not implement GET /{env}/tools by default -> 404.
     before_sessions = RlSession.no_workspace_objects.count()
+    r0 = trainer.get(f"{BASE}/{ENV}/tools")
+    assert r0.status_code == 503
+    assert r0["X-Backend-State"] == "starting"
+
     r1 = trainer.get(f"{BASE}/{ENV}/tools")
     assert r1.status_code == 502
     assert r1.json()["error"] == "tools_unavailable"
@@ -569,13 +584,13 @@ def test_discovery_uses_distributed_lock_manager_with_owner_checked_timeout(
     from contextlib import contextmanager
 
     _install_sandbox_tools(monkeypatch, env_name=ENV, include_speech=True)
-    recorded_locks: list[tuple[str, int | None, float | None]] = []
+    recorded_locks: list[tuple[str, int | None, float | None, bool]] = []
     real_manager = rl_sessions.get_distributed_lock_manager()
     real_lock = real_manager.lock
 
     @contextmanager
     def spy_lock(name, timeout=None, blocking_timeout=None, blocking=True):
-        recorded_locks.append((name, timeout, blocking_timeout))
+        recorded_locks.append((name, timeout, blocking_timeout, blocking))
         with real_lock(
             name, timeout=timeout, blocking_timeout=blocking_timeout, blocking=blocking
         ) as lk:
@@ -583,12 +598,24 @@ def test_discovery_uses_distributed_lock_manager_with_owner_checked_timeout(
 
     monkeypatch.setattr(real_manager, "lock", spy_lock)
     resp = trainer.get(f"{BASE}/{ENV}/tools")
-    assert resp.status_code == 200
-    assert len(recorded_locks) == 1
-    lock_name, timeout, blocking_timeout = recorded_locks[0]
-    assert lock_name.startswith("rl_tools_discovery:")
-    assert timeout is not None and timeout > rl_sessions._DISCOVERY_WAIT_SECONDS
-    assert blocking_timeout == rl_sessions._DISCOVERY_WAIT_SECONDS
+    assert resp.status_code == 503
+    assert resp["X-Backend-State"] == "starting"
+    assert len(recorded_locks) == 2
+    dispatch_name, dispatch_timeout, _dispatch_bt, dispatch_blocking = recorded_locks[0]
+    assert dispatch_name.startswith("rl_tools_discovery:")
+    assert dispatch_timeout == rl_sessions._TOOLS_DISPATCH_LOCK_TIMEOUT
+    assert dispatch_blocking is False
+
+    worker_name, worker_timeout, _worker_bt, worker_blocking = recorded_locks[1]
+    assert worker_name.startswith("rl_tools_discovery_worker:")
+    assert (
+        worker_timeout is not None
+        and worker_timeout > rl_sessions._DISCOVERY_WAIT_SECONDS
+    )
+    assert worker_blocking is False
+
+    resp2 = trainer.get(f"{BASE}/{ENV}/tools")
+    assert resp2.status_code == 200
 
 
 def test_discovery_lock_acquisition_timeout_returns_503_starting(
@@ -648,12 +675,67 @@ def test_discovery_lock_timeout_returns_warm_cache_if_leader_finished(
     assert json.loads(body)["tools"][0]["name"] == "say"
 
 
+def test_cold_tools_discovery_dispatches_background_and_returns_503_without_waiting(
+    trainer, ors_lock, provider, monkeypatch
+):
+    _install_sandbox_tools(monkeypatch, env_name=ENV, include_speech=True)
+    dispatched: list[dict] = []
+    orig_wait = rl_sessions.wait_for_boot
+    monkeypatch.setattr(
+        rl_sessions,
+        "_start_tools_discovery",
+        lambda base_key, **kw: dispatched.append({"base_key": base_key, **kw}),
+    )
+    monkeypatch.setattr(
+        rl_sessions,
+        "wait_for_boot",
+        lambda *_a, **_kw: (_ for _ in ()).throw(
+            AssertionError("HTTP request must not block on wait_for_boot")
+        ),
+    )
+
+    r1 = trainer.get(f"{BASE}/{ENV}/tools")
+    assert r1.status_code == 503
+    assert r1["X-Backend-State"] == "starting"
+    assert int(r1["Retry-After"]) >= 1
+    assert len(dispatched) == 1
+
+    # Retries while background discovery is in flight immediately return 503 without dispatching again.
+    r2 = trainer.get(f"{BASE}/{ENV}/tools")
+    assert r2.status_code == 503
+    assert r2["X-Backend-State"] == "starting"
+    assert len(dispatched) == 1
+
+    # Once the background worker runs with the 600s budget, it warms all formats and closes its session.
+    seen_timeouts: list[float] = []
+    monkeypatch.setattr(
+        rl_sessions,
+        "wait_for_boot",
+        lambda s, *, timeout=0.0: (
+            seen_timeouts.append(timeout) or orig_wait(s, timeout=timeout)
+        ),
+    )
+    kwargs = {k: v for k, v in dispatched[0].items() if k != "base_key"}
+    rl_sessions.run_tools_discovery(**kwargs)
+    assert seen_timeouts == [float(rl_sessions._DISCOVERY_WAIT_SECONDS)]
+    assert (
+        RlSession.no_workspace_objects.order_by("-created_at").first().state
+        == RlSession.State.CLOSED
+    )
+
+    r3 = trainer.get(f"{BASE}/{ENV}/tools")
+    assert r3.status_code == 200
+    r4 = trainer.get(f"{BASE}/{ENV}/tools", {"format": "openai"})
+    assert r4.status_code == 200
+
+
 def test_concurrent_cold_tools_discovery_boots_single_sandbox(
     ors_lock, provider, monkeypatch
 ):
     _install_sandbox_tools(monkeypatch, env_name=ENV, include_speech=True)
     playable = rl_sessions.Playable.of(ors_lock)
     boots = []
+    dispatched: list[dict] = []
 
     class _FakeSession:
         id = "sess-1"
@@ -662,11 +744,11 @@ def test_concurrent_cold_tools_discovery_boots_single_sandbox(
         def bearer(self):
             return "tok"
 
-    def fake_open(_req, _playable):
+    def fake_open(_playable, **_kw):
         boots.append(1)
         return _FakeSession()
 
-    monkeypatch.setattr(rl_sessions, "open_session", fake_open)
+    monkeypatch.setattr(rl_sessions, "open_session_for", fake_open)
     monkeypatch.setattr(rl_sessions, "ensure_booting", lambda _s: True)
     monkeypatch.setattr(
         rl_sessions,
@@ -694,6 +776,11 @@ def test_concurrent_cold_tools_discovery_boots_single_sandbox(
     closed = []
     monkeypatch.setattr(rl_sessions, "close_session", lambda s: closed.append(s.id))
     monkeypatch.setattr(rl_sessions, "_ready_session_for", lambda _r, _p: None)
+    monkeypatch.setattr(
+        rl_sessions,
+        "_start_tools_discovery",
+        lambda _base_key, **kw: dispatched.append(kw),
+    )
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         results = list(
@@ -702,9 +789,16 @@ def test_concurrent_cold_tools_discovery_boots_single_sandbox(
             )
         )
 
-    assert all(status == 200 for status, _, _ in results)
+    assert all(status == 503 for status, _, _ in results)
+    assert len(dispatched) == 1
+
+    rl_sessions.run_tools_discovery(**dispatched[0])
     assert len(boots) == 1
     assert len(closed) == 1
+
+    status, body, _ct = rl_sessions.discover_tools(None, playable, "ors")
+    assert status == 200
+    assert json.loads(body)["tools"][0]["name"] == "say"
 
 
 def test_cache_key_includes_lock_version(ors_lock):
@@ -750,6 +844,7 @@ def test_ready_test_evaluation_session_never_reused_by_discovery(
 
     monkeypatch.setattr(rl_sessions, "_preview", spy_preview)
 
+    assert trainer.get(f"{BASE}/{ENV}/tools").status_code == 503
     resp = trainer.get(f"{BASE}/{ENV}/tools")
     assert resp.status_code == 200
     assert eval_preview_hits == []

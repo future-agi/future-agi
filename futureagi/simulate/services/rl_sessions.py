@@ -969,9 +969,11 @@ def wait_for_boot(
 _TOOL_FORMATS = ("ors", "openai", "anthropic", "mcp")
 _TOOLS_CACHE = "rl_sandbox_tools:v1:"
 _TOOLS_NEGATIVE_CACHE = "rl_sandbox_tools_neg:v1:"
+_TOOLS_INFLIGHT_CACHE = "rl_sandbox_tools_inflight:v1:"
 _TOOLS_CACHE_SECONDS = 7 * 24 * 60 * 60
 _TOOLS_NEGATIVE_SECONDS = 60
 _TOOLS_FETCH_TIMEOUT = (5.0, 15.0)
+_TOOLS_DISPATCH_LOCK_TIMEOUT = 30
 # Must cover a built env boot (120s health + 480s serve).
 _DISCOVERY_WAIT_SECONDS = float(_READY_TIMEOUT_SECONDS + BUILT_SERVE_SECONDS)
 
@@ -989,6 +991,13 @@ def _cache_set(key: str, value: Any, timeout: int) -> None:
         cache.set(key, value, timeout)
     except Exception as exc:  # noqa: BLE001 - cache outage must not break RL routes
         logger.warning("rl_tools_cache_set_failed", key=key, error=str(exc))
+
+
+def _cache_delete(key: str) -> None:
+    try:
+        cache.delete(key)
+    except Exception as exc:  # noqa: BLE001 - cache outage must not break RL routes
+        logger.warning("rl_tools_cache_delete_failed", key=key, error=str(exc))
 
 
 def _normalize_tool_format(fmt: str | None) -> str:
@@ -1019,6 +1028,10 @@ def _tools_cache_key(playable: Playable, fmt: str) -> str:
 
 def _tools_negative_key(playable: Playable) -> str:
     return f"{_TOOLS_NEGATIVE_CACHE}{_tools_cache_base(playable)}"
+
+
+def _tools_inflight_key(playable: Playable) -> str:
+    return f"{_TOOLS_INFLIGHT_CACHE}{_tools_cache_base(playable)}"
 
 
 def _fetch_sandbox_tools(
@@ -1136,6 +1149,119 @@ def _cached_or_negative(playable: Playable, fmt: str) -> tuple[int, bytes, str] 
     return None
 
 
+def _discovery_lock_timeout() -> int:
+    return int(
+        math.ceil(
+            float(_DISCOVERY_WAIT_SECONDS)
+            + len(_TOOL_FORMATS) * sum(_TOOLS_FETCH_TIMEOUT)
+            + 30
+        )
+    )
+
+
+def _start_tools_discovery(
+    base_key: str,
+    *,
+    locked_version_id: str | None,
+    suite_release_id: str | None,
+    organization_id: str | None,
+    api_key_id: str | None,
+) -> None:
+    from temporalio.common import WorkflowIDConflictPolicy
+
+    from simulate.tasks.rl_sessions import discover_rl_tools
+
+    discover_rl_tools.apply_async(
+        args=[locked_version_id, suite_release_id, organization_id, api_key_id],
+        task_id=f"rl-tools-discovery-{base_key}",
+        id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+    )
+
+
+def run_tools_discovery(
+    *,
+    locked_version_id: str | None = None,
+    suite_release_id: str | None = None,
+    organization_id: str | None = None,
+    api_key_id: str | None = None,
+) -> None:
+    """Background worker for sessionless tool discovery: boots a temporary sandbox within
+    the discovery budget, caches every tool format (or negative-caches on timeout/failure),
+    and closes the discovery session."""
+    from accounts.models import Organization
+    from accounts.models.user import OrgApiKey
+
+    if locked_version_id is not None:
+        playable = Playable.of(
+            HarnessLockedVersion.no_workspace_objects.get(id=locked_version_id)
+        )
+    elif suite_release_id is not None:
+        playable = Playable.of_release(
+            HarnessSuiteRelease.no_workspace_objects.get(id=suite_release_id)
+        )
+    else:
+        return
+
+    base_key = _tools_cache_base(playable)
+    inflight_key = _tools_inflight_key(playable)
+    wait_budget = float(_DISCOVERY_WAIT_SECONDS)
+    lock_timeout = _discovery_lock_timeout()
+    organization = (
+        Organization.objects.get(id=organization_id)
+        if organization_id is not None
+        else (
+            playable.lock.environment.organization
+            if playable.lock is not None
+            else None
+        )
+    )
+    api_key = OrgApiKey.objects.filter(id=api_key_id).first() if api_key_id else None
+
+    try:
+        try:
+            with get_distributed_lock_manager().lock(
+                f"rl_tools_discovery_worker:{base_key}",
+                timeout=lock_timeout,
+                blocking=False,
+            ):
+                if _cache_get(
+                    _tools_cache_key(playable, "ors")
+                ) is not None or _cache_get(_tools_negative_key(playable)):
+                    return
+                session = open_session_for(
+                    playable, organization=organization, api_key=api_key
+                )
+                try:
+                    if not ensure_booting(session):
+                        ready = wait_for_boot(session, timeout=wait_budget)
+                        if ready is None:
+                            _cache_set(
+                                _tools_negative_key(playable),
+                                {
+                                    "kind": "timeout",
+                                    "expires_at": time.time() + _TOOLS_NEGATIVE_SECONDS,
+                                },
+                                _TOOLS_NEGATIVE_SECONDS,
+                            )
+                            return
+                        session = ready
+                    preview = _preview(session.provider_ref)
+                    token = session.bearer()
+                    warmed = _warm_tools_cache(playable, playable.name, preview, token)
+                    if warmed is None or warmed[0] != 200:
+                        _cache_set(
+                            _tools_negative_key(playable),
+                            {"kind": "unavailable"},
+                            _TOOLS_NEGATIVE_SECONDS,
+                        )
+                finally:
+                    close_session(session)
+        except LockAcquisitionError:
+            return
+    finally:
+        _cache_delete(inflight_key)
+
+
 def discover_tools(
     request, playable: Playable, fmt: str | None = None
 ) -> tuple[int, bytes, str]:
@@ -1175,58 +1301,60 @@ def discover_tools(
                     502,
                 )
 
+    inflight_key = _tools_inflight_key(playable)
+    if _cache_get(inflight_key):
+        resp = starting_response(message="tool discovery is still in progress")
+        return 503, resp.content, "application/json"
+
     base_key = _tools_cache_base(playable)
     lock_name = f"rl_tools_discovery:{base_key}"
-    wait_budget = float(_DISCOVERY_WAIT_SECONDS)
-    lock_timeout = int(
-        math.ceil(wait_budget + len(_TOOL_FORMATS) * sum(_TOOLS_FETCH_TIMEOUT) + 30)
-    )
     try:
         with get_distributed_lock_manager().lock(
             lock_name,
-            timeout=lock_timeout,
-            blocking_timeout=wait_budget,
+            timeout=_TOOLS_DISPATCH_LOCK_TIMEOUT,
+            blocking=False,
         ):
             hit = _cached_or_negative(playable, normalized)
             if hit is not None:
                 return hit
-            session = open_session(request, playable)
+            if _cache_get(inflight_key):
+                resp = starting_response(
+                    message="tool discovery is still in progress",
+                )
+                return 503, resp.content, "application/json"
+            organization_id = (
+                str(request_organization(request).id)
+                if request is not None
+                else (
+                    str(playable.lock.environment.organization_id)
+                    if playable.lock is not None
+                    else None
+                )
+            )
+            api_key = (
+                getattr(request, "org_api_key", None) if request is not None else None
+            )
+            api_key_id = str(api_key.id) if api_key is not None else None
+            _cache_set(inflight_key, 1, _discovery_lock_timeout())
             try:
-                if not ensure_booting(session):
-                    ready = wait_for_boot(session, timeout=wait_budget)
-                    if ready is None:
-                        _cache_set(
-                            _tools_negative_key(playable),
-                            {
-                                "kind": "timeout",
-                                "expires_at": time.time() + _TOOLS_NEGATIVE_SECONDS,
-                            },
-                            _TOOLS_NEGATIVE_SECONDS,
-                        )
-                        resp = starting_response(
-                            message="tool discovery timed out while the sandbox was starting",
-                        )
-                        return 503, resp.content, "application/json"
-                    session = ready
-                preview = _preview(session.provider_ref)
-                token = session.bearer()
-                warmed = _warm_tools_cache(
-                    playable, playable.name, preview, token, only=normalized
+                _start_tools_discovery(
+                    base_key,
+                    locked_version_id=(
+                        str(playable.lock.id) if playable.lock is not None else None
+                    ),
+                    suite_release_id=(
+                        str(playable.suite_release.id)
+                        if playable.suite_release is not None
+                        else None
+                    ),
+                    organization_id=organization_id,
+                    api_key_id=api_key_id,
                 )
-                if warmed is not None and warmed[0] == 200:
-                    return warmed
-                _cache_set(
-                    _tools_negative_key(playable),
-                    {"kind": "unavailable"},
-                    _TOOLS_NEGATIVE_SECONDS,
-                )
-                raise _refuse(
-                    "tools_unavailable",
-                    "the environment's sandbox did not return a tool listing",
-                    502,
-                )
-            finally:
-                close_session(session)
+            except Exception:
+                _cache_delete(inflight_key)
+                raise
+            resp = starting_response(message="tool discovery is starting")
+            return 503, resp.content, "application/json"
     except LockAcquisitionError:
         hit = _cached_or_negative(playable, normalized)
         if hit is not None:
