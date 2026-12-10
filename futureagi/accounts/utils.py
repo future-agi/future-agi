@@ -566,7 +566,8 @@ def persist_pending_org_invite(
     unique_pending_invite_per_org_email constraint. org_role may be None for
     workspace-only invites (falls back to Level.VIEWER). workspace_access,
     when given, is written as is instead of workspace_role in each of
-    workspaces. Returns the invite.
+    workspaces. An existing pending invite also gets a fresh expiry, so the
+    new email has a full validity period. Returns the invite.
     """
     org_level = Level.from_string(org_role) if org_role else Level.VIEWER
     if workspace_access is None:
@@ -574,7 +575,7 @@ def persist_pending_org_invite(
         workspace_access = [
             {"workspace_id": str(w.id), "level": ws_level} for w in workspaces
         ]
-    invite, _created = OrganizationInvite.objects.update_or_create(
+    invite, created = OrganizationInvite.objects.update_or_create(
         organization=organization,
         target_email=target_email,
         status=InviteStatus.PENDING,
@@ -584,6 +585,8 @@ def persist_pending_org_invite(
             "invited_by": invited_by,
         },
     )
+    if not created:
+        invite.refresh_expiration()
     return invite
 
 
