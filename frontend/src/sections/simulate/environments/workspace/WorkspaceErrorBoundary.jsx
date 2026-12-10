@@ -3,6 +3,7 @@ import { Component as ReactComponent } from "react";
 import { Box, Stack, Typography, Button } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
+import { clearChunkReloadAttempt } from "src/utils/lazyWithRetry";
 import { WORKSPACE_COPY } from "./workspace.constants";
 
 /**
@@ -45,7 +46,14 @@ export default class WorkspaceErrorBoundary extends ReactComponent {
             {WORKSPACE_COPY.crashed.body}
           </Typography>
           <Stack direction="row" spacing={1}>
-            <Button variant="outlined" size="small" onClick={() => window.location.reload()}>
+            <Button
+              variant="outlined"
+              size="small"
+              onClick={() => {
+                clearChunkReloadAttempt();
+                window.location.reload();
+              }}
+            >
               {WORKSPACE_COPY.crashed.reload}
             </Button>
             <Button
