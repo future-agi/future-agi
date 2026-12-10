@@ -82,13 +82,6 @@ export default function FolderUploadField({
   const busy = disabled || uploading;
   const openFolder = () => inputRef.current?.querySelector("input")?.click();
   const openZip = () => zipRef.current?.click();
-  const other =
-    shownKind === ZIP_KIND
-      ? { label: "Use a folder instead", open: openFolder }
-      : {
-          label: shownKind ? "Use a ZIP instead" : "Choose a ZIP",
-          open: openZip,
-        };
   return (
     <Stack
       spacing={1}
@@ -156,13 +149,15 @@ export default function FolderUploadField({
       <Box ref={inputRef} component="span" sx={{ display: "none" }}>
         <FolderInput onPick={pick} />
       </Box>
-      <Button
-        disabled={busy}
-        onClick={other.open}
-        sx={{ alignSelf: "flex-start" }}
-      >
-        {other.label}
-      </Button>
+      {!shown && (
+        <Button
+          disabled={busy}
+          onClick={openZip}
+          sx={{ alignSelf: "flex-start" }}
+        >
+          Choose a ZIP
+        </Button>
+      )}
       <Box
         component="input"
         hidden

@@ -321,9 +321,7 @@ describe("UploadConnectFlow", () => {
     renderUpload({ onSourceKind });
 
     expect(onSourceKind).toHaveBeenLastCalledWith("zip");
-    expect(
-      screen.getByRole("button", { name: "Use a folder instead" }),
-    ).toBeInTheDocument();
+    expect(screen.getByText("support-agent.zip")).toBeInTheDocument();
   });
 
   it("forgets the first upload once another folder is picked", async () => {

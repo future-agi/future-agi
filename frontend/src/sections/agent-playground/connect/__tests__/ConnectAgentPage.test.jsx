@@ -621,9 +621,6 @@ describe("ConnectAgentPage", () => {
     expect(await screen.findByText("Upload a ZIP")).toBeInTheDocument();
     expect(screen.getByText("support-desk.zip")).toBeInTheDocument();
     expect(screen.getByText(/^ZIP · 3 files · /)).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Use a folder instead" }),
-    ).toBeInTheDocument();
   });
 
   it("titles the drawer Upload a ZIP for a restored ZIP draft that has no kind", async () => {

@@ -49,7 +49,7 @@ describe("FolderUploadField", () => {
     expect(screen.queryByText("Change")).toBeNull();
   });
 
-  it("shows a picked folder as a folder and offers a ZIP instead", async () => {
+  it("shows a picked folder as a folder with no switch link", async () => {
     mockUpload.mockResolvedValue({ source_id: "src-1" });
     const onUploaded = vi.fn();
     const { container } = render(<FolderUploadField onUploaded={onUploaded} />);
@@ -69,28 +69,24 @@ describe("FolderUploadField", () => {
     expect(screen.getByText("support-desk")).toBeInTheDocument();
     expect(screen.getByText(/^2 files · /)).toBeInTheDocument();
     expect(screen.getByText("Change")).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Use a ZIP instead" }),
-    ).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Choose a ZIP" })).toBeNull();
   });
 
-  it("opens the ZIP picker from Use a ZIP instead", async () => {
+  it("reopens the folder picker from Change on a folder", async () => {
     mockUpload.mockResolvedValue({ source_id: "src-1" });
     const { container } = render(<FolderUploadField onUploaded={vi.fn()} />);
     pickFolder(container);
-    const click = vi.spyOn(zipInput(container), "click");
-    const instead = await screen.findByRole("button", {
-      name: "Use a ZIP instead",
-    });
-    await waitFor(() => expect(instead).toBeEnabled());
+    const folderClick = vi.spyOn(folderInput(container), "click");
+    const zipClick = vi.spyOn(zipInput(container), "click");
+    await screen.findByText("Change");
 
-    fireEvent.click(instead);
+    fireEvent.click(screen.getByTestId("upload-folder"));
 
-    expect(click).toHaveBeenCalledTimes(1);
+    expect(folderClick).toHaveBeenCalledTimes(1);
+    expect(zipClick).not.toHaveBeenCalled();
   });
 
-  it("shows a picked ZIP as a ZIP and offers a folder instead", async () => {
+  it("shows a picked ZIP as a ZIP with no switch link", async () => {
     mockUpload.mockResolvedValue({
       source_id: "src-zip",
       file_count: 38,
@@ -114,13 +110,7 @@ describe("FolderUploadField", () => {
     );
     expect(screen.getByText("support-desk.zip")).toBeInTheDocument();
     expect(screen.getByText(/^ZIP · 38 files · /)).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Use a folder instead" }),
-    ).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Choose a ZIP" })).toBeNull();
-    expect(
-      screen.queryByRole("button", { name: "Use a ZIP instead" }),
-    ).toBeNull();
   });
 
   it("shows only the size of a ZIP whose file count is unknown", async () => {
@@ -133,23 +123,18 @@ describe("FolderUploadField", () => {
     expect(screen.queryByText(/files? ·/)).toBeNull();
   });
 
-  it("opens the folder picker from Use a folder instead and from Change on a ZIP it opens the ZIP picker", async () => {
+  it("reopens the ZIP picker from Change on a ZIP", async () => {
     mockUpload.mockResolvedValue({ source_id: "src-zip" });
     const { container } = render(<FolderUploadField onUploaded={vi.fn()} />);
     pickZip(container);
     const folderClick = vi.spyOn(folderInput(container), "click");
     const zipClick = vi.spyOn(zipInput(container), "click");
-
-    const instead = await screen.findByRole("button", {
-      name: "Use a folder instead",
-    });
-    await waitFor(() => expect(instead).toBeEnabled());
-    fireEvent.click(instead);
-    expect(folderClick).toHaveBeenCalledTimes(1);
-    expect(zipClick).not.toHaveBeenCalled();
+    await screen.findByText("Change");
 
     fireEvent.click(screen.getByTestId("upload-folder"));
+
     expect(zipClick).toHaveBeenCalledTimes(1);
+    expect(folderClick).not.toHaveBeenCalled();
   });
 
   it("shows a stored ZIP the caller passes back as a ZIP", () => {
@@ -167,9 +152,7 @@ describe("FolderUploadField", () => {
 
     expect(screen.getByText("support-desk.zip")).toBeInTheDocument();
     expect(screen.getByText(/^ZIP · 38 files · /)).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Use a folder instead" }),
-    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Choose a ZIP" })).toBeNull();
   });
 
   it("tells the caller which kind is uploading", async () => {
