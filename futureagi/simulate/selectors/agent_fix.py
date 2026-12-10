@@ -119,6 +119,8 @@ from simulate.services.harness_github import safe_repository, short_ref
 from simulate.services.harness_usage import check_harness_action
 from simulate.services.hosted_harness import (
     HostedHarnessError,
+    admitted_slots,
+    launch_snapshot_digest,
     requested_scenario_keys,
     run_max_duration_seconds,
 )
@@ -128,6 +130,7 @@ from simulate.services.hosted_harness_ingestion import (
     graded_call_receipt,
     sub_goal_result,
 )
+from simulate.services.hosted_sandbox import sandbox_runtime_policy
 from simulate.services.run_compare import REGRESSED, verdict
 from simulate.services.run_results_v3_scoring import (
     ERRORED_CALL_STATUSES,
@@ -1952,22 +1955,107 @@ def check_run_reusable(run: HostedHarnessJob) -> bool:
     return run.id in reusable_check_run_ids((run.id,))
 
 
-def check_run_parallelism(fix_run: AgentFixRun) -> int:
-    """The parallelism a fix's next check run asks for. Arms compare only at one parallelism,
-    and a baseline can run below the setting: a bundle sealed by an older runtime can hold its
-    agent to one world while a new candidate's would not. So candidates follow the baseline."""
-    baselines = list(
-        HostedHarnessJob.no_workspace_objects.filter(
-            fix_run_id__in=fix_lineage(fix_run),
-            agent_version_id=fix_run.base_agent_version_id,
-            state=HostedHarnessJob.State.COMPLETED,
-            deleted=False,
-        ).order_by("-created_at")
+def _baseline_matches_active_runtime(baseline: HostedHarnessJob) -> bool:
+    """Whether an earlier fix's completed baseline ran on the active sandbox snapshot
+    digest and parallelism admission guard. Returns False after a snapshot upgrade,
+    missing recorded digest on a pinned runtime, or admission unlock so retries and
+    next attempts do not stay pinned to 1."""
+    payload = baseline.payload if isinstance(baseline.payload, Mapping) else {}
+    configured = settings.AGENT_FIX_CHECK_RUN_PARALLELISM
+    raw_runtime = payload.get("runtime")
+    runtime = dict(raw_runtime) if isinstance(raw_runtime, Mapping) else {}
+    probe = {
+        **payload,
+        "runtime": {**runtime, "parallelism": configured},
+    }
+    try:
+        active = launch_snapshot_digest(probe).strip()
+    except ValueError:
+        active = sandbox_runtime_policy().digest.strip()
+    attempt = baseline.attempts.order_by("-attempt_number").first()
+    recorded = ((attempt.snapshot_digest if attempt is not None else "") or "").strip()
+    if recorded != active:
+        return False
+    metadata = payload.get("metadata")
+    clamped = (
+        metadata.get("parallelism_clamped") if isinstance(metadata, Mapping) else None
     )
+    if isinstance(clamped, Mapping):
+        raw_admitted = clamped.get("admitted")
+        if raw_admitted and not isinstance(raw_admitted, bool):
+            try:
+                previous_admitted = int(raw_admitted)
+                current_admitted = admitted_slots(probe, active)
+            except (TypeError, ValueError):
+                return False
+            if previous_admitted > 0 and current_admitted > previous_admitted:
+                return False
+    return True
+
+
+def _latched_parallelism(fix_run: AgentFixRun) -> int | None:
+    """The parallelism pinned on ``fix_run`` when it reused an earlier fix's baseline."""
+    notes = fix_run.engine_notes
+    raw = notes.get("check_run_parallelism") if isinstance(notes, Mapping) else None
+    if raw is None:
+        fresh = (
+            AgentFixRun.no_workspace_objects.filter(id=fix_run.id)
+            .values_list("engine_notes", flat=True)
+            .first()
+        )
+        raw = fresh.get("check_run_parallelism") if isinstance(fresh, Mapping) else None
+    if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 1:
+        return raw
+    return None
+
+
+def check_run_parallelism(
+    fix_run: AgentFixRun, *, for_next_attempt: bool = False
+) -> int:
+    """The parallelism a fix's next check run asks for. Arms compare only at one
+    parallelism, and a baseline can run below the setting: a bundle sealed by an older
+    runtime can hold its agent to one world while a new candidate's would not. So
+    candidates follow the baseline.
+
+    The pre-engine variations run is excluded because candidates never compare against it.
+    A baseline from ``fix_run`` itself, or a parallelism latched when ``fix_run`` reused
+    an earlier fix's baseline, anchors ``fix_run``'s remaining runs so an in-flight engine
+    never sees mismatched arms after a mid-run deploy. An unlatched baseline from an
+    earlier fix in the lineage anchors only when its sandbox snapshot digest and admission
+    guard still match the active runtime, so a runtime upgrade unlocks parallelism."""
+    lineage = fix_lineage(fix_run)
+    baselines_qs = HostedHarnessJob.no_workspace_objects.filter(
+        fix_run_id__in=lineage,
+        agent_version_id=fix_run.base_agent_version_id,
+        state=HostedHarnessJob.State.COMPLETED,
+        deleted=False,
+    ).exclude(fix_label=VARIATIONS_LABEL)
+    if for_next_attempt:
+        baselines = list(baselines_qs.order_by("-created_at"))
+    else:
+        baselines = list(
+            baselines_qs.order_by(
+                Case(
+                    When(fix_run_id=fix_run.id, then=Value(0)),
+                    default=Value(1),
+                    output_field=IntegerField(),
+                ),
+                "-created_at",
+            )
+        )
     usable = reusable_check_run_ids([run.id for run in baselines])
+    if not for_next_attempt:
+        for baseline in baselines:
+            if baseline.fix_run_id == fix_run.id and baseline.id in usable:
+                return ran_at(baseline)
+        if len(lineage) > 1 and (latched := _latched_parallelism(fix_run)) is not None:
+            return latched
     for baseline in baselines:
-        if baseline.id in usable:
-            return ran_at(baseline)
+        if baseline.id not in usable:
+            continue
+        if not _baseline_matches_active_runtime(baseline):
+            return settings.AGENT_FIX_CHECK_RUN_PARALLELISM
+        return ran_at(baseline)
     return settings.AGENT_FIX_CHECK_RUN_PARALLELISM
 
 
@@ -1976,7 +2064,7 @@ def answers_request(
     *,
     scenario_keys: Sequence[str],
     trials: int | None,
-    parallelism: int,
+    parallelism: int | None,
     usable: bool | None = None,
 ) -> bool:
     """Whether a finished check run answers a request for these scenarios (in any order),
@@ -1984,12 +2072,13 @@ def answers_request(
     running it. An attempt may ask for the same scenarios in another order, and the hold
     counts that run as read again (_reused_baselines). A run at another parallelism is not
     comparable (ran_at), and one whose trials mostly errored is not reusable, so both run
-    again."""
+    again; ``parallelism=None`` skips the parallelism check for non-comparative runs such
+    as variations."""
     metadata = (run.payload or {}).get("metadata") or {}
     if not (
         sorted(requested_scenario_keys(metadata)) == sorted(scenario_keys)
         and metadata.get("trials") == trials
-        and ran_at(run) == parallelism
+        and (parallelism is None or ran_at(run) == parallelism)
     ):
         return False
     return check_run_reusable(run) if usable is None else usable
@@ -2012,7 +2101,7 @@ def _reused_baselines(attempt_of: AgentFixRun) -> list[HostedHarnessJob]:
     if not finished:
         return []
     newest = (finished[-1].payload or {}).get("metadata") or {}
-    parallelism = check_run_parallelism(attempt_of)
+    parallelism = check_run_parallelism(attempt_of, for_next_attempt=True)
     usable = reusable_check_run_ids([run.id for run in finished])
     matching = [
         run
@@ -2211,8 +2300,8 @@ def graded_check_runs(
         ).order_by("created_at")
     )
     labels = {run.fix_label for run in [*own, *adopted]}
-    # Newest first, as _finished_earlier reads again: parallelism only falls along
-    # a lineage, so each repeat's newest claimed run is the one this fix compared.
+    # Newest first, as _finished_earlier reads again: each repeat's newest
+    # claimed run is the one this fix compared.
     graded_earlier = [
         run
         for run in HostedHarnessJob.no_workspace_objects.filter(
