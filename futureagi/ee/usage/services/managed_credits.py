@@ -324,8 +324,16 @@ def grant(
     expires_at: datetime | None = None,
     category: str = "",
     staff_authorized: bool = False,
+    global_idempotency_key: str | None = None,
 ) -> tuple[ManagedCreditEntry, bool]:
-    """Grant ``micros`` of credit. The key is scoped to the org and kind.
+    """Grant ``micros`` of credit.
+
+    By default the key is scoped to the org and kind. When
+    ``global_idempotency_key`` is supplied (e.g. one-time signup credit bound
+    to a user/email or card-verification credit bound to a Stripe card
+    fingerprint), the ledger enforces global uniqueness across ALL
+    organizations: a replay for the same org returns ``(existing, False)``,
+    while a claim by a second org raises ``IdempotencyConflict``.
 
     ``bucket`` is ``promo`` (staff and promotional credit, the default) or
     ``commit`` (contract credit); ``expires_at`` and ``category`` describe a
@@ -341,7 +349,12 @@ def grant(
     if Bucket(bucket) not in (Bucket.PROMO, Bucket.COMMIT):
         raise ManagedCreditError("a grant fills the promo or commit bucket")
     amount = _positive(micros)
-    key = _caller_key(Kind.GRANT, org, idempotency_key)
+    if global_idempotency_key is not None:
+        if not isinstance(global_idempotency_key, str) or not global_idempotency_key.strip():
+            raise ManagedCreditError("global_idempotency_key must be a non-empty string")
+        key = _bounded(global_idempotency_key.strip())
+    else:
+        key = _caller_key(Kind.GRANT, org, idempotency_key)
     with transaction.atomic():
         account = _locked_account(org)
         existing = _existing(key, org, Kind.GRANT)
@@ -723,11 +736,22 @@ def settle_spend(
             or entry.request_id != request_id
             or entry.source_ref != fields["source_ref"]
         ):
-            # The same request (or tool key) already booked another amount or
-            # request: nothing more is written; the drain dead-letters it.
-            raise IdempotencyConflict(
-                f"settlement {key!r} is already booked with another amount or request"
+            # When the Django tool-credit settlement backstop already booked a
+            # mixed scoped+wallet charge for this exact tool call, a gateway
+            # outbox replay carries the full un-split billed_micros. Accept it
+            # idempotently rather than dead-lettering or double-charging.
+            is_mixed_tool_replay = (
+                shape == SHAPE_TOOL
+                and entry.source_ref == fields["source_ref"]
+                and '"charge_state":"settled_mixed"' in (entry.note or "")
+                and 0 < -entry.amount_micros <= billed
             )
+            if not is_mixed_tool_replay:
+                # The same request (or tool key) already booked another amount or
+                # request: nothing more is written; the drain dead-letters it.
+                raise IdempotencyConflict(
+                    f"settlement {key!r} is already booked with another amount or request"
+                )
         if -entry.amount_micros > 0:
             _ensure_spend_event(entry)
     return entry, created

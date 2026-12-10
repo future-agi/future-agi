@@ -204,6 +204,7 @@ from model_hub.views.experiments import (
 )
 from model_hub.views.external_metrics import ExternalMetricsView
 from model_hub.views.http_endpoint_test import HttpEndpointTestView
+from model_hub.views.mcp_tool_test import McpToolCallView, McpToolListView
 from model_hub.views.kb import KnowledgeBaseViewSet
 from model_hub.views.leaderboards import (
     LeaderboardDetailView,
@@ -398,6 +399,12 @@ queue_items_router.register(
 urlpatterns = [
     path(
         "r4/endpoints/test/", HttpEndpointTestView.as_view(), name="http-endpoint-test"
+    ),
+    path(
+        "r4/mcp/list-tools/", McpToolListView.as_view(), name="r4-mcp-list-tools"
+    ),
+    path(
+        "r4/mcp/call/", McpToolCallView.as_view(), name="r4-mcp-call"
     ),
     path("", include(router.urls)),
     path(

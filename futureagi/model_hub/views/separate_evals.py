@@ -37,6 +37,7 @@ from agentic_eval.core_evals.fi_utils.exceptions import (
     CodeEvalSetupError,
 )
 from agentic_eval.core_evals.run_prompt.litellm_models import (
+    missing_provider_key_message,
     MissingProviderKeyError,
     UnavailableModelError,
     provider_key_error_message,
@@ -198,6 +199,18 @@ from tracer.services.exact_aggregation_cache import (
     read_exact_snapshot,
     read_or_schedule_exact_snapshot,
 )
+from model_hub.services.eval_template_as_of import COMPOSITE, counts_as_differing, differing_graded_fields
+
+
+def _get_accessible_eval_template(template_id, organization, template_type=None):
+    queryset = EvalTemplate.no_workspace_objects.filter(id=template_id, deleted=False)
+    if template_type:
+        queryset = queryset.filter(template_type=template_type)
+
+    return queryset.filter(
+        Q(owner=OwnerChoices.SYSTEM.value)
+        | Q(owner=OwnerChoices.USER.value, organization=organization)
+    ).get()
 
 logger = structlog.get_logger(__name__)
 

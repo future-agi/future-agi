@@ -307,7 +307,9 @@ type MCPServerSettings struct {
 	CatalogRef string
 	// PartValues are the server's customer-set key part values (see
 	// MCPServerOrgConfig.PartValues).
-	PartValues map[string]string
+	PartValues        map[string]string
+	ManagedByPlatform bool
+	BillingMode       string
 }
 
 // MCPServer returns one org server with its defaults applied, and whether
@@ -347,8 +349,10 @@ func mcpServerSettings(id string, s *MCPServerOrgConfig) MCPServerSettings {
 		Enabled:              boolOr(s.Enabled, true),
 		OAuthAdapter:         stringOr(adapter, "auto"),
 		Labels:               s.Labels,
-		CatalogRef:           s.CatalogRef,
-		PartValues:           s.PartValues,
+		CatalogRef:        s.CatalogRef,
+		PartValues:        s.PartValues,
+		ManagedByPlatform: boolOr(s.ManagedByPlatform, false),
+		BillingMode:       s.BillingMode,
 	}
 }
 

@@ -340,8 +340,6 @@ class EvalMetricsRawQueryBuilder(BaseQueryBuilder):
             "sumIf(ifNull(output_float, 0), nk_valid) * 100.0 / nullIf(countIf(nk_valid), 0) AS value",
             "output_float < 0.3",
         )
-        if self.eval_output_type == PASS_FAIL and "value" in columns:
-            self._restore_pass_fail_gaps(rows, columns, data_points)
 
     def _build_pass_fail_raw(self):
         return self._build_raw_query(

@@ -219,8 +219,9 @@ const HarnessRunCard = ({
 
   const addAnother = () => {
     const models = modelsFor(h.name);
-    const nextModel =
-      models[(models.indexOf(h.model) + 1) % models.length] ?? h.model;
+    const nextModel = models.length
+      ? models[(models.indexOf(h.model) + 1) % models.length] ?? h.model
+      : h.model;
     const card = {
       ...newRunCard(PROMPT_CONFIG_TYPE.HARNESS),
       harness_config: { ...h, model: nextModel },
@@ -262,9 +263,10 @@ const HarnessRunCard = ({
               }))}
               onChange={(v) => {
                 set("name", v);
-                const model = modelsFor(v).includes(h.model)
+                const nextModels = modelsFor(v);
+                const model = nextModels.includes(h.model)
                   ? h.model
-                  : modelsFor(v)[0];
+                  : nextModels[0] ?? h.model ?? "";
                 if (model !== h.model) set("model", model);
                 retarget(v, model);
               }}

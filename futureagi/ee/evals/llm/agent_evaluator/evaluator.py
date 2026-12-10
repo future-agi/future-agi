@@ -21,6 +21,7 @@ import re
 import time
 import uuid
 from datetime import UTC, datetime
+from io import BytesIO
 from typing import Any
 
 import httpx
@@ -43,16 +44,30 @@ from agentic_eval.core_evals.fi_utils.exceptions import (
     MediaNotAccessibleError,
 )
 from ee.evals.llm.agent_evaluator.context import EvalLLMClient
+from ee.evals.llm.agent_evaluator.context.budget import PER_MESSAGE_CHARS_CAP
+from ee.evals.llm.agent_evaluator.context.first_message import (
+    count_feedback_examples,
+    fit_first_message,
+)
 from ee.evals.llm.agent_evaluator.context.prompts import output_format_instruction
 from ee.evals.llm.agent_evaluator.prompts import (
+    CONTEXT_ACTIONS_MENU,
+    CONTEXT_EXPLORATION_MANDATE,
     CONTEXT_REF_BY_ROOT,
+    CONTEXT_TOOL_HEADER,
     EXPLICIT_FLAG_TO_KWARG,
     EXPLICIT_FLAG_TO_ROOT,
     EXPLICIT_PATH_BY_ROOT,
     EXPLORE_TRACE_ACTIONS_MENU,
     LARGE_DATA_EXPLORATION_TEMPLATE,
     TRAVERSAL_BY_ROOT,
+    context_reference,
+    explicit_path,
+    has_harness,
+    hosted_reads_context_only,
+    traversal,
 )
+from evaluations.engine.refusals import INPUT_TOO_LARGE_NOT_SENT
 from model_hub.utils.ground_truth_retrieval import GT_CALIBRATION_INSTRUCTION
 
 logger = structlog.get_logger(__name__)
@@ -391,6 +406,7 @@ def _build_openai_media_blocks(
     image_urls: list | None,
     url_media_types: dict | None,
     url_to_key: dict | None = None,
+    strict_audio: bool = False,
 ) -> list:
     """Download detected media URLs and emit OpenAI-compatible content
     blocks. One shape for every caller — any model-specific shaping
@@ -406,8 +422,14 @@ def _build_openai_media_blocks(
         return []
     import base64 as _base64
     import re as _re
-    from urllib.request import Request as _Request
-    from urllib.request import urlopen as _urlopen
+    from tfc.utils.ssrf_guard import safe_fetch as _safe_fetch
+
+    _MAX_BYTES_BY_MODALITY = {
+        "image": 50 * 1024 * 1024,
+        "images": 50 * 1024 * 1024,
+        "audio": 50 * 1024 * 1024,
+        "pdf": 50 * 1024 * 1024,
+    }
 
     media_types = url_media_types or {}
     blocks: list = []
@@ -435,9 +457,18 @@ def _build_openai_media_blocks(
             if not url.startswith(("http://", "https://")):
                 continue
 
-            req = _Request(url, headers={"User-Agent": "FutureAGI-EvalAgent/1.0"})
-            resp = _urlopen(req, timeout=30)
-            raw_bytes = resp.read()
+            max_bytes = _MAX_BYTES_BY_MODALITY.get(url_type, 50 * 1024 * 1024)
+            resp = _safe_fetch(
+                url,
+                method="GET",
+                headers={"User-Agent": "FutureAGI-EvalAgent/1.0"},
+                timeout=30,
+                total_timeout=30,
+                max_bytes=max_bytes,
+            )
+            if not (200 <= resp.status_code < 300):
+                raise ValueError(f"HTTP {resp.status_code}")
+            raw_bytes = resp.content
             b64_data = _base64.b64encode(raw_bytes).decode("utf-8")
             content_type = (
                 resp.headers.get("Content-Type", "application/octet-stream")
@@ -510,30 +541,25 @@ def _openai_media_block(url_type: str, content_type: str, b64_data: str) -> dict
 
 _EVAL_INPUT_PLACEHOLDER_RE = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
 
-_EVAL_INPUT_IMAGE_EXT_RE = re.compile(
-    r"https?://\S+\.(png|jpg|jpeg|gif|webp|svg)(\?|$)",
-    re.IGNORECASE,
-)
-_EVAL_INPUT_AUDIO_EXT_RE = re.compile(
-    r"https?://\S+\.(mp3|wav|m4a|flac|ogg|aac|wma)(\?|$)",
-    re.IGNORECASE,
-)
-_EVAL_INPUT_PDF_EXT_RE = re.compile(r"https?://\S+\.pdf(\?|$)", re.IGNORECASE)
-_EVAL_INPUT_SUPPORTED_MEDIA = {"image", "images", "audio", "pdf"}
-
-# Anchored patterns — match when the whole value IS a media URL.
+# Anchored patterns — match when the whole value IS a media URL (and the
+# extension belongs to the path, never to a query string or fragment).
 _RENDER_AUDIO_URL_RE = re.compile(
-    r"^https?://\S+\.(mp3|wav|m4a|flac|ogg|aac|wma)(\?\S*)?$",
+    r"^https?://[^\s?#]+\.(mp3|wav|m4a|flac|ogg|aac|wma)(\?\S*)?$",
     re.IGNORECASE,
 )
 _RENDER_IMAGE_URL_RE = re.compile(
-    r"^https?://\S+\.(png|jpg|jpeg|gif|webp|svg)(\?\S*)?$",
+    r"^https?://[^\s?#]+\.(png|jpg|jpeg|gif|webp|svg)(\?\S*)?$",
     re.IGNORECASE,
 )
 _RENDER_PDF_URL_RE = re.compile(
-    r"^https?://\S+\.pdf(\?\S*)?$",
+    r"^https?://[^\s?#]+\.pdf(\?\S*)?$",
     re.IGNORECASE,
 )
+
+_EVAL_INPUT_IMAGE_EXT_RE = _RENDER_IMAGE_URL_RE
+_EVAL_INPUT_AUDIO_EXT_RE = _RENDER_AUDIO_URL_RE
+_EVAL_INPUT_PDF_EXT_RE = _RENDER_PDF_URL_RE
+_EVAL_INPUT_SUPPORTED_MEDIA = {"image", "images", "audio", "pdf"}
 
 
 class AgentEvaluator:

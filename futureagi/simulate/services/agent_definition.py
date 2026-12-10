@@ -6,6 +6,7 @@ from typing import Literal, TypedDict
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from uuid import UUID
 
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
@@ -13,6 +14,15 @@ from simulate.models import AgentDefinition, AgentVersion
 from simulate.models.agent_definition import ProviderCredentials
 from simulate.services.agent_api_key_storage import encrypt_api_key
 from simulate.services.types.agent_definition import ProviderCredentialsInput
+
+
+def _destination(url: str) -> tuple[str, str | None, int | str | None]:
+    parts = urlsplit(url)
+    try:
+        port: int | str | None = parts.port
+    except ValueError:
+        port = parts.netloc.rsplit(":", 1)[-1]
+    return parts.scheme, parts.hostname, port
 
 MASKED_VALUE = "********"
 SERVER_URL_CHANGE_NEEDS_SECRETS = (
@@ -89,7 +99,6 @@ def _has_credential_fields(data: ProviderCredentialsInput) -> bool:
             ]
         )
     )
-    return urlunsplit((parts.scheme, netloc, parts.path, query, parts.fragment))
 
 
 def _apply_secrets(
@@ -178,10 +187,16 @@ def _apply_non_secrets(
 def _adopt_legacy_credentials(version):
     """Migrate credentials from the old agent_definition FK to this version."""
     try:
-        port: int | str | None = parts.port
-    except ValueError:
-        port = parts.netloc.rsplit(":", 1)[-1]
-    return parts.scheme, parts.hostname, port
+        agent = version.agent_definition
+        legacy = agent.credentials_legacy
+        if legacy and not legacy.agent_version:
+            legacy.agent_version = version
+            legacy.agent_definition = None
+            legacy.save(update_fields=["agent_version", "agent_definition"])
+            return True
+    except ProviderCredentials.DoesNotExist:
+        pass
+    return False
 
 
 def _restore_url(url: str | None, stored: str | None, moved: bool) -> str | None:
@@ -328,58 +343,17 @@ def resolve_vapi_configuration_for_version(
         key, assistant = agent.api_key, agent.assistant_id
         source = "definition"
     else:
-        provider_type = ProviderCredentials.ProviderType.VAPI
-        api_key = (data.api_key or "").strip()
-        # Only a Vapi assistant has a public key; it is saved in api_secret,
-        # which no other Vapi setting uses.
-        is_vapi = provider in ("", "vapi")
-        vapi_public_key = (getattr(data, "vapi_public_key", None) or "").strip()
-        remove_vapi_public_key = bool(getattr(data, "remove_vapi_public_key", False))
-        if not is_vapi:
-            vapi_public_key = ""
-            remove_vapi_public_key = False
-        api_secret = vapi_public_key
-        assistant_id = (data.assistant_id or "").strip()
-        server_url = ""
-        agent_name = ""
-        config_json = None
-        max_concurrency = data.livekit_max_concurrency
+        try:
+            key = row.get_api_key()
+        except ValueError:
+            raise VapiConfigurationError("Vapi credential could not be read") from None
+        assistant = row.assistant_id or assistant
 
-    try:
-        creds = ProviderCredentials.objects.get(agent_version=version)
-    except ProviderCredentials.DoesNotExist:
-        if _adopt_legacy_credentials(version):
-            creds = ProviderCredentials.objects.get(agent_version=version)
-        else:
-            creds = ProviderCredentials(
-                agent_version=version,
-                provider_type=provider_type,
-            )
-    provider_changed = creds.provider_type != provider_type
-    creds.provider_type = provider_type
-
-    _apply_secrets(
-        creds,
-        api_key=api_key,
-        api_secret=api_secret,
-        provider_changed=provider_changed,
-        encrypt_secret=provider_type == ProviderCredentials.ProviderType.VAPI,
-    )
-    _apply_non_secrets(
-        creds,
-        assistant_id=assistant_id,
-        server_url=server_url,
-        agent_name=agent_name,
-        config_json=config_json,
-        max_concurrency=max_concurrency,
-        provider_changed=provider_changed,
-    )
-    if provider_type == ProviderCredentials.ProviderType.VAPI:
-        # After the non-secrets: a provider change resets config_json there.
-        _apply_vapi_public_key(
-            creds, public_key=vapi_public_key, remove=remove_vapi_public_key
-        )
-    creds.save()
+    if not isinstance(key, str) or not key.strip():
+        raise VapiConfigurationError("Vapi API key is not configured")
+    if not isinstance(assistant, str) or not assistant.strip():
+        raise VapiConfigurationError("Vapi assistant ID is not configured")
+    return VapiConfiguration(key, assistant, source)
 
 
 def resolve_api_key_for_version(version):

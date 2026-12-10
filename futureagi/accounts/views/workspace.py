@@ -35,6 +35,10 @@ from accounts.serializers.contracts import (
 )
 from accounts.services.hard_erase_issuance_entry import request_issuance_entry
 from accounts.services.identity_issuance import create_person, issue_membership
+from accounts.services.member_role_service import (
+    MemberRoleUpdateError,
+    _refuse_peer_workspace_admin_rows,
+)
 from accounts.services.offboarding import (
     actor_outranks_in_workspace,
     holds_workspace_admin_seat,

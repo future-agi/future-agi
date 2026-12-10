@@ -10,6 +10,7 @@ from agentcc.views.connector_catalog import (
     ConnectorAddView,
     ConnectorCatalogAppView,
     ConnectorCatalogListView,
+    ConnectorConnectionScopeView,
     ConnectorParitySummaryView,
     ConnectorPartValuesView,
     ConnectorToolRouterView,
@@ -56,5 +57,10 @@ urlpatterns = [
         "connectors/apps/<str:app_id>/part-values/",
         ConnectorPartValuesView.as_view(),
         name="agentcc-connector-part-values",
+    ),
+    path(
+        "connectors/apps/<str:app_id>/connection/",
+        ConnectorConnectionScopeView.as_view(),
+        name="agentcc-connector-connection-scope",
     ),
 ]

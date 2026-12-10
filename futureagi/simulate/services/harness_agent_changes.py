@@ -1236,6 +1236,7 @@ def change_agent_source(
                 status_code=422,
                 details={"piece": "agent"},
             )
+        source = {"kind": "archive", "archive_artifact_id": str(archive_artifact_id)}
         version = _made(
             parent,
             environment,

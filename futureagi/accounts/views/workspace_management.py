@@ -74,7 +74,15 @@ from accounts.services.auth_cache import revoke_cached_access_token
 from accounts.services.hard_erase_issuance_entry import request_issuance_entry
 from accounts.services.identity_issuance import create_person, issue_membership
 from accounts.services.invitation_links import make_invitation_token, pending_invitation
-from accounts.services.member_role_service import write_org_level
+from accounts.services.member_role_service import (
+    MemberRoleUpdateError,
+    _enforce_not_last_owner,
+    _has_pending_invite,
+    _invite_workspace_access,
+    _merge_invite_workspace_access,
+    lock_owner_accounts,
+    write_org_level,
+)
 from accounts.services.offboarding import (
     actor_outranks,
     actor_outranks_in_workspace,

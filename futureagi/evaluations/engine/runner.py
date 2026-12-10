@@ -154,6 +154,24 @@ def run_eval(request: EvalRequest) -> EvalResult:
             f"EvalTemplate '{eval_template.name}' is an external metric: it is "
             "scored by the caller and is never executed by the server."
         )
+    resolved_version_kwargs: dict[str, Any] = {}
+    if (
+        build_from_version_enabled()
+        and not request.use_working_copy
+        and not is_template_version_copy(eval_template)
+    ):
+        org = None
+        if request.organization_id:
+            from accounts.models.organization import Organization
+
+            org = Organization.objects.filter(id=request.organization_id).first()
+        elif getattr(eval_template, "organization", None):
+            org = eval_template.organization
+        resolved_version = instance_module.resolve_version(
+            eval_template, request.version_number, org
+        )
+        eval_template = template_as_of_version(eval_template, resolved_version)
+        resolved_version_kwargs["resolved_version"] = resolved_version
     eval_type_id = eval_template.config.get("eval_type_id")
 
     if not eval_type_id:

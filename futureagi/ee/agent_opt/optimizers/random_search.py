@@ -19,6 +19,7 @@ from model_hub.utils.model_endpoints import (
 )
 from simulate.utils.agent_prompt_optimiser import update_agent_optimiser_run_step
 from .stepper import RandomSearchStepper
+from ..types import average_score, measured_results
 
 # Type for the per-trial callback
 OnTrialCallback = Callable[[dict, int, Dict[str, Any], bool], None]

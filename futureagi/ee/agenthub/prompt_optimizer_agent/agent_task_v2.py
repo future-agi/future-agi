@@ -31,6 +31,7 @@ except ImportError:
     APICallStatusChoices = None
     APICallTypeChoices = None
     log_api_call = None
+from evaluations.engine.refusals import input_too_large_refusal
 
 logger = structlog.get_logger(__name__)
 

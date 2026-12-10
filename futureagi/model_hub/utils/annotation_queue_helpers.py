@@ -5399,3 +5399,28 @@ def annotation_answer_unchanged(label_type: str, stored: Any, submitted: Any) ->
             return False
         return sorted(str(item) for item in old) == sorted(str(item) for item in new)
     return old == new
+
+
+_CALL_EXECUTION_WORKSPACE_PATHS = (
+    "test_execution__run_test__workspace",
+    "test_execution__agent_definition__workspace",
+    "test_execution__agent_version__workspace",
+    "test_execution__simulator_agent__workspace",
+    "scenario__workspace",
+)
+
+
+def filter_call_executions_to_workspace(qs, workspace):
+    """Keep the call executions the per-item add would accept for ``workspace``."""
+    from django.db.models import Q, UUIDField
+    from django.db.models.functions import Coalesce
+
+    qs = qs.alias(
+        _source_workspace_id=Coalesce(
+            *_CALL_EXECUTION_WORKSPACE_PATHS, output_field=UUIDField()
+        )
+    )
+    workspace_q = Q(_source_workspace_id=workspace.pk)
+    if getattr(workspace, "is_default", False):
+        workspace_q |= Q(_source_workspace_id__isnull=True)
+    return qs.filter(workspace_q)

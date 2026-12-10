@@ -380,8 +380,6 @@ def update_key(api_key, **kwargs):
     for local_field, gw_field in field_map.items():
         if local_field in kwargs:
             gw_kwargs[gw_field] = kwargs[local_field]
-    if "metadata" in kwargs:
-        gw_kwargs["metadata"] = gw_metadata
 
     if gw_kwargs:
         client.update_key(api_key.gateway_key_id, **gw_kwargs)

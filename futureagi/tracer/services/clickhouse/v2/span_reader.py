@@ -1379,7 +1379,7 @@ class CHSpanReader:
         ).result_rows
         return self._hydrate_chspans(
             [_row_to_chspan(r) for r in rows],
-            scope=_ReadScope.of(project_id=project_id, project_ids=pids),
+            scope=_ReadScope.of(project_id=project_id),
         )
 
     def first_span_by_type(

@@ -70,8 +70,6 @@ def _key_name_taken():
             get_error_message("KEY_NAME_EXISTS"), status_code=400
         ),
     )
-    # The platform's own per-workspace export key is not the member's to manage.
-    return keys.exclude(type="platform_emit")
 
 
 KEY_SWITCH_DENIED = (

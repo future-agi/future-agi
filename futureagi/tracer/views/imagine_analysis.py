@@ -20,6 +20,7 @@ from tfc.utils.general_methods import GeneralMethods
 from tracer.models.imagine_analysis import ImagineAnalysis
 from tracer.models.saved_view import SavedView
 from tracer.models.trace import Trace
+from django.db.models import Q
 
 logger = structlog.get_logger(__name__)
 

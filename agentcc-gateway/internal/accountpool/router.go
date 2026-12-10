@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
+	"log/slog"
 	"net/http"
 	"sort"
 	"strings"
@@ -99,6 +100,10 @@ type Manager struct {
 	totalSelections atomic.Int64
 	totalFailovers  atomic.Int64
 
+	createMu                sync.Mutex
+	maxAccountsPerWorkspace int
+	maxAccountsGlobal       int
+
 	mu                  sync.RWMutex
 	wsSelections        map[string]int64
 	wsFailovers         map[string]int64
@@ -136,20 +141,57 @@ func NewManager(vault *Vault, store Store, oauth *OAuthManager, quota *QuotaTrac
 		quota = NewQuotaTracker()
 	}
 	return &Manager{
-		vault:              vault,
-		store:              store,
-		oauth:              oauth,
-		quota:              quota,
-		now:                time.Now,
-		wsSelections:       make(map[string]int64),
-		wsFailovers:        make(map[string]int64),
-		defaultStrategy:    make(map[string]Strategy),
-		policies:           make(map[string]PoolPolicy),
-		sticky:             make(map[string]stickyEntry),
-		oauthClientConfigs: make(map[string]map[string]storedOAuthClientConfig),
-		refreshClient:      newSSRFSafeHTTPClient(3 * time.Second),
-		stopCh:             make(chan struct{}),
+		vault:                   vault,
+		store:                   store,
+		oauth:                   oauth,
+		quota:                   quota,
+		now:                     time.Now,
+		maxAccountsPerWorkspace: DefaultMaxAccountsPerWorkspace,
+		maxAccountsGlobal:       DefaultMaxAccountsGlobal,
+		wsSelections:            make(map[string]int64),
+		wsFailovers:             make(map[string]int64),
+		defaultStrategy:         make(map[string]Strategy),
+		policies:                make(map[string]PoolPolicy),
+		sticky:                  make(map[string]stickyEntry),
+		oauthClientConfigs:      make(map[string]map[string]storedOAuthClientConfig),
+		refreshClient:           newSSRFSafeHTTPClient(3 * time.Second),
+		stopCh:                  make(chan struct{}),
 	}, nil
+}
+
+// SetAccountLimits configures the per-workspace and global account count caps.
+// Non-positive values keep the existing limit.
+func (m *Manager) SetAccountLimits(perWorkspace, global int) {
+	m.createMu.Lock()
+	defer m.createMu.Unlock()
+	if perWorkspace > 0 {
+		m.maxAccountsPerWorkspace = perWorkspace
+	}
+	if global > 0 {
+		m.maxAccountsGlobal = global
+	}
+}
+
+func (m *Manager) storeCount(workspaceID string) int {
+	type counter interface {
+		Count(workspaceID string) int
+	}
+	if c, ok := m.store.(counter); ok {
+		return c.Count(workspaceID)
+	}
+	return len(m.store.List(workspaceID))
+}
+
+func (m *Manager) putAccountWithLimits(acct *Account) error {
+	m.createMu.Lock()
+	defer m.createMu.Unlock()
+	if m.maxAccountsGlobal > 0 && m.storeCount("") >= m.maxAccountsGlobal {
+		return fmt.Errorf("%w: global connected account limit reached (%d)", ErrQuotaExceeded, m.maxAccountsGlobal)
+	}
+	if m.maxAccountsPerWorkspace > 0 && m.storeCount(acct.WorkspaceID) >= m.maxAccountsPerWorkspace {
+		return fmt.Errorf("%w: workspace connected account limit reached (%d)", ErrQuotaExceeded, m.maxAccountsPerWorkspace)
+	}
+	return m.store.Put(acct)
 }
 
 // Stop shuts down background tickers started by the Manager.
@@ -270,6 +312,24 @@ func (m *Manager) RecordUsage(accountID string, usage CacheUsage) {
 	m.quota.RecordCacheUsage(accountID, usage)
 }
 
+// RecordFailover increments per-account, per-workspace, and global failover
+// counters when live inference traffic rotates away from a rate-limited or
+// failing pooled account.
+func (m *Manager) RecordFailover(workspaceID, accountID string) {
+	if m == nil || accountID == "" {
+		return
+	}
+	if m.quota != nil {
+		m.quota.RecordFailover(accountID)
+	}
+	m.totalFailovers.Add(1)
+	if workspaceID != "" {
+		m.mu.Lock()
+		m.wsFailovers[workspaceID]++
+		m.mu.Unlock()
+	}
+}
+
 // Vault returns the underlying Vault (primarily for tests).
 func (m *Manager) Vault() *Vault { return m.vault }
 
@@ -329,9 +389,18 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 	if provider == "" {
 		return nil, fmt.Errorf("%w: provider is required", ErrInvalidInput)
 	}
+	if len(provider) > maxProviderLength {
+		return nil, fmt.Errorf("%w: provider exceeds maximum length (%d)", ErrInvalidInput, maxProviderLength)
+	}
 	label := strings.TrimSpace(req.Label)
 	if label == "" {
 		label = provider + " account"
+	}
+	if len(label) > maxLabelLength {
+		return nil, fmt.Errorf("%w: label exceeds maximum length (%d)", ErrInvalidInput, maxLabelLength)
+	}
+	if err := validateOAuthScopes(req.OAuthScopes); err != nil {
+		return nil, err
 	}
 	authType, err := NormalizeAuthType(req.AuthType)
 	if err != nil {
@@ -399,9 +468,20 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 	if mat.ActiveSecret() == "" {
 		return nil, fmt.Errorf("%w: api_key or oauth_access_token is required", ErrInvalidInput)
 	}
+	if len(mat.APIKey) > maxSecretLength || len(mat.AccessToken) > maxSecretLength || len(mat.RefreshToken) > maxSecretLength {
+		return nil, fmt.Errorf("%w: credential exceeds maximum allowed length (%d)", ErrInvalidInput, maxSecretLength)
+	}
 	baseURL := strings.TrimSpace(req.BaseURL)
-	if baseURL != "" && !isSafeOAuthURL(baseURL) {
-		return nil, fmt.Errorf("%w: base_url must use https and a public host", ErrInvalidInput)
+	if len(baseURL) > maxBaseURLLength {
+		return nil, fmt.Errorf("%w: base_url exceeds maximum length (%d)", ErrInvalidInput, maxBaseURLLength)
+	}
+	if baseURL != "" {
+		if IsOAuthAuthType(authType) {
+			return nil, fmt.Errorf("%w: base_url override is not allowed for OAuth accounts", ErrInvalidInput)
+		}
+		if !IsAllowedProviderBaseURL(provider, authType, oauthProv, baseURL) {
+			return nil, fmt.Errorf("%w: base_url must use https and an allowed official host for provider %s", ErrInvalidInput, provider)
+		}
 	}
 
 	var modelsList []string
@@ -453,7 +533,7 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 		CreatedAt:      now,
 		UpdatedAt:      now,
 	}
-	if err := m.store.Put(acct); err != nil {
+	if err := m.putAccountWithLimits(acct); err != nil {
 		return nil, err
 	}
 	m.notifyAccountChanged(acct.WorkspaceID, acct.ID)
@@ -512,7 +592,7 @@ func (m *Manager) CreateAccountFromOAuth(pending *oauthPendingState, mat Credent
 		CreatedAt:      now,
 		UpdatedAt:      now,
 	}
-	if err := m.store.Put(acct); err != nil {
+	if err := m.putAccountWithLimits(acct); err != nil {
 		return nil, err
 	}
 	m.notifyAccountChanged(acct.WorkspaceID, acct.ID)
@@ -530,7 +610,7 @@ func (m *Manager) ListAccounts(caller Caller) ([]AccountView, error) {
 		if !CanAccess(caller, a) {
 			continue
 		}
-		views = append(views, *m.toView(a))
+		views = append(views, *m.toViewForCaller(caller, a))
 	}
 	return views, nil
 }
@@ -547,7 +627,7 @@ func (m *Manager) GetAccount(caller Caller, id string) (*AccountView, error) {
 	if !CanAccess(caller, acct) {
 		return nil, ErrForbidden
 	}
-	return m.toView(acct), nil
+	return m.toViewForCaller(caller, acct), nil
 }
 
 // UpdateAccount updates mutable settings (scope, paused, caps, weight, priority, strategy, rotated key).
@@ -565,6 +645,9 @@ func (m *Manager) UpdateAccount(caller Caller, id string, req UpdateAccountReque
 
 		if req.Label != nil {
 			if v := strings.TrimSpace(*req.Label); v != "" {
+				if len(v) > maxLabelLength {
+					return fmt.Errorf("%w: label exceeds maximum length (%d)", ErrInvalidInput, maxLabelLength)
+				}
 				acct.Label = v
 			}
 		}
@@ -626,15 +709,43 @@ func (m *Manager) UpdateAccount(caller Caller, id string, req UpdateAccountReque
 		}
 		if req.BaseURL != nil {
 			baseURL := strings.TrimSpace(*req.BaseURL)
-			if baseURL != "" && !isSafeOAuthURL(baseURL) {
-				return fmt.Errorf("%w: base_url must use https and a public host", ErrInvalidInput)
+			if len(baseURL) > maxBaseURLLength {
+				return fmt.Errorf("%w: base_url exceeds maximum length (%d)", ErrInvalidInput, maxBaseURLLength)
 			}
-			acct.BaseURL = baseURL
+			if baseURL != "" {
+				if IsOAuthAuthType(acct.AuthType) {
+					return fmt.Errorf("%w: base_url override is not allowed for OAuth accounts", ErrInvalidInput)
+				}
+				if !IsAllowedProviderBaseURL(acct.Provider, acct.AuthType, acct.OAuthProvider, baseURL) {
+					return fmt.Errorf("%w: base_url must use https and an allowed official host for provider %s", ErrInvalidInput, acct.Provider)
+				}
+			}
+			if baseURL != acct.BaseURL {
+				// Treat base_url as part of the credential: only the account owner may
+				// change it, and the secret must be re-supplied in the same PATCH so a
+				// workspace admin cannot repoint base_url to exfiltrate a stored secret.
+				if acct.OwnerUserID != "" && caller.UserID != acct.OwnerUserID {
+					return ErrForbidden
+				}
+				if req.APIKey == nil || strings.TrimSpace(*req.APIKey) == "" {
+					return fmt.Errorf("%w: changing base_url requires re-supplying api_key", ErrInvalidInput)
+				}
+				slog.Info("accountpool.base_url_changed",
+					"workspace_id", acct.WorkspaceID,
+					"account_id", acct.ID,
+					"actor_user_id", caller.UserID,
+					"provider", acct.Provider,
+				)
+				acct.BaseURL = baseURL
+			}
 		}
 		if req.APIKey != nil {
 			newKey := strings.TrimSpace(*req.APIKey)
 			if newKey == "" {
 				return fmt.Errorf("%w: api_key cannot be empty", ErrInvalidInput)
+			}
+			if len(newKey) > maxSecretLength {
+				return fmt.Errorf("%w: api_key exceeds maximum length (%d)", ErrInvalidInput, maxSecretLength)
 			}
 			var mat CredentialMaterial
 			if acct.Ciphertext != "" {
@@ -674,7 +785,16 @@ func (m *Manager) DeleteAccount(caller Caller, id string) error {
 	if !CanMutate(caller, acct) {
 		return ErrForbidden
 	}
-	m.store.Delete(id)
+	type durableDeleter interface {
+		DeleteDurable(id string) (bool, error)
+	}
+	if dd, ok := m.store.(durableDeleter); ok {
+		if _, err := dd.DeleteDurable(id); err != nil {
+			return err
+		}
+	} else {
+		m.store.Delete(id)
+	}
 	m.quota.Delete(id)
 	m.notifyAccountChanged(acct.WorkspaceID, acct.ID)
 	return nil
@@ -855,7 +975,19 @@ func (m *Manager) SaveOAuthClientConfig(caller Caller, req OAuthClientConfigRequ
 	if clientID == "" {
 		return nil, fmt.Errorf("%w: client_id is required", ErrInvalidInput)
 	}
+	if len(clientID) > maxClientIDLength {
+		return nil, fmt.Errorf("%w: client_id exceeds maximum length (%d)", ErrInvalidInput, maxClientIDLength)
+	}
+	if len(strings.TrimSpace(req.ClientSecret)) > maxSecretLength {
+		return nil, fmt.Errorf("%w: client_secret exceeds maximum length (%d)", ErrInvalidInput, maxSecretLength)
+	}
+	if err := validateOAuthScopes(req.Scopes); err != nil {
+		return nil, err
+	}
 	redirectURI := strings.TrimSpace(req.RedirectURI)
+	if len(redirectURI) > maxBaseURLLength {
+		return nil, fmt.Errorf("%w: redirect_uri exceeds maximum length (%d)", ErrInvalidInput, maxBaseURLLength)
+	}
 	if redirectURI != "" && !isSafeOAuthURL(redirectURI) {
 		return nil, fmt.Errorf("%w: redirect_uri must use https and a public host", ErrInvalidInput)
 	}
@@ -909,6 +1041,10 @@ func (m *Manager) SaveOAuthClientConfig(caller Caller, req OAuthClientConfigRequ
 	m.mu.Lock()
 	if m.oauthClientConfigs[caller.WorkspaceID] == nil {
 		m.oauthClientConfigs[caller.WorkspaceID] = make(map[string]storedOAuthClientConfig)
+	}
+	if _, exists := m.oauthClientConfigs[caller.WorkspaceID][provKey]; !exists && len(m.oauthClientConfigs[caller.WorkspaceID]) >= maxOAuthClientConfigsPerWorkspace {
+		m.mu.Unlock()
+		return nil, fmt.Errorf("%w: workspace OAuth client config limit reached (%d)", ErrQuotaExceeded, maxOAuthClientConfigsPerWorkspace)
 	}
 	// Preserve previously saved client_secret ONLY when the caller omitted it on an update
 	// AND client_id, auth_url, and token_url are unchanged (Security P0-2).
@@ -1350,7 +1486,8 @@ func (m *Manager) RefreshModels(ctx context.Context, caller Caller) (*ModelsRefr
 	}, nil
 }
 
-// StartModelRefreshTicker periodically refreshes models in the background (default 30m).
+// StartModelRefreshTicker periodically refreshes models and sweeps expired OAuth
+// pending states in the background (default 30m model tick, 1m pending state sweep).
 func (m *Manager) StartModelRefreshTicker(ctx context.Context, interval time.Duration) {
 	if interval <= 0 {
 		interval = 30 * time.Minute
@@ -1358,13 +1495,19 @@ func (m *Manager) StartModelRefreshTicker(ctx context.Context, interval time.Dur
 	stopCh := m.stopCh
 	go func() {
 		ticker := time.NewTicker(interval)
+		sweepTicker := time.NewTicker(time.Minute)
 		defer ticker.Stop()
+		defer sweepTicker.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-stopCh:
 				return
+			case <-sweepTicker.C:
+				if m.oauth != nil {
+					m.oauth.SweepExpired()
+				}
 			case <-ticker.C:
 				m.mu.Lock()
 				m.lastModelsRefreshAt = m.now()
@@ -1385,7 +1528,13 @@ func (m *Manager) fetchLiveProviderModels(ctx context.Context, acct *Account, se
 		return nil
 	}
 	prov := strings.ToLower(strings.TrimSpace(acct.Provider))
-	base := strings.TrimRight(strings.TrimSpace(acct.BaseURL), "/")
+	base := ""
+	if !IsOAuthAuthType(acct.AuthType) {
+		base = strings.TrimRight(strings.TrimSpace(acct.BaseURL), "/")
+		if base != "" && !IsAllowedProviderBaseURL(acct.Provider, acct.AuthType, acct.OAuthProvider, base) {
+			return nil
+		}
+	}
 	if base == "" {
 		for _, p := range OfficialProviderCatalog() {
 			if p.ID == prov {
@@ -1724,6 +1873,23 @@ func (m *Manager) accountStatus(a *Account) AccountStatus {
 	return StatusActive
 }
 
+// toViewForCaller builds a caller-scoped AccountView that strips owner PII
+// (email, chatgpt_account_id, plan_type) for non-owner, non-admin workspace
+// members viewing a shared account (F7).
+func (m *Manager) toViewForCaller(caller Caller, a *Account) *AccountView {
+	v := m.toView(a)
+	if v == nil || a == nil {
+		return v
+	}
+	isOwner := caller.UserID != "" && caller.UserID == a.OwnerUserID
+	if !caller.IsAdmin && !isOwner {
+		v.Email = ""
+		v.ChatGPTAccountID = ""
+		v.PlanType = ""
+	}
+	return v
+}
+
 func (m *Manager) toView(a *Account) *AccountView {
 	snap := m.quota.Snapshot(a)
 	m.mu.RLock()
@@ -1761,9 +1927,32 @@ func (m *Manager) toView(a *Account) *AccountView {
 }
 
 const (
-	maxModelsPerAccount = 128
-	maxModelIDLength    = 128
+	maxModelsPerAccount               = 128
+	maxModelIDLength                  = 128
+	maxLabelLength                    = 128
+	maxProviderLength                 = 64
+	maxBaseURLLength                  = 512
+	maxSecretLength                   = 8192
+	maxClientIDLength                 = 512
+	maxOAuthScopes                    = 32
+	maxOAuthScopeLength               = 256
+	maxOAuthClientConfigsPerWorkspace = 32
+
+	DefaultMaxAccountsPerWorkspace = 100
+	DefaultMaxAccountsGlobal       = 10000
 )
+
+func validateOAuthScopes(scopes []string) error {
+	if len(scopes) > maxOAuthScopes {
+		return fmt.Errorf("%w: too many oauth_scopes (max %d)", ErrInvalidInput, maxOAuthScopes)
+	}
+	for _, sc := range scopes {
+		if len(strings.TrimSpace(sc)) > maxOAuthScopeLength {
+			return fmt.Errorf("%w: oauth scope exceeds maximum length (%d)", ErrInvalidInput, maxOAuthScopeLength)
+		}
+	}
+	return nil
+}
 
 func accountSupportsModel(a *Account, model string) bool {
 	if len(a.Models) == 0 {

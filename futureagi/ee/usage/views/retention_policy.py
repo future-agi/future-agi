@@ -15,6 +15,7 @@ Security invariants:
 
 from __future__ import annotations
 
+from django.apps import apps
 from rest_framework.permissions import BasePermission, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -27,6 +28,29 @@ from ee.usage.services.retention_policy import (
     get_org_retention_summary,
     preview_retention_change,
 )
+
+
+def _cloud_retention_active() -> bool:
+    """True when Cloud billing (ee.cloud.control_plane) owns billed retention."""
+    return apps.is_installed("ee.cloud.control_plane")
+
+
+def _dispatch_to_cloud_view(view_attr: str, request, *args, **kwargs):
+    """Delegate retention requests to the billed ee.cloud view; fail closed if unavailable."""
+    try:
+        from ee.cloud.billing import billing_v2_views
+
+        cloud_view_cls = getattr(billing_v2_views, view_attr)
+    except Exception:
+        return Response(
+            {
+                "status": False,
+                "code": "cloud_retention_unavailable",
+                "result": "Cloud retention billing service is unavailable.",
+            },
+            status=503,
+        )
+    return cloud_view_cls.as_view()(request, *args, **kwargs)
 
 
 def _resolve_caller_membership_and_org(request):
@@ -59,8 +83,21 @@ class IsOrgBillingAdmin(BasePermission):
 class RetentionPolicyView(APIView):
     """GET / PATCH organization data retention policy & gateway log storage mode.
 
-    Mounted at both ``usage/retention-policy/`` and ``usage/v2/retention/``.
+    Mounted at ``usage/retention-policy/`` (and self-hosted ``usage/v2/retention/``).
+    On Cloud deployments, ``GET`` delegates to the billed ``ee.cloud``
+    ``RetentionV2View`` and unbilled ``PATCH`` mutations are refused so every
+    retention write goes through the billed ``/usage/v2/retention/update/`` path.
     """
+
+    def dispatch(self, request, *args, **kwargs):
+        if _cloud_retention_active():
+            if request.method == "GET":
+                return _dispatch_to_cloud_view("RetentionV2View", request, *args, **kwargs)
+            if request.method in ("PATCH", "PUT", "POST"):
+                # Run DRF request/response rendering cleanly via normal dispatch
+                # so the view's own permission_classes + 403 refusal apply.
+                return super().dispatch(request, *args, **kwargs)
+        return super().dispatch(request, *args, **kwargs)
 
     def get_permissions(self):
         if self.request.method in ("PATCH", "PUT", "POST"):
@@ -81,6 +118,18 @@ class RetentionPolicyView(APIView):
         return Response({"status": True, "result": summary}, status=200)
 
     def patch(self, request):
+        if _cloud_retention_active():
+            return Response(
+                {
+                    "status": False,
+                    "code": "cloud_billed_retention_required",
+                    "result": (
+                        "Cloud data retention changes must use the billed "
+                        "/usage/v2/retention/update/ endpoint."
+                    ),
+                },
+                status=403,
+            )
         _membership, org = _resolve_caller_membership_and_org(request)
         if org is None:
             return Response(
@@ -106,6 +155,11 @@ class RetentionPolicyPreviewView(APIView):
 
     permission_classes = [IsAuthenticated, IsOrgBillingAdmin]
 
+    def dispatch(self, request, *args, **kwargs):
+        if _cloud_retention_active():
+            return _dispatch_to_cloud_view("RetentionPreviewV2View", request, *args, **kwargs)
+        return super().dispatch(request, *args, **kwargs)
+
     def post(self, request):
         _membership, org = _resolve_caller_membership_and_org(request)
         if org is None:
@@ -130,6 +184,11 @@ class RetentionPolicyUpdateView(APIView):
     """POST ``/usage/v2/retention/update/`` — persist variable retention & log storage update."""
 
     permission_classes = [IsAuthenticated, IsOrgBillingAdmin]
+
+    def dispatch(self, request, *args, **kwargs):
+        if _cloud_retention_active():
+            return _dispatch_to_cloud_view("RetentionUpdateV2View", request, *args, **kwargs)
+        return super().dispatch(request, *args, **kwargs)
 
     def post(self, request):
         _membership, org = _resolve_caller_membership_and_org(request)

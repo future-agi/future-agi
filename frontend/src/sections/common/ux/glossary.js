@@ -1,10 +1,13 @@
-import { GLOSSARY as PREVIEW_GLOSSARY } from "src/test-fixtures/build-data/glossary";
 import { SUCCESS_RULE_TEXT } from "src/sections/common/Runs/successRule";
 
 const PROTOTYPE_BUILD =
   import.meta.env.VITE_ENVIRONMENT === "local" &&
   import.meta.env.VITE_PROTOTYPE_MODE === "true";
 const INCLUDE_PREVIEW = PROTOTYPE_BUILD || import.meta.env.MODE === "test";
+
+const PREVIEW_GLOSSARY = INCLUDE_PREVIEW
+  ? (await import("src/test-fixtures/build-data/glossary")).GLOSSARY
+  : {};
 
 // The glossary (R3 G0 §B3, SVP-P0-3). `<Term k="passAt1">pass@1</Term>`
 // shows `short` (+ `long`, + `Learn more ↗` when `docs`). The `?` sheet's

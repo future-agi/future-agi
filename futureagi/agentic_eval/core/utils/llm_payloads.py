@@ -7,20 +7,25 @@ different LLM providers (OpenAI, Vertex AI, Bedrock, etc.).
 """
 
 import base64
+import io
 import json
 import mimetypes
-import os
 import re
 from collections.abc import Sequence
 from typing import Any
 
 import structlog
+from PIL import Image
 
 from agentic_eval.core.utils.model_config import LiteLlmProvider
 from agentic_eval.core_evals.fi_utils.exceptions import MediaNotAccessibleError
+from tfc.utils.ssrf_guard import SsrfBlocked, safe_fetch
 from tfc.utils.storage import download_image_from_url
 
 logger = structlog.get_logger(__name__)
+
+_MAX_PDF_DOWNLOAD_BYTES = 50 * 1024 * 1024
+_MEDIA_FETCH_TIMEOUT_SECONDS = 30
 
 ContentBlock = dict[str, Any]
 Message = dict[str, Any]
@@ -54,57 +59,44 @@ def extract_media_bytes(input_value: Any) -> bytes | None:
 
 def normalize_to_bytes(input_value: Any) -> bytes | None:
     """
-    Convert various input types to raw bytes.
+    Convert in-memory binary media inputs to raw bytes.
 
-    Handles:
-    - Raw bytes/dict with bytes
-    - Local file paths (reads file content)
+    Handles ONLY:
+    - Raw bytes or bytearray
+    - Dictionaries with 'bytes' or 'file_data' keys
+
+    Local filesystem paths are NEVER opened (CWE-73 / CWE-22).
 
     Returns:
-        bytes or None if normalization fails
+        bytes or None if extraction fails
     """
-    # 1. Direct bytes/dict extraction
-    raw = extract_media_bytes(input_value)
-    if raw:
-        return raw
-
-    # 2. Local file path resolution
-    if isinstance(input_value, str):
-        path = input_value.strip()
-        if any(path.startswith(p) for p in ("/", "./", "../")) and os.path.isfile(path):
-            with open(path, "rb") as f:
-                return f.read()
-
-    return None
+    return extract_media_bytes(input_value)
 
 
 def standardize_to_data_uri(input_value: Any, default_mime: str) -> str:
     """
-    Standardize various inputs into a data URI or URL string.
+    Standardize in-memory media inputs into a data URI, leaving URLs and plain
+    strings intact without ever touching the local filesystem.
 
     Handles:
     - Raw bytes/bytearrays → data URI
     - Dicts with bytes → data URI
-    - Local file paths → reads and converts to data URI
     - Existing data URIs or URLs → returns as-is
+    - Valid raw base64 strings → prefixed as data URI
+    - Any local path or other string → returned unchanged (never opened)
 
     Args:
         input_value: The input to standardize
         default_mime: MIME type to use for data URIs
 
     Returns:
-        A data URI or URL string
+        A data URI, URL, or unchanged string
     """
-    # 1. Attempt to get raw bytes from input (handles dicts/paths too)
+    # 1. Direct in-memory bytes/dict extraction only (never reads local files)
     raw_bytes = normalize_to_bytes(input_value)
     if raw_bytes:
-        # Determine mime type if it was a file path
-        mime = default_mime
-        if isinstance(input_value, str) and os.path.isfile(input_value.strip()):
-            mime = mimetypes.guess_type(input_value.strip())[0] or default_mime
-
         b64 = base64.b64encode(raw_bytes).decode("utf-8")
-        return f"data:{mime};base64,{b64}"
+        return f"data:{default_mime};base64,{b64}"
 
     if isinstance(input_value, str):
         s = input_value.strip()
@@ -113,8 +105,16 @@ def standardize_to_data_uri(input_value: Any, default_mime: str) -> str:
         if s.startswith(("http://", "https://", "data:", "gs://", "s3://")):
             return s
 
-        # 3. If it's a plain string that looks like base64, assume it needs a prefix
+        # 3. Never coerce filesystem paths into data URIs.
+        if s.startswith(("/", "./", "../", "file:")):
+            return s
+
+        # 4. If it's a plain string that is valid base64, add the data URI prefix.
         if len(s) > 100 and "," not in s and not s.startswith("http"):
+            try:
+                base64.b64decode(s, validate=True)
+            except Exception:
+                return s
             return f"data:{default_mime};base64,{s}"
 
         return s
@@ -215,18 +215,28 @@ def build_audio_content(
     raise NotImplementedError(f"Audio payload not supported for provider={p}")
 
 
-def _coerce_pdf_bytes(pdf_input: str | bytes) -> bytes:
-    if isinstance(pdf_input, bytes):
-        return pdf_input
+def _coerce_pdf_bytes(pdf_input: str | bytes | bytearray) -> bytes:
+    """Coerce in-memory PDF bytes, a base64 data URI, or raw base64 to bytes.
+
+    Local filesystem paths are strictly rejected (CWE-73 / CWE-22).
+    """
+    if isinstance(pdf_input, (bytes, bytearray)):
+        return bytes(pdf_input)
 
     s = str(pdf_input).strip()
     if s.startswith("data:") and ";base64," in s:
-        return base64.b64decode(s.split(",", 1)[1])
+        try:
+            return base64.b64decode(s.split(",", 1)[1], validate=True)
+        except Exception as exc:
+            raise ValueError("Invalid base64 data URI for PDF input.") from exc
+    if s.startswith(("/", "./", "../", "file:")):
+        raise ValueError("Local file paths are not allowed for PDF input.")
     try:
         return base64.b64decode(s, validate=True)
-    except Exception:
-        with open(s, "rb") as f:
-            return f.read()
+    except Exception as exc:
+        raise ValueError(
+            "Invalid PDF input: expected raw bytes, a data URI, or valid base64 data."
+        ) from exc
 
 
 def build_pdf_content(
@@ -306,9 +316,13 @@ def build_pdf_content(
             }
 
         if file_id and str(file_id).startswith(("http://", "https://")):
-            import requests
-
-            r = requests.get(file_id, timeout=60)
+            r = safe_fetch(
+                str(file_id),
+                method="GET",
+                timeout=_MEDIA_FETCH_TIMEOUT_SECONDS,
+                total_timeout=_MEDIA_FETCH_TIMEOUT_SECONDS,
+                max_bytes=_MAX_PDF_DOWNLOAD_BYTES,
+            )
             r.raise_for_status()
             pdf_data_url = (
                 f"data:{mime_type};base64,{base64.b64encode(r.content).decode('utf-8')}"
@@ -355,9 +369,13 @@ def build_file_reference_content(
     if p == LiteLlmProvider.AWS_BEDROCK_ANTHROPIC.value:
         # Prefer inlining for Bedrock Claude to avoid URL limitations.
         if str(file_id).startswith(("http://", "https://")):
-            import requests
-
-            r = requests.get(file_id, timeout=60)
+            r = safe_fetch(
+                str(file_id),
+                method="GET",
+                timeout=_MEDIA_FETCH_TIMEOUT_SECONDS,
+                total_timeout=_MEDIA_FETCH_TIMEOUT_SECONDS,
+                max_bytes=_MAX_PDF_DOWNLOAD_BYTES,
+            )
             r.raise_for_status()
             data_url = (
                 f"data:{mime_type};base64,{base64.b64encode(r.content).decode('utf-8')}"
@@ -381,9 +399,20 @@ def build_user_message(content: Sequence[ContentBlock]) -> Message:
 _SUPPORTED_MEDIA = {"image", "images", "audio", "pdf"}
 
 _IMAGE_EXT_PAT = re.compile(
-    r"https?://\S+\.(png|jpg|jpeg|gif|webp|svg|bmp|tiff)(\?|$)",
+    r"^https?://[^\s?#]+\.(png|jpg|jpeg|gif|webp|svg|bmp|tiff)(\?\S*)?$",
     re.IGNORECASE,
 )
+
+
+def _audio_format_from_mime_or_url(content_type: str, url: str) -> str:
+    ct = (content_type or "").split(";")[0].strip().lower()
+    if ct.startswith("audio/"):
+        subtype = ct.split("/", 1)[1].replace("x-", "").replace("mpeg", "mp3").strip()
+        if subtype:
+            return subtype
+    from agentic_eval.core.llm.audio_utils import _get_audio_format_from_url
+
+    return _get_audio_format_from_url(url)
 
 
 def is_url_like(value: Any) -> bool:
@@ -404,6 +433,8 @@ def build_media_content_block(
     value: Any,
     media_type: str,
     key: str,
+    *,
+    prefetched: dict[str, tuple[bytes, str]] | None = None,
 ) -> list[ContentBlock]:
     """
     Build content blocks for a single input of known modality.
@@ -415,11 +446,15 @@ def build_media_content_block(
         value: The input value (URL, base64, data URI, JSON array, etc.)
         media_type: Detected modality ("image", "images", "audio", "pdf")
         key: Parameter name used for XML tagging
+        prefetched: Optional mapping of ``url -> (bytes, content_type)`` already
+            fetched during single-response SSRF-checked sniffing so no second
+            HTTP request is issued.
 
     Returns:
         List of content blocks. Empty list if value is empty/None.
     """
     blocks: list[ContentBlock] = []
+    prefetched = prefetched or {}
 
     if media_type in ("image", "images"):
         image_inputs: list[Any]
@@ -440,9 +475,21 @@ def build_media_content_block(
                 url = img_str
             elif img_str.startswith(("http://", "https://")):
                 # Download and base64-encode — S3/private URLs aren't accessible from providers.
-                # Uses download_image_from_url which validates with Pillow.
+                # Uses prefetched single-response bytes when available, else download_image_from_url.
                 try:
-                    img_bytes = download_image_from_url(img_str)
+                    if img_str in prefetched:
+                        img_bytes, content_type = prefetched[img_str]
+                        with Image.open(io.BytesIO(img_bytes)) as parsed_img:
+                            parsed_img.verify()
+                        ct = (content_type or "").split(";")[0].strip().lower()
+                        mime = (
+                            ct
+                            if ct.startswith("image/")
+                            else (mimetypes.guess_type(img_str)[0] or "image/jpeg")
+                        )
+                    else:
+                        img_bytes = download_image_from_url(img_str)
+                        mime = mimetypes.guess_type(img_str)[0] or "image/jpeg"
                 except Exception as e:
                     logger.warning(
                         "media_download_failed",
@@ -452,7 +499,6 @@ def build_media_content_block(
                         error=str(e),
                     )
                     raise MediaNotAccessibleError(key=key) from e
-                mime = mimetypes.guess_type(img_str)[0] or "image/jpeg"
                 url = (
                     f"data:{mime};base64,{base64.b64encode(img_bytes).decode('utf-8')}"
                 )
@@ -476,10 +522,17 @@ def build_media_content_block(
         if val_str.startswith("data:"):
             data_uri = val_str
         elif val_str.startswith(("http://", "https://")):
-            from agentic_eval.core.llm.audio_utils import download_audio_url_to_base64
-
             try:
-                b64_data, audio_fmt = download_audio_url_to_base64(val_str)
+                if val_str in prefetched:
+                    audio_bytes, content_type = prefetched[val_str]
+                    b64_data = base64.b64encode(audio_bytes).decode("utf-8")
+                    audio_fmt = _audio_format_from_mime_or_url(content_type, val_str)
+                else:
+                    from agentic_eval.core.llm.audio_utils import (
+                        download_audio_url_to_base64,
+                    )
+
+                    b64_data, audio_fmt = download_audio_url_to_base64(val_str)
             except Exception as e:
                 logger.warning(
                     "media_download_failed",
@@ -503,8 +556,40 @@ def build_media_content_block(
     elif media_type == "pdf":
         if not value or (isinstance(value, str) and not value.strip()):
             return blocks
-        if is_url_like(value) and not str(value).startswith("data:"):
+        val_str = str(value).strip() if isinstance(value, str) else ""
+        if val_str.startswith(("http://", "https://")):
+            try:
+                if val_str in prefetched:
+                    pdf_bytes, _ = prefetched[val_str]
+                else:
+                    resp = safe_fetch(
+                        val_str,
+                        method="GET",
+                        timeout=_MEDIA_FETCH_TIMEOUT_SECONDS,
+                        total_timeout=_MEDIA_FETCH_TIMEOUT_SECONDS,
+                        max_bytes=_MAX_PDF_DOWNLOAD_BYTES,
+                    )
+                    if not (200 <= resp.status_code < 300):
+                        raise ValueError(f"HTTP {resp.status_code}")
+                    pdf_bytes = resp.content
+            except Exception as e:
+                logger.warning(
+                    "media_download_failed",
+                    key=key,
+                    url=val_str[:200],
+                    media_type="pdf",
+                    error=str(e),
+                )
+                raise MediaNotAccessibleError(key=key) from e
+            data_uri = (
+                f"data:application/pdf;base64,{base64.b64encode(pdf_bytes).decode('utf-8')}"
+            )
             pdf_block: ContentBlock = {
+                "type": "file",
+                "file": {"file_data": data_uri, "format": "application/pdf"},
+            }
+        elif is_url_like(value) and not val_str.startswith("data:"):
+            pdf_block = {
                 "type": "file",
                 "file": {"file_id": value, "format": "application/pdf"},
             }
@@ -549,7 +634,9 @@ def detect_and_build_media_blocks(
     Two-stage modality detection + content block building.
 
     Stage 1: Fast regex for extensioned image URLs (no network call).
-    Stage 2: Batch detect_input_type() for remaining values (content sniffing).
+    Stage 2: Single-response SSRF-checked fetch+sniff for HTTP(S) URLs (no
+             TOCTOU double-fetch), plus batch ``detect_input_type()`` for
+             non-URL values.
 
     Args:
         inputs: Dict of input values keyed by parameter name.
@@ -566,7 +653,9 @@ def detect_and_build_media_blocks(
     """
     input_data_types = input_data_types or {}
     key_media_types: dict[str, str] = {}
-    remaining: dict[str, Any] = {}
+    remaining_non_urls: dict[str, Any] = {}
+    remaining_urls: dict[str, Any] = {}
+    prefetched: dict[str, tuple[bytes, str]] = {}
 
     # Stage 1: fast regex + explicit types
     for key in required_keys:
@@ -591,25 +680,95 @@ def detect_and_build_media_blocks(
 
         # Lists go to Stage 2
         if isinstance(val, list):
-            remaining[key] = val
+            if val and all(
+                isinstance(item, str) and item.strip().startswith(("http://", "https://"))
+                for item in val
+            ):
+                remaining_urls[key] = [item.strip() for item in val]
+            else:
+                remaining_non_urls[key] = val
             continue
 
         if not isinstance(val, str) or not val.strip():
             continue
 
+        stripped = val.strip()
         # Fast regex for image URLs
-        if _IMAGE_EXT_PAT.search(val):
+        if _IMAGE_EXT_PAT.match(stripped):
             key_media_types[key] = "image"
             continue
 
-        remaining[key] = val
+        if stripped.startswith(("http://", "https://")):
+            remaining_urls[key] = stripped
+        else:
+            remaining_non_urls[key] = val
 
-    # Stage 2: batch detect_input_type for remaining values
-    if remaining:
+    # Stage 2a: single-response SSRF-guarded fetch+sniff for HTTP(S) URLs
+    if remaining_urls:
+        from agentic_eval.core.utils.functions import fetch_and_classify_media_url
+
+        for key, val in remaining_urls.items():
+            if isinstance(val, list):
+                detected_types: list[str | None] = []
+                for url in val:
+                    try:
+                        modality, raw_bytes, content_type = fetch_and_classify_media_url(
+                            url, video_type="video"
+                        )
+                    except (SsrfBlocked, ValueError, TimeoutError) as exc:
+                        logger.warning(
+                            "media_unreachable_stage2",
+                            key=key,
+                            url=url[:200],
+                            error=str(exc),
+                        )
+                        raise MediaNotAccessibleError(key=key) from exc
+                    detected_types.append(modality)
+                    if raw_bytes is not None and modality in _SUPPORTED_MEDIA:
+                        prefetched[url] = (raw_bytes, content_type)
+                if detected_types and all(t == "image" for t in detected_types):
+                    key_media_types[key] = "images"
+                elif detected_types and all(t == "video" for t in detected_types):
+                    if video_links is not None:
+                        video_links.append(key)
+                elif any(str(t or "").lower() == "file" for t in detected_types):
+                    raise MediaNotAccessibleError(key=key)
+                elif len(set(detected_types)) == 1 and detected_types[0] in _SUPPORTED_MEDIA:
+                    key_media_types[key] = detected_types[0]
+            else:
+                try:
+                    modality, raw_bytes, content_type = fetch_and_classify_media_url(
+                        val, video_type="video"
+                    )
+                except (SsrfBlocked, ValueError, TimeoutError) as exc:
+                    logger.warning(
+                        "media_unreachable_stage2",
+                        key=key,
+                        url=val[:200],
+                        error=str(exc),
+                    )
+                    raise MediaNotAccessibleError(key=key) from exc
+                if isinstance(modality, str) and modality in _SUPPORTED_MEDIA:
+                    key_media_types[key] = modality
+                    if raw_bytes is not None:
+                        prefetched[val] = (raw_bytes, content_type)
+                elif modality == "video":
+                    if video_links is not None:
+                        video_links.append(key)
+                elif str(modality or "").lower() == "file":
+                    logger.warning(
+                        "media_unreachable_stage2",
+                        key=key,
+                        url=val[:200],
+                    )
+                    raise MediaNotAccessibleError(key=key)
+
+    # Stage 2b: batch detect_input_type for non-URL values
+    if remaining_non_urls:
         from agentic_eval.core.utils.functions import detect_input_type
 
         try:
-            detected = detect_input_type(remaining, video_type="video") or {}
+            detected = detect_input_type(remaining_non_urls, video_type="video") or {}
         except Exception:
             detected = {}
 
@@ -620,15 +779,6 @@ def detect_and_build_media_blocks(
                 # Kept as text in the payload; the caller may say it was not viewed.
                 if video_links is not None:
                     video_links.append(key)
-            elif str(media_type).lower() == "file":
-                val = remaining.get(key, "") if isinstance(remaining, dict) else ""
-                if isinstance(val, str) and val.startswith(("http://", "https://")):
-                    logger.warning(
-                        "media_unreachable_stage2",
-                        key=key,
-                        url=val[:200],
-                    )
-                    raise MediaNotAccessibleError(key=key)
 
     # Build content blocks from detected types
     media_blocks: list[ContentBlock] = []
@@ -637,16 +787,32 @@ def detect_and_build_media_blocks(
         if not media_type:
             continue
         val = inputs.get(key, "")
-        blocks = build_media_content_block(val, media_type, key)
+        blocks = build_media_content_block(val, media_type, key, prefetched=prefetched)
         media_blocks.extend(blocks)
 
-    # Add explicit image_urls not already covered
+    # Add explicit image_urls not already covered (pre-download HTTP(S) via SSRF guard)
     if image_urls:
         for url in image_urls:
-            if isinstance(url, str) and url.strip():
-                media_blocks.append(
-                    {"type": "image_url", "image_url": {"url": url.strip()}}
+            if not isinstance(url, str) or not url.strip():
+                continue
+            stripped = url.strip()
+            if stripped.startswith(("http://", "https://")):
+                try:
+                    img_bytes = download_image_from_url(stripped)
+                except Exception as e:
+                    logger.warning(
+                        "media_download_failed",
+                        key="image_urls",
+                        url=stripped[:200],
+                        media_type="image",
+                        error=str(e),
+                    )
+                    raise MediaNotAccessibleError() from e
+                mime = mimetypes.guess_type(stripped)[0] or "image/jpeg"
+                stripped = (
+                    f"data:{mime};base64,{base64.b64encode(img_bytes).decode('utf-8')}"
                 )
+            media_blocks.append({"type": "image_url", "image_url": {"url": stripped}})
 
     return media_blocks, key_media_types
 

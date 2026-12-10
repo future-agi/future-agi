@@ -282,6 +282,78 @@ _USAGE_FIELDS = frozenset(
         "token_count",
     }
 )
+
+
+def _vertex_auth_frame(module: object, function: object) -> bool:
+    if type(module) is not str or type(function) is not str:
+        return False
+    return module == _VERTEX_MODULE and function in (
+        "load_auth",
+        "get_access_token",
+        "get_access_token_async",
+        "refresh_auth",
+    )
+
+def _window(items: object, limit: int, *, tail: bool) -> tuple[list | tuple, bool]:
+    """Slice before inspection. Never iterate an opaque or unbounded collection."""
+    if type(items) not in (list, tuple):
+        return (), False
+    seq = cast("list | tuple", items)
+    if len(seq) <= limit:
+        return seq, True
+    return (seq[-limit:] if tail and limit else seq[:limit]), False
+
+def _bounded_frame(frame: dict) -> dict:
+    # Read only location and short source excerpts. A supplied frame can
+    # otherwise carry arbitrary trees, even with local-variable capture off.
+    clean: dict[str, Any] = {}
+    text_limit = min(_FRAME_TEXT_LIMIT, _MAX_TEXT)
+    for key in ("filename", "abs_path", "module", "function"):
+        value = frame.get(key)
+        if type(value) is str and len(value) <= text_limit:
+            clean[key] = value
+    for key in ("lineno", "colno"):
+        value = frame.get(key)
+        if type(value) is int and 0 <= value < 2**31:
+            clean[key] = value
+    if type(frame.get("in_app")) is bool:
+        clean["in_app"] = frame["in_app"]
+    # Jinja rewrites a traceback with the template's source and block name.
+    # The line number is useful; neither the function nor the source is code
+    # owned by this application.
+    location = (clean.get("module"), clean.get("filename"), clean.get("abs_path"))
+    if "<template>" in location:
+        clean.pop("function", None)
+        return clean
+    line = frame.get("context_line")
+    if type(line) is str and len(line) <= text_limit:
+        clean["context_line"] = _scrub_text(line)
+    width = min(_FRAME_CONTEXT_LINES, _MAX_ITEMS)
+    for key in ("pre_context", "post_context"):
+        lines = frame.get(key)
+        if lines is None or type(lines) not in (list, tuple) or not width:
+            continue
+        excerpt = lines[-width:] if key == "pre_context" else lines[:width]
+        if all(type(line) is str and len(line) <= text_limit for line in excerpt):
+            clean[key] = [_scrub_text(line) for line in excerpt]
+    return clean
+
+def _diagnostic_fields(fields: object, grpc_logger: bool) -> dict:
+    if type(fields) is not dict:
+        return {}
+    result = {
+        k: fields[k]
+        for k in (*_USAGE_FIELDS, "count", "retry_count")
+        if type(fields.get(k)) is int and 0 <= fields[k] < 2**63
+    }
+    status = (
+        _grpc_status_name(fields.get("status_code"))
+        if grpc_logger
+        else _http_status_code(fields)
+    )
+    if status is not None:
+        result["status_code"] = status
+    return result
 _USAGE_ASSIGNMENT = r"(?<![\w.-])(?:" + "|".join(sorted(_USAGE_FIELDS)) + r")="
 _USAGE_COUNT = re.compile(_USAGE_ASSIGNMENT + r"[0-9]{1,18}(?=$|[ )])")
 # Match every percent sign so unsupported directives cannot shift argument indices.
@@ -298,7 +370,66 @@ _BEARER_SCHEME = re.compile(
 )
 _BEARER_PLAIN_SEPARATOR = re.compile(r"[\s:,]+")
 _BEARER_TRAILING = ".,;:!?)]\"'`\u2018\u2019\u201c\u201d"
+
+
+def _has_bearer_value(probe: str) -> bool:
+    # Keep only a short plain word after a space, colon or comma ("the bearer
+    # of the news", "bearer bonds") or a bare prefix literal
+    # (`startswith("Bearer ")`). Any other separator (`=`, `;`, `(`, `|`, `/`,
+    # `+`, `%`), an opening quote, digits, punctuation, directives and long
+    # runs can all be credentials, so they redact the whole text.
+    for match in _BEARER_SCHEME.finditer(probe):
+        word = match[2].rstrip(_BEARER_TRAILING)
+        if word and (
+            not _BEARER_PLAIN_SEPARATOR.fullmatch(match[1])
+            or not (word.isalpha() and len(word) < 20)
+        ):
+            return True
+    return False
 _MAX_DECODE_ROUNDS = 3
+
+
+def _scrub_text(value: Any) -> str:
+    if type(value) is not str or len(value) > _MAX_TEXT:
+        return _REDACTED
+    probe = _USAGE_COUNT.sub("", value).lower()
+    if any(s in probe for s in _SENSITIVE_TEXT) or _has_bearer_value(probe):
+        return _REDACTED
+    # A percent-escape next to the scheme hides it from the check above
+    # ("%20Bearer%20x", "B%65arer%20x", "%2520Bearer%2520x"). Inspect a decoded
+    # copy for a few rounds; text that keeps decoding past them is redacted.
+    # Kept text is always the original spelling, never the decoded copy.
+    decoded = probe
+    for _ in range(_MAX_DECODE_ROUNDS):
+        if "%" not in decoded or (step := unquote(decoded).lower()) == decoded:
+            return value
+        decoded = step
+        if _has_bearer_value(decoded):
+            return _REDACTED
+    # Still escaped after the bounded rounds, so it was never fully inspected.
+    return value if "%" not in decoded or unquote(decoded) == decoded else _REDACTED
+
+def _http_status_code(data: dict) -> int | None:
+    status = data.get("status_code")
+    return status if type(status) is int and 100 <= status <= 599 else None
+
+def _grpc_status_name(value: object) -> str | None:
+    # Scope breadcrumbs see the live enum; serialized error extras and restored
+    # breadcrumbs may contain its repr. Never render a supplied request/object.
+    from grpc import StatusCode
+
+    status_codes: type[Enum] = StatusCode
+    if type(value) is status_codes:
+        return value.name
+    if type(value) is str and len(value) <= 96:
+        for code in status_codes:
+            if value == code.name or value == repr(code):
+                return code.name
+    return None
+
+_FRAME_TEXT_LIMIT = 256
+
+_FRAME_CONTEXT_LINES = 3
 
 
 _SAML_VALUE_MARKERS = ("<saml:", "<samlp:", "SAMLResponse=", "fai_saml_b_")
@@ -537,6 +668,173 @@ def _is_telemetry_url(url: object) -> bool:
     return any(pattern.search(url) for pattern in SENSITIVE_BODY_PATHS)
 
 
+def _is_sensitive_key(key: Any) -> bool:
+    if type(key) is not str or len(key) > 128:
+        return True
+    lowered = key.lower()
+    return is_value_map_key(lowered) or any(s in lowered for s in _SENSITIVE_NAMES)
+
+def _vertex_log_message(logger: object, message: object) -> bool:
+    return (
+        type(logger) is str
+        and logger == "LiteLLM"
+        and type(message) is str
+        and message.startswith(
+            (_VERTEX_LOAD_MESSAGE, "Failed to load vertex credentials: ")
+        )
+    )
+
+def _is_grpc_framework_logger(name: Any) -> bool:
+    return type(name) is str and (
+        name == "django_socio_grpc" or name.startswith("django_socio_grpc.")
+    )
+
+def _scrub_frames(event: dict) -> str | None:
+    """Return a safe replacement for text from sensitive or incomplete stacks."""
+    remaining = _MAX_FRAMES
+    complete = True
+    replacement: str | None = None
+
+    def inspect_stack(owner: dict) -> None:
+        nonlocal remaining, complete, replacement
+        # Restored events can carry a second, unsymbolicated copy of the stack.
+        # Do not traverse it or forward its locals outside the frame budget.
+        if "raw_stacktrace" in owner:
+            owner.pop("raw_stacktrace")
+            complete = False
+        if "stacktrace" not in owner:
+            return
+        stack = owner["stacktrace"]
+        if type(stack) is not dict:
+            owner.pop("stacktrace")
+            complete = False
+            return
+        # SDK frames are ordered caller -> callee. Keep the failing site, even
+        # on overflow, and charge every inspected slot to the shared budget.
+        frames, whole = _window(
+            stack.get("frames"), min(_MAX_ITEMS, remaining), tail=True
+        )
+        complete &= whole
+        owner["stacktrace"] = {}
+        if not frames:
+            return
+        remaining -= len(frames)
+        bounded = []
+        for frame in frames:
+            if type(frame) is not dict:
+                complete = False
+                continue
+            bounded.append(_bounded_frame(frame))
+            module, function = frame.get("module"), frame.get("function")
+            if _vertex_auth_frame(module, function):
+                replacement = _VERTEX_SAFE_MESSAGE
+            elif replacement is None and type(module) is str and type(function) is str:
+                # Both the task logger and the Temporal interceptor capture this
+                # traceback. The latter has no logger; neither needs its text.
+                if (module, function) in _INGESTION_FRAMES:
+                    replacement = _REDACTED
+        owner["stacktrace"]["frames"] = bounded
+
+    def inspect_values(section: str) -> None:
+        nonlocal complete
+        if section not in event:
+            return
+        container = event[section]
+        if type(container) is not dict:
+            raise ValueError("Malformed Sentry stack container")
+        # In both chains and groups the SDK emits the root last. Allocate its
+        # frame budget first, without changing the wire order or mechanism IDs.
+        is_exception = section == "exception"
+        items, whole = _window(container.get("values"), _MAX_ITEMS, tail=is_exception)
+        kept = [item for item in items if type(item) is dict]
+        container["values"] = kept
+        complete &= whole and len(kept) == len(items)
+        for item in reversed(kept) if is_exception else kept:
+            inspect_stack(item)
+
+    inspect_values("exception")
+    inspect_stack(event)
+    inspect_values("threads")
+    return replacement or (None if complete else _REDACTED)
+
+def _has_span_ids(clean: dict) -> bool:
+    # _span_structure only keeps well-formed, nonzero IDs.
+    return "trace_id" in clean and "span_id" in clean
+
+def _scrub_request(event: dict) -> None:
+    request = event.get("request")
+    info = event.get("transaction_info")
+    source = info.get("source") if type(info) is dict else None
+    name = event.get("transaction")
+    # DjangoIntegration(url) labels resolver templates 'route'; its unresolved
+    # fallback and the ASGI middleware label the literal path 'url'. Never
+    # re-resolve a path/import URLconf from an error hook during bootstrap.
+    route = None
+    if (
+        source == "route"
+        and type(name) is str
+        and len(name) <= 1024
+        and re.fullmatch(r"/(?!/)[\w./{}:-]*", name)
+    ):
+        route = name
+    if source == "url" or (type(request) is dict and name is not None and not route):
+        # A profiled transaction requires a name, even without a matched route.
+        event["transaction"] = "unresolved request"
+        event["transaction_info"] = {"source": "url"}
+    if type(request) is not dict:
+        event.pop("request", None)
+        return
+
+    clean: dict[str, Any] = {}
+    if route:
+        clean["url"] = route
+    method = request.get("method")
+    if type(method) is str and len(method) <= 7 and method in _HTTP_METHODS:
+        clean["method"] = method
+    for key in ("cookies", "query_string"):
+        if key in request:
+            clean[key] = _REDACTED
+    if "data" in request and not _is_telemetry_url(request.get("url")):
+        clean["data"] = _REDACTED
+    headers = request.get("headers")
+    if type(headers) is dict and len(headers) <= _MAX_ITEMS:
+        safe_headers = {}
+        for key, value in headers.items():
+            if (
+                type(key) is str
+                and len(key) <= 12
+                and key.lower() in ("accept", "content-type")
+                and type(value) is str
+                and len(value) <= 128
+            ):
+                media_type = value.partition(";")[0].strip().lower()
+                if media_type in _HEADER_MEDIA_TYPES:
+                    safe_headers[key.title()] = media_type
+        clean["headers"] = safe_headers
+    event["request"] = clean
+
+def _scrub_extra(event: dict, grpc_logger: bool) -> None:
+    if "extra" in event:
+        event["extra"] = _diagnostic_fields(event["extra"], grpc_logger)
+
+def _structured_fields(payload: object) -> dict | None:
+    if type(payload) is dict:
+        return payload
+    if type(payload) is not str:
+        return None
+    # Also support records supplied as serialized JSON without the worker fields.
+    # A malformed, oversized or already repr'd object has no trusted fields.
+    if len(payload) > _MAX_TEXT:
+        return {} if payload.startswith("{") else None
+    if not payload.lstrip().startswith("{"):
+        return None
+    try:
+        decoded = json.loads(payload)
+    except (ValueError, RecursionError):
+        return {}
+    return decoded if type(decoded) is dict else {}
+
+
 def _scrub_breadcrumbs(event: dict) -> None:
     # Construct new records at send time, even for SDK-retained or restored
     # scope breadcrumbs that never passed through our ingestion hook.
@@ -609,6 +907,35 @@ def _expected_vertex_credential_error(error: object) -> bool:
             "Invalid credentials type: <class '",
         )
     )
+
+
+def _scrub_deployment_telemetry_event(event: dict) -> dict:
+    breadcrumbs = event.get("breadcrumbs") or []
+    if isinstance(breadcrumbs, dict):
+        breadcrumbs = breadcrumbs.get("values") or []
+    if not isinstance(breadcrumbs, (list, tuple)):
+        breadcrumbs = []
+
+    for breadcrumb in breadcrumbs:
+        if not isinstance(breadcrumb, dict):
+            continue
+        data = breadcrumb.get("data") or {}
+        if not isinstance(data, dict):
+            continue
+        if _is_telemetry_url(data.get("url")):
+            for key in ("body", "data", "http.request.body", "request_body"):
+                data.pop(key, None)
+            breadcrumb["data"] = data
+
+    request = event.get("request") or {}
+    if not _is_telemetry_url(request.get("url")):
+        return event
+
+    request.pop("data", None)
+    for exception in (event.get("exception") or {}).get("values", []):
+        for frame in (exception.get("stacktrace") or {}).get("frames", []):
+            frame.pop("vars", None)
+    return event
 
 
 def _get_before_send() -> Callable:

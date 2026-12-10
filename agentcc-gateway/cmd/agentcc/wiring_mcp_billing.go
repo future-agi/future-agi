@@ -3,11 +3,14 @@ package main
 import (
 	"context"
 	"net/http"
+	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/billing"
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	creditsplugin "github.com/futureagi/agentcc-gateway/internal/plugins/credits"
@@ -30,6 +33,10 @@ func initMCPBilling(d *wiringDeps, deps *mcp.Deps) error {
 	}
 
 	deps.ToolPrices = mcp.DefaultManagedToolPriceTable()
+
+	if d.cfg != nil && len(d.cfg.MCP.ManagedServers) > 0 {
+		deps.ManagedServers = newConfigManagedServers(d.cfg.MCP.ManagedServers)
+	}
 
 	if d.cfg != nil {
 		if djangoURL := strings.TrimRight(strings.TrimSpace(d.cfg.MCP.Django.BaseURL), "/"); djangoURL != "" {
@@ -220,6 +227,7 @@ func (h *mcpOrgCreditHold) Settle(billedMicros int64) {
 		rec := billing.Settlement{
 			Kind:           billing.KindSpend,
 			RequestID:      h.requestID,
+			IdempotencyKey: h.holdID,
 			OrgID:          h.orgID,
 			APIKeyID:       h.keyID,
 			BilledMicros:   billedMicros,
@@ -245,9 +253,10 @@ func (h *mcpOrgCreditHold) Void() {
 		ctx, cancel := context.WithTimeout(context.Background(), mcpCreditSettleTimeout)
 		defer cancel()
 		rec := billing.Settlement{
-			Kind:       billing.KindVoid,
-			RequestID:  h.requestID,
-			OrgID:      h.orgID,
+			Kind:           billing.KindVoid,
+			RequestID:      h.requestID,
+			IdempotencyKey: h.holdID,
+			OrgID:          h.orgID,
 			APIKeyID:   h.keyID,
 			HoldMicros: h.holdMicros,
 			Provider:   h.serverID,
@@ -333,4 +342,60 @@ func apiErrorToMCPDenial(apiErr *models.APIError) *mcp.Denial {
 		d.RetryAfterSec = pm.RetryAfterSec
 	}
 	return d
+}
+
+// configManagedServers exposes operator-configured cfg.MCP.ManagedServers as
+// mcp.ManagedServers so tenancy merges fagi.<id> servers into org pools and
+// stamps Source=="managed" / Managed==true on their pool entries (Truth F5).
+type configManagedServers struct {
+	servers []mcp.ClientConfig
+}
+
+func newConfigManagedServers(configured map[string]config.ManagedMCPServerConfig) *configManagedServers {
+	keys := make([]string, 0, len(configured))
+	for k := range configured {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make([]mcp.ClientConfig, 0, len(keys))
+	for _, k := range keys {
+		mc := configured[k]
+		bare := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(k), "fagi."))
+		if bare == "" {
+			continue
+		}
+		serverID := "fagi." + bare
+		transport := strings.TrimSpace(mc.Transport)
+		if transport == "" {
+			transport = "http"
+		}
+		var authCfg mcp.AuthConfig
+		if envName := strings.TrimSpace(mc.CredentialEnv); envName != "" {
+			if val := strings.TrimSpace(os.Getenv(envName)); val != "" {
+				hdr := strings.TrimSpace(mc.Header)
+				if hdr == "" || strings.EqualFold(hdr, "Authorization") {
+					authCfg = mcp.AuthConfig{Type: "bearer", Token: val}
+				} else {
+					authCfg = mcp.AuthConfig{Type: "api_key", Header: hdr, Key: val}
+				}
+			}
+		}
+		out = append(out, mcp.ClientConfig{
+			ServerID:      serverID,
+			URL:           strings.TrimSpace(mc.URL),
+			TransportType: transport,
+			Era:           strings.TrimSpace(mc.Era),
+			Auth:          authCfg,
+		})
+	}
+	return &configManagedServers{servers: out}
+}
+
+func (c *configManagedServers) ForOrg(_ string) []mcp.ClientConfig {
+	if c == nil || len(c.servers) == 0 {
+		return nil
+	}
+	cp := make([]mcp.ClientConfig, len(c.servers))
+	copy(cp, c.servers)
+	return cp
 }

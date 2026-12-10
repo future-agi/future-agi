@@ -2,6 +2,10 @@ import random
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
+from evaluations.engine.refusals import INPUT_TOO_LARGE_NOT_SENT, input_too_large_refusal
+from simulate.utils.llm import check_optimizer_credentials, reflection_model_for
+from tfc.utils.evaluation_denials import NothingMeasured
+from ee.agent_opt.types import average_score
 
 # Type for the per-trial callback: (trial_data, trial_number, stepper_state, is_baseline) -> None
 OnTrialCallback = Callable[[dict, int, dict[str, Any], bool], None]
@@ -1143,6 +1147,7 @@ class FixYourAgent:
         use_direct_evaluation: bool = False,
         execution_model: str = "gpt-4o",
         template_format: str | None = None,
+        api_key_provider: str | None = None,
     ) -> OptimizationResult:
         """
         Optimize an agent definition prompt.

@@ -94,7 +94,11 @@ export const OMEGA_DEPLOY_CONTROL_PLANE = resolveDeployControlPlane();
 export const GENERATE_LINK = import.meta.env.VITE_GENERATE_LINK;
 export const ASSETS_API = import.meta.env.VITE_ASSETS_API;
 export const CURRENT_ENVIRONMENT = import.meta.env.VITE_ENVIRONMENT;
-export const GOOGLE_SITE_KEY = import.meta.env.VITE_GOOGLE_SITE_KEY;
+export const GOOGLE_SITE_KEY =
+  readRuntimeString(
+    "VITE_GOOGLE_SITE_KEY",
+    import.meta.env.VITE_GOOGLE_SITE_KEY,
+  ) || undefined;
 export const SENTRY_DSN = import.meta.env.VITE_SENTRY_DSN;
 export function resolveContainerImageWorldsEnabled() {
   const runtime =

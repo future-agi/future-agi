@@ -21,6 +21,11 @@ const (
 	defaultStateTTL      = 10 * time.Minute
 	defaultRefreshBuffer = 2 * time.Minute
 
+	// Bounds on in-memory OAuth pending states to prevent cross-tenant heap exhaustion (F5).
+	DefaultMaxPendingPerUser      = 10
+	DefaultMaxPendingPerWorkspace = 50
+	DefaultMaxPendingGlobal       = 2000
+
 	// Official OpenAI Codex CLI public OAuth2 PKCE S256 client defaults.
 	DefaultOpenAICodexClientID    = "app_EMoamEEZ73f0CkXaXp7hrann"
 	OpenAICodexAuthURL            = "https://auth.openai.com/oauth/authorize"
@@ -314,28 +319,69 @@ type refreshCall struct {
 
 // OAuthManager manages OAuth2 PKCE state lifecycles, code exchange, and single-flight token refresh.
 type OAuthManager struct {
-	mu           sync.Mutex
-	providers    map[string]OAuthProviderSpec
-	pending      map[string]*oauthPendingState
-	httpClient   *http.Client
-	stateTTL     time.Duration
-	now          func() time.Time
-	refreshMu      sync.Mutex
-	refreshGroup   map[string]*refreshCall
-	refreshBackoff map[string]time.Time
+	mu                     sync.Mutex
+	providers              map[string]OAuthProviderSpec
+	pending                map[string]*oauthPendingState
+	httpClient             *http.Client
+	stateTTL               time.Duration
+	maxPendingPerUser      int
+	maxPendingPerWorkspace int
+	maxPendingGlobal       int
+	now                    func() time.Time
+	refreshMu              sync.Mutex
+	refreshGroup           map[string]*refreshCall
+	refreshBackoff         map[string]time.Time
 }
 
 // NewOAuthManager constructs an OAuthManager with the built-in official provider registry.
 func NewOAuthManager(httpClient *http.Client) *OAuthManager {
 	return &OAuthManager{
-		providers:      BuiltinOAuthProviders(),
-		pending:        make(map[string]*oauthPendingState),
-		httpClient:     wrapHTTPClientNoRedirect(httpClient, 15*time.Second),
-		stateTTL:       defaultStateTTL,
-		now:            time.Now,
-		refreshGroup:   make(map[string]*refreshCall),
-		refreshBackoff: make(map[string]time.Time),
+		providers:              BuiltinOAuthProviders(),
+		pending:                make(map[string]*oauthPendingState),
+		httpClient:             wrapHTTPClientNoRedirect(httpClient, 15*time.Second),
+		stateTTL:               defaultStateTTL,
+		maxPendingPerUser:      DefaultMaxPendingPerUser,
+		maxPendingPerWorkspace: DefaultMaxPendingPerWorkspace,
+		maxPendingGlobal:       DefaultMaxPendingGlobal,
+		now:                    time.Now,
+		refreshGroup:           make(map[string]*refreshCall),
+		refreshBackoff:         make(map[string]time.Time),
 	}
+}
+
+// SetPendingLimits configures the per-user, per-workspace, and global caps on
+// active OAuth pending states. Non-positive values keep the existing limit.
+func (m *OAuthManager) SetPendingLimits(perUser, perWorkspace, global int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if perUser > 0 {
+		m.maxPendingPerUser = perUser
+	}
+	if perWorkspace > 0 {
+		m.maxPendingPerWorkspace = perWorkspace
+	}
+	if global > 0 {
+		m.maxPendingGlobal = global
+	}
+}
+
+// SweepExpired evicts all expired pending OAuth states and returns the count evicted.
+func (m *OAuthManager) SweepExpired() int {
+	now := m.now()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	before := len(m.pending)
+	m.evictExpiredLocked(now)
+	return before - len(m.pending)
+}
+
+// PendingCount returns the current number of non-expired pending OAuth states.
+func (m *OAuthManager) PendingCount() int {
+	now := m.now()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.evictExpiredLocked(now)
+	return len(m.pending)
 }
 
 // SpecFor returns the registered OAuthProviderSpec for raw provider ID if known.
@@ -433,6 +479,21 @@ func (m *OAuthManager) StartAuthorization(caller Caller, req OAuthStartRequest) 
 	clientID := strings.TrimSpace(req.ClientID)
 	clientSecret := strings.TrimSpace(req.ClientSecret)
 	redirectURI := strings.TrimSpace(req.RedirectURI)
+	if len(clientID) > maxClientIDLength {
+		return nil, fmt.Errorf("%w: client_id exceeds maximum length (%d)", ErrInvalidInput, maxClientIDLength)
+	}
+	if len(clientSecret) > maxSecretLength {
+		return nil, fmt.Errorf("%w: client_secret exceeds maximum length (%d)", ErrInvalidInput, maxSecretLength)
+	}
+	if len(redirectURI) > maxBaseURLLength {
+		return nil, fmt.Errorf("%w: redirect_uri exceeds maximum length (%d)", ErrInvalidInput, maxBaseURLLength)
+	}
+	if len(strings.TrimSpace(req.Label)) > maxLabelLength {
+		return nil, fmt.Errorf("%w: label exceeds maximum length (%d)", ErrInvalidInput, maxLabelLength)
+	}
+	if err := validateOAuthScopes(req.Scopes); err != nil {
+		return nil, err
+	}
 	needsManualCallback := false
 
 	if provKey == "openai-codex" {
@@ -451,6 +512,10 @@ func (m *OAuthManager) StartAuthorization(caller Caller, req OAuthStartRequest) 
 		}
 	} else if redirectURI != "" && !isSafeOAuthURL(redirectURI) {
 		return nil, fmt.Errorf("%w: redirect_uri must use https and a public host", ErrInvalidInput)
+	}
+
+	if clientID == "" && provKey != "openrouter-oauth" {
+		return nil, fmt.Errorf("%w: %s", ErrOAuthClientNotConfigured, provKey)
 	}
 
 	scope, err := NormalizeScope(req.Scope)
@@ -566,6 +631,28 @@ func (m *OAuthManager) StartAuthorization(caller Caller, req OAuthStartRequest) 
 
 	m.mu.Lock()
 	m.evictExpiredLocked(now)
+	if m.maxPendingGlobal > 0 && len(m.pending) >= m.maxPendingGlobal {
+		m.mu.Unlock()
+		return nil, fmt.Errorf("%w: global pending OAuth state limit reached (%d)", ErrQuotaExceeded, m.maxPendingGlobal)
+	}
+	wsCount := 0
+	userCount := 0
+	for _, st := range m.pending {
+		if st.WorkspaceID == caller.WorkspaceID {
+			wsCount++
+			if caller.UserID != "" && st.OwnerUserID == caller.UserID {
+				userCount++
+			}
+		}
+	}
+	if m.maxPendingPerWorkspace > 0 && wsCount >= m.maxPendingPerWorkspace {
+		m.mu.Unlock()
+		return nil, fmt.Errorf("%w: workspace pending OAuth state limit reached (%d)", ErrQuotaExceeded, m.maxPendingPerWorkspace)
+	}
+	if m.maxPendingPerUser > 0 && userCount >= m.maxPendingPerUser {
+		m.mu.Unlock()
+		return nil, fmt.Errorf("%w: user pending OAuth state limit reached (%d)", ErrQuotaExceeded, m.maxPendingPerUser)
+	}
 	m.pending[state] = pending
 	m.mu.Unlock()
 

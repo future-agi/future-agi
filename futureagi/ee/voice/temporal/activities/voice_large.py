@@ -54,6 +54,7 @@ from simulate.utils.ended_reason import (
     set_ended_reason,
 )
 from tfc.logging.temporal import try_activity_info
+from ee.voice.exceptions import VapiCallDataFetchError
 
 
 async def _dispatch_credentials(input: InitiateCallInput) -> dict[str, str]:

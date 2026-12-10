@@ -27,6 +27,54 @@ from model_hub.utils.composite_aggregation import (
 )
 from model_hub.utils.scoring import determine_pass_fail, score_eval_output
 
+
+_UNSET = object()
+
+def _live_pinned_version(link: CompositeEvalChild):
+    from evaluations.engine.version_switch import build_from_version_enabled
+
+    pinned = getattr(link, "pinned_version", None)
+    if pinned is None:
+        return None
+    if not build_from_version_enabled():
+        return pinned
+    if not getattr(pinned, "deleted", False):
+        return pinned
+    return None
+
+def prepare_composite_child(
+    link: CompositeEvalChild,
+    *,
+    org=None,
+) -> tuple[EvalTemplate, Any]:
+    """Return ``(effective_child_template, resolved_version)`` for one child.
+
+    When building from saved versions is disabled, makes no version lookup of
+    its own and returns ``(link.child, live_pin)``. When enabled, resolves the
+    version once (a live pin wins; otherwise the child's default version) and
+    returns a read-only ``template_as_of_version`` copy alongside that version.
+    """
+    from evaluations.engine import instance as eval_instance_module
+    from evaluations.engine.version_switch import build_from_version_enabled
+    from model_hub.services.eval_template_as_of import (
+        template_as_of_version,
+        validate_pinned_version_template,
+    )
+
+    live_pin = _live_pinned_version(link)
+    if not build_from_version_enabled():
+        return link.child, live_pin
+
+    if live_pin is not None:
+        validate_pinned_version_template(live_pin, getattr(link.child, "pk", None))
+        resolved_version = live_pin
+    else:
+        resolved_version = eval_instance_module.resolve_version(
+            link.child, organization=org
+        )
+    effective_child = template_as_of_version(link.child, resolved_version)
+    return effective_child, resolved_version
+
 logger = logging.getLogger(__name__)
 
 
@@ -121,6 +169,16 @@ def resolve_child_binding(
                 **link_params,
             }
 
+    from model_hub.services.eval_template_as_of import is_template_version_copy
+
+    target_child = child_template if child_template is not None else link.child
+    if is_template_version_copy(target_child):
+        child_model = (getattr(target_child, "config", None) or {}).get(
+            "model"
+        ) or getattr(target_child, "model", None)
+    else:
+        child_model = getattr(target_child, "model", None)
+
     pinned_model = version.model if version is not None else None
     effective_model = (
         _link_run_config(link).get("model")
@@ -170,6 +228,7 @@ def _execute_child(
     error_localizer: bool,
     source: str,
     usage_step: UsageStep | None = None,
+    resolved_version: Any = _UNSET,
 ) -> CompositeChildResult:
     """Run a single child eval and return a normalized result row.
 
@@ -410,6 +469,7 @@ def execute_composite_children_sync(
     source: str = "composite_eval",
     weight_overrides: dict[str, float] | None = None,
     usage_step: UsageStep | None = None,
+    prepared_children: dict[str, tuple[EvalTemplate, Any]] | None = None,
 ) -> CompositeRunOutcome:
     """Run every child of a composite against shared inputs and aggregate.
 

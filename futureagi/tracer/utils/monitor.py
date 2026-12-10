@@ -36,6 +36,7 @@ from tracer.models.monitor import (
 )
 from tracer.services.clickhouse.query_service import AnalyticsQueryService
 from tracer.utils import monitor_anomaly
+from tfc.routers import force_primary
 
 logger = structlog.get_logger(__name__)
 

@@ -34,6 +34,7 @@ class DeactivateUserTool(BaseTool):
         )
         from accounts.utils import resolve_org_role
         from tfc.permissions.rbac import CanManageTargetUser
+        from sockets.membership import close_sockets_for_membership
         from tfc.utils.tenant_scope import counts_as_member
 
         org = context.organization
@@ -87,6 +88,9 @@ class DeactivateUserTool(BaseTool):
 
         # The membership bulk updates above send no model signal.
         close_sockets_for_membership(target_user.id, org.id)
+        has_other_orgs = OrganizationMembership.no_workspace_objects.filter(
+            user=target_user, is_active=True
+        ).exists()
 
         # The account stays on when another organization membership is active.
         if has_other_orgs:

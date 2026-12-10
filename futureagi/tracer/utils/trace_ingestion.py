@@ -33,6 +33,7 @@ from tracer.utils.parsers import deserialize_trace_payload
 from tracer.utils.pii_scrubber import PIIScrubError, scrub_pii_in_span_batch
 from tracer.utils.pii_settings import get_pii_settings_for_projects
 from tracer.utils.usage_emit import emit_span_ingestion_usage
+from tracer.utils.otel import SpanAttributes
 
 logger = structlog.get_logger(__name__)
 

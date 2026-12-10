@@ -273,9 +273,11 @@ func (h *Handlers) handleCompletionNative(ctx context.Context, w http.ResponseWr
 	// An output check that withheld the answer is refused like a pre-stage
 	// block, and nativeResp is never served.
 	if err := pipelineErr(rc, h.engine.Process(ctx, rc, providerCall)); err != nil {
+		h.recordAccountPoolOutcome(rc, err)
 		models.WriteErrorFromError(w, providerFailure(rc, err))
 		return
 	}
+	h.recordAccountPoolOutcome(rc, nil)
 
 	// A cache hit skips providerCall, so only the canonical answer exists.
 	// Convert it after pipelineErr so an output check can still withhold it,
@@ -345,9 +347,11 @@ func (h *Handlers) handleCompletionNonStream(ctx context.Context, w http.Respons
 	// An output check that withheld the answer is refused like a pre-stage
 	// block, not answered 500 for the response it dropped.
 	if err := pipelineErr(rc, h.engine.Process(ctx, rc, providerCall)); err != nil {
+		h.recordAccountPoolOutcome(rc, err)
 		models.WriteErrorFromError(w, providerFailure(rc, err))
 		return
 	}
+	h.recordAccountPoolOutcome(rc, nil)
 
 	if rc.Response == nil {
 		models.WriteError(w, models.ErrInternal("no response from provider"))
@@ -424,6 +428,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	// SDKs retry. A cache hit an output check withheld is refused the same
 	// way.
 	if err := pipelineErr(rc, h.engine.Process(ctx, rc, providerCall)); err != nil {
+		h.recordAccountPoolOutcome(rc, err)
 		models.WriteErrorFromError(w, providerFailure(rc, err))
 		return
 	}
@@ -478,6 +483,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		capture.applyTo(rc.Response)
 		held.beforeChecks(rc, capture.complete())
 		h.engine.RunPostPlugins(checksContext(ctx, held, detach), rc)
+		h.recordAccountPoolOutcome(rc, nil)
 		return billedUsage(rc, lastUsage)
 	}
 

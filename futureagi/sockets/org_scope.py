@@ -79,3 +79,23 @@ def organization_membership_is_active(user_id, organization_id) -> bool:
     return User._base_manager.filter(
         pk=user_id, organization_id=organization_id, is_active=True
     ).exists()
+
+
+@database_sync_to_async
+def _resolve_requested_socket_organization(user, organization_id):
+    from accounts.models import Organization
+
+    if user is None:
+        return None
+    organization = Organization.objects.filter(id=organization_id).first()
+    if organization is not None and user.can_access_organization(organization):
+        return organization.id
+    return None
+
+
+@database_sync_to_async
+def _resolve_legacy_socket_organization(user):
+    org_or_id = membership_organization(user)
+    if org_or_id is None:
+        return None
+    return getattr(org_or_id, "id", org_or_id)

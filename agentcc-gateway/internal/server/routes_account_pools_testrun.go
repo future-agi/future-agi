@@ -6,26 +6,126 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/accountpool"
+	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
-// Bounds of a Connected Account test run. The test is a short, user-started
-// check, so it stays well under the 20s the console proxy allows.
+// Bounds of a Connected Account health-probe test run. The route is strictly a
+// fixed tiny server-side health probe (never an arbitrary completion proxy).
 const (
-	poolTestMaxBodyBytes   = 64 << 10
-	poolTestMaxPromptChars = 8000
-	// Reasoning models can spend a few hundred tokens before answering.
-	poolTestDefaultMaxToken = 1024
-	poolTestMaxTokensCap    = 2048
-	poolTestDeadline        = 15 * time.Second
+	poolTestMaxBodyBytes        = 4 << 10 // 4 KiB
+	poolTestMaxPromptChars      = 64
+	poolTestDefaultMaxToken     = 16
+	poolTestMaxTokensCap        = 16
+	poolTestDeadline            = 15 * time.Second
+	poolTestProbeSystem         = "Health probe. Reply with ok."
+	poolTestProbePrompt         = "Reply with ok."
+	poolTestRateWindow          = time.Minute
+	poolTestUserLimitPerWindow  = 10
+	poolTestOrgLimitPerWindow   = 30
+	poolTestLimiterMaxBuckets   = 4096
 )
+
+// poolTestRateLimiter enforces bounded sliding-window per-user and per-org rate
+// limits on POST /v1/account-pools/test.
+type poolTestRateLimiter struct {
+	mu      sync.Mutex
+	window  time.Duration
+	userMax int
+	orgMax  int
+	buckets map[string][]time.Time
+	now     func() time.Time
+}
+
+func newPoolTestRateLimiter() *poolTestRateLimiter {
+	return &poolTestRateLimiter{
+		window:  poolTestRateWindow,
+		userMax: poolTestUserLimitPerWindow,
+		orgMax:  poolTestOrgLimitPerWindow,
+		buckets: make(map[string][]time.Time),
+		now:     time.Now,
+	}
+}
+
+func (l *poolTestRateLimiter) allow(workspaceID, userID string) (bool, int) {
+	if l == nil {
+		return true, 0
+	}
+	now := l.now()
+	cutoff := now.Add(-l.window)
+	orgKey := "org:" + workspaceID
+	userKey := "usr:" + workspaceID + ":" + userID
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	if len(l.buckets) > poolTestLimiterMaxBuckets {
+		for k, ts := range l.buckets {
+			pruned := pruneTimestamps(ts, cutoff)
+			if len(pruned) == 0 {
+				delete(l.buckets, k)
+			} else {
+				l.buckets[k] = pruned
+			}
+		}
+	}
+
+	orgHits := pruneTimestamps(l.buckets[orgKey], cutoff)
+	userHits := pruneTimestamps(l.buckets[userKey], cutoff)
+
+	if l.orgMax > 0 && len(orgHits) >= l.orgMax {
+		l.buckets[orgKey] = orgHits
+		l.buckets[userKey] = userHits
+		return false, retryAfterSeconds(orgHits[0], l.window, now)
+	}
+	if l.userMax > 0 && len(userHits) >= l.userMax {
+		l.buckets[orgKey] = orgHits
+		l.buckets[userKey] = userHits
+		return false, retryAfterSeconds(userHits[0], l.window, now)
+	}
+
+	l.buckets[orgKey] = append(orgHits, now)
+	l.buckets[userKey] = append(userHits, now)
+	return true, 0
+}
+
+func pruneTimestamps(ts []time.Time, cutoff time.Time) []time.Time {
+	if len(ts) == 0 {
+		return nil
+	}
+	i := 0
+	for i < len(ts) && !ts[i].After(cutoff) {
+		i++
+	}
+	if i == 0 {
+		return ts
+	}
+	if i >= len(ts) {
+		return nil
+	}
+	out := make([]time.Time, len(ts)-i)
+	copy(out, ts[i:])
+	return out
+}
+
+func retryAfterSeconds(oldest time.Time, window time.Duration, now time.Time) int {
+	rem := oldest.Add(window).Sub(now)
+	sec := int(rem.Seconds()) + 1
+	if sec < 1 {
+		sec = 1
+	}
+	return sec
+}
 
 // errPoolProviderBuild marks a failure to set up the provider client for a
 // pooled account (no credential, unsupported provider, refused base URL), as
@@ -77,23 +177,65 @@ func (s *Server) handleAccountPoolTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if s.accountPoolTestLimiter == nil {
+		s.accountPoolTestLimiter = newPoolTestRateLimiter()
+	}
+	if allowed, retryAfter := s.accountPoolTestLimiter.allow(caller.WorkspaceID, caller.UserID); !allowed {
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+		writePoolTestError(w, http.StatusTooManyRequests, "rate_limit_exceeded",
+			"Too many account pool health probes. Please retry shortly.", map[string]any{
+				"retry_after_seconds": retryAfter,
+			})
+		return
+	}
+
 	var req accountPoolTestRequest
 	body, err := io.ReadAll(io.LimitReader(r.Body, poolTestMaxBodyBytes+1))
 	if err != nil || len(body) > poolTestMaxBodyBytes || json.Unmarshal(body, &req) != nil {
-		writePoolTestError(w, http.StatusBadRequest, "invalid_request", "Send a JSON body with model and prompt", nil)
+		writePoolTestError(w, http.StatusBadRequest, "invalid_request", "Send a JSON body with model", nil)
 		return
 	}
 	req.Model = strings.TrimSpace(req.Model)
 	req.Provider = strings.ToLower(strings.TrimSpace(req.Provider))
 	req.Prompt = strings.TrimSpace(req.Prompt)
-	if req.Model == "" || req.Prompt == "" {
-		writePoolTestError(w, http.StatusBadRequest, "invalid_request", "model and prompt are required", nil)
+	req.System = strings.TrimSpace(req.System)
+	if req.Model == "" {
+		writePoolTestError(w, http.StatusBadRequest, "invalid_request", "model is required", nil)
 		return
 	}
 	if len(req.Prompt) > poolTestMaxPromptChars || len(req.System) > poolTestMaxPromptChars {
-		writePoolTestError(w, http.StatusBadRequest, "invalid_request", fmt.Sprintf("prompt and system must each be at most %d characters", poolTestMaxPromptChars), nil)
+		writePoolTestError(w, http.StatusBadRequest, "invalid_request",
+			fmt.Sprintf("arbitrary prompts are not permitted on health probe (prompt and system must each be at most %d characters)", poolTestMaxPromptChars), nil)
 		return
 	}
+	if req.MaxTokens < 0 || req.MaxTokens > poolTestMaxTokensCap {
+		writePoolTestError(w, http.StatusBadRequest, "invalid_request",
+			fmt.Sprintf("max_tokens must be between 1 and %d for health probe", poolTestMaxTokensCap), nil)
+		return
+	}
+	// Enforce the caller API key's model/provider ACL so restricted keys cannot
+	// use /v1/account-pools/test to reach disallowed models or providers.
+	if s.keyStore != nil {
+		if id, ok := middleware.KeyIdentity(r.Context()); ok && id.KeyID != "" {
+			if key := s.keyStore.Snapshot(s.keyStore.Get(id.KeyID)); key != nil {
+				if !key.CanAccessModel(req.Model) {
+					writePoolTestError(w, http.StatusForbidden, "forbidden", "API key is not permitted to access this model", nil)
+					return
+				}
+				provToCheck := req.Provider
+				if provToCheck == "" {
+					if prefix, _, hasPrefix := strings.Cut(req.Model, "/"); hasPrefix {
+						provToCheck = strings.ToLower(strings.TrimSpace(prefix))
+					}
+				}
+				if provToCheck != "" && !key.CanAccessProvider(provToCheck) {
+					writePoolTestError(w, http.StatusForbidden, "forbidden", "API key is not permitted to access this provider", nil)
+					return
+				}
+			}
+		}
+	}
+
 	maxTokens := req.MaxTokens
 	if maxTokens <= 0 {
 		maxTokens = poolTestDefaultMaxToken
@@ -117,7 +259,7 @@ func (s *Server) handleAccountPoolTest(w http.ResponseWriter, r *http.Request) {
 		Provider:     req.Provider,
 		Model:        req.Model,
 		AccountID:    strings.TrimSpace(req.AccountID),
-		SystemPrompt: req.System,
+		SystemPrompt: poolTestProbeSystem,
 	}, func(ctx context.Context, sel *accountpool.SelectedAccount) accountpool.AttemptResult {
 		attempts++
 		p, model, buildErr := s.poolTestProvider(caller.WorkspaceID, sel, req.Model)
@@ -126,9 +268,11 @@ func (s *Server) handleAccountPoolTest(w http.ResponseWriter, r *http.Request) {
 			return accountpool.AttemptResult{Err: buildErr}
 		}
 		upstream = model
+		// Always send the fixed tiny server-side health-probe prompt; never forward
+		// arbitrary caller prompt/system text so /test cannot be abused as a proxy.
 		chatReq := &models.ChatCompletionRequest{
 			Model:     model,
-			Messages:  poolTestMessages(req.System, req.Prompt),
+			Messages:  poolTestMessages(poolTestProbeSystem, poolTestProbePrompt),
 			MaxTokens: &maxTokens,
 		}
 		out, callErr := p.ChatCompletion(ctx, chatReq)
@@ -164,6 +308,20 @@ func (s *Server) handleAccountPoolTest(w http.ResponseWriter, r *http.Request) {
 			KeyFingerprint: sel.Account.KeyFingerprint,
 		}
 	}
+
+	routedID := ""
+	if routed != nil {
+		routedID = routed.ID
+	}
+	slog.Info("accountpool.test_probe",
+		"workspace_id", caller.WorkspaceID,
+		"user_id", caller.UserID,
+		"model", req.Model,
+		"routed_account_id", routedID,
+		"latency_ms", latency,
+		"attempts", attempts,
+		"ok", execErr == nil && resp != nil,
+	)
 
 	if execErr != nil || resp == nil {
 		switch {
@@ -252,12 +410,20 @@ func (s *Server) poolTestProvider(workspaceID string, sel *accountpool.SelectedA
 		if chatgptAcctID == "" {
 			chatgptAcctID = sel.Credentials.ChatGPTAccountID
 		}
-		p = accountpool.NewCodexUpstreamProvider(secret, chatgptAcctID, sel.Account.BaseURL, nil)
+		// Never forward OAuth tokens to a custom base_url; always pin Codex to official DefaultCodexResponsesURL.
+		p = accountpool.NewCodexUpstreamProvider(secret, chatgptAcctID, "", nil)
 	} else {
+		baseURL := ""
+		if !accountpool.IsOAuthAuthType(sel.Account.AuthType) {
+			if sel.Account.BaseURL != "" && !accountpool.IsAllowedProviderBaseURL(sel.Account.Provider, sel.Account.AuthType, sel.Account.OAuthProvider, sel.Account.BaseURL) {
+				return nil, "", errPoolProviderBuild
+			}
+			baseURL = sel.Account.BaseURL
+		}
 		tcfg := &tenant.ProviderConfig{
 			Enabled: true,
 			APIKey:  secret,
-			BaseURL: sel.Account.BaseURL,
+			BaseURL: baseURL,
 			Models:  sel.Account.Models,
 		}
 		var err error

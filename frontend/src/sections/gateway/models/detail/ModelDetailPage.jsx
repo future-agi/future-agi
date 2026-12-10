@@ -17,6 +17,7 @@ import { accessChip } from "../accessChip";
 import { useCatalogRows } from "../hooks/useCatalogRows";
 import { MODEL_TABS, modelIdFromParams, modelTabFrom } from "../modelLinks";
 import { orgServedRow } from "../orgServed";
+import { snippetBaseUrl } from "../../utils/snippetBaseUrl";
 import ModelApi from "./ModelApi";
 import ModelOverview, { OrgServedOverview } from "./ModelOverview";
 import ModelTryIt, { createTryState } from "./ModelTryIt";
@@ -168,6 +169,10 @@ function ModelDetailContent({ id, data }) {
 
   const note = notPushedNote(row);
   const routesUnknown = (unverified || providersPending) && row.access === ACCESS.NONE;
+  const resolvedSnippetBase = snippetBaseUrl(data.baseUrl, {
+    hosted: data.hosted,
+    deploymentModeConfirmed: data.deploymentModeConfirmed,
+  }).url;
   return (
     <GatewayPageFrame title={row.name} documentTitle={`${row.name} · Models`} back={back}>
       <Summary row={row} unverified={unverified || providersPending} />
@@ -195,12 +200,13 @@ function ModelDetailContent({ id, data }) {
       </CustomTabs>
       {routesUnknown && providersPending && <Skeleton variant="rounded" height={88} />}
       {!routesUnknown && tab === "overview" && (row.uncatalogued
-        ? <OrgServedOverview row={row} onTryInPlayground={() => setTab(null, "try")} />
-        : <ModelOverview row={row} onTryInPlayground={() => setTab(null, "try")} />)}
+        ? <OrgServedOverview row={row} baseUrl={resolvedSnippetBase} onTryInPlayground={() => setTab(null, "try")} />
+        : <ModelOverview row={row} baseUrl={resolvedSnippetBase} onTryInPlayground={() => setTab(null, "try")} />)}
       {!routesUnknown && tab === "try" && (
         <ModelTryIt
           row={row}
           gatewayId={data.gatewayId}
+          baseUrl={resolvedSnippetBase}
           state={tryState}
           onStateChange={setTryState}
           onOpenApi={() => setTab(null, "api")}

@@ -1,9 +1,12 @@
-import { DEFAULT_HARNESS as PREVIEW_HARNESS } from "src/test-fixtures/build-data/harnessDefaults";
-
 const PROTOTYPE_BUILD =
   import.meta.env.VITE_ENVIRONMENT === "local" &&
   import.meta.env.VITE_PROTOTYPE_MODE === "true";
 const INCLUDE_PREVIEW = PROTOTYPE_BUILD || import.meta.env.MODE === "test";
+
+const PREVIEW_HARNESS = INCLUDE_PREVIEW
+  ? (await import("src/test-fixtures/build-data/harnessDefaults"))
+      .DEFAULT_HARNESS
+  : null;
 
 // Form values of the New / Edit experiment drawer and the extra keys the
 // create / edit body carries (PRODUCT-SPEC §3.8, §6.1). Pure.

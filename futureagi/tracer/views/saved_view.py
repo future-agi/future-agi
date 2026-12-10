@@ -22,6 +22,7 @@ from tracer.serializers.saved_view import (
     SavedViewUpdateSerializer,
 )
 from tracer.utils.workspace_scope import project_queryset_for_request
+from tracer.views.trace_session import _project_workspace_scope_q
 
 logger = structlog.get_logger(__name__)
 

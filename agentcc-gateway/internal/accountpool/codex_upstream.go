@@ -216,11 +216,11 @@ func TranslateChatToCodexResponses(req *models.ChatCompletionRequest) (CodexResp
 }
 
 func (p *CodexUpstreamProvider) doRequest(ctx context.Context, req *models.ChatCompletionRequest) (*http.Response, string, error) {
-	if !isSafeOAuthURL(p.endpointURL) {
+	if !isAllowedCodexEndpoint(p.endpointURL) {
 		return nil, "", &models.APIError{
 			Status:  http.StatusBadGateway,
 			Code:    "codex_unsafe_endpoint",
-			Message: "Codex upstream endpoint must use https and a public host",
+			Message: "Codex upstream endpoint must be pinned to the official https://chatgpt.com host",
 		}
 	}
 	payload, err := TranslateChatToCodexResponses(req)
@@ -368,15 +368,7 @@ func (p *CodexUpstreamProvider) ChatCompletion(ctx context.Context, req *models.
 				}
 			}
 		case "response.failed", "error":
-			msg := "OpenAI Codex upstream stream failed"
-			if ev.Error != nil && ev.Error.Message != "" {
-				msg = ev.Error.Message
-			}
-			return nil, &models.APIError{
-				Status:  http.StatusBadGateway,
-				Code:    "codex_stream_error",
-				Message: msg,
-			}
+			return nil, sanitizeCodexStreamError(ev.Error)
 		}
 	}
 	if err := scanner.Err(); err != nil {
@@ -675,15 +667,7 @@ func (p *CodexUpstreamProvider) StreamChatCompletion(ctx context.Context, req *m
 					return
 				}
 			case "response.failed", "error":
-				msg := "OpenAI Codex upstream stream failed"
-				if ev.Error != nil && ev.Error.Message != "" {
-					msg = ev.Error.Message
-				}
-				sendErr(&models.APIError{
-					Status:  http.StatusBadGateway,
-					Code:    "codex_stream_error",
-					Message: msg,
-				})
+				sendErr(sanitizeCodexStreamError(ev.Error))
 				return
 			}
 		}
@@ -695,15 +679,76 @@ func (p *CodexUpstreamProvider) StreamChatCompletion(ctx context.Context, req *m
 	return chunks, errCh
 }
 
+type codexSSEError struct {
+	Code    string `json:"code,omitempty"`
+	Type    string `json:"type,omitempty"`
+	Message string `json:"message,omitempty"`
+}
+
+// sanitizeCodexStreamError maps upstream Codex SSE error payloads to safe,
+// generic error codes and fixed messages. Raw upstream error text is NEVER
+// echoed to callers because it can expose a shared account owner's email,
+// ChatGPT account ID, subscription/billing details, or credential fragments (F7).
+func sanitizeCodexStreamError(evErr *codexSSEError) *models.APIError {
+	if evErr == nil {
+		return &models.APIError{
+			Status:  http.StatusBadGateway,
+			Code:    "codex_stream_error",
+			Message: "OpenAI Codex upstream stream failed",
+		}
+	}
+	code := strings.ToLower(strings.TrimSpace(evErr.Code))
+	errType := strings.ToLower(strings.TrimSpace(evErr.Type))
+	msgLower := strings.ToLower(strings.TrimSpace(evErr.Message))
+
+	switch {
+	case code == "rate_limit_exceeded" || code == "too_many_requests" || errType == "rate_limit_error" || strings.Contains(msgLower, "rate limit"):
+		return &models.APIError{
+			Status:         http.StatusTooManyRequests,
+			UpstreamStatus: http.StatusTooManyRequests,
+			Type:           models.ErrTypeRateLimit,
+			Code:           "codex_rate_limited",
+			Message:        "OpenAI Codex upstream is currently rate-limited",
+		}
+	case code == "insufficient_quota" || code == "quota_exceeded" || code == "usage_limit_reached" || strings.Contains(msgLower, "usage limit") || strings.Contains(msgLower, "quota"):
+		return &models.APIError{
+			Status:         http.StatusTooManyRequests,
+			UpstreamStatus: http.StatusTooManyRequests,
+			Type:           models.ErrTypeRateLimit,
+			Code:           "codex_quota_exceeded",
+			Message:        "OpenAI Codex upstream quota exceeded",
+		}
+	case code == "invalid_api_key" || code == "token_expired" || code == "unauthorized" || errType == "authentication_error":
+		return &models.APIError{
+			Status:         http.StatusBadGateway,
+			UpstreamStatus: http.StatusUnauthorized,
+			Code:           "codex_auth_error",
+			Message:        "OpenAI Codex upstream authentication failed",
+		}
+	case code == "model_not_found" || code == "context_length_exceeded" || errType == "invalid_request_error":
+		return &models.APIError{
+			Status:         http.StatusBadRequest,
+			UpstreamStatus: http.StatusBadRequest,
+			Type:           models.ErrTypeInvalidRequest,
+			Code:           "codex_invalid_request",
+			Message:        "OpenAI Codex upstream rejected the request",
+		}
+	default:
+		return &models.APIError{
+			Status:  http.StatusBadGateway,
+			Code:    "codex_stream_error",
+			Message: "OpenAI Codex upstream stream failed",
+		}
+	}
+}
+
 type codexSSEEvent struct {
 	Type     string             `json:"type"`
 	Delta    string             `json:"delta,omitempty"`
 	ItemID   string             `json:"item_id,omitempty"`
 	Item     *codexOutputItem   `json:"item,omitempty"`
 	Response *codexResponseBody `json:"response,omitempty"`
-	Error    *struct {
-		Message string `json:"message"`
-	} `json:"error,omitempty"`
+	Error    *codexSSEError     `json:"error,omitempty"`
 }
 
 type codexOutputItem struct {

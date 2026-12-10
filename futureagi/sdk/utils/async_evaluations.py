@@ -119,6 +119,7 @@ def _handle_single_async_eval(
     eval_config,
     error_localizer_enabled: bool = False,
     start_workflow=None,
+    on_evaluation_created=None,
 ):
     if trace_eval:
         trace_data = {"span_id": span_id, "custom_eval_name": custom_eval_name}

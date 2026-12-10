@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -11,13 +11,7 @@ import { useSandboxMetrics } from "../api/queries";
 import SandboxIcon from "../components/SandboxIcon";
 import Section from "../components/Section";
 import { formatBytes, formatDuration } from "../lib/format";
-import {
-  COMPETITOR_SANDBOX_RATES,
-  OMEGA_SANDBOX_RATES,
-  compareSandboxRates,
-  estimateAccruedCost,
-  formatUsd,
-} from "../lib/pricing";
+import { formatUsd } from "../lib/pricing";
 
 const mono = {
   fontFamily: '"JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace',
@@ -25,50 +19,97 @@ const mono = {
 };
 const tabular = { fontVariantNumeric: "tabular-nums" };
 
-function parseIsolationFacts(sandbox) {
-  const iso = sandbox?.provider?.isolation || {};
-  const stmt = sandbox?.provider?.isolationStatement || "";
-  const isGvisor =
-    /runsc|gvisor/i.test(stmt) || /runsc|gvisor/i.test(iso.runtime || "");
-  const seccompOn = iso.noNewPrivileges !== false;
-  const capDropAll =
-    iso.capDrop === "all" ||
-    /all Linux capabilities/i.test(stmt) ||
-    /CapEff:\s*0/i.test(stmt);
-  const roRootfs = iso.readOnlyRootfs === true || /read-only root/i.test(stmt);
-  const net = sandbox?.network || iso.network || "none";
+/**
+ * Only render isolation posture claims explicitly reported by the server.
+ * Never fabricate or default to secure claims when the runtime sends nothing.
+ */
+function parseIsolationFacts(sandbox, provider) {
+  const iso =
+    sandbox?.provider?.isolation ||
+    provider?.isolation ||
+    sandbox?.isolation ||
+    null;
+  if (!iso || typeof iso !== "object") return [];
 
-  return [
-    {
-      label: isGvisor ? "Runtime: runsc (gVisor)" : "Runtime: runc (OCI)",
-      tone: "primary",
-    },
-    {
-      label: seccompOn ? "Seccomp: 2 · NoNewPrivs: 1" : "Seccomp: default",
+  const facts = [];
+  if (typeof iso.runtime === "string" && iso.runtime.trim()) {
+    facts.push({ label: `Runtime: ${iso.runtime.trim()}`, tone: "primary" });
+  }
+  if (iso.noNewPrivileges === true && typeof iso.seccomp === "string" && iso.seccomp.trim()) {
+    facts.push({
+      label: `Seccomp: ${iso.seccomp.trim()} · NoNewPrivs: 1`,
       tone: "success",
-    },
-    {
-      label: capDropAll ? "CapEff: 0 (CapDrop ALL)" : "Capabilities restricted",
-      tone: "success",
-    },
-    {
-      label: roRootfs
-        ? `Read-only rootfs (${iso.workspaceMount || "/workspace"} rw)`
-        : "Writable rootfs",
+    });
+  } else if (iso.noNewPrivileges === true) {
+    facts.push({ label: "NoNewPrivs: 1", tone: "success" });
+  } else if (typeof iso.seccomp === "string" && iso.seccomp.trim()) {
+    facts.push({ label: `Seccomp: ${iso.seccomp.trim()}`, tone: "success" });
+  }
+  if (iso.capDrop === "all" || iso.capDrop === "ALL") {
+    facts.push({ label: "CapDrop: ALL", tone: "success" });
+  } else if (typeof iso.capDrop === "string" && iso.capDrop.trim()) {
+    facts.push({ label: `CapDrop: ${iso.capDrop.trim()}`, tone: "info" });
+  }
+  if (iso.readOnlyRootfs === true) {
+    facts.push({
+      label: iso.workspaceMount
+        ? `Read-only rootfs (${iso.workspaceMount} rw)`
+        : "Read-only rootfs",
       tone: "info",
-    },
-    {
-      label:
-        net === "none"
-          ? "Zero-trust egress: loopback only"
-          : "Zero-trust egress: policy-enforced",
+    });
+  } else if (iso.readOnlyRootfs === false) {
+    facts.push({ label: "Writable rootfs", tone: "default" });
+  }
+  if (typeof iso.network === "string" && iso.network.trim()) {
+    const net = iso.network.trim();
+    facts.push({
+      label: net === "none" ? "Network: loopback only" : `Network: ${net}`,
       tone: "info",
-    },
-    {
-      label: "Zero-knowledge secret alias sidecar",
-      tone: "default",
-    },
-  ];
+    });
+  }
+  if (iso.secretAliasSidecar === true) {
+    facts.push({ label: "Secret alias sidecar", tone: "default" });
+  }
+  return facts;
+}
+
+/**
+ * Extract only server-reported accrued spend. Never synthesizes cost from the
+ * browser clock or a client-side rate card.
+ */
+function readServerBilling(sandbox) {
+  const failedInfraFree =
+    sandbox?.outcome === "failed_infra" ||
+    sandbox?.lastOutcome === "failed_infra";
+
+  const rawSpend =
+    sandbox?.billing?.accruedUsd ??
+    sandbox?.meter?.accruedUsd ??
+    sandbox?.meter?.costUsd;
+  const hasServerSpend =
+    rawSpend !== null &&
+    rawSpend !== undefined &&
+    rawSpend !== "" &&
+    Number.isFinite(Number(rawSpend));
+
+  const rawWallMs = sandbox?.meter?.wallMs;
+  const reportedRuntimeSeconds =
+    rawWallMs !== null &&
+    rawWallMs !== undefined &&
+    Number.isFinite(Number(rawWallMs)) &&
+    Number(rawWallMs) > 0
+      ? Math.round(Number(rawWallMs) / 1000)
+      : null;
+
+  return {
+    failedInfraFree,
+    accruedUsd: failedInfraFree
+      ? 0
+      : hasServerSpend
+        ? Number(rawSpend)
+        : null,
+    reportedRuntimeSeconds,
+  };
 }
 
 function MeterBar({ label, percent, detail, testId }) {
@@ -103,29 +144,18 @@ MeterBar.propTypes = {
 };
 
 /**
- * Machine-verified isolation proofs + live CPU/RAM metrics + real-time per-second
- * billing meter for an active or hibernated sandbox.
+ * Runtime-reported isolation facts + live CPU/RAM metrics + server-reported
+ * compute billing summary for an active or hibernated sandbox.
  */
-export default function IsolationBillingPanel({ sandbox }) {
+export default function IsolationBillingPanel({ sandbox, provider }) {
   const api = useSandboxesApi();
   const isActive = sandbox.state === "active" && !sandbox.pausedAt;
   const metrics = useSandboxMetrics(sandbox.id, isActive);
-  const [nowMs, setNowMs] = useState(() => Date.now());
   const [kernelProof, setKernelProof] = useState(null);
   const [probing, setProbing] = useState(false);
 
-  useEffect(() => {
-    if (!isActive) return undefined;
-    const id = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, [isActive]);
-
-  const facts = parseIsolationFacts(sandbox);
-  const cost = estimateAccruedCost(sandbox, nowMs);
-  const cmp = compareSandboxRates(
-    sandbox.limits?.cpus ?? 0,
-    sandbox.limits?.memoryMb ?? 0,
-  );
+  const facts = parseIsolationFacts(sandbox, provider);
+  const billing = readServerBilling(sandbox);
 
   const probeKernel = () => {
     if (probing || !isActive || sandbox.readOnly || typeof api.exec !== "function")
@@ -172,10 +202,10 @@ export default function IsolationBillingPanel({ sandbox }) {
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
-      {/* Isolation posture chips + live kernel probe */}
+      {/* Isolation posture chips (server-reported only) + live kernel probe */}
       <Section
         title="Kernel isolation posture"
-        caption="Enforced on container start from the sandbox runtime manifest."
+        caption="Reported by the sandbox runtime manifest."
         testId="overview-isolation-posture"
         action={
           isActive && !sandbox.readOnly ? (
@@ -193,17 +223,27 @@ export default function IsolationBillingPanel({ sandbox }) {
           ) : null
         }
       >
-        <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75 }}>
-          {facts.map((fact) => (
-            <Chip
-              key={fact.label}
-              size="small"
-              color={fact.tone}
-              variant="outlined"
-              label={fact.label}
-            />
-          ))}
-        </Box>
+        {facts.length > 0 ? (
+          <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75 }}>
+            {facts.map((fact) => (
+              <Chip
+                key={fact.label}
+                size="small"
+                color={fact.tone}
+                variant="outlined"
+                label={fact.label}
+              />
+            ))}
+          </Box>
+        ) : (
+          <Typography
+            typography="s2"
+            color="text.secondary"
+            data-testid="isolation-not-reported"
+          >
+            Not reported by the runtime.
+          </Typography>
+        )}
         {kernelProof && (
           <Box
             component="pre"
@@ -226,10 +266,10 @@ export default function IsolationBillingPanel({ sandbox }) {
         )}
       </Section>
 
-      {/* Live metrics + real-time per-second billing meter */}
+      {/* Live metrics + server-reported compute billing */}
       <Section
-        title="Live compute & per-second billing"
-        caption="Billed strictly per active second. Hibernated and failed_infra sandboxes incur $0 compute."
+        title="Compute usage & billing"
+        caption="Live container telemetry and server-reported compute metering."
         testId="overview-billing-metrics"
       >
         <Box
@@ -239,7 +279,7 @@ export default function IsolationBillingPanel({ sandbox }) {
             gap: 2,
           }}
         >
-          {/* Real-time accrued cost meter */}
+          {/* Server-reported accrued spend (never browser-clock estimated) */}
           <Box
             sx={{
               p: 1.5,
@@ -261,18 +301,18 @@ export default function IsolationBillingPanel({ sandbox }) {
               }}
             >
               <Typography typography="s3" color="text.secondary">
-                Accrued compute cost
+                Accrued compute spend
               </Typography>
               <Chip
                 size="small"
-                color={cost.accruing ? "success" : "default"}
+                color="default"
                 variant="outlined"
                 label={
-                  cost.failedInfraFree
+                  billing.failedInfraFree
                     ? "$0 (failed_infra)"
-                    : cost.accruing
-                      ? "Metering live"
-                      : "Stopped · $0/hr"
+                    : billing.accruedUsd !== null
+                      ? "Reported by billing"
+                      : "Metering reported by billing"
                 }
               />
             </Box>
@@ -283,29 +323,18 @@ export default function IsolationBillingPanel({ sandbox }) {
               data-testid="sandbox-accrued-cost"
               sx={tabular}
             >
-              {formatUsd(cost.accruedUsd)}
+              {billing.accruedUsd !== null ? formatUsd(billing.accruedUsd) : "—"}
             </Typography>
-            <Typography typography="s3" color="text.secondary" sx={tabular}>
-              Rate: {formatUsd(cost.hourlyUsd, { decimals: 3 })}/hr ($
-              {OMEGA_SANDBOX_RATES.cpuUsdPerVcpuHour}/vCPU-h · $
-              {OMEGA_SANDBOX_RATES.ramUsdPerGibHour}/GiB-h)
+            <Typography typography="s3" color="text.secondary">
+              {billing.accruedUsd !== null
+                ? "Reported by the billing service for this sandbox."
+                : "Metering reported by billing when available."}
             </Typography>
-            {cost.activeSeconds > 0 && (
+            {billing.reportedRuntimeSeconds !== null && (
               <Typography typography="s3" color="text.secondary" sx={tabular}>
-                Metered runtime: {formatDuration(Math.round(cost.activeSeconds))}
+                Reported runtime: {formatDuration(billing.reportedRuntimeSeconds)}
               </Typography>
             )}
-            <Typography
-              typography="s3"
-              color="success.main"
-              fontWeight="fontWeightMedium"
-              sx={tabular}
-            >
-              Save {cmp.savingsVsModalPct}% vs Modal ($
-              {COMPETITOR_SANDBOX_RATES.modal.cpuUsdPerVcpuHour}/$
-              {COMPETITOR_SANDBOX_RATES.modal.ramUsdPerGibHour}) ·{" "}
-              {cmp.savingsVsE2bDaytonaPct}% vs E2B/Daytona
-            </Typography>
           </Box>
 
           {/* Live CPU / RAM / Disk telemetry */}
@@ -367,4 +396,5 @@ export default function IsolationBillingPanel({ sandbox }) {
 
 IsolationBillingPanel.propTypes = {
   sandbox: PropTypes.object.isRequired,
+  provider: PropTypes.object,
 };

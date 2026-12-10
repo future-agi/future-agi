@@ -2022,6 +2022,7 @@ export default function IntegrationsSection() {
           <ToolRouterDrawer
             open={routerOpen}
             onClose={() => setRouterOpen(false)}
+            baseUrl={snippetBase}
             onSelectApp={(slug) => {
               setRouterOpen(false);
               const found = apps.find((item) => item.id === slug);

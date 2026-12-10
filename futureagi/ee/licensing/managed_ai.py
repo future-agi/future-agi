@@ -10,6 +10,7 @@ from ee.licensing.activation_client import (
     dispatch_managed_stream,
     stream_managed_service,
 )
+from collections.abc import AsyncGenerator
 
 
 def is_managed_model(model: object) -> bool:

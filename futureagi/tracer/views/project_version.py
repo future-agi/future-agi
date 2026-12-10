@@ -62,6 +62,7 @@ from tracer.utils.helper import (
     update_run_column_config_based_on_annotations,
 )
 from tracer.utils.sql_queries import SQL_query_handler
+from tracer.utils.bounded_csv import escape_csv_formula
 
 logger = structlog.get_logger(__name__)
 

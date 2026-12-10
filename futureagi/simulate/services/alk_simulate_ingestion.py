@@ -71,6 +71,8 @@ from simulate.utils.websocket_notifications import notify_simulation_update
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.storage_client import get_object_url, get_storage_client
 from tracer.models.observability_provider import ProviderChoices
+from simulate.types import worker_subject_id
+from simulate.utils.test_execution_utils import is_fix_check_run
 
 logger = structlog.get_logger(__name__)
 

@@ -13,6 +13,7 @@ from ee.falcon_ai.models import (
     Skill,
 )
 from ee.falcon_ai.snapshot_results import scrub_message_tool_calls
+import hashlib
 
 
 @admin.register(Conversation)

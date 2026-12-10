@@ -165,6 +165,7 @@ try:
 except ImportError:
     log_and_deduct_cost_for_api_request = None
     refund_cost_for_api_call = None
+from model_hub.utils.custom_model_credentials import API_KEY_REQUIRED, custom_model_credential_error, disallowed_credential_fields, is_secret_reference, plain_key_credential_error
 
 logger = structlog.get_logger(__name__)
 

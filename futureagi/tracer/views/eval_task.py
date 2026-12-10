@@ -119,6 +119,7 @@ from tracer.utils.eval import (
 from tracer.utils.filters import FilterEngine
 from tracer.utils.helper import get_default_eval_task_config
 from tracer.views.eval_sampling import SamplingPreviewMixin
+from tracer.services.eval_tasks.sampling.semantics import validate_fresh_run
 
 logger = structlog.get_logger(__name__)
 

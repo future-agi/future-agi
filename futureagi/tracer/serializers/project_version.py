@@ -8,6 +8,7 @@ from tracer.serializers.filters import (
     StrictInputSerializer,
     filter_list_query_param_field,
 )
+from typing import cast
 
 
 class ProjectVersionSerializer(serializers.ModelSerializer):
@@ -42,14 +43,6 @@ class ProjectVersionSerializer(serializers.ModelSerializer):
                 "project": ("organization", "workspace"),
                 "annotations": ("organization", "workspace"),
             },
-        )
-        # A run may only point at an annotation of the request organization and
-        # workspace; annotations use the same field names as projects.
-        annotations_field = cast(
-            serializers.PrimaryKeyRelatedField, self.fields["annotations"]
-        )
-        annotations_field.queryset = Annotations.no_workspace_objects.filter(
-            project_scope
         )
 
 

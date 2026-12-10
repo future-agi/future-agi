@@ -20,6 +20,7 @@ from ee.falcon_ai.prompt_builder import PromptBuilder
 from ee.falcon_ai.tool_scope import authenticated_tool_scope, workspace_access_allowed
 from ee.licensing.activation_client import ManagedServiceError
 from tfc.utils.tenant_scope import acts_in_organization
+from ee.falcon_ai.user_content import join_user_content
 
 logger = structlog.get_logger(__name__)
 
@@ -168,6 +169,7 @@ class AgentLoop:
         skill=None,
         system_prompt_override=None,
         tools_override=None,
+        one_time_callback=None,
     ):
         from tracer.services.background_transport import analysis_transport_scope
 
@@ -184,6 +186,7 @@ class AgentLoop:
                 skill,
                 system_prompt_override,
                 tools_override,
+                one_time_callback=one_time_callback,
             )
 
     async def _run(
@@ -198,6 +201,7 @@ class AgentLoop:
         skill=None,
         system_prompt_override=None,
         tools_override=None,
+        one_time_callback=None,
     ):
         """Execute the agent loop with mode detection, parallel tool execution, and retry.
 

@@ -1,6 +1,8 @@
 package mcp
 
 import (
+	"net/http"
+	"strings"
 	"sync"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -39,19 +41,46 @@ func isManagedBillingCall(cc *CallContext) bool {
 // Keep observeHook as its first statement.
 func reserveCredits(s *Server, cc *CallContext) *Denial {
 	observeHook(cc, hookReserveCredits)
+	// Stamp Upstream.Managed from the live tenant pool / org server metadata
+	// before checking isManagedBillingCall so platform-managed MCP servers
+	// (fagi.* or managed_by_platform org servers) can never bypass billing (F6).
+	if !cc.Upstream.Managed && cc.Upstream.ServerID != "" && isManagedUpstreamServer(cc, cc.Upstream.ServerID) {
+		cc.Upstream.Managed = true
+	}
+	if !isManagedBillingCall(cc) {
+		return nil
+	}
+	if cc.Credential.Source == "" {
+		cc.Credential.Source = CredentialManaged
+	}
+	cc.Billing.Mode = BillingManaged
+	cc.Billing.CredentialType = BillingManaged
+
 	deps := s.Deps()
-	if deps.ToolPrices == nil || !isManagedBillingCall(cc) {
+	if deps.ToolPrices == nil {
 		return nil
 	}
 
 	card, ok := deps.ToolPrices.Lookup(cc.Upstream.ServerID, cc.Tool.UpstreamName)
+	if !ok && cc.OrgConfig != nil && cc.Upstream.ServerID != "" {
+		if cfg, exists := cc.OrgConfig.MCPServer(cc.Upstream.ServerID); exists && cfg.CatalogRef != "" {
+			if appID, _, found := strings.Cut(cfg.CatalogRef, "/"); found && appID != "" {
+				card, ok = deps.ToolPrices.Lookup(appID, cc.Tool.UpstreamName)
+			}
+		}
+	}
 	if !ok {
-		return nil
+		// Fail closed: never serve a platform-managed tool call unbilled when
+		// no price card is configured.
+		return &Denial{
+			Type:       models.ErrTypeServer,
+			Code:       "managed_price_missing",
+			Message:    "managed tool pricing is unavailable for this tool",
+			HTTPStatus: http.StatusServiceUnavailable,
+		}
 	}
 
 	upstreamMicros, billedMicros, markupMicros := card.ComputeCosts(1)
-	cc.Billing.Mode = BillingManaged
-	cc.Billing.CredentialType = BillingManaged
 	cc.Billing.ReserveMicros = billedMicros
 	cc.Billing.UpstreamMicros = upstreamMicros
 	cc.Billing.BilledMicros = billedMicros

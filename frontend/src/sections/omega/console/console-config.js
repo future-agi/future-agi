@@ -83,6 +83,11 @@ const runtimeConsoleUrl = () => {
 };
 
 // Runtime config wins over the build-time value, as in src/config-global.js.
+export const isConsoleUrlConfigured = () =>
+  Boolean(
+    runtimeConsoleUrl() || cleanUrl(import.meta.env?.VITE_OMEGA_CONSOLE_URL),
+  );
+
 export const consoleSrc = () =>
   resolveConsoleSrc(
     runtimeConsoleUrl() ?? import.meta.env?.VITE_OMEGA_CONSOLE_URL,

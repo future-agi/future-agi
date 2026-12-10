@@ -15,6 +15,7 @@ from django.utils import timezone
 
 from tfc.temporal import temporal_activity
 from tracer.utils.media_offload import resolve_media
+from tracer.services.clickhouse.v2.span_reader import UnscopedSpanReadError
 
 logger = structlog.get_logger(__name__)
 

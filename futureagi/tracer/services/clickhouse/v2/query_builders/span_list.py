@@ -943,7 +943,9 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
             )
         return f"WHERE ({scope_sql})" + (f" AND ({where_sql})" if where_sql else "")
 
-    def _latest_state_source_sql(self, alias, *, scope_sql, consumer_sql):
+    def _latest_state_source_sql(
+        self, alias, *, scope_sql, consumer_sql, logical_span_key=False
+    ):
         """Latest state for every identity the scope admits, as a FROM source.
 
         ``scope_sql`` must admit all revisions of each candidate key (as of

@@ -85,6 +85,8 @@ def get_or_create_session(connection, session_id=None, transport="stdio"):
     from django.db.models.functions import Greatest
     from django.utils import timezone
 
+    sessions = MCPSession.objects.filter(connection=connection, transport=transport)
+    session = None
     if session_id:
         try:
             session = MCPSession.objects.get(id=session_id, connection=connection)
@@ -164,6 +166,18 @@ def get_enabled_tools(connection):
         config.enabled_groups if config is not None else DEFAULT_TOOL_GROUPS
     )
     disabled_tools = set(config.disabled_tools or []) if config is not None else set()
+    entitled: dict[str, bool] = {}
+
+    def has_entitlement(feature):
+        if connection is None:
+            return False
+        if feature not in entitled:
+            try:
+                check_ee_feature(feature, org_id=str(connection.organization_id))
+                entitled[feature] = True
+            except FeatureUnavailable:
+                entitled[feature] = False
+        return entitled[feature]
 
     enabled_tool_names = set()
     for tool in registry.list_all():

@@ -51,6 +51,10 @@ from simulate.utils.websocket_notifications import notify_simulation_update
 logger = structlog.get_logger(__name__)
 
 
+class ChatStartClaimLost(Exception):
+    """Another initiate took over this call's start claim."""
+
+
 class ChatUsageRefused(ValueError):
     """The usage check did not allow a chat to start: a limit, a budget pause,
     unpaid invoices, an empty or frozen balance, or a check that failed.

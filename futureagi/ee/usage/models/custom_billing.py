@@ -240,13 +240,15 @@ class OrganizationBillingContract(BaseModel):
     )
     extra_limits = models.JSONField(default=dict, blank=True)
 
-    # Self-serve permissions (critical for Startup & Custom plans)
+    # Self-serve permissions — default closed (False) so negotiated custom and
+    # enterprise contracts do not accidentally reopen self-serve plan changes
+    # or add-ons; presets like Startup Plan explicitly opt in.
     allow_self_serve_addons = models.BooleanField(
-        default=True,
+        default=False,
         help_text="Allow customer to purchase self-serve add-ons (retention, burst packs, GPUs, security pack, credits).",
     )
     allow_plan_change = models.BooleanField(
-        default=True,
+        default=False,
         help_text="Allow customer to upgrade or switch plans self-serve.",
     )
 

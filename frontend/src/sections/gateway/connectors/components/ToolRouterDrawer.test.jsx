@@ -37,7 +37,12 @@ describe("Dynamic BM25-IDF Tool Router & Virtual MCP Bundle Builder", () => {
   it("renders router matches and switches to Virtual MCP bundle builder", () => {
     const onSelectApp = vi.fn();
     renderMcp(
-      <ToolRouterDrawer open onClose={vi.fn()} onSelectApp={onSelectApp} />,
+      <ToolRouterDrawer
+        open
+        onClose={vi.fn()}
+        onSelectApp={onSelectApp}
+        baseUrl="https://gw.example.com/v1"
+      />,
     );
     expect(screen.getByTestId("tool-router-drawer")).toBeInTheDocument();
     expect(screen.getByTestId("tool-router-metrics")).toHaveTextContent("-99.");
@@ -51,6 +56,15 @@ describe("Dynamic BM25-IDF Tool Router & Virtual MCP Bundle Builder", () => {
     expect(screen.getByTestId("virtual-mcp-metrics")).toHaveTextContent("3 /");
     expect(screen.getByTestId("virtual-mcp-config")).toHaveTextContent(
       "streamable-http",
+    );
+    expect(screen.getByTestId("virtual-mcp-config")).toHaveTextContent(
+      "https://gw.example.com/mcp",
+    );
+    expect(screen.getByTestId("virtual-mcp-config")).not.toHaveTextContent(
+      "/mcp/virtual",
+    );
+    expect(screen.getByTestId("virtual-mcp-config")).toHaveTextContent(
+      "Authorization",
     );
   });
 });

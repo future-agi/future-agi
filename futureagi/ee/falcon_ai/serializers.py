@@ -3,6 +3,7 @@ from rest_framework import serializers
 from ee.falcon_ai.models import Conversation, Message
 from ee.falcon_ai.snapshot_results import scrub_message_tool_calls
 from tracer.serializers.filters import StrictInputSerializer
+from ee.falcon_ai.saved_key_masking import mask_message
 
 
 class MessageSerializer(serializers.ModelSerializer):

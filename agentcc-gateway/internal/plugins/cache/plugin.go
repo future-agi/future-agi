@@ -255,13 +255,21 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	return pipeline.ResultContinue()
 }
 
-// orgScope returns the cache partition for the request's org. The org is the
-// authenticated key's metadata org_id, which the auth plugin (priority 20, so
-// before this one) and Handlers.peekKeyOrgID copy into key_org_id. Callers
-// cannot write key_* metadata (isBlockedMetadataKey), so this is never caller
-// input. A key without an org lands in cache.NoOrgScope.
+// orgScope returns the cache partition for the request's org (and workspace
+// when key_workspace_id is present). Both org_id and workspace_id come from the
+// authenticated key's metadata, copied by the auth plugin (priority 20) into
+// key_org_id and key_workspace_id. Callers cannot write key_* metadata
+// (isBlockedMetadataKey), so this is never caller input. Folding key_workspace_id
+// into OrgScope(org + "\x00" + ws) ensures workspaces within the same org never
+// share cached responses (T5). A key without an org or workspace lands in
+// cache.NoOrgScope.
 func orgScope(rc *models.RequestContext) string {
-	return cache.OrgScope(rc.Metadata[tenant.MetadataKeyOrgID])
+	org := strings.TrimSpace(rc.Metadata[tenant.MetadataKeyOrgID])
+	ws := strings.TrimSpace(rc.Metadata["key_workspace_id"])
+	if ws != "" {
+		return cache.OrgScope(org + "\x00" + ws)
+	}
+	return cache.OrgScope(org)
 }
 
 // resolveTTL returns the TTL for the cache entry.

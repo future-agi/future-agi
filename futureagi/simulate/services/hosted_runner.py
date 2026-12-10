@@ -37,6 +37,7 @@ from django.conf import settings
 from model_hub.models.develop_dataset import Cell, Row
 from simulate.models import AgentDefinition, CallExecution, Scenarios, TestExecution
 from tfc.ee_loader import is_cloud_env
+from simulate.services.call_provider import record_hosted_voice_target
 
 logger = structlog.get_logger(__name__)
 

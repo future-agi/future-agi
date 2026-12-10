@@ -14,6 +14,9 @@ from tracer.services.falcon_background_analysis import (
 
 if TYPE_CHECKING:
     from accounts.saml_credential import SamlCredential
+from collections.abc import Callable
+from functools import wraps
+from uuid import UUID
 
 logger = logging.getLogger(__name__)
 

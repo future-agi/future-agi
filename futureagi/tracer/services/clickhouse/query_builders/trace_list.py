@@ -4511,9 +4511,11 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             # A v2 physical span may move between project versions. Replay its
             # complete history before applying this mutable membership field.
             project_version_fragment = ""
+        root_aggregate = "argMaxIf"
         canonical_root_order = self._filter_classifier_root_order()
         if self.has_runtime_cohort():
             canonical_root_order = self._runtime_root_order()
+            root_aggregate = "argMinIf"
         canonical_root_aggregates = [
             (
                 f"{root_aggregate}(tuple({alias}), {canonical_root_order}, "

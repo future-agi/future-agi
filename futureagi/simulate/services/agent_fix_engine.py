@@ -69,6 +69,7 @@ from simulate.services.hosted_harness_gateway import (
 from simulate.temporal.client import start_hosted_harness_gateway_workflow
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.storage_client import ensure_bucket, get_storage_client
+from simulate.services.hosted_harness_gateway import load_source_archive
 
 logger = structlog.get_logger(__name__)
 
@@ -446,6 +447,11 @@ def _refuse_locked_changes(
     files: dict[str, _SourceFile | SourceSymlink],
 ) -> None:
     """Refuse a candidate whose files differ from the base on any locked path."""
+    locked = (
+        fix_run
+        if isinstance(fix_run, (list, tuple, set))
+        else (fix_run.request.get("locked_paths") or [])
+    )
     hits = sorted(
         path
         for path in set(base) | set(files)

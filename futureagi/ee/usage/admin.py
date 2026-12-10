@@ -1,10 +1,57 @@
 from decimal import Decimal
 
+import structlog
 from django import forms
 from django.contrib import admin, messages
+from django.core.exceptions import PermissionDenied
 from django.template.response import TemplateResponse
 from django.urls import path
 from django.utils import timezone
+
+logger = structlog.get_logger(__name__)
+
+
+class _FinanceActionPermissionMixin:
+    """Gate money/credit/contract Django admin actions behind change permission
+    plus explicit finance authority (superuser or ``usage.approve_payment``).
+
+    View-only staff NEVER see these actions in the changelist dropdown and
+    cannot invoke them directly.
+    """
+
+    finance_actions: tuple[str, ...] = ()
+
+    def _has_finance_action_permission(self, request) -> bool:
+        user = getattr(request, "user", None)
+        if not user or not getattr(user, "is_authenticated", False) or not getattr(user, "is_active", False):
+            return False
+        if not self.has_change_permission(request):
+            return False
+        return bool(
+            getattr(user, "is_superuser", False)
+            or user.has_perm("usage.approve_payment")
+        )
+
+    def _assert_finance_action_permission(self, request, action_name: str) -> None:
+        if not self._has_finance_action_permission(request):
+            user = getattr(request, "user", None)
+            logger.warning(
+                "admin_finance_action_denied",
+                action=action_name,
+                user_id=str(getattr(user, "pk", "")),
+                user_email=getattr(user, "email", ""),
+            )
+            raise PermissionDenied(
+                "Finance approval permission (superuser or usage.approve_payment) "
+                "and model change permission are required to run this billing action."
+            )
+
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        if not self._has_finance_action_permission(request):
+            for name in self.finance_actions:
+                actions.pop(name, None)
+        return actions
 
 from .models.custom_billing import (
     CREDIT_SCOPE_CHOICES,
@@ -12,6 +59,7 @@ from .models.custom_billing import (
     CustomContractInvoice,
     OrganizationBillingContract,
     ScopedCreditGrant,
+    ScopedCreditEntryTypeChoices,
     ScopedCreditLedgerEntry,
     validate_eligible_categories,
 )
@@ -47,7 +95,7 @@ class SubscriptionTierAdmin(admin.ModelAdmin):
 
 
 @admin.register(OrganizationSubscription)
-class OrganizationSubscriptionAdmin(admin.ModelAdmin):
+class OrganizationSubscriptionAdmin(_FinanceActionPermissionMixin, admin.ModelAdmin):
     list_display = (
         "organization",
         "organization_id",
@@ -66,15 +114,27 @@ class OrganizationSubscriptionAdmin(admin.ModelAdmin):
     search_fields = ("organization__name", "organization__display_name")
     readonly_fields = ("created_at", "updated_at")
     actions = ("action_grant_startup_plan",)
+    finance_actions = ("action_grant_startup_plan",)
 
-    @admin.action(description="Grant Startup Plan ($1,000/mo Observe+Evals)")
+    @admin.action(
+        description="Grant Startup Plan ($1,000/mo Observe+Evals)",
+        permissions=("change",),
+    )
     def action_grant_startup_plan(self, request, queryset):
+        self._assert_finance_action_permission(request, "action_grant_startup_plan")
         from .services.scoped_credits import apply_startup_plan_preset
 
         enrolled = 0
         for sub in queryset.select_related("organization"):
             apply_startup_plan_preset(sub.organization, actor=request.user)
             enrolled += 1
+        logger.info(
+            "admin_billing_action",
+            action="action_grant_startup_plan",
+            actor_id=str(getattr(request.user, "pk", "")),
+            actor_email=getattr(request.user, "email", ""),
+            count=enrolled,
+        )
         self.message_user(
             request,
             f"Granted Startup Plan ($1,000/mo Observe + Evaluate · 12 mo) to {enrolled} organization(s).",
@@ -691,7 +751,7 @@ class ScopedCreditLedgerEntryInline(admin.TabularInline):
 
 
 @admin.register(OrganizationBillingContract)
-class OrganizationBillingContractAdmin(admin.ModelAdmin):
+class OrganizationBillingContractAdmin(_FinanceActionPermissionMixin, admin.ModelAdmin):
     list_display = (
         "organization",
         "plan_display_name",
@@ -719,6 +779,12 @@ class OrganizationBillingContractAdmin(admin.ModelAdmin):
     readonly_fields = ("created_at", "updated_at", "updated_by")
     inlines = (ScopedCreditGrantInline, CustomContractInvoiceInline)
     actions = (
+        "action_apply_startup_preset",
+        "action_refill_scoped_credits",
+        "action_pause_contracts",
+        "action_activate_contracts",
+    )
+    finance_actions = (
         "action_apply_startup_preset",
         "action_refill_scoped_credits",
         "action_pause_contracts",
@@ -823,22 +889,37 @@ class OrganizationBillingContractAdmin(admin.ModelAdmin):
             deleted_obj.delete()
         formset.save_m2m()
 
-    @admin.action(description="Apply Startup Plan ($1,000/mo · Observe + Evals · 12 mo)")
+    @admin.action(
+        description="Apply Startup Plan ($1,000/mo · Observe + Evals · 12 mo)",
+        permissions=("change",),
+    )
     def action_apply_startup_preset(self, request, queryset):
+        self._assert_finance_action_permission(request, "action_apply_startup_preset")
         from .services.scoped_credits import apply_startup_plan_preset
 
         count = 0
         for contract in queryset.select_related("organization"):
             apply_startup_plan_preset(contract.organization, actor=request.user)
             count += 1
+        logger.info(
+            "admin_billing_action",
+            action="action_apply_startup_preset",
+            actor_id=str(getattr(request.user, "pk", "")),
+            actor_email=getattr(request.user, "email", ""),
+            count=count,
+        )
         self.message_user(
             request,
             f"Applied Startup Plan preset ($1,000/mo Observe + Evaluate · 12 mo) to {count} contract(s).",
             level=messages.SUCCESS,
         )
 
-    @admin.action(description="Refill due monthly scoped credits now")
+    @admin.action(
+        description="Refill due monthly scoped credits now",
+        permissions=("change",),
+    )
     def action_refill_scoped_credits(self, request, queryset):
+        self._assert_finance_action_permission(request, "action_refill_scoped_credits")
         from .services.scoped_credits import refill_monthly_scoped_credits
 
         refilled = 0
@@ -850,18 +931,37 @@ class OrganizationBillingContractAdmin(admin.ModelAdmin):
                     refilled += 1
                 else:
                     skipped += 1
+        logger.info(
+            "admin_billing_action",
+            action="action_refill_scoped_credits",
+            actor_id=str(getattr(request.user, "pk", "")),
+            actor_email=getattr(request.user, "email", ""),
+            refilled=refilled,
+            skipped=skipped,
+        )
         self.message_user(
             request,
             f"Scoped credit refill complete: {refilled} refilled, {skipped} skipped.",
             level=messages.SUCCESS,
         )
 
-    @admin.action(description="Pause selected billing contracts")
+    @admin.action(
+        description="Pause selected billing contracts",
+        permissions=("change",),
+    )
     def action_pause_contracts(self, request, queryset):
+        self._assert_finance_action_permission(request, "action_pause_contracts")
         updated = queryset.update(
             status=ContractStatusChoices.PAUSED,
             updated_by=request.user,
             updated_at=timezone.now(),
+        )
+        logger.info(
+            "admin_billing_action",
+            action="action_pause_contracts",
+            actor_id=str(getattr(request.user, "pk", "")),
+            actor_email=getattr(request.user, "email", ""),
+            count=updated,
         )
         self.message_user(
             request,
@@ -869,12 +969,23 @@ class OrganizationBillingContractAdmin(admin.ModelAdmin):
             level=messages.SUCCESS,
         )
 
-    @admin.action(description="Activate selected billing contracts")
+    @admin.action(
+        description="Activate selected billing contracts",
+        permissions=("change",),
+    )
     def action_activate_contracts(self, request, queryset):
+        self._assert_finance_action_permission(request, "action_activate_contracts")
         updated = queryset.update(
             status=ContractStatusChoices.ACTIVE,
             updated_by=request.user,
             updated_at=timezone.now(),
+        )
+        logger.info(
+            "admin_billing_action",
+            action="action_activate_contracts",
+            actor_id=str(getattr(request.user, "pk", "")),
+            actor_email=getattr(request.user, "email", ""),
+            count=updated,
         )
         self.message_user(
             request,
@@ -884,7 +995,7 @@ class OrganizationBillingContractAdmin(admin.ModelAdmin):
 
 
 @admin.register(ScopedCreditGrant)
-class ScopedCreditGrantAdmin(admin.ModelAdmin):
+class ScopedCreditGrantAdmin(_FinanceActionPermissionMixin, admin.ModelAdmin):
     form = ScopedCreditGrantAdminForm
     list_display = (
         "organization",
@@ -903,6 +1014,7 @@ class ScopedCreditGrantAdmin(admin.ModelAdmin):
     readonly_fields = ("months_granted", "last_refilled_at", "created_by", "created_at", "updated_at")
     inlines = (ScopedCreditLedgerEntryInline,)
     actions = ("action_refill_monthly_credits",)
+    finance_actions = ("action_refill_monthly_credits",)
 
     @admin.display(description="Eligible Categories")
     def eligible_categories_display(self, obj):
@@ -948,8 +1060,12 @@ class ScopedCreditGrantAdmin(admin.ModelAdmin):
                     },
                 )
 
-    @admin.action(description="Refill monthly credits now")
+    @admin.action(
+        description="Refill monthly credits now",
+        permissions=("change",),
+    )
     def action_refill_monthly_credits(self, request, queryset):
+        self._assert_finance_action_permission(request, "action_refill_monthly_credits")
         from .services.scoped_credits import refill_monthly_scoped_credits
 
         refilled = 0
@@ -960,6 +1076,14 @@ class ScopedCreditGrantAdmin(admin.ModelAdmin):
                 refilled += 1
             else:
                 skipped += 1
+        logger.info(
+            "admin_billing_action",
+            action="action_refill_monthly_credits",
+            actor_id=str(getattr(request.user, "pk", "")),
+            actor_email=getattr(request.user, "email", ""),
+            refilled=refilled,
+            skipped=skipped,
+        )
         self.message_user(
             request,
             f"Refilled {refilled} grant(s); {skipped} skipped.",
@@ -968,7 +1092,7 @@ class ScopedCreditGrantAdmin(admin.ModelAdmin):
 
 
 @admin.register(CustomContractInvoice)
-class CustomContractInvoiceAdmin(admin.ModelAdmin):
+class CustomContractInvoiceAdmin(_FinanceActionPermissionMixin, admin.ModelAdmin):
     list_display = (
         "invoice_number",
         "organization",
@@ -992,15 +1116,27 @@ class CustomContractInvoiceAdmin(admin.ModelAdmin):
     )
     readonly_fields = ("paid_at", "recorded_by", "created_at", "updated_at")
     actions = ("action_mark_paid_and_activate",)
+    finance_actions = ("action_mark_paid_and_activate",)
 
-    @admin.action(description="Mark Mercury Bank Transfer / Invoice Paid & Activate")
+    @admin.action(
+        description="Mark Mercury Bank Transfer / Invoice Paid & Activate",
+        permissions=("change",),
+    )
     def action_mark_paid_and_activate(self, request, queryset):
+        self._assert_finance_action_permission(request, "action_mark_paid_and_activate")
         from .services.scoped_credits import mark_contract_invoice_paid
 
         marked = 0
         for inv in queryset.select_related("contract", "organization"):
             mark_contract_invoice_paid(inv, actor=request.user)
             marked += 1
+        logger.info(
+            "admin_billing_action",
+            action="action_mark_paid_and_activate",
+            actor_id=str(getattr(request.user, "pk", "")),
+            actor_email=getattr(request.user, "email", ""),
+            count=marked,
+        )
         self.message_user(
             request,
             f"Marked {marked} invoice(s) Paid, activated parent contract(s), and triggered due scoped-credit refills.",

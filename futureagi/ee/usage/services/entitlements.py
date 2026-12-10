@@ -271,21 +271,29 @@ class Entitlements:
 
         data_type: 'traces', 'gateway_logs', 'eval_results', 'sim_recordings'
         (or 'simulation_recordings').
-        Checks per-org ``OrganizationRetentionPolicy`` first, then falls back to
+        On Cloud deployments, billed ``PlanEntitlement`` overrides written by
+        ``ee.cloud`` are authoritative (never bypassed by unbilled local
+        ``OrganizationRetentionPolicy`` rows). On self-hosted EE, checks
+        plan-clamped ``OrganizationRetentionPolicy`` first, then falls back to
         ``PlanEntitlement`` / plan config. Returns -1 for unlimited retention.
         """
-        try:
-            from ee.usage.services.retention_policy import get_effective_retention_days
+        from django.apps import apps
 
-            policy_days = get_effective_retention_days(str(org_id), data_type)
-            if policy_days is not None:
-                return policy_days
-        except Exception:
-            logger.warning(
-                "retention_policy_lookup_failed",
-                org_id=str(org_id),
-                data_type=data_type,
-            )
+        if not apps.is_installed("ee.cloud.control_plane"):
+            try:
+                from ee.usage.services.retention_policy import (
+                    get_effective_retention_days,
+                )
+
+                policy_days = get_effective_retention_days(str(org_id), data_type)
+                if policy_days is not None:
+                    return policy_days
+            except Exception:
+                logger.warning(
+                    "retention_policy_lookup_failed",
+                    org_id=str(org_id),
+                    data_type=data_type,
+                )
 
         feature_key = f"retention_{data_type}_days"
         days = (

@@ -216,7 +216,6 @@ urlpatterns = [
 ]
 
 if has_ee("ee.usage"):
-    urlpatterns += [path("usage/", include("ee.usage.urls"))]
     from tfc.deployment_telemetry.config import is_cloud_deployment
 
     if is_cloud_deployment():
@@ -230,6 +229,9 @@ if has_ee("ee.usage"):
 
         try:
             if apps.is_installed("ee.cloud.control_plane"):
+                # Mount billed ee.cloud.urls BEFORE ee.usage.urls so cloud
+                # billing routes (including usage/v2/retention/*) are never
+                # shadowed by self-hosted fallback views in ee.usage.urls.
                 urlpatterns += [
                     path("usage/", include("ee.cloud.urls")),
                     path(
@@ -250,6 +252,8 @@ if has_ee("ee.usage"):
             structlog.get_logger(__name__).warning(
                 "cloud_url_mount_skipped", exc_info=True
             )
+
+    urlpatterns += [path("usage/", include("ee.usage.urls"))]
 
 urlpatterns += static(settings.STATIC_URL, document_root=settings.STATIC_ROOT)
 

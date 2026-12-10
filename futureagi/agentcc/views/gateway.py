@@ -162,6 +162,33 @@ from agentcc.services.url_safety import ensure_provider_base_url_allowed
 from agentcc.views.event_stream import EventStreamResponse
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
+from agentcc.serializers.provider_credential import AWS_KEY_NAMES, aws_key_pair_error, extra_config_type_error, holds_aws_key_pair, validated_service_account_json
+from agentcc.services.config_push import kept_extra_config_secrets
+from agentcc.services.credential_manager import secret_keys_in
+from agentcc.services.outbound_settings import Lookups, guardrail_settings_error
+from agentcc.serializers.provider_credential import changes_destination, sends_new_aws_key_id
+from agentcc.services.credential_manager import SECRET_CREDENTIAL_FIELDS
+
+
+_VERTEX_MULTI_REGION_LOCATIONS = frozenset({"eu", "us"})
+
+def _invalid_threshold_field(guardrail_config):
+    """The threshold field of an update-guardrail payload outside 0..1, if any.
+
+    A guardrail's confidence threshold is a score from 0 to 1. A value such as
+    50 (meant as 50%) would never trigger, and the policy API refuses it.
+    """
+    for field in ("threshold", "confidence_threshold"):
+        if field not in guardrail_config or guardrail_config[field] is None:
+            continue
+        value = guardrail_config[field]
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not 0 <= value <= 1
+        ):
+            return field
+    return None
 
 logger = structlog.get_logger(__name__)
 
@@ -1356,6 +1383,13 @@ class AgentccGatewayViewSet(GatewayAdminActionsMixin, ViewSet):
             provider_config = request.validated_data.get("config")
             if not provider_name or not provider_config:
                 return self._gm.bad_request("name and config are required")
+            lookup = {
+                "organization": org,
+                "provider_name": provider_name,
+                "deleted": False,
+            }
+            providers = AgentccProviderCredential.no_workspace_objects.filter(**lookup)
+            limit_errors = GatewayProviderUpdateRequestSerializer.limit_errors
             credential_fields = (
                 "api_secret",
                 "access_key",
@@ -1647,6 +1681,25 @@ class AgentccGatewayViewSet(GatewayAdminActionsMixin, ViewSet):
                 # Any other secret-named entry, which the push never sends,
                 # stays in extra_config as it was. Every other entry the body
                 # leaves out is dropped, as update-provider always did.
+                moves = cred is not None and changes_destination(
+                    cred,
+                    {
+                        "base_url": defaults["base_url"],
+                        "api_format": defaults["api_format"],
+                        "extra_config": defaults["extra_config"],
+                    },
+                )
+                sends_secret = any(
+                    field in SECRET_CREDENTIAL_FIELDS for field in new_cred_values
+                )
+                aws_only = all(
+                    field in AWS_KEY_NAMES
+                    for field in new_cred_values
+                    if field in SECRET_CREDENTIAL_FIELDS
+                )
+                merges = not sends_secret or (
+                    aws_only and not sends_new_aws_key_id(new_cred_values)
+                )
                 migrated = {}
                 if not moves and merges and cred is not None:
                     migrated, kept = kept_extra_config_secrets(
@@ -1960,7 +2013,7 @@ class AgentccGatewayViewSet(GatewayAdminActionsMixin, ViewSet):
                         }
                     )
 
-                guardrails[field] = rules
+                guardrails["rules"] = rules
                 guardrails.setdefault("checks", {})
                 cfg.guardrails = guardrails
 

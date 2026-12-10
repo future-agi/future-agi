@@ -1124,3 +1124,24 @@ ACCOUNTS_ERROR_RESPONSES = {
     404: AccountsErrorResponseSerializer,
     500: AccountsErrorResponseSerializer,
 }
+
+
+class AccountsPaginatedUserResponseSerializer(serializers.Serializer):
+    count = serializers.IntegerField()
+    next = serializers.CharField(allow_null=True)
+    previous = serializers.CharField(allow_null=True)
+    results = AccountUserItemResponseSerializer(many=True)
+    total_pages = serializers.IntegerField()
+    current_page = serializers.IntegerField()
+    total_queries = serializers.IntegerField(required=False)
+
+
+class AppsmithUserCreateResponseSerializer(serializers.Serializer):
+    email = serializers.EmailField()
+    password = serializers.CharField()
+    organization_name = serializers.CharField()
+    send_credential = serializers.BooleanField()
+
+
+class AppsmithPasswordUpdateResponseSerializer(serializers.Serializer):
+    password = serializers.CharField()

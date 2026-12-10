@@ -12,6 +12,7 @@ from pydantic import Field
 
 from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.registry import register_tool
+from uuid import UUID
 
 logger = structlog.get_logger(__name__)
 

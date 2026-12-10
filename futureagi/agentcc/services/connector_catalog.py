@@ -2740,6 +2740,129 @@ def edit_part_values(
     }
 
 
+_CONNECTION_SCOPE_TO_CREDENTIAL_MODE: dict[str, str] = {
+    "personal": "per_user",
+    "workspace": "shared",
+}
+_CREDENTIAL_MODE_TO_CONNECTION_SCOPE: dict[str, str] = {
+    "per_user": "personal",
+    "shared": "workspace",
+}
+
+
+def update_connection_scope(
+    org: Organization,
+    app_id: str,
+    *,
+    connection_scope: str,
+    actor: User,
+) -> dict:
+    """Switch a connected app's credential mode between Personal (``per_user``)
+    and Workspace (``shared``) inside the caller's organization.
+
+    Security invariants:
+    - Requires an organization gateway admin (Owner/Admin, enforced by view
+      AND double-checked here via ``permissions.may_change_gateway``).
+    - Scoped strictly to ``org``; never touches other tenants or promotes a
+      private per-user credential into a shared credential.
+    """
+    from agentcc.mcp_release_gates import require_catalog_connect
+
+    require_catalog_connect()
+    if not permissions.may_change_gateway(actor, org):
+        raise ConnectorForbidden(
+            "forbidden",
+            "Changing a connector's connection scope requires organization Owner or Admin access.",
+        )
+
+    scope_norm = str(connection_scope or "").strip().lower()
+    target_mode = _CONNECTION_SCOPE_TO_CREDENTIAL_MODE.get(scope_norm)
+    if target_mode is None:
+        raise ConnectorInvalid(
+            "invalid_connection_scope",
+            "connection_scope must be 'personal' or 'workspace'.",
+        )
+
+    entry = load_bundle().apps.get(app_id)
+    if entry is None:
+        raise ConnectorNotFound(APP_NOT_FOUND, "No such app in the connector catalog.")
+    if not mcp_features.app_visible(app_id, entry.card):
+        raise ConnectorNotFound("not_found", "Not found.")
+
+    active = _active_mcp(org)
+    server_ids = sorted(
+        sid for sid, held in _servers(active).items() if _catalog_app(held) == app_id
+    )
+    if not server_ids:
+        raise ConnectorNotFound(
+            NOT_ADDED, f"{app_id} is not added to this organization."
+        )
+    server_id = server_ids[0]
+    held = _servers(active)[server_id]
+    current_cred = held.get("credential")
+    current_mode = (
+        current_cred.get("mode") if isinstance(current_cred, dict) else None
+    ) or "none"
+    if current_mode == "none":
+        raise ConnectorInvalid(
+            "credential_mode_not_applicable",
+            f"{app_id} does not use a scoped credential and cannot switch between Personal and Workspace scope.",
+        )
+
+    def updater(config: AgentccOrgConfig) -> None:
+        require_catalog_connect()
+        mcp = copy.deepcopy(config.mcp) if isinstance(config.mcp, dict) else {}
+        servers = _servers(mcp)
+        current = servers.get(server_id)
+        if current is None or _catalog_app(current) != app_id:
+            raise ConnectorNotFound(
+                NOT_ADDED, f"{app_id} is not added to this organization."
+            )
+        cred = dict(current.get("credential") or {})
+        if (cred.get("mode") or "none") == "none":
+            raise ConnectorInvalid(
+                "credential_mode_not_applicable",
+                f"{app_id} does not use a scoped credential.",
+            )
+        cred["mode"] = target_mode
+        if target_mode == "per_user":
+            # org_config forbids credential.kind on non-shared credentials.
+            cred.pop("kind", None)
+        current["credential"] = cred
+        mcp["servers"] = {**servers, server_id: current}
+        config.mcp = mcp
+
+    with mcp_credentials.vault_write():
+        config, warnings = write_config_version_with(
+            org,
+            updater,
+            description=(
+                f"Update connection scope of connector {app_id} ({server_id}) "
+                f"to {scope_norm} (credential_mode={target_mode})"
+            ),
+            user=actor,
+        )
+
+    logger.info(
+        "connector_connection_scope_updated",
+        org_id=str(org.pk),
+        app_id=app_id,
+        server_id=server_id,
+        connection_scope=scope_norm,
+        credential_mode=target_mode,
+        version=config.version,
+        actor_id=str(actor.pk),
+    )
+    return {
+        "app": app_id,
+        "server_id": server_id,
+        "connection_scope": scope_norm,
+        "credential_mode": target_mode,
+        "version": config.version,
+        **_gateway_write_result(warnings),
+    }
+
+
 def replace_credentials(
     org: Organization,
     app_id: str,

@@ -239,7 +239,7 @@ class ObserveTraceListQueryBuilderV2(TraceListQueryBuilderV2):
                     WHERE is_deleted = 0
                 ) AS live
                 GROUP BY project_id, trace_id
-                HAVING countIf({root_condition}) > 0{sim_having}
+                HAVING countIf({root_condition}) > 0
             ) AS usage_roots
             WHERE {predicate or "1 = 1"}
         """

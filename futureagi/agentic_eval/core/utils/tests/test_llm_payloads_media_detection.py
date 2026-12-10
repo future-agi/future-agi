@@ -1,14 +1,24 @@
 """Media URL detection must not send video bytes to the image decoder."""
 
+import io
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
+from PIL import Image
 
 from agentic_eval.core.utils import functions, llm_payloads
 from agentic_eval.core_evals.fi_utils.exceptions import MediaNotAccessibleError
 
 _MP4_HEADER = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom"
-_PNG_HEADER = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" + b"\x00" * 16
+
+
+def _make_tiny_png() -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", (1, 1), color=(255, 0, 0)).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+_PNG_HEADER = _make_tiny_png()
 
 
 @pytest.fixture
@@ -17,9 +27,22 @@ def media_io(monkeypatch):
     response.__enter__.return_value = response
     response.__exit__.return_value = False
     response.status_code = 200
-    fetch = Mock(return_value=response)
-    download_image = Mock(return_value=b"image-bytes")
-    monkeypatch.setattr(functions.requests, "get", fetch)
+    response.content = b""
+    response.headers = {}
+
+    def _fake_safe_fetch(url, **kwargs):
+        chunks = list(response.iter_content.return_value or [])
+        body = b"".join(chunks) if chunks else response.content
+        response.content = body
+        continue_cb = kwargs.get("continue_after_sniff")
+        sniff_limit = kwargs.get("sniff_limit")
+        if continue_cb is not None and sniff_limit is not None:
+            continue_cb(response.status_code, response.headers, body[:sniff_limit])
+        return response
+
+    fetch = Mock(side_effect=_fake_safe_fetch)
+    download_image = Mock(return_value=_PNG_HEADER)
+    monkeypatch.setattr(functions, "safe_fetch", fetch)
     monkeypatch.setattr(llm_payloads, "download_image_from_url", download_image)
     return response, fetch, download_image
 
@@ -51,7 +74,9 @@ def test_mp4_url_is_sniffed_and_kept_as_text(media_io, url, body, content_type):
 
     assert llm_payloads.detect_and_build_media_blocks(inputs, ["clip"]) == ([], {})
 
-    fetch.assert_called_once_with(url, timeout=100, stream=True)
+    fetch.assert_called_once()
+    assert fetch.call_args.args[0] == url
+    assert fetch.call_args.kwargs.get("method") == "GET"
     download_image.assert_not_called()
     assert inputs == {"clip": url}
 
@@ -68,8 +93,10 @@ def test_mp4_extension_does_not_override_sniffed_image(media_io):
 
     assert modalities == {"picture": "image"}
     assert [block["type"] for block in blocks] == ["text", "image_url", "text"]
-    fetch.assert_called_once_with(url, timeout=100, stream=True)
-    download_image.assert_called_once_with(url)
+    # Single validated response: sniffed and inlined without a second GET (no TOCTOU).
+    fetch.assert_called_once()
+    assert fetch.call_args.args[0] == url
+    download_image.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -97,7 +124,8 @@ def test_unreachable_mp4_url_still_reports_inaccessible_media(media_io):
     with pytest.raises(MediaNotAccessibleError):
         llm_payloads.detect_and_build_media_blocks({"clip": url}, ["clip"])
 
-    fetch.assert_called_once_with(url, timeout=100, stream=True)
+    fetch.assert_called_once()
+    assert fetch.call_args.args[0] == url
     download_image.assert_not_called()
 
 
@@ -110,7 +138,8 @@ def test_non_video_unsupported_file_still_reports_inaccessible_media(media_io):
     with pytest.raises(MediaNotAccessibleError):
         llm_payloads.detect_and_build_media_blocks({"file": url}, ["file"])
 
-    fetch.assert_called_once_with(url, timeout=100, stream=True)
+    fetch.assert_called_once()
+    assert fetch.call_args.args[0] == url
     download_image.assert_not_called()
 
 
@@ -374,5 +403,6 @@ def test_video_url_reaches_eval_judge_as_text(
     assert user_message["role"] == "user"
     assert isinstance(user_message["content"], str)
     assert f"<clip>{url}</clip>" in user_message["content"]
-    fetch.assert_called_once_with(url, timeout=100, stream=True)
+    fetch.assert_called_once()
+    assert fetch.call_args.args[0] == url
     download_image.assert_not_called()

@@ -17,6 +17,7 @@ import { enqueueSnackbar } from "notistack";
 
 import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
+import { HOST_API } from "src/config-global";
 import {
   OAUTH_SUBSCRIPTION_PROVIDERS,
   oauthProviderMetaFor,
@@ -163,11 +164,11 @@ export default function AddPoolAccountDialog({
     }
   }, [open, providerId, savedClientConfig?.client_id]);
 
-  const origin =
-    typeof window !== "undefined"
-      ? window.location.origin
-      : "http://127.0.0.1:4300";
-  const callbackUri = `${origin}/agentcc/account-pools/oauth/callback`;
+  const apiBase = String(
+    HOST_API ||
+      (typeof window !== "undefined" ? window.location.origin : ""),
+  ).replace(/\/+$/, "");
+  const callbackUri = `${apiBase}/agentcc/account-pools/oauth/callback`;
   const cliCommand =
     selectedProviderMeta.cliCommand ||
     `omega auth login ${selectedProviderMeta.id}`;

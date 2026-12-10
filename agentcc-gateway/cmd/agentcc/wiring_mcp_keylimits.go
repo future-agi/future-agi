@@ -20,18 +20,21 @@ func initMCPKeyLimits(d *wiringDeps, deps *mcp.Deps) error {
 		return nil
 	}
 	deps.KeyLimits = &mcpKeyLimitsHolder{
-		keys:  d.keyStore,
-		spend: d.keyScopeSpend,
+		keys:     d.keyStore,
+		spend:    d.keyScopeSpend,
+		inFlight: make(map[string]int64),
 	}
 	return nil
 }
 
 type mcpKeyLimitsHolder struct {
-	keys  *auth.KeyStore
-	spend *ks.Spend
+	keys     *auth.KeyStore
+	spend    *ks.Spend
+	mu       sync.Mutex
+	inFlight map[string]int64 // orgID+"\x00"+keyID -> reserved micros currently in flight
 }
 
-func (h *mcpKeyLimitsHolder) Hold(cc *mcp.CallContext, _ int64) (mcp.BudgetHold, *mcp.Denial) {
+func (h *mcpKeyLimitsHolder) Hold(cc *mcp.CallContext, micros int64) (mcp.BudgetHold, *mcp.Denial) {
 	keyID := cc.Principal.KeyID
 	if keyID == "" {
 		return mcpNoHold{}, nil
@@ -50,24 +53,63 @@ func (h *mcpKeyLimitsHolder) Hold(cc *mcp.CallContext, _ int64) (mcp.BudgetHold,
 	if orgID == "" {
 		orgID = cc.Principal.OrgID
 	}
-	spent := h.spend.Spent(orgID, key.ID, b, now)
-	if b.Exhausted(spent) {
-		return nil, apiErrorToMCPDenial(ks.ErrBudgetExhausted(key.ID, b, spent, now))
+	if micros < 0 {
+		micros = 0
 	}
+	inflightKey := orgID + "\x00" + key.ID
+
+	// Atomically check spent + in-flight reservations and reserve micros under h.mu
+	// so concurrent calls cannot all pass the check and overshoot the key's budget.
+	h.mu.Lock()
+	if h.inFlight == nil {
+		h.inFlight = make(map[string]int64)
+	}
+	spent := h.spend.Spent(orgID, key.ID, b, now)
+	reserved := h.inFlight[inflightKey]
+	effective := spent
+	if spent != ks.SpentUnreadable {
+		effective = spent + reserved
+	}
+	if b.Exhausted(effective) || (micros > 0 && effective != ks.SpentUnreadable && effective+micros > b.LimitMicros) {
+		h.mu.Unlock()
+		return nil, apiErrorToMCPDenial(ks.ErrBudgetExhausted(key.ID, b, effective, now))
+	}
+	h.inFlight[inflightKey] = reserved + micros
+	h.mu.Unlock()
+
 	return &mcpKeyLimitsHold{
-		spend:  h.spend,
-		orgID:  orgID,
-		keyID:  key.ID,
-		budget: b,
+		holder:         h,
+		inflightKey:    inflightKey,
+		reservedMicros: micros,
+		spend:          h.spend,
+		orgID:          orgID,
+		keyID:          key.ID,
+		budget:         b,
 	}, nil
 }
 
+func (h *mcpKeyLimitsHolder) releaseInFlight(inflightKey string, micros int64) {
+	if h == nil || micros <= 0 {
+		return
+	}
+	h.mu.Lock()
+	if cur := h.inFlight[inflightKey] - micros; cur > 0 {
+		h.inFlight[inflightKey] = cur
+	} else {
+		delete(h.inFlight, inflightKey)
+	}
+	h.mu.Unlock()
+}
+
 type mcpKeyLimitsHold struct {
-	once   sync.Once
-	spend  *ks.Spend
-	orgID  string
-	keyID  string
-	budget ks.Budget
+	once           sync.Once
+	holder         *mcpKeyLimitsHolder
+	inflightKey    string
+	reservedMicros int64
+	spend          *ks.Spend
+	orgID          string
+	keyID          string
+	budget         ks.Budget
 }
 
 func (h *mcpKeyLimitsHold) Settle(billedMicros int64) {
@@ -75,9 +117,12 @@ func (h *mcpKeyLimitsHold) Settle(billedMicros int64) {
 		if billedMicros > 0 {
 			h.spend.Record(h.orgID, h.keyID, h.budget, billedMicros, time.Now())
 		}
+		h.holder.releaseInFlight(h.inflightKey, h.reservedMicros)
 	})
 }
 
 func (h *mcpKeyLimitsHold) Void() {
-	h.once.Do(func() {})
+	h.once.Do(func() {
+		h.holder.releaseInFlight(h.inflightKey, h.reservedMicros)
+	})
 }

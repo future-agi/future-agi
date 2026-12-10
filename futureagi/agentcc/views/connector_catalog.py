@@ -775,6 +775,54 @@ class ConnectorPartValuesView(_CatalogView):
         return self._written(result)
 
 
+class ConnectorConnectionScopeRequestSerializer(serializers.Serializer):
+    connection_scope = serializers.ChoiceField(choices=["personal", "workspace"])
+
+
+class ConnectorConnectionScopeResultSerializer(serializers.Serializer):
+    app = serializers.CharField()
+    server_id = serializers.CharField()
+    connection_scope = serializers.ChoiceField(choices=["personal", "workspace"])
+    credential_mode = serializers.ChoiceField(choices=["per_user", "shared"])
+    version = serializers.IntegerField()
+    gateway_synced = serializers.BooleanField()
+    gateway_warning = serializers.CharField(required=False)
+
+
+class ConnectorConnectionScopeResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = ConnectorConnectionScopeResultSerializer()
+
+
+class ConnectorConnectionScopeView(_CatalogView):
+    """PATCH ``/agentcc/connectors/apps/<app_id>/connection/`` — switch a
+    connected app between Personal (``per_user``) and Workspace (``shared``) scope.
+    """
+
+    write_methods = frozenset({"PATCH"})
+
+    @validated_request(
+        request_serializer=ConnectorConnectionScopeRequestSerializer,
+        responses={200: ConnectorConnectionScopeResponseSerializer, **_ERRORS},
+        request_methods=["PATCH"],
+        reject_unknown_fields=True,
+    )
+    def patch(self, request, app_id):
+        org = getattr(request, "organization", None)
+        if org is None:
+            return self._no_org()
+        try:
+            result = catalog.update_connection_scope(
+                org,
+                app_id,
+                connection_scope=request.validated_data["connection_scope"],
+                actor=request.user,
+            )
+        except (catalog.ConnectorCatalogError, OrgConfigRejected) as e:
+            return self._refused(e)
+        return self._written(result)
+
+
 class ConnectorToolRouterQuerySerializer(serializers.Serializer):
     q = serializers.CharField(max_length=256, required=True)
     top_k = serializers.IntegerField(min_value=1, max_value=50, required=False, default=8)

@@ -30,6 +30,10 @@ class SaveMemoryTool(BaseTool):
         if denied is not None:
             return denied
 
+        from ee.falcon_ai.memory_access import (
+            SHARED_MEMORY_WRITE_DENIED,
+            can_change_shared_memory,
+        )
         from ee.falcon_ai.models import FalconMemory
 
         if not can_change_shared_memory(context.user, context.workspace):

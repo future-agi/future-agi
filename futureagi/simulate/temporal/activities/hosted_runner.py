@@ -41,6 +41,11 @@ from simulate.temporal.types.hosted_runner import (
 )
 from tfc.ee_loader import is_cloud_env
 
+
+_SECRET_ENV_SETTING_NAMES = frozenset({"LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"})
+
+_SECRET_ENV_PASSTHROUGH_NAMES = _SECRET_ENV_SETTING_NAMES
+
 logger = structlog.get_logger(__name__)
 
 # Per-worker cap on concurrent child processes. Real capacity tuning (weighted
@@ -76,6 +81,61 @@ def _customer_provider_env_keys() -> frozenset[str]:
     return frozenset(
         p["api_key_env"] for p in _PROVIDER_PROFILES.values() if p.get("api_key_env")
     ) | {"VAPI_PUBLIC_API_KEY"}
+
+
+_SIMULATOR_GOOGLE_SHARED_WARNING = {"logged": False}
+
+def _credential_file_digest(path: str) -> str | None:
+    """sha256 of a credential file's bytes, or None when it cannot be read or
+    is empty. An empty file (the Compose /dev/null mount when no Google
+    credential is configured) is no credential, so it never counts as shared.
+    The OSError is dropped unlogged: its text carries the path."""
+    try:
+        with open(path, "rb") as handle:
+            content = handle.read()
+    except OSError:
+        return None
+    if not content:
+        return None
+    return hashlib.sha256(content).hexdigest()
+
+def _refuse_unlisted_secret_env_setting(ref: dict[str, Any]) -> None:
+    """Refuse a manager:"setting" ref whose setting is not on the allowlist.
+
+    A ref for a customer provider key is left to the customer-key rule in
+    _resolve_voice_secret_env, which refuses it before any setting is read.
+    """
+    if str(ref.get("key") or "") in _customer_provider_env_keys():
+        return
+    name = ref.get("setting")
+    if isinstance(name, str) and name in _SECRET_ENV_SETTING_NAMES:
+        return
+    label = repr(name) if isinstance(name, str) else type(name).__name__
+    raise ApplicationError(
+        f"secret_env ref setting {label} is not a setting the child may receive",
+        type="secret_env_source_refused",
+        non_retryable=True,
+    )
+
+def _refuse_unlisted_secret_env_passthrough(ref: dict[str, Any]) -> None:
+    """Refuse an env-passthrough ref whose source is not on the allowlist.
+
+    The name checked is the one the env-passthrough branch of
+    _resolve_voice_secret_env reads: ``source``, or ``key`` when no source is
+    given. A ref for a customer provider key is left to the customer-key rule
+    there, which refuses it before any worker env var is read.
+    """
+    if str(ref.get("key") or "") in _customer_provider_env_keys():
+        return
+    name = ref.get("source") or ref.get("key")
+    if isinstance(name, str) and name in _SECRET_ENV_PASSTHROUGH_NAMES:
+        return
+    label = repr(name) if isinstance(name, str) else type(name).__name__
+    raise ApplicationError(
+        f"secret_env ref source {label} is not a worker env var the child may receive",
+        type="secret_env_source_refused",
+        non_retryable=True,
+    )
 
 
 _CHILD_SLOT_HEARTBEAT_SECONDS = float(
@@ -598,6 +658,85 @@ def _is_backend_only_secret(name: str) -> bool:
     )
 
 
+_SIMULATOR_GOOGLE_ENV_OVERLAY = (
+    (
+        "HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS",
+        "GOOGLE_APPLICATION_CREDENTIALS",
+    ),
+    ("HOSTED_SIMULATOR_GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_PROJECT"),
+    ("HOSTED_SIMULATOR_GOOGLE_CLOUD_LOCATION", "GOOGLE_CLOUD_LOCATION"),
+    ("HOSTED_SIMULATOR_GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_GENAI_USE_VERTEXAI"),
+)
+
+def _warn_if_simulator_google_shared(worker_env: dict[str, str]) -> None:
+    """Log once per process when the child would get the runner's own Google
+    credential: both credential names are set and their files hold the same
+    bytes. GOOGLE_CLOUD_PROJECT joins the shared list when the two project
+    values are also equal and non-empty. The log carries setting NAMES only,
+    never a path, file content, digest or project id. The runner's own
+    GOOGLE_* values are read here for this comparison only, never copied."""
+    if _SIMULATOR_GOOGLE_SHARED_WARNING["logged"]:
+        return
+    simulator_path = worker_env.get("HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS")
+    runner_path = worker_env.get("GOOGLE_APPLICATION_CREDENTIALS")
+    if not simulator_path or not runner_path:
+        return
+    simulator_digest = _credential_file_digest(simulator_path)
+    if simulator_digest is None:
+        return
+    if simulator_digest != _credential_file_digest(runner_path):
+        return
+    shared = ["GOOGLE_APPLICATION_CREDENTIALS"]
+    simulator_project = worker_env.get("HOSTED_SIMULATOR_GOOGLE_CLOUD_PROJECT")
+    runner_project = worker_env.get("GOOGLE_CLOUD_PROJECT")
+    if simulator_project and simulator_project == runner_project:
+        shared.append("GOOGLE_CLOUD_PROJECT")
+    _SIMULATOR_GOOGLE_SHARED_WARNING["logged"] = True
+    logger.warning(
+        "hosted_simulator_google_credentials_shared",
+        shared_settings=shared,
+        detail=(
+            "The simulated caller uses the runner's own Google credential. "
+            "Separation needs HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS "
+            "(and HOSTED_SIMULATOR_GOOGLE_CLOUD_PROJECT) set to a credential "
+            "distinct from the runner's."
+        ),
+    )
+
+def _refuse_denied_secret_env_sources(job: dict[str, Any]) -> None:
+    """Refuse any ``metadata.secret_env`` ref that would read a denied name.
+
+    A provider_credentials ref reads only its own credential row. Every other
+    manager (env passthrough, setting, or one added later) reads the worker's
+    own environment or settings, so a ref whose key, source or setting is a
+    denied name or prefix would hand the child a backend-only value that
+    _child_environment never inherits. A setting ref must also name a setting on
+    _SECRET_ENV_SETTING_NAMES, because other settings (DATABASES, CACHES,
+    CLICKHOUSE, ...) hold backend logins under names no denylist covers. Any
+    other ref (manager "env", missing or unknown) is an env passthrough and
+    must name a worker env var on _SECRET_ENV_PASSTHROUGH_NAMES, because the
+    worker env holds cloud and store logins under names no denylist covers
+    either. The whole list is checked before any ref resolves, and the named
+    value is never read.
+    """
+    for ref in (job.get("metadata") or {}).get("secret_env") or []:
+        if ref.get("manager") == "provider_credentials":
+            continue
+        for attr in ("key", "source", "setting"):
+            name = ref.get(attr)
+            if name and _is_backend_only_secret(str(name)):
+                raise ApplicationError(
+                    f"secret_env ref {attr} {str(name)!r} names a backend-only "
+                    "value the child may not receive",
+                    type="secret_env_source_refused",
+                    non_retryable=True,
+                )
+        if ref.get("manager") == "setting":
+            _refuse_unlisted_secret_env_setting(ref)
+        else:
+            _refuse_unlisted_secret_env_passthrough(ref)
+
+
 def _secret_ref_origin(ref: dict[str, Any], scope: str) -> tuple[str, str, str]:
     """Describe the exact lookup, not the (possibly aliased) destination name."""
     manager = str(ref.get("manager") or "")
@@ -713,7 +852,8 @@ def _child_environment(
 ) -> dict[str, str]:
     # Start empty except for reviewed runtime names. Unknown worker names,
     # backend credentials and unsafe code-execution toggles are not inherited.
-    env = {k: v for k, v in os.environ.items() if k in _CHILD_ENV_ALLOWLIST}
+    worker_env = dict(os.environ)
+    env = {k: v for k, v in worker_env.items() if k in _CHILD_ENV_ALLOWLIST}
     # Keep the existing customer-provider invariant even if a future allowlist
     # edit accidentally adds a provider-profile key: only per-job credential
     # resolution may supply it. LiveKit keys are platform runtime credentials,

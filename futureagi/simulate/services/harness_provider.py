@@ -6032,7 +6032,6 @@ class SandboxHarnessProvider:
             return Response(
                 {"detail": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE
             )
-        return Response([job for job in jobs or [] if self._job_id(job) in owned])
 
     def preflight(self, request) -> Response:
         from simulate.services.harness_sandbox import (

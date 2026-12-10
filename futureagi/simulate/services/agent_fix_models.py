@@ -26,6 +26,7 @@ from simulate.services.harness_usage import billed_ai_usd, require_agent_fix_usa
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_harness_gateway import platform_model_gateway
 from tfc.ee_gating import is_oss
+from simulate.selectors.agent_fix import is_outside_attempt
 
 logger = structlog.get_logger(__name__)
 

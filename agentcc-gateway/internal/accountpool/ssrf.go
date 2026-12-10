@@ -72,6 +72,159 @@ func isSafeOAuthURL(raw string) bool {
 	return scheme == "https"
 }
 
+// officialProviderBaseURLHosts defines the explicit per-provider official HTTPS
+// host allowlist for Connected Accounts base_url overrides. Wildcard entries
+// (e.g. "*.openai.azure.com" or "bedrock-runtime.*.amazonaws.com") match only a
+// single non-empty DNS label (letters, digits, hyphens).
+var officialProviderBaseURLHosts = map[string][]string{
+	"openai":        {"api.openai.com"},
+	"openai-codex":  {"chatgpt.com"},
+	"codex":         {"chatgpt.com"},
+	"chatgpt":       {"chatgpt.com"},
+	"anthropic":     {"api.anthropic.com"},
+	"google":        {"generativelanguage.googleapis.com", "*.aiplatform.googleapis.com"},
+	"gemini":        {"generativelanguage.googleapis.com"},
+	"vertex":        {"*.aiplatform.googleapis.com"},
+	"github-models": {"models.inference.ai.azure.com", "models.github.ai"},
+	"github":        {"models.inference.ai.azure.com", "models.github.ai"},
+	"xai":           {"api.x.ai"},
+	"grok":          {"api.x.ai"},
+	"kimi":          {"api.moonshot.ai", "api.moonshot.cn"},
+	"moonshot":      {"api.moonshot.ai", "api.moonshot.cn"},
+	"devin":         {"api.devin.ai"},
+	"cognition":     {"api.devin.ai"},
+	"meta":          {"api.llama.com"},
+	"llama":         {"api.llama.com"},
+	"deepseek":      {"api.deepseek.com"},
+	"mistral":       {"api.mistral.ai"},
+	"groq":          {"api.groq.com"},
+	"qwen":          {"dashscope-intl.aliyuncs.com", "dashscope.aliyuncs.com"},
+	"dashscope":     {"dashscope-intl.aliyuncs.com", "dashscope.aliyuncs.com"},
+	"alibaba":       {"dashscope-intl.aliyuncs.com", "dashscope.aliyuncs.com"},
+	"openrouter":    {"openrouter.ai"},
+	"azure": {
+		"models.inference.ai.azure.com",
+		"*.openai.azure.com",
+		"*.services.ai.azure.com",
+		"*.cognitiveservices.azure.com",
+	},
+	"bedrock": {"bedrock-runtime.*.amazonaws.com"},
+	"aws":     {"bedrock-runtime.*.amazonaws.com"},
+}
+
+func isLoopbackHostName(host string) bool {
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return netguard.Classify(ip) == netguard.Loopback
+	}
+	return false
+}
+
+func isValidDNSLabel(label string) bool {
+	if len(label) == 0 || len(label) > 63 {
+		return false
+	}
+	for i := 0; i < len(label); i++ {
+		c := label[i]
+		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+		if !isAlphaNum && c != '-' {
+			return false
+		}
+		if (i == 0 || i == len(label)-1) && c == '-' {
+			return false
+		}
+	}
+	return true
+}
+
+func matchAllowedHostPattern(host, pattern string) bool {
+	host = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	pattern = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(pattern), "."))
+	if host == "" || pattern == "" {
+		return false
+	}
+	if !strings.Contains(pattern, "*") {
+		return host == pattern
+	}
+	prefix, suffix, ok := strings.Cut(pattern, "*")
+	if !ok || strings.Contains(suffix, "*") {
+		return false
+	}
+	if !strings.HasPrefix(host, prefix) || !strings.HasSuffix(host, suffix) {
+		return false
+	}
+	middle := host[len(prefix) : len(host)-len(suffix)]
+	return isValidDNSLabel(middle)
+}
+
+// IsAllowedProviderBaseURL validates a Connected Account base_url against SSRF
+// rules and the explicit per-provider official HTTPS host allowlist.
+//   - Empty base_url is always allowed (uses the provider's official default).
+//   - OAuth accounts NEVER allow custom base_url overrides (tokens must only
+//     ever go to the pinned official upstream).
+//   - Built-in providers only allow their official HTTPS hosts.
+//   - "custom" API-key providers still require strict HTTPS public-host SSRF validation.
+func IsAllowedProviderBaseURL(provider string, authType AuthType, oauthProvider, raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return true
+	}
+	if !isSafeOAuthURL(trimmed) {
+		return false
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if allowInsecureLoopbackForTest.Load() && isLoopbackHostName(host) {
+		return true
+	}
+	// Never allow a custom base_url override on OAuth accounts.
+	if IsOAuthAuthType(authType) {
+		return false
+	}
+	prov := strings.ToLower(strings.TrimSpace(provider))
+	if prov == "custom" || prov == "custom-oidc" {
+		// Still requires strict HTTPS public host via isSafeOAuthURL above.
+		return strings.EqualFold(u.Scheme, "https")
+	}
+	allowed, known := officialProviderBaseURLHosts[prov]
+	if !known {
+		// Fail closed for unknown providers rather than permitting arbitrary hosts.
+		return false
+	}
+	if !strings.EqualFold(u.Scheme, "https") {
+		return false
+	}
+	for _, pat := range allowed {
+		if matchAllowedHostPattern(host, pat) {
+			return true
+		}
+	}
+	return false
+}
+
+// isAllowedCodexEndpoint strictly pins the Codex Responses upstream to
+// https://chatgpt.com (or loopback exclusively when allowInsecureLoopbackForTest is set).
+func isAllowedCodexEndpoint(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if !isSafeOAuthURL(trimmed) {
+		return false
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if allowInsecureLoopbackForTest.Load() && isLoopbackHostName(host) {
+		return true
+	}
+	return strings.EqualFold(u.Scheme, "https") && host == "chatgpt.com"
+}
+
 // ssrfSafeDialContext resolves DNS and refuses any connection whose destination IP
 // is not strictly public (loopback, RFC1918, CGNAT, ULA, link-local, cloud metadata,
 // unspecified, multicast, broadcast, or embedded IPv4-in-IPv6 private/forbidden ranges).

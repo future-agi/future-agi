@@ -91,6 +91,11 @@ class AgentccGuardrailPolicyViewSet(
             org = getattr(request, "organization", None)
             if org is None:
                 return self._gm.bad_request("Organization context is required")
+            serializer = AgentccGuardrailPolicySerializer(
+                data=request.data, context=self._serializer_context(request, org)
+            )
+            if not serializer.is_valid():
+                return self._gm.bad_request(serializer.errors)
 
             with transaction.atomic():
                 lock_org(org.pk)
@@ -158,9 +163,6 @@ class AgentccGuardrailPolicyViewSet(
                 instance.save(update_fields=["deleted", "deleted_at", "updated_at"])
                 synced = self._sync(org)
 
-            _, synced = self._save_and_push(
-                instance.organization, remove, old_scope=instance.scope
-            )
             data = {"deleted": True, "gateway_synced": synced}
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING

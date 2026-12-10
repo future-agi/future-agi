@@ -688,6 +688,10 @@ class EvalTemplateVersionManager(models.Manager):
         choice_scores=_UNSET,
         error_localizer_enabled=_UNSET,
         eval_tags=_UNSET,
+        choices=_UNSET,
+        multi_choice=_UNSET,
+        created_source=None,
+        previous_default_version_id=None,
         restore=False,
         set_default=True,
     ):

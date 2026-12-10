@@ -165,16 +165,21 @@ def _is_license_denial(exc: BaseException) -> bool:
 def get_gateway_client(force_new: bool = False):
     global _client
 
-    mode = _deployment_mode()
+    config = _resolve_gateway_config()
+    base_url, api_key, mode = config
     if mode == "oss":
         _client = None
         return None
-    if _client is not None and not force_new:
-        if mode != "ee":
-            return _client
-        token = _get_ee_service_token()
-        if token and not token.is_expired:
-            return _client
+    cached = _client
+    if cached is not None and not force_new:
+        cached_client = cached[1] if isinstance(cached, tuple) else cached
+        cached_config = cached[0] if isinstance(cached, tuple) else None
+        if cached_config == config:
+            if mode != "ee":
+                return cached_client
+            token = _get_ee_service_token()
+            if token and not token.is_expired:
+                return cached_client
         _client = None
 
     if not api_key:
@@ -204,7 +209,7 @@ def get_gateway_client(force_new: bool = False):
                 ),
             }
         )
-        _client = OpenAI(
+        client = OpenAI(
             base_url=f"{base_url.rstrip('/')}/v1",
             timeout=300.0,
             max_retries=2,
@@ -355,16 +360,21 @@ def _call_litellm(
 def get_async_gateway_client(force_new: bool = False):
     global _async_client
 
-    mode = _deployment_mode()
+    config = _resolve_gateway_config()
+    base_url, api_key, mode = config
     if mode == "oss":
         _async_client = None
         return None
-    if _async_client is not None and not force_new:
-        if mode != "ee":
-            return _async_client
-        token = _get_ee_service_token()
-        if token and not token.is_expired:
-            return _async_client
+    cached = _async_client
+    if cached is not None and not force_new:
+        cached_client = cached[1] if isinstance(cached, tuple) else cached
+        cached_config = cached[0] if isinstance(cached, tuple) else None
+        if cached_config == config:
+            if mode != "ee":
+                return cached_client
+            token = _get_ee_service_token()
+            if token and not token.is_expired:
+                return cached_client
         _async_client = None
 
     if not api_key:
@@ -386,7 +396,7 @@ def get_async_gateway_client(force_new: bool = False):
             if mode == "ee"
             else {"api_key": api_key}
         )
-        _async_client = AsyncOpenAI(
+        client = AsyncOpenAI(
             base_url=f"{base_url.rstrip('/')}/v1",
             timeout=300.0,
             max_retries=2,

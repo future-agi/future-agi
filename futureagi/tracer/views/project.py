@@ -110,6 +110,7 @@ from tracer.utils.constants import (
     INSTALLATION_GUIDE,
     INSTRUMENTORS,
     OBSERVE_CODEBLOCK,
+    ORG_BASE_URL,
     ORG_KEYS,
     ORG_SELF_HOSTED_URLS,
     PROTOTYPE_CODEBLOCK,
@@ -127,6 +128,7 @@ from tracer.utils.parsers import NestingSafeJSONParser
 from tracer.utils.pii_settings import invalidate_pii_cache_on_commit
 from tracer.utils.project_tags import TAGS_TOO_DEEP_TO_STORE, tag_validation_error
 from tracer.utils.property_registry import validate_property_graph_namespace
+from rest_framework.exceptions import NotFound
 
 logger = structlog.get_logger(__name__)
 

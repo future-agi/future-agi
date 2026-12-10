@@ -925,7 +925,16 @@ class ScoreViewSet(viewsets.ModelViewSet):
             else None
         )
 
+        label_ids = {score_data["label_id"] for score_data in data["scores"]}
         with transaction.atomic():
+            locked_labels = (
+                AnnotationsLabels.all_objects.filter(
+                    organization=request.organization, pk__in=label_ids
+                )
+                .order_by("pk")
+                .select_for_update(of=("self",), no_key=True)
+            )
+            labels = {label.pk: label for label in locked_labels}
             # This annotator's stored answers on this item. An answer left as it
             # was stored is not checked again: the label's limits may have
             # changed since it was saved, and it must not block the others.

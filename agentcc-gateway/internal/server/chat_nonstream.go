@@ -44,7 +44,9 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 	effectiveFailover := h.effectiveFailover(orgCfg)
 
 	if fo, of, key := h.chatFailover(ctx, rc, orgCfg, effectiveFailover); fo != nil {
-		return h.runNonStreamWithFailover(ctx, rc, fo, effectiveFailover, orgCfg, of, key)
+		served, err := h.runNonStreamWithFailover(ctx, rc, fo, effectiveFailover, orgCfg, of, key)
+		h.recordAccountPoolOutcome(rc, err)
+		return served, err
 	}
 
 	// The request's fallback plan, as admission judged it: resolved on the
@@ -60,13 +62,27 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 		defer release()
 		h.planHedge(rc, orgCfg)
 		var resp *models.ChatCompletionResponse
+		activeProvider := provider
 		err := h.retryRoutedCall(ctx, orgCfg, false, models.AttemptPrimary, nil, func(kind models.AttemptKind, previous error) error {
 			var err error
-			resp, err = h.callChat(ctx, rc, provider, rc.Provider, kind, previous)
+			resp, err = h.callChat(ctx, rc, activeProvider, rc.Provider, kind, previous)
 			return err
 		})
+		// Automatic in-request 429/529/503 failover across remaining Connected Accounts (Truth F3).
+		if err != nil && rc.Metadata != nil && rc.Metadata["account_pool_id"] != "" {
+			poolExcluded := make(map[string]bool)
+			for poolHops := 0; poolHops < 3 && err != nil; poolHops++ {
+				nextProv, ok := h.failoverAccountPoolAttempt(ctx, rc, orgID, rc.Model, poolExcluded, err)
+				if !ok {
+					break
+				}
+				activeProvider = nextProv
+				servingProvider = nextProv
+				resp, err = h.callChat(ctx, rc, activeProvider, rc.Provider, models.AttemptFailover, err)
+			}
+		}
 		if err == nil {
-			recordServedBy(rc, provider)
+			recordServedBy(rc, activeProvider)
 			h.pinPromptCacheProvider(rc, rc.Model, rc.Provider)
 			rc.Response = resp
 			rc.ResolvedModel = resp.Model
@@ -110,6 +126,7 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 	}
 
 	err := h.engine.Process(ctx, rc, providerCall)
+	h.recordAccountPoolOutcome(rc, err)
 	return servingProvider, err
 }
 
@@ -412,6 +429,7 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 	}
 
 	err := h.engine.Process(ctx, rc, providerCall)
+	h.recordAccountPoolOutcome(rc, err)
 	return servingProvider, err
 }
 

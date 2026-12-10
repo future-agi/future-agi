@@ -9,6 +9,18 @@ from integrations.services.diagnostic_projection import (
     public_host,
     public_status_message,
 )
+from integrations.services.outbound import check_host_url
+
+
+def _checked_host_url(value):
+    """The host URL, if every request may go to it (see services.outbound)."""
+    if not value:
+        return value
+    try:
+        check_host_url(value)
+    except ValueError as exc:
+        raise serializers.ValidationError(str(exc)) from None
+    return value
 
 
 class HostInputMixin:

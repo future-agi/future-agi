@@ -3,6 +3,8 @@ import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import { useTheme } from "@mui/material/styles";
 
+import { curlSnippet, pythonSnippet, typescriptSnippet } from "../snippets";
+
 const VENDOR_ICON_MAP = {
   anthropic: { light: "/assets/icons/apps/vendor-anthropic.svg" },
   openai: {
@@ -90,77 +92,48 @@ ProviderLogoBadge.propTypes = {
 
 export function buildModelQuickstartSnippets({
   modelId,
-  baseUrl = "https://gateway.futureagi.com/v1",
+  baseUrl,
   prompt = "Explain how to optimize a slow SQL query in 3 bullet points.",
   systemPrompt = "",
   temperature = 0.7,
   maxTokens = 1024,
-  tools = null,
+  stream = true,
 }) {
-  const cleanBase = String(baseUrl || "https://gateway.futureagi.com/v1").replace(/\/+$/, "");
   const messages = [
-    ...(systemPrompt ? [{ role: "system", content: systemPrompt }] : []),
+    ...(systemPrompt?.trim()
+      ? [{ role: "system", content: systemPrompt.trim() }]
+      : []),
     { role: "user", content: prompt },
   ];
-  const payload = {
-    model: modelId,
-    messages,
-    temperature,
-    max_tokens: maxTokens,
-    stream: true,
-    ...(tools && tools.length ? { tools } : {}),
+  const params = {};
+  if (temperature !== undefined && temperature !== null && temperature !== "") {
+    params.temperature = temperature;
+  }
+  if (maxTokens !== undefined && maxTokens !== null && maxTokens !== "") {
+    params.max_tokens = maxTokens;
+  }
+  const options = {
+    stream,
+    request: {
+      model: modelId,
+      messages,
+      stream,
+      params,
+    },
   };
-
-  const jsonCompact = JSON.stringify(payload, null, 2);
 
   return {
     python: {
       label: "OpenAI SDK Python",
-      code: `from openai import OpenAI
-
-client = OpenAI(
-    base_url="${cleanBase}",
-    api_key="fagi_live_...",  # Your Future AGI Gateway key
-)
-
-stream = client.chat.completions.create(
-    model="${modelId}",
-    messages=${JSON.stringify(messages, null, 4)},
-    temperature=${temperature},
-    max_tokens=${maxTokens},
-    stream=True,${tools && tools.length ? `\n    tools=${JSON.stringify(tools, null, 4)},` : ""}
-)
-
-for chunk in stream:
-    print(chunk.choices[0].delta.content or "", end="", flush=True)`,
+      code: pythonSnippet(baseUrl, modelId, options),
     },
     typescript: {
       label: "TypeScript",
-      code: `import OpenAI from "openai";
-
-const client = new OpenAI({
-  baseURL: "${cleanBase}",
-  apiKey: process.env.FUTUREAGI_GATEWAY_KEY,
-});
-
-const stream = await client.chat.completions.create({
-  model: "${modelId}",
-  messages: ${JSON.stringify(messages, null, 2)},
-  temperature: ${temperature},
-  max_tokens: ${maxTokens},
-  stream: true,${tools && tools.length ? `\n  tools: ${JSON.stringify(tools, null, 2)},` : ""}
-});
-
-for await (const chunk of stream) {
-  process.stdout.write(chunk.choices[0]?.delta?.content ?? "");
-}`,
+      code: typescriptSnippet(baseUrl, modelId, options),
     },
     curl: {
       label: "cURL",
-      code: `curl ${cleanBase}/chat/completions \\
-  -H "Authorization: Bearer $FUTUREAGI_GATEWAY_KEY" \\
-  -H "Content-Type: application/json" \\
-  -d '${jsonCompact.replace(/'/g, "'\\''")}'`,
+      code: curlSnippet(baseUrl, modelId, options),
     },
     cli: {
       label: "Omega CLI",

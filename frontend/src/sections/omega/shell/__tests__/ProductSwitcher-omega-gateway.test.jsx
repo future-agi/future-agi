@@ -44,7 +44,7 @@ function renderSwitcher(path) {
   return location;
 }
 
-describe("ProductSwitcher keeps Omega Console visible on AI Gateway when VITE_OMEGA_CONSOLE=1", () => {
+describe("ProductSwitcher fails closed on Omega Console when admission is unknown", () => {
   beforeEach(() => {
     window.__FUTURE_AGI_CONFIG__ = { VITE_OMEGA_CONSOLE: "1" };
     capState.data = undefined;
@@ -61,8 +61,7 @@ describe("ProductSwitcher keeps Omega Console visible on AI Gateway when VITE_OM
     ["/dashboard/gateway", { data: undefined, isLoading: true, isError: false }],
     ["/dashboard/gateway/providers", { data: undefined, isLoading: false, isError: true }],
     ["/dashboard/develop", { data: { features: {} }, isLoading: false, isError: false }],
-    ["/dashboard/console", { data: undefined, isLoading: true, isError: false }],
-  ])("lists all 3 products on %s even when capabilities state is %o", async (path, state) => {
+  ])("hides Omega Console on %s when admission is unknown (%o)", async (path, state) => {
     Object.assign(capState, state);
     renderSwitcher(path);
     await userEvent.click(screen.getByTestId("omega-product-switcher"));
@@ -73,11 +72,15 @@ describe("ProductSwitcher keeps Omega Console visible on AI Gateway when VITE_OM
     expect(labels).toEqual([
       expect.stringContaining("Future AGI"),
       expect.stringContaining("AI Gateway"),
-      expect.stringContaining("Omega Console"),
     ]);
   });
 
-  it("navigates cleanly to /dashboard/console when Omega Console is clicked from AI Gateway", async () => {
+  it("lists Omega Console and navigates cleanly when admitted", async () => {
+    Object.assign(capState, {
+      data: { features: { omega_console: { allowed: true } } },
+      isLoading: false,
+      isError: false,
+    });
     const location = renderSwitcher("/dashboard/gateway/providers");
     await userEvent.click(screen.getByTestId("omega-product-switcher"));
     await userEvent.click(screen.getByTestId("omega-product-option-omega-console"));

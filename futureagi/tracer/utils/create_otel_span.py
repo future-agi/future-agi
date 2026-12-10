@@ -36,6 +36,28 @@ from tracer.utils.otel import convert_otel_span_to_observation_span
 from tracer.utils.pii_scrubber import scrub_pii_in_span_batch, scrub_pii_in_value
 from tracer.utils.pii_settings import get_pii_settings_for_projects
 
+
+def _trace_by_id(trace_id) -> Trace | None:
+    """The Trace row with this id, read from the primary, or None.
+
+    The row is found by id alone, whichever project owns it, and a
+    soft-deleted row is included: it still holds its id.
+    """
+    return Trace.all_objects.using("default").filter(id=trace_id).first()
+
+def _refuse_out_of_scope(trace: Trace | None, project) -> None:
+    """Raise unless ``trace`` is absent, or live and owned by ``project``.
+
+    Ownership is checked first: the caller sees the message, so a deleted
+    trace of another project must read like a live one of another project.
+    """
+    if trace is None:
+        return
+    if trace.project_id != project.id:
+        raise ValueError("Trace does not belong to the resolved project")
+    if trace.deleted:
+        raise ValueError("Trace is deleted")
+
 logger = structlog.get_logger(__name__)
 
 # Attributes this path stores under the key they were sent with, while batch

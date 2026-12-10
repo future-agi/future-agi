@@ -27,6 +27,7 @@ from tracer.services.analysis_result_binding import (
     current_attempt,
 )
 from tracer.services.background_analysis_dispatch import durable_background_dispatch
+from tracer.services.falcon_background_analysis import BackgroundAnalysisUnavailable, require_background_analysis_ready
 
 logger = structlog.get_logger(__name__)
 
@@ -927,6 +928,12 @@ def analyze_traces_on_demand(
     except BackgroundAnalysisUnavailable as exc:
         from temporalio.exceptions import ApplicationError
 
+        raise ApplicationError(str(exc), type=exc.code, non_retryable=True) from exc
+
+    try:
+        successful = 0
+        failed = 0
+        total_errors = 0
         with ThreadPoolExecutor(max_workers=2) as executor:
             futures = [
                 executor.submit(

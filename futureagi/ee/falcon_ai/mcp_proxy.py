@@ -23,6 +23,7 @@ from tfc.utils.ssrf_guard import (
     guarded_httpx_client,
     model_endpoint_policy,
 )
+from ee.falcon_ai.models import CONNECTOR_CHANGED
 
 logger = structlog.get_logger(__name__)
 

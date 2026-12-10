@@ -359,7 +359,7 @@ def _process_traces(
             # The whole request is answered 503 and sent again, so the traces
             # after this one are not tried: each would wait on the same read.
             raise
-        except Exception:
+        except Exception as exc:
             logger.exception(
                 "langfuse_ingestion_trace_failed",
                 trace_id=assembled["id"],

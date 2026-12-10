@@ -11,6 +11,7 @@ import requests
 from integrations.services import outbound
 from integrations.services.base import BaseIntegrationService, register_service
 from integrations.services.export_failures import validation_failure
+from tfc.utils.ssrf_guard import SsrfBlocked
 
 logger = logging.getLogger(__name__)
 

@@ -61,6 +61,33 @@ from tfc.utils.clickhouse import ClickHouseClientSingleton
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
+from model_hub.tasks.prompt_template_optimizer import _environment_code
+
+
+def _non_negative_int(value, default):
+    """Coerce a LIMIT/OFFSET value to a non-negative int.
+
+    Falls back to ``default`` when the value is not an integer.
+    """
+    if isinstance(value, bool):
+        return default
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return default
+    return max(number, 0)
+
+def _events_scope_params(model_id, org_id, environment, version):
+    """Bound values shared by every legacy optimize ``events`` read.
+
+    ``environment`` must already be a resolved numeric code (1-4).
+    """
+    return {
+        "model_id": str(model_id),
+        "org_id": str(org_id),
+        "environment": environment,
+        "version": "" if version is None else str(version),
+    }
 
 logger = structlog.get_logger(__name__)
 
@@ -558,16 +585,6 @@ class RightAnswerResultsView(APIView):
         # sort_key = request.data["sort_key"]
 
         clickhouse_client = ClickHouseClientSingleton()
-        rows_query, rows_params = self.construct_query(
-            model_id,
-            environment,
-            version,
-            start_date,
-            end_date,
-            limit,
-            offset,
-            org_id=org_id,
-        )
         raw_data_points = _execute_clickhouse_read_or_empty(
             clickhouse_client,
             *self.construct_query(
@@ -582,9 +599,6 @@ class RightAnswerResultsView(APIView):
             operation="right_answers_rows",
         )
 
-        count_query, count_params = self.construct_count_query(
-            model_id, environment, version, start_date, end_date, org_id=org_id
-        )
         data_points_count = _execute_clickhouse_read_or_empty(
             clickhouse_client,
             *self.construct_count_query(
@@ -784,7 +798,6 @@ class TemplateResultsView(APIView):
 
         num_templates = _non_negative_int(num_templates, 0)
         key_prefix = f"optimized_{optimization_id}_{metric_id}"
-        params = _events_scope_params(model_id, org_id, environment, version)
 
         # Create dynamic score columns, conditions, and AVG functions
         score_columns: list[str] = []
@@ -1152,16 +1165,6 @@ class TemplateExploreView(APIView):
         # sort_key = request.data["sort_key"]
 
         clickhouse_client = ClickHouseClientSingleton()
-        rows_query, rows_params = self.construct_query(
-            model_id,
-            environment,
-            version,
-            start_date,
-            end_date,
-            limit,
-            offset,
-            org_id=org_id,
-        )
         raw_data_points = _execute_clickhouse_read_or_empty(
             clickhouse_client,
             *self.construct_query(
@@ -1176,9 +1179,6 @@ class TemplateExploreView(APIView):
             operation="prompt_template_explore_rows",
         )
 
-        count_query, count_params = self.construct_count_query(
-            model_id, environment, version, start_date, end_date, org_id=org_id
-        )
         data_points_count = _execute_clickhouse_read_or_empty(
             clickhouse_client,
             *self.construct_count_query(

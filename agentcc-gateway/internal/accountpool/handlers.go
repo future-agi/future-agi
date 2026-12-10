@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-const maxAccountPoolBodyBytes = 1 << 20 // 1 MiB
+const maxAccountPoolBodyBytes = 64 << 10 // 64 KiB
 
 // CallerResolver extracts and verifies the authenticated workspace/user caller from an HTTP request.
 // It MUST fail closed (returning ErrUnauthenticated) whenever the request is unauthenticated.
@@ -98,7 +98,7 @@ func (h *HTTPHandler) CreateAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	var req CreateAccountRequest
 	if err := decodeJSONBody(r, &req); err != nil {
-		writePoolError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		writeDecodeError(w, err)
 		return
 	}
 	view, err := h.mgr.CreateAccount(caller, req)
@@ -122,7 +122,7 @@ func (h *HTTPHandler) UpdateAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	var req UpdateAccountRequest
 	if err := decodeJSONBody(r, &req); err != nil {
-		writePoolError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		writeDecodeError(w, err)
 		return
 	}
 	view, err := h.mgr.UpdateAccount(caller, id, req)
@@ -162,7 +162,7 @@ func (h *HTTPHandler) StartOAuth(w http.ResponseWriter, r *http.Request) {
 	}
 	var req OAuthStartRequest
 	if err := decodeJSONBody(r, &req); err != nil {
-		writePoolError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		writeDecodeError(w, err)
 		return
 	}
 	resp, err := h.mgr.StartOAuthAuthorization(caller, req)
@@ -218,7 +218,7 @@ func (h *HTTPHandler) SaveOAuthClientConfig(w http.ResponseWriter, r *http.Reque
 	}
 	var req OAuthClientConfigRequest
 	if err := decodeJSONBody(r, &req); err != nil {
-		writePoolError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		writeDecodeError(w, err)
 		return
 	}
 	view, err := h.mgr.SaveOAuthClientConfig(caller, req)
@@ -268,7 +268,7 @@ func (h *HTTPHandler) ExchangeOAuth(w http.ResponseWriter, r *http.Request) {
 	}
 	var req OAuthExchangeRequest
 	if err := decodeJSONBody(r, &req); err != nil {
-		writePoolError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		writeDecodeError(w, err)
 		return
 	}
 	pending, mat, err := h.mgr.OAuth().ExchangeCallback(r.Context(), caller, req)
@@ -337,7 +337,7 @@ func (h *HTTPHandler) UpdatePolicy(w http.ResponseWriter, r *http.Request) {
 	}
 	var req UpdatePolicyRequest
 	if err := decodeJSONBody(r, &req); err != nil {
-		writePoolError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		writeDecodeError(w, err)
 		return
 	}
 	policy, err := h.mgr.UpdatePolicy(caller, req)
@@ -397,12 +397,28 @@ func decodeJSONBody(r *http.Request, dst any) error {
 	if r.Body == nil {
 		return errors.New("request body is required")
 	}
-	limited := io.LimitReader(r.Body, maxAccountPoolBodyBytes)
-	dec := json.NewDecoder(limited)
-	if err := dec.Decode(dst); err != nil {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxAccountPoolBodyBytes+1))
+	if err != nil {
+		return errors.New("failed to read request body")
+	}
+	if len(raw) > maxAccountPoolBodyBytes {
+		return ErrBodyTooLarge
+	}
+	if len(raw) == 0 {
+		return errors.New("request body is required")
+	}
+	if err := json.Unmarshal(raw, dst); err != nil {
 		return errors.New("invalid JSON request body")
 	}
 	return nil
+}
+
+func writeDecodeError(w http.ResponseWriter, err error) {
+	if errors.Is(err, ErrBodyTooLarge) {
+		writePoolError(w, http.StatusRequestEntityTooLarge, "request_too_large", err.Error())
+		return
+	}
+	writePoolError(w, http.StatusBadRequest, "invalid_request", err.Error())
 }
 
 func writeMappedError(w http.ResponseWriter, err error) {
@@ -413,6 +429,12 @@ func writeMappedError(w http.ResponseWriter, err error) {
 		writePoolError(w, http.StatusForbidden, "forbidden", "Insufficient permissions for this account")
 	case errors.Is(err, ErrNotFound):
 		writePoolError(w, http.StatusNotFound, "not_found", "Account not found")
+	case errors.Is(err, ErrBodyTooLarge):
+		writePoolError(w, http.StatusRequestEntityTooLarge, "request_too_large", err.Error())
+	case errors.Is(err, ErrQuotaExceeded):
+		writePoolError(w, http.StatusTooManyRequests, "limit_exceeded", err.Error())
+	case errors.Is(err, ErrOAuthClientNotConfigured):
+		writePoolError(w, http.StatusBadRequest, "oauth_client_not_configured", err.Error())
 	case errors.Is(err, ErrInvalidInput), errors.Is(err, ErrUnsupportedProvider), errors.Is(err, ErrInvalidOAuthState):
 		writePoolError(w, http.StatusBadRequest, "invalid_request", err.Error())
 	case errors.Is(err, ErrOAuthExchangeFailed):

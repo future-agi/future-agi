@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import transaction
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
@@ -67,6 +68,10 @@ from tracer.services.observability_switch import (
     refusal_body,
     set_agent_observability,
 )
+from simulate.services.agent_definition import CredentialsNeedReentry
+from simulate.services.agent_overview import version_list_context
+from simulate.services.harness_agent_versions import connected_agent
+from simulate.services.hosted_harness import HostedHarnessError
 
 
 def _error_response(message, status_code, *, code=None):
@@ -300,6 +305,7 @@ class CreateAgentVersionView(APIView):
                                 resolve_api_secret_for_version(active_version)
                             )
 
+                workspace = getattr(request, "workspace", None) or agent.workspace
                 version = agent.create_version(
                     description=agent.description,
                     commit_message=commit_message,

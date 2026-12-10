@@ -1,12 +1,13 @@
-import {
-  HARNESSES as PREVIEW_HARNESSES,
-  SEED_INSTRUCTIONS as PREVIEW_INSTRUCTIONS,
-} from "src/test-fixtures/build-data/harnessDefaults";
-
 const PROTOTYPE_BUILD =
   import.meta.env.VITE_ENVIRONMENT === "local" &&
   import.meta.env.VITE_PROTOTYPE_MODE === "true";
 const INCLUDE_PREVIEW = PROTOTYPE_BUILD || import.meta.env.MODE === "test";
+
+const PREVIEW_DATA = INCLUDE_PREVIEW
+  ? await import("src/test-fixtures/build-data/harnessDefaults")
+  : null;
+const PREVIEW_HARNESSES = PREVIEW_DATA?.HARNESSES ?? [];
+const PREVIEW_INSTRUCTIONS = PREVIEW_DATA?.SEED_INSTRUCTIONS ?? "";
 
 // Agent harness card data (R2-SPEC §5.3.4): harnesses, their models, the
 // sandbox from the dataset environment and the seeded instructions file.
@@ -26,11 +27,18 @@ export const HOW_IT_RUNS =
   "How it runs: one sandbox per row and trial; the harness's model calls go through the Future AGI gateway, so each attempt is one trace with every model and tool call.";
 export const DEFAULT_SANDBOX_IMAGE = "python:3.12-slim";
 
+const EMPTY_HARNESS = Object.freeze({
+  id: "",
+  value: "",
+  models: [],
+  custom: false,
+});
+
 export const harnessOf = (name) =>
-  HARNESSES.find((h) => h.value === name) ?? HARNESSES[0];
+  HARNESSES.find((h) => h.value === name) ?? HARNESSES[0] ?? EMPTY_HARNESS;
 
 /** The model list of a harness (`Claude Code` → `claude-sonnet-4-5`, …). */
-export const modelsFor = (name) => harnessOf(name).models;
+export const modelsFor = (name) => harnessOf(name)?.models ?? [];
 
 /** `ghcr.io/acme/acme-support-sandbox:1.4` → `acme-support-sandbox:1.4`. */
 export const imageName = (image) =>

@@ -188,6 +188,13 @@ class LangfuseTransformer(BaseTraceTransformer):
             if release:
                 eval_attrs["langfuse.release"] = release
 
+            raw_metadata = obs.get("metadata") or {}
+            metadata = (
+                dict(raw_metadata)
+                if isinstance(raw_metadata, dict)
+                else {"original_metadata": raw_metadata}
+            )
+
             span_dict = {
                 "id": obs["id"],
                 "trace_id": trace_id,

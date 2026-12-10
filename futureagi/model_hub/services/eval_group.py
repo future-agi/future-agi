@@ -35,6 +35,8 @@ from tfc.middleware.workspace_context import get_current_organization
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.project import Project
 from tracer.serializers.custom_eval_config import CustomEvalConfigSerializer
+from model_hub.models.develop_dataset import KnowledgeBaseFile
+from model_hub.utils.workspace_scope import workspace_filter
 
 # =============================================================================
 # Helper Functions

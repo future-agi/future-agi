@@ -3,6 +3,7 @@
 from typing import Any
 from uuid import UUID
 
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from accounts.models.organization import Organization
@@ -87,6 +88,12 @@ def update_member_role(
     with issuance_entry(
         organizations=[organization.pk], people=[actor.pk, target_user_id]
     ):
+        checked_invite_levels = _lock_and_reread_target(
+            organization=organization,
+            target_user_id=target_user_id,
+            target_membership=target_membership,
+            lock_invites=org_level is not None,
+        )
         if org_level is not None:
             _apply_org_level_change(
                 organization=organization,
@@ -573,6 +580,23 @@ def _enforce_not_last_owner(organization: Organization) -> None:
         OrganizationMembership.objects.select_for_update()
         .filter(organization=organization, is_active=True, level__gte=Level.OWNER)
         .count()
+    )
+
+
+def legacy_owner_accounts_q(organization: Organization) -> Q:
+    """Active accounts that are Owners of ``organization`` through the legacy
+    ``organization_role`` field only: their own organization is this one and
+    they have no membership row here at all (someone removed keeps their row,
+    so a role they kept is never counted)."""
+    return Q(
+        ~Exists(
+            OrganizationMembership._base_manager.filter(
+                user=OuterRef("pk"), organization=organization
+            )
+        ),
+        organization_id=organization.id,
+        organization_role="Owner",
+        is_active=True,
     )
 
 

@@ -37,6 +37,8 @@ from tracer.services.clickhouse.query_builders.trace_list import TraceListQueryB
 from tracer.services.eval_quality import ch_eval_not_assessed_expr
 from tracer.services.simulator_phones import SIMULATOR_PHONE_NUMBERS
 from tracer.utils.attribute_accessor import vapi_customer
+from tracer.services.simulation_visibility import SIMULATION_FILTER_EXCLUDE, SIMULATION_FILTER_INCLUDE, SIMULATION_FILTER_ONLY, is_marked_span_attributes, marked_row_sql, resolve_simulation_filter
+from tracer.services.simulator_phones import all_simulator_phone_numbers, normalize_phone_number
 
 # Backward-compatible public name used by existing callers and tests.
 VAPI_PHONE_NUMBERS = SIMULATOR_PHONE_NUMBERS

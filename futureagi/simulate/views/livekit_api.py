@@ -40,6 +40,7 @@ from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.observability_provider import ProviderChoices
+from simulate.views.scoping import run_test_workspace_filter
 
 logger = structlog.get_logger(__name__)
 

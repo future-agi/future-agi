@@ -1518,6 +1518,22 @@ class FilterEngine:
                 except ValueError:
                     continue
 
+                number_operators = {
+                    "greater_than": ">",
+                    "less_than": "<",
+                    "equals": "=",
+                    "not_equals": "<>",
+                }
+
+                def _number(value):
+                    if isinstance(value, bool):
+                        return None
+                    try:
+                        number = float(value)
+                    except (TypeError, ValueError):
+                        return None
+                    return number if number == number else None
+
                 if filter_op in number_operators:
                     bounds = [_number(filter_value)]
                     comparison = f"{number_operators[filter_op]} %s"

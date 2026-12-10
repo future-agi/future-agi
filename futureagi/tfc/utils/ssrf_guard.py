@@ -30,9 +30,10 @@ import ssl
 import threading
 import time
 import urllib.request
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from concurrent.futures import ThreadPoolExecutor
 from http import HTTPStatus
+from typing import Any
 from urllib.parse import unquote, urljoin, urlparse, urlsplit
 
 import certifi
@@ -536,6 +537,9 @@ def safe_fetch(
     allow_private: bool = False,
     body: bytes | None = None,
     ca_cert_data: str | None = None,
+    truncate_at_max_bytes: bool = False,
+    sniff_limit: int | None = None,
+    continue_after_sniff: Callable[[int, Any, bytes], bool] | None = None,
 ) -> SsrfResponse:
     """Fetch `url` with SSRF protection.
 
@@ -687,13 +691,48 @@ def safe_fetch(
             content = b""
             if method != "HEAD" and 200 <= response.status < 300:
                 buffer = bytearray()
-                for chunk in response.stream(64 * 1024):
+                sniffed = False
+                stream_chunk = (
+                    min(64 * 1024, max(1, max_bytes))
+                    if truncate_at_max_bytes
+                    else (
+                        min(64 * 1024, max(1, sniff_limit))
+                        if sniff_limit is not None and continue_after_sniff is not None
+                        else 64 * 1024
+                    )
+                )
+                for chunk in response.stream(stream_chunk):
                     if deadline is not None:
                         # Second guard after the raw reader's per-read budget.
                         _remaining(deadline)
                     buffer.extend(chunk)
+                    if (
+                        not sniffed
+                        and continue_after_sniff is not None
+                        and sniff_limit is not None
+                        and len(buffer) >= sniff_limit
+                    ):
+                        sniffed = True
+                        if not continue_after_sniff(
+                            response.status, response.headers, bytes(buffer[:sniff_limit])
+                        ):
+                            del buffer[sniff_limit:]
+                            break
                     if len(buffer) > max_bytes:
+                        if truncate_at_max_bytes:
+                            del buffer[max_bytes:]
+                            break
                         raise ValueError(f"URL body exceeds {max_bytes} byte limit.")
+                    if truncate_at_max_bytes and len(buffer) == max_bytes:
+                        break
+                if (
+                    not sniffed
+                    and continue_after_sniff is not None
+                    and sniff_limit is not None
+                ):
+                    continue_after_sniff(
+                        response.status, response.headers, bytes(buffer[:sniff_limit])
+                    )
                 content = bytes(buffer)
 
             if deadline is not None:

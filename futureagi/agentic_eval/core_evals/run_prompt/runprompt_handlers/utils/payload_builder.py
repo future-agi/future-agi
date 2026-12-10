@@ -37,6 +37,7 @@ from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
 from model_hub.utils.model_endpoints import (
     refuse_vertex_call_without_a_service_account_key,
 )
+from model_hub.utils.custom_model_credentials import api_key_kwargs, aws_credential_kwargs, log_dropped_credential_fields
 
 logger = structlog.get_logger(__name__)
 

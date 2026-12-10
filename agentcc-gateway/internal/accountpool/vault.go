@@ -366,6 +366,22 @@ func (s *FileStore) persistLocked() error {
 	return nil
 }
 
+// Count returns the number of accounts stored for workspaceID (or all accounts when workspaceID == "").
+func (s *FileStore) Count(workspaceID string) int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if workspaceID == "" {
+		return len(s.accounts)
+	}
+	n := 0
+	for _, a := range s.accounts {
+		if a.WorkspaceID == workspaceID {
+			n++
+		}
+	}
+	return n
+}
+
 // List returns deep copies of all accounts belonging to workspaceID (or all if workspaceID == "").
 func (s *FileStore) List(workspaceID string) []*Account {
 	s.mu.RLock()

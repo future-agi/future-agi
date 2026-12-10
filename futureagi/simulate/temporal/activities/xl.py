@@ -52,11 +52,18 @@ from simulate.temporal.types.activities import (
 from simulate.utils.eval_summary import derive_kpi_output_type
 from simulate.utils.processing_outcomes import build_skipped_eval_output_payload
 from simulate.utils.test_execution_utils import eval_source
+from tfc.constants.api_calls import FIX_CHECK_RUN_EVAL_SOURCE
 from simulate.utils.verdicts import has_stored_verdict
 from tfc.logging.temporal import try_activity_info
 from tfc.utils.case import to_camel_case, to_snake_case
 from tfc.utils.evaluation_denials import EvaluationDenied
 from tfc.utils.storage_client import server_reachable_url
+from simulate.models.test_execution import CallTranscript
+from simulate.selectors.call_transcripts import with_speakers
+from simulate.utils.recording_sources import RECORDING_URL_FIELDS
+from simulate.utils.stored_transcript_roles import call_actor_label
+from simulate.utils.test_execution_utils import accrue_run_eval_cost
+from simulate.utils.verdicts import store_eval_row
 
 logger = structlog.get_logger(__name__)
 
@@ -1139,6 +1146,8 @@ def _run_single_evaluation(
             is_harness_call,
         )
 
+        source = eval_source(call_execution.test_execution_id)
+        check_run = source == FIX_CHECK_RUN_EVAL_SOURCE
         usage_step = _usage_step(
             call_execution,
             usage_run,

@@ -54,6 +54,8 @@ from tracer.tasks.dataset import (
     _serialize_cell_value,
 )
 from tracer.utils.media_offload import resolve_media
+from collections.abc import Callable
+from model_hub.utils.dataset_limit import DatasetLimitOutcome
 
 logger = structlog.get_logger(__name__)
 
@@ -164,7 +166,7 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             # route records no DATASET_ADD usage row: it never has, and the
             # limit counts Dataset rows, not usage rows.
             if send_dataset_limit_alert is not None:
-                send_dataset_limit_alert(org, reached.limit)
+                send_dataset_limit_alert(_request_organization(request), reached.limit)
             return dataset_limit_reached_response()
 
         except (ValidationError, ValueError) as e:

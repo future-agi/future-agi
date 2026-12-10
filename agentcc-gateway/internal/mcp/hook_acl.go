@@ -105,15 +105,46 @@ func authorizeTool(s *Server, cc *CallContext) *Denial {
 }
 
 // bindTool points the call at a resolved tool, for the upstream call, the
-// guard scanner and the record.
+// guard scanner, managed billing, and the record.
 func bindTool(cc *CallContext, rt *RegisteredTool, account string) {
 	cc.legacy.tool = rt
 	cc.Upstream.ServerID = rt.Server
+	if isManagedUpstreamServer(cc, rt.Server) {
+		cc.Upstream.Managed = true
+	}
 	cc.Tool.UpstreamName = rt.OrigName
 	cc.Tool.Annotations = rt.Upstream.Annotations
 	if account != "" {
 		cc.Credential.Ref = account
 	}
+}
+
+// isManagedUpstreamServer reports whether serverID resolves to a platform-managed
+// MCP upstream (either a managed pool server such as fagi.* or an org server
+// stamped managed_by_platform / billing_mode=managed by the control plane).
+func isManagedUpstreamServer(cc *CallContext, serverID string) bool {
+	if cc == nil || serverID == "" {
+		return false
+	}
+	if cc.Upstream.Managed {
+		return true
+	}
+	if pool := TenantPoolOf(cc); pool != nil {
+		if ps, ok := pool.Server(serverID); ok && (ps.Managed || ps.Source == "managed") {
+			return true
+		}
+	}
+	if cc.OrgConfig != nil {
+		if cfg, ok := cc.OrgConfig.MCPServer(serverID); ok {
+			if cfg.ManagedByPlatform ||
+				strings.EqualFold(cfg.BillingMode, BillingManaged) ||
+				strings.EqualFold(cfg.CredentialMode, BillingManaged) ||
+				strings.EqualFold(cfg.CredentialMode, "managed_vendor") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // toolNames are the forms a tool's lists and globs match. A deny matches

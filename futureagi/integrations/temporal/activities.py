@@ -14,6 +14,8 @@ from integrations.services.export_failures import (
 )
 from tfc.temporal.drop_in.decorator import temporal_activity
 from tracer.utils.langfuse_upsert import SpanIdCheckUnavailable, upsert_langfuse_trace
+from tracer.utils.langfuse_upsert import langfuse_pii_redaction_enabled, redact_langfuse_traces
+from tracer.utils.pii_scrubber import PIIScrubError
 
 logger = structlog.get_logger(__name__)
 
@@ -45,6 +47,114 @@ _SYNC_HEARTBEAT_SECONDS = 60
 # held runs lives in sync_cursor under this key.
 _REDACTION_MAX_RUNS = 3
 _REDACTION_HELD_RUNS_KEY = "redaction_held_runs"
+
+
+def _trace_to_store(full_trace: dict, redact: bool) -> dict:
+    """The fetched trace as it is stored: its redacted copy when *redact* is on.
+
+    Raises ``PIIScrubError``, which never carries a value, when the engines are
+    unavailable or a value cannot be scrubbed; the caller then stores nothing of
+    the trace.
+    """
+    if not redact:
+        return full_trace
+    return redact_langfuse_traces([full_trace])[0]
+
+def _hold_for_redaction(connection, redaction_failed: int) -> bool:
+    """Whether this run keeps the sync window for traces that failed redaction.
+
+    Records the run in ``connection.sync_cursor``, which the caller saves. At
+    most ``_REDACTION_MAX_RUNS`` runs in a row fetch a held window: the last of
+    them moves it on and clears the count, as does a run without such a trace.
+    A failure that recurs on every attempt therefore cannot pin the window; the
+    traces it hits are skipped.
+    """
+    cursor = connection.sync_cursor if isinstance(connection.sync_cursor, dict) else {}
+    held = cursor.get(_REDACTION_HELD_RUNS_KEY)
+    if not isinstance(held, int) or isinstance(held, bool):
+        held = 0
+    cursor = {k: v for k, v in cursor.items() if k != _REDACTION_HELD_RUNS_KEY}
+    hold = bool(redaction_failed) and held + 1 < _REDACTION_MAX_RUNS
+    if hold:
+        cursor[_REDACTION_HELD_RUNS_KEY] = held + 1
+    connection.sync_cursor = cursor
+    return hold
+
+def _redaction_failure_message(
+    redaction_failed: int, backfill_redaction_failed: int, *, skipped: bool
+) -> str:
+    """The notice for traces not stored because redaction failed.
+
+    *skipped* says the window moved past the new traces that failed, so no later
+    sync fetches them again. A backfilled trace is always fetched again.
+    """
+    retried = backfill_redaction_failed + (0 if skipped else redaction_failed)
+    parts = []
+    if retried:
+        parts.append(
+            f"PII redaction failed for {retried} trace(s); they were not stored. "
+            "The next sync tries them again."
+        )
+    if skipped and redaction_failed:
+        parts.append(
+            f"PII redaction failed for {redaction_failed} trace(s) on "
+            f"{_REDACTION_MAX_RUNS} syncs in a row; they were not stored and "
+            "are skipped."
+        )
+    return " ".join(parts)
+
+def _heartbeat_sync_claim(connection_id) -> None:
+    """Move ``updated_at`` of a row this run holds as SYNCING to now.
+
+    One UPDATE of ``updated_at`` alone, limited to the row while it is still
+    SYNCING and not deleted, so a pause, delete or other write made meanwhile
+    is left as it is. A failed update is logged and the sync goes on.
+    """
+    from integrations.models import ConnectionStatus, IntegrationConnection
+
+    try:
+        IntegrationConnection.no_workspace_objects.filter(
+            id=connection_id, status=ConnectionStatus.SYNCING, deleted=False
+        ).update(updated_at=datetime.now(UTC))
+    except DatabaseError:
+        logger.warning(
+            "Failed to refresh sync claim",
+            connection_id=str(connection_id),
+            exc_info=True,
+        )
+
+class _SyncHeartbeat:
+    """Keeps a running sync's row fresh for the poller's stale-claim check."""
+
+    def __init__(self, connection_id):
+        self._connection_id = connection_id
+        self._last_beat = time.monotonic()
+
+    def beat(self) -> None:
+        _heartbeat_sync_claim(self._connection_id)
+        self._last_beat = time.monotonic()
+
+    def beat_if_due(self) -> None:
+        if time.monotonic() - self._last_beat >= _SYNC_HEARTBEAT_SECONDS:
+            self.beat()
+
+def _release_error_notified_at(conn, notified_at):
+    """Give back a stamp whose email was not sent, so a later pass retries.
+
+    Left alone if another pass has stamped the connection since.
+    """
+    from integrations.models import IntegrationConnection
+
+    try:
+        IntegrationConnection.no_workspace_objects.filter(
+            id=conn.id, last_error_notified_at=notified_at
+        ).update(last_error_notified_at=conn.last_error_notified_at)
+    except DatabaseError:
+        logger.warning(
+            "Failed to release error notification stamp",
+            connection_id=str(conn.id),
+            exc_info=True,
+        )
 
 
 @temporal_activity(time_limit=120, queue="tasks_s")
@@ -84,6 +194,7 @@ def poll_active_integrations():
             return 0
 
     due_ids = []
+    dispatched = 0
     for conn in connections:
         # Check if enough time has passed since last sync
         if conn.last_synced_at:
@@ -1283,8 +1394,6 @@ def check_integration_error_alerts():
                 connection_id=str(conn.id),
                 **exception_fields(e),
             )
-            if claimed:
-                _release_error_notified_at(conn, notified_at)
 
 
 def _send_error_notification(connection):
@@ -1293,6 +1402,7 @@ def _send_error_notification(connection):
     from integrations.services.diagnostic_projection import public_status_message
     from tfc.constants.levels import Level
     from tfc.utils.email import email_helper
+    from tfc.utils.email_unsubscribe import INTEGRATION_ERRORS
 
     # The legacy user.organization FK survives membership removal. Notifications
     # use active membership in this org, including the legacy role fallback.

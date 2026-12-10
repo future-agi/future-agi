@@ -6,6 +6,7 @@ from pydantic import BaseModel as PydanticBaseModel
 from pydantic import Field
 
 from ai_tools.base import BaseTool, ToolContext, ToolResult
+from ai_tools.formatting import key_value_block, section
 from ai_tools.registry import register_tool
 
 

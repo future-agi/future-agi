@@ -864,6 +864,12 @@ type MCPServerOrgConfig struct {
 	// toolkit slugs. Display hints only: this neither configures the vendor's
 	// session nor grants access. Missing configuration leaves tools in Other.
 	Toolkits []string `json:"toolkits,omitempty"`
+
+	// ManagedByPlatform and BillingMode mark platform-managed ("Instant-Managed")
+	// connectors pushed by the control plane so the gateway enforces managed tool
+	// pricing and prepaid credit holds before upstream dispatch.
+	ManagedByPlatform *bool  `json:"managed_by_platform,omitempty"`
+	BillingMode       string `json:"billing_mode,omitempty"`
 }
 
 // MCPAuthOrgConfig holds auth settings for an upstream MCP server.

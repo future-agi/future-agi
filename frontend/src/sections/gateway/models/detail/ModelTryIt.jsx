@@ -21,40 +21,14 @@ import {
 import { alpha } from "@mui/material/styles";
 
 import { ClosableDialog } from "src/components/custom-dialog";
+import {
+  gatewayTestBody,
+  sendGatewayTest,
+  streamGatewayTest,
+  testsUnavailable,
+} from "../../components/gateway-test-request";
 import { GATEWAY_MONO } from "../../utils/fonts";
 import { buildModelQuickstartSnippets, ProviderLogoBadge } from "./providerBrand";
-
-const SAMPLE_TOOLS = [
-  {
-    type: "function",
-    function: {
-      name: "get_weather",
-      description: "Get current weather and forecast for a city.",
-      parameters: {
-        type: "object",
-        properties: {
-          city: { type: "string", description: "City name, e.g. San Francisco" },
-          unit: { type: "string", enum: ["celsius", "fahrenheit"] },
-        },
-        required: ["city"],
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "calculate_metrics",
-      description: "Calculate latency percentile or cost estimate for a workload.",
-      parameters: {
-        type: "object",
-        properties: {
-          expression: { type: "string", description: "Math expression to evaluate" },
-        },
-        required: ["expression"],
-      },
-    },
-  },
-];
 
 const STARTER_PROMPTS = [
   {
@@ -108,22 +82,34 @@ export const createTryState = () => ({
   runs: {},
 });
 
-function estimateCost(inTok, outTok, inputPerM = 1.0, outputPerM = 5.0) {
+function estimateCost(inTok, outTok, inputPerM, outputPerM) {
+  if (
+    !Number.isFinite(inTok) ||
+    !Number.isFinite(outTok) ||
+    !Number.isFinite(inputPerM) ||
+    !Number.isFinite(outputPerM)
+  ) {
+    return "—";
+  }
   const cost = (inTok / 1e6) * inputPerM + (outTok / 1e6) * outputPerM;
   if (!Number.isFinite(cost) || cost <= 0) return "$0.0000";
   return cost < 0.0001 ? "<$0.0001" : `$${cost.toFixed(4)}`;
 }
 
 async function streamModelResponse({
+  gatewayId,
   modelId,
   prompt,
   system,
   temperature,
   maxTokens,
-  toolsEnabled,
+  stream = true,
   signal,
   onUpdate,
 }) {
+  if (!gatewayId) {
+    throw new Error("No gateway is configured for this workspace.");
+  }
   const startedAt = performance.now();
   let firstTokenAt = null;
   let content = "";
@@ -131,37 +117,29 @@ async function streamModelResponse({
   let usage = null;
   const toolCallsMap = new Map();
 
-  const token =
-    typeof window !== "undefined" ? window.localStorage?.getItem("accessToken") : null;
-  const headers = {
-    "Content-Type": "application/json",
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-  };
-
-  const messages = [
-    ...(system?.trim() ? [{ role: "system", content: system.trim() }] : []),
-    { role: "user", content: prompt.trim() },
-  ];
-
-  const body = {
+  const body = gatewayTestBody({
+    prompt,
     model: modelId,
-    prompt: prompt.trim(),
-    system: system?.trim() || undefined,
-    messages,
-    temperature,
-    max_tokens: maxTokens,
-    stream: true,
-    ...(toolsEnabled ? { tools: SAMPLE_TOOLS, tool_choice: "auto" } : {}),
-  };
+    systemPrompt: system,
+    params: {
+      temperature,
+      max_tokens: maxTokens,
+    },
+  });
 
   const emit = (streaming, extra = {}) => {
     const now = performance.now();
     const elapsedSec = Math.max(0.05, (now - (firstTokenAt ?? startedAt)) / 1000);
-    const estIn = usage?.prompt_tokens ?? Math.max(8, Math.ceil((prompt.length + (system?.length || 0)) / 4));
-    const estOut =
-      usage?.completion_tokens ??
-      Math.max(content ? 1 : 0, Math.ceil((content.length + JSON.stringify([...toolCallsMap.values()]).length) / 4));
-    const tokPerSec = firstTokenAt ? estOut / elapsedSec : 0;
+    const inTok = Number.isFinite(usage?.prompt_tokens)
+      ? usage.prompt_tokens
+      : null;
+    const outTok = Number.isFinite(usage?.completion_tokens)
+      ? usage.completion_tokens
+      : null;
+    const tokPerSec =
+      firstTokenAt && Number.isFinite(outTok) && outTok > 0
+        ? Number((outTok / elapsedSec).toFixed(1))
+        : null;
     onUpdate({
       streaming,
       model: actualModel,
@@ -169,118 +147,129 @@ async function streamModelResponse({
       toolCalls: [...toolCallsMap.values()],
       ttftMs: firstTokenAt ? Math.round(firstTokenAt - startedAt) : extra.ttftMs ?? null,
       totalMs: Math.round(now - startedAt),
-      tokPerSec: Number(tokPerSec.toFixed(1)),
-      inputTokens: estIn,
-      outputTokens: estOut,
+      tokPerSec,
+      inputTokens: inTok,
+      outputTokens: outTok,
       error: null,
       ...extra,
     });
   };
 
-  emit(true);
-
-  const response = await fetch("/agentcc/models/try-it", {
-    method: "POST",
-    headers,
-    body: JSON.stringify(body),
-    signal,
-  });
-
-  if (!response.ok) {
-    const errText = await response.text().catch(() => "");
-    throw new Error(`HTTP ${response.status}: ${errText.slice(0, 200) || "Request failed"}`);
-  }
-
-  const contentType = response.headers.get("content-type") || "";
-  if (contentType.includes("application/json")) {
-    const data = await response.json();
-    firstTokenAt = performance.now();
-    const msg = data?.choices?.[0]?.message || {};
-    content = msg.content || data?.output || "";
+  const applyResult = (result) => {
+    const statusCode = Number(result?.status_code);
+    const resultBody = result?.body || {};
+    if ((Number.isFinite(statusCode) && statusCode >= 400) || resultBody.error) {
+      const msg =
+        resultBody?.error?.message ||
+        result?.message ||
+        result?.detail ||
+        `Gateway request failed (${statusCode || "error"})`;
+      throw new Error(msg);
+    }
+    if (!firstTokenAt) firstTokenAt = performance.now();
+    if (resultBody.model) actualModel = resultBody.model;
+    const msg = resultBody.choices?.[0]?.message || {};
+    if (!content && typeof msg.content === "string") {
+      content = msg.content;
+    } else if (!content && typeof resultBody.output === "string") {
+      content = resultBody.output;
+    }
     if (Array.isArray(msg.tool_calls)) {
       msg.tool_calls.forEach((tc, i) => toolCallsMap.set(i, tc));
     }
-    usage = data?.usage || null;
+    if (resultBody.usage) {
+      usage = resultBody.usage;
+    }
+  };
+
+  emit(true);
+
+  if (!stream) {
+    const result = await sendGatewayTest(gatewayId, body);
+    applyResult(result);
     emit(false);
     return;
   }
 
-  const reader = response.body?.getReader();
-  if (!reader) {
-    throw new Error("Streaming reader unavailable.");
-  }
-  const decoder = new TextDecoder();
-  let buffer = "";
-
-  const processLine = (line) => {
-    const trimmed = line.trim();
-    if (!trimmed.startsWith("data:")) return;
-    const raw = trimmed.slice(5).trim();
-    if (!raw || raw === "[DONE]") return;
-    let parsed;
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      return;
-    }
-    if (parsed.type === "meta") {
-      if (parsed.model) actualModel = parsed.model;
-      if (parsed.ttft_ms && !firstTokenAt) {
-        firstTokenAt = startedAt + Number(parsed.ttft_ms);
+  let processed = 0;
+  let streamError = null;
+  const consumeEvents = (events) => {
+    if (!Array.isArray(events)) return;
+    while (processed < events.length) {
+      const { event, data } = events[processed];
+      processed += 1;
+      if (!data) continue;
+      if (event === "error") {
+        streamError = new Error(
+          data?.message || data?.error?.message || "Gateway stream error.",
+        );
+        return;
       }
-      emit(true, { ttftMs: parsed.ttft_ms });
-      return;
-    }
-    if (parsed.error) {
-      throw new Error(parsed.error.message || String(parsed.error));
-    }
-    if (parsed.usage) {
-      usage = parsed.usage;
-    }
-    const delta = parsed.choices?.[0]?.delta;
-    if (delta?.content) {
-      if (!firstTokenAt) firstTokenAt = performance.now();
-      content += delta.content;
-      emit(true);
-    }
-    if (Array.isArray(delta?.tool_calls)) {
-      if (!firstTokenAt) firstTokenAt = performance.now();
-      delta.tool_calls.forEach((tc) => {
-        const idx = tc.index ?? 0;
-        const prev = toolCallsMap.get(idx) || {
-          id: tc.id || `call_${idx}`,
-          type: "function",
-          function: { name: "", arguments: "" },
-        };
-        if (tc.id) prev.id = tc.id;
-        if (tc.function?.name) prev.function.name += tc.function.name;
-        if (tc.function?.arguments) prev.function.arguments += tc.function.arguments;
-        toolCallsMap.set(idx, prev);
-      });
-      emit(true);
+      if (event === "result") {
+        try {
+          applyResult(data);
+        } catch (err) {
+          streamError = err;
+          return;
+        }
+        emit(true);
+        continue;
+      }
+      if (event === "delta" && typeof data?.delta === "string") {
+        if (!firstTokenAt) firstTokenAt = performance.now();
+        content += data.delta;
+        emit(true);
+        continue;
+      }
+      if (data.usage) usage = data.usage;
+      if (data.model) actualModel = data.model;
+      const delta = data.choices?.[0]?.delta;
+      if (delta?.content) {
+        if (!firstTokenAt) firstTokenAt = performance.now();
+        content += delta.content;
+        emit(true);
+      }
+      if (Array.isArray(delta?.tool_calls)) {
+        if (!firstTokenAt) firstTokenAt = performance.now();
+        delta.tool_calls.forEach((tc) => {
+          const idx = tc.index ?? 0;
+          const prev = toolCallsMap.get(idx) || {
+            id: tc.id || `call_${idx}`,
+            type: "function",
+            function: { name: "", arguments: "" },
+          };
+          if (tc.id) prev.id = tc.id;
+          if (tc.function?.name) prev.function.name += tc.function.name;
+          if (tc.function?.arguments) {
+            prev.function.arguments += tc.function.arguments;
+          }
+          toolCallsMap.set(idx, prev);
+        });
+        emit(true);
+      }
     }
   };
 
-  // eslint-disable-next-line no-constant-condition
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split("\n");
-    buffer = lines.pop() || "";
-    lines.forEach(processLine);
-  }
-  if (buffer.trim()) processLine(buffer);
+  const finalEvents = await streamGatewayTest(gatewayId, body, {
+    signal,
+    onEvents: consumeEvents,
+  });
+  consumeEvents(finalEvents);
+  if (streamError) throw streamError;
   emit(false);
 }
 
 function TelemetryBar({ run, inputPerM, outputPerM }) {
   if (!run) return null;
-  const cost = estimateCost(run.inputTokens || 0, run.outputTokens || 0, inputPerM, outputPerM);
+  const cost = estimateCost(run.inputTokens, run.outputTokens, inputPerM, outputPerM);
+  const tokensText =
+    run.inputTokens != null || run.outputTokens != null
+      ? `${run.inputTokens ?? 0} in / ${run.outputTokens ?? 0} out`
+      : "—";
   const items = [
-    { label: "TTFT", value: run.ttftMs != null ? `${run.ttftMs} ms` : "…" },
-    { label: "Speed", value: run.tokPerSec ? `${run.tokPerSec} tok/s` : "…" },
-    { label: "Tokens", value: `${run.inputTokens ?? 0} in / ${run.outputTokens ?? 0} out` },
+    { label: "TTFT", value: run.ttftMs != null ? `${run.ttftMs} ms` : "—" },
+    { label: "Speed", value: run.tokPerSec ? `${run.tokPerSec} tok/s` : "—" },
+    { label: "Tokens", value: tokensText },
     { label: "Est. Cost", value: cost },
   ];
   return (
@@ -295,8 +284,7 @@ function TelemetryBar({ run, inputPerM, outputPerM }) {
         gap: 2,
         borderTop: "1px solid",
         borderColor: "divider",
-        bgcolor: (theme) =>
-          theme.palette.mode === "dark" ? "rgba(255,255,255,0.03)" : "rgba(15,23,42,0.03)",
+        bgcolor: "background.neutral",
       }}
     >
       {items.map((item) => (
@@ -306,7 +294,7 @@ function TelemetryBar({ run, inputPerM, outputPerM }) {
           </Typography>
           <Typography
             typography="s3"
-            fontWeight={700}
+            fontWeight={600}
             color="text.primary"
             sx={{ fontFamily: GATEWAY_MONO, fontVariantNumeric: "tabular-nums" }}
           >
@@ -523,16 +511,16 @@ ResponsePane.propTypes = {
   testId: PropTypes.string,
 };
 
-function ViewApiModal({ open, onClose, modelId, prompt, system, temperature, maxTokens, toolsEnabled }) {
+function ViewApiModal({ open, onClose, modelId, baseUrl, prompt, system, temperature, maxTokens, onUseRequest }) {
   const [lang, setLang] = useState("curl");
   const [copied, setCopied] = useState(false);
   const snippets = buildModelQuickstartSnippets({
     modelId,
+    baseUrl,
     prompt: prompt || STARTER_PROMPTS[0].prompt,
     systemPrompt: system,
     temperature,
     maxTokens,
-    tools: toolsEnabled ? SAMPLE_TOOLS : null,
   });
   const current = snippets[lang] || snippets.curl;
 
@@ -593,6 +581,28 @@ function ViewApiModal({ open, onClose, modelId, prompt, system, temperature, max
         </Box>
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2 }}>
+        {onUseRequest && (
+          <Button
+            onClick={() => {
+              onUseRequest({
+                model: modelId,
+                messages: [
+                  ...(system?.trim()
+                    ? [{ role: "system", content: system.trim() }]
+                    : []),
+                  { role: "user", content: prompt || STARTER_PROMPTS[0].prompt },
+                ],
+                stream: true,
+                params: { temperature, max_tokens: maxTokens },
+              });
+              onClose();
+            }}
+            variant="outlined"
+            size="small"
+          >
+            Open in API tab
+          </Button>
+        )}
         <Button onClick={onClose} variant="contained" size="small">
           Close
         </Button>
@@ -605,17 +615,23 @@ ViewApiModal.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
   modelId: PropTypes.string.isRequired,
+  baseUrl: PropTypes.string,
   prompt: PropTypes.string,
   system: PropTypes.string,
   temperature: PropTypes.number,
   maxTokens: PropTypes.number,
-  toolsEnabled: PropTypes.bool,
+  onUseRequest: PropTypes.func,
 };
 
 export default function ModelTryIt({
   row,
+  gatewayId,
+  baseUrl,
   state,
   onStateChange,
+  onOpenApi,
+  onUseRequest,
+  delegatedPlaygroundAvailable,
   catalogRows = [],
 }) {
   const [localState, setLocalState] = useState(createTryState);
@@ -639,8 +655,14 @@ export default function ModelTryIt({
           id: r.id,
           name: r.name || r.id,
           vendor: r.vendorName || r.id.split("/")[0],
-          inputPerM: Number(r.model?.input_per_mtok ?? 1.0),
-          outputPerM: Number(r.model?.output_per_mtok ?? 5.0),
+          inputPerM:
+            r.model?.input_per_mtok != null
+              ? Number(r.model.input_per_mtok)
+              : null,
+          outputPerM:
+            r.model?.output_per_mtok != null
+              ? Number(r.model.output_per_mtok)
+              : null,
         });
       }
     });
@@ -678,8 +700,8 @@ export default function ModelTryIt({
       stopAll();
       setLastPrompt(text);
 
-      const useTools =
-        overrideOpts.toolsEnabled !== undefined ? overrideOpts.toolsEnabled : current.toolsEnabled;
+      const playgroundOff = testsUnavailable(delegatedPlaygroundAvailable);
+      if (playgroundOff) return;
       const useCompare =
         overrideOpts.compareEnabled !== undefined ? overrideOpts.compareEnabled : current.compareEnabled;
 
@@ -691,12 +713,12 @@ export default function ModelTryIt({
       await Promise.all(
         targets.map((targetId, idx) =>
           streamModelResponse({
+            gatewayId,
             modelId: targetId,
             prompt: text,
             system: current.system,
             temperature: current.temperature,
             maxTokens: current.maxTokens,
-            toolsEnabled: useTools,
             signal: controllers[idx].signal,
             onUpdate: (runData) => {
               setState((prev) => ({
@@ -705,7 +727,7 @@ export default function ModelTryIt({
               }));
             },
           }).catch((err) => {
-            if (err?.name === "AbortError") return;
+            if (err?.name === "AbortError" || err?.code === "ERR_CANCELED") return;
             setState((prev) => ({
               ...prev,
               runs: {
@@ -728,7 +750,8 @@ export default function ModelTryIt({
       current.prompt,
       current.system,
       current.temperature,
-      current.toolsEnabled,
+      delegatedPlaygroundAvailable,
+      gatewayId,
       row.id,
       setState,
       stopAll,
@@ -759,14 +782,32 @@ export default function ModelTryIt({
     }
   }
 
-  const primaryInM = Number(row.model?.input_per_mtok ?? 3.0);
-  const primaryOutM = Number(row.model?.output_per_mtok ?? 15.0);
+  const playgroundDisabled = testsUnavailable(delegatedPlaygroundAvailable);
+  const primaryInM =
+    row.model?.input_per_mtok != null ? Number(row.model.input_per_mtok) : null;
+  const primaryOutM =
+    row.model?.output_per_mtok != null ? Number(row.model.output_per_mtok) : null;
 
   return (
     <Box
       data-testid="model-try-playground"
       sx={{ display: "flex", flexDirection: "column", gap: 2 }}
     >
+      {playgroundDisabled && (
+        <Alert
+          severity="info"
+          action={
+            onOpenApi ? (
+              <Button size="small" color="inherit" onClick={onOpenApi}>
+                View API
+              </Button>
+            ) : null
+          }
+        >
+          Delegated playground testing is unavailable on this deployment. Use
+          the API tab to call this model directly with your gateway key.
+        </Alert>
+      )}
       {/* Top Toolbar: Compare Toggle + Controls + View API */}
       <Box
         sx={{
@@ -1039,7 +1080,7 @@ export default function ModelTryIt({
                 size="small"
                 variant="contained"
                 color="primary"
-                disabled={!current.prompt.trim()}
+                disabled={!current.prompt.trim() || playgroundDisabled || !gatewayId}
                 data-testid="try-run-btn"
                 sx={{ px: 2.5 }}
               >
@@ -1088,11 +1129,12 @@ export default function ModelTryIt({
         open={apiModalOpen}
         onClose={() => setApiModalOpen(false)}
         modelId={row.id}
+        baseUrl={baseUrl}
         prompt={current.prompt}
         system={current.system}
         temperature={current.temperature}
         maxTokens={current.maxTokens}
-        toolsEnabled={current.toolsEnabled}
+        onUseRequest={onUseRequest}
       />
     </Box>
   );
@@ -1101,6 +1143,7 @@ export default function ModelTryIt({
 ModelTryIt.propTypes = {
   row: PropTypes.object.isRequired,
   gatewayId: PropTypes.string,
+  baseUrl: PropTypes.string,
   state: PropTypes.object,
   onStateChange: PropTypes.func,
   onOpenApi: PropTypes.func,

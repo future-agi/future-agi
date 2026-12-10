@@ -33,6 +33,7 @@ from model_hub.utils.clickhouse import update_eval_record
 from tfc.telemetry import wrap_for_thread
 from tfc.temporal import temporal_activity
 from tfc.utils.clickhouse import ClickHouseClientSingleton
+from model_hub.models.ai_model import AIModel
 
 logger = structlog.get_logger(__name__)
 
@@ -124,13 +125,6 @@ def gather_data_for_optimization():
                     AND EventDate>=%(start_date)s
                     AND EventDate<=%(end_date)s)
                 """
-                )
-                query_params[version_key] = str(dataset.get("model_version"))
-                dataset_filter_query.append(
-                    f"( Environment = %({env_key})s"
-                    f" AND ModelVersion = %({version_key})s"
-                    " AND EventDate >= %(start_date)s"
-                    " AND EventDate <= %(end_date)s )"
                 )
 
             if not dataset_filter_query:

@@ -44,6 +44,8 @@ if TYPE_CHECKING:
 
     from tracer.services.clickhouse.query_service import AnalyticsQueryService
     from tracer.views.trace import TraceView
+import math
+from typing import Any, cast
 
 logger = structlog.get_logger(__name__)
 

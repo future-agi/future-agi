@@ -23,6 +23,19 @@ from tfc.logging import credential_scrub
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.storage_client import get_storage_client
 
+
+_EPHEMERAL_LOG_LIMIT_BYTES = 512 * 1024
+
+_MAX_COMPRESSED_DIAGNOSTICS_BYTES = 16 * 1024 * 1024
+
+_MAX_DECOMPRESSED_DIAGNOSTICS_BYTES = 16 * 1024 * 1024
+
+_DECOMPRESS_CHUNK_BYTES = 64 * 1024
+
+_AUTHORED_FILE_LIMIT_BYTES = 16 * 1024
+
+_AUTHORED_CONTRACT_LIMIT_BYTES = 64 * 1024
+
 logger = logging.getLogger("simulate.hosted_harness_diagnostics")
 
 _ENTRYPOINT_LOG_LIMIT_BYTES = 2 * 1024 * 1024
@@ -464,6 +477,14 @@ def poll_sandbox_diagnostics(
     else:
         entrypoint_log = _scrub_collected(raw_entrypoint_log, fragments, whole)
         process_logs = _scrub_collected(raw_process_logs, fragments, whole)
+    authored_files = ""
+    if not any(error.startswith("processes:") for error in errors):
+        try:
+            result = sandbox.process.exec(_authored_files_command(), timeout=30)
+            raw_authored_files = str(getattr(result, "result", "") or "")
+            authored_files = _scrub_collected(raw_authored_files, fragments, whole)
+        except Exception as exc:  # noqa: BLE001 - the logs can still be captured
+            errors.append(f"authored_files:{type(exc).__name__}")
     entrypoint_log = _tail_utf8(entrypoint_log, _ENTRYPOINT_LOG_LIMIT_BYTES)
     process_logs = _tail_utf8(process_logs, _PROCESS_LOG_LIMIT_BYTES)
     capture = SandboxDiagnostics(

@@ -31,6 +31,7 @@ from tfc.permissions.utils import cached_is_read_only_user
 from tfc.routers import primary_required
 from tracer.models.observability_provider import ProviderChoices
 from tracer.services.observability_switch import observability_is_on
+from simulate.services.agent_definition import CredentialsNeedReentry, merge_websocket_secrets
 
 
 def _validate_legacy_livekit_url(value):
@@ -55,7 +56,7 @@ def _extract_credentials_input(
     # Absent keeps the saved Vapi public key, blank keeps it, null removes it.
     vapi_sent = "vapi_public_key" in validated_data
     vapi_public_key = validated_data.pop("vapi_public_key", None)
-    return ProviderCredentialsInput(
+    result = ProviderCredentialsInput(
         provider=validated_data.get("provider") or fallback_provider,
         api_key=validated_data.get("api_key"),
         assistant_id=validated_data.get("assistant_id"),

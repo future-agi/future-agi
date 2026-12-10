@@ -7,6 +7,7 @@ ingest and billing-ledger-read-v1, phase 2a: balance, entries, usage,
 invoices and the workspace reads). Mounted at ``usage/`` (tfc/urls.py).
 """
 
+from django.apps import apps
 from django.urls import path
 
 from ee.usage.views.custom_billing import CustomBillingSummaryView
@@ -36,21 +37,30 @@ urlpatterns: list[path] = [
         RetentionPolicyView.as_view(),
         name="retention-policy",
     ),
-    path(
-        "v2/retention/",
-        RetentionPolicyView.as_view(),
-        name="v2-retention",
-    ),
-    path(
-        "v2/retention/preview/",
-        RetentionPolicyPreviewView.as_view(),
-        name="v2-retention-preview",
-    ),
-    path(
-        "v2/retention/update/",
-        RetentionPolicyUpdateView.as_view(),
-        name="v2-retention-update",
-    ),
+]
+
+# On Cloud deployments, ee.cloud.urls owns the billed v2/retention/* endpoints.
+# Only expose self-hosted fallback v2/retention/* routes when ee.cloud is absent.
+if not apps.is_installed("ee.cloud.control_plane"):
+    urlpatterns += [
+        path(
+            "v2/retention/",
+            RetentionPolicyView.as_view(),
+            name="v2-retention",
+        ),
+        path(
+            "v2/retention/preview/",
+            RetentionPolicyPreviewView.as_view(),
+            name="v2-retention-preview",
+        ),
+        path(
+            "v2/retention/update/",
+            RetentionPolicyUpdateView.as_view(),
+            name="v2-retention-update",
+        ),
+    ]
+
+urlpatterns += [
     path("ledger/v1/events/", UsageEventIngestView.as_view(), name="ledger-v1-events"),
     path("ledger/v1/balance/", BalanceView.as_view(), name="ledger-v1-balance"),
     path("ledger/v1/entries/", EntriesView.as_view(), name="ledger-v1-entries"),

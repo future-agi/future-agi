@@ -55,6 +55,14 @@ from tfc.utils.ssrf_guard import (
     guarded_httpx_client,
     is_stripped_endpoint_header,
 )
+from accounts.models.workspace import WorkspaceMembership
+from ee.falcon_ai.models import CONNECTOR_CHANGED
+from tfc.constants.levels import Level
+
+
+CONNECTOR_MANAGE_DENIED = (
+    "Only the person who added this connector or a workspace admin can manage it."
+)
 
 logger = structlog.get_logger(__name__)
 _gm = GeneralMethods()

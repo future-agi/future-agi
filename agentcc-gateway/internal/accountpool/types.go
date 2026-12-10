@@ -65,6 +65,9 @@ var (
 	ErrOAuthExchangeFailed    = errors.New("oauth token exchange failed")
 	ErrVaultMasterKeyRequired = errors.New("GATEWAY_POOL_MASTER_KEY is required in production mode")
 	ErrVaultMasterKeyWeak     = errors.New("GATEWAY_POOL_MASTER_KEY must be at least 32 high-entropy bytes in production mode")
+	ErrQuotaExceeded            = errors.New("account pool limit exceeded")
+	ErrBodyTooLarge             = errors.New("request body exceeds maximum allowed size")
+	ErrOAuthClientNotConfigured = errors.New("oauth client_id is not configured for this provider")
 )
 
 // Caller identifies the authenticated principal invoking the account pool API or router.

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
@@ -51,6 +53,14 @@ func TestInitMCPBillingWiresToolPricesCreditsSpendGuardAndKeyLimits(t *testing.T
 	cfg.MCP.StateKeys = []string{mcpTestStateKey}
 	cfg.MCP.Django.BaseURL = priceServer.URL
 	cfg.MCP.Django.InternalTokenSecret = "test-price-secret"
+	cfg.MCP.ManagedServers = map[string]config.ManagedMCPServerConfig{
+		"exa": {
+			URL:           "https://mcp.exa.ai/mcp",
+			Transport:     "http",
+			CredentialEnv: "TEST_MCP_EXA_KEY",
+		},
+	}
+	t.Setenv("TEST_MCP_EXA_KEY", "exa-platform-secret")
 	cfg.Managed.RequireRedis = false
 
 	memLedger := billing.NewMemoryLedger()
@@ -101,6 +111,13 @@ func TestInitMCPBillingWiresToolPricesCreditsSpendGuardAndKeyLimits(t *testing.T
 	if _, ok := deps.KeyLimits.(*mcpKeyLimitsHolder); !ok {
 		t.Fatalf("deps.KeyLimits = %T, want *mcpKeyLimitsHolder", deps.KeyLimits)
 	}
+	if deps.ManagedServers == nil {
+		t.Fatal("expected deps.ManagedServers != nil when cfg.MCP.ManagedServers is configured")
+	}
+	managedCfgs := deps.ManagedServers.ForOrg("org-mcp-bill")
+	if len(managedCfgs) != 1 || managedCfgs[0].ServerID != "fagi.exa" || managedCfgs[0].Auth.Token != "exa-platform-secret" {
+		t.Fatalf("unexpected ManagedServers.ForOrg: %+v", managedCfgs)
+	}
 
 	// Verify reserve + settle through wired deps.Credits reduces org balance.
 	cc := &mcp.CallContext{
@@ -133,5 +150,90 @@ func TestInitMCPBillingWiresToolPricesCreditsSpendGuardAndKeyLimits(t *testing.T
 	}
 	if _, denial := deps.Credits.Hold(ccTooBig, 100_000); denial == nil || denial.HTTPStatus != http.StatusPaymentRequired {
 		t.Fatalf("expected 402 insufficient credits denial, got %+v", denial)
+	}
+}
+
+func TestRedTeamF6_KeyLimitsAtomicConcurrentHoldAndSettlementIdempotency(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.MCP.Enabled = true
+	keyStore := auth.NewKeyStore(cfg.Auth)
+	apiKey, _ := keyStore.Create("scoped-f6", "user-1", nil, nil, map[string]string{
+		"org_id":                 "org-f6-atomic",
+		ks.MetaBudgetLimitUSD:    "0.01", // 10,000 micros total
+		ks.MetaBudgetPeriod:      ks.PeriodDaily,
+	})
+	keySpend := ks.NewSpend(nil)
+	holder := &mcpKeyLimitsHolder{
+		keys:     keyStore,
+		spend:    keySpend,
+		inFlight: make(map[string]int64),
+	}
+
+	// Fire 8 concurrent holds of 6,000 micros ($0.006) against a $0.01 budget.
+	// Only 1 hold may succeed; the other 7 must fail closed immediately.
+	const workers = 8
+	var admitted atomic.Int32
+	var holds [workers]mcp.BudgetHold
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for i := 0; i < workers; i++ {
+		go func(idx int) {
+			defer wg.Done()
+			cc := &mcp.CallContext{
+				RequestID:  "req-conc",
+				ToolCallID: "tc-conc",
+				Principal:  mcp.Principal{Kind: mcp.PrincipalKey, OrgID: "org-f6-atomic", KeyID: apiKey.ID},
+			}
+			h, d := holder.Hold(cc, 6_000)
+			if d == nil && h != nil {
+				admitted.Add(1)
+				holds[idx] = h
+			}
+		}(i)
+	}
+	wg.Wait()
+	if got := admitted.Load(); got != 1 {
+		t.Fatalf("concurrent atomic key-limit holds admitted %d, want exactly 1", got)
+	}
+	for _, h := range holds {
+		if h != nil {
+			h.Settle(6_000)
+		}
+	}
+	// After settling 6,000 micros, a second 6,000-micro hold must still be denied (6000+6000 > 10000).
+	ccAfter := &mcp.CallContext{
+		Principal: mcp.Principal{Kind: mcp.PrincipalKey, OrgID: "org-f6-atomic", KeyID: apiKey.ID},
+	}
+	if _, d := holder.Hold(ccAfter, 6_000); d == nil {
+		t.Fatalf("expected denial after 6000/10000 micros spent")
+	}
+	// A smaller 4,000-micro hold fits inside the remaining budget.
+	if h, d := holder.Hold(ccAfter, 4_000); d != nil || h == nil {
+		t.Fatalf("expected 4000-micro hold to fit remaining budget, got denial=%+v", d)
+	} else {
+		h.Void()
+	}
+
+	// Verify tool Settlement records carry non-empty IdempotencyKey (holdID).
+	memLedger := billing.NewMemoryLedger()
+	orgLedger := creditsplugin.NewOrgLedger(memLedger)
+	orgLedger.SetMicros("org-f6-idem", 50_000)
+	ch := &mcpOrgCreditsHolder{ledger: orgLedger, holdTTL: defaultMCPCreditHoldTTL}
+	cc := &mcp.CallContext{
+		RequestID:  "req-idem-1",
+		ToolCallID: "tc-idem-1",
+		Principal:  mcp.Principal{Kind: mcp.PrincipalKey, OrgID: "org-f6-idem", KeyID: "key-1"},
+		Upstream:   mcp.UpstreamRef{ServerID: "fagi.exa", Managed: true},
+		Tool:       mcp.ToolRef{UpstreamName: "search"},
+		Billing:    mcp.CallBilling{UpstreamMicros: 5000, BilledMicros: 6000, MarkupMicros: 1000, MarkupBps: 2000},
+	}
+	hold, d := ch.Hold(cc, 6000)
+	if d != nil {
+		t.Fatalf("unexpected hold denial: %+v", d)
+	}
+	hold.Settle(6000)
+	recs := memLedger.Outbox("org-f6-idem")
+	if len(recs) == 0 || recs[len(recs)-1]["idempotency_key"] != "tc-idem-1" {
+		t.Fatalf("expected tool settlement idempotency_key=%q, got %+v", "tc-idem-1", recs)
 	}
 }

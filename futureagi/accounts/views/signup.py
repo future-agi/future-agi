@@ -32,15 +32,20 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
 from accounts.authentication import (
+    _CACHE_UNAVAILABLE_ERRORS,
+    _cache_transport_category,
+    _cache_unavailable_metadata,
     allows_no_organization,
     allows_no_workspace,
     decrypt_message,
     generate_encrypted_message,
+    login_service_unavailable_result,
 )
 from accounts.invitation_authentication import InvitationAuthentication
 from accounts.models import User
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
+    PASSWORD_RESET_ORIGIN,
     PASSWORD_RESET_TOKEN_EXPIRATION_TIME_IN_MINUTES,
     AuthToken,
     AuthTokenOrigin,
@@ -714,8 +719,36 @@ def user_logout(request):
             return _gm.bad_request("Invalid token id.")
 
         auth_token_obj.is_active = False
-        auth_token_obj.save()
+        auth_token_obj.save(update_fields=["is_active"])
         revoke_cached_access_token(token_id, cache_backend=cache)
+
+        # Also revoke the presented refresh token if it belongs to this same user
+        # (CWE-613: logout must not leave the session's refresh token live for 30 days).
+        refresh_token = None
+        if isinstance(getattr(request, "validated_data", None), dict):
+            refresh_token = request.validated_data.get("refresh")
+        if not refresh_token and isinstance(getattr(request, "data", None), dict):
+            refresh_token = request.data.get("refresh")
+        if isinstance(refresh_token, str) and refresh_token.strip():
+            try:
+                decrypted_refresh = decrypt_message(refresh_token.strip())
+                refresh_id = decrypted_refresh.get("id")
+                refresh_user_id = decrypted_refresh.get("user_id")
+                if refresh_id and (
+                    not refresh_user_id
+                    or str(refresh_user_id) == str(auth_token_obj.user_id)
+                ):
+                    revoked = AuthToken.objects.filter(
+                        id=refresh_id,
+                        user_id=auth_token_obj.user_id,
+                        auth_type=AuthTokenType.REFRESH.value,
+                    ).update(is_active=False)
+                    if revoked:
+                        cache.delete(f"refresh_token_{refresh_id}")
+            except Exception:
+                # Unreadable or foreign refresh token must not block logging out the access token.
+                pass
+
         return _gm.success_response({"message": "User logged out successfully."})
     except Exception:
         logger.exception("Error in user logout")
@@ -894,7 +927,7 @@ def initiate_password_reset(request):
                 logger.info(
                     "password_reset_link_issued",
                     user_id=str(user.id),
-                    reset_token_id=str(access_token.id),
+                    reset_token_id=str(reset_token.id),
                 )
                 if is_oss() and oss_reset_link_in_response():
                     return _gm.success_response(
@@ -1603,16 +1636,8 @@ def update_user(request):
             )
         return _gm.success_response("User updated successfully.")
 
-    with transaction.atomic():
-        # Prevent demoting the last owner, read from the database under the
-        # locks before anything is written (the role set on ``user`` above is
-        # not saved yet and is not what the check reads).
-        if (
-            "organization_role" in data
-            and data["organization_role"] != OrganizationRoles.OWNER
-            and is_last_active_owner(user, user.organization)
-        ):
-            return _gm.bad_request("Cannot demote the last owner.")
+    if update_fields:
+        user.save(update_fields=update_fields)
 
     return _gm.success_response("User updated successfully.")
 

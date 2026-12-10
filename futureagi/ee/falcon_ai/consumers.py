@@ -22,6 +22,8 @@ from sockets.member_sockets import MemberSocketMixin
 from sockets.saml_guard import SamlSocketGuard
 from tfc.ee_gating import EEFeature, FeatureUnavailable, check_ee_feature
 from tfc.utils.tenant_scope import align_legacy_organization
+from sockets.membership import MEMBERSHIP_CLOSE_CODE, MembershipSocketGuard
+from tfc.ee_gating import entitlements_unavailable
 
 logger = structlog.get_logger(__name__)
 
@@ -933,6 +935,8 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
 
     @database_sync_to_async
     def _get_organization(self):
+        from accounts.models.organization_membership import OrganizationMembership
+
         try:
             membership = (
                 OrganizationMembership.objects.filter(user=self.user, is_active=True)

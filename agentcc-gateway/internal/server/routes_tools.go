@@ -99,6 +99,8 @@ func (s *Server) handleExecuteTool(w http.ResponseWriter, r *http.Request) {
 	status := http.StatusOK
 	if !resp.OK {
 		switch resp.Code {
+		case "execution_not_supported":
+			status = http.StatusNotImplemented
 		case "tool_not_found":
 			status = http.StatusNotFound
 		case "approval_denied":

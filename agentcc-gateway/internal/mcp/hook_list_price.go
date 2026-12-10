@@ -54,6 +54,7 @@ func priceMeta(s *Server, cc *CallContext) *Denial {
 
 	const sep = "_"
 
+	pool := TenantPoolOf(cc)
 	for i := range cc.ToolList {
 		t := &cc.ToolList[i]
 		target, ok := targets[t.Name]
@@ -63,6 +64,11 @@ func priceMeta(s *Server, cc *CallContext) *Denial {
 			} else {
 				target = toolTarget{serverID: t.Name}
 			}
+		}
+		// When a tenant pool is active, only advertise managed pricing on servers
+		// that are actually managed (not BYO org servers whose ID happens to match).
+		if pool != nil && !isManagedUpstreamServer(cc, target.serverID) {
+			continue
 		}
 		card, found := table.Lookup(target.serverID, target.upstreamTool)
 		if !found {

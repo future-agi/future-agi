@@ -246,6 +246,7 @@ from tracer.utils.otel import (
 from tracer.utils.pii_scrubber import PIIScrubError
 from tracer.utils.property_registry import validate_property_graph_namespace
 from tracer.utils.sql_queries import SQL_query_handler
+from django.core.exceptions import ValidationError as DjangoValidationError
 
 logger = structlog.get_logger(__name__)
 

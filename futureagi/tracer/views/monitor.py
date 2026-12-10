@@ -78,6 +78,46 @@ from tracer.utils.monitor_graphs import (
     start_monitor_graph_deadline,
 )
 
+
+def _apply_monitor_list_filters(
+    queryset, *, search_text, project_ids, status_filters, metric_types
+):
+    """Filters shared by the alerts list and its ``select_all`` bulk actions."""
+    if search_text:
+        queryset = queryset.filter(Q(name__icontains=search_text))
+
+    if project_ids:
+        queryset = queryset.filter(project_id__in=project_ids)
+
+    if {"triggered", "healthy"} & set(status_filters):
+        # A monitor without a project is never evaluated, so it is neither
+        # healthy nor triggered; the list labels it ``needs_project``.
+        queryset = queryset.filter(project__isnull=False)
+        if "triggered" in status_filters and "healthy" not in status_filters:
+            queryset = queryset.filter(has_unresolved_logs=True)
+        elif "healthy" in status_filters and "triggered" not in status_filters:
+            queryset = queryset.filter(has_unresolved_logs=False)
+
+    if metric_types:
+        queryset = queryset.filter(metric_type__in=metric_types)
+
+    return queryset
+
+def _apply_bulk_selection_filters(queryset, data):
+    return _apply_monitor_list_filters(
+        queryset,
+        search_text=data.get("search_text"),
+        project_ids=data.get("project_id", []),
+        status_filters=data.get("status", []),
+        metric_types=data.get("metric_type", []),
+    )
+
+def _monitor_list_status(monitor) -> str:
+    """Alert-list status: a monitor without a project cannot run."""
+    if monitor.project_id is None:
+        return "needs_project"
+    return "triggered" if monitor.has_unresolved_logs else "healthy"
+
 logger = structlog.get_logger(__name__)
 
 

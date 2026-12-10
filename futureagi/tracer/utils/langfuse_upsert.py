@@ -42,7 +42,75 @@ from tracer.services.clickhouse.v2.span_writer import (
     span_to_pg_row,
 )
 
+from tracer.utils import pii_scrubber
+from tracer.utils.pii_scrubber import PIIScrubError, scrub_pii_in_value
+from tracer.utils.pii_settings import get_pii_settings_for_projects
+
 logger = structlog.get_logger(__name__)
+
+_PII_ENGINES_UNAVAILABLE = (
+    "PII redaction is enabled, but its engines are unavailable. "
+    "Rebuild the backend image with EXTRAS=pii."
+)
+_PII_FIELDS = ("input", "output", "metadata")
+_SCORE_PII_FIELDS = ("comment", "stringValue", "value")
+
+
+def langfuse_pii_redaction_enabled(project) -> bool:
+    """Whether traces ingested into *project* are redacted before they are stored."""
+    metadata = project.metadata
+    if metadata is not None and not isinstance(metadata, dict):
+        return True
+    if metadata and metadata.get("pii_redaction_enabled"):
+        return True
+    name = str(project.name)
+    try:
+        settings = get_pii_settings_for_projects(
+            {(name, project.trace_type)},
+            str(project.organization_id),
+            project.workspace_id,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "langfuse_pii_settings_lookup_failed", error_type=type(exc).__name__
+        )
+        return True
+    return bool(settings.get(name, True))
+
+
+def _redacted_fields(body: dict, fields: tuple[str, ...] = _PII_FIELDS) -> dict:
+    """A copy of *body* with its *fields* scrubbed (strict)."""
+    redacted = dict(body)
+    for field in fields:
+        if redacted.get(field) is not None:
+            redacted[field] = scrub_pii_in_value(redacted[field], strict=True)
+    return redacted
+
+
+def redact_langfuse_traces(assembled_traces: list[dict]) -> list[dict]:
+    """Copies of *assembled_traces* with PII redacted, made before any is stored."""
+    if not pii_scrubber._ensure_engines():
+        raise PIIScrubError(_PII_ENGINES_UNAVAILABLE)
+    try:
+        redacted: list[dict] = []
+        for trace in assembled_traces:
+            scrubbed = _redacted_fields(trace)
+            scrubbed["observations"] = [
+                _redacted_fields(obs) if isinstance(obs, dict) else obs
+                for obs in trace.get("observations") or []
+            ]
+            scrubbed["scores"] = [
+                _redacted_fields(s, _SCORE_PII_FIELDS) if isinstance(s, dict) else s
+                for s in trace.get("scores") or []
+            ]
+            redacted.append(scrubbed)
+    except PIIScrubError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise PIIScrubError(
+            f"PII redaction failed ({type(exc).__name__}); the value is not stored."
+        ) from None
+    return redacted
 
 # How long the upsert waits for ClickHouse to say which span ids another
 # project holds; past it, nothing of the trace is stored.
@@ -406,6 +474,8 @@ def upsert_langfuse_trace(
     org_id,
     *,
     patch_mode=False,
+    source_origin: str | None = None,
+    source_project_id: str | None = None,
 ):
     """Upsert a single assembled Langfuse trace with observations and scores.
 
@@ -597,9 +667,11 @@ def upsert_langfuse_trace(
             assembled_trace, trace_id, project_id, **lineage
         )
 
-        if refused_span_ids:
+        if refused_observation_ids:
             obs_dicts = [
-                obs for obs in obs_dicts if str(obs["id"]) not in refused_span_ids
+                obs
+                for obs in obs_dicts
+                if str(obs["id"]) not in refused_observation_ids
             ]
 
         # Fix orphan parent_span_ids: Langfuse OTEL integration sometimes

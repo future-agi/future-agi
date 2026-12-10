@@ -127,6 +127,39 @@ if TYPE_CHECKING:
     from simulate.services.harness_versioning.locked_versions import (
         LockedVersionSplits,
     )
+from simulate.selectors.agent_epoch_constraints import read_epoch_constraints
+from simulate.selectors.evidence_import import evidence_origins
+from simulate.selectors.runs import user_runs
+from simulate.services.agent_fix_agents import not_editable, pickable_kind
+from simulate.services.harness_environment import environment_menu, filter_for_list
+from simulate.services.harness_evals import runnable_eval_config_ids, runnable_eval_configs
+from simulate.services.harness_github import safe_repository
+from simulate.services.hosted_harness_ingestion import SUB_GOAL_PASSED, graded_call_receipt, sub_goal_result
+
+
+_SETTLED_RUN_STATUSES = (
+    TestExecution.ExecutionStatus.COMPLETED,
+    TestExecution.ExecutionStatus.FAILED,
+    TestExecution.ExecutionStatus.CANCELLED,
+)
+
+def _worst_case(evals: Any) -> Any:
+    """What one execution of a check run may cost: its simulation, and each billed eval a
+    winner's grading may run on it. ``evals`` is a count or an expression of one."""
+    return Decimal(settings.AGENT_FIX_WORST_CASE_USD_PER_EXECUTION) + evals * Decimal(
+        settings.AGENT_FIX_WORST_CASE_USD_PER_EVAL
+    )
+
+def inventory_size(source_run: HostedHarnessJob) -> int:
+    """How many scenarios a fix from this run may check, as ``inventory`` reads them: the
+    run's pinned suite, or its environment's scenarios when the run was not pinned."""
+    if source_run.suite_version_id:
+        return HarnessSuiteMember.no_workspace_objects.filter(
+            suite_version_id=source_run.suite_version_id
+        ).count()
+    return HostedHarnessScenario.no_workspace_objects.filter(
+        job_id=source_run.environment_id
+    ).count()
 
 logger = structlog.get_logger(__name__)
 
@@ -806,7 +839,12 @@ def scenario_results(source_run: HostedHarnessJob) -> list[LaunchScenario]:
     return list(results.values())
 
 
-def with_spend(runs: QuerySet[AgentFixRun]) -> QuerySet[AgentFixRun]:
+def with_spend(
+    runs: QuerySet[AgentFixRun],
+    *,
+    eval_count: int | None = None,
+    model_held_usd: Decimal | None = None,
+) -> QuerySet[AgentFixRun]:
     """Each fix's spend in billed US dollars. ``fix_spent_usd`` is the engine's model calls
     plus every check run whose usage is sealed. ``committed_usd`` also holds a worst case for
     each check run still unsealed and in-flight model calls; it is what the fix's
@@ -967,7 +1005,7 @@ def with_spend(runs: QuerySet[AgentFixRun]) -> QuerySet[AgentFixRun]:
             F("spent_usd") + spent + adopted_billed, output_field=money
         ),
         committed_usd=ExpressionWrapper(
-            F("spent_usd") + F("model_reserved_usd") + sealed + unsealed * worst_case,
+            F("spent_usd") + model_held + committed + adopted_billed + adopted_held,
             output_field=money,
         ),
     )
@@ -980,7 +1018,6 @@ def committed_usd(fix_run: AgentFixRun) -> Decimal:
         .values_list("committed_usd", flat=True)
         .get()
     )
-    return committed
 
 
 def run_number(path: str = "") -> Subquery:

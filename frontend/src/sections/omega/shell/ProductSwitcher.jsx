@@ -24,7 +24,6 @@ import {
 } from "./omega-access";
 import { PRODUCT, PRODUCTS, pathForProduct, productForPath } from "./products";
 import { OMEGA_PRODUCT } from "./rollout";
-import { useOmegaConsole } from "./useOmegaConsole";
 import { useOmegaProducts } from "./useOmegaProducts";
 
 // The Future AGI top-left mark, turned into a product switcher:
@@ -167,20 +166,14 @@ export default function ProductSwitcher({
   const [openedBy, setOpenedBy] = useState("mouse");
   const menuId = useId();
   const omegaProducts = useOmegaProducts();
-  const { enabled: omegaConsoleEnabled } = useOmegaConsole();
   const current = productForPath(pathname);
   const currentLabel = PRODUCTS.find((p) => p.id === current)?.label;
-  // When VITE_OMEGA_CONSOLE is explicitly enabled (or auto-probed up), keep
-  // Omega Console listed across Future AGI, AI Gateway, and Omega Console even
-  // while /api/capabilities/ is still loading, errored, or omits the feature —
-  // only hiding it if the server explicitly denies admission.
-  const consoleAllowedByFlag =
-    omegaConsoleEnabled && !omegaProducts.explicitlyDenied(OMEGA_PRODUCT.CONSOLE);
+  // Fail closed: list Omega Console only when /api/capabilities/ admits it
+  // (admitted or paused), matching ProductGate on /dashboard/console/*.
   const options = PRODUCTS.filter(
     (product) =>
       product.id !== PRODUCT.OMEGA_CONSOLE ||
-      omegaProducts.listed(OMEGA_PRODUCT.CONSOLE) ||
-      consoleAllowedByFlag,
+      omegaProducts.listed(OMEGA_PRODUCT.CONSOLE),
   );
   // The Console's count only with the Console on offer for this workspace
   // (READINESS 3.13). The menu holds the products and nothing else: one

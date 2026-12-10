@@ -518,6 +518,7 @@ class CustomTokenRefreshView(APIView):
             with transaction.atomic():
                 refresh_token_obj = (
                     AuthToken.objects.select_for_update()
+                    .select_related("user")
                     .filter(
                         id=token_id,
                         auth_type=AuthTokenType.REFRESH.value,
@@ -525,7 +526,11 @@ class CustomTokenRefreshView(APIView):
                     )
                     .first()
                 )
-                if refresh_token_obj is None:
+                if (
+                    refresh_token_obj is None
+                    or not user_id
+                    or str(refresh_token_obj.user_id) != str(user_id)
+                ):
                     return self._gm.bad_request("Invalid token.")
 
                 # Check if refresh token is older than 30 days
@@ -537,7 +542,7 @@ class CustomTokenRefreshView(APIView):
                 if not token_time:
                     return self._gm.bad_request("Invalid token.")
                 if timezone.now() - token_time > timedelta(days=30):
-                    # Deactivate the used refresh token (rotation)
+                    # Deactivate the expired refresh token
                     AuthToken.objects.filter(
                         id=token_id, auth_type=AuthTokenType.REFRESH.value
                     ).update(is_active=False)
@@ -546,14 +551,9 @@ class CustomTokenRefreshView(APIView):
                         {"error": "Refresh token expired or invalid."}
                     )
 
-                cached_token = cache.get(token_cache_key)
-                try:
-                    user = cached_token.get("user") if cached_token else None
-                except AttributeError:
-                    user = None
-
-                if not user:
-                    user = User.objects.get(id=user_id)
+                # Always load the user strictly from the verified refresh token row
+                # rather than trusting the client payload or an unverified cache entry (CWE-639).
+                user = refresh_token_obj.user
 
                 if not user or not user.is_active:
                     return self._gm.bad_request("User is inactive or not found.")

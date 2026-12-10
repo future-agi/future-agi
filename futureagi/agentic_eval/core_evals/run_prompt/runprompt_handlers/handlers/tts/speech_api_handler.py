@@ -92,7 +92,7 @@ class SpeechAPIHandler(BaseModelHandler):
         speech_params = AudioProcessor.build_speech_params(
             model=self.context.model,
             input_text=input_text,
-            api_key=credential.pop("api_key"),
+            api_key=self.context.api_key,
             run_prompt_config=self.context.run_prompt_config,
         )
         api_key = self.context.api_key

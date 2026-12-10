@@ -37,6 +37,7 @@ from simulate.utils.llm import get_api_key_for_model
 from tfc.temporal.common.evaluation_denials import terminal_evaluation_denial
 from tfc.temporal.common.heartbeat import Heartbeater
 from tfc.utils.evaluation_denials import EvaluationDenied
+from simulate.utils.llm import check_optimizer_credentials, get_credentials_for_model
 
 logger = structlog.get_logger(__name__)
 

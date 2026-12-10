@@ -13,6 +13,7 @@ from tracer.models.custom_eval_config import (
     InLineEvalStatus,
 )
 from tracer.models.observation_span import EvalLogger, ObservationSpan
+from django.db.models import Exists, OuterRef
 
 logger = structlog.get_logger(__name__)
 

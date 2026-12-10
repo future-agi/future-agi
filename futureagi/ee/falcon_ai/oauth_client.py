@@ -25,6 +25,15 @@ from ee.falcon_ai.credentials import (
 from ee.falcon_ai.mcp_proxy import check_connector_call_address, on_future_agi_cloud
 from ee.falcon_ai.oauth_registration import registration_operation, save_registration
 from tfc.utils.ssrf_guard import guarded_httpx_client
+from ee.falcon_ai.models import ConnectorChanged
+
+
+def _authorization_server_changed(previous: dict, current: dict) -> bool:
+    """Whether ``current`` metadata names another authorization server than
+    ``previous``: a different issuer or token endpoint."""
+    return any(
+        previous.get(key) != current.get(key) for key in ("issuer", "token_endpoint")
+    )
 
 logger = structlog.get_logger(__name__)
 
@@ -244,6 +253,7 @@ def _build_authorization_url(connector, redirect_uri: str) -> str:
         except FalconCredentialError:
             needs_registration = True
 
+    extra_fields: list[str] = []
     # Step 1: Discover metadata if not cached
     metadata = connector.oauth_server_metadata
     if not _metadata_endpoints_allowed(metadata):
@@ -258,7 +268,7 @@ def _build_authorization_url(connector, redirect_uri: str) -> str:
             connector.oauth_access_token = ""
             connector.oauth_refresh_token = ""
             connector.oauth_token_expires_at = None
-            fields += [
+            extra_fields += [
                 "oauth_access_token",
                 "oauth_refresh_token",
                 "oauth_token_expires_at",
@@ -312,7 +322,7 @@ def _build_authorization_url(connector, redirect_uri: str) -> str:
                 "is_verified",
             ]
             if needs_registration
-            else []
+            else extra_fields
         ),
     )
 
@@ -394,7 +404,7 @@ def _exchange_code_for_tokens(connector, code: str, redirect_uri: str) -> dict:
     connector.is_verified = True
     connector.last_error = ""
 
-    save_registration(
+    saved = save_registration(
         connector,
         update_fields=[
             "oauth_access_token",
@@ -471,7 +481,7 @@ def _refresh_access_token(connector) -> dict:
         connector.oauth_token_expires_at = None
 
     connector.last_error = ""
-    save_registration(
+    saved = save_registration(
         connector,
         update_fields=[
             "oauth_access_token",

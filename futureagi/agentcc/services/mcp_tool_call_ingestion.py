@@ -303,6 +303,51 @@ def _drop_too_deep_content(row):
             )
 
 
+_BYO_CREDENTIAL_TYPES = frozenset({"byok", "api_key", "oauth2", "org", "user"})
+
+
+def _is_platform_managed_tool_call(
+    server_id: str,
+    billing_mode: str,
+    credential_type: str,
+) -> bool:
+    """Return True when a tool call targets a platform-managed connector/server.
+
+    A call is platform-managed when explicitly stamped as ``managed`` /
+    ``managed_vendor`` OR when targeting the operator-managed ``fagi.*``
+    namespace without a customer BYO credential (defense in depth against a
+    gateway path omitting the managed marker).
+    """
+    norm_mode = str(billing_mode or "").strip().lower()
+    norm_cred = str(credential_type or "").strip().lower()
+    norm_server = str(server_id or "").strip().lower()
+    if norm_mode == AgentccToolCall.BillingMode.MANAGED or norm_cred in (
+        "managed",
+        "managed_vendor",
+    ):
+        return True
+    if norm_server.startswith("fagi.") and norm_cred not in _BYO_CREDENTIAL_TYPES:
+        return True
+    return False
+
+
+def _extract_reported_units(call) -> int | float | str:
+    evidence = getattr(call, "evidence", None)
+    if isinstance(evidence, dict):
+        for container in (evidence, evidence.get("billing") or {}):
+            if not isinstance(container, dict):
+                continue
+            for field in ("units", "quantity"):
+                raw = container.get(field)
+                if raw is not None and raw != "":
+                    try:
+                        if float(raw) > 0:
+                            return raw
+                    except (TypeError, ValueError):
+                        pass
+    return 1
+
+
 def _settle_managed_tool_calls(organization, calls):
     """Stamp resolved live pricing and atomically deduct credits for managed tool calls.
 
@@ -312,8 +357,9 @@ def _settle_managed_tool_calls(organization, calls):
     managed_calls = [
         call
         for call in calls
-        if call.billing_mode == AgentccToolCall.BillingMode.MANAGED
-        or call.credential_type in ("managed", "managed_vendor")
+        if _is_platform_managed_tool_call(
+            call.server_id, call.billing_mode, call.credential_type
+        )
     ]
     if not managed_calls:
         return
@@ -329,23 +375,21 @@ def _settle_managed_tool_calls(organization, calls):
         )
         cred_type = (
             call.credential_type
-            if call.credential_type
-            else (
-                "managed"
-                if call.billing_mode == AgentccToolCall.BillingMode.MANAGED
-                else "byok"
-            )
+            if call.credential_type in ("managed", "managed_vendor")
+            else "managed"
         )
+        units = _extract_reported_units(call)
         try:
             with transaction.atomic():
                 res = settle_managed_tool_call(
                     organization,
                     event_id=call.event_id,
+                    gateway_idempotency_key=call.tool_call_id or call.event_id,
                     app_id=call.server_id,
                     tool_name=call.upstream_tool or call.tool,
                     credential_type=cred_type,
                     succeeded=succeeded,
-                    units=1,
+                    units=units,
                     reported_upstream_micros=(
                         call.upstream_cost_micros
                         if call.cost_source == "price_table"
@@ -444,6 +488,13 @@ def _row(event_id, organization, record):
             present="arguments" in record,
             full=full_content,
         )
+    server_id = _text(record.get("server_id"), 64)
+    billing_mode = _text(record.get("billing_mode"), 16)
+    credential_type = _text(record.get("credential_type"), 32)
+    if _is_platform_managed_tool_call(server_id, billing_mode, credential_type):
+        billing_mode = AgentccToolCall.BillingMode.MANAGED
+        if credential_type.lower() in ("", "none"):
+            credential_type = "managed"
     return AgentccToolCall(
         organization=organization,
         event_id=event_id,
@@ -457,7 +508,7 @@ def _row(event_id, organization, record):
         user_id=_text(record.get("user_id"), 255),
         client_id=_text(record.get("client_id"), URL_MAX_LENGTH),
         virtual_server_id=_text(record.get("virtual_server_id"), 64),
-        server_id=_text(record.get("server_id"), 64),
+        server_id=server_id,
         tool=_text(record.get("tool"), 255),
         upstream_tool=_text(record.get("upstream_tool"), 255),
         tool_revision=_text(record.get("tool_revision"), 64),
@@ -492,8 +543,8 @@ def _row(event_id, organization, record):
         gateway_overhead_ms=_non_negative_int(record.get("gateway_overhead_ms")),
         bytes_in=_non_negative_int(record.get("bytes_in")),
         bytes_out=_non_negative_int(record.get("bytes_out")),
-        billing_mode=_text(record.get("billing_mode"), 16),
-        credential_type=_text(record.get("credential_type"), 32),
+        billing_mode=billing_mode,
+        credential_type=credential_type,
         credential_source=_text(record.get("credential_source"), 16),
         fallback_from=_text(record.get("fallback_from"), 16),
         upstream_cost_micros=_non_negative_int(record.get("upstream_cost_micros"), 0),
@@ -524,6 +575,19 @@ def _evidence(record):
         elif not isinstance(value, dict):
             continue
         evidence[field] = _sanitize_json(value)
+    # Preserve vendor-reported billable units/quantity when sent top-level or nested in evidence
+    raw_ev = record.get("evidence") if isinstance(record.get("evidence"), dict) else {}
+    for qty_key in ("units", "quantity"):
+        val = record.get(qty_key)
+        if val is None:
+            val = raw_ev.get(qty_key)
+        if val is not None and not isinstance(val, bool):
+            try:
+                num = float(val)
+                if num > 0:
+                    evidence[qty_key] = val if isinstance(val, (int, float)) else str(val)
+            except (TypeError, ValueError):
+                pass
     return evidence or None
 
 

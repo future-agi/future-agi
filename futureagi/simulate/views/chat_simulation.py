@@ -50,6 +50,24 @@ from tfc.utils.api_serializers import (
     EmptyRequestSerializer,
 )
 from tfc.utils.general_methods import GeneralMethods
+from simulate.services.chat_sim import ChatStartClaimLost
+from simulate.services.regrade_snapshot import GRADING_SNAPSHOT_KEY, build_grading_snapshot
+from datetime import timedelta
+
+
+CHAT_START_CLAIM_TIMEOUT = timedelta(minutes=15)
+
+def _messages_since(start):
+    """Chat messages of the outer call stored at or after `start`."""
+    return ChatMessageModel.objects.filter(
+        call_execution_id=OuterRef("id"), created_at__gte=start
+    )
+
+def _has_messages_since(call_execution_id, start):
+    """Whether the call has a chat message stored at or after `start`."""
+    return ChatMessageModel.objects.filter(
+        call_execution_id=call_execution_id, created_at__gte=start
+    ).exists()
 
 logger = structlog.get_logger(__name__)
 

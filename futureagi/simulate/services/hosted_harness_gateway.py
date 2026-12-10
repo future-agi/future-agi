@@ -15,6 +15,8 @@ import secrets
 import shlex
 import shutil
 import subprocess
+import jwt
+import requests
 import tarfile
 import tempfile
 import time
@@ -120,6 +122,21 @@ from simulate.services.hosted_sandbox import (
 from simulate.services.source_fingerprint import SourceFingerprint, path_order
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.storage_client import ensure_bucket, get_storage_client
+from simulate.services import harness_reviewed_builds as reviewed_builds
+from simulate.services.agent_contracts import approved_design_ignored, store_build_contract
+from simulate.services.chat_sandbox_cleanup import stop_detached_sandbox
+from simulate.services.code_archives import store_commit_archive, stored_commit_archive
+from simulate.services.harness_credential_probes import AGENTCC_BASE_ALIASES, AGENTCC_DEFAULT_HOST, ANTHROPIC_BASE_ALIASES, OPENAI_BASE_ALIASES, configured_base, number_spelled_host
+from simulate.services.harness_credentials import staged_file_in_workspace
+from simulate.services.harness_environment_evidence import INTERNAL_TABLES, _secret_safe, has_verified_system_prompt
+from simulate.services.harness_versioning.hashing import INDEX_ONLY_FIELDS
+
+
+_FOLDER_NAME_BYTES = 1900
+
+_FINGERPRINT_METADATA = "source-fingerprint"
+
+_FINGERPRINT = re.compile(r"[0-9a-f]{64}")
 
 logger = logging.getLogger("simulate.hosted_harness_gateway")
 
@@ -5142,6 +5159,8 @@ class HostedHarnessGateway:
                 # Only the launching process holds them (another worker, a restart or
                 # an eviction lost them), so build them as the launch did.
                 target_secrets = PlatformSecretResolver().resolve(attempt.job)
+                from simulate.services.rl_runs import POLICY_SECRET_ALIAS, policy_launch
+
                 # A path-B run's trainer key is scrubbed from the sandbox's logs too.
                 policy = policy_launch(attempt.job)
                 if policy is not None:
@@ -9335,6 +9354,7 @@ def store_source_archive(organization, files, paths, name: str) -> dict[str, Any
             )
         members[relative] = uploaded
     fingerprint = SourceFingerprint()
+    seen: set[str] = set()
     with tarfile.open(fileobj=archive, mode="w:gz") as tar:
         for uploaded, raw_path in zip(files, paths, strict=True):
             relative = _safe_source_member(raw_path)

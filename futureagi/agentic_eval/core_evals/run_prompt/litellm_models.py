@@ -53,6 +53,21 @@ class MissingProviderKeyError(ValueError):
         super().__init__(self.user_message)
 
 
+class InvalidCustomModelKeyError(MissingProviderKeyError):
+    """A custom model's saved credentials are blank, missing or not a string.
+
+    Raised before any provider call, so the run never falls back to keys from
+    the environment.
+    """
+
+    def __init__(self, provider, detail):
+        self.provider = provider
+        # ``detail`` is one of the fixed credential messages, never provider
+        # output, so the combined text is safe to show to the user.
+        self.user_message = f"{detail} Please update this custom model's credentials."
+        ValueError.__init__(self, self.user_message)
+
+
 def missing_provider_key_message(provider):
     """User-facing text naming the key to add; only a known provider id is
     echoed (a custom model's provider is free text)."""

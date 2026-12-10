@@ -28,6 +28,7 @@ from ..utils.template_variables import (
 )
 from simulate.utils.agent_prompt_optimiser import update_agent_optimiser_run_step
 from model_hub.utils.model_endpoints import vertex_call_arguments
+from simulate.utils.llm import litellm_credential_kwargs
 
 OnTrialCallback = Callable[[dict, int, Dict[str, Any], bool], None]
 

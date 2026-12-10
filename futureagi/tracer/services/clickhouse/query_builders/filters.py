@@ -34,6 +34,8 @@ from tracer.utils.constants import (
     FilterType,
 )
 from tracer.utils.input_output_search import validate_input_output_search
+from tfc.settings.skill_load_via import ALL_WORKSPACES, SKILL_LOAD_VIA_VALUES, parse_skill_load_via_denylist, skill_load_via_denylist_digest
+from tracer.services.clickhouse.skill_replay_errors import SKILL_REPLAY_OVERFLOW_MESSAGE, SkillReplayBudgetExceeded
 
 # Skill scope lives in span attributes (an array, so it lands in the
 # attributes_extra JSON text); there is no dedicated spans column. The
@@ -4682,6 +4684,12 @@ class ClickHouseFilterBuilder:
             eval_project_clause = (
                 f"AND eval_scan.custom_eval_config_id IN %({project_config_param})s "
             )
+        span_window_clause = ""
+        if (
+            self.eval_relation_root_window is not None
+            and self.query_mode != self.QUERY_MODE_SPAN
+        ):
+            eval_date_clause, span_window_clause = self._has_eval_root_window_clauses()
         lifecycle_columns = self._eval_lifecycle_projection(
             eval_table, with_status=True
         )
@@ -4739,6 +4747,11 @@ class ClickHouseFilterBuilder:
             "SELECT toString(eval_scan.trace_id), "
             "ifNull(eval_scan.observation_span_id, '') "
             f"FROM {eval_table} AS eval_scan {scan_where}",
+        )
+        span_candidate_clause = (
+            f"AND sp.trace_id IN %({self.candidate_ids_param})s "
+            if self.candidate_ids_param is not None
+            else ""
         )
         return (
             f"trace_id {membership_op} ("

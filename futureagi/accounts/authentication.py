@@ -46,10 +46,26 @@ from accounts.services.auth_cache import (
     matches,
     revoke_cached_access_token,
 )
+from accounts.services.client_usage import record_client_seen
 from accounts.services.workspace_landing import resolve_user_workspace
 from accounts.services.workspace_selection import accessible_workspace_selections
 from tfc.ee_gating import is_oss
 from tfc.permissions.utils import VIEWER_READ_ONLY_CODE, viewer_denied_message
+from tfc.utils.client_ip import (  # noqa: F401 (re-exported for existing callers)
+    _PRIVATE_IPV4_NETWORKS,
+    _parse_client_ip,
+    get_client_ip,
+)
+from tfc.utils.error_codes import get_error_message
+
+
+WORKSPACE_WRITE_DENIED = "Write access denied to this workspace"
+NO_ORGANIZATION_WRITE_DENIED = "You're not a member of any organization."
+NO_ORGANIZATION_WRITE_PATHS = (
+    "/accounts/organizations/create/",
+    "/accounts/organizations/new/",
+)
+NO_ORGANIZATION_READ_PREFIX = "/accounts/"
 
 
 class ViewerReadOnly(PermissionDenied):
@@ -70,7 +86,7 @@ def workspace_write_denied(request=None, action=None, advice=None):
     if action:
         return ViewerReadOnly(action=action, advice=advice)
     return PermissionDenied(
-        detail="Write access denied to this workspace",
+        detail=WORKSPACE_WRITE_DENIED,
         code="permission_denied",
     )
 from tfc.utils.api_errors import (

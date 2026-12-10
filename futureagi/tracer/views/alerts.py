@@ -22,6 +22,7 @@ from tracer.services.feed_alerts.rules import (
     test_rule,
     update_rule,
 )
+from tracer.models.trace_error_analysis import FeedIssueStatus
 
 
 def _scope(request):

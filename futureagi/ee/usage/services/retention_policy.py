@@ -106,13 +106,16 @@ PLAN_RETENTION_CONFIGS: dict[str, PlanRetentionConfig] = {
 }
 
 # Map internal DB PlanChoices / ContractPlanKeyChoices -> Pricing V2 retention tier.
+# Free/$0 plans (free, developer, legacy payg, boost, startup) stay on the
+# developer retention floor (14d) unless a paid plan or an ACTIVE contract with
+# an explicit observe_retention_days override grants longer retention.
 PLAN_TO_RETENTION_TIER: dict[str, str] = {
     "free": "developer",
     "developer": "developer",
-    "payg": "team",
+    "payg": "developer",
+    "boost": "developer",
+    "startup": "developer",
     "team": "team",
-    "boost": "team",
-    "startup": "team",
     "scale": "business",
     "business": "business",
     "enterprise": "enterprise",
@@ -153,7 +156,9 @@ def resolve_org_plan_config(organization) -> PlanRetentionConfig:
     """Resolve the Pricing V2 retention tier for an organization.
 
     Precedence:
-    1. Active ``OrganizationBillingContract.plan_key`` (with optional ``custom_limits.observe_retention_days`` floor)
+    1. Active, non-expired ``OrganizationBillingContract.plan_key``
+       (with optional ``observe_retention_days`` override; ``PENDING_PAYMENT``
+       contracts are NEVER granted contract retention windows before payment)
     2. ``OrganizationSubscription.plan``
     3. Fallback to ``developer``
     """
@@ -161,29 +166,32 @@ def resolve_org_plan_config(organization) -> PlanRetentionConfig:
     custom_included_days: int | None = None
 
     try:
+        from django.db.models import Q
+
         from ee.usage.models.custom_billing import (
             ContractStatusChoices,
             OrganizationBillingContract,
         )
 
+        today = timezone.now().date()
         contract = (
             OrganizationBillingContract.objects.filter(
                 organization=organization,
                 deleted=False,
-                status__in=(
-                    ContractStatusChoices.ACTIVE,
-                    ContractStatusChoices.PENDING_PAYMENT,
-                ),
+                status=ContractStatusChoices.ACTIVE,
             )
-            .only("plan_key", "custom_limits")
+            .filter(Q(contract_end_date__isnull=True) | Q(contract_end_date__gte=today))
+            .only("plan_key", "contract_end_date", "observe_retention_days", "extra_limits")
             .first()
         )
         if contract is not None:
             raw_plan = contract.plan_key
-            limits = contract.custom_limits if isinstance(contract.custom_limits, dict) else {}
-            if limits.get("observe_retention_days") is not None:
+            raw_days = contract.observe_retention_days
+            if raw_days is None and isinstance(contract.extra_limits, dict):
+                raw_days = contract.extra_limits.get("observe_retention_days")
+            if raw_days is not None:
                 try:
-                    parsed = int(limits["observe_retention_days"])
+                    parsed = int(raw_days)
                     if 1 <= parsed <= MAX_ENTERPRISE_CUSTOM_DAYS:
                         custom_included_days = parsed
                 except (TypeError, ValueError):
@@ -598,6 +606,16 @@ def preview_retention_change(
     hard_cap_usd = _get_org_hard_spend_cap_usd(organization)
 
     updates, proposed_gw_mode = _parse_retention_mutation_payload(payload)
+    if (
+        proposed_gw_mode is not None
+        and proposed_gw_mode != GatewayLogStorageModeChoices.OFF
+        and plan_cfg.plan_key == "developer"
+    ):
+        raise RetentionPolicyError(
+            "Paid gateway log storage modes require an active Team, Business, or Enterprise plan.",
+            code="upgrade_required",
+            status_code=403,
+        )
 
     gw_policy = policies.get(RetentionDataTypeChoices.GATEWAY_LOGS)
     current_gw_mode = (
@@ -736,6 +754,16 @@ def apply_retention_change(
     now = now or timezone.now()
     plan_cfg = resolve_org_plan_config(organization)
     updates, proposed_gw_mode = _parse_retention_mutation_payload(payload)
+    if (
+        proposed_gw_mode is not None
+        and proposed_gw_mode != GatewayLogStorageModeChoices.OFF
+        and plan_cfg.plan_key == "developer"
+    ):
+        raise RetentionPolicyError(
+            "Paid gateway log storage modes require an active Team, Business, or Enterprise plan.",
+            code="upgrade_required",
+            status_code=403,
+        )
 
     # Validate every requested stream upfront before mutating DB.
     custom_flags: dict[str, bool] = {}
@@ -840,8 +868,106 @@ def apply_retention_change(
     return get_org_retention_summary(organization, is_admin=True, stored_gb_map=stored_gb_map)
 
 
+def _max_allowed_days(plan_cfg: PlanRetentionConfig) -> int:
+    if plan_cfg.allow_custom_days:
+        return MAX_ENTERPRISE_CUSTOM_DAYS
+    return max(plan_cfg.allowed_windows) if plan_cfg.allowed_windows else plan_cfg.included_days
+
+
+def _resolve_plan_config_for_org_id(org_id: str, row=None) -> PlanRetentionConfig | None:
+    """Resolve current PlanRetentionConfig for an org_id without crashing on mock rows."""
+    org_obj = None
+    if row is not None and not isinstance(row, OrganizationRetentionPolicy):
+        org_obj = getattr(row, "organization", None)
+    if org_obj is None:
+        try:
+            from accounts.models.organization import Organization
+
+            org_obj = Organization.objects.filter(pk=org_id).first()
+        except Exception:
+            org_obj = None
+    if org_obj is None:
+        return None
+    try:
+        return resolve_org_plan_config(org_obj)
+    except Exception:
+        return None
+
+
+def clamp_org_retention_policies_to_plan(
+    organization_or_id,
+    *,
+    target_plan: str | None = None,
+    now: datetime | None = None,
+) -> int:
+    """Clamp or reset stored ``OrganizationRetentionPolicy`` rows to the org's
+    current plan ceiling (called on plan changes / downgrades). Returns count of
+    rows updated."""
+    del now  # reserved for future grace-window transitions
+    org_id = str(getattr(organization_or_id, "pk", organization_or_id))
+    if target_plan is not None:
+        tier_key = PLAN_TO_RETENTION_TIER.get(
+            str(target_plan).strip().lower(), "developer"
+        )
+        plan_cfg = PLAN_RETENTION_CONFIGS[tier_key]
+    else:
+        plan_cfg = (
+            resolve_org_plan_config(organization_or_id)
+            if hasattr(organization_or_id, "pk")
+            else _resolve_plan_config_for_org_id(org_id)
+        )
+        if plan_cfg is None:
+            plan_cfg = PLAN_RETENTION_CONFIGS["developer"]
+
+    max_days = _max_allowed_days(plan_cfg)
+    changed = 0
+    with transaction.atomic():
+        rows = list(
+            OrganizationRetentionPolicy.objects.select_for_update().filter(
+                organization_id=org_id,
+                deleted=False,
+            )
+        )
+        for row in rows:
+            dirty = False
+            if row.retention_days > max_days:
+                row.retention_days = max_days
+                row.custom_enterprise_override = False
+                dirty = True
+            if row.pending_days is not None and row.pending_days > max_days:
+                row.pending_days = None
+                row.pending_effective_at = None
+                dirty = True
+            if (
+                plan_cfg.plan_key == "developer"
+                and row.gateway_log_storage_mode != GatewayLogStorageModeChoices.OFF
+            ):
+                row.gateway_log_storage_mode = GatewayLogStorageModeChoices.OFF
+                dirty = True
+            if dirty:
+                row.save()
+                changed += 1
+
+    if changed:
+        try:
+            from ee.usage.services.entitlements import Entitlements
+
+            Entitlements.invalidate_cache(org_id)
+        except Exception:
+            logger.warning("retention_clamp_cache_invalidation_failed", org_id=org_id)
+        logger.info(
+            "retention_policies_clamped_to_plan",
+            org_id=org_id,
+            plan=plan_cfg.plan_key,
+            max_days=max_days,
+            rows_clamped=changed,
+        )
+    return changed
+
+
 def get_effective_retention_days(org_id: str, data_type: str) -> int | None:
-    """Return active ``OrganizationRetentionPolicy.retention_days`` for an org+data_type if set."""
+    """Return active ``OrganizationRetentionPolicy.retention_days`` for an org+data_type if set,
+    clamped strictly to the organization's current plan ceiling."""
     canonical = normalize_retention_data_type(data_type)
     if not canonical:
         return None
@@ -861,5 +987,11 @@ def get_effective_retention_days(org_id: str, data_type: str) -> int | None:
         and row.pending_effective_at is not None
         and row.pending_effective_at <= timezone.now()
     ):
-        return row.pending_days
-    return row.retention_days
+        effective = row.pending_days
+    else:
+        effective = row.retention_days
+
+    plan_cfg = _resolve_plan_config_for_org_id(str(org_id), row=row)
+    if plan_cfg is not None:
+        effective = min(effective, _max_allowed_days(plan_cfg))
+    return effective

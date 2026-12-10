@@ -222,6 +222,8 @@ from tracer.utils.otel import CallAttributes, ConversationAttributes
 from tracer.utils.property_registry import validate_property_graph_namespace
 from tracer.utils.trace_ids import stored_trace_id
 from tracer.views.observation_span import get_observation_spans
+from django.db import DatabaseError, InterfaceError
+from tracer.views.observation_span import _relation_id_key_error
 
 logger = structlog.get_logger(__name__)
 

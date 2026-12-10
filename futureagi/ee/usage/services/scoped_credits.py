@@ -535,8 +535,16 @@ def get_org_custom_billing_summary(
                 }
             )
 
+        is_expired = (
+            contract.contract_end_date is not None
+            and contract.contract_end_date < now.date()
+        )
+        is_active = (
+            contract.status == ContractStatusChoices.ACTIVE and not is_expired
+        )
         custom_contract_payload = {
-            "active": contract.status == ContractStatusChoices.ACTIVE,
+            "active": is_active,
+            "expired": is_expired,
             "plan_key": contract.plan_key,
             "plan_display_name": contract.plan_display_name,
             "status": contract.status,
@@ -561,7 +569,7 @@ def get_org_custom_billing_summary(
                 if contract.next_invoice_date
                 else None
             ),
-            "custom_limits": contract.effective_custom_limits(),
+            "custom_limits": contract.effective_custom_limits() if is_active else {},
             "allow_self_serve_addons": bool(contract.allow_self_serve_addons),
             "allow_plan_change": bool(contract.allow_plan_change),
             "recent_invoices": recent_invoices,

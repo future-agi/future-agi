@@ -25,9 +25,10 @@ def served(monkeypatch):
     response.__exit__.return_value = False
     response.status_code = 200
     response.iter_content.return_value = [_MP4_HEADER]
+    response.content = _MP4_HEADER
     response.headers = {"Content-Type": "video/mp4"}
     fetch = Mock(return_value=response)
-    monkeypatch.setattr(functions.requests, "get", fetch)
+    monkeypatch.setattr(functions, "safe_fetch", fetch)
     return fetch
 
 

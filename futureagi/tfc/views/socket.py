@@ -19,6 +19,7 @@ from tfc.utils.websocket_relay_auth import (
     RELAY_TIMESTAMP_HEADER,
     relay_signature_is_valid,
 )
+from django.http.request import RawPostDataException
 
 logger = structlog.get_logger(__name__)
 

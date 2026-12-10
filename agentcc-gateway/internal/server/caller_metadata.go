@@ -284,7 +284,7 @@ var reservedMetadataKeys = setOf(
 	"answer_withheld",    // the request log's mark of an answer an output check withheld
 	"request_unavailable", "request_origin",
 	"a2a_task_id", "a2a_context_id",
-	"account_pool_id", "account_pool_scope",
+	"account_pool_id", "account_pool_scope", "account_pool_workspace_id", "account_pool_recorded",
 	"timeout_ms",
 
 	// Cost and billing. audio_seconds and input_characters are the units the

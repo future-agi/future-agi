@@ -18,6 +18,7 @@ from agentic_eval.core.embeddings.serving_client import (
     require_serving,
 )
 from tfc.utils.ssrf_guard import safe_fetch
+import subprocess
 
 logger = structlog.get_logger(__name__)
 

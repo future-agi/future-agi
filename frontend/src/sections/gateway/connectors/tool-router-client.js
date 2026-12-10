@@ -214,7 +214,9 @@ export function buildVirtualMcpBundlePlan({
   connectors = ["github", "slack", "linear", "stripe"],
   mode = "router",
   requireApprovalForWrite = true,
-  gatewayUrl = "https://gateway.futureagi.com/mcp/virtual",
+  baseUrl,
+  gatewayUrl,
+  virtualServerId,
 }) {
   const uniqueConnectors = Array.from(
     new Set((connectors || []).filter((id) => Object.hasOwn(APP_TOOLS, id))),
@@ -234,14 +236,28 @@ export function buildVirtualMcpBundlePlan({
       ? Number(((1 - exposedTokens / fullCatalogTokens) * 100).toFixed(2))
       : 0;
 
-  const endpoint = `${gatewayUrl.replace(/\/+$/, "")}/${encodeURIComponent(bundleName)}`;
+  const rawBase =
+    typeof baseUrl === "string"
+      ? baseUrl
+      : typeof baseUrl?.url === "string"
+        ? baseUrl.url
+        : typeof gatewayUrl === "string"
+          ? gatewayUrl
+          : "";
+  const origin = (rawBase.trim() || "https://YOUR_GATEWAY_URL")
+    .replace(/\/+$/, "")
+    .replace(/\/v1$/i, "")
+    .replace(/\/mcp(?:\/virtual)?$/i, "");
+  const endpoint = virtualServerId
+    ? `${origin}/mcp/v/${encodeURIComponent(virtualServerId)}`
+    : `${origin}/mcp`;
   const mcpConfig = {
     mcpServers: {
       [bundleName]: {
         url: endpoint,
         transport: "streamable-http",
         headers: {
-          Authorization: "Bearer ${FUTUREAGI_MCP_TOKEN}",
+          Authorization: "Bearer ${AGENTCC_API_KEY}",
         },
         metadata: {
           mode,

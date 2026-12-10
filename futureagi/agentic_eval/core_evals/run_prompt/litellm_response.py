@@ -49,6 +49,7 @@ import io
 from tfc.utils.media_tools import MediaToolUnavailable
 
 import structlog
+from model_hub.utils.custom_model_credentials import VERTEX_CREDENTIALS_REQUIRED, CustomModelCredentialError, api_key_kwargs, audio_api_key, aws_credential_kwargs, check_litellm_payload_credentials, log_dropped_credential_fields, normalize_saved_key_config, require_string_api_key, service_account_info, vertex_location
 
 logger = structlog.get_logger(__name__)
 

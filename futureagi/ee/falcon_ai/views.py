@@ -28,6 +28,10 @@ from ee.falcon_ai.serializers_contracts import (
 )
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
+import structlog
+
+
+logger = structlog.get_logger(__name__)
 
 FALCON_FILE_UPLOAD_PARAMETERS = [
     openapi.Parameter(
@@ -443,6 +447,7 @@ class FileUploadView(APIView):
             if file_head.startswith(sig) and content_type not in safe_binary_types:
                 return _gm.bad_request("File type not allowed")
 
+        from minio import Minio
         from minio.error import MinioException
         from urllib3.exceptions import HTTPError as StorageTransportError
 

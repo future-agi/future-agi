@@ -107,6 +107,21 @@ def _detected_audio_extension(audio_bytes: bytes) -> str:
     raise ValueError(f"Unsupported or undetected audio format: {detected_format!r}")
 
 
+def _download_audio_ssrf_safe_sync(audio_url: str, timeout: float = DOWNLOAD_TIMEOUT) -> bytes:
+    """Download an unauthenticated recording URL through the pinned SSRF guard."""
+    from tfc.utils.ssrf_guard import safe_fetch
+
+    response = safe_fetch(
+        audio_url,
+        method="GET",
+        timeout=timeout,
+        total_timeout=timeout,
+        max_bytes=MAX_AUDIO_FILE_SIZE,
+    )
+    response.raise_for_status()
+    return response.content
+
+
 async def download_audio_from_url_async(
     audio_url: str | None,
     max_retries: int = 5,
@@ -116,6 +131,7 @@ async def download_audio_from_url_async(
     api_key: str | None = None,
     call_id: str | None = None,
     artifact_type: str | None = None,
+    ssrf_guard: bool = False,
 ) -> bytes:
     """
     Async version of download_audio_from_url using httpx.
@@ -149,6 +165,13 @@ async def download_audio_from_url_async(
 
     if not audio_url:
         raise ValueError("audio_url is required for unauthenticated download")
+
+    if ssrf_guard:
+        import asyncio
+
+        return await asyncio.get_running_loop().run_in_executor(
+            None, _download_audio_ssrf_safe_sync, audio_url, timeout
+        )
 
     last_error = None
 
@@ -269,13 +292,15 @@ async def _convert_audio_url_to_s3_async_with_size(
                 None, assert_url_host_public, audio_url
             )
 
-        # Async download
+        # Async download — route unauthenticated provider URLs through safe_fetch
+        # (pinned IP, every redirect hop re-validated, MAX_AUDIO_FILE_SIZE cap).
         audio_bytes = await download_audio_from_url_async(
             audio_url,
             provider=provider,
             api_key=api_key,
             call_id=auth_call_id,
             artifact_type=artifact_type,
+            ssrf_guard=not vapi_authenticated,
         )
         object_key = _rehost_object_key(
             object_key_base, _detected_audio_extension(audio_bytes)
@@ -437,22 +462,19 @@ def convert_audio_url_to_s3_sync(
                 api_key=api_key,
             )
         else:
-            # Unauthenticated sync download via requests with size guard
-            response = requests.get(audio_url, stream=True, timeout=DOWNLOAD_TIMEOUT)
-            response.raise_for_status()
+            # Unauthenticated sync download via SSRF-guarded safe_fetch
+            # (pinned IP, every redirect hop re-validated, MAX_AUDIO_FILE_SIZE cap).
+            from tfc.utils.ssrf_guard import safe_fetch
 
-            chunks = []
-            total_size = 0
-            for chunk in response.iter_content(chunk_size=8192):
-                if chunk:
-                    chunks.append(chunk)
-                    total_size += len(chunk)
-                    if total_size > MAX_AUDIO_FILE_SIZE:
-                        raise ValueError(
-                            f"Audio file exceeds maximum size of "
-                            f"{MAX_AUDIO_FILE_SIZE / (1024 * 1024):.1f}MB"
-                        )
-            audio_bytes = b"".join(chunks)
+            response = safe_fetch(
+                audio_url,
+                method="GET",
+                timeout=DOWNLOAD_TIMEOUT,
+                total_timeout=DOWNLOAD_TIMEOUT,
+                max_bytes=MAX_AUDIO_FILE_SIZE,
+            )
+            response.raise_for_status()
+            audio_bytes = response.content
 
         object_key = _rehost_object_key(
             object_key_base, _detected_audio_extension(audio_bytes)

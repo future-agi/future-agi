@@ -1299,12 +1299,25 @@ def api_call(
         payload["expected_response"] = expected_response
     # Check the status code and set the reason accordingly
     try:
+        from tfc.utils.ssrf_guard import safe_fetch
+
         mark_paid_dispatch()
-        api_response = requests.post(url, json=payload, headers=headers)
+        req_headers = {"Content-Type": "application/json", **headers}
+        api_response = safe_fetch(
+            url,
+            method="POST",
+            headers=req_headers,
+            body=json.dumps(payload).encode("utf-8"),
+            timeout=30,
+            total_timeout=30,
+            max_bytes=2 * 1024 * 1024,
+            follow_redirects=False,
+        )
         if api_response.status_code == 200:
             # Success
-            result = api_response.json().get("result")
-            reason = api_response.json().get("reason")
+            body_json = json.loads(api_response.text)
+            result = body_json.get("result")
+            reason = body_json.get("reason")
         elif api_response.status_code == 400:
             # Bad Request
             result = False

@@ -16,6 +16,7 @@ from simulate.services.agent_definition import (
 from simulate.services.agent_setup import agent_summary
 from simulate.utils.snapshot_projection import scrub_snapshot_secrets
 from tracer.services.observability_switch import snapshot_as_shown
+from tfc.permissions.utils import cached_is_read_only_user
 
 logger = structlog.get_logger(__name__)
 

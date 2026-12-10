@@ -7,6 +7,9 @@ import React, {
 } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import Stack from "@mui/material/Stack";
+import Typography from "@mui/material/Typography";
 import { Helmet } from "react-helmet-async";
 
 import { useOrganization } from "src/contexts/OrganizationContext";
@@ -26,6 +29,7 @@ import {
   CONSOLE_BASE_PATH,
   CONSOLE_NO_KEY_TIMEOUT_MS,
   CONSOLE_ROUTE_MODE,
+  consoleAddress,
   consoleFrameAttributes,
   consoleOrigin,
 } from "./console-config";
@@ -70,6 +74,8 @@ export default function ConsoleFrame({ src, mintAssertion, onViewerRefused }) {
   const frame = useMemo(() => consoleFrameAttributes(src), [src]);
   const containerRef = useRef(null);
   const [status, setStatus] = useState(EMBED_STATUS.connecting);
+  const [notConfigured, setNotConfigured] = useState(false);
+  const [probeAttempt, setProbeAttempt] = useState(0);
   const key = useConsoleKey(mintAssertion ? { mintAssertion } : undefined);
   const { setFrameShown } = useConsoleChrome();
   const telemetry = useMemo(() => createConsoleTelemetry(), []);
@@ -130,8 +136,94 @@ export default function ConsoleFrame({ src, mintAssertion, onViewerRefused }) {
     if (viewerRefused) onViewerRefused?.();
   }, [viewerRefused, onViewerRefused]);
 
+  // When the Console points at a same-origin path (default /omega/console/),
+  // probe it so an unconfigured deployment that returns 404 degrades
+  // immediately to an honest configuration panel instead of hanging on a 404 iframe.
+  useEffect(() => {
+    if (frame.crossOrigin || typeof fetch !== "function") {
+      setNotConfigured(false);
+      return undefined;
+    }
+    const controller =
+      typeof AbortController !== "undefined" ? new AbortController() : null;
+    let cancelled = false;
+    const { address } = consoleAddress(src);
+    fetch(address, {
+      method: "HEAD",
+      cache: "no-store",
+      credentials: "same-origin",
+      signal: controller?.signal,
+    })
+      .then((res) => {
+        if (cancelled) return;
+        if (res && (res.status === 404 || res.status === 410)) {
+          setNotConfigured(true);
+        } else {
+          setNotConfigured(false);
+        }
+      })
+      .catch(() => {
+        // Network or aborted probe: let EmbeddedSurface's own handshake/diagnosis handle it.
+      });
+    return () => {
+      cancelled = true;
+      controller?.abort();
+    };
+  }, [src, frame.crossOrigin, probeAttempt]);
+
   const title =
     inbox > 0 ? `(${badgeText(inbox)}) ${CONSOLE_LABEL}` : CONSOLE_LABEL;
+
+  if (notConfigured) {
+    const { address } = consoleAddress(src);
+    return (
+      <Box
+        data-testid="omega-tab-console"
+        data-state="not-configured"
+        sx={{
+          flex: "1 1 auto",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          px: 2,
+          bgcolor: "background.default",
+        }}
+      >
+        <Helmet>
+          <title>{title}</title>
+        </Helmet>
+        <Stack
+          spacing={2}
+          alignItems="center"
+          sx={{ maxWidth: 460, textAlign: "center" }}
+        >
+          <Typography
+            variant="m3"
+            fontWeight="fontWeightSemiBold"
+            color="text.primary"
+          >
+            Omega Console is not configured on this deployment
+          </Typography>
+          <Typography variant="s1" color="text.secondary">
+            {admin
+              ? `No Omega Console service answered at ${address}. Set VITE_OMEGA_CONSOLE_URL (or route ${address} to your Omega Enterprise Console service) and try again.`
+              : "Ask your workspace admin to configure Omega Console for this deployment."}
+          </Typography>
+          <Button
+            variant="contained"
+            color="primary"
+            size="small"
+            onClick={() => {
+              setNotConfigured(false);
+              setProbeAttempt((n) => n + 1);
+            }}
+          >
+            Try again
+          </Button>
+        </Stack>
+      </Box>
+    );
+  }
 
   return (
     <Box

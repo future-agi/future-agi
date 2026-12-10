@@ -1357,7 +1357,13 @@ class CallExecutionWorkflow:
             detail,
         )
 
-    async def _fail(self, input: CallExecutionInput, error: str) -> CallExecutionOutput:
+    async def _fail(
+        self,
+        input: CallExecutionInput,
+        error: str,
+        *,
+        result_storage_failed: bool = False,
+    ) -> CallExecutionOutput:
         """Mark the call failed and update the database.
 
         ``error`` is the sentence the call shows as its reason: CALL_COULD_NOT_START,

@@ -69,28 +69,39 @@ function HeroCard({ row, onTryInPlayground }) {
       ? `$${Number(inputPrice ?? 0).toFixed(2).replace(/\.00$/, "")} / $${Number(outputPrice ?? 0).toFixed(2).replace(/\.00$/, "")}`
       : DASH;
 
+  const measuredTtft =
+    m.median_ttft_ms != null && Number.isFinite(Number(m.median_ttft_ms))
+      ? Number(m.median_ttft_ms)
+      : null;
+
   const kpis = [
     {
       label: "Context Window",
-      value: row.context ? `${formatTokenCount(row.context)} tokens` : "200K tokens",
+      value: row.context ? `${formatTokenCount(row.context)} tokens` : DASH,
       sub: Array.isArray(m.input_modalities) && m.input_modalities.length
         ? `Input: ${m.input_modalities.join(", ")}`
-        : "Text & multimodal",
+        : "Reported by provider catalog",
     },
     {
       label: "Max Output",
-      value: row.maxOutput ? `${formatTokenCount(row.maxOutput)} tokens` : "32K tokens",
-      sub: "Streaming SSE supported",
+      value: row.maxOutput ? `${formatTokenCount(row.maxOutput)} tokens` : DASH,
+      sub: row.maxOutput ? "Maximum completion tokens" : "Not reported",
     },
     {
       label: "Input / Output (per 1M)",
       value: priceDisplay,
-      sub: "0% markup on BYOK · Managed credits",
+      sub:
+        inputPrice != null || outputPrice != null
+          ? "Catalog pricing"
+          : "Not reported",
     },
     {
-      label: "Live Median TTFT",
-      value: m.median_ttft_ms ? `${Math.round(m.median_ttft_ms)} ms` : "~480 ms",
-      sub: "99.98% Gateway availability",
+      label: "Median TTFT",
+      value: measuredTtft != null ? `${Math.round(measuredTtft)} ms` : DASH,
+      sub:
+        measuredTtft != null
+          ? "Measured from gateway traffic"
+          : "Not measured",
     },
   ];
 
@@ -225,10 +236,10 @@ HeroCard.propTypes = {
   onTryInPlayground: PropTypes.func,
 };
 
-function QuickstartCodeCard({ row }) {
+function QuickstartCodeCard({ row, baseUrl }) {
   const [lang, setLang] = useState("python");
   const [copied, setCopied] = useState(false);
-  const snippets = buildModelQuickstartSnippets({ modelId: row.id });
+  const snippets = buildModelQuickstartSnippets({ modelId: row.id, baseUrl });
   const current = snippets[lang];
 
   const handleCopy = () => {
@@ -313,6 +324,7 @@ function QuickstartCodeCard({ row }) {
 
 QuickstartCodeCard.propTypes = {
   row: PropTypes.object.isRequired,
+  baseUrl: PropTypes.string,
 };
 
 function Pricing({ row }) {
@@ -543,12 +555,12 @@ function Capabilities({ row }) {
 
 Capabilities.propTypes = { row: PropTypes.object.isRequired };
 
-export function OrgServedOverview({ row, onTryInPlayground }) {
+export function OrgServedOverview({ row, baseUrl, onTryInPlayground }) {
   const routes = modelRoutes(row);
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
       <HeroCard row={row} onTryInPlayground={onTryInPlayground} />
-      <QuickstartCodeCard row={row} />
+      <QuickstartCodeCard row={row} baseUrl={baseUrl} />
       <Box
         sx={{
           display: "grid",
@@ -569,15 +581,16 @@ export function OrgServedOverview({ row, onTryInPlayground }) {
 
 OrgServedOverview.propTypes = {
   row: PropTypes.object.isRequired,
+  baseUrl: PropTypes.string,
   onTryInPlayground: PropTypes.func,
 };
 
-export default function ModelOverview({ row, onTryInPlayground }) {
+export default function ModelOverview({ row, baseUrl, onTryInPlayground }) {
   const routes = modelRoutes(row);
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
       <HeroCard row={row} onTryInPlayground={onTryInPlayground} />
-      <QuickstartCodeCard row={row} />
+      <QuickstartCodeCard row={row} baseUrl={baseUrl} />
       <Box
         sx={{
           display: "grid",
@@ -604,5 +617,6 @@ export default function ModelOverview({ row, onTryInPlayground }) {
 
 ModelOverview.propTypes = {
   row: PropTypes.object.isRequired,
+  baseUrl: PropTypes.string,
   onTryInPlayground: PropTypes.func,
 };

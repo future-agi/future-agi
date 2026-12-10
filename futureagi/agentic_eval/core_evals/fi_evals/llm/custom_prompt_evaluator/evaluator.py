@@ -11,6 +11,7 @@ from jinja2.exceptions import UndefinedError
 
 from agentic_eval.core.llm.completion_result import EmptyCompletionError
 from agentic_eval.core.llm.llm import LLM
+from agentic_eval.core.utils.jinja_utils import SpacedPlaceholderPositionError
 from agentic_eval.core.utils.json_utils import extract_dict_from_string
 from agentic_eval.core.utils.llm_payloads import (
     choices_judge_instructions,
@@ -193,7 +194,7 @@ class CustomPromptEvaluator(LLM):
                 "- explanation: An explanation of why the result is Pass or Fail.\n"
             )
         elif self._output_type in ("score", "numeric"):
-            if self._fractional_score_threshold is not None:
+            if getattr(self, "_fractional_score_threshold", None) is not None:
                 return (
                     judge_preamble + "Return a JSON object with two fields:\n"
                     "- explanation: Show what counts in the numerator and denominator according to the rubric.\n"
@@ -717,7 +718,7 @@ class CustomPromptEvaluator(LLM):
             "data": {"result": result_value},
             "failure": (
                 result_value < self._fractional_score_threshold
-                if self._fractional_score_threshold is not None
+                if getattr(self, "_fractional_score_threshold", None) is not None
                 else result_value == "Fail"
             ),
             "metadata": metadata,

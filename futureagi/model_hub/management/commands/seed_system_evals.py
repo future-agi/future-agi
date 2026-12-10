@@ -219,6 +219,12 @@ def seed_evals(dry_run=False, force=False, verbose=False):
             )
             return created_count, updated_count, skipped_count
 
+        templates = EvalTemplate.no_workspace_objects.using(connection.alias)
+        system_templates = templates.filter(
+            owner=OwnerChoices.SYSTEM.value,
+            organization__isnull=True,
+            workspace__isnull=True,
+        )
         if to_create:
             templates.bulk_create(to_create, ignore_conflicts=True)
         if to_update:

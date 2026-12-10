@@ -51,6 +51,7 @@ type spec struct {
 	builtin string
 	// builtinIDs are the ids tried in Deps.Builtins, in order.
 	builtinIDs []string
+	managed    bool
 	perUser    bool
 	// sharedOAuth: the client pins the org's signed-in OAuth grant from
 	// Deps.SharedCredentials. signedIn means the pushed config names
@@ -176,6 +177,7 @@ func orgSpec(id string, s tenant.MCPServerSettings, cat credtemplate.Catalog) (s
 	sp := spec{
 		id:                 id,
 		source:             SourceOrg,
+		managed:            s.ManagedByPlatform || strings.EqualFold(s.BillingMode, "managed") || strings.EqualFold(s.CredentialMode, "managed") || strings.EqualFold(s.CredentialMode, "managed_vendor"),
 		admit:              settingsRequest(s),
 		perUser:            s.CredentialMode == "per_user",
 		sharedOAuth:        sharedOAuth,

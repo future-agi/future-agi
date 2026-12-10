@@ -62,12 +62,24 @@ def _norm_app_id(app_id: str) -> str:
     return norm
 
 
-def _safe_event_key(event_id: str) -> str:
+def _canonical_event_key(event_id: str) -> str:
+    """Canonical idempotency key shared with the Go gateway's tool settlement outbox.
+
+    The Go gateway writes ``Settlement{Product: "tool", IdempotencyKey: cc.ToolCallID}``,
+    which ``managed_credits.settle_spend`` stores under ``tool:<org>:<key>``.
+    Using the exact same key namespace here ensures the outbox drain and the
+    Django ingestion backstop NEVER double-charge a managed tool call.
+    """
     raw = str(event_id or "").strip()
     if not raw:
         raise ValueError("event_id is required for managed tool credit settlement.")
-    # managed_credits._EVENT_KEY allows [A-Za-z0-9:_.-]{1,128}
     cleaned = "".join(ch if (ch.isalnum() or ch in ":_.-") else "_" for ch in raw)
+    return cleaned[:128]
+
+
+def _safe_event_key(event_id: str) -> str:
+    """Scoped-credit ledger idempotency key (legacy prefix retained for scoped grants)."""
+    cleaned = _canonical_event_key(event_id)
     return f"managed_tool:{cleaned}"[:128]
 
 
@@ -75,6 +87,7 @@ def settle_managed_tool_call(
     organization,
     *,
     event_id: str,
+    gateway_idempotency_key: str = "",
     app_id: str,
     tool_name: str = "",
     credential_type: str = "",
@@ -193,7 +206,8 @@ def settle_managed_tool_call(
             idempotent_replay=False,
         )
 
-    idem_key = _safe_event_key(event_id)
+    canonical_key = _canonical_event_key(gateway_idempotency_key or event_id)
+    scoped_idem_key = _safe_event_key(event_id)
     now = occurred_at or timezone.now()
     ts_ms = int(now.timestamp() * 1000)
     unit_dec = units if isinstance(units, Decimal) else Decimal(str(units))
@@ -203,7 +217,21 @@ def settle_managed_tool_call(
     if not quantity_str:
         quantity_str = "1"
 
-    wallet_idem_key = managed_credits._bounded(f"tool:{organization.pk}:{idem_key}")
+    # Match the gateway settlement drain's canonical wallet key namespace
+    # (`tool:<org>:<tool_call_id>`) while also recognizing any pre-existing row
+    # booked under `tool:<org>:<event_id>` or legacy `tool:<org>:managed_tool:<event_id>`.
+    wallet_idem_key = managed_credits._bounded(f"tool:{organization.pk}:{canonical_key}")
+    candidate_wallet_keys = list(
+        dict.fromkeys(
+            [
+                wallet_idem_key,
+                managed_credits._bounded(
+                    f"tool:{organization.pk}:{_canonical_event_key(event_id)}"
+                ),
+                managed_credits._bounded(f"tool:{organization.pk}:{scoped_idem_key}"),
+            ]
+        )
+    )
 
     with transaction.atomic():
         # DB-level row lock on the org's wallet account (safe across Gunicorn/Celery workers).
@@ -212,10 +240,10 @@ def settle_managed_tool_call(
         ).first()
 
         # Idempotency guard BEFORE consuming scoped credits: if this tool call was
-        # already settled against the wallet on a prior attempt, never touch scoped
-        # grants that may have been added between retries (prevents double-charge).
+        # already settled against the wallet (by either the gateway outbox drain or
+        # a prior ingestion attempt), never touch scoped grants or debit again.
         existing_wallet = ManagedCreditEntry.objects.filter(
-            idempotency_key=wallet_idem_key
+            idempotency_key__in=candidate_wallet_keys
         ).first()
         if existing_wallet is not None:
             return ToolSettlementResult(
@@ -240,7 +268,7 @@ def settle_managed_tool_call(
             organization,
             category="mcp",
             amount_micros=billed_micros,
-            idempotency_key=idem_key,
+            idempotency_key=scoped_idem_key,
             reference_id=str(event_id)[:128],
             metadata={
                 "app_id": norm_app,
@@ -259,7 +287,8 @@ def settle_managed_tool_call(
         wallet_replay = False
         wallet_entry_id: str | None = None
 
-        # Step B: Debit any uncovered remainder from ManagedCreditAccount wallet.
+        # Step B: Debit any uncovered remainder from ManagedCreditAccount wallet
+        # under the canonical gateway-aligned key `tool:<org>:<canonical_key>`.
         if remainder_micros > 0:
             wallet_charge_state = (
                 "settled_mixed" if scoped_applied > 0 else "settled_wallet"
@@ -271,7 +300,7 @@ def settle_managed_tool_call(
                 "v": "1",
                 "kind": "spend",
                 "product": "tool",
-                "idempotency_key": idem_key,
+                "idempotency_key": canonical_key,
                 "request_id": (request_id or str(event_id))[:255],
                 "org_id": str(organization.pk),
                 "billed_micros": remainder_micros,

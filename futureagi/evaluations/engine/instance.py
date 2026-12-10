@@ -8,6 +8,8 @@ These functions take explicit parameters instead of reading from `self`.
 """
 
 import structlog
+from agentic_eval.core_evals.run_prompt.litellm_models import InvalidCustomModelKeyError
+from model_hub.utils.custom_model_credentials import PROVIDER_UNKNOWN
 
 from evaluations.constants import SERVING_EMBEDDING_EVAL_TYPES
 
@@ -1298,6 +1300,29 @@ def reject_jev_without_code():
     )
 
 
+def refuse_decision_model(model):
+    """An ordinary evaluator is never given a decision model.
+
+    Called wherever the model handed to an ordinary evaluator is picked, and
+    once on the finished config. A decision model there means the
+    configuration names one model in one field and a different one in
+    another, so it is refused instead of being run on either.
+    """
+    from evaluations.decision_models import has_decision_prefix, is_decision_model
+
+    if not (is_decision_model(model) or has_decision_prefix(model)):
+        return
+    reject_jev_without_code()
+    from ee.decisions.errors import DecisionMappingError
+
+    raise DecisionMappingError(
+        "DECISION_MODEL_CONFLICT",
+        "model",
+        "This configuration names two different models. Choose one model "
+        "for it and save it again.",
+    )
+
+
 def reject_unknown_jev_model(model):
     """Raise JEV_MODEL_UNKNOWN for a jev-* ID that is not a supported Jev model."""
     from evaluations.decision_models import get_decision_model
@@ -1480,6 +1505,11 @@ def create_eval_instance(
         org_id = organization_id or (
             str(effective_template.organization.id)
             if effective_template.organization
+            else None
+        )
+        ws_id = workspace_id or (
+            str(effective_template.workspace.id)
+            if getattr(effective_template, "workspace", None)
             else None
         )
         definition_version = resolved_version

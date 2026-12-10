@@ -808,7 +808,7 @@ def _new_oauth_state(onboarding_token=""):
     """A fresh (nonce, state) pair for one sign-in start."""
     nonce = secrets.token_urlsafe(32)
     if onboarding_token:
-        return nonce, f"{nonce}.{encode_oauth_state(onboarding_token)}"
+        return nonce, f"{nonce}.gcp_onboarding:{onboarding_token}"
     return nonce, nonce
 
 
@@ -921,10 +921,6 @@ class Auth0LoginView(APIView):
                 "Marketplace sign-up supports Google and GitHub sign-in"
             )
 
-        # A Marketplace customer who picks Google or GitHub over the sign-up
-        # form must still land in the organization the procurement account
-        # created, so the onboarding state travels after the nonce.
-        nonce, state = _new_oauth_state(onboarding_token)
         if provider == "google":
             authorize_url = f"https://{AUTH0_DOMAIN}/auth"
             params = {
@@ -932,21 +928,14 @@ class Auth0LoginView(APIView):
                 "client_id": AUTH0_CLIENT_ID,
                 "redirect_uri": AUTH0_CALLBACK_URL,
                 "scope": "openid profile email",
-                "state": state,
             }
-            auth_url = f"https://{AUTH0_DOMAIN}/auth?" + urllib.parse.urlencode(params)
-            return self._bound_start(provider, auth_url, nonce)
         elif provider == "github":
             authorize_url = f"{GITHUB_OAUTH_URL}/authorize"
             params = {
                 "client_id": GITHUB_CLIENT_ID,
                 "redirect_uri": GITHUB_CALLBACK_URL,
                 "scope": "user:email",  # adjust scopes as needed
-                "state": state,
             }
-            auth_url = f"{GITHUB_OAUTH_URL}/authorize?" + urllib.parse.urlencode(params)
-            logger.info("oauth_redirect_started", provider="github")
-            return self._bound_start(provider, auth_url, nonce)
         elif provider == "microsoft":
             authorize_url = f"{MICROSOFT_OAUTH_URL}/authorize"
             params = {
@@ -954,13 +943,7 @@ class Auth0LoginView(APIView):
                 "redirect_uri": MICROSOFT_CALLBACK_URL,
                 "response_type": "code",
                 "scope": "openid profile email User.Read",
-                "state": state,
             }
-            auth_url = f"{MICROSOFT_OAUTH_URL}/authorize?" + urllib.parse.urlencode(
-                params
-            )
-            logger.info("oauth_redirect_started", provider="microsoft")
-            return self._bound_start(provider, auth_url, nonce)
         else:
             return self._gm.bad_request("Not Implemented")
 
@@ -974,6 +957,7 @@ class Auth0LoginView(APIView):
         auth_url = f"{authorize_url}?" + urllib.parse.urlencode(params)
         logger.info("oauth_redirect_started", provider=provider)
         response = self._gm.success_response({"url": auth_url})
+        response["Cache-Control"] = "no-store"
         login.set_cookie(response)
         return response
 
@@ -1043,7 +1027,6 @@ class Auth0CallbackView(APIView):
         query_serializer=SAMLOAuthCallbackQuerySerializer,
         responses=SAML_REDIRECT_RESPONSES,
     )
-    @_bound_to_starting_browser("google")
     def get(self, request, *args, **kwargs):
         try:
             new_org = "false"
@@ -1053,9 +1036,14 @@ class Auth0CallbackView(APIView):
                 raise Exception("Authorization code not provided.")
             logger.info("oauth_callback_received", provider="auth0")
 
-            # Only a sign-in this browser started may exchange its code.
-            login = consume_oauth_login(
-                request, "google", request.validated_query_data.get("state")
+            state = request.validated_query_data.get("state")
+            is_step_up = is_sso_step_up_state(state)
+            # Only a sign-in this browser started may exchange its code (step-up
+            # carries its own browser binding and issues no session).
+            login = (
+                None
+                if is_step_up
+                else consume_oauth_login(request, "google", state)
             )
 
             # Exchange code for access token
@@ -1107,9 +1095,7 @@ class Auth0CallbackView(APIView):
                     return redirect
 
                 user_email = decoded.get("email")
-                onboarding_token = read_oauth_state(
-                    _oauth_state_payload(request.validated_query_data.get("state"))
-                )
+                onboarding_token = login.onboarding_token if login is not None else ""
 
                 name = decoded.get("name")
                 if not name:
@@ -1199,7 +1185,6 @@ class GithubCallbackView(APIView):
         query_serializer=SAMLOAuthCallbackQuerySerializer,
         responses=SAML_REDIRECT_RESPONSES,
     )
-    @_bound_to_starting_browser("github")
     def get(self, request, *args, **kwargs):
         try:
             new_org = "false"
@@ -1281,10 +1266,6 @@ class GithubCallbackView(APIView):
             # if not is_work_email(user_email):
             #     # return self._gm.bad_request("Email must be a work email")
             #     raise Exception("Email must be a work email")
-
-            onboarding_token = read_oauth_state(
-                _oauth_state_payload(request.validated_query_data.get("state"))
-            )
 
             user_model, next_url, new_org = resolve_sso_user(
                 user_email,
@@ -1397,6 +1378,170 @@ def refuse_if_microsoft_signup_would_duplicate(upn, mail):
         raise MicrosoftIdentityRefused("mail_matches_other_account")
 
 
+MICROSOFT_SIGNIN_REFUSED_MESSAGE = (
+    "This Microsoft account can't be used to sign in here. "
+    "Sign in another way, or ask your administrator."
+)
+
+
+def _microsoft_refused_redirect(reason):
+    # reason is a fixed code; the address and the token's ids stay out of logs.
+    logger.info("oauth_signin_refused", provider="microsoft", reason=reason)
+    encoded = urlsafe_base64_encode(MICROSOFT_SIGNIN_REFUSED_MESSAGE.encode())
+    return HttpResponseRedirect(f"{default_error_next_url}&reason={encoded}")
+
+
+class MicrosoftGraphUnavailable(Exception):
+    """A Graph read needed for the decision failed. Nothing is proven, and the
+    user gets the generic error, not the refusal, since a retry may work."""
+
+
+def _microsoft_graph_get(url, access_token):
+    return requests.get(
+        url,
+        headers={
+            "Authorization": f"Bearer {access_token}",
+            "Accept": "application/json",
+        },
+        timeout=10,
+    )
+
+
+class _MicrosoftProfile:
+    """Graph /me, read at most once and only when no proven ID-token address
+    matches an account or the token lacks a field."""
+
+    def __init__(self, access_token):
+        self._access_token = access_token
+        self._profile = None
+
+    def get(self):
+        if self._profile is None:
+            try:
+                response = _microsoft_graph_get(
+                    f"{MICROSOFT_GRAPH_API}/me", self._access_token
+                )
+            except requests.RequestException as error:
+                logger.error(
+                    "oauth_profile_exchange_failed",
+                    provider="microsoft",
+                    status_code=None,
+                )
+                raise MicrosoftGraphUnavailable(
+                    "Failed to retrieve user information."
+                ) from error
+            if response.status_code != 200:
+                logger.error(
+                    "oauth_profile_exchange_failed",
+                    provider="microsoft",
+                    status_code=response.status_code,
+                )
+                raise MicrosoftGraphUnavailable("Failed to retrieve user information.")
+            self._profile = response.json()
+            logger.info("oauth_profile_loaded", provider="microsoft")
+        return self._profile
+
+
+def _microsoft_addresses(claims, profile):
+    for claim in ("email", "preferred_username"):
+        value = claims.get(claim)
+        if isinstance(value, str) and "@" in value.strip():
+            yield value.strip(), claim
+    me = profile.get()
+    for field in ("mail", "userPrincipalName"):
+        value = me.get(field)
+        if isinstance(value, str) and "@" in value.strip():
+            yield value.strip(), "graph"
+
+
+def _microsoft_email(claims, profile, domains):
+    first = (None, None)
+    inactive = False
+    seen = set()
+    for email, source in _microsoft_addresses(claims, profile):
+        if email.lower() in seen:
+            continue
+        seen.add(email.lower())
+        if not _microsoft_domain_proven(claims, email, source, domains):
+            continue
+        user = User.objects.filter(email__iexact=email).order_by("-is_active").first()
+        if user is not None and user.is_active:
+            return email, user
+        if user is not None:
+            inactive = True
+        if first[0] is None:
+            first = (email, None)
+    if not seen:
+        raise Exception("Email not found in Microsoft account.")
+    if inactive:
+        raise Exception("User is no longer active.")
+    return first
+
+
+def _microsoft_name(claims, profile):
+    name = claims.get("name")
+    if isinstance(name, str) and name.strip():
+        return name.strip()
+    me = profile.get()
+    name = me.get("displayName")
+    if not name:
+        name = (me.get("givenName") or "") + " " + (me.get("surname") or "")
+        name = name.strip()
+    return name
+
+
+def _microsoft_verified_domains(access_token):
+    try:
+        response = _microsoft_graph_get(
+            f"{MICROSOFT_GRAPH_API}/organization?$select=verifiedDomains",
+            access_token,
+        )
+        if response.status_code != 200:
+            logger.info(
+                "oauth_directory_domains_unavailable",
+                provider="microsoft",
+                status_code=response.status_code,
+            )
+            raise MicrosoftGraphUnavailable("Directory domains unavailable.")
+        names = set()
+        for organization in response.json().get("value") or []:
+            for domain in organization.get("verifiedDomains") or []:
+                name = domain.get("name")
+                if isinstance(name, str) and name.strip():
+                    names.add(name.strip().lower())
+        return names
+    except (requests.RequestException, ValueError, AttributeError, TypeError) as error:
+        logger.info(
+            "oauth_directory_domains_unavailable",
+            provider="microsoft",
+            status_code=None,
+        )
+        raise MicrosoftGraphUnavailable("Directory domains unavailable.") from error
+
+
+class _MicrosoftDirectoryDomains:
+    def __init__(self, access_token):
+        self._access_token = access_token
+        self._names = None
+
+    def get(self):
+        if self._names is None:
+            self._names = _microsoft_verified_domains(self._access_token)
+        return self._names
+
+
+def _microsoft_domain_proven(claims, email, source, domains):
+    domain = email.rsplit("@", 1)[-1].strip().lower() if "@" in email else ""
+    if not domain:
+        return False
+    if claims["tid"].lower() == PERSONAL_ACCOUNTS_TENANT_ID:
+        sign_in = claims.get("preferred_username")
+        return isinstance(sign_in, str) and sign_in.strip().lower() == email.lower()
+    if source == "email" and email_domain_owner_verified(claims):
+        return True
+    return domain in domains.get()
+
+
 class MicrosoftCallbackView(APIView):
     _gm = GeneralMethods()
     permission_classes = (AllowAny,)
@@ -1406,7 +1551,6 @@ class MicrosoftCallbackView(APIView):
         query_serializer=SAMLOAuthCallbackQuerySerializer,
         responses=SAML_REDIRECT_RESPONSES,
     )
-    @_bound_to_starting_browser("microsoft")
     def get(self, request, *args, **kwargs):
         try:
             new_org = "false"
@@ -1451,25 +1595,15 @@ class MicrosoftCallbackView(APIView):
             if not access_token:
                 raise Exception("Access token not found.")
 
-            # Get user information from Microsoft Graph API
-            user_api_url = f"{MICROSOFT_GRAPH_API}/me"
-            user_headers = {
-                "Authorization": f"Bearer {access_token}",
-                "Accept": "application/json",
-            }
-            user_response = requests.get(user_api_url, headers=user_headers)
-            if user_response.status_code != 200:
-                logger.error(
-                    "oauth_profile_exchange_failed",
-                    provider="microsoft",
-                    status_code=user_response.status_code,
-                )
-                raise Exception("Failed to retrieve user information.")
-
-            microsoft_user = user_response.json()
-            logger.info("oauth_profile_loaded", provider="microsoft")
-
-            user_email = microsoft_account_email(microsoft_user)
+            # The account is the (tid, oid) pair from a verified ID token.
+            claims = verify_microsoft_id_token(
+                token_json.get("id_token"),
+                MICROSOFT_CLIENT_ID,
+                expected_nonce=login.nonce,
+            )
+            tenant_id = claims["tid"].lower()
+            object_id = claims["oid"].lower()
+            logger.info("oauth_identity_decoded", provider="microsoft")
 
             link = (
                 MicrosoftIdentityLink.objects.select_related("user")
@@ -1520,16 +1654,24 @@ class MicrosoftCallbackView(APIView):
                 else:
                     if User.objects.filter(email__iexact=user_email).exists():
                         raise Exception("User is no longer active.")
-                    refuse_if_microsoft_signup_would_duplicate(
-                        user_email, microsoft_user.get("mail")
-                    )
                     new_org = "true"
-                    data = {"full_name": name, "email": user_email}
-                    user_model = first_signup(data, mode=MixpanelModes.MICROSOFT.value)
-                    MicrosoftIdentityLink.objects.get_or_create(
-                        tenant_id=tenant_id,
-                        object_id=object_id,
-                        defaults={"user": user_model},
+                    data = {
+                        "full_name": _microsoft_name(claims, profile),
+                        "email": user_email,
+                    }
+                    with transaction.atomic():
+                        user_model = first_signup(
+                            data, mode=MixpanelModes.MICROSOFT.value
+                        )
+                        MicrosoftIdentityLink.objects.get_or_create(
+                            tenant_id=tenant_id,
+                            object_id=object_id,
+                            defaults={"user": user_model},
+                        )
+                    logger.info(
+                        "oauth_identity_linked",
+                        provider="microsoft",
+                        reason="signup",
                     )
                     next_url = get_started_url
 

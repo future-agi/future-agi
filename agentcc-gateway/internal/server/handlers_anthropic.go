@@ -472,15 +472,18 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 	// An output check that withheld the answer is refused like a pre-stage
 	// block, and respBody is never served.
 	if err = pipelineErr(rc, err); err != nil {
+		h.recordAccountPoolStatusOutcome(rc, statusCode, err)
 		writeAnthropicErrorFromError(w, providerFailure(rc, err))
 		return
 	}
 
 	if failure := nativeProviderFailure(rc, statusCode, respBody); failure != nil {
+		h.recordAccountPoolStatusOutcome(rc, statusCode, failure)
 		h.setAgentccHeaders(w, rc)
 		writeAnthropicErrorFromError(w, failure)
 		return
 	}
+	h.recordAccountPoolStatusOutcome(rc, statusCode, nil)
 
 	// A plugin answered it — a cache hit. Its response is canonical.
 	if respBody == nil {
@@ -674,6 +677,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	// A cache hit an output check withheld is refused like a pre-stage block.
 	if err = pipelineErr(rc, err); err != nil {
 		postComplete = true
+		h.recordAccountPoolStatusOutcome(rc, statusCode, err)
 		writeAnthropicErrorFromError(w, nativeStreamProviderFailure(rc, err))
 		return
 	}
@@ -712,6 +716,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 		h.endNativeAttempt(nativeAttempt, nativeReason)
 		postComplete = true
 		h.engine.RunPostPlugins(checksContext(ctx, held, detach), rc)
+		h.recordAccountPoolStatusOutcome(rc, statusCode, nil)
 		h.afterNativeBilling(context.WithoutCancel(ctx), rc)
 	}
 
@@ -1208,6 +1213,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 		giveChecksTheStreamedAnswer(rc, capture)
 		held.beforeChecks(rc, capture.complete())
 		h.engine.RunPostPlugins(checksContext(ctx, held, detach), rc)
+		h.recordAccountPoolOutcome(rc, upstreamErr)
 		streamCancel()
 		opened.cancel()
 	}

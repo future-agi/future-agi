@@ -202,6 +202,20 @@ from tracer.services.eval_quality import (
     not_assessed_marker,
 )
 
+
+def _queue_active_member_user_ids(queue, user_ids):
+    """Return the ids in ``user_ids`` that are active members of the queue's
+    organization and, for a workspace-scoped queue, of its workspace, with
+    organization Admins/Owners counted through their global workspace access.
+
+    Same rule as ``annotation_queue_scope_users``, which ``/assign`` and the
+    other queue-member paths use too.
+    """
+    if not user_ids:
+        return set()
+    users = annotation_queue_scope_users(queue).filter(id__in=user_ids)
+    return {str(user_id) for user_id in users.values_list("id", flat=True)}
+
 logger = structlog.get_logger(__name__)
 
 ERROR_RESPONSES = {
@@ -234,6 +248,30 @@ QUEUE_ITEM_USER_FIELDS = ("assigned_to", "reserved_by", "reviewed_by")
 QUEUE_ITEM_USER_NOT_MEMBER = (
     "One or more users are not active members of this queue's workspace."
 )
+
+
+def _queue_item_user_fields_error(queue, data):
+    """Return an error message when ``data`` sets a queue-item user field to
+    someone who is not an active member of the queue, else ``None``.
+
+    Runs before the serializer resolves the ids, so a malformed id, an unknown
+    id and a user of another organization all get the same message. Null or
+    blank values still clear the field.
+    """
+    if not isinstance(data, Mapping):
+        return None
+    requested = set()
+    for field in QUEUE_ITEM_USER_FIELDS:
+        value = data.get(field)
+        if value is None or value == "":
+            continue
+        try:
+            requested.add(str(uuid.UUID(str(value))))
+        except (TypeError, ValueError, AttributeError):
+            return QUEUE_ITEM_USER_NOT_MEMBER
+    if requested - _queue_active_member_user_ids(queue, requested):
+        return QUEUE_ITEM_USER_NOT_MEMBER
+    return None
 
 # Shared per-request batch cap for filter-mode bulk add. Larger exact selections
 # continue through an opaque signed cursor instead of being rejected.

@@ -72,6 +72,7 @@ from simulate.utils.chat_simulation import (
 from simulate.utils.ended_reason import EndedReasonSource, set_ended_reason
 from simulate.utils.websocket_notifications import notify_simulation_update
 from tfc.temporal.drop_in import temporal_activity
+from simulate.services.test_executor import text_call_emission_scope
 
 logger = structlog.get_logger(__name__)
 
@@ -1143,6 +1144,11 @@ def process_prompt_based_chat_simulations():
                 .values_list("test_execution__run_test__organization_id", "cnt")
             )
 
+            registered = list(
+                waiting.filter(**{f"{_PROMPT_SIM_ORG_FIELD}__in": org_ids})
+                .select_for_update(skip_locked=True, of=("self",))
+                .order_by("created_at", "id")[:PROMPT_SIM_DISPATCH_BATCH_SIZE]
+            )
             # Give each dispatch its own claim on the reusable call row.
             claimed = []
             for ce in registered:
@@ -1347,7 +1353,7 @@ def run_single_prompt_chat(call_execution_id: str, *, claim_token: str | None = 
         return _run_single_prompt_chat(call_execution_id, emitted)
 
 
-def _run_single_prompt_chat(call_execution_id: str, emitted: set[str]):
+def _run_single_prompt_chat(call_execution_id: str, emitted: set[str], claim_token: str | None = None):
     # Lazy import: simulate.services.chat_sim imports from this module (circular)
     from simulate.services.chat_sim import (
         CHAT_STOPPED,

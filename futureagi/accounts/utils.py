@@ -314,6 +314,13 @@ EXTRA_DISPOSABLE_EMAIL_DOMAINS = frozenset(
 )
 
 
+NEVER_DISPOSABLE_EMAIL_DOMAINS = frozenset(
+    {
+        "agent.qq.com",  # Tencent Agent Mail
+    }
+)
+
+
 def is_disposable_email_domain(domain):
     """True if the domain, or any parent of it, is a known throwaway provider.
 

@@ -55,6 +55,7 @@ class RehostControls(unittest.TestCase):
         self.existing = Mock(return_value=None)
         response = Mock()
         response.iter_content.return_value = [b"synthetic-audio"]
+        response.content = b"synthetic-audio"
         self.request = Mock(return_value=response)
         self.service = SimpleNamespace(
             is_authenticated_download=Mock(return_value=False),
@@ -78,7 +79,10 @@ class RehostControls(unittest.TestCase):
                     VapiRecordingService=self.service
                 ),
                 "tfc.utils.storage": SimpleNamespace(upload_audio_to_s3=self.upload),
-                "tfc.utils.ssrf_guard": SimpleNamespace(assert_url_host_public=Mock()),
+                "tfc.utils.ssrf_guard": SimpleNamespace(
+                    assert_url_host_public=Mock(),
+                    safe_fetch=self.request,
+                ),
                 "asyncio": SimpleNamespace(
                     get_running_loop=lambda: SimpleNamespace(
                         run_in_executor=run_in_executor
@@ -239,6 +243,10 @@ class RehostControls(unittest.TestCase):
                 "_export_provider_call_to_collector": Mock(return_value=0),
                 "emit_span_ingestion_usage": emitted,
                 "_rehost_billing_event_id": Mock(return_value="synthetic-event"),
+                "_pii_redaction_enabled": Mock(return_value=False),
+                "_lookup_simulated_call_executions": Mock(return_value={}),
+                "classify_provider_call_simulation": Mock(return_value=(False, None)),
+                "SIMULATOR_PHONE_NUMBERS": set(),
                 "StoreOutcome": lambda *args: args,
             },
             {"process_and_store_logs"},

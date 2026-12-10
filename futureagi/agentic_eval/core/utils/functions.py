@@ -11,12 +11,12 @@ from typing import Any
 from urllib.parse import urlparse
 
 import filetype
-import requests
 import structlog
 from agentic_eval.core.llm.completion_result import EmptyCompletionError
 from PIL import Image
 from pydantic import BaseModel
 from tenacity import retry, stop_after_attempt, wait_random_exponential
+from tfc.utils.ssrf_guard import SsrfBlocked, safe_fetch
 
 logger = structlog.get_logger(__name__)
 
@@ -53,6 +53,7 @@ model_name = "anthropic"
 _MEDIA_DOWNLOAD_TIMEOUT_SECONDS = 30
 # Leading bytes fetched to sniff a URL's media type in ``detect_input_type``.
 _URL_SNIFF_BYTES = 8192
+_MAX_MEDIA_DOWNLOAD_BYTES = 50 * 1024 * 1024
 
 
 def _read_sniff_prefix(response, limit: int = _URL_SNIFF_BYTES) -> bytes:
@@ -466,38 +467,129 @@ def generate_combined_subcriterias(client, criterias, user_defined_metrics):
     return json.loads(client._get_completion_content(messages))
 
 
+def _classify_sniffed_bytes(
+    content: bytes,
+    content_type: str,
+    *,
+    video_type: str = "text",
+) -> str | None:
+    """Classify leading response bytes + Content-Type header into an eval modality."""
+    kind = filetype.guess(content)
+    header_type = (content_type or "").split(";")[0].strip().lower()
+
+    if kind is not None:
+        if kind.mime.startswith("audio/"):
+            return "audio"
+        if kind.mime.startswith("image/"):
+            return "image"
+        if kind.mime.startswith("application/pdf"):
+            return "pdf"
+        if kind.mime.startswith("video/"):
+            # Video is not an eval modality; retain the URL as text unless
+            # the caller asks for another video_type.
+            return video_type
+        return "file"
+    if header_type:
+        if header_type.startswith("audio/"):
+            return "audio"
+        if header_type.startswith("image/"):
+            return "image"
+        if header_type.startswith("application/pdf"):
+            return "pdf"
+        if header_type.startswith("video/"):
+            return video_type
+        return "file"
+    return None
+
+
+def fetch_and_classify_media_url(
+    url: str,
+    *,
+    timeout: float = _MEDIA_DOWNLOAD_TIMEOUT_SECONDS,
+    max_bytes: int = _MAX_MEDIA_DOWNLOAD_BYTES,
+    video_type: str = "text",
+    download_modalities: frozenset[str] = frozenset({"image", "audio", "pdf"}),
+) -> tuple[str | None, bytes | None, str]:
+    """Sniff and (when needed) download an HTTP(S) media URL in one validated response.
+
+    Routing sniff + body capture through a single pinned ``safe_fetch`` call
+    eliminates the TOCTOU window where request #1 returns a benign media type
+    and request #2 redirects to an internal host or swaps content.
+    Video and unsupported modalities stop after ``_URL_SNIFF_BYTES``.
+    """
+    detected: list[str | None] = [None]
+
+    def _should_continue(status: int, headers: Any, prefix: bytes) -> bool:
+        if status not in (200, 206):
+            detected[0] = "file"
+            return False
+        modality = _classify_sniffed_bytes(
+            prefix,
+            headers.get("Content-Type", ""),
+            video_type=video_type,
+        )
+        detected[0] = modality
+        return modality in download_modalities
+
+    with safe_fetch(
+        url,
+        method="GET",
+        timeout=timeout,
+        total_timeout=timeout,
+        max_bytes=max_bytes,
+        sniff_limit=_URL_SNIFF_BYTES,
+        continue_after_sniff=_should_continue,
+        headers={"User-Agent": "FutureAGI-EvalMedia/1.0"},
+    ) as response:
+        content_type = response.headers.get("Content-Type", "")
+        if response.status_code not in (200, 206):
+            return "file", None, content_type
+        modality = detected[0]
+        if modality is None:
+            prefix = _read_sniff_prefix(response)
+            modality = _classify_sniffed_bytes(
+                prefix, content_type, video_type=video_type
+            )
+        if modality in download_modalities:
+            return modality, response.content, content_type
+        return modality, None, content_type
+
+
 def download_image_to_base64(url):
-    # Download the image
-    response = requests.get(url, timeout=_MEDIA_DOWNLOAD_TIMEOUT_SECONDS)
-
-    # Check if the request was successful
-    if response.status_code == 200:
-        # Get the content type from the response header
-        content_type = response.headers.get("Content-Type", "").lower()
-
-        # Ensure the media type is 'image/jpeg'
-        if content_type == "image/jpeg":
-            # Encode the image content to base64
-            image_base64 = base64.b64encode(response.content).decode("utf-8")
-
-            return image_base64
-        else:
+    # SSRF-guarded, size-capped image download.
+    with safe_fetch(
+        url,
+        method="GET",
+        timeout=_MEDIA_DOWNLOAD_TIMEOUT_SECONDS,
+        total_timeout=_MEDIA_DOWNLOAD_TIMEOUT_SECONDS,
+        max_bytes=_MAX_MEDIA_DOWNLOAD_BYTES,
+    ) as response:
+        if response.status_code == 200:
+            content_type = (
+                response.headers.get("Content-Type", "").split(";")[0].strip().lower()
+            )
+            if content_type == "image/jpeg":
+                return base64.b64encode(response.content).decode("utf-8")
             raise ValueError(
                 f"Unexpected media type: {content_type}. Expected 'image/jpeg'."
             )
-    else:
-        raise Exception(
+        raise ValueError(
             f"Failed to download image. Status code: {response.status_code}"
         )
 
 
 def download_audio_to_base64(url):
-    response = requests.get(url, timeout=_MEDIA_DOWNLOAD_TIMEOUT_SECONDS)
-    if response.status_code == 200:
-        audio_base64 = base64.b64encode(response.content).decode("utf-8")
-        return audio_base64
-    else:
-        raise Exception(
+    # SSRF-guarded, size-capped audio download.
+    with safe_fetch(
+        url,
+        method="GET",
+        timeout=_MEDIA_DOWNLOAD_TIMEOUT_SECONDS,
+        total_timeout=_MEDIA_DOWNLOAD_TIMEOUT_SECONDS,
+        max_bytes=_MAX_MEDIA_DOWNLOAD_BYTES,
+    ) as response:
+        if response.status_code == 200:
+            return base64.b64encode(response.content).decode("utf-8")
+        raise ValueError(
             f"Failed to download audio. Status code: {response.status_code}"
         )
 
@@ -558,51 +650,33 @@ def detect_input_type(input_item: Any, *, video_type: str = "text") -> dict:
             item = item[1:-1]  # Strip surrounding double quotes
         # logger.info(f' ----- DETECTING TYPE OF: {item} type: {type(item)} ----- ')
         try:
-            # check for URLs first
-            if isinstance(item, str) and (
-                item.startswith(("http://", "https://"))
-                or (urlparse(item).scheme and urlparse(item).netloc)
-            ):
+            # check for HTTP(S) URLs first — routed strictly through safe_fetch
+            # (pinned IP, every redirect hop re-validated, bounded sniff bytes).
+            if isinstance(item, str) and item.startswith(("http://", "https://")):
                 logger.info(" ----- HANDLING URL First Condition----- ")
-                # Sniff from the leading bytes only. ``filetype`` needs a few
-                # hundred bytes of header; pulling the whole object here made
-                # every eval entry download its full media just to learn the
-                # type (the actual media fetch happens later, once).
-                with requests.get(item, timeout=100, stream=True) as response:
-                    if response.status_code == 200:
-                        content = _read_sniff_prefix(response)
-                        kind = filetype.guess(content)
-                        header_type = response.headers.get("Content-Type", "").lower()
-
-                        if kind is not None:
-                            if kind.mime.startswith("audio/"):
-                                return "audio"
-                            elif kind.mime.startswith("image/"):
-                                return "image"
-                            elif kind.mime.startswith("application/pdf"):
-                                return "pdf"
-                            elif kind.mime.startswith("video/"):
-                                # Video is not an eval modality; retain the URL as
-                                # text unless the caller asks for another video_type.
-                                return video_type
-                            else:
-                                return "file"
-                        elif header_type:
-                            if header_type.startswith("audio/"):
-                                return "audio"
-                            elif header_type.startswith("image/"):
-                                return "image"
-                            elif header_type.startswith("application/pdf"):
-                                return "pdf"
-                            elif header_type.startswith("video/"):
-                                return video_type
-                            else:
-                                return "file"
-                        logger.info(" ----- KIND IS NONE ----- ")
-                        return None
-                    else:
+                try:
+                    with safe_fetch(
+                        item,
+                        method="GET",
+                        timeout=_MEDIA_DOWNLOAD_TIMEOUT_SECONDS,
+                        total_timeout=_MEDIA_DOWNLOAD_TIMEOUT_SECONDS,
+                        max_bytes=_URL_SNIFF_BYTES,
+                        truncate_at_max_bytes=True,
+                        headers={"Range": f"bytes=0-{_URL_SNIFF_BYTES - 1}"},
+                    ) as response:
+                        if response.status_code in (200, 206):
+                            content = _read_sniff_prefix(response)
+                            modality = _classify_sniffed_bytes(
+                                content,
+                                response.headers.get("Content-Type", ""),
+                                video_type=video_type,
+                            )
+                            if modality is None:
+                                logger.info(" ----- KIND IS NONE ----- ")
+                            return modality
                         return "file"
-                # Handle string representation of dictionary
+                except (SsrfBlocked, ValueError, TimeoutError):
+                    return "file"
 
             if (
                 isinstance(item, str)
@@ -687,58 +761,23 @@ def detect_input_type(input_item: Any, *, video_type: str = "text") -> dict:
                 logger.info(" ----- HANDLING UUID STRING Condition ----- ")
                 return "knowledge_base"
 
-            # Handle plain strings: now try to detect if the string is Base64-encoded audio.
+            # Handle plain strings: detect if the string is Base64-encoded media.
             elif isinstance(item, str):
                 try:
                     logger.info(
                         " ----- HANDLING PLAIN STRINGS AS BASE64 6th Condition ----- "
                     )
-                    # First try to handle as URL
-                    with requests.get(item, timeout=100) as response:
-                        logger.info(
-                            f" ----- RESPONSE downloaded :{response.status_code} {response.content[:100]}----- "
-                        )
-                        if response.status_code == 200:
-                            content = response.content
-                            kind = filetype.guess(content)
-                            if kind is not None:
-                                if kind.mime.startswith("audio/"):
-                                    return "audio"
-                                elif kind.mime.startswith("image/"):
-                                    return "image"
-                                elif kind.mime.startswith("application/pdf"):
-                                    return "pdf"
-                                else:
-                                    return "file"
-                            # FIX: If filetype detection fails but URL looks like audio/image/file, infer from URL
-                            elif "/audio" in item.lower() or item.lower().endswith(
-                                (".mp3", ".wav", ".ogg", ".flac", ".m4a", ".aac")
-                            ):
-                                logger.info(
-                                    " ----- URL INFERRED AS AUDIO FROM PATH ----- "
-                                )
-                                return "audio"
-                            elif "/image" in item.lower() or item.lower().endswith(
-                                (".png", ".jpg", ".jpeg", ".gif", ".webp")
-                            ):
-                                logger.info(
-                                    " ----- URL INFERRED AS IMAGE FROM PATH ----- "
-                                )
-                                return "image"
-                        logger.info(" ----- DID NOT WORK AS URL ----- ")
-                        # Try to handle as base64 encoded data
-                        candidate_bytes = base64.b64decode(item, validate=True)
-                        kind = filetype.guess(candidate_bytes)
-                        if kind is not None:
-                            if kind.mime.startswith("audio/"):
-                                return "audio"
-                            elif kind.mime.startswith("image/"):
-                                return "image"
-                            elif kind.mime.startswith("application/pdf"):
-                                return "pdf"
-                            return "file"
-                        else:
-                            return "text"
+                    candidate_bytes = base64.b64decode(item, validate=True)
+                    kind = filetype.guess(candidate_bytes)
+                    if kind is not None:
+                        if kind.mime.startswith("audio/"):
+                            return "audio"
+                        elif kind.mime.startswith("image/"):
+                            return "image"
+                        elif kind.mime.startswith("application/pdf"):
+                            return "pdf"
+                        return "file"
+                    return "text"
                 except Exception:
                     pass
 

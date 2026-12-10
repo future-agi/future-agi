@@ -51,7 +51,12 @@ const QUICK_BUNDLE_APPS = [
   "future-agi-traceai",
 ];
 
-export default function ToolRouterDrawer({ open, onClose, onSelectApp }) {
+export default function ToolRouterDrawer({
+  open,
+  onClose,
+  onSelectApp,
+  baseUrl,
+}) {
   const [tab, setTab] = useState("router");
   const [query, setQuery] = useState(SAMPLE_QUERIES[0]);
   const [readOnlyOnly, setReadOnlyOnly] = useState(false);
@@ -79,8 +84,9 @@ export default function ToolRouterDrawer({ open, onClose, onSelectApp }) {
         connectors: selectedApps,
         mode: bundleMode,
         requireApprovalForWrite: requireWriteApproval,
+        baseUrl,
       }),
-    [bundleName, selectedApps, bundleMode, requireWriteApproval],
+    [bundleName, selectedApps, bundleMode, requireWriteApproval, baseUrl],
   );
 
   const toggleBundleApp = (appId) => {
@@ -388,10 +394,10 @@ export default function ToolRouterDrawer({ open, onClose, onSelectApp }) {
             >
               <Box>
                 <Typography variant="caption" color="text.secondary">
-                  Context saved
+                  Est. context saved
                 </Typography>
                 <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
-                  -{bundlePlan.tokenSavingsPct}%
+                  ~{bundlePlan.tokenSavingsPct}%
                 </Typography>
               </Box>
               <Box>
@@ -448,4 +454,5 @@ ToolRouterDrawer.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
   onSelectApp: PropTypes.func,
+  baseUrl: PropTypes.oneOfType([PropTypes.string, PropTypes.object]),
 };

@@ -340,7 +340,7 @@ func (e *entry) status() mcp.PoolServer {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	ps := mcp.PoolServer{
-		ID: e.id, Source: sp.source, Managed: sp.source == SourceManaged, Builtin: sp.builtin != "",
+		ID: e.id, Source: sp.source, Managed: sp.source == SourceManaged || sp.managed, Builtin: sp.builtin != "",
 		PerUser: sp.perUser, SharedOAuth: sp.sharedOAuth, Era: sp.era, Transport: sp.transport, TimeoutMs: sp.timeoutMs,
 		ToolsCacheTTLSeconds: sp.cacheTTLSeconds, ForwardHeaders: sp.forwardHeaders,
 		PropagateDepth: sp.propagateDepth, TrustedAnnotations: sp.trustedAnnotations,

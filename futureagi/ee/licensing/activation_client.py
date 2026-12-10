@@ -28,6 +28,7 @@ from ee.licensing.validator import hash_key
 
 if TYPE_CHECKING:
     import httpx
+from collections.abc import AsyncGenerator
 
 logger = structlog.get_logger(__name__)
 
@@ -244,7 +245,6 @@ def _activate() -> ServiceToken | None:
     except Exception:
         logger.debug("activation_error", exc_info=True)
         return None
-    return _unexpired_cached_token(config)
 
 
 def _parse_service_token(data: dict, config: tuple[str, str]) -> ServiceToken | None:
@@ -523,3 +523,9 @@ def _get_configured_license_key() -> str:
     except Exception:
         logger.debug("activation_client_django_settings_unavailable", exc_info=True)
     return os.getenv("EE_LICENSE_KEY", "")
+
+
+def _activation_config() -> tuple[str, str]:
+    license_key = _get_configured_license_key()
+    key_hash = hash_key(license_key) if license_key else ""
+    return get_activation_url(), key_hash

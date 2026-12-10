@@ -11,6 +11,7 @@ from typing import Any
 
 from evaluations.engine.instance import resolve_choice_scores, resolve_pass_threshold
 from simulate.models import SimulateEvalConfig
+from django.conf import settings
 
 logger = logging.getLogger(__name__)
 

@@ -77,6 +77,7 @@ from simulate.types import (
 )
 from simulate.utils.eval_summary import iter_live_eval_outputs
 from simulate.utils.scenario_rows import org_cells
+from simulate.constants.hosted_harness import SCENARIO_FAILURE_CODES
 
 OUTCOME_LABELS = {
     "queued": "Queued",

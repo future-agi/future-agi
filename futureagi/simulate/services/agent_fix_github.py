@@ -104,11 +104,17 @@ def open_pull_request(
     if candidate.pull_request_url:
         return candidate.pull_request_url
     recheck_commit = _recheck_commit_override(fix_run) if recheck else ""
-    if recheck_commit:
-        from simulate.selectors.agent_fix import _agent_runtime, _pull_request_source
+    from simulate.selectors.agent_fix import _agent_runtime, _pull_request_source
 
+    runtime = _agent_runtime(fix_run.base_agent_version_id)
+    if recheck_commit:
         installation_id, repository, ref, _ = _pull_request_source(
-            _agent_runtime(fix_run.base_agent_version_id), None, before_run=True
+            runtime, None, before_run=True
+        )
+        commit = recheck_commit
+    else:
+        installation_id, repository, ref, commit = github_ship_source(
+            fix_run.base_agent_version_id, fix_run.source_run
         )
     if platform_github_app_refused():
         # Nothing yet ties an installation to the organization that names it, so where

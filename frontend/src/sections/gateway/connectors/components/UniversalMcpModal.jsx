@@ -14,6 +14,10 @@ import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 
 import { GATEWAY_MONO } from "../../utils/fonts";
+import { API_KEY_ENV } from "../../models/snippets";
+import { PLACEHOLDER_BASE_URL } from "../../utils/snippetBaseUrl";
+
+const PLACEHOLDER_MCP_ORIGIN = PLACEHOLDER_BASE_URL.replace(/\/v1\/?$/, "");
 
 const CLIENT_TABS = [
   { id: "claude-code", label: "Claude Code" },
@@ -24,25 +28,24 @@ const CLIENT_TABS = [
   { id: "sdk", label: "Python / TS SDK" },
 ];
 
-export function buildUniversalMcpUrl(baseUrl, visibility) {
+export function buildUniversalMcpUrl(baseUrl) {
   const raw =
     typeof baseUrl === "string"
       ? baseUrl
       : typeof baseUrl?.url === "string"
         ? baseUrl.url
         : "";
-  const clean = (raw.trim() || "https://gateway.futureagi.com").replace(
-    /\/+$/,
-    "",
-  );
-  const suffix = visibility === "workspace" ? "?scope=workspace" : "?scope=all";
-  return `${clean}/mcp/universal${suffix}`;
+  const clean = (raw.trim() || PLACEHOLDER_MCP_ORIGIN)
+    .replace(/\/+$/, "")
+    .replace(/\/v1$/i, "")
+    .replace(/\/mcp(?:\/universal)?$/i, "");
+  return `${clean}/mcp`;
 }
 
 export function buildUniversalClientSnippet({
   clientId,
   mcpUrl,
-  authMode,
+  authMode = "token",
   visibility,
 }) {
   const isOAuth = authMode === "oauth";
@@ -51,12 +54,12 @@ export function buildUniversalClientSnippet({
 
   if (clientId === "claude-code") {
     if (isOAuth) {
-      return `# One-command OAuth login (browser sign-in opens automatically)
+      return `# OAuth 2.1 login (when gateway OAuth is enabled)
 claude mcp add --transport http ${serverName} "${mcpUrl}"`;
     }
-    return `# Scoped API Key mode (headless / CI)
+    return `# Scoped Gateway API Key (Authorization: Bearer)
 claude mcp add --transport http ${serverName} "${mcpUrl}" \\
-  --header "Authorization: Bearer \${FUTURE_AGI_API_KEY}"`;
+  --header "Authorization: Bearer \${${API_KEY_ENV}}"`;
   }
 
   if (clientId === "cursor") {
@@ -72,7 +75,7 @@ claude mcp add --transport http ${serverName} "${mcpUrl}" \\
               url: mcpUrl,
               transport: "streamable-http",
               headers: {
-                Authorization: "Bearer ${env:FUTURE_AGI_API_KEY}",
+                Authorization: `Bearer \${env:${API_KEY_ENV}}`,
               },
             },
       },
@@ -93,7 +96,7 @@ claude mcp add --transport http ${serverName} "${mcpUrl}" \\
               serverUrl: mcpUrl,
               transport: "streamable-http",
               headers: {
-                Authorization: "Bearer ${env:FUTURE_AGI_API_KEY}",
+                Authorization: `Bearer \${env:${API_KEY_ENV}}`,
               },
             },
       },
@@ -113,7 +116,7 @@ claude mcp add --transport http ${serverName} "${mcpUrl}" \\
               type: "http",
               url: mcpUrl,
               headers: {
-                Authorization: "Bearer ${input:futureAgiApiKey}",
+                Authorization: "Bearer ${input:agentccApiKey}",
               },
             },
       },
@@ -123,37 +126,37 @@ claude mcp add --transport http ${serverName} "${mcpUrl}" \\
 
   if (clientId === "omega-cli") {
     return isOAuth
-      ? `# Authenticate once via browser OAuth & mount all connected tools
+      ? `# Authenticate via browser OAuth & mount connected tools
 omega mcp login --url "${mcpUrl}"
 omega chat --mcp ${serverName}`
-      : `# Use scoped gateway token with Omega CLI
-export FUTURE_AGI_API_KEY="fagi_sk_..."
+      : `# Use a scoped gateway API key with Omega CLI
+export ${API_KEY_ENV}="sk-agentcc-..."
 omega mcp connect --url "${mcpUrl}" --auth bearer`;
   }
 
   // Python / TS SDK
   if (isOAuth) {
-    return `# Python (Future AGI Agent SDK)
+    return `# Python (Streamable HTTP MCP client)
 from futureagi.mcp import UniversalMCPClient
 
 client = UniversalMCPClient(
     url="${mcpUrl}",
-    auth="oauth",  # opens interactive OAuth 2.1 browser login
+    auth="oauth",
 )
-tools = await client.list_tools()  # Zero-LLM dynamic routing (-99.96% tokens)
+tools = await client.list_tools()
 
 // TypeScript
 import { createUniversalMcpClient } from "@future-agi/gateway-sdk";
 const mcp = createUniversalMcpClient({ url: "${mcpUrl}", auth: "oauth" });`;
   }
 
-  return `# Python (Future AGI Agent SDK)
+  return `# Python (Streamable HTTP MCP client)
 import os
 from futureagi.mcp import UniversalMCPClient
 
 client = UniversalMCPClient(
     url="${mcpUrl}",
-    api_key=os.environ["FUTURE_AGI_API_KEY"],
+    api_key=os.environ["${API_KEY_ENV}"],
 )
 tools = await client.list_tools()
 
@@ -161,7 +164,7 @@ tools = await client.list_tools()
 import { createUniversalMcpClient } from "@future-agi/gateway-sdk";
 const mcp = createUniversalMcpClient({
   url: "${mcpUrl}",
-  apiKey: process.env.FUTURE_AGI_API_KEY,
+  apiKey: process.env.${API_KEY_ENV},
 });`;
 }
 
@@ -176,7 +179,7 @@ export default function UniversalMcpModal({
 }) {
   const theme = useTheme();
   const isDark = theme.palette.mode === "dark";
-  const [authMode, setAuthMode] = useState("oauth");
+  const [authMode, setAuthMode] = useState("token");
   const [visibility, setVisibility] = useState("all");
   const [clientTab, setClientTab] = useState("claude-code");
   const [copiedKey, setCopiedKey] = useState(null);
@@ -283,24 +286,7 @@ export default function UniversalMcpModal({
                 color: "status.neutral.fg",
               }}
             >
-              Streamable HTTP 2025-11-25
-            </Box>
-            <Box
-              component="span"
-              sx={{
-                px: 0.9,
-                py: 0.2,
-                borderRadius: 99,
-                typography: "s3",
-                fontWeight: 600,
-                fontVariantNumeric: "tabular-nums",
-                border: "1px solid",
-                borderColor: "status.neutral.border",
-                bgcolor: "status.neutral.bg",
-                color: "status.neutral.fg",
-              }}
-            >
-              Zero-LLM routing · -99.96% context overhead
+              Streamable HTTP · /mcp
             </Box>
           </Box>
           <Typography variant="body2" color="text.secondary">

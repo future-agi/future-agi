@@ -16,6 +16,7 @@ import requests
 import structlog
 
 from simulate.temporal.utils.async_storage import MAX_AUDIO_FILE_SIZE
+from tfc.utils.ssrf_guard import safe_fetch
 
 logger = structlog.get_logger(__name__)
 
@@ -515,11 +516,12 @@ class VapiRecordingService:
 
         if legacy_url:
             try:
-                response = requests.get(
+                response = safe_fetch(
                     legacy_url,
+                    method="GET",
                     timeout=timeout_seconds,
-                    verify=verify_ssl,
-                    stream=True,
+                    total_timeout=timeout_seconds,
+                    max_bytes=MAX_AUDIO_FILE_SIZE,
                 )
                 response.raise_for_status()
                 return response.content

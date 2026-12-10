@@ -231,7 +231,7 @@ export default function OverviewTab({ sandbox, caps }) {
             {provider.isolationStatement}
           </Typography>
         </Section>
-        <IsolationBillingPanel sandbox={sandbox} />
+        <IsolationBillingPanel sandbox={sandbox} provider={provider} />
         <LivePreviewPanel sandbox={sandbox} />
         <AuthProxyPanel sandbox={sandbox} />
         <PortsPanel sandbox={sandbox} caps={caps} />

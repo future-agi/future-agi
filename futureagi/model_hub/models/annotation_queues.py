@@ -373,6 +373,7 @@ def user_has_annotation_queue_admin_access(queue, user):
     if not workspace:
         return False
 
+    from accounts.models.organization_membership import OrganizationMembership
     from accounts.models.workspace import (
         WorkspaceMembership,
         seat_admits_workspace_admin,

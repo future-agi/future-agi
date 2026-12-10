@@ -54,6 +54,13 @@ from agentcc.services.model_fallback_bounds import (
 )
 from agentcc.services.provider_key_hint import strip_key_hint
 from agentcc.services.provider_validation import PROVIDER_CREDENTIAL_ALIASES
+import json
+import types
+from typing import Any, Union, get_args, get_origin
+from pydantic import BaseModel
+from rest_framework.settings import api_settings
+from rest_framework.utils import encoders
+import functools
 
 logger = structlog.get_logger(__name__)
 
@@ -98,6 +105,46 @@ GATEWAY_BULK_READ_LIMIT = 10 << 20
 # HTTP header block). A tenth of the read limit keeps one organization from
 # taking the response for every other one.
 ORG_PAYLOAD_MAX_BYTES = 1 << 20
+
+
+@functools.cache
+def _contract_input_fields(contract_model):
+    fields = dict(contract_model.model_fields)
+    for field in contract_model.model_fields.values():
+        if field.alias:
+            fields[field.alias] = field
+        validation_alias = field.validation_alias
+        if validation_alias is None:
+            continue
+        choices = getattr(validation_alias, "choices", (validation_alias,))
+        for choice in choices:
+            if isinstance(choice, str):
+                fields[choice] = field
+    return fields
+
+def _not_sendable_message(error):
+    """The fixed message a save gets for an ``OrgPayloadUnbuildable``."""
+    if error.reason == "too_large":
+        return (
+            "The gateway cannot accept this config: built, it is larger than "
+            f"the {ORG_PAYLOAD_MAX_BYTES >> 20} MiB one organization may use. "
+            "Make model_map, routing or other large settings smaller."
+        )
+    where = ", ".join(error.sections) or "the config"
+    if error.reason == "out_of_range":
+        return (
+            f"The gateway cannot accept this config: {where} holds a number "
+            "too large for the gateway to read."
+        )
+    if error.reason == "unencodable":
+        return (
+            f"The gateway cannot accept this config: {where} holds text that "
+            "is not valid UTF-8."
+        )
+    return (
+        f"The gateway cannot accept this config: {where} holds a number that "
+        "is not finite (NaN or Infinity)."
+    )
 
 # What the configs in one bulk response may take together: the read limit
 # less 1 MiB for the envelope, the org ids that key the configs and the
@@ -517,7 +564,7 @@ def _log_check_kinds(checks, org_id):
         logger.info("guardrail_check_kind", org_id=org_id, check=name, judges=kind)
 
 
-def _transform_guardrails(guardrails_data, org_id=None):
+def _transform_guardrails(guardrails_data, org_id=None, *, policies=None):
     """
     Transform Django org-config guardrails (rules array) into gateway tenant
     format (checks object map with registry names).
@@ -2250,7 +2297,7 @@ def validate_org_config(config, *, stored_routing=None):
             f"The gateway cannot accept this config ({type(e).__name__})."
         ) from None
     try:
-        rendered_org_payload(body)
+        rendered_org_payload(payload)
     except OrgPayloadUnbuildable as e:
         raise OrgConfigRejected(_not_sendable_message(e)) from None
 
@@ -2422,3 +2469,22 @@ def org_left_out_of_last_bulk(org_id):
     except Exception as e:
         logger.warning("org_config_bulk_record_failed", **error_log_fields(e))
         return False
+
+
+def kept_extra_config_secrets(extra_config, decrypted):
+    """What a save that keeps the destination and sends no key keeps of the
+    secrets an older save left in a row's ``extra_config``."""
+    from agentcc.services.credential_manager import (
+        SECRET_FIELD_SPELLINGS,
+        secret_keys_in,
+    )
+
+    if not isinstance(extra_config, dict):
+        return {}, {}
+    migrated = extra_config_secret_fallback(extra_config, decrypted)
+    kept = {
+        key: value
+        for key, value in extra_config.items()
+        if key not in SECRET_FIELD_SPELLINGS and secret_keys_in({key: value})
+    }
+    return migrated, kept

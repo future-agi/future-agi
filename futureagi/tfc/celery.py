@@ -13,6 +13,8 @@ from tfc.settings import settings
 # Set the default Django settings module for the 'celery' program.
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.settings")
 
+NUM_TRACE_QUEUES = int(os.getenv("NUM_TRACE_QUEUES", "1"))
+
 celery_app = Celery("tfc")
 
 # Add django-structlog step for context propagation

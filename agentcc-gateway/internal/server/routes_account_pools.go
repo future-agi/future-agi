@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
@@ -78,6 +80,7 @@ func (s *Server) initAccountPools() {
 	})
 	s.accountPoolMgr = mgr
 	s.accountPoolHandler = accountpool.NewHTTPHandler(mgr, s.resolveAccountPoolCaller)
+	s.accountPoolTestLimiter = newPoolTestRateLimiter()
 	mgr.StartModelRefreshTicker(context.Background(), 30*time.Minute)
 }
 
@@ -449,12 +452,21 @@ func (h *Handlers) resolveAccountPoolProviderWithErr(ctx context.Context, rc *mo
 		UserID:      userID,
 		KeyID:       id.KeyID,
 	}
-	sel, err := h.accountPoolMgr.Select(ctx, caller, accountpool.SelectRequest{
-		Model: model,
-	})
+	return h.selectAccountPoolProvider(ctx, rc, caller, model, nil)
+}
+
+func (h *Handlers) selectAccountPoolProvider(ctx context.Context, rc *models.RequestContext, caller accountpool.Caller, model string, excludeIDs map[string]bool) (providers.Provider, string, bool, error) {
+	selReq := accountpool.SelectRequest{
+		Model:      model,
+		ExcludeIDs: excludeIDs,
+	}
+	if rc != nil && rc.Request != nil {
+		selReq.SystemPrompt, selReq.Tools, selReq.OpeningMessages = extractAccountPoolPrefixSignals(rc.Request)
+	}
+	sel, err := h.accountPoolMgr.Select(ctx, caller, selReq)
 	if err != nil || sel == nil || sel.Account == nil {
 		if errors.Is(err, accountpool.ErrNoEligibleAccount) {
-			policy := h.accountPoolMgr.GetPolicy(workspaceID)
+			policy := h.accountPoolMgr.GetPolicy(caller.WorkspaceID)
 			if !policy.FallbackToBYOK && h.accountPoolMgr.HasMatchingAccount(caller, model) {
 				return nil, "", false, &models.APIError{
 					Status:  http.StatusTooManyRequests,
@@ -477,15 +489,23 @@ func (h *Handlers) resolveAccountPoolProviderWithErr(ctx context.Context, rc *mo
 		if chatgptAcctID == "" {
 			chatgptAcctID = sel.Credentials.ChatGPTAccountID
 		}
-		p = accountpool.NewCodexUpstreamProvider(secret, chatgptAcctID, sel.Account.BaseURL, nil)
+		// Never forward OAuth tokens to a custom base_url; always pin Codex to official DefaultCodexResponsesURL.
+		p = accountpool.NewCodexUpstreamProvider(secret, chatgptAcctID, "", nil)
 	} else {
+		baseURL := ""
+		if !accountpool.IsOAuthAuthType(sel.Account.AuthType) {
+			if sel.Account.BaseURL != "" && !accountpool.IsAllowedProviderBaseURL(sel.Account.Provider, sel.Account.AuthType, sel.Account.OAuthProvider, sel.Account.BaseURL) {
+				return nil, "", false, nil
+			}
+			baseURL = sel.Account.BaseURL
+		}
 		tcfg := &tenant.ProviderConfig{
 			Enabled: true,
 			APIKey:  secret,
-			BaseURL: sel.Account.BaseURL,
+			BaseURL: baseURL,
 			Models:  sel.Account.Models,
 		}
-		cacheOrg := poolProviderCacheOrg(workspaceID, sel.Account.ID, secret)
+		cacheOrg := poolProviderCacheOrg(caller.WorkspaceID, sel.Account.ID, secret)
 		p, err = h.orgProviderCache.GetOrCreateWithTenantConfig(cacheOrg, sel.Account.Provider, secret, tcfg)
 		if err != nil || p == nil {
 			return nil, "", false, nil
@@ -504,11 +524,101 @@ func (h *Handlers) resolveAccountPoolProviderWithErr(ctx context.Context, rc *mo
 		rc.Metadata["billing_mode"] = billingBYOK
 		rc.Metadata["account_pool_id"] = sel.Account.ID
 		rc.Metadata["account_pool_scope"] = string(sel.Account.Scope)
+		rc.Metadata["account_pool_workspace_id"] = caller.WorkspaceID
 		if rc.Request != nil {
 			rc.Request.Model = upstreamModel
 		}
 	}
 	return p, upstreamModel, true, nil
+}
+
+// extractAccountPoolPrefixSignals pulls stable prompt-prefix inputs (system
+// prompt, tool names, opening user messages) so ManagedPromptCaching sticky
+// account affinity operates on real production inference traffic (Truth F3).
+func extractAccountPoolPrefixSignals(req *models.ChatCompletionRequest) (systemPrompt string, tools []string, opening []string) {
+	if req == nil {
+		return "", nil, nil
+	}
+	var sysParts []string
+	for _, m := range req.Messages {
+		role := strings.ToLower(strings.TrimSpace(m.Role))
+		text := poolTestMessageText(m.Content)
+		if text == "" {
+			continue
+		}
+		if role == "system" || role == "developer" {
+			sysParts = append(sysParts, text)
+		} else if len(opening) < 2 {
+			opening = append(opening, role+":"+text)
+		}
+	}
+	if len(req.Tools) > 0 {
+		tools = make([]string, 0, len(req.Tools))
+		for _, t := range req.Tools {
+			if t.Function.Name != "" {
+				tools = append(tools, t.Function.Name)
+			}
+		}
+	}
+	return strings.Join(sysParts, "\n"), tools, opening
+}
+
+// isRetryableAccountPoolError reports whether err represents a provider 429/529/503
+// outcome that should trigger immediate cooldown and pooled account failover.
+func isRetryableAccountPoolError(err error) (int, http.Header, bool) {
+	if err == nil {
+		return 0, nil, false
+	}
+	var apiErr *models.APIError
+	if !errors.As(err, &apiErr) || apiErr == nil {
+		return 0, nil, false
+	}
+	status := apiErr.UpstreamStatus
+	if status == 0 {
+		status = apiErr.Status
+	}
+	if status != http.StatusTooManyRequests && status != 529 && status != http.StatusServiceUnavailable {
+		return status, nil, false
+	}
+	var hdrs http.Header
+	if apiErr.RetryAfter != "" {
+		hdrs = http.Header{"Retry-After": {apiErr.RetryAfter}}
+	} else if apiErr.RetryAfterSec > 0 {
+		hdrs = http.Header{"Retry-After": {strconv.Itoa(apiErr.RetryAfterSec)}}
+	}
+	return status, hdrs, true
+}
+
+// failoverAccountPoolAttempt observes a retryable 429/529/503 on the failed
+// pooled account (setting cooldown and incrementing failover counters) and
+// selects the next healthy eligible pooled account for in-request failover.
+func (h *Handlers) failoverAccountPoolAttempt(ctx context.Context, rc *models.RequestContext, orgID, model string, excludeIDs map[string]bool, failedErr error) (providers.Provider, bool) {
+	if h == nil || h.accountPoolMgr == nil || rc == nil || rc.Metadata == nil {
+		return nil, false
+	}
+	failedAcctID := strings.TrimSpace(rc.Metadata["account_pool_id"])
+	if failedAcctID == "" {
+		return nil, false
+	}
+	status, hdrs, retryable := isRetryableAccountPoolError(failedErr)
+	if !retryable {
+		return nil, false
+	}
+	wsID := strings.TrimSpace(rc.Metadata["account_pool_workspace_id"])
+	h.accountPoolMgr.Quota().ObserveResponse(failedAcctID, status, hdrs)
+	h.accountPoolMgr.RecordFailover(wsID, failedAcctID)
+	excludeIDs[failedAcctID] = true
+
+	// Re-resolve next eligible pooled account (with failedAcctID now cooling/excluded).
+	nextProv, _, ok, selErr := h.resolveAccountPoolProviderWithErr(ctx, rc, orgID, model)
+	if selErr != nil || !ok || nextProv == nil {
+		return nil, false
+	}
+	nextID := strings.TrimSpace(rc.Metadata["account_pool_id"])
+	if nextID == "" || excludeIDs[nextID] {
+		return nil, false
+	}
+	return nextProv, true
 }
 
 // poolProviderCacheOrg builds a provider cache key that binds the account ID AND a
@@ -518,4 +628,105 @@ func (h *Handlers) resolveAccountPoolProviderWithErr(ctx context.Context, rc *mo
 func poolProviderCacheOrg(workspaceID, accountID, secret string) string {
 	sum := sha256.Sum256([]byte(secret))
 	return workspaceID + ":pool:" + accountID + ":" + hex.EncodeToString(sum[:8])
+}
+
+// recordAccountPoolOutcome feeds real inference traffic outcomes (tokens used,
+// estimated/settled USD cost, and HTTP 429/5xx cooldowns) back into the
+// Connected Accounts QuotaTracker so daily_token_cap, monthly_usd_cap, and
+// 429/5xx cooldowns are actively enforced on live traffic (F3).
+func (h *Handlers) recordAccountPoolOutcome(rc *models.RequestContext, err error) {
+	h.recordAccountPoolStatusOutcome(rc, 0, err)
+}
+
+func (h *Handlers) recordAccountPoolStatusOutcome(rc *models.RequestContext, explicitStatus int, err error) {
+	if h == nil || h.accountPoolMgr == nil || rc == nil || rc.Metadata == nil {
+		return
+	}
+	if rc.Flags.AdmissionDryRun != nil || rc.Flags.CacheHit {
+		return
+	}
+	accountID := strings.TrimSpace(rc.Metadata["account_pool_id"])
+	if accountID == "" {
+		return
+	}
+	if rc.Metadata["account_pool_recorded"] == "true" {
+		return
+	}
+	rc.Metadata["account_pool_recorded"] = "true"
+
+	if err == nil && len(rc.Errors) > 0 {
+		err = rc.Errors[len(rc.Errors)-1]
+	}
+
+	if err != nil {
+		status := explicitStatus
+		var hdrs http.Header
+		var apiErr *models.APIError
+		if errors.As(err, &apiErr) && apiErr != nil {
+			if status == 0 {
+				if apiErr.UpstreamStatus > 0 {
+					status = apiErr.UpstreamStatus
+				} else {
+					status = apiErr.Status
+				}
+			}
+			if apiErr.RetryAfter != "" {
+				hdrs = http.Header{"Retry-After": {apiErr.RetryAfter}}
+			} else if apiErr.RetryAfterSec > 0 {
+				hdrs = http.Header{"Retry-After": {strconv.Itoa(apiErr.RetryAfterSec)}}
+			}
+		}
+		if status > 0 {
+			h.accountPoolMgr.Quota().ObserveResponse(accountID, status, hdrs)
+		}
+		return
+	}
+
+	if explicitStatus >= 400 {
+		h.accountPoolMgr.Quota().ObserveResponse(accountID, explicitStatus, nil)
+		return
+	}
+
+	h.accountPoolMgr.Quota().ObserveResponse(accountID, http.StatusOK, nil)
+
+	if rc.Response == nil || rc.Response.Usage == nil {
+		return
+	}
+	u := rc.Response.Usage
+	u.ParseDetails()
+	totalTokens := int64(u.TotalTokens)
+	if totalTokens <= 0 {
+		totalTokens = int64(u.PromptTokens + u.CompletionTokens)
+	}
+	usd := 0.0
+	if costStr := strings.TrimSpace(rc.Metadata["cost"]); costStr != "" {
+		if parsed, parseErr := parseCost(costStr); parseErr == nil && parsed > 0 {
+			usd = parsed
+		}
+	}
+	if usd <= 0 && u.Cost != nil && *u.Cost > 0 {
+		usd = *u.Cost
+	}
+	if usd <= 0 {
+		if db := h.ModelDB(); db != nil {
+			modelName := rc.ResolvedModel
+			if modelName == "" {
+				modelName = rc.Model
+			}
+			if calc, ok := db.CalculateCost(modelName, u.PromptTokens, u.CompletionTokens, modeldb.CostOptions{}); ok && calc > 0 {
+				usd = calc
+			} else if rc.Model != "" && rc.Model != modelName {
+				if calc, ok := db.CalculateCost(rc.Model, u.PromptTokens, u.CompletionTokens, modeldb.CostOptions{}); ok && calc > 0 {
+					usd = calc
+				}
+			}
+		}
+	}
+	h.accountPoolMgr.RecordUsage(accountID, accountpool.CacheUsage{
+		PromptTokens:     int64(u.PromptTokens),
+		CacheReadTokens:  int64(u.PromptDetails.CachedTokens),
+		CacheWriteTokens: int64(u.PromptDetails.CacheWriteTokens),
+		TotalTokens:      totalTokens,
+		USDUsed:          usd,
+	})
 }

@@ -59,7 +59,7 @@ def policy_guardrails(org):
     return merged_guardrails, len(policies)
 
 
-def sync_guardrail_policies(org, user=None):
+def sync_guardrail_policies(org, user=None, *, push=True):
     """
     Collect all active guardrail policies for the org, merge their checks
     into a single guardrail config, write it into the active org config
@@ -107,6 +107,8 @@ def sync_guardrail_policies(org, user=None):
 
             validate_org_config(active_config)
 
+        if not push:
+            return active_config
         from agentcc.services.config_push import push_org_config
 
         # A placement refusal unwinds this save and the caller's policy edit.

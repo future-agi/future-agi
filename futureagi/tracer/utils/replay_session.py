@@ -818,7 +818,6 @@ def _get_first_voice_span_raw_log(
         trace_ids = [str(trace_id)] if trace_id else []
     if not trace_ids:
         return None
-    trace_id, project_id = first
 
     project_id = _query_project_id(trace_query, project_id)
     with get_reader() as reader:

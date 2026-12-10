@@ -62,6 +62,7 @@ from tfc.utils.base_viewset import (
     active_request_organization,
 )
 from tfc.utils.general_methods import GeneralMethods
+from agentcc.serializers.guardrail_policy import _ORG_CONFIG_EDITOR_CONTEXT
 
 logger = structlog.get_logger(__name__)
 
@@ -170,6 +171,7 @@ class AgentccOrgConfigViewSet(
             data = write_serializer.validated_data
             if org is None:
                 return self._gm.bad_request("Organization context is required")
+            lookups = Lookups(org, request.user)
 
             # An MCP server secret belongs in the MCP credential vault
             # (update-mcp-server or /agentcc/mcp/credentials/), never in a
@@ -203,7 +205,7 @@ class AgentccOrgConfigViewSet(
                 # lock, as in every config write, so this cannot deadlock
                 # with update-config, which locks the org and then the policy.
                 lock_org(org.pk)
-                if checks_list:
+                if checks_map or raw_rules:
                     # Upsert a UI guardrails policy for this org
                     policy, _ = (
                         AgentccGuardrailPolicy.no_workspace_objects.select_for_update().get_or_create(

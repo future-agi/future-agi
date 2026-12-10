@@ -33,6 +33,13 @@ from simulate.services.harness_releases import composition_of
 from simulate.services.harness_versioning import diffs
 from simulate.services.harness_versioning.versions import pins_runs, versioning_enabled
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.harness_versioning.versions import actors_enabled, default_agent_version_id, default_pair, with_actor_digests
+from simulate.services.hosted_harness import VersionPicks, resolve_run_pins
+
+if TYPE_CHECKING:
+    from simulate.services.harness_versioning.locked_versions import (
+        LockedVersionItem,
+    )
 
 logger = logging.getLogger(__name__)
 

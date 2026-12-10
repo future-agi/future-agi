@@ -1243,29 +1243,29 @@ def check_if_api_call_is_rate_limited(organization, api_call_type, source=None):
             if count < limit:
                 continue
 
-        if api_calls_made_in_last_minute >= minute_limit:
-            config["time"] = "minutely"
-            config["title"] = " ".join(call_type.split("_"))
-            config["duration"] = "minute"
-            return True, config
-        if api_calls_made_in_last_hour >= hour_limit:
-            config["time"] = "hourly"
-            config["title"] = " ".join(call_type.split("_"))
-            config["duration"] = "hour"
-            config["limit"] = hour_limit
-            return True, config
-        if api_calls_made_in_last_day >= day_limit:
-            config["time"] = "daily"
-            config["title"] = " ".join(call_type.split("_"))
-            config["duration"] = "day"
-            config["limit"] = day_limit
-            return True, config
-        if api_calls_made_in_last_month >= month_limit:
-            config["time"] = "monthly"
-            config["title"] = " ".join(call_type.split("_"))
-            config["duration"] = "month"
-            config["limit"] = month_limit
-            return True, config
+            reset_at: datetime | None = None
+            # The (count - limit)-th oldest call is the one that must leave
+            # before one new call is admitted. A missing row means a race or
+            # database inconsistency; keep the denial but do not guess.
+            try:
+                oldest_required = list(
+                    calls.order_by("created_at").values_list("created_at", flat=True)[
+                        count - limit : count - limit + 1
+                    ]
+                )
+            except DatabaseError:
+                logger.warning("api_rate_limit_reset_unavailable", window=window)
+                oldest_required = []
+            if oldest_required:
+                reset_at = oldest_required[0] + duration
+            blocked.append(
+                _BlockedWindow(
+                    window=window,
+                    legacy_time=legacy_time,
+                    limit=limit,
+                    reset_at=reset_at,
+                )
+            )
 
         if not blocked:
             return False, {}
@@ -2113,7 +2113,16 @@ def count_image_tokens(image_url):
     tokens = 876
 
     try:
-        response = requests.get(image_url, timeout=30)
+        from tfc.utils.ssrf_guard import safe_fetch
+
+        response = safe_fetch(
+            image_url,
+            method="GET",
+            timeout=30,
+            total_timeout=30,
+            max_bytes=50 * 1024 * 1024,
+        )
+        response.raise_for_status()
         image = Image.open(BytesIO(response.content))
         image_width, image_height = image.size
         area = image_width * image_height

@@ -96,9 +96,10 @@ type Server struct {
 	triggerControlPlane ConnectorTriggerControlPlane
 	triggerBudget       triggerIngressBudget
 	keyScopes           *keyScopeState // scoped keys (key_scope.go)
-	accountPoolMgr      *accountpool.Manager
-	accountPoolHandler  *accountpool.HTTPHandler
-	accountPoolInitErr  error
+	accountPoolMgr         *accountpool.Manager
+	accountPoolHandler     *accountpool.HTTPHandler
+	accountPoolInitErr     error
+	accountPoolTestLimiter *poolTestRateLimiter
 
 	// orgSectionsEnforced is GET /-/config's org_sections_enforced,
 	// set by SetOrgSectionsEnforced; nil leaves the field out.

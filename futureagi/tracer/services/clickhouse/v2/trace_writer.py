@@ -45,6 +45,7 @@ from tracer.services.clickhouse.v2.adapter import (
     _to_json_text,
     _value_or_empty_json,
 )
+from datetime import UTC
 
 log = structlog.get_logger("ch25.trace_writer")
 

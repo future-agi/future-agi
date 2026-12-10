@@ -669,6 +669,15 @@ func (c *Catalog) ExecuteTool(req ExecuteRequest) ExecuteResponse {
 	if req.DryRun != nil {
 		dryRun = *req.DryRun
 	}
+	if !dryRun {
+		return ExecuteResponse{
+			OK:     false,
+			Tool:   req.Tool,
+			DryRun: false,
+			Code:   "execution_not_supported",
+			Error:  "live tool execution is not supported on /v1/tools/execute; set dry_run=true to validate and compile, or invoke tools via /mcp",
+		}
+	}
 	it, ok := c.GetTool(req.Tool)
 	if !ok {
 		return ExecuteResponse{

@@ -212,12 +212,12 @@ def _event_filter_query(
         org_id, model_id, dataset, start_date, end_date, end_date
     )
     params["agg_by"] = str(dataset["agg_by"])
-    params["metric_score_key"] = f"metric_{metric.id}_score"
+    params["metric_score_key"] = f"metric_{metric_id}_score"
 
     additional_select = []
 
     if len(tags) > 0:
-        params["metric_tags_key"] = f"metric_{metric.id}_tags"
+        params["metric_tags_key"] = f"metric_{metric_id}_tags"
         params["tags"] = value_list(tags)
         prep_filters.append(
             " hasAll(splitByString(';', EvalResults.Value[indexOf(EvalResults.Key, %(metric_tags_key)s)]), %(tags)s) "
@@ -285,11 +285,12 @@ def _event_filter_query(
         filter_query = ""
 
     metric_type_filter = ""
+    metric = Metric.objects.filter(id=metric_id).first()
 
-    if metric.metric_type == Metric.MetricTypes.STEPWISE_MODEL_INFERENCE:
+    if metric is not None and metric.metric_type == Metric.MetricTypes.STEPWISE_MODEL_INFERENCE:
         metric_type_filter = " AND  has(Features.Key, 'node_id') "
 
-    if metric.metric_type == Metric.MetricTypes.WHOLE_USER_OUTPUT:
+    if metric is not None and metric.metric_type == Metric.MetricTypes.WHOLE_USER_OUTPUT:
         metric_type_filter = " AND NOT has(Features.Key, 'node_id') "
 
     final_query = ""

@@ -355,6 +355,12 @@ class AgentVersion(BaseModel):
             version_bindings_map,
         )
 
+        _FK_REMAP = {
+            "knowledge_base": "knowledge_base_id",
+            "organization": "organization_id",
+            "workspace": "workspace_id",
+        }
+
         skip = {
             "id",
             "created_at",

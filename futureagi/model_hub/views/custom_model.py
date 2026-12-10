@@ -65,6 +65,7 @@ from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
 from tfc.utils.ssrf_guard import SsrfBlocked
+from model_hub.utils.custom_model_credentials import BEDROCK_API_KEYS_CONFLICT, DISALLOWED_CREDENTIAL_FIELDS, MODEL_PROVIDER_MISMATCH, bedrock_api_keys, custom_model_credential_error, disallowed_credential_fields, model_name_provider_mismatch
 
 logger = structlog.get_logger(__name__)
 
@@ -805,6 +806,19 @@ class EditCustomModel(APIView):
                 except (CustomModelConfigError, SsrfBlocked) as e:
                     return self._gm.bad_request(str(e))
             if key or config_json:
+                if key:
+                    validation_params = {"api_key": key}
+                else:
+                    validation_config = (
+                        config_json.copy()
+                        if isinstance(config_json, dict)
+                        else config_json
+                    )
+                    validation_params = (
+                        {"config_json": validation_config}
+                        if model.provider in ["vertex_ai", "custom"]
+                        else validation_config
+                    )
                 try:
                     res = validate_model_working(
                         model_name=model_name,

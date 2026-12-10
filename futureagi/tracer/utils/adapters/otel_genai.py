@@ -32,6 +32,11 @@ from tracer.utils.normalization import uses_content_presence
 from tracer.utils.otel import SpanAttributes
 from tracer.utils.semantic_conventions import AttributeRegistry
 
+
+_TOOL_INPUT_KEYS = ("gen_ai.tool.call.arguments",)
+
+_TOOL_OUTPUT_KEYS = ("gen_ai.tool.call.result", "anthropic.tool_result.content")
+
 # gen_ai.operation.name → span kind
 _OPERATION_KIND_MAP = {
     "chat": "LLM",

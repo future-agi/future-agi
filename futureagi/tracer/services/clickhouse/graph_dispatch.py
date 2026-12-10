@@ -73,6 +73,7 @@ from tracer.services.eval_quality import not_assessed_count as eval_not_assessed
 from tracer.services.exact_aggregation_cache import (
     read_or_schedule_exact_snapshot,
 )
+from tracer.services.clickhouse.skill_replay_errors import is_skill_replay_overflow
 
 logger = structlog.get_logger(__name__)
 

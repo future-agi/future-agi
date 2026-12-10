@@ -282,7 +282,7 @@ class TraceExplorerTool(BaseTool):
             content=f"Top-level value: {type(data).__name__} = {str(data)[:500]}"
         )
 
-    def _get_path(self, data, path: str | None):
+    def _get_path(self, data, path: str | None, hosted: bool = False):
         """Walk a dot / bracket path into the payload and return that value.
 
         Supports: `a.b.c`, `a[0].b`, `[0]`, `a.b[2].c`; on a hosted call also `a["x.y"]` and slices `a[10:20]`.

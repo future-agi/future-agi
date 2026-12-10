@@ -61,6 +61,22 @@ from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tracer.models.project import Project, ProjectSourceChoices
 from tracer.utils.otel import get_or_create_project
 
+
+SYNC_IN_PROGRESS_MESSAGE = (
+    "Connection is already syncing. Please wait for the current sync to complete."
+)
+
+def _release_sync_claim(connection, previous_status, claimed_at) -> None:
+    """Undo ``_claim_for_sync`` when no workflow was started for the claim.
+
+    Only this request's own claim is undone: once a worker has saved the row
+    (its save moves ``updated_at``), the status belongs to that worker even
+    when it is also SYNCING.
+    """
+    IntegrationConnection.no_workspace_objects.filter(
+        pk=connection.pk, status=ConnectionStatus.SYNCING, updated_at=claimed_at
+    ).update(status=previous_status, updated_at=datetime.now(UTC))
+
 logger = structlog.get_logger(__name__)
 
 # Mixpanel's /track accepts events from the last 5 days
@@ -172,6 +188,56 @@ def _error_response(message, status_code=status.HTTP_400_BAD_REQUEST):
         build_error_envelope(message, status_code=status_code),
         status=status_code,
     )
+
+
+def _resolve_host_url(service, host_url) -> str:
+    """Resolve the platform host once, so the host credentials are validated
+    against is the host that gets saved and later synced/exported to.
+
+    An omitted host falls back to the platform service's own default, which is
+    empty for platforms that either need an explicit host or don't use one.
+    The platform's normalizer then runs on the result, so a submitted host
+    the platform never calls (the PostHog placeholder) is not saved either.
+    """
+    default = getattr(service, "default_host_url", "")
+    fallback = default if isinstance(default, str) else ""
+    resolved = (host_url or "").strip() or fallback
+    normalize = getattr(service, "normalize_host_url", None)
+    if callable(normalize):
+        normalized = normalize(resolved)
+        if isinstance(normalized, str):
+            resolved = normalized
+    return resolved
+
+BACKFILL_START_FAILED_MESSAGE = (
+    "Could not start the initial sync. Use Sync Now to retry."
+)
+
+def _dispatch_sync_response(connection, previous_status=None, claimed_at=None):
+    """Start the connection's sync workflow and build the Sync Now response.
+
+    The shared per-connection workflow id makes Temporal the judge of whether
+    a sync is already queued or running. When the caller claimed the row, the
+    claim is given back if no workflow was started for it.
+    """
+    from integrations.temporal.activities import dispatch_connection_sync
+    from tfc.temporal.drop_in.runner import is_workflow_already_started
+
+    try:
+        dispatch_connection_sync(str(connection.id))
+    except Exception as e:
+        if claimed_at is not None:
+            _release_sync_claim(connection, previous_status, claimed_at)
+        if is_workflow_already_started(e):
+            return _error_response(SYNC_IN_PROGRESS_MESSAGE, status.HTTP_409_CONFLICT)
+        logger.warning(
+            "Failed to dispatch sync activity",
+            connection_id=str(connection.id),
+            error=str(e),
+        )
+        return _error_response("Failed to trigger sync. Please try again.")
+
+    return _success_response({"message": "Sync triggered."})
 
 
 def _validation_error_response(errors):
@@ -327,6 +393,12 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
             if not workspace:
                 return _error_response(
                     "Workspace context is required to create an integration."
+                )
+
+            organization = getattr(request, "organization", None)
+            if organization is None or workspace.organization_id != organization.id:
+                return _error_response(
+                    "Organization context is required to create an integration."
                 )
 
             host_error = _unreachable_host_error(data.get("host_url"))

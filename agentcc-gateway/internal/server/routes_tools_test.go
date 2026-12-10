@@ -113,4 +113,19 @@ func TestGatewayToolsRoutesListSearchExecute(t *testing.T) {
 	if denyRec.Code != http.StatusForbidden {
 		t.Fatalf("destructive tool without approval status = %d, want 403", denyRec.Code)
 	}
+
+	// 4. Truth F7: dry_run=false MUST return 501 execution_not_supported (never lie with ok:true).
+	liveReq := httptest.NewRequest(http.MethodPost, "/v1/tools/execute", strings.NewReader(`{"tool":"github__get_repository","arguments":{"owner":"future-agi","repo":"omega"},"dry_run":false}`))
+	liveRec := httptest.NewRecorder()
+	s.handleExecuteTool(liveRec, liveReq)
+	if liveRec.Code != http.StatusNotImplemented {
+		t.Fatalf("POST /v1/tools/execute dry_run=false status = %d, want 501; body=%s", liveRec.Code, liveRec.Body.String())
+	}
+	var liveBody toolrouter.ExecuteResponse
+	if err := json.Unmarshal(liveRec.Body.Bytes(), &liveBody); err != nil {
+		t.Fatalf("decode dry_run=false response: %v", err)
+	}
+	if liveBody.OK || liveBody.Code != "execution_not_supported" {
+		t.Fatalf("dry_run=false got %+v, want OK=false Code=execution_not_supported", liveBody)
+	}
 }

@@ -114,20 +114,22 @@ func (q *QuotaTracker) ObserveResponse(accountID string, statusCode int, headers
 		parseRateLimitHeaders(st, headers, now)
 	}
 
-	if statusCode == http.StatusTooManyRequests || statusCode == 529 || statusCode == http.StatusServiceUnavailable {
+	if statusCode == http.StatusTooManyRequests || statusCode == 529 || (statusCode >= 500 && statusCode < 600) {
 		st.consecutiveFailures++
 		cd := computeCooldownDuration(headers, st, now, st.consecutiveFailures)
 		until := now.Add(cd)
 		if until.After(st.cooldownUntil) {
 			st.cooldownUntil = until
 		}
-		switch statusCode {
-		case http.StatusTooManyRequests:
+		switch {
+		case statusCode == http.StatusTooManyRequests:
 			st.cooldownReason = "rate_limited_429"
-		case 529:
+		case statusCode == 529:
 			st.cooldownReason = "provider_overloaded_529"
-		default:
+		case statusCode == http.StatusServiceUnavailable:
 			st.cooldownReason = "service_unavailable_503"
+		default:
+			st.cooldownReason = "upstream_error_" + strconv.Itoa(statusCode)
 		}
 	} else if statusCode >= 200 && statusCode < 400 {
 		st.consecutiveFailures = 0
