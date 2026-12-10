@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from decimal import Decimal
+from typing import Any
 from uuid import UUID, uuid5
 
 from tfc.ee_gating import is_oss
@@ -46,7 +47,7 @@ def credits_by_event_ids(
     }
 
 
-def session_credits(sessions: Iterable[object]) -> dict[UUID, Decimal | None]:
+def session_credits(sessions: Iterable[Any]) -> dict[UUID, Decimal | None]:
     """Return ``{session.id: credits_or_None}`` for non-test ``RlSession`` rows."""
     from simulate.services.rl_sessions import _usage_event_id
 
@@ -66,7 +67,7 @@ def session_credits(sessions: Iterable[object]) -> dict[UUID, Decimal | None]:
 
 
 def hosted_execution_event_ids(
-    executions: Iterable[object],
+    executions: Iterable[Any],
 ) -> dict[UUID, list[UUID]]:
     """Recompute the billing ``event_id`` values emitted for each ``HostedHarnessExecution``."""
     from simulate.models import HostedHarnessAttempt
@@ -88,7 +89,7 @@ def hosted_execution_event_ids(
                 continue
             item_id = item.get("id")
             scenario_key = item.get("scenario_key")
-            if not item_id or not scenario_key:
+            if not item_id or not scenario_key or not item.get("amount"):
                 continue
             try:
                 event_id = uuid5(UUID(str(attempt.id)), str(item_id))
@@ -121,7 +122,7 @@ def hosted_execution_event_ids(
 
 
 def hosted_execution_credits(
-    executions: Iterable[object],
+    executions: Iterable[Any],
 ) -> dict[UUID, Decimal | None]:
     """Return ``{execution.id: total_credits_or_None}`` for hosted-agent executions."""
     event_map = hosted_execution_event_ids(executions)
@@ -138,6 +139,8 @@ def sum_credits(
     values: Iterable[Decimal | None],
 ) -> tuple[Decimal | None, bool]:
     """Sum per-attempt credits, returning ``(total_or_None, credits_partial)``."""
+    if is_oss():
+        return None, False
     items = list(values)
     known = [value for value in items if value is not None]
     partial = len(known) < len(items)

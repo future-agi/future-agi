@@ -19,7 +19,7 @@ from simulate.models import (
     RlSession,
     RlTrainingRun,
 )
-from simulate.services import rl_ui_credits
+from simulate.services import rl_credits, rl_sessions
 from simulate.services.hosted_harness import (
     create_selected_harness_run,
     register_attempt,
@@ -249,7 +249,7 @@ def test_credits_decimal_strings_partial_and_oss_null(
     _make_session(lock, api_key=key, task="s2", training_run=tr, reward=1.0)
 
     UsageEventLog.objects.create(
-        event_id=rl_ui_credits.session_event_id(s1),
+        event_id=rl_sessions._usage_event_id(s1),
         organization=env.organization,
         workspace=env.workspace,
         event_type="rl_episode",
@@ -260,14 +260,14 @@ def test_credits_decimal_strings_partial_and_oss_null(
         timestamp=timezone.now(),
     )
 
-    monkeypatch.setattr("simulate.services.rl_ui_credits.is_oss", lambda: False)
+    monkeypatch.setattr("simulate.services.rl_credits.is_oss", lambda: False)
     resp = signed_in_client.get(_ui_url(env.id, "runs/"))
     assert resp.status_code == 200
     row = resp.json()["results"][0]
-    assert row["credits"] == "12.50"
+    assert row["credits"] == "12.500000"
     assert row["credits_partial"] is True
 
-    monkeypatch.setattr("simulate.services.rl_ui_credits.is_oss", lambda: True)
+    monkeypatch.setattr("simulate.services.rl_credits.is_oss", lambda: True)
     oss_resp = signed_in_client.get(_ui_url(env.id, "runs/"))
     assert oss_resp.status_code == 200
     oss_row = oss_resp.json()["results"][0]
@@ -1186,7 +1186,7 @@ def test_compare_verdicts_too_close_to_call_worse_and_same(
     assert close_resp.status_code == 200
     close_body = close_resp.json()
     assert close_body["headline"]["basis"] == "held_out"
-    assert close_body["headline"]["verdict"] == "too_close_to_call"
+    assert close_body["headline"]["verdict"] == "not enough to tell"
     assert close_body["counts"]["same"] >= 1
 
     worse_resp = signed_in_client.get(
@@ -1334,6 +1334,8 @@ def test_compare_checkpoints_skips_completed_eval_with_none_pass_rate(
 
 
 def test_hosted_job_event_ids_skips_zero_amount_records(lock):
+    from types import SimpleNamespace
+
     job, _ = create_selected_harness_run(
         lock.environment,
         scenario_keys=[],
@@ -1344,12 +1346,309 @@ def test_hosted_job_event_ids_skips_zero_amount_records(lock):
     attempt = register_attempt(job.id, endpoint_base_url="https://p.example").attempt
     attempt.usage_report = {
         "records": [
-            {"id": "rec-zero", "amount": 0},
-            {"id": "rec-none", "amount": None},
-            {"id": "rec-pos", "amount": 1.5},
+            {"id": "rec-zero", "scenario_key": "s1", "amount": 0},
+            {"id": "rec-none", "scenario_key": "s1", "amount": None},
+            {"id": "rec-pos", "scenario_key": "s1", "amount": 1.5},
         ]
     }
     attempt.save(update_fields=["usage_report"])
+    execution = SimpleNamespace(
+        id=uuid.uuid4(),
+        job_id=job.id,
+        execution_key="s1",
+        source_scenario=None,
+    )
 
-    ids = rl_ui_credits.hosted_job_event_ids(job)
-    assert ids == [uuid.uuid5(uuid.UUID(str(attempt.id)), "rec-pos")]
+    by_exec = rl_credits.hosted_execution_event_ids([execution])
+    assert by_exec[execution.id] == [uuid.uuid5(uuid.UUID(str(attempt.id)), "rec-pos")]
+
+
+def test_compare_large_n_five_point_delta_reads_not_enough_to_tell(
+    signed_in_client, user, lock
+):
+    env = lock.environment
+    key = _key(env.organization, env.workspace, user, kind="rl_trainer")
+    tr_base = RlTrainingRun.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        environment=env,
+        target_key=f"env:{env.id}",
+        name="large-n-base",
+        trains=RlTrainingRun.Trains.MODEL,
+        api_key=key,
+    )
+    tr_five = RlTrainingRun.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        environment=env,
+        target_key=f"env:{env.id}",
+        name="large-n-5pt",
+        trains=RlTrainingRun.Trains.MODEL,
+        api_key=key,
+    )
+    tr_two_graded = RlTrainingRun.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        environment=env,
+        target_key=f"env:{env.id}",
+        name="few-graded",
+        trains=RlTrainingRun.Trains.MODEL,
+        api_key=key,
+    )
+
+    # 1000 graded on each side: 0.50 vs 0.55 has non-overlapping 95% CIs,
+    # yet delta is only +5 points (< 10 points), so verdict must be "not enough to tell".
+    RlEvaluation.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        mode=RlEvaluation.Mode.POLICY_ONLY,
+        state=RlEvaluation.State.COMPLETED,
+        checkpoint_id="c-base",
+        env_name="retail",
+        locked_version=lock,
+        target_key=f"lock:{lock.id}",
+        api_key=key,
+        policy_base_url="https://checkpoint.example.com/v1",
+        trials=1,
+        test_tasks=1000,
+        total=1000,
+        graded=1000,
+        passed=500,
+        failed=500,
+        training_run=tr_base,
+        request_digest="ln-base",
+    )
+    RlEvaluation.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        mode=RlEvaluation.Mode.POLICY_ONLY,
+        state=RlEvaluation.State.COMPLETED,
+        checkpoint_id="c-five",
+        env_name="retail",
+        locked_version=lock,
+        target_key=f"lock:{lock.id}",
+        api_key=key,
+        policy_base_url="https://checkpoint.example.com/v1",
+        trials=1,
+        test_tasks=1000,
+        total=1000,
+        graded=1000,
+        passed=550,
+        failed=450,
+        training_run=tr_five,
+        request_digest="ln-five",
+    )
+    # Fewer than 3 graded on one side -> also "not enough to tell".
+    RlEvaluation.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        mode=RlEvaluation.Mode.POLICY_ONLY,
+        state=RlEvaluation.State.COMPLETED,
+        checkpoint_id="c-few",
+        env_name="retail",
+        locked_version=lock,
+        target_key=f"lock:{lock.id}",
+        api_key=key,
+        policy_base_url="https://checkpoint.example.com/v1",
+        trials=1,
+        test_tasks=2,
+        total=2,
+        graded=2,
+        passed=2,
+        failed=0,
+        training_run=tr_two_graded,
+        request_digest="ln-few",
+    )
+
+    five_resp = signed_in_client.get(
+        _ui_url(env.id, f"compare/?runs=tr_{tr_base.id},tr_{tr_five.id}")
+    )
+    assert five_resp.status_code == 200
+    five_body = five_resp.json()
+    assert five_body["headline"]["basis"] == "held_out"
+    assert five_body["headline"]["delta"] == 0.05
+    assert five_body["headline"]["verdict"] == "not enough to tell"
+
+    few_resp = signed_in_client.get(
+        _ui_url(env.id, f"compare/?runs=tr_{tr_base.id},tr_{tr_two_graded.id}")
+    )
+    assert few_resp.status_code == 200
+    assert few_resp.json()["headline"]["verdict"] == "not enough to tell"
+
+
+def test_held_out_start_expired_key_returns_409(signed_in_client, user, lock):
+    env = lock.environment
+    key = _key(env.organization, env.workspace, user, kind="rl_trainer")
+    OrgApiKey.no_workspace_objects.filter(id=key.id).update(
+        expires_at=timezone.now() - timedelta(minutes=5)
+    )
+    tr = RlTrainingRun.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        environment=env,
+        target_key=f"env:{env.id}",
+        name="expired-key-run",
+        trains=RlTrainingRun.Trains.MODEL,
+        api_key=key,
+    )
+    resp = signed_in_client.post(
+        _ui_url(env.id, "held-out/"),
+        data=json.dumps(
+            {
+                "checkpoint": "ckpt-1",
+                "trains": "model",
+                "trials": 1,
+                "run_ref": f"tr_{tr.id}",
+                "policy": {
+                    "base_url": "https://checkpoint.example.com/v1",
+                    "api_key": KEY,
+                    "model": "qwen-1",
+                },
+            }
+        ),
+        content_type="application/json",
+    )
+    assert resp.status_code == 409
+    assert resp.json()["error"] == "run_key_revoked"
+
+
+def test_release_target_workspace_isolation_within_same_org(
+    signed_in_client, user, workspace, settings, monkeypatch
+):
+    from simulate.models import HarnessEnvironmentRelease, HarnessSuiteRelease
+
+    org = user.organization
+    org_mem = OrganizationMembership.no_workspace_objects.get(
+        user=user, organization=org
+    )
+    ws_b = Workspace.objects.create(
+        name="Workspace B",
+        organization=org,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+    WorkspaceMembership.no_workspace_objects.create(
+        user=user,
+        workspace=ws_b,
+        role="Workspace Owner",
+        level=Level.OWNER,
+        is_active=True,
+        organization_membership=org_mem,
+    )
+    client_b = password_sign_in(user, ws_b)
+
+    env_rel = HarnessEnvironmentRelease.no_workspace_objects.create(
+        name="retail_ready",
+        digest="sha256:" + "a" * 64,
+        object_key="ready/env-a",
+        manifest={"name": "retail_ready"},
+    )
+    suite = HarnessSuiteRelease.no_workspace_objects.create(
+        organization=None,
+        environment=env_rel,
+        name="retail_ready_suite",
+        digest="sha256:" + "b" * 64,
+        object_key="ready/suite-b",
+        manifest={
+            "name": "retail_ready_suite",
+            "scenarios": [
+                {"key": "s1", "title": "S1", "split": "train"},
+                {"key": "t1", "title": "T1", "split": "test"},
+            ],
+        },
+        splits={"s1": "train", "t1": "test"},
+    )
+    key_a = _key(org, workspace, user, kind="rl_trainer")
+    tr_a = RlTrainingRun.no_workspace_objects.create(
+        organization=org,
+        workspace=workspace,
+        environment=None,
+        target_key=f"release:{suite.id}",
+        name="rel-run-a",
+        trains=RlTrainingRun.Trains.MODEL,
+        api_key=key_a,
+    )
+    now = timezone.now()
+    RlSession.no_workspace_objects.create(
+        organization=org,
+        workspace=workspace,
+        suite_release=suite,
+        api_key=key_a,
+        sandbox_token="tok",
+        last_seen_at=now,
+        expires_at=now + timedelta(hours=1),
+        task="s1",
+        split="train",
+        training_run=tr_a,
+        state=RlSession.State.CLOSED,
+        finished_at=now,
+        reward=1.0,
+        grading={"graded": True, "ended": "end_conversation"},
+    )
+    ev_a = RlEvaluation.no_workspace_objects.create(
+        organization=org,
+        workspace=workspace,
+        mode=RlEvaluation.Mode.POLICY_ONLY,
+        state=RlEvaluation.State.COMPLETED,
+        checkpoint_id="c1",
+        env_name="retail_ready",
+        suite_release=suite,
+        target_key=f"release:{suite.id}",
+        api_key=key_a,
+        policy_base_url="https://checkpoint.example.com/v1",
+        trials=1,
+        test_tasks=5,
+        total=5,
+        graded=5,
+        passed=4,
+        failed=1,
+        training_run=tr_a,
+        request_digest="rel-ev-a",
+    )
+
+    monkeypatch.setattr(
+        "simulate.services.rl_sessions.ready_suites", lambda **kwargs: [suite]
+    )
+    ready_base = f"/simulate/api/rl-ui/ready/{suite.id}"
+    # Workspace A sees its own run and held-out eval.
+    assert len(signed_in_client.get(f"{ready_base}/runs/").json()["results"]) == 1
+    assert len(signed_in_client.get(f"{ready_base}/held-out/").json()["results"]) == 1
+
+    # Workspace B in the same organization must NOT see Workspace A's data.
+    runs_b = client_b.get(f"{ready_base}/runs/")
+    assert runs_b.status_code == 200
+    assert runs_b.json()["results"] == []
+    assert client_b.get(f"{ready_base}/runs/tr_{tr_a.id}/").status_code == 404
+    ho_b = client_b.get(f"{ready_base}/held-out/")
+    assert ho_b.status_code == 200
+    assert ho_b.json()["results"] == []
+    assert client_b.get(f"{ready_base}/held-out/{ev_a.id}/").status_code == 404
+
+    # Signed-in UI user starting held-out on a release target saves target workspace.
+    settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = True
+    monkeypatch.setattr(
+        "simulate.services.rl_test_trials.begin", lambda *args, **kwargs: None
+    )
+    created = signed_in_client.post(
+        f"{ready_base}/held-out/",
+        data=json.dumps(
+            {
+                "checkpoint": "c2",
+                "trains": "model",
+                "trials": 1,
+                "run_ref": f"tr_{tr_a.id}",
+                "policy": {
+                    "base_url": "https://checkpoint.example.com/v1",
+                    "api_key": KEY,
+                    "model": "qwen-1",
+                },
+            }
+        ),
+        content_type="application/json",
+    )
+    assert created.status_code == 201
+    created_ev = RlEvaluation.no_workspace_objects.get(
+        id=created.json()["evaluation_id"]
+    )
+    assert created_ev.workspace_id == workspace.id

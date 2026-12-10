@@ -6,9 +6,11 @@ import uuid
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
 from django.db.models import Prefetch
+from django.utils import timezone
 
 from accounts.models.user import OrgApiKey
 from simulate.models import (
@@ -24,13 +26,14 @@ from simulate.models.hosted_harness import (
 )
 from simulate.selectors import rl_ready
 from simulate.services import (
+    rl_credits,
     rl_evaluations,
     rl_runs,
     rl_sessions,
-    rl_ui_credits,
 )
 from simulate.services.harness_environment import environment_name
 from simulate.services.hosted_harness import HostedHarnessError
+from tfc.middleware.workspace_context import get_current_workspace
 
 
 def _refuse(
@@ -99,7 +102,11 @@ def resolve_ui_target(
         suite, _ = found
         playable = rl_sessions.Playable.of_release(suite)
         org = rl_sessions.request_organization(request)
-        ws = getattr(getattr(request, "org_api_key", None), "workspace", None)
+        ws = (
+            getattr(request, "workspace", None)
+            or get_current_workspace()
+            or getattr(getattr(request, "org_api_key", None), "workspace", None)
+        )
         return UiTarget(
             organization=org,
             workspace=ws,
@@ -134,7 +141,12 @@ def _target_sessions_qs(target: UiTarget):
     ).exclude(task="", state__in=(RlSession.State.CLOSED, RlSession.State.EXPIRED))
     if target.environment is not None:
         return base.filter(locked_version__environment=target.environment)
-    return base.filter(suite_release=target.suite_release, locked_version__isnull=True)
+    release_qs = base.filter(
+        suite_release=target.suite_release, locked_version__isnull=True
+    )
+    if target.workspace is not None:
+        return release_qs.filter(workspace=target.workspace)
+    return release_qs
 
 
 def _target_hosted_jobs_qs(target: UiTarget):
@@ -373,20 +385,23 @@ def _build_run_entries(
         .order_by("created_at")
     )
     jobs = list(_target_hosted_jobs_qs(target).order_by("created_at"))
-    training_runs = list(
-        RlTrainingRun.no_workspace_objects.filter(
-            organization=target.organization,
-            target_key=target.run_target_key,
-        ).order_by("-created_at")
+    tr_qs = RlTrainingRun.no_workspace_objects.filter(
+        organization=target.organization,
+        target_key=target.run_target_key,
     )
-    evals = list(
-        RlEvaluation.no_workspace_objects.filter(
-            organization=target.organization,
-            target_key=target.target_key,
-        ).order_by("-created_at")
+    eval_qs = RlEvaluation.no_workspace_objects.filter(
+        organization=target.organization,
+        target_key=target.target_key,
     )
+    if target.environment is None and target.workspace is not None:
+        tr_qs = tr_qs.filter(workspace=target.workspace)
+        eval_qs = eval_qs.filter(workspace=target.workspace)
+    training_runs = list(tr_qs.order_by("-created_at"))
+    evals = list(eval_qs.order_by("-created_at"))
 
-    priced = rl_ui_credits.resolve_ui_credits(sessions, jobs)
+    session_credit_map = rl_credits.session_credits(sessions)
+    all_executions = [ex for j in jobs for ex in j.scenario_executions.all()]
+    exec_credit_map = rl_credits.hosted_execution_credits(all_executions)
     sessions_by_tr: dict[uuid.UUID, list[RlSession]] = defaultdict(list)
     untagged_sessions: list[RlSession] = []
     for s in sessions:
@@ -423,13 +438,19 @@ def _build_run_entries(
         points = [_session_point(s) for s in tr_sessions]
         for j in tr_jobs:
             points.extend(_job_points(j))
-        event_ids = [rl_ui_credits.session_event_id(s) for s in tr_sessions]
+        credit_values: list[Decimal | None] = [
+            session_credit_map.get(s.id)
+            for s in tr_sessions
+            if _session_point(s).finished
+        ]
         for j in tr_jobs:
-            event_ids.extend(rl_ui_credits.hosted_job_event_ids(j))
-        expected = sum(1 for p in points if p.finished)
-        credits_str, credits_partial = rl_ui_credits.sum_credits(
-            event_ids, priced, expected_count=expected
-        )
+            credit_values.extend(
+                exec_credit_map.get(ex.id)
+                for ex in j.scenario_executions.all()
+                if getattr(ex, "receipt", None) is not None
+            )
+        total_credits, credits_partial = rl_credits.sum_credits(credit_values)
+        credits_str = rl_credits.format_credits(total_credits)
         entries.append(
             {
                 "run_ref": f"tr_{tr.id}",
@@ -453,11 +474,13 @@ def _build_run_entries(
     for j in standalone_jobs:
         points = _job_points(j)
         metadata = (j.payload or {}).get("metadata") or {}
-        event_ids = rl_ui_credits.hosted_job_event_ids(j)
-        expected = sum(1 for p in points if p.finished)
-        credits_str, credits_partial = rl_ui_credits.sum_credits(
-            event_ids, priced, expected_count=expected
-        )
+        credit_values = [
+            exec_credit_map.get(ex.id)
+            for ex in j.scenario_executions.all()
+            if getattr(ex, "receipt", None) is not None
+        ]
+        total_credits, credits_partial = rl_credits.sum_credits(credit_values)
+        credits_str = rl_credits.format_credits(total_credits)
         entries.append(
             {
                 "run_ref": f"hr_{j.id}",
@@ -482,11 +505,13 @@ def _build_run_entries(
 
     if untagged_sessions:
         points = [_session_point(s) for s in untagged_sessions]
-        event_ids = [rl_ui_credits.session_event_id(s) for s in untagged_sessions]
-        expected = sum(1 for p in points if p.finished)
-        credits_str, credits_partial = rl_ui_credits.sum_credits(
-            event_ids, priced, expected_count=expected
-        )
+        credit_values = [
+            session_credit_map.get(s.id)
+            for s in untagged_sessions
+            if _session_point(s).finished
+        ]
+        total_credits, credits_partial = rl_credits.sum_credits(credit_values)
+        credits_str = rl_credits.format_credits(total_credits)
         any_live = any(s.state in rl_sessions.LIVE_STATES for s in untagged_sessions)
         entries.append(
             {
@@ -666,7 +691,10 @@ def list_held_out(
     qs = RlEvaluation.no_workspace_objects.filter(
         organization=target.organization,
         target_key=target.target_key,
-    ).order_by("-created_at")
+    )
+    if target.environment is None and target.workspace is not None:
+        qs = qs.filter(workspace=target.workspace)
+    qs = qs.order_by("-created_at")
     if run_ref:
         entries = _build_run_entries(target)
         entry = _find_entry(entries, run_ref)
@@ -687,17 +715,20 @@ def list_held_out(
 
 
 def get_held_out(request, target: UiTarget, evaluation_id: uuid.UUID) -> dict[str, Any]:
-    ev = RlEvaluation.no_workspace_objects.filter(
+    qs = RlEvaluation.no_workspace_objects.filter(
         id=evaluation_id,
         organization=target.organization,
         target_key=target.target_key,
-    ).first()
+    )
+    if target.environment is None and target.workspace is not None:
+        qs = qs.filter(workspace=target.workspace)
+    ev = qs.first()
     if ev is None:
         raise _refuse("evaluation_not_found", "No such held-out evaluation.", 404)
     return held_out_view(ev)
 
 
-def _entry_api_key(entry: dict[str, Any]) -> OrgApiKey | None:
+def _entry_api_key(entry: dict[str, Any], *, organization: Any) -> OrgApiKey | None:
     if entry["training_run"] is not None:
         key: OrgApiKey | None = entry["training_run"].api_key
         return key
@@ -706,16 +737,24 @@ def _entry_api_key(entry: dict[str, Any]) -> OrgApiKey | None:
             "rl_api_key_id"
         )
         if key_id:
-            return OrgApiKey.no_workspace_objects.filter(id=key_id).first()
+            return OrgApiKey.no_workspace_objects.filter(
+                id=key_id, organization=organization
+            ).first()
     if entry["sessions"]:
         session_key: OrgApiKey | None = entry["sessions"][-1].api_key
         return session_key
     return None
 
 
+def _is_active_key(key: OrgApiKey | None) -> bool:
+    if key is None or not key.enabled or key.deleted:
+        return False
+    return key.expires_at is None or key.expires_at > timezone.now()
+
+
 def _completed_held_out(
     evals: list[RlEvaluation], *, checkpoint: str | None = None
-) -> dict[str, Any] | None:
+) -> tuple[dict[str, Any], int] | None:
     for ev in evals:
         if checkpoint is not None and ev.checkpoint_id != checkpoint:
             continue
@@ -724,11 +763,14 @@ def _completed_held_out(
         view = rl_evaluations.evaluation_view(ev)
         if view["pass_rate"] is None:
             continue
-        return {
-            "checkpoint": ev.checkpoint_id,
-            "pass_rate": view["pass_rate"],
-            "ci95": view["pass_rate_wilson_95"],
-        }
+        return (
+            {
+                "checkpoint": ev.checkpoint_id,
+                "pass_rate": view["pass_rate"],
+                "ci95": view["pass_rate_wilson_95"],
+            },
+            int(view["graded"]),
+        )
     return None
 
 
@@ -747,18 +789,18 @@ def start_held_out(request, target: UiTarget, body: dict[str, Any]) -> dict[str,
                 f"Run '{run_ref}' trains {entry['trains']}, not {trains}.",
                 400,
             )
-        run_key = _entry_api_key(entry)
+        run_key = _entry_api_key(entry, organization=target.organization)
     else:
         matching = [e for e in entries if e["trains"] == trains]
         for entry in matching:
-            candidate = _entry_api_key(entry)
-            if candidate is not None and candidate.enabled and not candidate.deleted:
+            candidate = _entry_api_key(entry, organization=target.organization)
+            if _is_active_key(candidate):
                 run_key = candidate
                 break
             if run_key is None and candidate is not None:
                 run_key = candidate
 
-    if run_key is None or not run_key.enabled or run_key.deleted:
+    if not _is_active_key(run_key):
         raise _refuse(
             "run_key_revoked",
             "Start it from your trainer.",
@@ -850,12 +892,15 @@ def compare_runs(
             pts = [p for p in entry["points"] if p.checkpoint == ckpt]
             scored = sum(1 for p in pts if p.scored)
             passed = sum(1 for p in pts if p.passed)
-            held_out = _completed_held_out(entry["evals"], checkpoint=ckpt)
+            completed_ho = _completed_held_out(entry["evals"], checkpoint=ckpt)
+            held_out = completed_ho[0] if completed_ho is not None else None
+            held_out_graded = completed_ho[1] if completed_ho is not None else 0
             compared.append(
                 {
                     "run_ref": ckpt,
                     "name": ckpt,
                     "held_out": held_out,
+                    "held_out_graded": held_out_graded,
                     "training_pass_rate": round(passed / scored, 4)
                     if scored > 0
                     else None,
@@ -875,12 +920,15 @@ def compare_runs(
                 400,
             )
         for e in selected:
-            held_out = _completed_held_out(e["evals"])
+            completed_ho = _completed_held_out(e["evals"])
+            held_out = completed_ho[0] if completed_ho is not None else None
+            held_out_graded = completed_ho[1] if completed_ho is not None else 0
             compared.append(
                 {
                     "run_ref": e["run_ref"],
                     "name": e["name"],
                     "held_out": held_out,
+                    "held_out_graded": held_out_graded,
                     "training_pass_rate": e["training_pass_rate"],
                     "points": e["points"],
                 }
@@ -899,12 +947,17 @@ def compare_runs(
         and tgt_ho["ci95"] is not None
     ):
         delta = round(tgt_ho["pass_rate"] - base_ho["pass_rate"], 4)
-        if tgt_ho["ci95"][0] > base_ho["ci95"][1]:
-            verdict = "improved"
-        elif tgt_ho["ci95"][1] < base_ho["ci95"][0]:
-            verdict = "worse"
+        enough_scored = (
+            baseline["held_out_graded"] >= 3 and target_item["held_out_graded"] >= 3
+        )
+        non_overlapping = (
+            tgt_ho["ci95"][0] > base_ho["ci95"][1]
+            or tgt_ho["ci95"][1] < base_ho["ci95"][0]
+        )
+        if enough_scored and abs(delta) >= 0.10 and non_overlapping:
+            verdict = "improved" if delta > 0 else "worse"
         else:
-            verdict = "too_close_to_call"
+            verdict = "not enough to tell"
         headline = {
             "basis": "held_out",
             "baseline": baseline["run_ref"],
