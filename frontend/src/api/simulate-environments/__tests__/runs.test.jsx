@@ -19,6 +19,8 @@ const { MOCK_RUNS } = await import("../_fixtures/runs");
 const {
   useEnvironmentRuns,
   executionToRun,
+  mapExecutions,
+  baselineRunOf,
   runSimulationTarget,
   refreshAfterRunStart,
 } = await import("../runs");
@@ -408,6 +410,85 @@ describe("executionToRun", () => {
 
     const absent = executionToRun({ id: "ex-clean", status: "Completed" });
     expect(absent.unfinished).toBeNull();
+  });
+
+  it("maps status_reason timed_out on Failed and Cancelled runs ahead of stop", () => {
+    expect(
+      executionToRun({
+        id: "ex-timeout-failed",
+        status: "Failed",
+        stop: null,
+        status_reason: "timed_out",
+      }).runState,
+    ).toBe("timed_out");
+
+    expect(
+      executionToRun({
+        id: "ex-timeout-cancelled",
+        status: "Cancelled",
+        stop: { status: "confirmed" },
+        status_reason: "timed_out",
+      }).runState,
+    ).toBe("timed_out");
+  });
+
+  it("prefers server run_number in mapExecutions and maps default_baseline via baselineRunOf", () => {
+    expect(baselineRunOf(null)).toBeNull();
+    expect(baselineRunOf({})).toBeNull();
+    expect(
+      baselineRunOf({
+        id: "ex-1",
+        run_number: 1,
+        graded_pass_rate: 62.5,
+        scenario_pass_rate: 50,
+        scenarios_flaky: 2,
+      }),
+    ).toEqual({
+      id: "ex-1",
+      executionId: "ex-1",
+      ordinal: 1,
+      label: "Run 1",
+      passRate: 62.5,
+      scenarioPassRate: 50,
+      scenarioCounts: { flaky: 2 },
+    });
+
+    const mapped = mapExecutions({
+      count: 2,
+      results: [
+        {
+          id: "ex-4",
+          status: "Completed",
+          run_number: 4,
+          default_baseline: {
+            id: "ex-1",
+            run_number: 1,
+            graded_pass_rate: 50,
+            scenario_pass_rate: 40,
+            scenarios_flaky: 1,
+          },
+        },
+        {
+          id: "ex-2",
+          status: "Completed",
+          run_number: 2,
+          default_baseline: null,
+        },
+      ],
+    });
+    expect(mapped.map((r) => [r.ordinal, r.label])).toEqual([
+      [4, "Run 4"],
+      [2, "Run 2"],
+    ]);
+    expect(mapped[0].defaultBaseline).toMatchObject({
+      id: "ex-1",
+      ordinal: 1,
+      label: "Run 1",
+      passRate: 50,
+      scenarioPassRate: 40,
+      scenarioCounts: { flaky: 1 },
+    });
+    expect(mapped[1].defaultBaseline).toBeNull();
   });
 });
 
