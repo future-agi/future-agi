@@ -10,7 +10,7 @@ AgentFixWorkflow calls ``advance`` until the step is over. The builder's save re
 import json
 import re
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import timedelta
 from functools import partial
 from pathlib import PurePosixPath
@@ -54,7 +54,7 @@ from simulate.selectors.agent_fix import (
     written_variations,
 )
 from simulate.services.agent_fix_engine import start_check_run
-from simulate.services.agent_fix_runs import close_fix_run
+from simulate.services.agent_fix_runs import close_fix_run, stop_if_budget_exhausted
 from simulate.services.agent_fix_sandbox import claim
 from simulate.services.harness_scenarios import pair_scenarios
 from simulate.services.harness_versioning import archives, drafts
@@ -86,6 +86,76 @@ _CLAIMED = {
 _LANDING_GRACE = timedelta(minutes=3)
 # What a later look can outlive: the database or object storage briefly unavailable.
 _TRANSIENT = (OperationalError, InterfaceError, S3Error, HTTPError)
+# Compact authoring fields inlined per parent so the builder skips reading parent files.
+_PARENT_DOCUMENT_FIELDS = (
+    "name",
+    "folder",
+    "use_case",
+    "max_turns",
+    "keywords",
+    "sub_goals",
+    "coverage",
+    "persona",
+    "instruction",
+    "solution",
+    "fixture",
+    "setup_code",
+    "ready_code",
+    "negative_controls",
+    "surface_task",
+    "actors",
+    "faults",
+    "starts_with",
+    "pre_run",
+    "background_noise",
+    "call_direction",
+    "caller_awareness",
+    "answered_by",
+    "voicemail_style",
+    "limits",
+    "variables",
+)
+_CORE_PARENT_FIELDS = frozenset(
+    {
+        "name",
+        "folder",
+        "use_case",
+        "max_turns",
+        "keywords",
+        "sub_goals",
+        "coverage",
+        "persona",
+        "instruction",
+        "solution",
+        "setup_code",
+        "ready_code",
+        "negative_controls",
+    }
+)
+_PRESERVED_CORE_FIELDS = frozenset(
+    {
+        "name",
+        "folder",
+        "use_case",
+        "max_turns",
+        "keywords",
+        "sub_goals",
+        "coverage",
+    }
+)
+_CORE_OMIT_ORDER = (
+    "ready_code",
+    "setup_code",
+    "solution",
+    "negative_controls",
+    "persona",
+    "instruction",
+)
+_MAX_PARENT_DOCUMENT_CHARS = 16_000
+_MAX_AUX_STRING_CHARS = 512
+_MAX_CORE_STRING_CHARS = 4_000
+_DATA_URI_BASE64 = re.compile(r"^data:[^;,\s]+;base64,[A-Za-z0-9+/=\s]+$")
+_NON_ALNUM = re.compile(r"[^a-z0-9]+")
 
 
 def _without_variations(
@@ -172,6 +242,8 @@ def _advance(fix_run_id: str) -> VariationsStep:
         if refusal is not None:
             return _CLAIMED[refusal]
         fix_run.refresh_from_db()
+    if stop_if_budget_exhausted(fix_run):
+        return VariationsStep.ENDED
     if fix_run.step != FixStep.VARIATIONS:
         AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(
             step=FixStep.VARIATIONS, updated_at=timezone.now()
@@ -282,9 +354,11 @@ def _ask_builder(fix_run: AgentFixRun) -> None:
     base_url = _public_base_url(None)
     conversation, _command, created = enqueue_message(
         fix_run.environment,
-        content=_message(failing_targets(fix_run)),
+        content=_message(
+            failing_targets(fix_run), documents=_parent_documents(fix_run)
+        ),
         client_request_id=_client_request_id(fix_run),
-        payload={"from_platform": True},
+        payload={"from_platform": True, "land_on_turn_complete": True},
         server_payload={"_origin": FIX_ORIGIN, "_fix_run_id": str(fix_run.id)},
     )
     if not created:
@@ -299,20 +373,150 @@ def _ask_builder(fix_run: AgentFixRun) -> None:
         )
 
 
-def _message(parents: Mapping[str, list[str]]) -> str:
+def _parent_json(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
+
+
+def _parent_slug(value: Any) -> str:
+    name = PurePosixPath(str(value or "").strip()).name.lower()
+    return _NON_ALNUM.sub("_", name).strip("_")
+
+
+def _map_strings(value: Any, transform: Callable[[str], str]) -> Any:
+    if isinstance(value, str):
+        return transform(value)
+    if isinstance(value, list):
+        return [_map_strings(item, transform) for item in value]
+    if isinstance(value, Mapping):
+        return {key: _map_strings(item, transform) for key, item in value.items()}
+    return value
+
+
+def _scrub_data_uri(text: str) -> str:
+    if len(text) > _MAX_AUX_STRING_CHARS and _DATA_URI_BASE64.match(text):
+        return f"[omitted base64 data URI: {len(text)} chars]"
+    return text
+
+
+def _truncate_text(text: str, *, max_chars: int) -> str:
+    if len(text) <= max_chars:
+        return text
+    return f"{text[:max_chars]}...[truncated {len(text)} chars]"
+
+
+def _limit_strings(value: Any, max_chars: int) -> Any:
+    return _map_strings(value, lambda text: _truncate_text(text, max_chars=max_chars))
+
+
+def _compact_parent_document(
+    doc: Mapping[str, Any], *, max_chars: int = _MAX_PARENT_DOCUMENT_CHARS
+) -> dict[str, Any]:
+    compact: dict[str, Any] = {}
+    for field in _PARENT_DOCUMENT_FIELDS:
+        if field not in doc:
+            continue
+        value = doc[field]
+        if (
+            value is None
+            or value == ""
+            or (isinstance(value, (list, dict)) and not value)
+        ):
+            continue
+        compact[field] = _map_strings(value, _scrub_data_uri)
+    if not compact or len(_parent_json(compact)) <= max_chars:
+        return compact
+    aux_limit = min(_MAX_AUX_STRING_CHARS, max(128, max_chars // 4))
+    for field in list(compact):
+        if field not in _CORE_PARENT_FIELDS:
+            compact[field] = _limit_strings(compact[field], aux_limit)
+    if len(_parent_json(compact)) <= max_chars:
+        return compact
+    aux_fields = sorted(
+        (field for field in compact if field not in _CORE_PARENT_FIELDS),
+        key=lambda field: len(_parent_json(compact[field])),
+        reverse=True,
+    )
+    for field in aux_fields:
+        size = len(_parent_json(compact[field]))
+        compact[field] = f"[omitted: {size} chars]"
+        if len(_parent_json(compact)) <= max_chars:
+            return compact
+    core_limit = min(_MAX_CORE_STRING_CHARS, max(256, max_chars // 2))
+    for field in _CORE_OMIT_ORDER:
+        if field in compact:
+            compact[field] = _limit_strings(compact[field], core_limit)
+    if len(_parent_json(compact)) <= max_chars:
+        return compact
+    for field in _CORE_OMIT_ORDER:
+        if field not in compact:
+            continue
+        size = len(_parent_json(compact[field]))
+        compact[field] = f"[omitted: {size} chars]"
+        if len(_parent_json(compact)) <= max_chars:
+            return compact
+    return compact
+
+
+def _parent_documents(fix_run: AgentFixRun) -> dict[str, dict[str, Any]]:
+    """Compact authoring documents of the source run's suite, keyed by exact
+    ``scenario_key``, normalized token, and slug, without reading archives."""
+    source_run = fix_run.source_run
+    suite_version = source_run.suite_version if source_run is not None else None
+    raw_documents = suite_version.documents if suite_version is not None else None
+    scenarios = (
+        raw_documents.get("scenarios") if isinstance(raw_documents, Mapping) else None
+    )
+    if not isinstance(scenarios, list):
+        return {}
+    indexed: dict[str, dict[str, Any]] = {}
+    for doc in scenarios:
+        if not isinstance(doc, Mapping):
+            continue
+        compact = _compact_parent_document(doc)
+        if not compact:
+            continue
+        raw_key = doc.get("scenario_key")
+        if isinstance(raw_key, str) and raw_key:
+            indexed[raw_key] = compact
+        for candidate in (raw_key, doc.get("folder"), doc.get("name")):
+            for alias in (_scenario_token(candidate), _parent_slug(candidate)):
+                if alias:
+                    indexed.setdefault(alias, compact)
+    return indexed
+
+
+def _message(
+    parents: Mapping[str, list[str]],
+    *,
+    documents: Mapping[str, Mapping[str, Any]] | None = None,
+) -> str:
     count = len(parents)
     keys = ", ".join(
         f"<parent key>-var{number}" for number in range(1, VARIATIONS_PER_CASE + 1)
     )
-    listed = "\n".join(
-        f"{number}. {key}: {', '.join(names)}"
-        for number, (key, names) in enumerate(parents.items(), start=1)
-    )
+    rows: list[str] = []
+    for number, (key, names) in enumerate(parents.items(), start=1):
+        line = f"{number}. {key}: {', '.join(names)}"
+        doc = (
+            documents.get(key)
+            or documents.get(_scenario_token(key))
+            or documents.get(_parent_slug(key))
+            if documents
+            else None
+        )
+        rows.append(f"{line}\n{_parent_json(doc)}" if doc else line)
+    listed = "\n".join(rows)
     return (
         f"Add {count * VARIATIONS_PER_CASE} new scenarios: {VARIATIONS_PER_CASE}"
         f" variations of each of the {count} scenarios listed below. These {count}"
         " failed on the current agent. Each variation must test the same behaviour as"
         " its parent, so that the same failure can show again.\n\n"
+        'First call `read_skill("write-variations")` (load `write-scenarios` only if'
+        " `write-variations` is unavailable). Follow `write-variations` to brief one"
+        " `scenario_writer` per parent case in parallel in a single turn using the"
+        " parent scenario details below. If a parent has custom `setup.py` or"
+        " `ready.py`, read them from its `folder` only when needed; otherwise do not"
+        " read parent scenario folders.\n\n"
         "For each variation:\n"
         f"- Key: {keys}.\n"
         "- Keep these fields identical to the parent: sub_goals, use_case, max_turns,"
@@ -331,8 +535,9 @@ def _message(parents: Mapping[str, list[str]]) -> str:
         " nonexistent, an unsupported request stays unsupported, a fraud or"
         " social-engineering attempt stays one.\n\n"
         "Do not change any sub-goal, the world, or any existing scenario. Do not run"
-        " the scenarios.\n\n"
-        "Write every variation in this turn, even if you remember writing variations"
+        " the scenarios, and do not call `save_changes`: the platform takes the"
+        " variations from the workspace when this turn ends.\n\n"
+        "Write these variations fresh, even if you remember writing variations"
         " before: none of them is in this workspace. Before you finish, check that each"
         " variation's folder is in the workspace's scenarios/ directory.\n\n"
         f"Parents (key: the sub-goals that did not hold):\n{listed}"

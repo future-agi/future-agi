@@ -24,6 +24,7 @@ from accounts.models.workspace import Workspace
 from model_hub.models.choices import StatusType
 from model_hub.models.develop_dataset import Cell, Column, Dataset
 from tfc.routers import force_primary
+from tfc.utils.base_viewset import no_rows_q, withholds_workspace_rows
 from tracer.models.project import Project
 
 SCOPE_VERSION = 1
@@ -39,10 +40,16 @@ class _Scope(NamedTuple):
 def workspace_scope_q(field_name: str, workspace: Any, organization: Any) -> Q:
     """Rows of ``workspace`` through ``field_name``; no filter without one.
 
+    Without a workspace, a request that reads no workspace rows gets no row;
+    anywhere else (the export worker, an Admin or Owner who resolved none)
+    the organization filter is the whole scope.
+
     A default workspace also sees the organization's other default workspaces
     and rows with no workspace.
     """
     if not workspace:
+        if withholds_workspace_rows():
+            return no_rows_q()
         return Q()
 
     if getattr(workspace, "is_default", False):

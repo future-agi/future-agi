@@ -234,8 +234,10 @@ def test_key_disabled_on_primary_is_refused_during_replica_lag(
         enabled=False
     )
     assert not OrgApiKey.no_workspace_objects.using("default").get(pk=key.pk).enabled
-    assert OrgApiKey.no_workspace_objects.using(lagging_replica.alias).get(
-        pk=key.pk
-    ).enabled
+    assert (
+        OrgApiKey.no_workspace_objects.using(lagging_replica.alias)
+        .get(pk=key.pk)
+        .enabled
+    )
     assert _authenticate(key) is None
     assert mcp_app._current_context() is None
