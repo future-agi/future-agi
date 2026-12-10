@@ -3182,6 +3182,40 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
         resolve.assert_not_called()
         load_extra.assert_not_called()
 
+    def test_conditional_rerun_stores_retrieval_result_for_new_cell(self):
+        dataset, (source,), rows = self.create_test_dataset(num_columns=1, num_rows=2)
+        branches = self._retrieval_branches("https://vectors.example.com", source.id)
+        column = Column.objects.create(
+            dataset=dataset,
+            name="Conditional retrieval",
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.CONDITIONAL.value,
+            metadata={"config": branches, "concurrency": 1},
+        )
+        Cell.objects.create(dataset=dataset, column=column, row=rows[0], value="stale")
+        assert not Cell.objects.filter(column=column, row=rows[1]).exists()
+        hits = ["first match", "second match"]
+
+        with (
+            patch("model_hub.views.dynamic_columns.ThreadPoolExecutor") as pool,
+            patch.object(
+                AddVectorDBColumnView, "_query_vector_db", return_value=hits
+            ) as query,
+        ):
+            pool.return_value.__enter__.return_value.submit.side_effect = _submit_inline
+            conditional_column_async._original_func(
+                branches, dataset.id, 1, column.id, is_rerun=True
+            )
+
+        assert query.call_count == len(rows)
+        for row in rows:
+            cell = Cell.objects.get(column=column, row=row)
+            assert cell.value == str(hits)
+            assert cell.status == CellStatus.PASS.value
+            assert json.loads(cell.value_infos) == {}
+        column.refresh_from_db()
+        assert column.status == StatusType.COMPLETED.value
+
     def test_conditional_preview_with_internal_retrieval_branch_is_refused(self):
         dataset, columns, _ = self.create_test_dataset()
         url = reverse(

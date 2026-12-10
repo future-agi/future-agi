@@ -112,6 +112,16 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 	ctx = p.withResolvedKeyPolicies(ctx, rc)
 	preserveSelectedProjection(rc, StagePre)
 	wasComplete := rc.Inspection.IsComplete(models.InspectionInput, inspectionPayload(rc, StagePre))
+	// With no view of the body every check below would run on nil and several
+	// pass it. When a block check applies, refuse as key policies do instead.
+	// Scoped to native Messages (the ruled route); other endpoints keep their
+	// existing behaviour.
+	if rc.EndpointType == "anthropic_messages" && rc.GuardrailInputUnsupported != "" && rc.Request == nil && rc.GuardrailRequest == nil && p.BlocksPreStage(rc) {
+		rc.Inspection.Require(models.InspectionInput)
+		rc.Flags.GuardrailTriggered = true
+		return pipeline.ResultError(models.ErrGuardrailBlocked("input_guardrail_unsupported",
+			"input_guardrail_unsupported: "+rc.GuardrailInputUnsupported))
+	}
 	// 1. Run static engine rules (self-hosted / config.yaml rules).
 	if p.engine != nil && p.engine.PreCount() > 0 {
 		keyPolicy, reqPolicy, err := p.resolvePolicy(rc)
@@ -137,6 +147,49 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 		return pipeline.ResultError(err)
 	}
 	return pipeline.ResultContinue()
+}
+
+// BlocksPreStage reports whether a static pre rule or an enabled org pre check
+// with a block action applies to this request, resolved as ProcessRequest runs
+// them. Warn and log actions, async rules and key policies (see
+// AdmitSelectedOperation, which skips monitor mode) do not count here.
+func (p *GuardrailPlugin) BlocksPreStage(rc *models.RequestContext) bool {
+	if p.engine.PreCount() > 0 {
+		kp, rp, err := p.resolvePolicy(rc)
+		if err == nil && rp != policy.RequestPolicyDisabled {
+			for _, r := range p.engine.preGuardrails {
+				action := r.action
+				if kp != nil {
+					if ov, ok := kp.Overrides[r.guardrail.Name()]; ok {
+						if ov.Disabled {
+							continue
+						}
+						if ov.Action != "" {
+							action = parseAction(ov.Action)
+						}
+					}
+				}
+				if rp == policy.RequestPolicyLogOnly {
+					action = ActionLog
+				} else if rp == policy.RequestPolicyStrict {
+					action = ActionBlock
+				}
+				if action == ActionBlock && r.mode != "async" {
+					return true
+				}
+			}
+		}
+	}
+	orgID := rc.Metadata["org_id"]
+	if p.tenantStore == nil || orgID == "" {
+		return false
+	}
+	for _, c := range p.collectOrgChecks(p.orgSnapshotFor(rc, orgID), StagePre) {
+		if parseAction(c.check.Action) == ActionBlock {
+			return true
+		}
+	}
+	return false
 }
 
 // ProcessResponse runs post-stage guardrails.
