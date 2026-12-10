@@ -10,7 +10,7 @@ from decimal import Decimal
 from typing import Iterable
 
 from django.db import transaction
-from django.db.models import F
+from django.db.models import F, Q
 from django.utils import timezone
 
 from ee.usage.models.custom_billing import (
@@ -326,6 +326,58 @@ def refill_monthly_scoped_credits(
             "months_granted": locked.months_granted,
             "next_refill_at": locked.next_refill_at,
         }
+
+
+def refill_due_monthly_scoped_credits(
+    *,
+    now: datetime | None = None,
+    actor=None,
+) -> dict:
+    """Batch-refill every active scoped credit grant whose ``next_refill_at`` is due.
+
+    Safe to call from scheduled Temporal activities or Celery beat: each grant is
+    locked via ``select_for_update()`` and deduplicated per ``YYYY-MM`` cycle by
+    ``refill_monthly_scoped_credits``.
+    """
+    now = now or timezone.now()
+    due_grants = list(
+        ScopedCreditGrant.objects.filter(active=True)
+        .filter(Q(expires_at__isnull=True) | Q(expires_at__gt=now))
+        .filter(Q(starts_at__isnull=True) | Q(starts_at__lte=now))
+        .filter(Q(next_refill_at__isnull=True) | Q(next_refill_at__lte=now))
+        .order_by("id")
+    )
+    checked = 0
+    refilled = 0
+    skipped = 0
+    errors = 0
+    results: list[dict] = []
+    for grant in due_grants:
+        checked += 1
+        try:
+            res = refill_monthly_scoped_credits(grant, actor=actor, now=now)
+            results.append(res)
+            if res.get("refilled"):
+                refilled += 1
+            else:
+                skipped += 1
+        except Exception as exc:
+            errors += 1
+            results.append(
+                {
+                    "refilled": False,
+                    "reason": "error",
+                    "grant_id": grant.id,
+                    "error": str(exc),
+                }
+            )
+    return {
+        "checked": checked,
+        "refilled": refilled,
+        "skipped": skipped,
+        "errors": errors,
+        "results": results,
+    }
 
 
 def apply_startup_plan_preset(

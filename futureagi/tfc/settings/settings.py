@@ -747,24 +747,28 @@ AI_EVAL_WRITER_USER_THROTTLE_RATE = _throttle_rate(
     "AI_EVAL_WRITER_USER_THROTTLE_RATE", "30/min"
 )
 
-# SECRET_KEY — sentinel default so the app starts for first-run self-host;
-# non-local environments using the default bail out loudly. The compose files
-# publish their own default (tfc/tests/test_settings_env.py pins both); it is
-# as public as the sentinel, so it is refused the same way.
+# SECRET_KEY — published defaults and the fallback sentinel are refused
+# unconditionally outside explicit ENV_TYPE=test so no install can boot with a
+# publicly known signing key.
 _DEFAULT_SECRET_KEY = "django-insecure-<default-SECRET_KEY-replace-in-production>"
 _PUBLISHED_SECRET_KEY = "local-dev-only-not-for-production-replace-me"
 SECRET_KEY = os.getenv("SECRET_KEY") or _DEFAULT_SECRET_KEY
 
-if not _IS_LOCAL and SECRET_KEY in (_DEFAULT_SECRET_KEY, _PUBLISHED_SECRET_KEY):
+if ENV_TYPE != "test" and SECRET_KEY in (_DEFAULT_SECRET_KEY, _PUBLISHED_SECRET_KEY):
     import sys as _sys
 
     _sys.stderr.write(
-        "[FATAL] SECRET_KEY is unset or a published default in a non-local "
-        "environment. Generate a key (openssl rand -hex 32) and set the "
-        "SECRET_KEY env var. "
+        "[FATAL] SECRET_KEY is unset or a published default outside explicit "
+        "test mode (ENV_TYPE=test). Generate a key (openssl rand -hex 32) and "
+        "set the SECRET_KEY env var. "
         "See: https://docs.djangoproject.com/en/stable/ref/settings/#secret-key\n"
     )
     _sys.exit(1)
+
+# Optional dedicated secret for MCP OAuth token encryption; when unset,
+# mcp_server.oauth_utils derives a domain-separated key and refuses published
+# default SECRET_KEY values.
+MCP_OAUTH_TOKEN_SECRET = os.getenv("MCP_OAUTH_TOKEN_SECRET", "").strip()
 
 SIMPLE_JWT = {
     "ACCESS_TOKEN_LIFETIME": timedelta(
@@ -2066,10 +2070,11 @@ INTEGRATION_ENCRYPTION_KEY = os.getenv("INTEGRATION_ENCRYPTION_KEY", "")
 # different in every process): model_hub's key migration never encrypts
 # stored keys with it.
 INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = False
-if not INTEGRATION_ENCRYPTION_KEY and env_type == "local":
-    # Generate a throwaway key for local dev so the app starts without config.
-    # Data encrypted with this key is lost on restart — production MUST set
-    # INTEGRATION_ENCRYPTION_KEY as an env var.
+_EXPLICIT_LOCAL_ENV = os.environ.get("ENV_TYPE", "").strip().lower() == "local"
+if not INTEGRATION_ENCRYPTION_KEY and _EXPLICIT_LOCAL_ENV:
+    # Generate a throwaway key only when ENV_TYPE=local is explicitly set in the
+    # process environment. Data encrypted with this key is lost on restart —
+    # production MUST set INTEGRATION_ENCRYPTION_KEY as an env var.
     import base64
     import secrets as _secrets
 
@@ -2091,6 +2096,12 @@ API_SECRET_PEPPERS_RETIRED = [
     if part.strip()
 ]
 _PUBLISHED_API_SECRET_PEPPER = "local-dev-only-api-secret-pepper-replace-me"
+_PUBLISHED_COLLECTOR_MEDIA_SECRET = "local-dev-only-collector-media-secret-replace-me"
+_PUBLISHED_CATALOG_READER_PASSWORD = "oss-observed-reader-local-only"
+_PUBLISHED_CATALOG_WRITER_PASSWORD = "oss-observed-writer-local-only"
+_PUBLISHED_CATALOG_PASSWORDS = frozenset(
+    {_PUBLISHED_CATALOG_READER_PASSWORD, _PUBLISHED_CATALOG_WRITER_PASSWORD}
+)
 # accounts.api_secrets.MIN_PEPPER_LENGTH; fi-collector refuses the same.
 _MIN_API_SECRET_PEPPER_LENGTH = 32
 # System API keys are stored encrypted under the integration key; only a key
@@ -2104,10 +2115,39 @@ def _api_secret_start_problem():
     Every sign-up seals the organization's system key under the pepper and the
     encryption key, as do the Keys page and migration accounts 0027; a value the
     first sign-up would reject refuses the start instead, so no request ever
-    leaves a half-created account behind (READINESS L03). Pinned by
-    tfc/tests/test_settings_env.py.
+    leaves a half-created account behind (READINESS L03). Published secret
+    defaults (pepper, collector media secret, ClickHouse catalog passwords) are
+    refused unconditionally outside explicit ``ENV_TYPE=test``.
     """
-    if not _IS_LOCAL and API_SECRET_PEPPER in ("", _PUBLISHED_API_SECRET_PEPPER):
+    if ENV_TYPE != "test":
+        if API_SECRET_PEPPER == _PUBLISHED_API_SECRET_PEPPER:
+            return (
+                "FI_API_SECRET_PEPPER is unset or the published default outside "
+                "explicit test mode (ENV_TYPE=test). Set it from the secret store "
+                "(32+ random characters) for the API and fi-collector alike."
+            )
+        if (
+            os.getenv("FI_COLLECTOR_MEDIA_SECRET", "").strip()
+            == _PUBLISHED_COLLECTOR_MEDIA_SECRET
+        ):
+            return (
+                "FI_COLLECTOR_MEDIA_SECRET is set to a published default outside "
+                "explicit test mode (ENV_TYPE=test). Set a 32+ character random "
+                "secret for the API and fi-collector alike."
+            )
+        for _catalog_var in (
+            "PROPERTY_CATALOG_CH_PASSWORD",
+            "PROPERTY_CATALOG_API_PASSWORD",
+            "PROPERTY_CATALOG_CONSUMER_PASSWORD",
+            "FI_OBSERVED_CATALOG_CH_PASSWORD",
+        ):
+            if os.getenv(_catalog_var, "").strip() in _PUBLISHED_CATALOG_PASSWORDS:
+                return (
+                    f"{_catalog_var} is set to a published default outside explicit "
+                    "test mode (ENV_TYPE=test). Generate a unique password via "
+                    "./bin/install or your secret store."
+                )
+    if not _IS_LOCAL and API_SECRET_PEPPER == "":
         return (
             "FI_API_SECRET_PEPPER is unset or the published default in a non-local "
             "environment. Set it from the secret store (32+ random characters) for "
@@ -2212,6 +2252,8 @@ else:
             "LOCATION": os.getenv("REDIS_CACHE_URL", f"{REDIS_URL}"),
             "OPTIONS": {
                 "CLIENT_CLASS": "django_redis.client.DefaultClient",
+                # Never use pickle serialization for Redis cache values.
+                "SERIALIZER": "django_redis.serializers.json.JSONSerializer",
                 "SOCKET_CONNECT_TIMEOUT": REDIS_CACHE_SOCKET_CONNECT_TIMEOUT_SECONDS,
                 "SOCKET_TIMEOUT": REDIS_CACHE_SOCKET_TIMEOUT_SECONDS,
             },

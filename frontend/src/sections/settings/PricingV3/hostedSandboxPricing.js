@@ -226,23 +226,183 @@ export const SECURITY_PACK_ADDON = Object.freeze({
   ]),
 });
 
-// Dedicated Warm Pool add-on (50 always-warm <100ms microVMs), optional on Team & Business.
-// Standard elastic burst concurrency is included free up to plan limits.
-// Keeps BURST_PACK_ADDON export and `concurrency_burst_pack` API key alias working alongside `warm_pools`.
-export const WARM_POOL_ADDON = Object.freeze({
+// Sandbox Burst Pack add-on (+50 concurrent sandboxes per pack), optional on Team & Business.
+// Keeps WARM_POOL_ADDON export and `concurrency_burst_pack` / `warm_pools` API key aliases
+// working while accurately reflecting what the backend provisions (+50 concurrent sandboxes).
+export const BURST_PACK_ADDON = Object.freeze({
   key: "concurrency_burst_pack",
   warmPoolKey: "warm_pools",
-  name: "Dedicated Warm Pool",
+  name: "Sandbox Burst Pack (+50 concurrent sandboxes)",
+  shortName: "Sandbox Burst Pack",
   eligiblePlans: Object.freeze(["team", "business"]),
   monthlyFeeUsd: 200,
   sandboxesPerPack: 50,
-  warmMicroVmsPerPool: 50,
-  coldStartSlaMs: 100,
   maxPacks: 20,
   priceLabel: "+$200/mo",
 });
 
-export const BURST_PACK_ADDON = WARM_POOL_ADDON;
+export const WARM_POOL_ADDON = BURST_PACK_ADDON;
+
+/**
+ * Overlay live backend `data.pricing_v2.plans` onto static UNIFIED_PLANS
+ * defaults so backend catalog price and limit updates flow through immediately
+ * while preserving static fallback when `pricing_v2` is absent.
+ */
+export function resolveCatalogPlans(pricingV2) {
+  const livePlans = Array.isArray(pricingV2?.plans) ? pricingV2.plans : null;
+  if (!livePlans || livePlans.length === 0) {
+    return { plansByKey: UNIFIED_PLANS, planList: UNIFIED_PLAN_LIST };
+  }
+
+  const byKey = {};
+  livePlans.forEach((entry) => {
+    if (entry && typeof entry.key === "string") {
+      byKey[entry.key] = entry;
+    }
+  });
+
+  const formatUsdInt = (n) => `$${Number(n).toLocaleString("en-US")}`;
+  const formatCount = (n) => Number(n).toLocaleString("en-US");
+
+  const merged = {};
+  UNIFIED_PLAN_LIST.forEach((base) => {
+    const live = byKey[base.key];
+    if (!live) {
+      merged[base.key] = base;
+      return;
+    }
+    const monthlyMinUsd =
+      live.monthly_usd != null ? Number(live.monthly_usd) : base.monthlyMinUsd;
+    const annualTotalUsd =
+      live.annual_usd != null ? Number(live.annual_usd) : base.annualTotalUsd;
+    const annualMonthlyEquivUsd =
+      live.annual_monthly_equivalent_usd != null
+        ? Number(live.annual_monthly_equivalent_usd)
+        : live.annual_usd != null
+          ? Math.round(Number(live.annual_usd) / 12)
+          : base.annualMonthlyEquivUsd;
+    const maxConcurrentSandboxes =
+      live.sandbox_concurrency != null
+        ? Number(live.sandbox_concurrency)
+        : base.maxConcurrentSandboxes;
+    const burstConcurrentSandboxes =
+      live.sandbox_elastic_concurrency != null
+        ? Number(live.sandbox_elastic_concurrency)
+        : base.burstConcurrentSandboxes;
+    const maxConcurrentGpus =
+      live.gpu_concurrency != null
+        ? Number(live.gpu_concurrency)
+        : base.maxConcurrentGpus;
+    const maxSessionHours =
+      live.max_session_hours != null
+        ? Number(live.max_session_hours)
+        : base.maxSessionHours;
+    const traceRetentionDays =
+      live.retention?.included_days != null
+        ? Number(live.retention.included_days)
+        : base.traceRetentionDays;
+    const workspaces =
+      live.workspaces != null ? Number(live.workspaces) : null;
+
+    let cardSummary = base.cardSummary;
+    if (base.key === "team" || base.key === "business") {
+      const includedUsd =
+        live.usage_minimum_usd != null
+          ? Number(live.usage_minimum_usd)
+          : monthlyMinUsd;
+      cardSummary = `Includes ${formatUsdInt(includedUsd)} of usage. Unlimited members.`;
+    }
+
+    let cardFeatures = base.cardFeatures;
+    if (base.key === "developer" || base.key === "team" || base.key === "business") {
+      const wsBullet =
+        workspaces == null
+          ? base.cardFeatures[0]
+          : workspaces < 0
+            ? "Unlimited workspaces"
+            : `${formatCount(workspaces)} ${workspaces === 1 ? "workspace" : "workspaces"}`;
+      const burstPart =
+        burstConcurrentSandboxes && burstConcurrentSandboxes > maxConcurrentSandboxes
+          ? ` (burst ${formatCount(burstConcurrentSandboxes)})`
+          : "";
+      const gpuPart =
+        maxConcurrentGpus === 1
+          ? "1 GPU"
+          : `${formatCount(maxConcurrentGpus)} GPUs`;
+      const computeBullet = `${formatCount(maxConcurrentSandboxes)} sandboxes${burstPart}, ${gpuPart}, ${maxSessionHours} h sessions`;
+      const retentionBullet = `${traceRetentionDays}-day trace history`;
+      cardFeatures = Object.freeze([
+        wsBullet,
+        computeBullet,
+        retentionBullet,
+        base.cardFeatures[3],
+      ]);
+    }
+
+    merged[base.key] = Object.freeze({
+      ...base,
+      name: live.display_name || base.name,
+      monthlyMinUsd,
+      annualTotalUsd,
+      annualMonthlyEquivUsd,
+      maxConcurrentSandboxes,
+      burstConcurrentSandboxes,
+      maxConcurrentGpus,
+      maxSessionHours,
+      traceRetentionDays,
+      cardSummary,
+      cardFeatures,
+    });
+  });
+
+  const planList = Object.freeze(UNIFIED_PLAN_LIST.map((p) => merged[p.key]));
+  return { plansByKey: Object.freeze(merged), planList };
+}
+
+/**
+ * Overlay live backend `data.pricing_v2.addons` onto static add-on defaults
+ * while keeping the truthful Sandbox Burst Pack label.
+ */
+export function resolveCatalogAddons(pricingV2) {
+  const addons = Array.isArray(pricingV2?.addons) ? pricingV2.addons : [];
+  const liveSecurity = addons.find((a) => a?.key === "security_pack") || null;
+  const liveBurst = addons.find((a) => a?.key === "sandbox_burst") || null;
+
+  const securityMonthlyUsd =
+    liveSecurity?.monthly_usd != null
+      ? Number(liveSecurity.monthly_usd)
+      : SECURITY_PACK_ADDON.monthlyFeeUsd;
+  const burstMonthlyUsd =
+    liveBurst?.monthly_usd != null
+      ? Number(liveBurst.monthly_usd)
+      : BURST_PACK_ADDON.monthlyFeeUsd;
+  const sandboxesPerPack =
+    liveBurst?.sandboxes_per_pack != null
+      ? Number(liveBurst.sandboxes_per_pack)
+      : pricingV2?.burst_pack_sandboxes != null
+        ? Number(pricingV2.burst_pack_sandboxes)
+        : BURST_PACK_ADDON.sandboxesPerPack;
+  const maxPacks =
+    liveBurst?.max_quantity != null
+      ? Number(liveBurst.max_quantity)
+      : BURST_PACK_ADDON.maxPacks;
+
+  return {
+    securityPack: Object.freeze({
+      ...SECURITY_PACK_ADDON,
+      monthlyFeeUsd: securityMonthlyUsd,
+      priceLabel: `+$${securityMonthlyUsd.toLocaleString("en-US")}/mo`,
+    }),
+    burstPack: Object.freeze({
+      ...BURST_PACK_ADDON,
+      name: `Sandbox Burst Pack (+${sandboxesPerPack} concurrent sandboxes)`,
+      monthlyFeeUsd: burstMonthlyUsd,
+      sandboxesPerPack,
+      maxPacks,
+      priceLabel: `+$${burstMonthlyUsd.toLocaleString("en-US")}/mo`,
+    }),
+  };
+}
 
 // Preserved exports mapped strictly to Unified Master Pricing V2 (zero legacy $99 / $100+$10/mo).
 export const HOSTED_SANDBOX_PLANS = UNIFIED_PLANS;
@@ -905,8 +1065,8 @@ export const RATE_CARD_TABS = Object.freeze([
 
 export const CONCURRENCY_LADDER = Object.freeze([
   Object.freeze({ key: "developer", name: "Developer", concurrent: "20", session: "1h", note: "1 GPU · 14d retention · $0 slot fee" }),
-  Object.freeze({ key: "team", name: "Team", concurrent: "100 (burst 250)", session: "8h", note: "8 GPUs · $0 burst fee · optional $200/mo Warm Pool" }),
-  Object.freeze({ key: "business", name: "Business", concurrent: "1,000 (burst 2,500)", session: "24h", note: "32 GPUs · $0 burst fee · optional $200/mo Warm Pool" }),
+  Object.freeze({ key: "team", name: "Team", concurrent: "100 (burst 250)", session: "8h", note: "8 GPUs · $0 burst fee · optional +$200/mo Sandbox Burst Pack" }),
+  Object.freeze({ key: "business", name: "Business", concurrent: "1,000 (burst 2,500)", session: "24h", note: "32 GPUs · $0 burst fee · optional +$200/mo Sandbox Burst Pack" }),
   Object.freeze({ key: "enterprise", name: "Enterprise", concurrent: "10,000+", session: "Unlimited", note: "Custom GPUs · Dedicated pool / BYOC" }),
 ]);
 

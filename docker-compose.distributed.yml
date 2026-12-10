@@ -12,8 +12,8 @@ name: futureagi
 x-peerdb-catalog: &peerdb-catalog
   PEERDB_CATALOG_HOST: peerdb-catalog
   PEERDB_CATALOG_PORT: 5432
-  PEERDB_CATALOG_USER: postgres
-  PEERDB_CATALOG_PASSWORD: postgres
+  PEERDB_CATALOG_USER: ${PEERDB_CATALOG_USER:-postgres}
+  PEERDB_CATALOG_PASSWORD: ${PEERDB_CATALOG_PASSWORD:?run ./bin/install --distributed or set PEERDB_CATALOG_PASSWORD}
   PEERDB_CATALOG_DATABASE: postgres
 
 x-peerdb-flow-env: &peerdb-flow-env
@@ -24,19 +24,18 @@ x-peerdb-flow-env: &peerdb-flow-env
   PEERDB_NULLABLE: "true"
 
 x-peerdb-minio-env: &peerdb-minio-env
-  PEERDB_CLICKHOUSE_AWS_CREDENTIALS_AWS_ACCESS_KEY_ID: _peerdb_minioadmin
-  PEERDB_CLICKHOUSE_AWS_CREDENTIALS_AWS_SECRET_ACCESS_KEY: _peerdb_minioadmin
+  PEERDB_CLICKHOUSE_AWS_CREDENTIALS_AWS_ACCESS_KEY_ID: ${PEERDB_MINIO_ROOT_USER:-peerdb_minio}
+  PEERDB_CLICKHOUSE_AWS_CREDENTIALS_AWS_SECRET_ACCESS_KEY: ${PEERDB_MINIO_ROOT_PASSWORD:?run ./bin/install --distributed or set PEERDB_MINIO_ROOT_PASSWORD}
   PEERDB_CLICKHOUSE_AWS_CREDENTIALS_AWS_REGION: us-east-1
   PEERDB_CLICKHOUSE_AWS_CREDENTIALS_AWS_ENDPOINT_URL_S3: http://peerdb-minio:9000
   PEERDB_CLICKHOUSE_AWS_S3_BUCKET_NAME: peerdbbucket
 
 x-backend-env: &backend-env
-  # Local-only defaults. deploy/docker-compose.production.yml re-binds these
-  # with ${VAR:?error} guards so prod refuses to boot on the dev values.
-  SECRET_KEY: ${SECRET_KEY:-local-dev-only-not-for-production-replace-me}
-  # 'local' (not 'development') so settings.py's _IS_LOCAL fallbacks (DEBUG,
-  # throwaway INTEGRATION_ENCRYPTION_KEY) activate for docker-compose installs.
-  ENV_TYPE: ${ENV_TYPE:-local}
+  # Required secrets: ./bin/install --distributed generates real values into .env.
+  SECRET_KEY: ${SECRET_KEY:?run ./bin/install or set SECRET_KEY}
+  # Default to production so security guards stay enforced unless a developer
+  # explicitly opts into ENV_TYPE=local or ENV_TYPE=test.
+  ENV_TYPE: ${ENV_TYPE:-production}
   EE_LICENSE_KEY: ${EE_LICENSE_KEY:-}
   CLOUD_DEPLOYMENT: ${CLOUD_DEPLOYMENT:-}
   # Billing usage events: only Future AGI Cloud drains the usage:events stream.
@@ -60,17 +59,17 @@ x-backend-env: &backend-env
   PROPERTY_CATALOG_CH_HOST: clickhouse
   PROPERTY_CATALOG_CH_PORT: "9000"
   PROPERTY_CATALOG_CH_USER: observed_catalog_reader
-  PROPERTY_CATALOG_CH_PASSWORD: ${PROPERTY_CATALOG_API_PASSWORD:-oss-observed-reader-local-only}
-  # Empty -> settings.py auto-generates a throwaway dev key. Set in .env for
-  # persistence across restarts (generate with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
+  PROPERTY_CATALOG_CH_PASSWORD: ${PROPERTY_CATALOG_API_PASSWORD:?run ./bin/install or set PROPERTY_CATALOG_API_PASSWORD}
+  # Empty -> settings.py auto-generates a throwaway dev key only in explicit local mode.
+  # Set in .env for persistence across restarts (generate with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
   INTEGRATION_ENCRYPTION_KEY: ${INTEGRATION_ENCRYPTION_KEY:-}
   # Keyed hash of stored API secrets (fi-collector below reads both values).
   # Rotation keeps the old pepper retired so existing API keys still verify.
-  FI_API_SECRET_PEPPER: ${FI_API_SECRET_PEPPER:-local-dev-only-api-secret-pepper-replace-me}
+  FI_API_SECRET_PEPPER: ${FI_API_SECRET_PEPPER:?run ./bin/install or set FI_API_SECRET_PEPPER}
   FI_API_SECRET_PEPPERS_RETIRED: ${FI_API_SECRET_PEPPERS_RETIRED:-}
   # The media route accepts the collector's own credential (fi-collector below
   # sends the same value); it opens no other route.
-  FI_COLLECTOR_MEDIA_SECRET: ${FI_COLLECTOR_MEDIA_SECRET:-local-dev-only-collector-media-secret-replace-me}
+  FI_COLLECTOR_MEDIA_SECRET: ${FI_COLLECTOR_MEDIA_SECRET:?run ./bin/install or set FI_COLLECTOR_MEDIA_SECRET}
   FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-unknown}
   FUTURE_AGI_DEPLOYMENT_TYPE: ${FUTURE_AGI_DEPLOYMENT_TYPE:-docker}
   FUTURE_AGI_TELEMETRY_DISABLED: ${FUTURE_AGI_TELEMETRY_DISABLED:-false}
@@ -203,7 +202,7 @@ x-backend-env: &backend-env
   PG_HOST: postgres
   PG_PORT: 5432
   PG_USER: ${PG_USER:-futureagi}
-  PG_PASSWORD: ${PG_PASSWORD:-futureagi}
+  PG_PASSWORD: ${PG_PASSWORD:?run ./bin/install or set PG_PASSWORD}
   PG_DB: ${PG_DB:-futureagi}
   PGBOUNCER_HOST: postgres
   PGBOUNCER_PORT: 5432
@@ -216,7 +215,7 @@ x-backend-env: &backend-env
 
   CH_USERNAME: ${CH_USERNAME:-default}
   # ./bin/install generates it on a fresh install (clickhouse below).
-  CH_PASSWORD: ${CH_PASSWORD:-}
+  CH_PASSWORD: ${CH_PASSWORD:?run ./bin/install or set CH_PASSWORD}
 
   CH_ENABLED: ${CH_ENABLED:-true}
 
@@ -233,17 +232,18 @@ x-backend-env: &backend-env
 
   CH25_QUERY_TYPES_V2_ONLY: ${CH25_QUERY_TYPES_V2_ONLY:-span_list,trace_list,session_list,voice_call_list,dashboard,monitor_metrics,eval_metrics,filter_builder,trace_detail,annotation_labels}
 
-  # Redis
+  # Redis (authenticated via --requirepass)
+  REDIS_PASSWORD: ${REDIS_PASSWORD:?run ./bin/install or set REDIS_PASSWORD}
   REDIS_HOST: redis
   REDIS_PORT: 6379
-  REDIS_URL: redis://redis:6379/0
-  REDIS_CACHE_URL: redis://redis:6379/1
-  REDIS_LOCK_URL: redis://redis:6379/2
-  REDIS_STATE_URL: redis://redis:6379/2
+  REDIS_URL: redis://:${REDIS_PASSWORD:?run ./bin/install or set REDIS_PASSWORD}@redis:6379/0
+  REDIS_CACHE_URL: redis://:${REDIS_PASSWORD:?run ./bin/install or set REDIS_PASSWORD}@redis:6379/1
+  REDIS_LOCK_URL: redis://:${REDIS_PASSWORD:?run ./bin/install or set REDIS_PASSWORD}@redis:6379/2
+  REDIS_STATE_URL: redis://:${REDIS_PASSWORD:?run ./bin/install or set REDIS_PASSWORD}@redis:6379/2
 
   # Django Channels layer (live updates) on the shared Redis; no broker service.
   CHANNEL_LAYER_BACKEND: redis
-  CHANNEL_REDIS_URL: redis://redis:6379/3
+  CHANNEL_REDIS_URL: redis://:${REDIS_PASSWORD:?run ./bin/install or set REDIS_PASSWORD}@redis:6379/3
   # Workers relay live updates to the browser by POSTing here; it must reach
   # the backend service (granian on :80) from every container. BASE_URL stays
   # the public URL (OAuth/SAML callbacks, CSRF origins).
@@ -262,7 +262,7 @@ x-backend-env: &backend-env
   STORAGE_BUNDLED: "true"
   MINIO_URL: ${MINIO_URL:-http://localhost:${MINIO_API_PORT:-9005}}
   S3_ACCESS_KEY: ${MINIO_ROOT_USER:-futureagi}
-  S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-futureagi}
+  S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?run ./bin/install or set MINIO_ROOT_PASSWORD}
   S3_BUCKET: futureagi
 
   # Temporal
@@ -894,7 +894,7 @@ services:
       -c max_connections=300
     environment:
       POSTGRES_USER: ${PG_USER:-futureagi}
-      POSTGRES_PASSWORD: ${PG_PASSWORD:-futureagi}
+      POSTGRES_PASSWORD: ${PG_PASSWORD:?run ./bin/install or set PG_PASSWORD}
       POSTGRES_DB: ${PG_DB:-futureagi}
     ports:
       - "127.0.0.1:${PG_PORT:-5432}:5432"
@@ -919,17 +919,11 @@ services:
     # volume does not strictly require `docker compose down -v`.
     image: clickhouse/clickhouse-server:25.3-alpine
     environment:
-      # The 25.3-alpine image ships a default-user.xml that restricts
-      # the `default` user to 127.0.0.1 / ::1 only. Backend connects
-      # from the docker bridge network and gets AUTHENTICATION_FAILED.
-      # SKIP_USER_SETUP keeps the upstream default-user config (no IP
-      # allowlist) — what every other service expects from local-dev CH.
+      # zz-default-password.xml enforces CLICKHOUSE_PASSWORD and a private-network
+      # allowlist for the default user.
       CLICKHOUSE_SKIP_USER_SETUP: "1"
       CLICKHOUSE_DB: ${CH_DATABASE:-default}
-      # The default user's password (deploy/clickhouse/users.d), which the
-      # entrypoint also logs in with to create CLICKHOUSE_DB. Empty on
-      # installs made before ./bin/install generated one.
-      CLICKHOUSE_PASSWORD: ${CH_PASSWORD:-}
+      CLICKHOUSE_PASSWORD: ${CH_PASSWORD:?run ./bin/install or set CH_PASSWORD}
     ports:
       - "127.0.0.1:${CH_HTTP_PORT:-8123}:8123"
       - "127.0.0.1:${CH_PORT:-9000}:9000"
@@ -966,11 +960,11 @@ services:
       CLICKHOUSE_HOST: clickhouse
       CLICKHOUSE_PORT: "9000"
       # As the default user, which creates the index's users.
-      CLICKHOUSE_PASSWORD: ${CH_PASSWORD:-}
+      CLICKHOUSE_PASSWORD: ${CH_PASSWORD:?run ./bin/install or set CH_PASSWORD}
       PROPERTY_CATALOG_SOURCE_DATABASE: ${FI_CH_DATABASE:-${CH25_DATABASE:-${CH_DATABASE:-default}}}
       PROPERTY_CATALOG_DATABASE: ${PROPERTY_CATALOG_DATABASE:-property_catalog}
-      PROPERTY_CATALOG_CONSUMER_PASSWORD: ${PROPERTY_CATALOG_CONSUMER_PASSWORD:-oss-observed-writer-local-only}
-      PROPERTY_CATALOG_API_PASSWORD: ${PROPERTY_CATALOG_API_PASSWORD:-oss-observed-reader-local-only}
+      PROPERTY_CATALOG_CONSUMER_PASSWORD: ${PROPERTY_CATALOG_CONSUMER_PASSWORD:?run ./bin/install or set PROPERTY_CATALOG_CONSUMER_PASSWORD}
+      PROPERTY_CATALOG_API_PASSWORD: ${PROPERTY_CATALOG_API_PASSWORD:?run ./bin/install or set PROPERTY_CATALOG_API_PASSWORD}
     volumes:
       - ./futureagi/scripts/property_catalog_oss:/bootstrap:ro
       - ./futureagi/tracer/services/clickhouse/v2/observed_catalog:/observed-catalog:ro
@@ -1124,7 +1118,7 @@ services:
       FI_CH_URL: http://clickhouse:8123
       FI_CH_DATABASE: ${FI_CH_DATABASE:-${CH25_DATABASE:-${CH_DATABASE:-default}}}
       FI_CH_USERNAME: ${CH_USERNAME:-default}
-      FI_CH_PASSWORD: ${CH_PASSWORD:-}
+      FI_CH_PASSWORD: ${CH_PASSWORD:?run ./bin/install or set CH_PASSWORD}
       # Auth: collector validates API keys against Django's Postgres. Without
       # these it falls back to the baked-in default (postgres://user:password@db:5432/tfc),
       # whose host `db` doesn't exist here -> every trace 503s. Keep endpoint
@@ -1133,12 +1127,12 @@ services:
       FI_PG_WRITE_PORT: 5432
       FI_PG_WRITE_DATABASE: ${PG_DB:-futureagi}
       FI_PG_WRITE_USER: ${PG_USER:-futureagi}
-      FI_PG_WRITE_PASSWORD: ${PG_PASSWORD:-futureagi}
+      FI_PG_WRITE_PASSWORD: ${PG_PASSWORD:?run ./bin/install or set PG_PASSWORD}
       FI_PG_READ_HOST: postgres
       FI_PG_READ_PORT: 5432
       FI_PG_READ_DATABASE: ${PG_DB:-futureagi}
       FI_PG_READ_USER: ${PG_USER:-futureagi}
-      FI_PG_READ_PASSWORD: ${PG_PASSWORD:-futureagi}
+      FI_PG_READ_PASSWORD: ${PG_PASSWORD:?run ./bin/install or set PG_PASSWORD}
       # Standard pgx/libpq TLS options. Mount any referenced certificates
       # read-only in a deployment override; remote databases need verify-full.
       PGSSLMODE: ${PGSSLMODE:-prefer}
@@ -1146,11 +1140,12 @@ services:
       PGSSLCERT: ${PGSSLCERT:-}
       PGSSLKEY: ${PGSSLKEY:-}
       FI_AUTH_REDIS_ADDR: redis:6379
+      FI_AUTH_REDIS_PASSWORD: ${REDIS_PASSWORD:?run ./bin/install or set REDIS_PASSWORD}
       # Match the backend deployment; usage emission cannot disable billing.
       EE_LICENSE_KEY: ${EE_LICENSE_KEY:-}
       CLOUD_DEPLOYMENT: ${CLOUD_DEPLOYMENT:-}
       # Verifies stored API secrets: the backend's value (x-backend-env).
-      FI_API_SECRET_PEPPER: ${FI_API_SECRET_PEPPER:-local-dev-only-api-secret-pepper-replace-me}
+      FI_API_SECRET_PEPPER: ${FI_API_SECRET_PEPPER:?run ./bin/install or set FI_API_SECRET_PEPPER}
       FI_API_SECRET_PEPPERS_RETIRED: ${FI_API_SECRET_PEPPERS_RETIRED:-}
       # Decrypts stored OTLP forwarding headers: the backend's value (x-backend-env).
       INTEGRATION_ENCRYPTION_KEY: ${INTEGRATION_ENCRYPTION_KEY:-}
@@ -1159,9 +1154,9 @@ services:
       FI_MEDIA_OFFLOAD_URL: ${FI_MEDIA_OFFLOAD_URL:-http://backend:80}
       FI_MEDIA_OFFLOAD_TIMEOUT: ${FI_MEDIA_OFFLOAD_TIMEOUT:-10s}
       FI_MEDIA_OFFLOAD_BUDGET: ${FI_MEDIA_OFFLOAD_BUDGET:-5s}
-      FI_COLLECTOR_MEDIA_SECRET: ${FI_COLLECTOR_MEDIA_SECRET:-local-dev-only-collector-media-secret-replace-me}
+      FI_COLLECTOR_MEDIA_SECRET: ${FI_COLLECTOR_MEDIA_SECRET:?run ./bin/install or set FI_COLLECTOR_MEDIA_SECRET}
       # Billing usage events: only Future AGI Cloud drains usage:events.
-      ENV_TYPE: ${ENV_TYPE:-local}
+      ENV_TYPE: ${ENV_TYPE:-production}
       USAGE_EVENTS_ENABLED: ${USAGE_EVENTS_ENABLED:-false}
       FI_GRPC_ADDR: ":4317"
       # OTLP/HTTP receiver — needed by browser SDKs + lightweight clients.
@@ -1204,7 +1199,7 @@ services:
       FI_OBSERVED_CATALOG_CH_URL: http://clickhouse:8123
       FI_OBSERVED_CATALOG_CH_DATABASE: ${PROPERTY_CATALOG_DATABASE:-property_catalog}
       FI_OBSERVED_CATALOG_CH_USERNAME: observed_catalog_writer
-      FI_OBSERVED_CATALOG_CH_PASSWORD: ${PROPERTY_CATALOG_CONSUMER_PASSWORD:-oss-observed-writer-local-only}
+      FI_OBSERVED_CATALOG_CH_PASSWORD: ${PROPERTY_CATALOG_CONSUMER_PASSWORD:?run ./bin/install or set PROPERTY_CATALOG_CONSUMER_PASSWORD}
       FI_OBSERVED_CATALOG_KAFKA_BROKERS: property-catalog-kafka:9092
       FI_OBSERVED_CATALOG_KAFKA_TOPIC: ${OBSERVED_CATALOG_KAFKA_TOPIC:-futureagi.observed-attributes.v1}
       FI_OBSERVED_CATALOG_KAFKA_GROUP: ${OBSERVED_CATALOG_KAFKA_GROUP:-futureagi.observed-attributes.consumer.v1}
@@ -1225,13 +1220,20 @@ services:
 
   redis:
     image: redis:7-alpine
-    command: redis-server --appendonly yes
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --requirepass
+      - ${REDIS_PASSWORD:?run ./bin/install or set REDIS_PASSWORD}
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?run ./bin/install or set REDIS_PASSWORD}
     ports:
       - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     volumes:
       - redis-data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD", "redis-cli", "--no-auth-warning", "ping"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -1247,7 +1249,7 @@ services:
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-futureagi}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-futureagi}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?run ./bin/install or set MINIO_ROOT_PASSWORD}
     ports:
       - "127.0.0.1:${MINIO_API_PORT:-9005}:9000"
       - "127.0.0.1:${MINIO_CONSOLE_PORT:-9006}:9001"
@@ -1270,7 +1272,7 @@ services:
       DB: postgres12
       DB_PORT: 5432
       POSTGRES_USER: ${PG_USER:-futureagi}
-      POSTGRES_PWD: ${PG_PASSWORD:-futureagi}
+      POSTGRES_PWD: ${PG_PASSWORD:?run ./bin/install or set PG_PASSWORD}
       POSTGRES_SEEDS: postgres
       DBNAME: ${PG_DB:-futureagi}
       ENABLE_ES: "false"
@@ -1321,19 +1323,19 @@ services:
   #
   # Required by the default application, not an optional profile. Mirrors are
   # installed after PG/native schema; CDC readiness gates the backend/workers.
-  # PeerDB UI → http://localhost:3001 (creds: peerdb / peerdb)
+  # PeerDB UI (profile: peerdb) → http://localhost:3001 (set PEERDB_UI_PASSWORD in .env)
   # ==========================================================================
 
   peerdb-catalog:
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_USER: ${PEERDB_CATALOG_USER:-postgres}
+      POSTGRES_PASSWORD: ${PEERDB_CATALOG_PASSWORD:?run ./bin/install --distributed or set PEERDB_CATALOG_PASSWORD}
       POSTGRES_DB: postgres
     volumes:
       - peerdb-catalog-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "postgres"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-postgres}"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -1344,8 +1346,8 @@ services:
     environment:
       DB: postgres12
       DB_PORT: 5432
-      POSTGRES_USER: postgres
-      POSTGRES_PWD: postgres
+      POSTGRES_USER: ${PEERDB_CATALOG_USER:-postgres}
+      POSTGRES_PWD: ${PEERDB_CATALOG_PASSWORD:?run ./bin/install --distributed or set PEERDB_CATALOG_PASSWORD}
       POSTGRES_SEEDS: peerdb-catalog
       DYNAMIC_CONFIG_FILE_PATH: config/dynamicconfig/development-sql.yaml
     volumes:
@@ -1365,8 +1367,8 @@ services:
     # Same frozen MinIO build as the minio service.
     image: ghcr.io/coollabsio/minio:RELEASE.2025-10-15T17-29-55Z@sha256:69b55a1c1c5dc285ce04db96689f5b2102317fc77a50680a1874ca6efd1c87f9
     environment:
-      MINIO_ROOT_USER: _peerdb_minioadmin
-      MINIO_ROOT_PASSWORD: _peerdb_minioadmin
+      MINIO_ROOT_USER: ${PEERDB_MINIO_ROOT_USER:-peerdb_minio}
+      MINIO_ROOT_PASSWORD: ${PEERDB_MINIO_ROOT_PASSWORD:?run ./bin/install --distributed or set PEERDB_MINIO_ROOT_PASSWORD}
     volumes:
       - peerdb-minio-data:/data
     entrypoint: ["/bin/sh", "-ec"]
@@ -1376,7 +1378,7 @@ services:
         server_pid=$$!
         trap 'kill "$${server_pid}"; wait "$${server_pid}"' TERM INT
         attempt=0
-        until mc alias set myminiopeerdb http://localhost:9000 _peerdb_minioadmin _peerdb_minioadmin; do
+        until mc alias set myminiopeerdb http://localhost:9000 "$${MINIO_ROOT_USER}" "$${MINIO_ROOT_PASSWORD}"; do
           kill -0 "$${server_pid}"
           attempt=$$((attempt + 1))
           [ "$${attempt}" -lt 60 ] || exit 1
@@ -1399,7 +1401,7 @@ services:
     image: ghcr.io/peerdb-io/flow-api:stable-v0.36.9@sha256:0dc5710227823ab04504f884be9e963bf04f7f267e7f577fc5e66fa9760414d7
     environment:
       <<: [*peerdb-catalog, *peerdb-flow-env, *peerdb-minio-env]
-      PEERDB_ALLOWED_TARGETS:
+      PEERDB_ALLOWED_TARGETS: ${PEERDB_ALLOWED_TARGETS:-clickhouse}
     # The pinned image includes BusyBox wget. GET /v1/version traverses the
     # HTTP gateway and RPC handler; this is API availability, not CDC readiness.
     healthcheck:
@@ -1454,7 +1456,7 @@ services:
     stop_signal: SIGINT
     environment:
       <<: *peerdb-catalog
-      PEERDB_PASSWORD: peerdb
+      PEERDB_PASSWORD: ${PEERDB_SERVER_PASSWORD:?run ./bin/install --distributed or set PEERDB_SERVER_PASSWORD}
       PEERDB_FLOW_SERVER_ADDRESS: grpc://peerdb-flow-api:8112
       RUST_LOG: info
     ports:
@@ -1470,10 +1472,10 @@ services:
     environment:
       <<: *peerdb-catalog
       PEERDB_FLOW_SERVER_HTTP: http://peerdb-flow-api:8113
-      NEXTAUTH_SECRET: ${PEERDB_UI_NEXTAUTH_SECRET:-peerdb-local-dev}
-      PEERDB_PASSWORD: ${PEERDB_UI_PASSWORD:-}
+      NEXTAUTH_SECRET: ${PEERDB_UI_NEXTAUTH_SECRET:?run ./bin/install --distributed or set PEERDB_UI_NEXTAUTH_SECRET}
+      PEERDB_PASSWORD: ${PEERDB_UI_PASSWORD:?run ./bin/install --distributed or set PEERDB_UI_PASSWORD}
       NEXTAUTH_URL: http://localhost:${PEERDB_UI_PORT:-3001}
-      PEERDB_ALLOWED_TARGETS:
+      PEERDB_ALLOWED_TARGETS: ${PEERDB_ALLOWED_TARGETS:-clickhouse}
       PEERDB_CLICKHOUSE_ALLOWED_DOMAINS:
     ports:
       - "${PEERDB_BIND:-127.0.0.1}:${PEERDB_UI_PORT:-3001}:3000"
@@ -1503,12 +1505,12 @@ services:
       SRC_PG_HOST: postgres
       SRC_PG_PORT: 5432
       SRC_PG_USER: ${PG_USER:-futureagi}
-      SRC_PG_PASSWORD: ${PG_PASSWORD:-futureagi}
+      SRC_PG_PASSWORD: ${PG_PASSWORD:?run ./bin/install or set PG_PASSWORD}
       SRC_PG_DB: ${PG_DB:-futureagi}
       DST_CH_HOST: clickhouse
       DST_CH_PORT: 9000
       DST_CH_USER: ${CH_USERNAME:-default}
-      DST_CH_PASSWORD: ${CH_PASSWORD:-}
+      DST_CH_PASSWORD: ${CH_PASSWORD:?run ./bin/install or set CH_PASSWORD}
       DST_CH_DB: ${CH_DATABASE:-default}
     depends_on:
       postgres-schema-bootstrap:

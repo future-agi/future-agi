@@ -5,6 +5,7 @@ import binascii
 import hashlib
 import hmac
 import json
+import os
 import secrets
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
@@ -12,6 +13,17 @@ from urllib.parse import urlsplit
 from cryptography.fernet import Fernet
 from django.conf import settings
 from django.contrib.auth.hashers import check_password, make_password
+from django.core.exceptions import ImproperlyConfigured
+
+# Published/default SECRET_KEY literals that must never sign or verify MCP
+# OAuth bearer or refresh tokens.
+_PUBLISHED_DEFAULT_SECRET_KEYS = frozenset(
+    {
+        "local-dev-only-not-for-production-replace-me",
+        "django-insecure-<default-SECRET_KEY-replace-in-production>",
+    }
+)
+_MCP_OAUTH_KEY_DOMAIN = b"futureagi/mcp-oauth-token/v2"
 
 # Private-use URI schemes (RFC 8252 section 7.1) that MCP clients register as
 # OAuth redirect URIs. Any other non-http(s) scheme is refused. Compared in
@@ -72,14 +84,64 @@ def is_allowed_redirect_uri(uri) -> bool:
 
 
 def _get_fernet():
-    """Get Fernet instance using Django SECRET_KEY (same approach as accounts/authentication.py)."""
-    secret_key = settings.SECRET_KEY
+    """Get Fernet instance for MCP OAuth tokens.
+
+    Prefers a dedicated ``MCP_OAUTH_TOKEN_SECRET`` when configured; otherwise
+    derives a domain-separated key from ``SECRET_KEY`` (mixed with
+    non-ephemeral ``INTEGRATION_ENCRYPTION_KEY`` when available). Refuses unset
+    or known published default ``SECRET_KEY`` values unconditionally so offline
+    token forging with published repository defaults can never succeed.
+    """
+    dedicated = (
+        getattr(settings, "MCP_OAUTH_TOKEN_SECRET", None)
+        or os.environ.get("MCP_OAUTH_TOKEN_SECRET", "")
+        or ""
+    )
+    if isinstance(dedicated, bytes):
+        dedicated_str = dedicated.decode("utf-8", errors="replace").strip()
+        dedicated_bytes = dedicated.strip()
+    else:
+        dedicated_str = str(dedicated).strip()
+        dedicated_bytes = dedicated_str.encode("utf-8")
+
+    if dedicated_str:
+        if dedicated_str in _PUBLISHED_DEFAULT_SECRET_KEYS:
+            raise ImproperlyConfigured(
+                "MCP_OAUTH_TOKEN_SECRET cannot be a published default secret."
+            )
+        derived = hmac.new(
+            dedicated_bytes, _MCP_OAUTH_KEY_DOMAIN, hashlib.sha256
+        ).digest()
+        return Fernet(base64.urlsafe_b64encode(derived))
+
+    secret_key = getattr(settings, "SECRET_KEY", "") or ""
     if isinstance(secret_key, bytes):
+        secret_key_str = secret_key.decode("utf-8", errors="replace").strip()
         secret_key_bytes = secret_key
     else:
-        secret_key_bytes = secret_key.encode()
-    key = base64.b64encode(hashlib.sha256(secret_key_bytes).digest())
-    return Fernet(key)
+        secret_key_str = str(secret_key).strip()
+        secret_key_bytes = secret_key_str.encode("utf-8")
+
+    if not secret_key_str or secret_key_str in _PUBLISHED_DEFAULT_SECRET_KEYS:
+        raise ImproperlyConfigured(
+            "MCP OAuth refuses to sign or verify tokens with an unset or "
+            "published default SECRET_KEY."
+        )
+
+    ikm = _MCP_OAUTH_KEY_DOMAIN
+    integration_key = getattr(settings, "INTEGRATION_ENCRYPTION_KEY", "") or ""
+    if integration_key and not getattr(
+        settings, "INTEGRATION_ENCRYPTION_KEY_EPHEMERAL", False
+    ):
+        ikm_bytes = (
+            integration_key
+            if isinstance(integration_key, bytes)
+            else str(integration_key).encode("utf-8")
+        )
+        ikm = _MCP_OAUTH_KEY_DOMAIN + b"\x00" + ikm_bytes
+
+    derived = hmac.new(secret_key_bytes, ikm, hashlib.sha256).digest()
+    return Fernet(base64.urlsafe_b64encode(derived))
 
 
 def generate_authorization_code() -> str:

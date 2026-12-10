@@ -13,7 +13,7 @@
  *   metered rates live in the "All usage rates" drawer.
  */
 
-import React, { useState, useCallback, useEffect } from "react";
+import React, { useState, useCallback, useEffect, useMemo } from "react";
 import PropTypes from "prop-types";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -65,11 +65,16 @@ import { canonicalEntries } from "src/utils/utils";
 
 import HostedSandboxesPricingSection from "./HostedSandboxesPricingSection";
 import {
+  LEGACY_PLAN_MAP,
   PLAN_ALIAS_MAP,
   PLAN_RANK,
   UNIFIED_COMPARISON_GROUPS,
 } from "./constants";
-import { UNIFIED_PLANS, UNIFIED_PLAN_LIST } from "./hostedSandboxPricing";
+import {
+  UNIFIED_PLANS,
+  UNIFIED_PLAN_LIST,
+  resolveCatalogPlans,
+} from "./hostedSandboxPricing";
 import { resolveSecurityPack } from "./securityPack";
 import AddOnsSection, { AddOnDialog } from "./AddOnsSection";
 import CustomContractAndCreditsCard from "src/sections/settings/BillingV2/CustomContractAndCreditsCard";
@@ -168,7 +173,7 @@ function PlanCard({
   const rank = PLAN_RANK[plan.key] ?? 0;
   const isEnterprise = plan.key === "enterprise";
   const isRecommended = plan.key === "team";
-  const isUpgrade = rank > currentRank;
+  const isUpgrade = plan.key !== "developer" && rank > currentRank;
   const price = planPriceView(plan, annual);
 
   return (
@@ -572,6 +577,7 @@ UsageRatesDrawer.propTypes = {
 function PlanChangeDialog({
   target,
   annual,
+  plansByKey = UNIFIED_PLANS,
   currentPlanName,
   isUpgrade,
   hasSecurityPack,
@@ -579,7 +585,7 @@ function PlanChangeDialog({
   onClose,
   onConfirm,
 }) {
-  const plan = target ? UNIFIED_PLANS[target] : null;
+  const plan = target ? plansByKey[target] || UNIFIED_PLANS[target] : null;
   const price = plan ? planPriceView(plan, annual) : null;
   const verb = isUpgrade ? "Upgrade" : "Switch";
   const samePlan = Boolean(plan) && currentPlanName === plan.name;
@@ -659,6 +665,7 @@ function PlanChangeDialog({
 PlanChangeDialog.propTypes = {
   target: PropTypes.string,
   annual: PropTypes.bool,
+  plansByKey: PropTypes.object,
   currentPlanName: PropTypes.string,
   isUpgrade: PropTypes.bool,
   hasSecurityPack: PropTypes.bool,
@@ -669,10 +676,30 @@ PlanChangeDialog.propTypes = {
 
 // ── Header subtitle (API data only) ────────────────────────────────────────
 
-function PlanSubtitle({ data, hasSecurityPack }) {
-  const planKey = PLAN_ALIAS_MAP[data?.current_plan];
-  if (!planKey) return null;
-  const planName = UNIFIED_PLANS[planKey].name;
+function PlanSubtitle({
+  data,
+  hasSecurityPack,
+  plansByKey = UNIFIED_PLANS,
+  customContract,
+}) {
+  const rawPlan = data?.current_plan;
+  if (!rawPlan) return null;
+
+  const v2Key = PLAN_ALIAS_MAP[rawPlan];
+  const legacyPlan = LEGACY_PLAN_MAP[rawPlan];
+  let planName = null;
+  if (v2Key) {
+    planName = (plansByKey[v2Key] || UNIFIED_PLANS[v2Key]).name;
+  } else if (legacyPlan) {
+    planName = legacyPlan.name;
+  } else if (customContract?.plan_display_name) {
+    planName = customContract.plan_display_name;
+  } else if (data?.plan_display_name) {
+    planName = data.plan_display_name;
+  } else {
+    planName = String(rawPlan);
+  }
+
   const endsOn =
     data?.pending_cancel === true ? formatApiDate(data?.cancel_at) : null;
   const contractEnds = endsOn
@@ -696,6 +723,142 @@ function PlanSubtitle({ data, hasSecurityPack }) {
 PlanSubtitle.propTypes = {
   data: PropTypes.object,
   hasSecurityPack: PropTypes.bool,
+  plansByKey: PropTypes.object,
+  customContract: PropTypes.object,
+};
+
+// ── Legacy plan notice (shown only for legacy PAYG / Boost / Scale orgs) ──
+
+function LegacyPlanBanner({
+  legacyPlan,
+  pendingCancel,
+  cancelAt,
+  onMigrate,
+  onCancelLegacy,
+  onReinstateLegacy,
+  onDowngradeDeveloper,
+  reinstating,
+}) {
+  const endsOn = pendingCancel === true ? formatApiDate(cancelAt) : null;
+  return (
+    <Section
+      variant="panel"
+      data-testid="legacy-plan-banner"
+      sx={{
+        mb: 3,
+        p: 2.5,
+        borderRadius: "10px",
+        border: "1px solid",
+        borderColor: "divider",
+      }}
+    >
+      <Stack
+        direction={{ xs: "column", md: "row" }}
+        alignItems={{ xs: "flex-start", md: "center" }}
+        justifyContent="space-between"
+        spacing={2}
+      >
+        <Box sx={{ minWidth: 0 }}>
+          <Stack
+            direction="row"
+            alignItems="center"
+            spacing={1}
+            flexWrap="wrap"
+            useFlexGap
+            mb={0.5}
+          >
+            <Typography variant="subtitle2" fontWeight={600}>
+              {legacyPlan.name}
+            </Typography>
+            <Chip
+              size="small"
+              variant="outlined"
+              color={pendingCancel ? "warning" : "default"}
+              label={
+                endsOn
+                  ? `Cancels ${endsOn}`
+                  : pendingCancel
+                    ? "Cancellation scheduled"
+                    : "Legacy plan"
+              }
+            />
+          </Stack>
+          <Typography variant="body2" color="text.secondary">
+            {legacyPlan.description}
+          </Typography>
+        </Box>
+
+        <Stack
+          direction="row"
+          spacing={1}
+          flexWrap="wrap"
+          useFlexGap
+          sx={{ flexShrink: 0 }}
+        >
+          <Button
+            size="small"
+            variant="contained"
+            onClick={() => onMigrate("team")}
+          >
+            Migrate to Team
+          </Button>
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={() => onMigrate("business")}
+          >
+            Migrate to Business
+          </Button>
+          {legacyPlan.hasAddonCancel ? (
+            pendingCancel ? (
+              <Button
+                size="small"
+                variant="text"
+                disabled={reinstating}
+                onClick={onReinstateLegacy}
+              >
+                Keep legacy plan
+              </Button>
+            ) : (
+              <Button
+                size="small"
+                color="error"
+                variant="text"
+                onClick={onCancelLegacy}
+              >
+                Cancel legacy plan
+              </Button>
+            )
+          ) : (
+            <Button
+              size="small"
+              color="error"
+              variant="text"
+              onClick={onDowngradeDeveloper}
+            >
+              Downgrade to Developer
+            </Button>
+          )}
+        </Stack>
+      </Stack>
+    </Section>
+  );
+}
+
+LegacyPlanBanner.propTypes = {
+  legacyPlan: PropTypes.shape({
+    key: PropTypes.string.isRequired,
+    name: PropTypes.string.isRequired,
+    description: PropTypes.string.isRequired,
+    hasAddonCancel: PropTypes.bool.isRequired,
+  }).isRequired,
+  pendingCancel: PropTypes.bool,
+  cancelAt: PropTypes.string,
+  onMigrate: PropTypes.func.isRequired,
+  onCancelLegacy: PropTypes.func.isRequired,
+  onReinstateLegacy: PropTypes.func.isRequired,
+  onDowngradeDeveloper: PropTypes.func.isRequired,
+  reinstating: PropTypes.bool,
 };
 
 // ── Main page ──────────────────────────────────────────────────────────────
@@ -706,6 +869,7 @@ export default function PricingPage() {
   const [addonRequest, setAddonRequest] = useState(null);
   const [planTarget, setPlanTarget] = useState(null);
   const [downgradeOpen, setDowngradeOpen] = useState(false);
+  const [legacyCancelOpen, setLegacyCancelOpen] = useState(false);
   const [ratesOpen, setRatesOpen] = useState(false);
   const queryClient = useQueryClient();
 
@@ -800,7 +964,7 @@ export default function PricingPage() {
       ),
     onSuccess: (_, { addon, action }) => {
       const name =
-        addon === "security_pack" ? "Security Pack" : "Dedicated Warm Pool";
+        addon === "security_pack" ? "Security Pack" : "Sandbox Burst Pack";
       enqueueSnackbar(action === "add" ? `${name} added` : `${name} removed`, {
         variant: "success",
       });
@@ -809,13 +973,51 @@ export default function PricingPage() {
     },
     onError: (err, { addon }) => {
       const name =
-        addon === "security_pack" ? "Security Pack" : "Dedicated Warm Pool";
+        addon === "security_pack" ? "Security Pack" : "Sandbox Burst Pack";
       const reason = err?.response?.data?.result ?? err?.result;
       enqueueSnackbar(
         typeof reason === "string" ? reason : `Failed to update ${name}`,
         { variant: "error" },
       );
       setAddonRequest(null);
+    },
+  });
+
+  const legacyCancelMutation = useMutation({
+    mutationFn: () => axios.post(endpoints.settings.v2.removeAddon, {}),
+    onSuccess: () => {
+      enqueueSnackbar("Legacy plan scheduled for cancellation at period end", {
+        variant: "success",
+      });
+      refreshBilling();
+      setLegacyCancelOpen(false);
+    },
+    onError: (err) => {
+      const reason = err?.response?.data?.result ?? err?.result;
+      enqueueSnackbar(
+        typeof reason === "string" ? reason : "Failed to cancel legacy plan",
+        { variant: "error" },
+      );
+      setLegacyCancelOpen(false);
+    },
+  });
+
+  const legacyReinstateMutation = useMutation({
+    mutationFn: () => axios.put(endpoints.settings.v2.reinstateAddon, {}),
+    onSuccess: () => {
+      enqueueSnackbar("Legacy plan cancellation reversed", {
+        variant: "success",
+      });
+      refreshBilling();
+    },
+    onError: (err) => {
+      const reason = err?.response?.data?.result ?? err?.result;
+      enqueueSnackbar(
+        typeof reason === "string"
+          ? reason
+          : "Failed to reinstate legacy plan",
+        { variant: "error" },
+      );
     },
   });
 
@@ -840,6 +1042,11 @@ export default function PricingPage() {
       setPlanTarget(planKey);
     }
   }, []);
+
+  const { plansByKey, planList } = useMemo(
+    () => resolveCatalogPlans(data?.pricing_v2),
+    [data?.pricing_v2],
+  );
 
   if (isLoading) {
     return (
@@ -887,11 +1094,22 @@ export default function PricingPage() {
     data?.custom_contract ?? customBilling?.custom_contract ?? null;
   const scopedCredits =
     data?.scoped_credits ?? customBilling?.scoped_credits ?? null;
-  const normalizedPlan = PLAN_ALIAS_MAP[data?.current_plan] || "developer";
+  const rawCurrentPlan = data?.current_plan || null;
+  const legacyPlan = rawCurrentPlan
+    ? LEGACY_PLAN_MAP[rawCurrentPlan] || null
+    : null;
+  const normalizedPlan = rawCurrentPlan
+    ? PLAN_ALIAS_MAP[rawCurrentPlan] || null
+    : null;
   const isCustomOrStartupPlan = Boolean(
-    customContract && !PLAN_ALIAS_MAP[data?.current_plan],
+    customContract && !normalizedPlan,
   );
-  const currentRank = PLAN_RANK[normalizedPlan] ?? 0;
+  const currentRank = normalizedPlan ? (PLAN_RANK[normalizedPlan] ?? -1) : -1;
+  const currentPlanLabel =
+    legacyPlan?.name ||
+    (normalizedPlan
+      ? (plansByKey[normalizedPlan] || UNIFIED_PLANS[normalizedPlan]).name
+      : customContract?.plan_display_name || data?.plan_display_name || "");
   const hasSecurityPack = resolveSecurityPack({
     plan: data?.current_plan,
     plansData: data,
@@ -923,7 +1141,12 @@ export default function PricingPage() {
       <PageHeader
         title={PAGE_TITLE}
         description={
-          <PlanSubtitle data={data} hasSecurityPack={hasSecurityPack} />
+          <PlanSubtitle
+            data={data}
+            hasSecurityPack={hasSecurityPack}
+            plansByKey={plansByKey}
+            customContract={customContract}
+          />
         }
         actions={
           planChangeLocked ? null : (
@@ -967,6 +1190,19 @@ export default function PricingPage() {
         compact
       />
 
+      {legacyPlan && !planChangeLocked && (
+        <LegacyPlanBanner
+          legacyPlan={legacyPlan}
+          pendingCancel={data?.pending_cancel}
+          cancelAt={data?.cancel_at}
+          onMigrate={handleSelectPlan}
+          onCancelLegacy={() => setLegacyCancelOpen(true)}
+          onReinstateLegacy={() => legacyReinstateMutation.mutate()}
+          onDowngradeDeveloper={() => setDowngradeOpen(true)}
+          reinstating={legacyReinstateMutation.isPending}
+        />
+      )}
+
       {planChangeLocked && (
         <Stack spacing={3}>
           {planChangeLockedReason && (
@@ -977,6 +1213,7 @@ export default function PricingPage() {
               plan={normalizedPlan}
               securityPackActive={hasSecurityPack}
               warmPools={warmPools}
+              pricingV2={data?.pricing_v2}
               onRequest={setAddonRequest}
             />
           )}
@@ -998,16 +1235,20 @@ export default function PricingPage() {
               alignItems: "stretch",
             }}
           >
-            {UNIFIED_PLAN_LIST.map((plan) => (
+            {planList.map((plan) => (
               <PlanCard
                 key={plan.key}
                 plan={plan}
                 annual={showAnnual}
-                isCurrent={!isCustomOrStartupPlan && normalizedPlan === plan.key}
+                isCurrent={
+                  !isCustomOrStartupPlan &&
+                  Boolean(normalizedPlan) &&
+                  normalizedPlan === plan.key
+                }
                 intervalDiffers={
                   !isCustomOrStartupPlan &&
+                  Boolean(normalizedPlan) &&
                   normalizedPlan === plan.key &&
-                  PLAN_ALIAS_MAP[data?.current_plan] !== undefined &&
                   plan.key !== "developer" &&
                   plan.key !== "enterprise" &&
                   showAnnual !== storedAnnual
@@ -1022,6 +1263,7 @@ export default function PricingPage() {
             plan={normalizedPlan}
             securityPackActive={hasSecurityPack}
             warmPools={warmPools}
+            pricingV2={data?.pricing_v2}
             onRequest={setAddonRequest}
           />
 
@@ -1085,12 +1327,9 @@ export default function PricingPage() {
       <PlanChangeDialog
         target={planTarget}
         annual={showAnnual}
-        currentPlanName={
-          PLAN_ALIAS_MAP[data?.current_plan]
-            ? UNIFIED_PLANS[normalizedPlan].name
-            : ""
-        }
-        isUpgrade={(PLAN_RANK[planTarget] ?? 0) > currentRank}
+        plansByKey={plansByKey}
+        currentPlanName={currentPlanLabel}
+        isUpgrade={planTarget !== "developer" && (PLAN_RANK[planTarget] ?? 0) > currentRank}
         hasSecurityPack={hasSecurityPack}
         // Stay busy while the browser navigates to checkout so a second
         // click can't open a second checkout session.
@@ -1110,10 +1349,32 @@ export default function PricingPage() {
         request={addonRequest}
         plan={normalizedPlan}
         warmPools={warmPools}
+        pricingV2={data?.pricing_v2}
         loading={addonMutation.isPending}
         onClose={() => setAddonRequest(null)}
         onConfirm={() => addonRequest && addonMutation.mutate(addonRequest)}
       />
+
+      {legacyPlan && (
+        <CustomDialog
+          open={legacyCancelOpen}
+          onClose={() => setLegacyCancelOpen(false)}
+          title={`Cancel ${legacyPlan.name}?`}
+          actionButton="Confirm cancellation"
+          color="error"
+          onClickAction={() => legacyCancelMutation.mutate()}
+          loading={legacyCancelMutation.isPending}
+          preTitleIcon="solar:danger-triangle-linear"
+        >
+          <DialogContent sx={{ px: 0 }} data-testid="legacy-cancel-dialog">
+            <Typography variant="body2" color="text.secondary">
+              Your {legacyPlan.name} add-on will stay active through the end of
+              your current billing period and will not renew. You can migrate to
+              Team or Business at any time.
+            </Typography>
+          </DialogContent>
+        </CustomDialog>
+      )}
 
       <ConfirmDowngrade
         open={downgradeOpen}

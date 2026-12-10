@@ -1,12 +1,23 @@
+import structlog
 from django.contrib import admin, messages
 from django.contrib.auth.admin import UserAdmin
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import Q
-from django.http import HttpResponseNotAllowed, HttpResponseRedirect, JsonResponse
+from django.http import (
+    HttpResponseBadRequest,
+    HttpResponseForbidden,
+    HttpResponseNotAllowed,
+    HttpResponseRedirect,
+    JsonResponse,
+)
 from django.template.response import TemplateResponse
 from django.urls import path
 from django.utils import timezone
+from django.utils.decorators import method_decorator
 from django.utils.html import format_html, format_html_join
+from django.views.decorators.csrf import csrf_protect
+
+logger = structlog.get_logger(__name__)
 
 from accounts.api_key_revocation import publish_key_revocation
 from accounts.models.auth_token import AuthToken
@@ -554,26 +565,25 @@ class BlockedKeyProxy(User):
 admin.site.register(BlockedKeyProxy, BlockedKeysAdmin)
 
 
+MIN_SOS_REASON_LENGTH = 5
+
+
 def has_sos_access(user):
     """Whether `user` may start an SOS session.
 
-    The admin exists for SOS support work, so staff status is the grant: any
-    non-superuser staff account sees the SOS page and nothing else. Superusers
-    keep the full admin.
+    Strictly restricted to active superusers (never plain `is_staff`).
     """
-    return bool(user.is_authenticated and user.is_active and user.is_staff)
+    return bool(user.is_authenticated and user.is_active and user.is_superuser)
 
 
 class SOSLoginAdmin(admin.ModelAdmin):
     """Custom admin view to start an SOS (support impersonation) session.
 
-    Search for an active user and mint them a token pair, then hand off to the
-    frontend's /sos route which stores the tokens and flips on SOS Mode. It is
-    gated on the operator's own admin session, so the operator is identifiable
-    and the handoff is audit-logged.
-
-    Access requires an active staff account (`is_staff`) — see `has_sos_access`.
-    Superusers qualify, since Django's admin already grants them staff status.
+    Search for an active non-superuser account and mint a one-time handoff code
+    to the frontend's /sos route. Strictly gated to active superusers, forbids
+    impersonating another superuser, requires an explicit reason, writes an
+    audit log entry on every attempt, and enforces CSRF + POST-only on minting
+    endpoints.
     """
 
     RESULT_LIMIT = 50
@@ -587,26 +597,26 @@ class SOSLoginAdmin(admin.ModelAdmin):
             ),
             path(
                 "login/",
-                self.admin_site.admin_view(self.start_sos_session_view),
+                csrf_protect(self.admin_site.admin_view(self.start_sos_session_view)),
                 name="accounts_sosloginproxy_login",
             ),
             path(
                 "copy-link/",
-                self.admin_site.admin_view(self.copy_sos_link_view),
+                csrf_protect(self.admin_site.admin_view(self.copy_sos_link_view)),
                 name="accounts_sosloginproxy_copy_link",
             ),
         ]
 
     def sos_login_view(self, request):
         if not has_sos_access(request.user):
-            raise PermissionDenied("SOS login requires staff access.")
+            raise PermissionDenied("SOS login requires superuser access.")
 
         query = request.GET.get("q", "").strip()
         users, total_count = [], 0
 
         if query:
             matches = (
-                User.objects.filter(is_active=True)
+                User.objects.filter(is_active=True, is_superuser=False)
                 .filter(
                     Q(email__icontains=query)
                     | Q(name__icontains=query)
@@ -632,46 +642,132 @@ class SOSLoginAdmin(admin.ModelAdmin):
         }
         return TemplateResponse(request, "admin/sos_login.html", context)
 
+    def _record_admin_audit_entry(self, request, target, reason: str, source: str):
+        """Emit structured audit log and best-effort Django Admin LogEntry."""
+        logger.warning(
+            "sos_impersonation_audit",
+            operator_id=str(getattr(request.user, "id", None)),
+            operator_email=getattr(request.user, "email", None),
+            target_user_id=str(target.id),
+            target_email=target.email,
+            target_organization=getattr(target.organization, "name", None),
+            reason=reason,
+            source=source,
+            remote_addr=request.META.get("REMOTE_ADDR"),
+        )
+        try:
+            from django.contrib.admin.models import CHANGE, LogEntry
+            from django.contrib.contenttypes.models import ContentType
+
+            LogEntry.objects.create(
+                user_id=request.user.pk,
+                content_type_id=ContentType.objects.get_for_model(User).pk,
+                object_id=str(target.pk),
+                object_repr=str(target.email)[:200],
+                action_flag=CHANGE,
+                change_message=f"SOS impersonation ({source}): {reason}"[:500],
+            )
+        except Exception:
+            # Structured audit log above is authoritative; do not fail if
+            # django_admin_log is unavailable in unit/non-DB contexts.
+            pass
+
+    def _authorize_and_build_sos_url(self, request, user_id: str, reason: str, source: str):
+        """Validate superuser gate, non-superuser target, reason, and audit log.
+
+        Returns ``(url, error_message, error_status)``.
+        """
+        if not has_sos_access(request.user):
+            logger.warning(
+                "sos_impersonation_denied",
+                denial_reason="superuser_required",
+                operator_id=str(getattr(request.user, "id", None)),
+                operator_email=getattr(request.user, "email", None),
+                target_user_id=str(user_id or ""),
+                source=source,
+            )
+            return None, "SOS login requires superuser access.", 403
+
+        cleaned_reason = (reason or "").strip()
+        if len(cleaned_reason) < MIN_SOS_REASON_LENGTH:
+            logger.warning(
+                "sos_impersonation_denied",
+                denial_reason="missing_reason",
+                operator_id=str(getattr(request.user, "id", None)),
+                operator_email=getattr(request.user, "email", None),
+                target_user_id=str(user_id or ""),
+                source=source,
+            )
+            return (
+                None,
+                f"An explicit reason (at least {MIN_SOS_REASON_LENGTH} characters) is required for SOS impersonation.",
+                400,
+            )
+
+        try:
+            target = User.objects.select_related("organization").get(
+                id=user_id, is_active=True
+            )
+        except (User.DoesNotExist, ValidationError, ValueError):
+            return None, "Active user not found.", 400
+
+        if target.is_superuser:
+            logger.warning(
+                "sos_impersonation_denied",
+                denial_reason="target_is_superuser",
+                operator_id=str(getattr(request.user, "id", None)),
+                operator_email=getattr(request.user, "email", None),
+                target_user_id=str(target.id),
+                target_email=target.email,
+                reason=cleaned_reason,
+                source=source,
+            )
+            return None, "Superuser accounts cannot be impersonated via SOS.", 403
+
+        url, error = build_sos_handoff_url(
+            str(target.id), source=source, operator=request.user
+        )
+        if error:
+            return None, error, 400
+
+        self._record_admin_audit_entry(request, target, cleaned_reason, source)
+        return url, None, 200
+
     def _build_sos_url(self, request, user_id, source):
         """Delegate to the SOS service; returns (url, error_message)."""
         return build_sos_handoff_url(user_id, source=source, operator=request.user)
 
+    @method_decorator(csrf_protect)
     def start_sos_session_view(self, request):
         if request.method != "POST":
             return HttpResponseNotAllowed(["POST"])
 
-        if not has_sos_access(request.user):
-            self.message_user(
-                request,
-                "SOS login requires staff access.",
-                messages.ERROR,
-            )
-            return HttpResponseRedirect("../")
-
-        url, error = self._build_sos_url(
-            request, request.POST.get("user_id", ""), "django_admin"
+        url, error, status_code = self._authorize_and_build_sos_url(
+            request,
+            request.POST.get("user_id", ""),
+            request.POST.get("reason", ""),
+            "django_admin",
         )
         if error:
-            self.message_user(request, error, messages.ERROR)
-            return HttpResponseRedirect("../")
+            if status_code == 403:
+                return HttpResponseForbidden(error)
+            return HttpResponseBadRequest(error)
 
         return HttpResponseRedirect(url)
 
+    @method_decorator(csrf_protect)
     def copy_sos_link_view(self, request):
         if request.method != "POST":
             return HttpResponseNotAllowed(["POST"])
 
-        if not has_sos_access(request.user):
-            return JsonResponse(
-                {"error": "SOS login requires staff access."},
-                status=403,
-            )
-
-        url, error = self._build_sos_url(
-            request, request.POST.get("user_id", ""), "django_admin_copy_link"
+        url, error, status_code = self._authorize_and_build_sos_url(
+            request,
+            request.POST.get("user_id", ""),
+            request.POST.get("reason", ""),
+            "django_admin_copy_link",
         )
         if error:
-            return JsonResponse({"error": error}, status=400)
+            return JsonResponse({"error": error}, status=status_code)
 
         return JsonResponse({"url": url})
 
@@ -705,24 +801,14 @@ _original_get_app_list = admin.AdminSite.get_app_list
 
 
 def _sos_only_app_list(self, request, app_label=None):
-    """Restrict non-superusers to the SOS page.
+    """Restrict admin index visibility strictly to superusers.
 
-    Without this, "staff sees only SOS" holds only because such accounts happen
-    to carry no other model permissions. Filtering the index makes it a rule
-    rather than an accident. Direct URLs are already refused by each admin's own
-    permission checks.
+    Non-superuser staff accounts have no SOS access and receive no admin index
+    entries. Direct URLs are also refused by each admin's own permission checks.
     """
-    app_list = _original_get_app_list(self, request, app_label)
-    if request.user.is_superuser:
-        return app_list
-
-    for app in app_list:
-        app["models"] = [
-            model
-            for model in app["models"]
-            if model["object_name"] == SOSLoginProxy.__name__
-        ]
-    return [app for app in app_list if app["models"]]
+    if not getattr(request.user, "is_superuser", False):
+        return []
+    return _original_get_app_list(self, request, app_label)
 
 
 admin.AdminSite.get_app_list = _sos_only_app_list

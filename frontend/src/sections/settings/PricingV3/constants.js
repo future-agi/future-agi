@@ -9,11 +9,34 @@
 export const PLAN_ALIAS_MAP = Object.freeze({
   free: "developer",
   developer: "developer",
-  payg: "team",
   team: "team",
   business: "business",
   business_security: "business",
   enterprise: "enterprise",
+});
+
+export const LEGACY_PLAN_MAP = Object.freeze({
+  payg: Object.freeze({
+    key: "payg",
+    name: "Legacy PAYG",
+    description:
+      "You're on a legacy Pay-as-you-go plan. Migrate to Team or Business for Pricing V2 rates and monthly usage minimums.",
+    hasAddonCancel: false,
+  }),
+  boost: Object.freeze({
+    key: "boost",
+    name: "Legacy Boost",
+    description:
+      "You're on the legacy Boost plan. Migrate to Team or Business, or manage cancellation of your legacy add-on below.",
+    hasAddonCancel: true,
+  }),
+  scale: Object.freeze({
+    key: "scale",
+    name: "Legacy Scale",
+    description:
+      "You're on the legacy Scale plan. Migrate to Team or Business, or manage cancellation of your legacy add-on below.",
+    hasAddonCancel: true,
+  }),
 });
 
 export const PLAN_RANK = Object.freeze({
@@ -81,7 +104,7 @@ export const UNIFIED_COMPARISON_GROUPS = Object.freeze([
         values: Object.freeze(["1", "8", "32", "Custom"]),
       }),
       Object.freeze({
-        label: "Dedicated Warm Pool (50 always-warm <100ms microVMs)",
+        label: "Sandbox Burst Pack (+50 concurrent sandboxes)",
         values: Object.freeze(["—", "+$200/mo", "+$200/mo", "Custom"]),
       }),
       Object.freeze({

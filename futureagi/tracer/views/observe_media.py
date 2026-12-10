@@ -128,15 +128,24 @@ _STARTING_COLLECTOR_MEDIA_SECRET = "local-dev-only-collector-media-secret-replac
 
 
 def _collector_secret_problem(configured: str) -> str | None:
-    """Why a configured secret cannot be trusted outside a local install, or None."""
-    if os.environ.get("ENV_TYPE", "local").strip().lower() in ("local", "test"):
+    """Why a configured secret cannot be trusted, or None.
+
+    The published default literal is refused unconditionally whenever
+    ``ENV_TYPE != "test"`` (including ``local`` and unset ``ENV_TYPE``).
+    Outside ``local`` and ``test``, unset or short (<32 char) secrets are
+    also refused.
+    """
+    env_type = os.environ.get("ENV_TYPE", "production").strip().lower()
+    if env_type == "test":
+        return None
+    if configured == _STARTING_COLLECTOR_MEDIA_SECRET:
+        return "published_default"
+    if env_type == "local":
         return None
     if not configured:
         return "unset"
     if len(configured) < MIN_COLLECTOR_MEDIA_SECRET_LENGTH:
         return "too_short"
-    if configured == _STARTING_COLLECTOR_MEDIA_SECRET:
-        return "published_default"
     return None
 
 

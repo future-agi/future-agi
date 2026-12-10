@@ -29,6 +29,11 @@ os.environ.setdefault("FUTURE_AGI_TELEMETRY_URL", "http://127.0.0.1:9")
 # test run off production; an exported value still wins.
 os.environ.setdefault("FUTURE_AGI_LICENSE_URL", "http://127.0.0.1:9")
 
+# Mark test mode explicitly before importing base settings so published-secret
+# startup refusals (which apply whenever ENV_TYPE != "test") stay enforced
+# everywhere outside explicit test runs.
+os.environ.setdefault("ENV_TYPE", "test")
+
 from .settings import *  # noqa: F403,E402
 from .settings import INSTALLED_APPS  # noqa: E402
 

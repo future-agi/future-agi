@@ -32,6 +32,7 @@ vi.mock("src/utils/axios", () => ({
         upgradeToPayg: "/usage/v2/upgrade-to-payg/",
         addAddon: "/usage/v2/add-addon/",
         removeAddon: "/usage/v2/remove-addon/",
+        reinstateAddon: "/usage/v2/reinstate-addon/",
         downgradeToFree: "/usage/v2/downgrade-to-free/",
       },
     },
@@ -172,10 +173,13 @@ describe("PricingPage — Plans", () => {
       "+$250/mo",
     );
     expect(within(addons).getByTestId("burst-pack-card")).toHaveTextContent(
-      "Dedicated Warm Pool",
+      "Sandbox Burst Pack (+50 concurrent sandboxes)",
     );
     expect(within(addons).getByTestId("burst-pack-card")).toHaveTextContent(
-      "50 always-warm <100ms microVMs",
+      "Adds +50 concurrent sandboxes",
+    );
+    expect(within(addons).getByTestId("burst-pack-card")).not.toHaveTextContent(
+      /<100ms|always-warm|pinned regional/i,
     );
     expect(within(addons).getByTestId("burst-pack-card")).toHaveTextContent(
       "+$200/mo",
@@ -306,15 +310,125 @@ describe("PricingPage — Plans", () => {
     });
   });
 
-  it("maps legacy API plan aliases (free -> Developer, payg -> Team)", async () => {
+  it("renders Legacy PAYG explicitly without aliasing payg to Team", async () => {
     mockGet.mockResolvedValue(withPlan({ current_plan: "payg" }));
     const { default: PricingPage } = await import("../PricingPage");
     renderWithQuery(<PricingPage />);
 
-    const teamCard = await screen.findByTestId("unified-plan-card-team");
+    const banner = await screen.findByTestId("legacy-plan-banner");
+    expect(banner).toHaveTextContent("Legacy PAYG");
+    expect(screen.getByTestId("plan-subtitle")).toHaveTextContent(
+      "You're on Legacy PAYG",
+    );
+    // Team and Developer must NOT be falsely marked Current plan
+    const teamCard = screen.getByTestId("unified-plan-card-team");
+    const devCard = screen.getByTestId("unified-plan-card-developer");
     expect(
-      within(teamCard).getByRole("button", { name: "Current plan" }),
-    ).toBeDisabled();
+      within(teamCard).getByRole("button", { name: "Upgrade to Team" }),
+    ).toBeEnabled();
+    expect(
+      within(devCard).queryByRole("button", { name: "Current plan" }),
+    ).toBeNull();
+    // Migrate CTA opens the Team plan change dialog
+    fireEvent.click(within(banner).getByRole("button", { name: "Migrate to Team" }));
+    const dialog = await screen.findByTestId("plan-change-dialog");
+    expect(dialog).toHaveTextContent("Legacy PAYG → Team");
+  });
+
+  it("renders Legacy Boost and Legacy Scale with cancel and reinstate paths and never falls back to Developer", async () => {
+    mockGet.mockResolvedValue(withPlan({ current_plan: "boost" }));
+    const { default: PricingPage } = await import("../PricingPage");
+    renderWithQuery(<PricingPage />);
+
+    const banner = await screen.findByTestId("legacy-plan-banner");
+    expect(banner).toHaveTextContent("Legacy Boost");
+    expect(screen.getByTestId("plan-subtitle")).toHaveTextContent(
+      "You're on Legacy Boost",
+    );
+    const devCard = screen.getByTestId("unified-plan-card-developer");
+    expect(
+      within(devCard).queryByRole("button", { name: "Current plan" }),
+    ).toBeNull();
+
+    // Cancel legacy Boost add-on goes through confirmation dialog -> removeAddon
+    fireEvent.click(
+      within(banner).getByRole("button", { name: "Cancel legacy plan" }),
+    );
+    expect(await screen.findByTestId("legacy-cancel-dialog")).toHaveTextContent(
+      "Legacy Boost",
+    );
+    expect(mockPost).not.toHaveBeenCalled();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Confirm cancellation" }),
+    );
+    await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledWith("/usage/v2/remove-addon/", {});
+    });
+  });
+
+  it("never falls back an unknown plan key to Developer", async () => {
+    mockGet.mockResolvedValue(
+      withPlan({ current_plan: "legacy_enterprise_2024" }),
+    );
+    const { default: PricingPage } = await import("../PricingPage");
+    renderWithQuery(<PricingPage />);
+
+    const devCard = await screen.findByTestId("unified-plan-card-developer");
+    expect(
+      within(devCard).queryByRole("button", { name: "Current plan" }),
+    ).toBeNull();
+    expect(screen.getByTestId("plan-subtitle")).toHaveTextContent(
+      "You're on legacy_enterprise_2024",
+    );
+  });
+
+  it("reads live plan prices and burst pack size from data.pricing_v2 with static fallback", async () => {
+    mockGet.mockResolvedValue(
+      withPlan({
+        current_plan: "developer",
+        pricing_v2: {
+          burst_pack_sandboxes: 75,
+          plans: [
+            {
+              key: "team",
+              display_name: "Team",
+              monthly_usd: 39,
+              annual_usd: 420,
+              annual_monthly_equivalent_usd: 35,
+              usage_minimum_usd: 39,
+              workspaces: 5,
+              sandbox_concurrency: 120,
+              sandbox_elastic_concurrency: 300,
+              gpu_concurrency: 10,
+              max_session_hours: 12,
+              retention: { included_days: 45 },
+            },
+          ],
+          addons: [
+            {
+              key: "sandbox_burst",
+              monthly_usd: 250,
+              sandboxes_per_pack: 75,
+              max_quantity: 10,
+            },
+          ],
+        },
+      }),
+    );
+    const { default: PricingPage } = await import("../PricingPage");
+    renderWithQuery(<PricingPage />);
+
+    const teamCard = await screen.findByTestId("unified-plan-card-team");
+    expect(teamCard).toHaveTextContent("$39/mo");
+    expect(teamCard).toHaveTextContent("Includes $39 of usage. Unlimited members.");
+    expect(teamCard).toHaveTextContent("5 workspaces");
+    expect(teamCard).toHaveTextContent("45-day trace history");
+
+    const burstCard = screen.getByTestId("burst-pack-card");
+    expect(burstCard).toHaveTextContent(
+      "Sandbox Burst Pack (+75 concurrent sandboxes)",
+    );
+    expect(burstCard).toHaveTextContent("+$250/mo");
   });
 
   it("requires confirmation before downgrading to Developer", async () => {
@@ -458,19 +572,22 @@ describe("PricingPage — Plans", () => {
     ).toBeNull();
   });
 
-  it("adds a Dedicated Warm Pool on Team only after confirmation", async () => {
+  it("adds a Sandbox Burst Pack on Team only after confirmation", async () => {
     const { default: PricingPage } = await import("../PricingPage");
     renderWithQuery(<PricingPage />);
 
     const row = await screen.findByTestId("burst-pack-card");
     fireEvent.click(
-      within(row).getByRole("button", { name: "Add Dedicated Warm Pool" }),
+      within(row).getByRole("button", { name: "Add Sandbox Burst Pack" }),
     );
     expect(
-      await screen.findByText("Add a Dedicated Warm Pool ($200/mo)"),
+      await screen.findByText("Add Sandbox Burst Pack ($200/mo)"),
     ).toBeInTheDocument();
     expect(screen.getByTestId("addon-dialog")).toHaveTextContent(
-      "Reserves 50 always-warm <100ms microVMs with pinned regional capacity on your Team plan",
+      "Adds +50 concurrent sandboxes to your Team plan",
+    );
+    expect(screen.getByTestId("addon-dialog")).not.toHaveTextContent(
+      /<100ms|always-warm|pinned regional/i,
     );
     expect(mockPost).not.toHaveBeenCalled();
 
@@ -483,7 +600,7 @@ describe("PricingPage — Plans", () => {
     });
   });
 
-  it("shows active Dedicated Warm Pools via burst_packs alias with a confirmed Remove", async () => {
+  it("shows active Sandbox Burst Packs via burst_packs alias with a confirmed Remove", async () => {
     mockGet.mockResolvedValue(
       withPlan({ current_plan: "business", burst_packs: 2 }),
     );
@@ -492,12 +609,12 @@ describe("PricingPage — Plans", () => {
 
     const row = await screen.findByTestId("burst-pack-card");
     expect(row).toHaveTextContent("Active × 2");
-    expect(row).toHaveTextContent("100 always-warm <100ms microVMs");
+    expect(row).toHaveTextContent("+100 concurrent sandboxes");
     fireEvent.click(
-      within(row).getByRole("button", { name: "Remove Dedicated Warm Pool" }),
+      within(row).getByRole("button", { name: "Remove Sandbox Burst Pack" }),
     );
     expect(
-      await screen.findByText("Remove a Dedicated Warm Pool?"),
+      await screen.findByText("Remove Sandbox Burst Pack?"),
     ).toBeInTheDocument();
     expect(mockPost).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
@@ -518,10 +635,10 @@ describe("PricingPage — Plans", () => {
 
     const row = await screen.findByTestId("burst-pack-card");
     expect(row).toHaveTextContent("Active × 3");
-    expect(row).toHaveTextContent("150 always-warm <100ms microVMs");
+    expect(row).toHaveTextContent("+150 concurrent sandboxes");
   });
 
-  it("offers no Dedicated Warm Pool action on Developer", async () => {
+  it("offers no Sandbox Burst Pack action on Developer", async () => {
     mockGet.mockResolvedValue(withPlan({ current_plan: "developer" }));
     const { default: PricingPage } = await import("../PricingPage");
     renderWithQuery(<PricingPage />);

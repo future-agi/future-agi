@@ -165,12 +165,23 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
     from accounts.models.user import User
     from accounts.models.workspace import Workspace
     from mcp_server.models.oauth_revocation import MCPOAuthAccessRevocation
-    from mcp_server.oauth_utils import decrypt_oauth_token
+    from mcp_server.oauth_provider import (
+        access_token_is_revoked,
+        has_issued_access_token,
+    )
+    from mcp_server.oauth_utils import decrypt_oauth_token, is_canonical_oauth_token
 
+    if not is_canonical_oauth_token(token):
+        return None
     payload = decrypt_oauth_token(token)
     if not isinstance(payload, dict) or payload.get("type") != "mcp_oauth":
         return None
     if MCPOAuthAccessRevocation.is_revoked(token):
+        return None
+    if access_token_is_revoked(token):
+        return None
+    if not has_issued_access_token(token, payload):
+        logger.warning("mcp_oauth_unissued_token_rejected")
         return None
     # SDK grants use a list; older tokens can carry space- or comma-delimited
     # scopes. Missing or malformed scopes must never become an unrestricted grant.

@@ -1,8 +1,10 @@
 import json
+import os
 import re
 
 from cryptography.fernet import Fernet, InvalidToken
 from django.conf import settings
+from django.core.exceptions import ImproperlyConfigured
 
 # What a connection whose saved credentials cannot be read says, on its reads
 # and on each request that needs those credentials.
@@ -18,18 +20,44 @@ class UnreadableCredentials(ValueError):
     """
 
 
+class EncryptionKeyNotConfigured(ImproperlyConfigured, ValueError):
+    """INTEGRATION_ENCRYPTION_KEY is missing, ephemeral outside local/test, or invalid."""
+
+
+def _is_explicit_local_or_test() -> bool:
+    env_raw = os.environ.get("ENV_TYPE", "").strip().lower()
+    settings_env = str(getattr(settings, "ENV_TYPE", "") or "").strip().lower()
+    return env_raw in ("local", "test") and (
+        not settings_env or settings_env in ("local", "test")
+    )
+
+
 class CredentialManager:
     """Manages encryption, decryption, and masking of integration credentials."""
 
     @staticmethod
     def _get_fernet():
-        key = settings.INTEGRATION_ENCRYPTION_KEY
+        key = getattr(settings, "INTEGRATION_ENCRYPTION_KEY", "")
         if not key:
-            raise ValueError(
+            raise EncryptionKeyNotConfigured(
                 "INTEGRATION_ENCRYPTION_KEY is not set. "
                 "Generate one with: python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'"
             )
-        return Fernet(key.encode() if isinstance(key, str) else key)
+        if (
+            getattr(settings, "INTEGRATION_ENCRYPTION_KEY_EPHEMERAL", False)
+            and not _is_explicit_local_or_test()
+        ):
+            raise EncryptionKeyNotConfigured(
+                "Refusing to encrypt credentials with an ephemeral "
+                "INTEGRATION_ENCRYPTION_KEY outside explicit local/test mode."
+            )
+        try:
+            return Fernet(key.encode() if isinstance(key, str) else key)
+        except (TypeError, ValueError) as exc:
+            raise EncryptionKeyNotConfigured(
+                "INTEGRATION_ENCRYPTION_KEY is not a valid Fernet key "
+                "(32 url-safe base64-encoded bytes)."
+            ) from exc
 
     @classmethod
     def encrypt(cls, credentials: dict) -> bytes:

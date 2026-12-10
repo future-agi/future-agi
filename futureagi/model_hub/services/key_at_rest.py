@@ -39,12 +39,16 @@ secrets``):
 """
 
 import base64
+import os
 
 import structlog
 from cryptography.fernet import Fernet
 from django.conf import settings
 
-from integrations.services.credentials import CredentialManager
+from integrations.services.credentials import (
+    CredentialManager,
+    EncryptionKeyNotConfigured,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -123,9 +127,27 @@ def stable_key():
     return key_problem() is None
 
 
+def _allow_plaintext_legacy_fallback() -> bool:
+    """Only allow unencrypted base64 legacy fallback in explicit local/test mode.
+
+    In production, staging, dev, or when ENV_TYPE is unset, model-hub provider
+    keys, custom-model credentials, and dataset secrets must never silently
+    downgrade to base64 storage.
+    """
+    env_raw = os.environ.get("ENV_TYPE", "").strip().lower()
+    settings_env = str(getattr(settings, "ENV_TYPE", "") or "").strip().lower()
+    return env_raw in ("local", "test") and (
+        not settings_env or settings_env in ("local", "test")
+    )
+
+
 def _legacy_encode(clear):
-    """The pre-RF19 stored form, salted as that release salted it, so that
-    release (after a rollback) reads it and does not wrap it again."""
+    """The pre-RF19 stored form, permitted only in explicit local/test mode."""
+    if not _allow_plaintext_legacy_fallback():
+        raise EncryptionKeyNotConfigured(
+            "Refusing to store secrets unencrypted in base64 outside explicit "
+            f"local/test mode. {KEY_FIX}"
+        )
     from tfc.settings import settings as tfc_settings
 
     salt = tfc_settings.SECRET_KEY[:_LEGACY_SALT_BYTES].encode()
@@ -133,9 +155,19 @@ def _legacy_encode(clear):
 
 
 def encrypt(clear):
-    """``enc::`` plus Fernet ciphertext of ``clear``; the old encoding when this
-    deployment has no stable key (``stable_key``)."""
-    if not stable_key():
+    """``enc::`` plus Fernet ciphertext of ``clear``.
+
+    Fails closed with ``EncryptionKeyNotConfigured`` (``ImproperlyConfigured``)
+    when ``INTEGRATION_ENCRYPTION_KEY`` is unset, ephemeral, or malformed
+    outside explicit ``ENV_TYPE=local`` or ``ENV_TYPE=test``.
+    """
+    problem = key_problem()
+    if problem is not None:
+        if not _allow_plaintext_legacy_fallback():
+            raise EncryptionKeyNotConfigured(
+                f"Refusing to store secrets without encryption: "
+                f"INTEGRATION_ENCRYPTION_KEY {problem}. {KEY_FIX}"
+            )
         return _legacy_encode(clear)
     blob = CredentialManager.encrypt({"v": clear})
     return ENCRYPTED_PREFIX + (
@@ -173,20 +205,31 @@ def warn_if_not_encrypted(**where):
 
 
 def warn_at_startup():
-    """Once per process start (``ModelHubConfig.ready``): name a malformed
-    ``INTEGRATION_ENCRYPTION_KEY`` and the fix. An unset key is what a local
-    install expects and is reported on save and by ``--check`` instead."""
-    if key_problem() != MALFORMED_KEY:
+    """Once per process start (``ModelHubConfig.ready``): log when
+    ``INTEGRATION_ENCRYPTION_KEY`` is malformed (any env) or missing/ephemeral
+    outside explicit local/test mode."""
+    problem = key_problem()
+    if problem is None:
         return
-    logger.warning(
-        "model_hub_encryption_key_invalid",
-        reason=(
-            f"INTEGRATION_ENCRYPTION_KEY {MALFORMED_KEY}; model-hub keys are "
-            "stored in the old encoding until it is fixed, and keys stored "
-            "encrypted under a valid key cannot be read"
-        ),
-        fix=KEY_FIX,
-    )
+    if problem == MALFORMED_KEY:
+        logger.warning(
+            "model_hub_encryption_key_invalid",
+            reason=(
+                f"INTEGRATION_ENCRYPTION_KEY {MALFORMED_KEY}; saving model-hub "
+                "keys is refused outside local/test mode and keys stored "
+                "encrypted under a valid key cannot be read"
+            ),
+            fix=KEY_FIX,
+        )
+    elif not _allow_plaintext_legacy_fallback():
+        logger.error(
+            "model_hub_encryption_key_missing",
+            reason=(
+                f"INTEGRATION_ENCRYPTION_KEY {problem}; saving model-hub keys "
+                "will fail closed rather than downgrade to base64"
+            ),
+            fix=KEY_FIX,
+        )
 
 
 def _fernet_shaped(text):

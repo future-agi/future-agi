@@ -19,6 +19,13 @@ x-production-backend-env: &production-backend-env
   AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:?must be set for production}
   CODE_EXECUTOR_API_TOKEN: ${CODE_EXECUTOR_API_TOKEN:?must be set for production}
   PG_PASSWORD: ${PG_PASSWORD:?must be set for production}
+  CH_PASSWORD: ${CH_PASSWORD:?must be set for production}
+  REDIS_PASSWORD: ${REDIS_PASSWORD:?must be set for production}
+  REDIS_URL: redis://:${REDIS_PASSWORD:?must be set for production}@redis:6379/0
+  REDIS_CACHE_URL: redis://:${REDIS_PASSWORD:?must be set for production}@redis:6379/1
+  REDIS_LOCK_URL: redis://:${REDIS_PASSWORD:?must be set for production}@redis:6379/2
+  REDIS_STATE_URL: redis://:${REDIS_PASSWORD:?must be set for production}@redis:6379/2
+  CHANNEL_REDIS_URL: redis://:${REDIS_PASSWORD:?must be set for production}@redis:6379/3
   MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?must be set for production}
   PROPERTY_CATALOG_CH_PASSWORD: ${PROPERTY_CATALOG_API_PASSWORD:?must be set for production}
   # The Hub's checker token; OMEGA_HUB_MAINTAINER_ORG_ID is set once the
@@ -35,6 +42,8 @@ services:
     image: futureagi/fi-collector:${FI_COLLECTOR_VERSION:?set the reviewed collector release for production}
     build: !reset null
     environment:
+      FI_CH_PASSWORD: ${CH_PASSWORD:?must be set for production}
+      FI_AUTH_REDIS_PASSWORD: ${REDIS_PASSWORD:?must be set for production}
       FI_API_SECRET_PEPPER: ${FI_API_SECRET_PEPPER:?must be set for production}
       FI_COLLECTOR_MEDIA_SECRET: ${FI_COLLECTOR_MEDIA_SECRET:?must be set for production}
 
@@ -72,6 +81,7 @@ services:
     environment:
       <<: *production-backend-env
       SRC_PG_PASSWORD: ${PG_PASSWORD:?must be set for production}
+      DST_CH_PASSWORD: ${CH_PASSWORD:?must be set for production}
     command: ["--wait-for-mirrors", "--timeout", "900"]
 
   peerdb-temporal-init:
@@ -157,9 +167,73 @@ services:
       POSTGRES_PASSWORD: ${PG_PASSWORD:?must be set for production}
     restart: always
 
+  clickhouse:
+    environment:
+      CLICKHOUSE_PASSWORD: ${CH_PASSWORD:?must be set for production}
+    restart: always
+
+  redis:
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --requirepass
+      - ${REDIS_PASSWORD:?must be set for production}
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?must be set for production}
+    restart: always
+
   minio:
     environment:
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?must be set for production}
+    restart: always
+
+  peerdb-catalog:
+    environment:
+      POSTGRES_PASSWORD: ${PEERDB_CATALOG_PASSWORD:?must be set for production}
+    restart: always
+
+  peerdb-temporal:
+    environment:
+      POSTGRES_PWD: ${PEERDB_CATALOG_PASSWORD:?must be set for production}
+    restart: always
+
+  peerdb-minio:
+    environment:
+      MINIO_ROOT_PASSWORD: ${PEERDB_MINIO_ROOT_PASSWORD:?must be set for production}
+    restart: always
+
+  peerdb-flow-api:
+    environment:
+      PEERDB_CATALOG_PASSWORD: ${PEERDB_CATALOG_PASSWORD:?must be set for production}
+      PEERDB_CLICKHOUSE_AWS_CREDENTIALS_AWS_SECRET_ACCESS_KEY: ${PEERDB_MINIO_ROOT_PASSWORD:?must be set for production}
+      PEERDB_ALLOWED_TARGETS: ${PEERDB_ALLOWED_TARGETS:-clickhouse}
+    restart: always
+
+  peerdb-flow-worker:
+    environment:
+      PEERDB_CATALOG_PASSWORD: ${PEERDB_CATALOG_PASSWORD:?must be set for production}
+      PEERDB_CLICKHOUSE_AWS_CREDENTIALS_AWS_SECRET_ACCESS_KEY: ${PEERDB_MINIO_ROOT_PASSWORD:?must be set for production}
+    restart: always
+
+  peerdb-flow-snapshot-worker:
+    environment:
+      PEERDB_CATALOG_PASSWORD: ${PEERDB_CATALOG_PASSWORD:?must be set for production}
+      PEERDB_CLICKHOUSE_AWS_CREDENTIALS_AWS_SECRET_ACCESS_KEY: ${PEERDB_MINIO_ROOT_PASSWORD:?must be set for production}
+    restart: always
+
+  peerdb-server:
+    environment:
+      PEERDB_CATALOG_PASSWORD: ${PEERDB_CATALOG_PASSWORD:?must be set for production}
+      PEERDB_PASSWORD: ${PEERDB_SERVER_PASSWORD:?must be set for production}
+    restart: always
+
+  peerdb-ui:
+    environment:
+      PEERDB_CATALOG_PASSWORD: ${PEERDB_CATALOG_PASSWORD:?must be set for production}
+      NEXTAUTH_SECRET: ${PEERDB_UI_NEXTAUTH_SECRET:?must be set for production}
+      PEERDB_PASSWORD: ${PEERDB_UI_PASSWORD:?must be set for production}
+      PEERDB_ALLOWED_TARGETS: ${PEERDB_ALLOWED_TARGETS:-clickhouse}
     restart: always
 
   code-executor:

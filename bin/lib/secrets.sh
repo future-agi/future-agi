@@ -291,9 +291,16 @@ write_secrets() { # fresh (0|1), distributed (0|1), project
   mcp_state_key=$(prepare_mcp_state_keys) || return 1
   reconcile_integration_key "$project" || fill_key=0
   if (( fresh == 1 )); then
-    for var in "${INSTALL_SECRETS[@]}"; do
-      fill_secret "$var" gen_secret
-    done
+    fill_secret SECRET_KEY gen_secret local-dev-only-not-for-production-replace-me
+    fill_secret PG_PASSWORD gen_secret futureagi
+    fill_secret MINIO_ROOT_PASSWORD gen_secret futureagi
+    fill_secret AGENTCC_INTERNAL_API_KEY gen_secret local-dev-only-shared-secret-replace-me
+    fill_secret CH_PASSWORD gen_secret
+    fill_secret FI_COLLECTOR_MEDIA_SECRET gen_secret local-dev-only-collector-media-secret-replace-me
+    if (( distributed == 1 )); then
+      fill_secret PEERDB_CATALOG_PASSWORD gen_secret postgres
+      fill_secret PEERDB_MINIO_ROOT_PASSWORD gen_secret _peerdb_minioadmin
+    fi
     # S3_SECRET_KEY must match MINIO_ROOT_PASSWORD (S3 client speaks to MinIO).
     # The line's text is copied as written, so Compose reads the same value.
     if grep -Eq "^S3_SECRET_KEY=CHANGEME-" .env; then
@@ -308,6 +315,11 @@ write_secrets() { # fresh (0|1), distributed (0|1), project
       [[ "$var" != FI_COLLECTOR_MEDIA_SECRET ]] || continue
       if secret_is_unset "$var"; then published_defaults+=("$var"); fi
     done
+    if (( distributed == 1 )); then
+      for var in PEERDB_CATALOG_PASSWORD PEERDB_MINIO_ROOT_PASSWORD; do
+        if secret_is_unset "$var"; then published_defaults+=("$var"); fi
+      done
+    fi
     if (( ${#published_defaults[@]} > 0 )); then
       warn "Existing install: ${published_defaults[*]} still use the defaults published in this repository."
       warn "  The installer keeps these existing secrets. An empty, published-default or CHANGEME- FI_API_SECRET_PEPPER is rotated with the previous value retired. See https://docs.futureagi.com/docs/self-hosting/configuration/reference#1-generated-by-the-installer"
@@ -343,9 +355,16 @@ write_secrets() { # fresh (0|1), distributed (0|1), project
   # The app and the code executor read it on every start, and the executor
   # refuses every request without it, so it is filled on any install.
   fill_secret CODE_EXECUTOR_API_TOKEN gen_secret
+  # Observed-attribute catalog users (the bootstrap resets their ClickHouse
+  # passwords on every start), so filling unset or published defaults is safe
+  # on any install.
+  fill_secret PROPERTY_CATALOG_API_PASSWORD gen_secret oss-observed-reader-local-only
+  fill_secret PROPERTY_CATALOG_CONSUMER_PASSWORD gen_secret oss-observed-writer-local-only
+  # Both Standalone and Distributed require Redis authentication (--requirepass).
+  fill_secret REDIS_PASSWORD gen_secret local-dev-only-redis-password
   if (( distributed == 1 )); then
+    fill_secret PEERDB_SERVER_PASSWORD gen_secret peerdb
     fill_secret PEERDB_UI_PASSWORD gen_secret peerdb
-    fill_secret PEERDB_UI_NEXTAUTH_SECRET gen_secret
+    fill_secret PEERDB_UI_NEXTAUTH_SECRET gen_secret peerdb-local-dev
   fi
-  if (( distributed == 0 )); then fill_secret REDIS_PASSWORD gen_secret; fi
 }

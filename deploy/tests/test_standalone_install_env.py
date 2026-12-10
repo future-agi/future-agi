@@ -23,15 +23,25 @@ ROOT = Path(__file__).resolve().parents[2]
 # Programs the libraries may start. Any other program is not on PATH, so a
 # new external call fails the run instead of going unrecorded.
 TOOLS = (
-    "awk", "base64", "cat", "cut", "grep", "head", "mktemp", "mv", "openssl",
-    "python3", "rm", "sed", "tail", "tr", "uname", "wc",
+    "awk", "base64", "cat", "cmp", "cut", "grep", "head", "iconv", "mktemp",
+    "mv", "openssl", "python3", "rm", "sed", "tail", "tr", "uname", "wc",
 )
 
 # Keys write_secrets fills on a fresh Standalone install.
 GENERATED = (
     "SECRET_KEY", "PG_PASSWORD", "MINIO_ROOT_PASSWORD", "AGENTCC_INTERNAL_API_KEY",
     "AGENTCC_ADMIN_TOKEN", "CH_PASSWORD", "INTEGRATION_ENCRYPTION_KEY",
-    "AGENTCC_WEBHOOK_SECRET", "REDIS_PASSWORD",
+    "AGENTCC_WEBHOOK_SECRET", "REDIS_PASSWORD", "FI_COLLECTOR_MEDIA_SECRET",
+    "FI_API_SECRET_PEPPER", "OMEGA_HUB_CHECKER_TOKEN", "CODE_EXECUTOR_API_TOKEN",
+    "AGENTCC_MCP_STATE_KEYS",
+    "PROPERTY_CATALOG_API_PASSWORD", "PROPERTY_CATALOG_CONSUMER_PASSWORD",
+)
+
+# Extra keys write_secrets fills on a fresh Distributed install.
+DISTRIBUTED_GENERATED = (
+    *GENERATED,
+    "PEERDB_CATALOG_PASSWORD", "PEERDB_MINIO_ROOT_PASSWORD",
+    "PEERDB_SERVER_PASSWORD", "PEERDB_UI_PASSWORD", "PEERDB_UI_NEXTAUTH_SECRET",
 )
 
 FRESH_ENV = (
@@ -47,6 +57,14 @@ FRESH_ENV = (
     "INTEGRATION_ENCRYPTION_KEY=\n"
     "AGENTCC_WEBHOOK_SECRET=\n"
     "REDIS_PASSWORD=\n"
+    "FI_COLLECTOR_MEDIA_SECRET=\n"
+    "FI_API_SECRET_PEPPER=\n"
+    "FI_API_SECRET_PEPPERS_RETIRED=\n"
+    "OMEGA_HUB_CHECKER_TOKEN=\n"
+    "CODE_EXECUTOR_API_TOKEN=\n"
+    "AGENTCC_MCP_STATE_KEYS=\n"
+    "PROPERTY_CATALOG_API_PASSWORD=oss-observed-reader-local-only\n"
+    "PROPERTY_CATALOG_CONSUMER_PASSWORD=oss-observed-writer-local-only\n"
     "LITERAL_LINE=  spaced \\ value | & / $HOME #  \n"
 )
 
@@ -129,8 +147,15 @@ class InstallEnvWriterTests(unittest.TestCase):
             'cd "$1"\n'
             'source "$2/bin/lib/env.sh"\n'
             'source "$2/bin/lib/secrets.sh"\n'
-            "ok() { :; }\nwarn() { :; }\n"
+            "ok() { :; }\nwarn() { :; }\ndie() { printf '%s\\n' \"$*\" >&2; exit 4; }\n"
             "preflight_fail() { printf 'unexpected preflight_fail\\n' >&2; exit 1; }\n"
+            "docker() {\n"
+            '  if [[ "$1" == "volume" ]]; then\n'
+            '    printf "Error response from daemon: get %s: no such volume\\n" "$3" >&2\n'
+            "    return 1\n"
+            "  fi\n"
+            "  return 0\n"
+            "}\n"
             "write_secrets 1 0 env-test\n"
         )
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
@@ -144,6 +169,11 @@ class InstallEnvWriterTests(unittest.TestCase):
                 value = values[key]
                 self.assertTrue(len(value) >= 32, key)
                 self.assertFalse(value.startswith("CHANGEME-"), key)
+                self.assertNotIn(
+                    value,
+                    ("oss-observed-reader-local-only", "oss-observed-writer-local-only"),
+                    key,
+                )
                 self.assert_not_in_any_argv(value, key)
         self.assertTrue(values["S3_SECRET_KEY"] == values["MINIO_ROOT_PASSWORD"])
 
@@ -155,6 +185,46 @@ class InstallEnvWriterTests(unittest.TestCase):
         for kept in ("# Kept as is.\n", "COMPOSE_PROJECT_NAME=env-test\n",
                      "LITERAL_LINE=  spaced \\ value | & / $HOME #  \n"):
             self.assertTrue(kept in lines, kept)
+        self.assert_private_and_clean()
+
+    def test_fresh_distributed_install_generates_redis_catalog_and_peerdb_secrets(self):
+        self.write_env(FRESH_ENV)
+        result = self.run_bash(
+            "set -Eeuo pipefail\n"
+            'cd "$1"\n'
+            'source "$2/bin/lib/env.sh"\n'
+            'source "$2/bin/lib/secrets.sh"\n'
+            "ok() { :; }\nwarn() { :; }\ndie() { printf '%s\\n' \"$*\" >&2; exit 4; }\n"
+            "preflight_fail() { printf 'unexpected preflight_fail\\n' >&2; exit 1; }\n"
+            "docker() {\n"
+            '  if [[ "$1" == "volume" ]]; then\n'
+            '    printf "Error response from daemon: get %s: no such volume\\n" "$3" >&2\n'
+            "    return 1\n"
+            "  fi\n"
+            "  return 0\n"
+            "}\n"
+            "write_secrets 1 1 env-test\n"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
+        values = parse_env(self.env_file.read_text())
+        for key in DISTRIBUTED_GENERATED:
+            with self.subTest(key=key):
+                value = values[key]
+                self.assertTrue(len(value) >= 32, key)
+                self.assertFalse(value.startswith("CHANGEME-"), key)
+                self.assertNotIn(
+                    value,
+                    (
+                        "postgres",
+                        "_peerdb_minioadmin",
+                        "peerdb",
+                        "peerdb-local-dev",
+                        "oss-observed-reader-local-only",
+                        "oss-observed-writer-local-only",
+                    ),
+                    key,
+                )
+                self.assert_not_in_any_argv(value, key)
         self.assert_private_and_clean()
 
     def test_special_characters_replace_every_line_exactly(self):
@@ -202,7 +272,7 @@ class InstallEnvWriterTests(unittest.TestCase):
         self.write_env("A=1\n")
         result = self.run_bash(
             'set -uo pipefail\ncd "$1"\nsource "$2/bin/lib/env.sh"\n'
-            'printf() { if [[ "${1-}" == "%s" ]]; then kill -TERM "$BASHPID"; fi; builtin printf "$@"; }\n'
+            'printf() { if [[ "${1-}" == "%s" ]]; then python3 -c "import os, signal; os.kill(os.getppid(), signal.SIGTERM)"; fi; builtin printf "$@"; }\n'
             'set_env_var TOKEN "$ENV_TEST_VALUE"; echo "rc=$?"\n',
             value="fake-value",
         )

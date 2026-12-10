@@ -34,14 +34,29 @@ export const PRODUCT_GROUPS = Object.freeze([
       "ai_credits",
       "gateway_requests",
       "gateway_cache_hits",
+      "gateway_logs_gb",
       "mcp_tool_calls",
+      "mcp_byo_calls",
+      "mcp_managed_calls",
+      "trigger_events",
+      "protect_ai_checks",
+      "model_passthrough_usd",
+      "paid_tool_upstream_usd",
     ],
   },
   {
     key: "sandboxes",
     label: "Sandboxes & Deployments",
     colorIndex: 1,
-    dimensions: ["sandbox_compute"],
+    dimensions: [
+      "sandbox_compute",
+      "sandbox_minutes",
+      "sandbox_vcpu_hours",
+      "sandbox_ram_gib_hours",
+      "deployment_vcpu_hours",
+      "deployment_ram_gib_hours",
+      "deployment_edge_requests",
+    ],
   },
   {
     key: "observe",
@@ -50,10 +65,15 @@ export const PRODUCT_GROUPS = Object.freeze([
     dimensions: [
       "tracing_events",
       "observe_ingestion",
+      "observe_ingest_gb",
       "retention_extended_gb_month",
+      "error_feed_traces",
       "eval_runs",
+      "eval_code_checks",
+      "eval_judge_runs",
       "text_sim_tokens",
       "voice_sim_minutes",
+      "real_call_scoring_minutes",
     ],
   },
   {
@@ -61,7 +81,14 @@ export const PRODUCT_GROUPS = Object.freeze([
     label: "Storage & Memory",
     colorIndex: 3,
     optional: true,
-    dimensions: ["storage", "living_memory"],
+    dimensions: [
+      "storage",
+      "living_memory",
+      "memory_storage_gb_month",
+      "memory_extraction_tokens",
+      "memory_vault_tokens",
+      "memory_dreaming_tokens",
+    ],
   },
   {
     key: "other",
@@ -80,7 +107,22 @@ const GROUP_BY_DIMENSION = new Map(
 
 /** The product group key a usage dimension rolls up into. */
 export function groupKeyForDimension(dimensionKey) {
-  return GROUP_BY_DIMENSION.get(dimensionKey) || "other";
+  const direct = GROUP_BY_DIMENSION.get(dimensionKey);
+  if (direct) return direct;
+  const key = String(dimensionKey || "");
+  if (key.startsWith("sandbox_") || key.startsWith("deployment_")) {
+    return "sandboxes";
+  }
+  if (key.startsWith("memory_")) {
+    return "storage";
+  }
+  if (key.startsWith("observe_") || key.startsWith("eval_")) {
+    return "observe";
+  }
+  if (key.startsWith("mcp_") || key.startsWith("gateway_")) {
+    return "models";
+  }
+  return "other";
 }
 
 const cost = (dim) => {

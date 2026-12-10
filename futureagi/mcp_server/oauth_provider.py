@@ -264,6 +264,76 @@ def _frontend_base_url() -> str:
     return settings.FRONTEND_BASE_URL or "http://localhost:3031"
 
 
+def _claims_match_record(payload: dict, record: FutureAGIAccessToken) -> bool:
+    """Confirm the server-side issued token record matches the decrypted claims."""
+    if record.expires_at and record.expires_at < time.time():
+        return False
+    if str(record.user_id) != str(payload.get("user_id")):
+        return False
+    if str(record.organization_id) != str(payload.get("org_id")):
+        return False
+    payload_ws = payload.get("workspace_id")
+    record_ws = record.workspace_id
+    if (str(record_ws) if record_ws else None) != (
+        str(payload_ws) if payload_ws else None
+    ):
+        return False
+    if payload.get("client_id") is not None and record.client_id != payload.get(
+        "client_id"
+    ):
+        return False
+    return True
+
+
+def _has_db_issued_access_token(token: str, payload: dict) -> bool:
+    """Whether legacy Django OAuth views persisted this exact bearer token."""
+    from django.db.models import Q
+    from django.utils import timezone
+
+    from mcp_server.models.connection import MCPConnection
+
+    user_id = payload.get("user_id")
+    org_id = payload.get("org_id")
+    if not user_id or not org_id:
+        return False
+    qs = MCPConnection.no_workspace_objects.filter(
+        user_id=user_id,
+        organization_id=org_id,
+        oauth_token_encrypted=token,
+        deleted=False,
+    )
+    workspace_id = payload.get("workspace_id")
+    if workspace_id:
+        qs = qs.filter(workspace_id=workspace_id)
+    else:
+        qs = qs.filter(workspace__isnull=True)
+    return qs.filter(
+        Q(oauth_token_expires_at__isnull=True)
+        | Q(oauth_token_expires_at__gte=timezone.now())
+    ).exists()
+
+
+def has_issued_access_token(token: str, payload: dict) -> bool:
+    """Require a server-side issued token record (ACCESS_PREFIX cache or DB).
+
+    Fails closed when a token was forged offline with no server-side issuance
+    record.
+    """
+    data = cache.get(f"{ACCESS_PREFIX}{token}")
+    if data is not None:
+        try:
+            record = FutureAGIAccessToken.model_validate(data)
+        except Exception:
+            logger.exception("oauth_issued_record_invalid")
+            return False
+        if not _claims_match_record(payload, record):
+            if record.expires_at and record.expires_at < time.time():
+                cache.delete(f"{ACCESS_PREFIX}{token}")
+            return False
+        return True
+    return _has_db_issued_access_token(token, payload)
+
+
 class FutureAGIOAuthProvider:
     """OAuth 2.0 provider backed by Django cache (Redis).
 
@@ -562,7 +632,7 @@ class FutureAGIOAuthProvider:
 
     async def load_access_token(self, token: str) -> FutureAGIAccessToken | None:
         from mcp_server.models.oauth_revocation import MCPOAuthAccessRevocation
-        from mcp_server.oauth_utils import is_canonical_oauth_token
+        from mcp_server.oauth_utils import decrypt_oauth_token, is_canonical_oauth_token
 
         # Cached metadata must not admit text the decrypt path would reject.
         if not is_canonical_oauth_token(token):
@@ -571,8 +641,17 @@ class FutureAGIOAuthProvider:
         # Revocation is authoritative even when metadata survives in cache.
         if await sync_to_async(MCPOAuthAccessRevocation.is_revoked)(token):
             return None
+        if await sync_to_async(access_token_is_revoked)(token):
+            return None
 
-        # Try cache first
+        # Always verify cryptographic integrity and expiry first.
+        payload = await sync_to_async(decrypt_oauth_token)(token)
+        if not payload or payload.get("type") != "mcp_oauth":
+            return None
+
+        # Require a server-side issued token record in ACCESS_PREFIX cache (or
+        # an active DB MCPConnection record). Never fall back to stateless
+        # decryption for an unissued/forged token.
         data = await sync_to_async(cache.get)(f"{ACCESS_PREFIX}{token}")
         if data is not None:
             try:
@@ -580,34 +659,34 @@ class FutureAGIOAuthProvider:
                 if access.expires_at and access.expires_at < time.time():
                     await sync_to_async(cache.delete)(f"{ACCESS_PREFIX}{token}")
                     return None
+                if not _claims_match_record(payload, access):
+                    return None
                 return access
             except Exception:
                 logger.exception("oauth_load_access_failed")
+                return None
 
-        # Fall back to decrypting the token directly (survives cache restart)
-        from mcp_server.oauth_utils import decrypt_oauth_token
+        if await sync_to_async(_has_db_issued_access_token)(token, payload):
+            return FutureAGIAccessToken(
+                token=token,
+                client_id=payload.get("client_id", ""),
+                scopes=payload.get("scope", []),
+                expires_at=(
+                    int(
+                        __import__("datetime")
+                        .datetime.fromisoformat(payload["expires_at"])
+                        .timestamp()
+                    )
+                    if payload.get("expires_at")
+                    else None
+                ),
+                user_id=payload["user_id"],
+                organization_id=payload["org_id"],
+                workspace_id=payload.get("workspace_id"),
+            )
 
-        payload = await sync_to_async(decrypt_oauth_token)(token)
-        if not payload or payload.get("type") != "mcp_oauth":
-            return None
-
-        return FutureAGIAccessToken(
-            token=token,
-            client_id=payload.get("client_id", ""),
-            scopes=payload.get("scope", []),
-            expires_at=(
-                int(
-                    __import__("datetime")
-                    .datetime.fromisoformat(payload["expires_at"])
-                    .timestamp()
-                )
-                if payload.get("expires_at")
-                else None
-            ),
-            user_id=payload["user_id"],
-            organization_id=payload["org_id"],
-            workspace_id=payload.get("workspace_id"),
-        )
+        logger.warning("mcp_oauth_unissued_token_rejected")
+        return None
 
     # ── Refresh Token ────────────────────────────────────────────────
 
@@ -752,6 +831,10 @@ class FutureAGIOAuthProvider:
             # Persist before deleting metadata or reporting success. A cache
             # restart must not turn an explicit revocation into a cache miss.
             await sync_to_async(MCPOAuthAccessRevocation.revoke)(token.token)
+            if token.refresh_token_hash:
+                await sync_to_async(_mark_refresh_hash_revoked)(
+                    token.refresh_token_hash
+                )
             await sync_to_async(cache.delete)(f"{ACCESS_PREFIX}{token.token}")
         elif isinstance(token, FutureAGIRefreshToken):
             # Mark the access token issued with it before deleting the entry
