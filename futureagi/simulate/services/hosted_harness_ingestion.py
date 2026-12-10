@@ -405,7 +405,10 @@ def ingest_result_receipt(
                 # sealed receipt is safe and repairs that derived state without
                 # requiring another customer call.
                 _apply_receipt_to_call(
-                    allocation, body, recovered_artifact_ids=recovered_artifact_ids
+                    allocation,
+                    body,
+                    recovered_artifact_ids=recovered_artifact_ids,
+                    attempt_started_at=attempt.created_at,
                 )
                 update_execution_counts(attempt.job)
                 if replay_usage:
@@ -469,7 +472,10 @@ def ingest_result_receipt(
                 body=_sanitize_receipt_for_storage(body),
             )
         _apply_receipt_to_call(
-            allocation, body, recovered_artifact_ids=recovered_artifact_ids
+            allocation,
+            body,
+            recovered_artifact_ids=recovered_artifact_ids,
+            attempt_started_at=attempt.created_at,
         )
         update_execution_counts(attempt.job)
         if replay_usage:
@@ -528,6 +534,11 @@ def ingest_artifact(
                     "artifact digest already exists with different metadata",
                     status_code=409,
                 )
+            if kind == "tool_trace":
+                # Identical bytes dedupe to the old row; bump updated_at so the
+                # attempt-scoped trace lookup still sees it as this attempt's.
+                artifact_rows = HostedHarnessArtifact.no_workspace_objects
+                artifact_rows.filter(id=existing.id).update(updated_at=timezone.now())
             return existing, False
         absolute_budget = int(job.max_artifact_bytes * 1.1)
         if job.uploaded_artifact_bytes + size > absolute_budget:
@@ -1111,6 +1122,7 @@ def _apply_receipt_to_call(
     body: dict[str, Any],
     *,
     recovered_artifact_ids: list[str] | None = None,
+    attempt_started_at: datetime | None = None,
 ) -> None:
     call = allocation.call_execution
     if call is None:
@@ -1248,12 +1260,17 @@ def _apply_receipt_to_call(
                 )
             )
             artifacts = _merge_recovered_call_artifacts(artifacts, recovered)
+        trace_filter: dict[str, Any] = {
+            "job": job,
+            "scenario_key": scenario_key,
+            "kind": "tool_trace",
+        }
+        if attempt_started_at is not None:
+            # Artifacts carry no attempt, so an earlier run's trace is told apart
+            # by when it was last uploaded (deduped re-uploads bump updated_at).
+            trace_filter["updated_at__gte"] = attempt_started_at
         tool_trace = (
-            HostedHarnessArtifact.no_workspace_objects.filter(
-                job=job,
-                scenario_key=scenario_key,
-                kind="tool_trace",
-            )
+            HostedHarnessArtifact.no_workspace_objects.filter(**trace_filter)
             .order_by("created_at")
             .last()
         )
@@ -1339,6 +1356,15 @@ def _apply_receipt_to_call(
             provider_data["livekit"] = livekit_data
             call.provider_call_data = provider_data
             update_fields.append("provider_call_data")
+        elif attempt_started_at is not None:
+            # A re-run that made no tool calls must not keep the earlier run's.
+            provider_data = dict(call.provider_call_data or {})
+            livekit_data = dict(provider_data.get("livekit") or {})
+            if "tool_calls" in livekit_data:
+                del livekit_data["tool_calls"]
+                provider_data["livekit"] = livekit_data
+                call.provider_call_data = provider_data
+                update_fields.append("provider_call_data")
         _ingest_hosted_visual_artifacts(artifacts, metadata)
         record_harness_target(metadata, call, job=job)
         if (
