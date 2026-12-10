@@ -437,7 +437,7 @@ def trial_passes(
             run_id: rollup["trial_pass"]
             for run_id, rollup in scan_run_verdicts(missed, specs).items()
         },
-        shape="trials:v1",
+        shape="trials:v2",
         key_inputs=key_inputs,
     )
 
@@ -661,7 +661,7 @@ def scenario_summaries(
         everyone,
         lambda missed: _scenario_counts_of(missed, specs),
         # v4: a trial that never finished in an ended run is not scored.
-        shape="scenarios:v4",
+        shape="scenarios:v5",
         key_inputs=shared_keys,
     )
     trial_rates = {
@@ -792,7 +792,7 @@ def run_verdict_summaries(
     cached = cached_run_values(
         everyone,
         _read_missed,
-        shape="run-verdicts:v1",
+        shape="run-verdicts:v2",
         key_inputs=shared_keys,
     )
 

@@ -1342,7 +1342,7 @@ class RunCallsV3View(APIView):
             version = execution.completed_at or execution.updated_at
             # A deleted call moves the run's total and nothing else in this key.
             facets_cache_key = (
-                f"simulate:v3:facets:outcomes-v5:{execution.id}:{version.timestamp()}"
+                f"simulate:v3:facets:outcomes-v6:{execution.id}:{version.timestamp()}"
                 f":{calls_page['execution_summary']['total']}"
             )
         facets = run_call_facets(
