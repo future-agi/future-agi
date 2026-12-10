@@ -984,6 +984,18 @@ class TestV2SynthesisFromRootSpan:
         child = _root_span_row(id="S2", parent_span_id="S1", trace_session_id="SESS1")
         assert self._synthesized_session([root, child]) == "SESS1"
 
+    def test_nil_uuid_root_session_falls_to_child_session(self):
+        nil = "00000000-0000-0000-0000-000000000000"
+        root = _root_span_row(id="S1", trace_session_id=nil)
+        child = _root_span_row(id="S2", parent_span_id="S1", trace_session_id="SESS1")
+        assert self._synthesized_session([root, child]) == "SESS1"
+
+    def test_all_nil_uuid_sessions_give_no_session(self):
+        nil = "00000000-0000-0000-0000-000000000000"
+        root = _root_span_row(id="S1", trace_session_id=nil)
+        child = _root_span_row(id="S2", parent_span_id="S1", trace_session_id=nil)
+        assert self._synthesized_session([root, child]) is None
+
     def test_serializer_used_when_pg_trace_present(self):
         """With a PG row, the trace metadata comes from the serializer, not
         synthesis — proving synthesis is the no-row fallback, not the default."""
