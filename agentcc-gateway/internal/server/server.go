@@ -1452,7 +1452,7 @@ func (s *Server) currentConfig() *config.Config {
 	return s.cfg
 }
 
-var errStaleReload =errors.New("configuration changed during reload; retry")
+var errStaleReload = errors.New("configuration changed during reload; retry")
 
 func (s *Server) applyReload(base, next *config.Config) error {
 	s.adminMu.Lock()
