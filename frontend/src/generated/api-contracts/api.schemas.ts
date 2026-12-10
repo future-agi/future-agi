@@ -28642,7 +28642,7 @@ export interface AgentFixRunApi {
   readonly from_issue?: boolean;
   /** The base version's runs; each candidate lists its own. */
   readonly check_runs?: readonly AgentFixCheckRunApi[];
-  variations_progress?: AgentFixVariationsProgressApi;
+  variations_progress?: AgentFixVariationsProgressApi | null;
   readonly candidates?: readonly AgentFixCandidateApi[];
   started_at?: string | null;
   finished_at?: string | null;
@@ -29107,7 +29107,7 @@ export interface AgentFixRunDetailApi {
   readonly from_issue?: boolean;
   /** The base version's runs; each candidate lists its own. */
   readonly check_runs?: readonly AgentFixCheckRunApi[];
-  variations_progress?: AgentFixVariationsProgressApi;
+  variations_progress?: AgentFixVariationsProgressApi | null;
   readonly candidates?: readonly AgentFixCandidateDetailApi[];
   started_at?: string | null;
   finished_at?: string | null;

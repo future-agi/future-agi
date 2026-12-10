@@ -1163,11 +1163,15 @@ function variationLines(fix) {
   if (progress) {
     const elapsed = formatElapsedMinutes(progress.elapsed_seconds);
     if (progress.phase === "writing") {
+      const drafted =
+        progress.target_count > 0
+          ? Math.min(progress.submitted_count, progress.target_count)
+          : progress.submitted_count;
       const counts =
         progress.target_count > 0
-          ? `Writing variations · ${progress.submitted_count} of ${progress.target_count} drafted`
-          : progress.submitted_count > 0
-            ? `Writing variations · ${progress.submitted_count} drafted`
+          ? `Writing variations · ${drafted} of ${progress.target_count} drafted`
+          : drafted > 0
+            ? `Writing variations · ${drafted} drafted`
             : "Writing variations";
       return elapsed ? [counts, elapsed] : [counts];
     }

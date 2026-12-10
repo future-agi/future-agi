@@ -1460,6 +1460,34 @@ class TestVariationsProgress:
         assert during.submitted_count == 2
         assert 180 <= during.elapsed_seconds <= 200
 
+    def test_clamps_submitted_count_to_target_count_on_retries(self, fix_run):
+        command = _command(fix_run)
+        conv = command.conversation
+        turn_at = timezone.now() - timedelta(seconds=30)
+        HostedHarnessConversationEvent.no_workspace_objects.create(
+            event_id=f"var-clamp-{fix_run.id}-start",
+            conversation=conv,
+            sequence=1,
+            kind="turn_started",
+            payload={"command_message_id": str(command.id)},
+            digest="sha256:" + f"{1:064d}",
+            emitted_at=turn_at,
+        )
+        for seq in range(2, 7):
+            HostedHarnessConversationEvent.no_workspace_objects.create(
+                event_id=f"var-clamp-{fix_run.id}-tool-{seq}",
+                conversation=conv,
+                sequence=seq,
+                kind="tool_started",
+                payload={"tool": "submit_scenario"},
+                digest="sha256:" + f"{seq:064d}",
+                emitted_at=turn_at + timedelta(seconds=seq),
+            )
+        progress = variations_progress(fix_run)
+        assert progress is not None
+        assert progress.target_count == 3
+        assert progress.submitted_count == 3
+
     def test_tracks_checking_progress_and_handles_deleted_source_run(
         self, environment, fix_run, storage
     ):

@@ -848,6 +848,22 @@ describe("step rows", () => {
       "Writing variations · 0 of 18 drafted",
       "under 1 min elapsed",
     ]);
+    const writingRetried = stepRows({
+      ...pending,
+      variations_progress: {
+        phase: "writing",
+        target_count: 18,
+        submitted_count: 19,
+        written_count: 0,
+        checked_count: 0,
+        check_total: 0,
+        elapsed_seconds: 240,
+      },
+    });
+    expect(writingRetried[0].lines).toEqual([
+      "Writing variations · 18 of 18 drafted",
+      "4 min elapsed",
+    ]);
 
     const checkingRows = stepRows({
       ...pending,

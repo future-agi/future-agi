@@ -62432,17 +62432,17 @@ export const simulateApiAgentFixRunsListResponseResultsItemReportOneStoppedAtBud
 
 export const simulateApiAgentFixRunsListResponseResultsItemReportOneStoppedAtBudgetOneOfMin = 0;
 
-export const simulateApiAgentFixRunsListResponseResultsItemVariationsProgressTargetCountMin = 0;
+export const simulateApiAgentFixRunsListResponseResultsItemVariationsProgressOneTargetCountMin = 0;
 
-export const simulateApiAgentFixRunsListResponseResultsItemVariationsProgressSubmittedCountMin = 0;
+export const simulateApiAgentFixRunsListResponseResultsItemVariationsProgressOneSubmittedCountMin = 0;
 
-export const simulateApiAgentFixRunsListResponseResultsItemVariationsProgressWrittenCountMin = 0;
+export const simulateApiAgentFixRunsListResponseResultsItemVariationsProgressOneWrittenCountMin = 0;
 
-export const simulateApiAgentFixRunsListResponseResultsItemVariationsProgressCheckedCountMin = 0;
+export const simulateApiAgentFixRunsListResponseResultsItemVariationsProgressOneCheckedCountMin = 0;
 
-export const simulateApiAgentFixRunsListResponseResultsItemVariationsProgressCheckTotalMin = 0;
+export const simulateApiAgentFixRunsListResponseResultsItemVariationsProgressOneCheckTotalMin = 0;
 
-export const simulateApiAgentFixRunsListResponseResultsItemVariationsProgressElapsedSecondsMin = 0;
+export const simulateApiAgentFixRunsListResponseResultsItemVariationsProgressOneElapsedSecondsMin = 0;
 
 export const simulateApiAgentFixRunsListResponseResultsItemCandidatesItemVerdictOneMustPassWithinNoiseDefault =
   [];
@@ -62856,39 +62856,42 @@ export const SimulateApiAgentFixRunsListResponse = zod.object({
         .optional()
         .describe("The base version's runs; each candidate lists its own."),
       variations_progress: zod
-        .object({
-          phase: zod.enum(["writing", "checking"]),
-          target_count: zod
-            .number()
-            .min(
-              simulateApiAgentFixRunsListResponseResultsItemVariationsProgressTargetCountMin,
-            ),
-          submitted_count: zod
-            .number()
-            .min(
-              simulateApiAgentFixRunsListResponseResultsItemVariationsProgressSubmittedCountMin,
-            ),
-          written_count: zod
-            .number()
-            .min(
-              simulateApiAgentFixRunsListResponseResultsItemVariationsProgressWrittenCountMin,
-            ),
-          checked_count: zod
-            .number()
-            .min(
-              simulateApiAgentFixRunsListResponseResultsItemVariationsProgressCheckedCountMin,
-            ),
-          check_total: zod
-            .number()
-            .min(
-              simulateApiAgentFixRunsListResponseResultsItemVariationsProgressCheckTotalMin,
-            ),
-          elapsed_seconds: zod
-            .number()
-            .min(
-              simulateApiAgentFixRunsListResponseResultsItemVariationsProgressElapsedSecondsMin,
-            ),
-        })
+        .union([
+          zod.object({
+            phase: zod.enum(["writing", "checking"]),
+            target_count: zod
+              .number()
+              .min(
+                simulateApiAgentFixRunsListResponseResultsItemVariationsProgressOneTargetCountMin,
+              ),
+            submitted_count: zod
+              .number()
+              .min(
+                simulateApiAgentFixRunsListResponseResultsItemVariationsProgressOneSubmittedCountMin,
+              ),
+            written_count: zod
+              .number()
+              .min(
+                simulateApiAgentFixRunsListResponseResultsItemVariationsProgressOneWrittenCountMin,
+              ),
+            checked_count: zod
+              .number()
+              .min(
+                simulateApiAgentFixRunsListResponseResultsItemVariationsProgressOneCheckedCountMin,
+              ),
+            check_total: zod
+              .number()
+              .min(
+                simulateApiAgentFixRunsListResponseResultsItemVariationsProgressOneCheckTotalMin,
+              ),
+            elapsed_seconds: zod
+              .number()
+              .min(
+                simulateApiAgentFixRunsListResponseResultsItemVariationsProgressOneElapsedSecondsMin,
+              ),
+          }),
+          zod.null(),
+        ])
         .optional(),
       candidates: zod
         .array(
@@ -63772,17 +63775,17 @@ export const simulateApiAgentFixRunsReadResponseReportOneStoppedAtBudgetOneTried
 
 export const simulateApiAgentFixRunsReadResponseReportOneStoppedAtBudgetOneOfMin = 0;
 
-export const simulateApiAgentFixRunsReadResponseVariationsProgressTargetCountMin = 0;
+export const simulateApiAgentFixRunsReadResponseVariationsProgressOneTargetCountMin = 0;
 
-export const simulateApiAgentFixRunsReadResponseVariationsProgressSubmittedCountMin = 0;
+export const simulateApiAgentFixRunsReadResponseVariationsProgressOneSubmittedCountMin = 0;
 
-export const simulateApiAgentFixRunsReadResponseVariationsProgressWrittenCountMin = 0;
+export const simulateApiAgentFixRunsReadResponseVariationsProgressOneWrittenCountMin = 0;
 
-export const simulateApiAgentFixRunsReadResponseVariationsProgressCheckedCountMin = 0;
+export const simulateApiAgentFixRunsReadResponseVariationsProgressOneCheckedCountMin = 0;
 
-export const simulateApiAgentFixRunsReadResponseVariationsProgressCheckTotalMin = 0;
+export const simulateApiAgentFixRunsReadResponseVariationsProgressOneCheckTotalMin = 0;
 
-export const simulateApiAgentFixRunsReadResponseVariationsProgressElapsedSecondsMin = 0;
+export const simulateApiAgentFixRunsReadResponseVariationsProgressOneElapsedSecondsMin = 0;
 
 export const simulateApiAgentFixRunsReadResponseCandidatesItemVerdictOneMustPassWithinNoiseDefault =
   [];
@@ -64164,39 +64167,42 @@ export const SimulateApiAgentFixRunsReadResponse = zod.object({
     .optional()
     .describe("The base version's runs; each candidate lists its own."),
   variations_progress: zod
-    .object({
-      phase: zod.enum(["writing", "checking"]),
-      target_count: zod
-        .number()
-        .min(
-          simulateApiAgentFixRunsReadResponseVariationsProgressTargetCountMin,
-        ),
-      submitted_count: zod
-        .number()
-        .min(
-          simulateApiAgentFixRunsReadResponseVariationsProgressSubmittedCountMin,
-        ),
-      written_count: zod
-        .number()
-        .min(
-          simulateApiAgentFixRunsReadResponseVariationsProgressWrittenCountMin,
-        ),
-      checked_count: zod
-        .number()
-        .min(
-          simulateApiAgentFixRunsReadResponseVariationsProgressCheckedCountMin,
-        ),
-      check_total: zod
-        .number()
-        .min(
-          simulateApiAgentFixRunsReadResponseVariationsProgressCheckTotalMin,
-        ),
-      elapsed_seconds: zod
-        .number()
-        .min(
-          simulateApiAgentFixRunsReadResponseVariationsProgressElapsedSecondsMin,
-        ),
-    })
+    .union([
+      zod.object({
+        phase: zod.enum(["writing", "checking"]),
+        target_count: zod
+          .number()
+          .min(
+            simulateApiAgentFixRunsReadResponseVariationsProgressOneTargetCountMin,
+          ),
+        submitted_count: zod
+          .number()
+          .min(
+            simulateApiAgentFixRunsReadResponseVariationsProgressOneSubmittedCountMin,
+          ),
+        written_count: zod
+          .number()
+          .min(
+            simulateApiAgentFixRunsReadResponseVariationsProgressOneWrittenCountMin,
+          ),
+        checked_count: zod
+          .number()
+          .min(
+            simulateApiAgentFixRunsReadResponseVariationsProgressOneCheckedCountMin,
+          ),
+        check_total: zod
+          .number()
+          .min(
+            simulateApiAgentFixRunsReadResponseVariationsProgressOneCheckTotalMin,
+          ),
+        elapsed_seconds: zod
+          .number()
+          .min(
+            simulateApiAgentFixRunsReadResponseVariationsProgressOneElapsedSecondsMin,
+          ),
+      }),
+      zod.null(),
+    ])
     .optional(),
   candidates: zod
     .array(
@@ -64527,17 +64533,17 @@ export const simulateApiAgentFixRunsDispositionResponseReportOneStoppedAtBudgetO
 
 export const simulateApiAgentFixRunsDispositionResponseReportOneStoppedAtBudgetOneOfMin = 0;
 
-export const simulateApiAgentFixRunsDispositionResponseVariationsProgressTargetCountMin = 0;
+export const simulateApiAgentFixRunsDispositionResponseVariationsProgressOneTargetCountMin = 0;
 
-export const simulateApiAgentFixRunsDispositionResponseVariationsProgressSubmittedCountMin = 0;
+export const simulateApiAgentFixRunsDispositionResponseVariationsProgressOneSubmittedCountMin = 0;
 
-export const simulateApiAgentFixRunsDispositionResponseVariationsProgressWrittenCountMin = 0;
+export const simulateApiAgentFixRunsDispositionResponseVariationsProgressOneWrittenCountMin = 0;
 
-export const simulateApiAgentFixRunsDispositionResponseVariationsProgressCheckedCountMin = 0;
+export const simulateApiAgentFixRunsDispositionResponseVariationsProgressOneCheckedCountMin = 0;
 
-export const simulateApiAgentFixRunsDispositionResponseVariationsProgressCheckTotalMin = 0;
+export const simulateApiAgentFixRunsDispositionResponseVariationsProgressOneCheckTotalMin = 0;
 
-export const simulateApiAgentFixRunsDispositionResponseVariationsProgressElapsedSecondsMin = 0;
+export const simulateApiAgentFixRunsDispositionResponseVariationsProgressOneElapsedSecondsMin = 0;
 
 export const simulateApiAgentFixRunsDispositionResponseCandidatesItemVerdictOneMustPassWithinNoiseDefault =
   [];
@@ -64925,39 +64931,42 @@ export const SimulateApiAgentFixRunsDispositionResponse = zod.object({
     .optional()
     .describe("The base version's runs; each candidate lists its own."),
   variations_progress: zod
-    .object({
-      phase: zod.enum(["writing", "checking"]),
-      target_count: zod
-        .number()
-        .min(
-          simulateApiAgentFixRunsDispositionResponseVariationsProgressTargetCountMin,
-        ),
-      submitted_count: zod
-        .number()
-        .min(
-          simulateApiAgentFixRunsDispositionResponseVariationsProgressSubmittedCountMin,
-        ),
-      written_count: zod
-        .number()
-        .min(
-          simulateApiAgentFixRunsDispositionResponseVariationsProgressWrittenCountMin,
-        ),
-      checked_count: zod
-        .number()
-        .min(
-          simulateApiAgentFixRunsDispositionResponseVariationsProgressCheckedCountMin,
-        ),
-      check_total: zod
-        .number()
-        .min(
-          simulateApiAgentFixRunsDispositionResponseVariationsProgressCheckTotalMin,
-        ),
-      elapsed_seconds: zod
-        .number()
-        .min(
-          simulateApiAgentFixRunsDispositionResponseVariationsProgressElapsedSecondsMin,
-        ),
-    })
+    .union([
+      zod.object({
+        phase: zod.enum(["writing", "checking"]),
+        target_count: zod
+          .number()
+          .min(
+            simulateApiAgentFixRunsDispositionResponseVariationsProgressOneTargetCountMin,
+          ),
+        submitted_count: zod
+          .number()
+          .min(
+            simulateApiAgentFixRunsDispositionResponseVariationsProgressOneSubmittedCountMin,
+          ),
+        written_count: zod
+          .number()
+          .min(
+            simulateApiAgentFixRunsDispositionResponseVariationsProgressOneWrittenCountMin,
+          ),
+        checked_count: zod
+          .number()
+          .min(
+            simulateApiAgentFixRunsDispositionResponseVariationsProgressOneCheckedCountMin,
+          ),
+        check_total: zod
+          .number()
+          .min(
+            simulateApiAgentFixRunsDispositionResponseVariationsProgressOneCheckTotalMin,
+          ),
+        elapsed_seconds: zod
+          .number()
+          .min(
+            simulateApiAgentFixRunsDispositionResponseVariationsProgressOneElapsedSecondsMin,
+          ),
+      }),
+      zod.null(),
+    ])
     .optional(),
   candidates: zod
     .array(
@@ -65397,17 +65406,17 @@ export const simulateApiAgentFixRunsStopResponseReportOneStoppedAtBudgetOneTried
 
 export const simulateApiAgentFixRunsStopResponseReportOneStoppedAtBudgetOneOfMin = 0;
 
-export const simulateApiAgentFixRunsStopResponseVariationsProgressTargetCountMin = 0;
+export const simulateApiAgentFixRunsStopResponseVariationsProgressOneTargetCountMin = 0;
 
-export const simulateApiAgentFixRunsStopResponseVariationsProgressSubmittedCountMin = 0;
+export const simulateApiAgentFixRunsStopResponseVariationsProgressOneSubmittedCountMin = 0;
 
-export const simulateApiAgentFixRunsStopResponseVariationsProgressWrittenCountMin = 0;
+export const simulateApiAgentFixRunsStopResponseVariationsProgressOneWrittenCountMin = 0;
 
-export const simulateApiAgentFixRunsStopResponseVariationsProgressCheckedCountMin = 0;
+export const simulateApiAgentFixRunsStopResponseVariationsProgressOneCheckedCountMin = 0;
 
-export const simulateApiAgentFixRunsStopResponseVariationsProgressCheckTotalMin = 0;
+export const simulateApiAgentFixRunsStopResponseVariationsProgressOneCheckTotalMin = 0;
 
-export const simulateApiAgentFixRunsStopResponseVariationsProgressElapsedSecondsMin = 0;
+export const simulateApiAgentFixRunsStopResponseVariationsProgressOneElapsedSecondsMin = 0;
 
 export const simulateApiAgentFixRunsStopResponseCandidatesItemVerdictOneMustPassWithinNoiseDefault =
   [];
@@ -65783,39 +65792,42 @@ export const SimulateApiAgentFixRunsStopResponse = zod.object({
     .optional()
     .describe("The base version's runs; each candidate lists its own."),
   variations_progress: zod
-    .object({
-      phase: zod.enum(["writing", "checking"]),
-      target_count: zod
-        .number()
-        .min(
-          simulateApiAgentFixRunsStopResponseVariationsProgressTargetCountMin,
-        ),
-      submitted_count: zod
-        .number()
-        .min(
-          simulateApiAgentFixRunsStopResponseVariationsProgressSubmittedCountMin,
-        ),
-      written_count: zod
-        .number()
-        .min(
-          simulateApiAgentFixRunsStopResponseVariationsProgressWrittenCountMin,
-        ),
-      checked_count: zod
-        .number()
-        .min(
-          simulateApiAgentFixRunsStopResponseVariationsProgressCheckedCountMin,
-        ),
-      check_total: zod
-        .number()
-        .min(
-          simulateApiAgentFixRunsStopResponseVariationsProgressCheckTotalMin,
-        ),
-      elapsed_seconds: zod
-        .number()
-        .min(
-          simulateApiAgentFixRunsStopResponseVariationsProgressElapsedSecondsMin,
-        ),
-    })
+    .union([
+      zod.object({
+        phase: zod.enum(["writing", "checking"]),
+        target_count: zod
+          .number()
+          .min(
+            simulateApiAgentFixRunsStopResponseVariationsProgressOneTargetCountMin,
+          ),
+        submitted_count: zod
+          .number()
+          .min(
+            simulateApiAgentFixRunsStopResponseVariationsProgressOneSubmittedCountMin,
+          ),
+        written_count: zod
+          .number()
+          .min(
+            simulateApiAgentFixRunsStopResponseVariationsProgressOneWrittenCountMin,
+          ),
+        checked_count: zod
+          .number()
+          .min(
+            simulateApiAgentFixRunsStopResponseVariationsProgressOneCheckedCountMin,
+          ),
+        check_total: zod
+          .number()
+          .min(
+            simulateApiAgentFixRunsStopResponseVariationsProgressOneCheckTotalMin,
+          ),
+        elapsed_seconds: zod
+          .number()
+          .min(
+            simulateApiAgentFixRunsStopResponseVariationsProgressOneElapsedSecondsMin,
+          ),
+      }),
+      zod.null(),
+    ])
     .optional(),
   candidates: zod
     .array(

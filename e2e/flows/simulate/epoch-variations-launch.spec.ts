@@ -183,6 +183,7 @@ function queuedEpoch(fixId: string, executionId: string, body: Json) {
     limited_validation: false,
     eval_warnings: [],
     check_runs: [],
+    variations_progress: null,
     candidates: [],
     started_at: null,
     finished_at: null,

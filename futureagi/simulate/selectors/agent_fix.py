@@ -1384,7 +1384,6 @@ def fix_runs_for_read(runs: QuerySet[AgentFixRun]) -> QuerySet[AgentFixRun]:
         )
         .select_related(
             "source_run",
-            "suite_version",
             "environment__environment_version",
             "environment__agent_version__agent_definition",
             "environment__agent_version__harness_runtime",
@@ -3342,7 +3341,10 @@ def preload_variations_progress(
 
         if run.suite_version_id is None:
             turn = turn_by_run.get(run.id)
-            submitted_count = submitted_by_run.get(run.id, 0)
+            raw_submitted = submitted_by_run.get(run.id, 0)
+            submitted_count = (
+                min(raw_submitted, target_count) if target_count > 0 else raw_submitted
+            )
             origin = turn[2] if turn is not None else (run.started_at or run.created_at)
             out[run.id] = VariationsProgress(
                 phase="writing",
