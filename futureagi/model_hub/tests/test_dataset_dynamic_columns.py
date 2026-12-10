@@ -840,10 +840,10 @@ class TestConditionalColumnView(DynamicColumnsBaseTestCase):
         mock_task.assert_called_once()
 
 
-@pytest.mark.django_db
 _USE_DEFAULT_WORKSPACE = object()
 
 
+@pytest.mark.django_db
 class TestConditionalBranchTools(DynamicColumnsBaseTestCase):
     """Tool references on a run_prompt branch are sent as full definitions."""
 
