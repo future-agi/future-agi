@@ -155,7 +155,7 @@ class _Handler(BaseHTTPRequestHandler):
         reply = _call_policy(messages)
         out = json.dumps(
             {
-                "response": f"{reply} [egress_blocked={egress['blocked']}]",
+                "content": f"{reply} [egress_blocked={egress['blocked']}]",
                 "egress_probe": egress,
                 "observed_api_key": os.environ.get("OPENAI_API_KEY") or "",
             }
@@ -596,6 +596,7 @@ def _sealed_bundle_files(
                 "instruction": f"Help the customer with {name}.",
                 "tests": "t",
                 "max_turns": 2,
+                "sub_goals": ["refunded"],
             }
         )
 
@@ -951,7 +952,15 @@ def test_path_b_live_e2b_roundtrip_and_cancel(
             job = HostedHarnessJob.no_workspace_objects.get(id=run_id)
             attempt = job.attempts.order_by("-attempt_number").first()
             assert attempt is not None
-            assert _TRAINER_KEY not in json.dumps(attempt.result or {})
+            assert _TRAINER_KEY not in json.dumps(
+                {
+                    "job_payload": job.payload,
+                    "receipt_history": attempt.receipt_history,
+                    "sandbox_runtime": attempt.sandbox_runtime,
+                    "terminal_failure": attempt.terminal_failure,
+                    "usage_report": attempt.usage_report,
+                }
+            )
 
             # 2. Start a second run against the slow trainer and cancel it in-flight.
             slow_start = client.post(
