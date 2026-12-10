@@ -817,8 +817,12 @@ def test_sync_delivers_the_admins_saved_failure_policy(
         assert saved.json()["result"]["gateway_synced"] is True
         assert saved.json()["result"]["guardrails"]["fail_open"] is False
 
+    scheduled = []
+
     def schedule_settings_save(sender, created, **kwargs):
-        if not created:
+        # Once only, so the Settings save cannot schedule another one.
+        if not created and not scheduled:
+            scheduled.append(True)
             transaction.on_commit(save_settings)
 
     if save_at_sync_commit:
@@ -828,6 +832,7 @@ def test_sync_delivers_the_admins_saved_failure_policy(
             assert sync_guardrail_policies(organization) is True
         finally:
             post_save.disconnect(schedule_settings_save, sender=AgentccOrgConfig)
+        assert scheduled == [True]
     else:
         save_settings()
         assert sync_guardrail_policies(organization) is True
