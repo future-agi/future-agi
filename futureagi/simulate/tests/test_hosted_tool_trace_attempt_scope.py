@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -8,8 +8,8 @@ from simulate.models import CallExecution
 from simulate.services import alk_simulate_ingestion, hosted_harness_ingestion
 
 _UNPINNED_JOB = SimpleNamespace(suite_version_id=None, environment_version_id=None)
-_ATTEMPT_ONE = datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)
-_ATTEMPT_TWO = datetime(2026, 12, 1, 11, 0, tzinfo=timezone.utc)
+_ATTEMPT_ONE = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
+_ATTEMPT_TWO = datetime(2026, 12, 1, 11, 0, tzinfo=UTC)
 
 
 class _Rows(list):
@@ -119,7 +119,7 @@ def test_rerun_without_tool_calls_drops_earlier_attempt_trace(trace_store, rerun
 
 def test_rerun_with_tool_calls_uses_this_attempts_trace(trace_store, rerun_call):
     trace_store.append(_trace("old", _ATTEMPT_ONE))
-    uploaded = datetime(2026, 12, 1, 11, 5, tzinfo=timezone.utc)
+    uploaded = datetime(2026, 12, 1, 11, 5, tzinfo=UTC)
     trace_store.append(_trace("new", uploaded))
 
     _apply(rerun_call, attempt_started_at=_ATTEMPT_TWO)
