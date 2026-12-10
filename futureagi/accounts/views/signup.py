@@ -66,6 +66,7 @@ from accounts.serializers.contracts import (
     UserIdsRequestSerializer,
 )
 from accounts.serializers.user import UpdateUserSerializer
+from accounts.services.invite_grants import InviteGrantRefused
 from accounts.services.token_service import issue_tokens
 from accounts.services.two_factor_challenge import (
     clear_account_limits,
@@ -1343,12 +1344,15 @@ def resend_invitation_emails(request):
                     {"user_id": user_id, "message": "Invitation email has been resent."}
                 )
             elif user:
-                logger.info("invite_email_resending", user_id=user_id)
-
                 # Refresh the matching OrganizationInvite's expiry too, so
                 # this bulk path behaves the same as the other resend
-                # endpoints (#2437).
-                refresh_pending_invite_expiration(organization, user.email)
+                # endpoints (#2437). An invite the caller may not resend is
+                # refused here, per user, before any email goes out.
+                refresh_pending_invite_expiration(
+                    organization, user.email, actor=request.user
+                )
+
+                logger.info("invite_email_resending", user_id=user_id)
 
                 # Generate a token
                 token = invite_token_generator.make_token(user)
@@ -1377,6 +1381,8 @@ def resend_invitation_emails(request):
                 )
         except User.DoesNotExist:
             responses.append({"user_id": user_id, "error": "User does not exist."})
+        except InviteGrantRefused as refused:
+            responses.append({"user_id": user_id, "error": refused.message})
         except Exception as e:  # noqa: BLE001 - per-user resend boundary
             # Mail errors can repeat the address or the link, so log the
             # failure class only, without the exception text or traceback.

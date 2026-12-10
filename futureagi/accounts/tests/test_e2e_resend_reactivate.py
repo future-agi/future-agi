@@ -28,6 +28,7 @@ from accounts.models.user import (
     User,
 )
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.services.invite_grants import InviteGrantRefused
 from accounts.utils import build_invite_links
 from accounts.views import signup as signup_views
 from conftest import WorkspaceAwareAPIClient
@@ -558,6 +559,117 @@ class TestResendInviteFromWorkspaceTab:
 
         invite.refresh_from_db()
         assert invite.effective_status == "Pending"
+
+
+# =====================================================================
+# Feature 1c: The bulk resend follows the resend rule for each invite
+# =====================================================================
+
+BULK_RESENT = "Invitation email has been resent."
+
+
+def _waiting_invitee(organization, inviter, email, level):
+    """An account still waiting on its first activation, with a pending
+    invite at ``level`` sent two days ago."""
+    invitee = User.objects.create_user(
+        email=email,
+        password="pass123",
+        name="Invitee",
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER,
+        is_active=False,
+        invited_by=inviter,
+    )
+    invite = OrganizationInvite.objects.create(
+        organization=organization,
+        target_email=email,
+        level=level,
+        invited_by=inviter,
+        status=InviteStatus.PENDING,
+    )
+    invite.created_at = timezone.now() - timedelta(days=2)
+    invite.save(update_fields=["created_at"])
+    return invitee, invite
+
+
+@pytest.fixture
+def org_admin_client(org, default_ws):
+    admin = _make_user(org, "admin@resend-rule.com", "Admin", Level.ADMIN, default_ws)
+    c = _make_client(admin, default_ws)
+    yield c
+    c.stop_workspace_injection()
+
+
+@pytest.mark.django_db
+class TestBulkResendFollowsTheResendRule:
+    """The bulk resend applies the rule the single-invite resend applies, to
+    each invite: an org Admin resends invites up to Admin, not one offering
+    Owner."""
+
+    def test_admin_is_refused_an_owner_invite(self, org_admin_client, org, owner):
+        invitee, invite = _waiting_invitee(
+            org, owner, "owner_offer@rule.com", Level.OWNER
+        )
+        created_at = invite.created_at
+
+        with patch("accounts.views.signup.email_helper") as mail:
+            resp = org_admin_client.post(
+                BULK_RESEND_URL, {"user_ids": [str(invitee.id)]}, format="json"
+            )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.content
+        assert resp.json() == [
+            {"user_id": str(invitee.id), "error": InviteGrantRefused.message}
+        ]
+        mail.assert_not_called()
+        invite.refresh_from_db()
+        assert invite.created_at == created_at
+
+    def test_each_invite_is_checked_on_its_own(self, org_admin_client, org, owner):
+        owner_offer, owner_invite = _waiting_invitee(
+            org, owner, "owner_offer@rule.com", Level.OWNER
+        )
+        member_offer, member_invite = _waiting_invitee(
+            org, owner, "member_offer@rule.com", Level.MEMBER
+        )
+        owner_created_at = owner_invite.created_at
+        member_created_at = member_invite.created_at
+
+        with patch("accounts.views.signup.email_helper") as mail:
+            resp = org_admin_client.post(
+                BULK_RESEND_URL,
+                {"user_ids": [str(owner_offer.id), str(member_offer.id)]},
+                format="json",
+            )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.content
+        assert resp.json() == [
+            {"user_id": str(owner_offer.id), "error": InviteGrantRefused.message},
+            {"user_id": str(member_offer.id), "message": BULK_RESENT},
+        ]
+        mail.assert_called_once()
+        assert mail.call_args.args[3] == [member_offer.email]
+        owner_invite.refresh_from_db()
+        member_invite.refresh_from_db()
+        assert owner_invite.created_at == owner_created_at
+        assert member_invite.created_at > member_created_at
+
+    def test_owner_still_resends_an_owner_invite(self, owner_client, org, owner):
+        invitee, invite = _waiting_invitee(
+            org, owner, "owner_offer@rule.com", Level.OWNER
+        )
+        created_at = invite.created_at
+
+        with patch("accounts.views.signup.email_helper") as mail:
+            resp = owner_client.post(
+                BULK_RESEND_URL, {"user_ids": [str(invitee.id)]}, format="json"
+            )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.content
+        assert resp.json() == [{"user_id": str(invitee.id), "message": BULK_RESENT}]
+        mail.assert_called_once()
+        invite.refresh_from_db()
+        assert invite.created_at > created_at
 
 
 # =====================================================================
