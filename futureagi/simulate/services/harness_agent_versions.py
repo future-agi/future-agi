@@ -4207,15 +4207,16 @@ def check_creation_credentials(
             else {}
         ),
     }
+    submitted_values = {
+        **submitted.secret_set.env,
+        **submitted.provider_secrets,
+    }
     try:
         passed, report = _run_preflight(
             organization,
             {
                 **payload,
-                "credential_values": {
-                    **submitted.secret_set.env,
-                    **submitted.provider_secrets,
-                },
+                "credential_values": submitted_values,
             },
             scan=scan,
         )
@@ -4239,6 +4240,7 @@ def check_creation_credentials(
         scan["api_keys"],
         scan["optional_api_keys"],
         scan.get("nullable_api_keys") or (),
+        values=submitted_values,
     )
     agent = payload["agent"]
     # A name public config meets (a LiveKit URL) is never asked of the credentials.
