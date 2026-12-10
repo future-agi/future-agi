@@ -566,6 +566,7 @@ export function mergeTraceFilterProperties({
   dynamicProperties = [],
   filterFields = [],
   skillTraces = false,
+  excludeFieldIds = [],
 }) {
   const effectivePropertyNamespace =
     propertyNamespace || defaultPropertyNamespace(tab, source);
@@ -646,6 +647,17 @@ export function mergeTraceFilterProperties({
         { suppliedRegistryId: field.registryId || field.property_id },
       );
     });
+  // A caller can leave out some of the panel's own static or Skills fields
+  // by id. Only those fields are dropped here; catalog properties are left
+  // as they are.
+  if (excludeFieldIds?.length) {
+    const excluded = new Set(excludeFieldIds);
+    return [
+      ...staticProps.filter((property) => !excluded.has(property.id)),
+      ...dynamicExtras,
+      ...fieldExtras,
+    ];
+  }
   return [...staticProps, ...dynamicExtras, ...fieldExtras];
 }
 
@@ -4907,6 +4919,12 @@ const TraceFilterPanel = ({
   // The `{from, to}` range of the list this panel filters, when the page has
   // one (Observe). The Skills pickers read their values for that range.
   skillPickerWindow: skillValueRange,
+  // Ids of the panel's own static or Skills fields to leave out. Unlike
+  // propertyFilter it never touches catalog properties, so the picker keeps
+  // the catalog's exact category counts. Pass an array that keeps its
+  // identity between renders. It is not applied when the caller passes its
+  // own properties list.
+  excludeFieldIds,
   isSpansView = false,
   attributeSource: attributeSourceOverride,
   catalogError: externalCatalogError = false,
@@ -4995,6 +5013,7 @@ const TraceFilterPanel = ({
       dynamicProperties,
       filterFields,
       skillTraces,
+      excludeFieldIds,
     });
     return propertyFilter ? merged.filter(propertyFilter) : merged;
   }, [
@@ -5007,6 +5026,7 @@ const TraceFilterPanel = ({
     tab,
     isSpansView,
     skillTraces,
+    excludeFieldIds,
   ]);
   const propsLoading = skipDynamicProperties ? false : dynamicPropsLoading;
   const hasSkillProperties = useMemo(
@@ -6229,6 +6249,7 @@ TraceFilterPanel.propTypes = {
   freeSoloValues: PropTypes.oneOfType([PropTypes.bool, PropTypes.func]),
   skillFields: PropTypes.bool,
   skillPickerWindow: isoRangeShape,
+  excludeFieldIds: PropTypes.arrayOf(PropTypes.string),
   isSpansView: PropTypes.bool,
   attributeSource: PropTypes.oneOf(["traces", "spans"]),
   catalogError: PropTypes.bool,
