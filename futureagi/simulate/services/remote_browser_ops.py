@@ -9,8 +9,10 @@ Owns:
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
+import re
 import threading
 import time
 import uuid
@@ -18,6 +20,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 from django.conf import settings
 
@@ -163,6 +166,50 @@ def _normalize_provider(provider: str) -> str:
     if not cleaned:
         raise ValueError("remote browser provider must be non-empty")
     return cleaned
+
+
+_URL_IN_TEXT_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^\s'\",)\]]+")
+
+
+def _hash_endpoint_account_key(endpoint: str) -> str:
+    """Derive a non-reversible opaque account key for a remote browser endpoint URL."""
+    digest = hashlib.sha256(endpoint.strip().encode("utf-8")).hexdigest()[:16]
+    return f"ep:{digest}"
+
+
+def _normalize_account_key(account_key: Any) -> str:
+    """Normalize an account key, hashing any URL-shaped value to prevent secret leaks."""
+    cleaned = str(account_key or "default").strip() or "default"
+    if "://" in cleaned:
+        return _hash_endpoint_account_key(cleaned)
+    return cleaned
+
+
+def _sanitize_url_for_log(value: Any) -> str:
+    """Strip userinfo, query strings, and fragments from a URL before logging."""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if "://" not in text:
+        return text.split("?", 1)[0].split("#", 1)[0]
+    parsed = urlsplit(text)
+    host = parsed.hostname or ""
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    try:
+        port = parsed.port
+    except ValueError:
+        port = None
+    netloc = f"{host}:{port}" if port is not None else host
+    return urlunsplit((parsed.scheme, netloc, parsed.path, "", ""))
+
+
+def _redact_urls_in_text(value: Any) -> str:
+    """Strip userinfo, query strings, and fragments from any URLs inside log text."""
+    text = str(value or "")
+    if "://" not in text:
+        return text
+    return _URL_IN_TEXT_RE.sub(lambda match: _sanitize_url_for_log(match.group(0)), text)
 
 
 def _operator_int(name: str, default: int) -> int:
@@ -415,13 +462,35 @@ def _resolve_default_redis_client() -> Any | None:
     try:
         from django.core.cache.backends.base import InvalidCacheBackendError
         from django_redis import get_redis_connection
-    except ImportError:
+    except ImportError as exc:
+        logger.warning(
+            "remote_browser_semaphore_redis_unavailable_in_process_fallback "
+            "reason=import_error error=%s",
+            _redact_urls_in_text(exc),
+        )
         return None
     try:
         return get_redis_connection("default")
-    except (InvalidCacheBackendError, NotImplementedError, AttributeError, OSError):
+    except (
+        InvalidCacheBackendError,
+        NotImplementedError,
+        AttributeError,
+        OSError,
+    ) as exc:
+        logger.warning(
+            "remote_browser_semaphore_redis_unavailable_in_process_fallback "
+            "reason=%s error=%s",
+            type(exc).__name__,
+            _redact_urls_in_text(exc),
+        )
         return None
-    except Exception:  # noqa: BLE001 - safe fallback when default cache is not Redis
+    except Exception as exc:  # noqa: BLE001 - safe fallback when default cache is not Redis
+        logger.warning(
+            "remote_browser_semaphore_redis_unavailable_in_process_fallback "
+            "reason=%s error=%s",
+            type(exc).__name__,
+            _redact_urls_in_text(exc),
+        )
         return None
 
 
@@ -455,14 +524,14 @@ class RemoteBrowserAccountSemaphore:
     def semaphore_key(org_id: Any, provider: str, account_key: str) -> str:
         return (
             f"{_SEM_KEY_PREFIX}:{str(org_id).strip()}:"
-            f"{_normalize_provider(provider)}:{str(account_key).strip()}"
+            f"{_normalize_provider(provider)}:{_normalize_account_key(account_key)}"
         )
 
     @staticmethod
     def rate_key(org_id: Any, provider: str, account_key: str) -> str:
         return (
             f"{_RATE_KEY_PREFIX}:{str(org_id).strip()}:"
-            f"{_normalize_provider(provider)}:{str(account_key).strip()}"
+            f"{_normalize_provider(provider)}:{_normalize_account_key(account_key)}"
         )
 
     @staticmethod
@@ -585,7 +654,7 @@ class RemoteBrowserAccountSemaphore:
         """Atomically acquire ``slots`` concurrent session leases for ``job_id``."""
         normalized_provider = _normalize_provider(provider)
         org_str = str(org_id or "default").strip()
-        acct_str = str(account_key or "default").strip()
+        acct_str = _normalize_account_key(account_key)
         job_str = str(job_id or "").strip()
         if not job_str:
             raise ValueError("job_id is required to acquire remote browser semaphore")
@@ -624,13 +693,15 @@ class RemoteBrowserAccountSemaphore:
                     max_concurrent=max_concurrent,
                     creates_per_min=creates_per_min,
                 )
-            except Exception:
+            except Exception as exc:
                 if self._explicit_redis is not None:
                     raise
                 logger.warning(
-                    "remote_browser_semaphore_redis_unavailable_fallback key=%s",
-                    sem_key,
-                    exc_info=True,
+                    "remote_browser_semaphore_redis_unavailable_fallback "
+                    "key=%s error_type=%s error=%s",
+                    _redact_urls_in_text(sem_key),
+                    type(exc).__name__,
+                    _redact_urls_in_text(exc),
                 )
                 status, active, retry_after_s = self._local.acquire(
                     sem_key,
@@ -694,7 +765,7 @@ class RemoteBrowserAccountSemaphore:
         """Idempotently release all leases held by ``job_id``."""
         normalized_provider = _normalize_provider(provider)
         org_str = str(org_id or "default").strip()
-        acct_str = str(account_key or "default").strip()
+        acct_str = _normalize_account_key(account_key)
         job_str = str(job_id or "").strip()
         if not job_str:
             return 0
@@ -719,13 +790,15 @@ class RemoteBrowserAccountSemaphore:
                     if callable(getattr(client, "delete", None)):
                         client.delete(j_key)
                     return removed
-            except Exception:
+            except Exception as exc:
                 if self._explicit_redis is not None:
                     raise
                 logger.warning(
-                    "remote_browser_semaphore_release_redis_fallback key=%s",
-                    sem_key,
-                    exc_info=True,
+                    "remote_browser_semaphore_release_redis_fallback "
+                    "key=%s error_type=%s error=%s",
+                    _redact_urls_in_text(sem_key),
+                    type(exc).__name__,
+                    _redact_urls_in_text(exc),
                 )
         return self._local.release(sem_key, job_id=job_str)
 
@@ -745,13 +818,15 @@ class RemoteBrowserAccountSemaphore:
                         return self.release(
                             parts[0], parts[1], parts[2], job_id=job_str
                         )
-            except Exception:
+            except Exception as exc:
                 if self._explicit_redis is not None:
                     raise
                 logger.warning(
-                    "remote_browser_semaphore_index_lookup_failed job_id=%s",
+                    "remote_browser_semaphore_index_lookup_failed "
+                    "job_id=%s error_type=%s error=%s",
                     job_str,
-                    exc_info=True,
+                    type(exc).__name__,
+                    _redact_urls_in_text(exc),
                 )
         local_meta = self._local.lookup_job(job_str)
         if local_meta is not None:
@@ -766,7 +841,7 @@ class RemoteBrowserAccountSemaphore:
         sem_key = self.semaphore_key(
             str(org_id or "default").strip(),
             normalized_provider,
-            str(account_key or "default").strip(),
+            _normalize_account_key(account_key),
         )
         now = float(self._clock())
         client = self._redis()
@@ -780,13 +855,15 @@ class RemoteBrowserAccountSemaphore:
                 with self._client_lock:
                     client.zremrangebyscore(sem_key, "-inf", now)
                     return int(client.zcard(sem_key))
-            except Exception:
+            except Exception as exc:
                 if self._explicit_redis is not None:
                     raise
                 logger.warning(
-                    "remote_browser_semaphore_active_count_redis_fallback key=%s",
-                    sem_key,
-                    exc_info=True,
+                    "remote_browser_semaphore_active_count_redis_fallback "
+                    "key=%s error_type=%s error=%s",
+                    _redact_urls_in_text(sem_key),
+                    type(exc).__name__,
+                    _redact_urls_in_text(exc),
                 )
         return self._local.active_count(sem_key, now=now)
 
@@ -853,12 +930,17 @@ def _remote_browser_identity(
         or payload.get("organization_id")
         or "default"
     ).strip()
-    account_key = str(
-        remote.get("project_id")
-        or remote.get("credential_alias")
-        or remote.get("endpoint")
-        or "default"
-    ).strip()
+    raw_project_id = str(remote.get("project_id") or "").strip()
+    raw_credential_alias = str(remote.get("credential_alias") or "").strip()
+    raw_endpoint = str(remote.get("endpoint") or "").strip()
+    if raw_project_id:
+        account_key = _normalize_account_key(raw_project_id)
+    elif raw_credential_alias:
+        account_key = _normalize_account_key(raw_credential_alias)
+    elif raw_endpoint:
+        account_key = _hash_endpoint_account_key(raw_endpoint)
+    else:
+        account_key = "default"
     runtime = payload.get("runtime")
     raw_parallelism = (
         runtime.get("parallelism") if isinstance(runtime, Mapping) else None
@@ -1172,14 +1254,22 @@ def _extract_session_fields(
     )
 
 
-def _list_provider_sessions(client: Any, *, tag_prefix: str) -> list[Any]:
+def _list_provider_sessions(
+    client: Any, *, tag_prefix: str, provider_name: str = ""
+) -> list[Any]:
     list_fn = getattr(client, "list_sessions", None)
     if not callable(list_fn):
         return []
     try:
         return list(list_fn(tag=tag_prefix) or [])
     except TypeError:
-        return list(list_fn() or [])
+        logger.warning(
+            "remote_browser_orphan_sweep_provider_lacks_tag_filter "
+            "provider=%s client=%s; skipping provider",
+            provider_name or "unknown",
+            type(client).__name__,
+        )
+        return []
 
 
 def _close_provider_session(client: Any, session_id: str) -> None:
@@ -1196,6 +1286,23 @@ def _close_provider_session(client: Any, session_id: str) -> None:
 def _resolve_configured_provider_clients() -> dict[str, Any]:
     """Resolve configured cloud browser provider sweeper clients (empty if none)."""
     resolver = getattr(settings, "ALK_REMOTE_BROWSER_SWEEPER_CLIENTS", None)
+    if isinstance(resolver, str):
+        dotted_path = resolver.strip()
+        if not dotted_path:
+            return {}
+        try:
+            from django.utils.module_loading import import_string
+
+            resolver = import_string(dotted_path)
+        except Exception as exc:  # noqa: BLE001 - misconfigured path must not crash sweep
+            logger.warning(
+                "remote_browser_sweeper_clients_import_failed "
+                "path=%s error_type=%s error=%s",
+                dotted_path,
+                type(exc).__name__,
+                _redact_urls_in_text(exc),
+            )
+            return {}
     if callable(resolver):
         return dict(resolver() or {})
     if isinstance(resolver, Mapping):
@@ -1215,8 +1322,10 @@ def sweep_orphan_remote_browser_sessions(
     """Release remote browser sessions whose owning job is terminal, missing, or expired.
 
     Idempotently closes orphaned provider sessions and clears any lingering
-    semaphore leases for those jobs. Per-session close failures are logged and
-    counted in ``failed_sessions`` without aborting the sweep.
+    semaphore leases for those jobs. Untagged sessions (``job_id is None``) are
+    never closed so shared provider accounts remain safe. Per-session terminal
+    lookup or close failures are logged and counted in ``failed_sessions``
+    without aborting the sweep.
     """
     clients = (
         dict(provider_clients)
@@ -1234,12 +1343,16 @@ def sweep_orphan_remote_browser_sessions(
 
     for provider_name, client in clients.items():
         try:
-            sessions = _list_provider_sessions(client, tag_prefix=tag_prefix)
-        except Exception:  # noqa: BLE001 - one failing provider must not abort sweep
+            sessions = _list_provider_sessions(
+                client, tag_prefix=tag_prefix, provider_name=provider_name
+            )
+        except Exception as exc:  # noqa: BLE001 - one failing provider must not abort sweep
             logger.warning(
-                "remote_browser_orphan_sweep_list_failed provider=%s",
+                "remote_browser_orphan_sweep_list_failed "
+                "provider=%s error_type=%s error=%s",
                 provider_name,
-                exc_info=True,
+                type(exc).__name__,
+                _redact_urls_in_text(exc),
             )
             continue
 
@@ -1256,43 +1369,48 @@ def sweep_orphan_remote_browser_sessions(
                 )
                 continue
 
+            if job_id is None:
+                skipped_active_sessions += 1
+                continue
+
             is_expired = (
                 created_at_ts is not None
                 and (current_ts - created_at_ts) > float(max_session_age_s)
             )
-            is_orphan = job_id is None or is_expired or bool(terminal_check(job_id))
-            if not is_orphan:
-                skipped_active_sessions += 1
-                continue
-
             try:
+                is_orphan = is_expired or bool(terminal_check(job_id))
+                if not is_orphan:
+                    skipped_active_sessions += 1
+                    continue
                 _close_provider_session(client, session_id)
                 released_sessions += 1
-            except Exception:  # noqa: BLE001 - continue sweeping remaining orphans
+            except Exception as exc:  # noqa: BLE001 - continue sweeping remaining orphans
                 failed_sessions += 1
                 logger.warning(
-                    "remote_browser_orphan_sweep_close_failed provider=%s session_id=%s job_id=%s",
+                    "remote_browser_orphan_sweep_close_failed "
+                    "provider=%s session_id=%s job_id=%s error_type=%s error=%s",
                     provider_name,
                     session_id,
                     job_id,
-                    exc_info=True,
+                    type(exc).__name__,
+                    _redact_urls_in_text(exc),
                 )
                 continue
 
-            if job_id:
-                try:
-                    if org_id and account_key:
-                        sem.release(org_id, provider_name, account_key, job_id=job_id)
-                    sem.release_by_job_id(job_id)
-                except Exception:  # noqa: BLE001 - best-effort semaphore cleanup
-                    logger.warning(
-                        "remote_browser_orphan_sweep_semaphore_release_failed "
-                        "provider=%s session_id=%s job_id=%s",
-                        provider_name,
-                        session_id,
-                        job_id,
-                        exc_info=True,
-                    )
+            try:
+                if org_id and account_key:
+                    sem.release(org_id, provider_name, account_key, job_id=job_id)
+                sem.release_by_job_id(job_id)
+            except Exception as exc:  # noqa: BLE001 - best-effort semaphore cleanup
+                logger.warning(
+                    "remote_browser_orphan_sweep_semaphore_release_failed "
+                    "provider=%s session_id=%s job_id=%s error_type=%s error=%s",
+                    provider_name,
+                    session_id,
+                    job_id,
+                    type(exc).__name__,
+                    _redact_urls_in_text(exc),
+                )
 
     return {
         "checked_sessions": checked_sessions,

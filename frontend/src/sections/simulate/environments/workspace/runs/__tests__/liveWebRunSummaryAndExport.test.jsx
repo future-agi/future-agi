@@ -17,6 +17,7 @@ vi.mock("notistack", async (orig) => ({
 
 const runDetailState = {
   identity: null,
+  liveWebMetrics: null,
 };
 
 vi.mock("src/api/simulate-environments/runDetail", async (orig) => ({
@@ -30,6 +31,7 @@ vi.mock("src/api/simulate-environments/runDetail", async (orig) => ({
       connected: 20,
       failingCalls: 2,
       agentType: "text",
+      liveWebMetrics: runDetailState.liveWebMetrics,
     },
     isLoading: false,
   }),
@@ -86,11 +88,10 @@ function makeIdentity(overrides = {}) {
   };
 }
 
-function renderRunDetail({ executionId = "exec-live-1", summaryPayload = null } = {}) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  if (summaryPayload) {
-    qc.setQueryData(runSummaryKey(executionId), summaryPayload);
-  }
+function renderRunDetail({ executionId = "exec-live-1", queryClient = null } = {}) {
+  const qc =
+    queryClient ??
+    new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
       <RunDetail
@@ -186,6 +187,7 @@ describe("RunDetail live-web summary strip and export menu", () => {
 
   beforeEach(() => {
     runDetailState.identity = makeIdentity();
+    runDetailState.liveWebMetrics = null;
     postSpy = vi.spyOn(axios, "post").mockResolvedValue({
       data: new Blob(["{}\n"], { type: "application/x-ndjson" }),
       headers: {},
@@ -207,20 +209,12 @@ describe("RunDetail live-web summary strip and export menu", () => {
   });
 
   it("renders Measured pass rate and Bot challenge rate chips when live_web_metrics are present", () => {
-    renderRunDetail({
-      summaryPayload: {
-        execution: {
-          id: "exec-live-1",
-          summary: {
-            live_web_metrics: {
-              measured_pass_rate: 0.85,
-              bot_challenge_rate: 0.15,
-              provider_error_rate: 0,
-            },
-          },
-        },
-      },
-    });
+    runDetailState.liveWebMetrics = {
+      measured_pass_rate: 0.85,
+      bot_challenge_rate: 0.15,
+      provider_error_rate: 0,
+    };
+    renderRunDetail();
 
     expect(screen.getByTestId("live-web-metrics-strip")).toBeInTheDocument();
     expect(screen.getByTestId("live-web-measured-pass-rate")).toHaveTextContent(
@@ -232,16 +226,55 @@ describe("RunDetail live-web summary strip and export menu", () => {
   });
 
   it("keeps the live-web metrics strip hidden for non-live-web runs", () => {
-    renderRunDetail({
-      summaryPayload: {
-        execution: {
-          id: "exec-live-1",
-          summary: { total: 20, measured: 20 },
-        },
-      },
-    });
+    runDetailState.liveWebMetrics = null;
+    renderRunDetail();
 
     expect(screen.queryByTestId("live-web-metrics-strip")).toBeNull();
+  });
+
+  it("does not mount a duplicate useQuery on runSummaryKey or overwrite its queryFn", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const summaryPayload = {
+      execution: { id: "exec-live-1", summary: { total: 10 } },
+      summary: {
+        live_web_metrics: {
+          measured_pass_rate: 0.9,
+          bot_challenge_rate: 0.1,
+          provider_error_rate: 0,
+        },
+      },
+      requestedAt: 1,
+    };
+    const summaryFetcher = vi.fn().mockResolvedValue(summaryPayload);
+    await qc.fetchQuery({
+      queryKey: runSummaryKey("exec-live-1"),
+      queryFn: summaryFetcher,
+    });
+
+    runDetailState.liveWebMetrics = summaryPayload.summary.live_web_metrics;
+    renderRunDetail({ executionId: "exec-live-1", queryClient: qc });
+
+    expect(screen.getByTestId("live-web-measured-pass-rate")).toHaveTextContent(
+      "Measured pass rate: 90%",
+    );
+    expect(screen.getByTestId("live-web-bot-challenge-rate")).toHaveTextContent(
+      "Bot challenge rate: 10%",
+    );
+
+    const cachedQuery = qc
+      .getQueryCache()
+      .find({ queryKey: runSummaryKey("exec-live-1") });
+    expect(cachedQuery).toBeDefined();
+    expect(cachedQuery.getObserversCount()).toBe(0);
+
+    await qc.invalidateQueries({
+      queryKey: runSummaryKey("exec-live-1"),
+      refetchType: "all",
+    });
+    expect(summaryFetcher).toHaveBeenCalledTimes(2);
+    expect(qc.getQueryData(runSummaryKey("exec-live-1"))).toEqual(
+      summaryPayload,
+    );
   });
 
   it("exports RLDS JSONL and SFT JSONL from the Export menu", async () => {

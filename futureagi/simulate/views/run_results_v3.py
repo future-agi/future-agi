@@ -2465,19 +2465,14 @@ def _sft_jsonl_from_queryset(
     for call, measurement_status in _iter_export_calls(
         queryset, include_unmeasured=include_unmeasured
     ):
-        if not include_unmeasured:
-            outcome = _call_export_outcome(call, measurement_status)
-            if (
-                measurement_status
-                == CallExecution.SurfaceMeasurementStatus.AGENT_INDUCED_BLOCK
-                or outcome in ("failed", "error", "cancelled")
-                or call.status
-                in (
-                    CallExecution.CallStatus.FAILED,
-                    CallExecution.CallStatus.CANCELLED,
-                )
-            ):
-                continue
+        outcome = _call_export_outcome(call, measurement_status)
+        if (
+            measurement_status
+            == CallExecution.SurfaceMeasurementStatus.AGENT_INDUCED_BLOCK
+            or outcome != "passed"
+            or call.status != CallExecution.CallStatus.COMPLETED
+        ):
+            continue
         record = _build_sft_record(
             execution,
             call,

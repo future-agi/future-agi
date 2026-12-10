@@ -313,6 +313,76 @@ class TestLiveWebRunMetricsSelector:
         assert metrics["provider_error_rate"] == pytest.approx(0.5)
         assert metrics["measured_pass_rate"] is None
 
+    def test_live_web_run_metrics_includes_untagged_failed_calls_in_measured_denominator(
+        self, organization, workspace
+    ):
+        execution = _make_execution(organization, workspace)
+        scenario = _make_scenario(organization, workspace)
+        status_enum = CallExecution.SurfaceMeasurementStatus
+        call_status = CallExecution.CallStatus
+
+        # 1 measured passed call
+        CallExecution.objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            status=call_status.COMPLETED,
+            surface_measurement_status=status_enum.MEASURED,
+            call_metadata={"harness_outcome_status": "passed"},
+        )
+        # 2 legacy/untagged FAILED calls (must count in measured_calls as failures)
+        CallExecution.objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            status=call_status.FAILED,
+            surface_measurement_status=None,
+            call_metadata={"harness_outcome_status": "failed"},
+        )
+        CallExecution.objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            status=call_status.FAILED,
+            surface_measurement_status=None,
+            call_metadata={},
+        )
+        # Excluded unmeasured calls
+        CallExecution.objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            status=call_status.COMPLETED,
+            surface_measurement_status=status_enum.BOT_CHALLENGE,
+            call_metadata={"harness_outcome_status": "errored"},
+        )
+        CallExecution.objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            status=call_status.FAILED,
+            surface_measurement_status=status_enum.PROVIDER_ERROR,
+            call_metadata={"harness_outcome_status": "errored"},
+        )
+        # Non-terminal / cancelled calls excluded from measured_calls
+        CallExecution.objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            status=call_status.PENDING,
+            surface_measurement_status=None,
+            call_metadata={},
+        )
+        CallExecution.objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            status=call_status.CANCELLED,
+            surface_measurement_status=None,
+            call_metadata={},
+        )
+
+        metrics = live_web_run_metrics(execution, only_if_present=True)
+        assert metrics is not None
+        assert metrics["total_calls"] == 7
+        assert metrics["measured_calls"] == 3
+        assert metrics["bot_challenge_count"] == 1
+        assert metrics["provider_error_count"] == 1
+        assert metrics["measured_pass_rate"] == pytest.approx(1 / 3)
+
     def test_live_web_run_metrics_empty_run(self, organization, workspace):
         execution = _make_execution(organization, workspace)
         assert live_web_run_metrics(execution) == {
@@ -722,3 +792,78 @@ class TestRunExportV3AndSummaryMetrics:
                 raw_withheld = _read_stream(resp_withheld)
                 assert "https://" not in raw_withheld
                 assert "http://" not in raw_withheld
+
+    def test_export_sft_jsonl_never_exports_failed_episodes_even_with_include_unmeasured(
+        self, auth_client, organization, workspace
+    ):
+        execution, calls, rlds_key = self._seed_live_web_run(organization, workspace)
+        scenario = calls["measured_pass"].scenario
+        now = timezone.now()
+
+        measured_failed = CallExecution.objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            status=CallExecution.CallStatus.COMPLETED,
+            started_at=now - timedelta(seconds=3),
+            surface_measurement_status=CallExecution.SurfaceMeasurementStatus.MEASURED,
+            call_metadata={
+                "harness_scenario_key": "measured-failed",
+                "harness_outcome_status": "failed",
+                "alk_visual_artifacts": {
+                    "surface": "browser",
+                    "timeline": {
+                        "steps": [{"step": 1, "action": {"type": "click"}}]
+                    },
+                },
+            },
+        )
+        untagged_failed = CallExecution.objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            status=CallExecution.CallStatus.FAILED,
+            started_at=now - timedelta(seconds=2),
+            surface_measurement_status=None,
+            call_metadata={
+                "harness_scenario_key": "untagged-failed",
+                "harness_outcome_status": "failed",
+            },
+        )
+        fake_storage = self._fake_storage_client(
+            rlds_key,
+            [
+                {
+                    "step": 1,
+                    "url": "https://shop.example.com/widget-a",
+                    "observation": {"dom_text": "Widget A — $19.99"},
+                    "action": {"type": "click", "x": 120, "y": 340},
+                    "reward": 1.0,
+                    "is_terminal": True,
+                }
+            ],
+        )
+
+        with patch(
+            "simulate.views.run_results_v3.get_storage_client",
+            return_value=fake_storage,
+        ):
+            resp = auth_client.post(
+                EXPORT_URL.format(execution.id),
+                data={"format": "sft_jsonl", "include_unmeasured": True},
+                format="json",
+            )
+            assert resp.status_code == status.HTTP_200_OK
+            rows = [
+                json.loads(line)
+                for line in _read_stream(resp).splitlines()
+                if line.strip()
+            ]
+            ids = {row["metadata"]["call_id"] for row in rows}
+            assert ids == {
+                str(calls["measured_pass"].id),
+                str(calls["measured_fallback"].id),
+            }
+            assert str(measured_failed.id) not in ids
+            assert str(untagged_failed.id) not in ids
+            assert str(calls["agent_block"].id) not in ids
+            assert str(calls["bot_challenge"].id) not in ids
+            assert str(calls["provider_error"].id) not in ids

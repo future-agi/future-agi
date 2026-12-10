@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import logging
+import re
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from django.conf import settings
 
 from simulate.services.hosted_harness_gateway import prepare_dispatch_payload
 from simulate.services.remote_browser_ops import (
@@ -16,6 +20,12 @@ from simulate.services.remote_browser_ops import (
     LiveWebBudgetExceededError,
     RemoteBrowserAccountSemaphore,
     RemoteBrowserCapacityError,
+    _redact_urls_in_text,
+    _remote_browser_identity,
+    _resolve_configured_provider_clients,
+    _resolve_default_redis_client,
+    _sanitize_url_for_log,
+    acquire_remote_browser_semaphore_for_job,
     check_live_web_run_budget,
     provider_semaphore_limits,
     release_remote_browser_semaphore_for_job,
@@ -486,11 +496,11 @@ def test_orphan_sweeper_closes_terminal_expired_and_survives_close_errors():
 
     assert summary == {
         "checked_sessions": 6,
-        "released_sessions": 4,
+        "released_sessions": 3,
         "failed_sessions": 1,
-        "skipped_active_sessions": 1,
+        "skipped_active_sessions": 2,
     }
-    assert bb_client.closed == ["sess-term-ok", "sess-expired-old", "sess-untagged"]
+    assert bb_client.closed == ["sess-term-ok", "sess-expired-old"]
     assert steel_client.closed == ["steel-term-1"]
     assert bb_client.list_tags == ["alk_job="]
     # Terminal job's 2 semaphore leases were released; active job's 1 lease remains.
@@ -532,3 +542,299 @@ def test_temporal_activity_wrapper_delegates_to_sweeper():
         failed_sessions=1,
         skipped_active_sessions=1,
     )
+
+
+def test_remote_cdp_endpoint_account_key_is_hashed_and_never_leaks_token(
+    caplog, monkeypatch
+):
+    secret_endpoint = "wss://cdp.example.com/ws?token=TOP_SECRET_999"
+    expected_key = (
+        f"ep:{hashlib.sha256(secret_endpoint.encode('utf-8')).hexdigest()[:16]}"
+    )
+    assert re.fullmatch(r"ep:[0-9a-f]{16}", expected_key)
+
+    payload = {
+        "metadata": {
+            "remote_browser": {
+                "provider": "remote_cdp",
+                "endpoint": secret_endpoint,
+            }
+        },
+        "runtime": {"parallelism": 1},
+    }
+    job = SimpleNamespace(id="job-cdp-secret-1", organization_id="org-cdp", payload=payload)
+
+    identity = _remote_browser_identity(payload, job=job)
+    assert identity is not None
+    org_id, provider, account_key, slots, _ttl = identity
+    assert (org_id, provider, account_key, slots) == (
+        "org-cdp",
+        "remote_cdp",
+        expected_key,
+        1,
+    )
+    assert "TOP_SECRET_999" not in account_key
+
+    clock = _FakeClock()
+    fake_redis = _FakeRedis()
+    sem = RemoteBrowserAccountSemaphore(
+        redis_client=fake_redis,
+        lease_ttl_s=600,
+        max_concurrent=5,
+        creates_per_min=60,
+        clock=clock,
+    )
+    leases = acquire_remote_browser_semaphore_for_job(payload, job=job, semaphore=sem)
+    assert leases == ["job-cdp-secret-1:0"]
+    assert all("TOP_SECRET_999" not in lease for lease in leases)
+
+    expected_sem_key = f"alk:remote_browser:sem:org-cdp:remote_cdp:{expected_key}"
+    expected_rate_key = f"alk:remote_browser:rate:org-cdp:remote_cdp:{expected_key}"
+    assert expected_sem_key in fake_redis.zsets
+    assert expected_rate_key in fake_redis.hashes
+
+    all_redis_artifacts = (
+        list(fake_redis.zsets.keys())
+        + list(fake_redis.hashes.keys())
+        + list(fake_redis.strings.keys())
+        + list(fake_redis.strings.values())
+    )
+    assert all("TOP_SECRET_999" not in item for item in all_redis_artifacts)
+    assert fake_redis.strings["alk:remote_browser:job:job-cdp-secret-1"] == (
+        f"org-cdp\x1fremote_cdp\x1f{expected_key}"
+    )
+
+    # Trigger Redis failure fallback and verify warning logs never leak token/userinfo.
+    class _BrokenRedis:
+        def eval(self, *args, **kwargs):
+            raise RuntimeError(
+                "redis error on wss://alice:pw@cdp.example.com/ws?token=TOP_SECRET_999"
+            )
+
+    fallback_sem = RemoteBrowserAccountSemaphore(
+        use_default_redis=True,
+        lease_ttl_s=600,
+        max_concurrent=5,
+        creates_per_min=60,
+        clock=clock,
+    )
+    monkeypatch.setattr(
+        "simulate.services.remote_browser_ops._resolve_default_redis_client",
+        lambda: _BrokenRedis(),
+    )
+    with caplog.at_level(logging.WARNING, logger="simulate.remote_browser_ops"):
+        fallback_leases = acquire_remote_browser_semaphore_for_job(
+            payload, job=job, semaphore=fallback_sem
+        )
+
+    assert fallback_leases == ["job-cdp-secret-1:0"]
+    assert "remote_browser_semaphore_redis_unavailable_fallback" in caplog.text
+    assert expected_key in caplog.text
+    assert "TOP_SECRET_999" not in caplog.text
+    assert "alice:pw" not in caplog.text
+
+
+def test_url_sanitizers_and_redis_resolution_fallback_warning(caplog, monkeypatch):
+    assert (
+        _sanitize_url_for_log("wss://user:secret@cdp.example.com:9443/ws?token=XYZ#frag")
+        == "wss://cdp.example.com:9443/ws"
+    )
+    assert (
+        _redact_urls_in_text("failed connecting to redis://:pw@redis.internal:6379/0?auth=1")
+        == "failed connecting to redis://redis.internal:6379/0"
+    )
+
+    def _boom(_alias: str):
+        raise OSError("cannot reach redis://:supersecret@127.0.0.1:6379/0?token=ABC")
+
+    monkeypatch.setattr("django_redis.get_redis_connection", _boom)
+    with caplog.at_level(logging.WARNING, logger="simulate.remote_browser_ops"):
+        client = _resolve_default_redis_client()
+
+    assert client is None
+    assert "remote_browser_semaphore_redis_unavailable_in_process_fallback" in caplog.text
+    assert "supersecret" not in caplog.text
+    assert "token=ABC" not in caplog.text
+
+
+def test_orphan_sweeper_skips_untagged_sessions_even_when_old():
+    clock = _FakeClock(start=1_700_020_000.0)
+    client = _FakeProviderClient(
+        sessions=[
+            {
+                "session_id": "sess-shared-account-untagged-fresh",
+                "tags": {},
+                "created_at": clock.now - 30,
+            },
+            {
+                "session_id": "sess-shared-account-untagged-old",
+                "tags": [],
+                "created_at": clock.now - 7200,
+            },
+        ]
+    )
+
+    summary = sweep_orphan_remote_browser_sessions(
+        provider_clients={"browserbase": client},
+        is_job_terminal=lambda _jid: True,
+        max_session_age_s=1800,
+        now=clock.now,
+    )
+
+    assert summary == {
+        "checked_sessions": 2,
+        "released_sessions": 0,
+        "failed_sessions": 0,
+        "skipped_active_sessions": 2,
+    }
+    assert client.closed == []
+
+
+def test_orphan_sweeper_skips_provider_without_tag_filter_support(caplog):
+    class _UnfilteredOnlyClient:
+        def __init__(self) -> None:
+            self.called_unfiltered = False
+            self.closed: list[str] = []
+
+        def list_sessions(self) -> list[dict]:
+            self.called_unfiltered = True
+            return [{"session_id": "sess-other-team", "tags": {"alk_job": "job-1"}}]
+
+        def close_session(self, session_id: str) -> None:
+            self.closed.append(session_id)
+
+    unfiltered_client = _UnfilteredOnlyClient()
+    with caplog.at_level(logging.WARNING, logger="simulate.remote_browser_ops"):
+        summary = sweep_orphan_remote_browser_sessions(
+            provider_clients={"legacy_provider": unfiltered_client},
+            is_job_terminal=lambda _jid: True,
+            now=1_700_020_000.0,
+        )
+
+    assert summary == {
+        "checked_sessions": 0,
+        "released_sessions": 0,
+        "failed_sessions": 0,
+        "skipped_active_sessions": 0,
+    }
+    assert unfiltered_client.called_unfiltered is False
+    assert unfiltered_client.closed == []
+    assert "remote_browser_orphan_sweep_provider_lacks_tag_filter" in caplog.text
+
+
+def test_orphan_sweeper_isolates_terminal_check_errors_and_sweeps_remaining():
+    clock = _FakeClock(start=1_700_030_000.0)
+    client = _FakeProviderClient(
+        sessions=[
+            {
+                "session_id": "sess-orphan-before",
+                "tags": {"alk_job": "job-term-a"},
+                "created_at": clock.now - 60,
+            },
+            {
+                "session_id": "sess-lookup-boom",
+                "tags": {"alk_job": "job-db-error"},
+                "created_at": clock.now - 60,
+            },
+            {
+                "session_id": "sess-orphan-after",
+                "tags": {"alk_job": "job-term-b"},
+                "created_at": clock.now - 60,
+            },
+            {
+                "session_id": "sess-active-ok",
+                "tags": {"alk_job": "job-live"},
+                "created_at": clock.now - 60,
+            },
+        ]
+    )
+
+    def _terminal_check(job_id: str) -> bool:
+        if job_id == "job-db-error":
+            raise RuntimeError("transient DB connection drop")
+        return job_id in {"job-term-a", "job-term-b"}
+
+    summary = sweep_orphan_remote_browser_sessions(
+        provider_clients={"steel": client},
+        is_job_terminal=_terminal_check,
+        max_session_age_s=1800,
+        now=clock.now,
+    )
+
+    assert summary == {
+        "checked_sessions": 4,
+        "released_sessions": 2,
+        "failed_sessions": 1,
+        "skipped_active_sessions": 1,
+    }
+    assert client.closed == ["sess-orphan-before", "sess-orphan-after"]
+
+
+def test_remote_browser_sweeper_registered_in_temporal_worker_and_schedule():
+    from simulate.temporal.constants import QUEUE_RUNNER
+    from simulate.temporal.workflows.remote_browser_sweeper_workflow import (
+        SweepOrphanRemoteBrowserSessionsWorkflow,
+    )
+    from tfc.temporal.common import registry
+    from tfc.temporal.schedules import ALL_SCHEDULES
+    from tfc.temporal.schedules.manager import _build_schedule_for_config
+    from tfc.temporal.schedules.simulate import SIMULATE_SCHEDULES
+
+    for queue in (QUEUE_RUNNER, "default"):
+        activities = registry.get_activities_for_queue(queue)
+        activity_names = {
+            defn.name
+            for act in activities
+            if (defn := getattr(act, "__temporal_activity_definition", None))
+        }
+        assert "sweep_orphan_remote_browser_sessions" in activity_names
+        assert remote_browser_sweeper.sweep_orphan_remote_browser_sessions in activities
+        assert SweepOrphanRemoteBrowserSessionsWorkflow in registry.get_workflows_for_queue(
+            queue
+        )
+
+    [sim_sched] = [
+        cfg
+        for cfg in SIMULATE_SCHEDULES
+        if cfg.schedule_id == "sweep-orphan-remote-browser-sessions"
+    ]
+    assert sim_sched in ALL_SCHEDULES
+    assert sim_sched.activity_name == "sweep_orphan_remote_browser_sessions"
+    assert sim_sched.queue == "default"
+    assert sim_sched.interval_seconds > 0
+    assert sim_sched.workflow_class is SweepOrphanRemoteBrowserSessionsWorkflow
+
+    built = _build_schedule_for_config(sim_sched)
+    assert built.action.task_queue == "default"
+    assert built.action.id == "scheduled-sweep-orphan-remote-browser-sessions"
+
+
+def test_sweeper_clients_setting_exists_and_resolves_dotted_paths(monkeypatch):
+    assert hasattr(settings, "ALK_REMOTE_BROWSER_SWEEPER_CLIENTS")
+
+    sentinel = _FakeProviderClient(sessions=[])
+    monkeypatch.setattr(
+        settings,
+        "ALK_REMOTE_BROWSER_SWEEPER_CLIENTS",
+        {"browserbase": sentinel},
+    )
+    assert _resolve_configured_provider_clients() == {"browserbase": sentinel}
+
+    monkeypatch.setattr(
+        settings,
+        "ALK_REMOTE_BROWSER_SWEEPER_CLIENTS",
+        lambda: {"steel": sentinel},
+    )
+    assert _resolve_configured_provider_clients() == {"steel": sentinel}
+
+    monkeypatch.setattr(
+        settings,
+        "ALK_REMOTE_BROWSER_SWEEPER_CLIENTS",
+        "simulate.tests.test_remote_browser_ops_and_sweeper._sample_sweeper_client_factory",
+    )
+    resolved = _resolve_configured_provider_clients()
+    assert list(resolved.keys()) == ["anchor"]
+
+
+def _sample_sweeper_client_factory() -> dict[str, _FakeProviderClient]:
+    return {"anchor": _FakeProviderClient(sessions=[])}

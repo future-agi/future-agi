@@ -4894,73 +4894,73 @@ class HostedHarnessGateway:
         secrets_map = {**secrets_map, **dict(export_plan.secrets)}
         if export_plan.egress_domains is not None:
             allowed_domains = set(export_plan.egress_domains)
-        dispatch_payload = scope_dispatch_to_rerun(
-            prepare_dispatch_payload(
-                payload,
-                secrets_map,
-                simulator_secrets=simulator_env,
-                browser_provider_secrets=browser_provider_secrets,
-                job=job,
-            )
+        prepared_dispatch = prepare_dispatch_payload(
+            payload,
+            secrets_map,
+            simulator_secrets=simulator_env,
+            browser_provider_secrets=browser_provider_secrets,
+            job=job,
         )
-        if export_plan.secrets:
-            dispatch_payload = attach_observability_export_secret_refs(
-                dispatch_payload, [alias for alias, _value in export_plan.secrets]
-            )
-        dispatch_payload = _with_used_scenario_keys(
-            _with_simulation_mark(dispatch_payload, simulation_mark), job
-        )
-        if policy is not None:
-            dispatch_payload = _with_policy_endpoint(dispatch_payload, policy[0])
-        registered_snapshot_digest = (
-            capacity.snapshot_digest or self.client.runtime_digest
-        )
-        if release is not None and (
-            release.runtime["image_name"],
-            release.runtime["image_digest"],
-        ) != (selected_snapshot, registered_snapshot_digest):
-            _release_remote_browser_semaphore_best_effort(job)
-            raise HostedHarnessError(
-                "run_manifest_runtime_changed",
-                "the sandbox runtime changed since this run was submitted; submit it again",
-                status_code=409,
-            )
-        if self.client.name != "daytona" and (
-            (
-                capacity.snapshot_name
-                and capacity.snapshot_name != self.client.runtime_name
-            )
-            or (
-                capacity.snapshot_digest
-                and capacity.snapshot_digest != self.client.runtime_digest
-            )
-        ):
-            _release_remote_browser_semaphore_best_effort(job)
-            raise HostedHarnessError(
-                "sandbox_capacity_unavailable",
-                "configured resource profile does not match the selected sandbox runtime",
-                status_code=503,
-            )
         try:
-            capability = register_attempt(
-                job.id,
-                endpoint_base_url=endpoint_base_url,
-                snapshot_name=selected_snapshot,
-                snapshot_digest=registered_snapshot_digest,
-                resume_launched=True,
+            dispatch_payload = scope_dispatch_to_rerun(prepared_dispatch)
+            if export_plan.secrets:
+                dispatch_payload = attach_observability_export_secret_refs(
+                    dispatch_payload, [alias for alias, _value in export_plan.secrets]
+                )
+            dispatch_payload = _with_used_scenario_keys(
+                _with_simulation_mark(dispatch_payload, simulation_mark), job
             )
-        except NothingToLaunch as settled:
-            # Every call this retry was for delivered its result after cleanup, or an
-            # earlier launch of this step already settled the job or started its guest:
-            # nothing is launched, and the workflow polls the attempt handed back. A
-            # stopped job with no attempt has none to hand back: the launch fails
-            # (non-retryable) and the workflow's recovery finishes the stop.
-            if settled.attempt is None:
-                _release_remote_browser_semaphore_best_effort(job)
-                raise
-            if getattr(settled.attempt.job, "state", None) in _ENDED_JOB_STATES:
-                _release_remote_browser_semaphore_best_effort(settled.attempt.job)
-            return settled.attempt
+            if policy is not None:
+                dispatch_payload = _with_policy_endpoint(dispatch_payload, policy[0])
+            registered_snapshot_digest = (
+                capacity.snapshot_digest or self.client.runtime_digest
+            )
+            if release is not None and (
+                release.runtime["image_name"],
+                release.runtime["image_digest"],
+            ) != (selected_snapshot, registered_snapshot_digest):
+                raise HostedHarnessError(
+                    "run_manifest_runtime_changed",
+                    "the sandbox runtime changed since this run was submitted; submit it again",
+                    status_code=409,
+                )
+            if self.client.name != "daytona" and (
+                (
+                    capacity.snapshot_name
+                    and capacity.snapshot_name != self.client.runtime_name
+                )
+                or (
+                    capacity.snapshot_digest
+                    and capacity.snapshot_digest != self.client.runtime_digest
+                )
+            ):
+                raise HostedHarnessError(
+                    "sandbox_capacity_unavailable",
+                    "configured resource profile does not match the selected sandbox runtime",
+                    status_code=503,
+                )
+            try:
+                capability = register_attempt(
+                    job.id,
+                    endpoint_base_url=endpoint_base_url,
+                    snapshot_name=selected_snapshot,
+                    snapshot_digest=registered_snapshot_digest,
+                    resume_launched=True,
+                )
+            except NothingToLaunch as settled:
+                # Every call this retry was for delivered its result after cleanup, or an
+                # earlier launch of this step already settled the job or started its guest:
+                # nothing is launched, and the workflow polls the attempt handed back. A
+                # stopped job with no attempt has none to hand back: the launch fails
+                # (non-retryable) and the workflow's recovery finishes the stop.
+                if settled.attempt is None:
+                    raise
+                if getattr(settled.attempt.job, "state", None) in _ENDED_JOB_STATES:
+                    _release_remote_browser_semaphore_best_effort(settled.attempt.job)
+                return settled.attempt
+        except BaseException:
+            _release_remote_browser_semaphore_best_effort(job)
+            raise
         attempt = capability.attempt
         # The document was built before registration, which may have dropped calls whose
         # results landed after cleanup: the guest is sent only what is left.

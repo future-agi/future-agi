@@ -2024,14 +2024,18 @@ def live_web_run_metrics(
 
     test_execution_id = getattr(test_execution, "id", test_execution)
     status_enum = CallExecution.SurfaceMeasurementStatus
-    measured_q = Q(
-        surface_measurement_status__in=(
-            status_enum.MEASURED,
-            status_enum.AGENT_INDUCED_BLOCK,
+    terminal_statuses = (
+        CallExecution.CallStatus.COMPLETED,
+        CallExecution.CallStatus.FAILED,
+    )
+    measured_q = Q(status__in=terminal_statuses) & (
+        Q(
+            surface_measurement_status__in=(
+                status_enum.MEASURED,
+                status_enum.AGENT_INDUCED_BLOCK,
+            )
         )
-    ) | Q(
-        surface_measurement_status__isnull=True,
-        status=CallExecution.CallStatus.COMPLETED,
+        | Q(surface_measurement_status__isnull=True)
     )
     passed_q = (
         measured_q

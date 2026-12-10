@@ -1,29 +1,12 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 from temporalio import activity
 
-from simulate.constants.remote_browser import HARD_SESSION_CEILING_S
 from simulate.temporal.activities.hosted_runner import _run_db
-
-
-@dataclass(frozen=True)
-class SweepOrphanRemoteBrowserSessionsInput:
-    """Optional parameters for the periodic remote browser orphan-session sweep."""
-
-    tag_prefix: str = "alk_job="
-    max_session_age_s: int = HARD_SESSION_CEILING_S
-
-
-@dataclass(frozen=True)
-class SweepOrphanRemoteBrowserSessionsOutput:
-    """Structured summary emitted by ``sweep_orphan_remote_browser_sessions``."""
-
-    checked_sessions: int
-    released_sessions: int
-    failed_sessions: int
-    skipped_active_sessions: int
+from simulate.temporal.types.remote_browser_sweeper import (
+    SweepOrphanRemoteBrowserSessionsInput,
+    SweepOrphanRemoteBrowserSessionsOutput,
+)
 
 
 @activity.defn(name="sweep_orphan_remote_browser_sessions")

@@ -2,7 +2,7 @@ import PropTypes from "prop-types";
 import { useEffect, useRef, useState } from "react";
 import { enqueueSnackbar } from "notistack";
 import { useLocation, useNavigate } from "react-router-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { alpha } from "@mui/material/styles";
 import {
   Alert,
@@ -217,24 +217,18 @@ export default function RunDetail({
   const {
     identity,
     stats,
+    liveWebMetrics: runLiveWebMetrics,
     error: runError,
   } = useRunDetail(testId, executionId, {
     envName: env?.name,
     callsShown: tab === "tasks",
   });
-  const { data: runSummaryCache } = useQuery({
-    queryKey: runSummaryKey(executionId),
-    queryFn: () => null,
-    enabled: false,
-  });
   const liveWebMetrics =
-    identity?.liveWebMetrics ??
-    identity?.live_web_metrics ??
+    runLiveWebMetrics ??
     stats?.liveWebMetrics ??
     stats?.live_web_metrics ??
-    runSummaryCache?.execution?.summary?.live_web_metrics ??
-    runSummaryCache?.summary?.live_web_metrics ??
-    runSummaryCache?.execution?.live_web_metrics ??
+    identity?.liveWebMetrics ??
+    identity?.live_web_metrics ??
     null;
   const measuredPassRate = formatLiveWebRate(
     liveWebMetrics?.measured_pass_rate,
