@@ -113,9 +113,7 @@ def _create_hosted_run(
             source = HostedHarnessScenario.no_workspace_objects.create(
                 job=env, scenario_key=key, name=key
             )
-        scenario_row = Scenarios.objects.create(
-            organization=env.organization, name=key
-        )
+        scenario_row = Scenarios.objects.create(organization=env.organization, name=key)
         call_exec = CallExecution.objects.create(
             test_execution=test_exec, scenario=scenario_row
         )
@@ -297,9 +295,7 @@ def test_support_unserved_scenarios_known_and_bundle_change(
     }
 
 
-def test_add_scenarios_real_planner_and_ready_lock_refusal(
-    lock, user, workspace
-):
+def test_add_scenarios_real_planner_and_ready_lock_refusal(lock, user, workspace):
     environment = lock.environment
     # Verify real planner computation for 3, 7, and 10 runnable scenarios.
     for n in (3, 7, 10):
@@ -362,9 +358,7 @@ def test_add_scenarios_real_planner_and_ready_lock_refusal(
     assert k_relock >= 1
 
 
-def test_lock_too_few_test_and_ready_test_details(
-    lock, user, workspace, monkeypatch
-):
+def test_lock_too_few_test_and_ready_test_details(lock, user, workspace, monkeypatch):
     from simulate.services.harness_versioning import locked_versions
 
     environment = lock.environment
@@ -379,9 +373,7 @@ def test_lock_too_few_test_and_ready_test_details(
         suite=SimpleNamespace(id=uuid.uuid4()),
     )
     monkeypatch.setattr(locked_versions, "default_run_pins", lambda _job: None)
-    monkeypatch.setattr(
-        locked_versions, "production_bound", lambda _job, _pins: set()
-    )
+    monkeypatch.setattr(locked_versions, "production_bound", lambda _job, _pins: set())
     monkeypatch.setattr(
         locked_versions, "scorable_tasks", lambda *_args, **_kwargs: tasks_3
     )
@@ -472,9 +464,24 @@ def test_scenarios_pass_rules_attempts_and_leak_prevention(
         speech_tool="say_",
         first_message="Hello from customer",
         moves=[
-            {"tool": "say_", "arguments": {"message": "Hi"}, "ok": True, "output": "Need help"},
-            {"tool": "lookup_order", "arguments": {"id": "1"}, "ok": True, "output": "ok"},
-            {"tool": "end_conversation", "arguments": {"message": "Bye"}, "ok": True, "output": ""},
+            {
+                "tool": "say_",
+                "arguments": {"message": "Hi"},
+                "ok": True,
+                "output": "Need help",
+            },
+            {
+                "tool": "lookup_order",
+                "arguments": {"id": "1"},
+                "ok": True,
+                "output": "ok",
+            },
+            {
+                "tool": "end_conversation",
+                "arguments": {"message": "Bye"},
+                "ok": True,
+                "output": "",
+            },
         ],
     )
     RlSession.no_workspace_objects.filter(id=s_old.id).update(
@@ -578,7 +585,9 @@ def test_scenarios_pass_rules_attempts_and_leak_prevention(
     _attach_receipt(
         leak_execs[0],
         passed=False,
-        sub_goals=[{"name": "secret_test_rule", "held": False, "reason": "LEAKED HOSTED"}],
+        sub_goals=[
+            {"name": "secret_test_rule", "held": False, "reason": "LEAKED HOSTED"}
+        ],
     )
 
     # 1. scenarios/
@@ -637,11 +646,20 @@ def test_scenarios_pass_rules_attempts_and_leak_prevention(
         {"role": "customer", "text": "Hello from customer"},
         {"role": "agent", "text": "Hi"},
         {"role": "customer", "text": "Need help"},
-        {"role": "tool", "tool": "lookup_order", "arguments": {"id": "1"}, "ok": True, "output": "ok"},
+        {
+            "role": "tool",
+            "tool": "lookup_order",
+            "arguments": {"id": "1"},
+            "ok": True,
+            "output": "ok",
+        },
         {"role": "agent", "text": "Bye"},
     ]
     assert client.get(f"{base}/attempts/s_{leak_session.id}/").status_code == 404
-    assert client.get(f"{base}/attempts/e_{leak_execs[0].call_execution_id}/").status_code == 404
+    assert (
+        client.get(f"{base}/attempts/e_{leak_execs[0].call_execution_id}/").status_code
+        == 404
+    )
 
     # 5. logs (attempt log + run logs + leak 404)
     log_payload = (
@@ -723,7 +741,13 @@ def test_hosted_attempt_replay_and_logs(lock, user, workspace):
     assert body["has_log"] is True
     assert body["replay"] == [
         {"role": "customer", "text": "Where is my refund?"},
-        {"role": "tool", "tool": "get_refund", "arguments": {"id": "9"}, "ok": True, "output": "pending"},
+        {
+            "role": "tool",
+            "tool": "get_refund",
+            "arguments": {"id": "9"},
+            "ok": True,
+            "output": "pending",
+        },
         {"role": "agent", "text": "It is pending."},
     ]
     assert body["rules"][0]["sentence"] == "Wrong answer"
@@ -739,9 +763,7 @@ def test_hosted_attempt_replay_and_logs(lock, user, workspace):
     assert run_logs.json()["results"][0]["errors"] == 1
 
 
-def test_labelled_run_filters_and_checkpoint_narrowing(
-    lock, user, workspace
-):
+def test_labelled_run_filters_and_checkpoint_narrowing(lock, user, workspace):
     from simulate.services.harness_versioning.locked_versions import (
         locked_version_splits,
     )
@@ -857,9 +879,7 @@ def test_labelled_run_filters_and_checkpoint_narrowing(
     # ?checkpoint= narrows to ckpt-2 only.
     ckpt_res = client.get(f"{base}/attempts/?run=tr_{tr.id}&checkpoint=ckpt-2")
     assert ckpt_res.status_code == 200
-    assert [r["attempt_ref"] for r in ckpt_res.json()["results"]] == [
-        f"s_{s_ckpt2.id}"
-    ]
+    assert [r["attempt_ref"] for r in ckpt_res.json()["results"]] == [f"s_{s_ckpt2.id}"]
 
     # pass-rules: tr has 1/2 pass rate and omits change_vs_previous.
     pr_res = client.get(f"{base}/pass-rules/?run=tr_{tr.id}")
@@ -1447,7 +1467,9 @@ def test_ready_suite_all_endpoints_isolation_and_leak_prevention(
         grading={"graded": True, "observations": {"sub_goals": {"r_ready": True}}},
         first_message="Hi",
         speech_tool="say",
-        moves=[{"tool": "say", "arguments": {"message": "Hello"}, "ok": True, "output": ""}],
+        moves=[
+            {"tool": "say", "arguments": {"message": "Hello"}, "ok": True, "output": ""}
+        ],
         log_key=f"rl-logs/{workspace.organization_id}/ready_tr.jsonl",
     )
     s_untagged_nolog = RlSession.no_workspace_objects.create(
@@ -1656,5 +1678,3 @@ def test_empty_roster_fails_closed_across_all_endpoints(
     assert client.get(f"{base}/attempts/e_{ex.call_execution_id}/").status_code == 404
     assert client.get(f"{base}/runs/untagged/logs/").json()["count"] == 0
     assert client.get(f"{base}/runs/hr_{run.id}/logs/").json()["count"] == 0
-
-
