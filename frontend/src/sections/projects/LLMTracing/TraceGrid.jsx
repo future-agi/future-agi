@@ -1133,8 +1133,22 @@ const TraceGrid = React.forwardRef(
     const isGridReadPending = gridLoading || transitionLoading;
 
     // After every hook: the paused list mounts no grid, so nothing reads it.
+    // Both returns are rooted at a Box holding gridElementRef, so React keeps
+    // one root element across a pause and useFitHeight, which reads the ref
+    // once, goes on measuring the mounted list.
     if (listScope.blocked) {
-      return <SkillFilterPausedState ref={gridElementRef} />;
+      return (
+        <Box
+          ref={gridElementRef}
+          sx={{
+            height: fitHeight ? `${fitHeight}px` : "calc(100vh - 270px)",
+            display: "flex",
+            flexDirection: "column",
+          }}
+        >
+          <SkillFilterPausedState />
+        </Box>
+      );
     }
 
     return (

@@ -4,7 +4,7 @@ import {
   QueryClient,
   QueryClientProvider,
 } from "@tanstack/react-query";
-import { act, render, screen } from "src/utils/test-utils";
+import { act, render, screen, within } from "src/utils/test-utils";
 import axios from "src/utils/axios";
 import { buildSkillTraceLink } from "../../../skills/utils/traces";
 import { setSkillTracesOverride } from "../../../skills/runtime/skillTracesFlag";
@@ -209,6 +209,66 @@ describe("Observe grids while skill traces are off", () => {
       expect((await loadFirstPage(nextSource)).success).toHaveBeenCalled();
       expect(mocks.readQuery).toHaveBeenCalledTimes(2);
       expect(JSON.parse(sentParams().filters)).toEqual(linked);
+    },
+  );
+
+  it.each([
+    ["trace", TraceGrid],
+    ["span", SpanGrid],
+  ])(
+    "keeps the %s list's root element, which its fit height measures, through a pause and back",
+    (_kind, Grid) => {
+      const { rows } = hydrateFiltersWithSkills(skillLinkFilters(), {
+        createId: () => "link-row",
+        strict: true,
+      });
+      // Mounted paused: the height hook reads its ref once, on mount.
+      flipSkillTraces(false);
+      const { container } = render(
+        <Grid
+          {...listProps([customColumn("status", "Status")])}
+          projectId={mocks.projectId}
+          extraFilters={rows}
+        />,
+      );
+      const root = container.firstElementChild;
+      expect(within(root).getByRole("status")).toHaveTextContent(
+        SKILL_FILTER_PAUSED.title,
+      );
+      expect(mocks.grid).not.toHaveBeenCalled();
+
+      flipSkillTraces(true);
+      expect(container.firstElementChild).toBe(root);
+      expect(within(root).queryByText(SKILL_FILTER_PAUSED.title)).toBeNull();
+      expect(
+        within(root).getByRole("button", { name: "Next page" }),
+      ).toBeInTheDocument();
+
+      flipSkillTraces(false);
+      expect(container.firstElementChild).toBe(root);
+      expect(within(root).getByRole("status")).toHaveTextContent(
+        SKILL_FILTER_PAUSED.title,
+      );
+      expect(
+        within(root).queryByRole("button", { name: "Next page" }),
+      ).toBeNull();
+
+      flipSkillTraces(true);
+      const shownRoot = container.firstElementChild;
+      expect(shownRoot).toBe(root);
+      expect(mocks.grid).toHaveBeenCalled();
+      expect(
+        within(shownRoot).getByRole("button", { name: "Next page" }),
+      ).toBeInTheDocument();
+
+      // A resize refits the height from the element the hook holds, which
+      // must be the root in the document now.
+      const measure = vi.spyOn(shownRoot, "getBoundingClientRect");
+      act(() => {
+        window.dispatchEvent(new Event("resize"));
+      });
+      expect(measure).toHaveBeenCalled();
+      measure.mockRestore();
     },
   );
 
