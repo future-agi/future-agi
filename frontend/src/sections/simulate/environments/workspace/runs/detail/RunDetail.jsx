@@ -29,12 +29,13 @@ import {
   useRunDetail,
   useOptimizationRuns,
 } from "src/api/simulate-environments/runDetail";
-import { runSummaryKey } from "src/api/simulate-environments/runCalls";
+import { countsWholeRun } from "src/api/simulate-environments/runCalls";
 import { exportRunResults } from "src/api/simulate-environments/runAnalytics";
 import {
   callDetailKeyPrefix,
   compareRunsKeyPrefix,
   runAnalyticsKey,
+  runResultsKey,
 } from "src/api/simulate-environments/runEvals";
 import {
   useRerunCallsInRun,
@@ -165,8 +166,8 @@ export default function RunDetail({
     setTab("evaluate");
   };
   const [addingEvals, setAddingEvals] = useState(false);
-  // The calls table's failed load. On "Test runs" the table feeds the header,
-  // so the header's own read is off and can't fail.
+  // The calls table's failed load. On "Test runs" a table counting the whole
+  // run feeds the header, so the header's own read is off and can't fail.
   const [callsError, setCallsError] = useState(null);
   const [allEvalsOpen, setAllEvalsOpen] = useState(false);
   // Bumped on each open so the drawer's list starts unticked.
@@ -195,7 +196,9 @@ export default function RunDetail({
     error: runError,
   } = useRunDetail(testId, executionId, {
     envName: env?.name,
-    callsShown: tab === "tasks",
+    // A filter that narrows the table's counts would hide the rest of the
+    // run's grading, so the header then reads the run itself.
+    callsShown: tab === "tasks" && countsWholeRun(tableQuery),
   });
   // Until the run's first summary arrives the header knows nothing about it, so
   // it holds placeholders rather than a made-up title ("Run complete") and
@@ -244,7 +247,9 @@ export default function RunDetail({
       (was.executionStatus === "evaluating" ||
         ["completed", "failed", "cancelled"].includes(executionStatus));
     if (finished || gradingChanged || (was.scoringPending && !scoringPending)) {
-      queryClient.invalidateQueries({ queryKey: runSummaryKey(executionId) });
+      // The header and every calls page: a filtered page that stopped polling
+      // can now match calls whose verdicts just landed.
+      queryClient.invalidateQueries({ queryKey: runResultsKey(executionId) });
       queryClient.invalidateQueries({ queryKey: runAnalyticsKey(executionId) });
       queryClient.invalidateQueries({
         queryKey: kpisQueryOptions(executionId).queryKey,
@@ -344,12 +349,18 @@ export default function RunDetail({
   // sub-line reports when the run STARTED rather than inventing a finish.
   const startedLabel = identity?.startedAt ? fToNow(identity.startedAt) : "";
   // The agent version this run was pinned to (including branch @ sha for GitHub
-  // agents), else the one it was recorded with.
+  // agents), else the one it was recorded with, else the environment's test subject name.
+  const subjectName =
+    typeof env?.testSubject === "string"
+      ? env.testSubject
+      : env?.testSubject?.name || null;
   const agentLabel =
     formatAgentVersionLabel(
       identity?.pinnedAgentVersion,
       identity?.agentVersion,
-    ) ?? "-";
+    ) ||
+    subjectName ||
+    "-";
   const envLabel = identity?.environmentVersion?.label
     ? `env ${identity.environmentVersion.label}`
     : null;
@@ -458,7 +469,7 @@ export default function RunDetail({
             columnGap={1}
             rowGap={0.5}
           >
-            {identity && !fixRun && (
+            {identity && !fixRun && identity.ordinal != null && (
               <Box
                 sx={{
                   width: 24,
@@ -502,7 +513,13 @@ export default function RunDetail({
                     </Link>
                   </>
                 ) : identity ? (
-                  `Run ${identity.ordinal}`
+                  identity.ordinal != null ? (
+                    `Run ${identity.ordinal}`
+                  ) : identity.runNumber != null ? (
+                    `Run #${identity.runNumber}`
+                  ) : (
+                    identity.name || "Simulation Run"
+                  )
                 ) : (
                   "Run"
                 )}
@@ -691,6 +708,23 @@ export default function RunDetail({
                 </Button>
               </ViewerLock>
             )}
+          {fixRun?.source_execution_id && executionStatus === "completed" && (
+            <Button
+              variant="outlined"
+              size="small"
+              onClick={() =>
+                navigate(
+                  paths.dashboard.simulate.environments.compare(env.id, [
+                    fixRun.source_execution_id,
+                    executionId,
+                  ]),
+                )
+              }
+              startIcon={<Iconify icon="solar:chart-2-linear" width={15} />}
+            >
+              Compare with original run
+            </Button>
+          )}
           {onStartRun && !fixRun && (
             <ViewerLock
               locked={!access.canRun}
@@ -1232,6 +1266,10 @@ RunDetail.propTypes = {
     composition: PropTypes.object,
     // Present on a locked public benchmark release (T26).
     benchmarkRelease: PropTypes.object,
+    testSubject: PropTypes.oneOfType([
+      PropTypes.string,
+      PropTypes.shape({ name: PropTypes.string }),
+    ]),
   }).isRequired,
   // Client store state — only read for a non-backed env, to drive the
   // fixture-only `AddEvalsDrawer` fallback the same way it always has.

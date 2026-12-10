@@ -330,9 +330,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 	fail := func(err error) {
 		if apiErr := streamEndError(ctx, err); apiErr != nil {
 			rc.AddError(apiErr)
-			if _, writeErr := w.Write(responsesStreamErrorEvent(apiErr)); writeErr == nil {
-				flusher.Flush()
-			}
+			writeAndFlush(w, flusher, responsesStreamErrorEvent(apiErr))
 		}
 		finalize(ctx.Err() != nil)
 	}
@@ -389,11 +387,30 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 				return
 			}
 			eventType := payload.eventType(ev.Name)
-			switch {
-			case eventType == "":
+			if eventType == "" {
 				fail(models.UpstreamRejection(http.StatusOK))
 				return
-			case eventType == "response.completed" || eventType == "response.incomplete":
+			}
+			terminal := eventType == "response.completed" || eventType == "response.incomplete"
+			if mappedStreamError(eventType, data, streamResponsesEvent) != nil {
+				// An error nested in the event's envelope, such as one on an output
+				// item, ends the stream with the same single mapped error.
+				rejection := models.UpstreamRejection(http.StatusOK)
+				rc.AddError(rejection)
+				failure := responsesFailureEvent(rejection, payload.SequenceNumber, nil)
+				if terminal {
+					rc.Response = &models.ChatCompletionResponse{Model: rc.ResolvedModel, Usage: payload.Response.value.failureUsage()}
+					endRelay(ctx, w, flusher, rc, failure, stream, finalize)
+				} else {
+					endRelay(ctx, w, flusher, rc, failure, nil, func(detach bool) {
+						readResponsesTerminalUsage(ctx, events, rc)
+						finalize(detach || ctx.Err() != nil)
+					})
+				}
+				return
+			}
+			switch {
+			case terminal:
 				payload.Response.value.applyUsage(rc)
 				endRelay(ctx, w, flusher, rc, ev, stream, finalize)
 				return

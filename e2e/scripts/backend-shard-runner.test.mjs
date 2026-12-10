@@ -282,9 +282,17 @@ test('off the hosted pool no cache is written that a hosted, dev, main, release 
   assert.equal(envAction.inputs['apt-cache-prefix'].default, '');
   const apt = parse(read('.github/actions/backend-test-packages/action.yml'));
   const caches = apt.runs.steps.filter(step => step.uses?.startsWith('actions/cache'));
-  assert.equal(caches.length, 1);
-  assert.ok(caches[0].with.key.startsWith('${{ inputs.cache-key-prefix }}backend-ci-apt-'), caches[0].with.key);
-  assert.equal(caches[0].with['restore-keys'], undefined); // exact key only
+  assert.equal(caches.length, 2);
+  const rwCache = caches.find(step => step.uses.startsWith('actions/cache@'));
+  const roCache = caches.find(step => step.uses.startsWith('actions/cache/restore@'));
+  assert.ok(rwCache, 'read-write cache step for non-merge_group runs');
+  assert.ok(roCache, 'read-only cache restore step for merge_group runs');
+  assert.equal(rwCache.if, "github.event_name != 'merge_group'");
+  assert.equal(roCache.if, "github.event_name == 'merge_group'");
+  for (const step of [rwCache, roCache]) {
+    assert.ok(step.with.key.startsWith('${{ inputs.cache-key-prefix }}backend-ci-apt-'), step.with.key);
+    assert.equal(step.with['restore-keys'], undefined); // exact key only
+  }
   assert.equal(apt.inputs['cache-key-prefix'].default, '');
   // The shard job itself touches no cache action, sticky disk or layer cache.
   const shardText = rawJob(ciText, 'test', 'saml-multiworker');
@@ -292,9 +300,10 @@ test('off the hosted pool no cache is written that a hosted, dev, main, release 
   // The mq-bs- keys appear only here, so no other workflow restores them.
   for (const file of readdirSync(path.join(repo, '.github/workflows')).filter(name => /\.ya?ml$/.test(name)))
     if (file !== 'backend-ci.yml') assert.doesNotMatch(read(`.github/workflows/${file}`), /mq-bs-/, file);
-  // Artifact retention is unchanged: only the collection record sets its own.
+  // Artifact retention is unchanged: only the collection record and the
+  // impact data (dev pushes only, #7602) set their own.
   const uploads = shard.steps.filter(step => step.uses?.startsWith('actions/upload-artifact@'));
-  assert.deepEqual(uploads.map(step => step.with['retention-days']), [undefined, 3, undefined]);
+  assert.deepEqual(uploads.map(step => step.with['retention-days']), [undefined, 3, undefined, 3]);
 });
 
 test('both legs run the same setup steps, pinned, with no extra Docker access', () => {

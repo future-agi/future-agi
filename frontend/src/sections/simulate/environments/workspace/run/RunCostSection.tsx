@@ -92,6 +92,30 @@ export default function RunCostSection({
       <Typography sx={{ typography: "m3" }}>Cost</Typography>
 
       <Stack spacing={0.5}>
+        {totalCalls != null && totalCalls > 0 && (
+          <Stack
+            direction="row"
+            alignItems="baseline"
+            justifyContent="space-between"
+            spacing={1.5}
+          >
+            <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+              Total calls
+            </Typography>
+            <Typography
+              data-testid="run-cost-total-calls"
+              sx={{
+                typography: "s1",
+                fontWeight: 600,
+                fontVariantNumeric: "tabular-nums",
+                textAlign: "right",
+              }}
+            >
+              {totalCalls.toLocaleString("en-US")}
+            </Typography>
+          </Stack>
+        )}
+
         <Stack
           direction="row"
           alignItems="baseline"
