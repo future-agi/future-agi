@@ -656,6 +656,17 @@ def test_runs_list_environment_and_simulate_runs_newest_first(
         "trials_inconclusive": 0,
         "trials_excluded_not_comparable": 0,
         "trial_pass_rate": None,
+        # No scenario ran, and no completed run of its run test came before it.
+        "scenarios_passed": 0,
+        "scenarios_flaky": 0,
+        "scenarios_failed": 0,
+        "scenarios_running": 0,
+        "scenarios_not_scored": 0,
+        "scenario_pass_rate": None,
+        "previous_run_id": None,
+        "delta_scenario_pass_rate": None,
+        "delta_trial_pass_rate": None,
+        "delta_flaky": None,
         # Its pass rate as the run's own page and compare read it: no call passed or failed yet.
         "graded_passed": 0,
         "graded_measured": 0,
@@ -1318,10 +1329,9 @@ def test_run_summaries_read_every_environment_s_scenarios_in_one_query(
         response = auth_client.get(url, {"limit": 3})
 
     assert len(response.json()["results"]) == 3
-    # The environments' scenarios are read once, and the runs' graded summary
-    # (one aggregate query for the whole page) names the table in a subquery:
-    # neither grows with the page.
-    assert len(_scenario_reads(one_page)) == len(_scenario_reads(three_pages)) == 2
+    # The environments' scenarios are read once for the whole page and never grow
+    # with the page size.
+    assert len(_scenario_reads(one_page)) == len(_scenario_reads(three_pages)) == 1
 
 
 @pytest.mark.django_db

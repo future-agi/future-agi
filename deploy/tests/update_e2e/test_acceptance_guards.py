@@ -193,6 +193,7 @@ class BudgetAndInventoryTests(unittest.TestCase):
         unit=workflow.split('\n  unit:\n',1)[1].split('\n  compose:\n',1)[0]
         self.assertIn('uses: ./.github/actions/setup-helm-tools',unit)
         self.assertIn('fetch-depth: 0',unit,'historical data regressions need the release tags')
+        self.assertIn('filter: blob:none',unit)
         self.assertIn('persist-credentials: false',unit)
         self.assertIn('FUTURE_AGI_UPDATE_TEST_COSIGN=%s',unit)
         self.assertLess(unit.index('FUTURE_AGI_UPDATE_TEST_COSIGN=%s'),unit.index('python -m unittest discover'))
@@ -1452,8 +1453,12 @@ class NativeBoundaryTests(unittest.TestCase):
             self.assertGreater(real.setup_timeout_seconds(policy),4*policy.stability_period_seconds)
             required=real.scheduler_wait_budget(policy,100000,now=1)
             self.assertEqual(required,policy.tick_timeout_seconds+660)
-            with self.assertRaisesRegex(TimeoutError,'remaining native job time'):
+            with self.assertRaises(TimeoutError) as refused:
                 real.scheduler_wait_budget(policy,required,now=1)
+            self.assertEqual(str(refused.exception),
+                'measured acceptance budgets exceed remaining native job time: remaining=%.0fs, '
+                'tick_timeout_seconds=%ds, scheduler_delivery_seconds=660s, scheduler_wait_budget=%ds'
+                % (required-1,policy.tick_timeout_seconds,required))
             start=datetime(2026,10,29,tzinfo=timezone.utc)
             # Positive-only production jitter can defer a nominal five-minute
             # check to the SECOND cron delivery. Cover the real due function.
@@ -1463,6 +1468,22 @@ class NativeBoundaryTests(unittest.TestCase):
             for value in (0,-1,float('nan'),float('inf'),True,4201):
                 with self.subTest(value=value),self.assertRaisesRegex(ValueError,'source boot measurement'):
                     real.acceptance_policy(proof['predecessors'],mode='upgrade',source_boot_seconds=value)
+
+    def test_scheduler_wait_refusal_names_remaining_time_and_budget_terms(self):
+        policy=SimpleNamespace(tick_timeout_seconds=1800)
+        delivery=2*real.CRON_PERIOD_SECONDS+60
+        required=1800+delivery
+        self.assertEqual(real.scheduler_wait_budget(policy,100+required+1,now=100),required)
+        # Exactly the budget left is still refused; the message carries every term.
+        for remaining in (required,required-500):
+            with self.subTest(remaining=remaining):
+                with self.assertRaises(TimeoutError) as refused:
+                    real.scheduler_wait_budget(policy,100+remaining,now=100)
+                message=str(refused.exception)
+                self.assertTrue(message.startswith('measured acceptance budgets exceed remaining native job time: '))
+                for term in ('remaining=%ds'%remaining,'tick_timeout_seconds=1800s',
+                             'scheduler_delivery_seconds=%ds'%delivery,'scheduler_wait_budget=%ds'%required):
+                    self.assertIn(term,message)
 
     def test_measured_source_boot_clamps_at_startup_policy_boundary(self):
         from deploy.update.contracts import AUTOMATIC_POLICY_BOUNDS, POLICY_BOUNDS
@@ -1607,6 +1628,31 @@ class NativeBoundaryTests(unittest.TestCase):
                                ('a-b-c',['restore'])):
             with self.subTest(mode=mode,scenarios=scenarios), self.assertRaises(ValueError):
                 real.acceptance_reserve_seconds(mode,scenarios)
+
+    def test_restore_only_reserve_is_a_lower_bound_so_the_setup_guard_refuses_at_it(self):
+        # The reserve only bounds qualification and is a LOWER bound: it never
+        # covers setup plus one measured scheduled update, so a leg left with
+        # just the reserve is refused by the setup guard, which names every
+        # term. Asserted as that property so moved constants keep it valid.
+        with tempfile.TemporaryDirectory() as temp:
+            *_,proof=fixture(Path(temp)/'measurements')
+            policy=real.acceptance_policy(proof['predecessors'],mode='upgrade',
+                                          source_boot_seconds=real.MEASURED_FIRST_BOOT_SECONDS)
+        setup=real.setup_timeout_seconds(policy)
+        now=1
+        reserve=real.acceptance_reserve_seconds('upgrade',['restore'])
+        self.assertLess(reserve,real.acceptance_reserve_seconds('upgrade'))
+        wait=real.scheduler_wait_budget(policy,100000,now=now)
+        self.assertLessEqual(reserve,setup+wait)
+        # The setup guard's own boundary: the first second past setup plus one update.
+        real.require_setup_and_update_budget(setup+wait+1,setup,wait)
+        for remaining in (reserve,setup+wait,wait+1):
+            with self.subTest(remaining=remaining):
+                with self.assertRaises(TimeoutError) as raised:
+                    real.require_setup_and_update_budget(remaining,setup,wait)
+                self.assertEqual(str(raised.exception),
+                    'setup and one scheduled update exceed remaining native job time: '
+                    'remaining=%ds, setup_timeout_seconds=%ds, scheduler_wait_budget=%ds'%(remaining,setup,wait))
 
     def test_product_operations_use_the_runner_proven_isolated_invocation(self):
         h=real.ProductHarness(Path.home()/'fagi-unit-app-python',ROOT,'fagi-upd-e2e-real-unit')
