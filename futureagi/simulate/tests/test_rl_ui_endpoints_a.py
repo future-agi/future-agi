@@ -272,13 +272,18 @@ def test_support_unserved_scenarios_known_and_bundle_change(
         "items": [],
     }
 
-    rl_built.remember_unserved(lock, {"refund-over-limit": "tool missing"})
+    from simulate.services.harness_versioning.locked_versions import (
+        locked_version_splits,
+    )
+
+    scenario_key = sorted(locked_version_splits(lock.id).splits.keys())[0]
+    rl_built.remember_unserved(lock, {scenario_key: "tool missing"})
     res2 = client.get(f"/simulate/api/rl-ui/{environment.id}/support/")
     assert res2.status_code == 200
     assert res2.json()["outside_agent"]["unserved_scenarios"] == {
         "known": True,
         "count": 1,
-        "items": [{"scenario": "refund-over-limit", "why": "tool missing"}],
+        "items": [{"scenario": scenario_key, "why": "tool missing"}],
     }
 
     # Bundle key changes -> known becomes False again.
