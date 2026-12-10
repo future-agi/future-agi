@@ -285,16 +285,12 @@ def _scenario_metadata(
                 job=target.environment, scenario_key__in=key_set
             )
             .select_related("scenario")
-            .only("scenario_key", "name", "use_case", "scenario__name", "scenario__use_case")
+            .only("scenario_key", "name", "use_case", "scenario__name")
         )
         for reg in regs:
             platform_name = getattr(reg.scenario, "name", "") or ""
             title = reg.name or platform_name or reg.scenario_key
-            category = (
-                reg.use_case
-                or getattr(reg.scenario, "use_case", None)
-                or None
-            )
+            category = reg.use_case or None
             meta[reg.scenario_key] = (str(title), str(category) if category else None)
     return meta
 

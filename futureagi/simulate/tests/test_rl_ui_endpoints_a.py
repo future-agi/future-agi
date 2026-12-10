@@ -25,6 +25,7 @@ from simulate.models import (
     RlEvaluation,
     RlSession,
     RunTest,
+    Scenarios,
     TestExecution,
 )
 from simulate.models.harness_versioning import (
@@ -72,13 +73,26 @@ def _create_hosted_run(
     metadata: dict[str, object] = {"policy_endpoint": "https://example.com/v1"}
     if rl_test_eval:
         metadata["rl_test_eval"] = str(uuid.uuid4())
+    run_test = RunTest.objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        name=f"run-{uuid.uuid4()}",
+    )
     run = HostedHarnessJob.no_workspace_objects.create(
         organization=env.organization,
         workspace=env.workspace,
+        idempotency_key=str(uuid.uuid4()),
+        run_id=uuid.uuid4(),
+        run_test=run_test,
+        seed=1,
+        scenario_count=len(scenario_keys),
+        artifact_level="summary",
+        max_artifact_bytes=1024,
+        deadline_at=timezone.now() + timedelta(hours=1),
         environment=env,
         locked_version=lock,
         split=split,
-        state=HostedHarnessJob.State.SUCCEEDED,
+        state=HostedHarnessJob.State.COMPLETED,
         payload={"metadata": metadata},
     )
     if created_at is not None:
@@ -87,11 +101,6 @@ def _create_hosted_run(
         )
         run.refresh_from_db()
 
-    run_test = RunTest.objects.create(
-        organization=env.organization,
-        workspace=env.workspace,
-        name=f"run-{run.id}",
-    )
     test_exec = TestExecution.objects.create(run_test=run_test)
     executions: list[HostedHarnessExecution] = []
     for idx, key in enumerate(scenario_keys):
@@ -102,7 +111,12 @@ def _create_hosted_run(
             source = HostedHarnessScenario.no_workspace_objects.create(
                 job=env, scenario_key=key, name=key
             )
-        call_exec = CallExecution.objects.create(test_execution=test_exec)
+        scenario_row = Scenarios.objects.create(
+            organization=env.organization, name=key
+        )
+        call_exec = CallExecution.objects.create(
+            test_execution=test_exec, scenario=scenario_row
+        )
         ex = HostedHarnessExecution.no_workspace_objects.create(
             job=run,
             source_scenario=source,
@@ -119,17 +133,30 @@ def _attach_receipt(
     *,
     passed: bool,
     sub_goals: list[dict[str, object]],
-    status: str = "completed",
+    status: str | None = None,
 ):
-    from simulate.models import HostedHarnessReceipt
+    from simulate.models import HostedHarnessAttempt, HostedHarnessReceipt
 
-    policy_calls = 1 if passed else 0
+    attempt, _ = HostedHarnessAttempt.no_workspace_objects.get_or_create(
+        job=execution.job,
+        attempt_number=1,
+        defaults={
+            "token_hash": uuid.uuid4().hex,
+            "fence_hash": uuid.uuid4().hex,
+            "expires_at": timezone.now() + timedelta(hours=1),
+            "state": HostedHarnessAttempt.State.COMPLETED,
+        },
+    )
     receipt = HostedHarnessReceipt.objects.create(
+        job=execution.job,
         execution=execution,
-        status=status,
+        scenario=execution.source_scenario,
+        attempt=attempt,
+        attempt_number=1,
+        status=status or ("passed" if passed else "failed"),
         body={
             "call": {
-                "policy_calls": policy_calls,
+                "policy_calls": 1,
                 "reward_definition": rl_runs.REWARD_DEFINITION,
             },
             "sub_goals": sub_goals,
@@ -159,8 +186,9 @@ class _FakeLogStorage:
 
 
 def test_support_not_locked_other_org_and_trainer_refused(
-    environment, lock, user, workspace, monkeypatch
+    lock, user, workspace, monkeypatch
 ):
+    environment = lock.environment
     client = _user_client(workspace, user)
     base = f"/simulate/api/rl-ui/{environment.id}"
 
@@ -175,11 +203,14 @@ def test_support_not_locked_other_org_and_trainer_refused(
 
     # Other organization gets 404.
     other_org = type(workspace.organization).objects.create(name="Other Org")
-    other_ws = Workspace.objects.create(organization=other_org, name="Other WS")
     other_user = User.objects.create_user(
         email="other@example.com", password="pw", organization=other_org
     )
-    other_client = _user_client(other_ws, other_user)
+    other_ws = Workspace.objects.create(
+        organization=other_org, name="Other WS", created_by=other_user
+    )
+    other_client = APIClient()
+    other_client.force_authenticate(user=other_user)
     assert other_client.get(f"{base}/support/").status_code == 404
     assert other_client.get(f"{base}/scenarios/").status_code == 404
 
@@ -221,8 +252,9 @@ def test_support_not_locked_other_org_and_trainer_refused(
 
 
 def test_support_unserved_scenarios_known_and_bundle_change(
-    environment, lock, user, workspace, monkeypatch
+    lock, user, workspace, monkeypatch
 ):
+    environment = lock.environment
     cache.clear()
     client = _user_client(workspace, user)
     monkeypatch.setattr(rl_built, "is_built", lambda _lock: True)
@@ -257,8 +289,9 @@ def test_support_unserved_scenarios_known_and_bundle_change(
 
 
 def test_add_scenarios_real_planner_and_ready_lock_refusal(
-    environment, lock, user, workspace
+    lock, user, workspace
 ):
+    environment = lock.environment
     # Verify real planner computation for 3, 7, and 10 runnable scenarios.
     for n in (3, 7, 10):
         tasks = [
@@ -300,31 +333,32 @@ def test_add_scenarios_real_planner_and_ready_lock_refusal(
             assert prev_plan.test < MIN_TEST_TASKS
 
     # Re-lock with retained test tasks: retained test tasks count toward MIN_TEST_TASKS.
-    retained_tasks = [
-        Task(
-            uuid.uuid5(uuid.NAMESPACE_URL, f"retained-{i}"),
-            f"ret-{i}",
-            "routine",
+    retained_tasks: list[Task] = []
+    for i in range(5):
+        sc = HostedHarnessScenario.no_workspace_objects.create(
+            job=environment,
+            scenario_key=f"ret-{i}",
+            name=f"Retained {i}",
+            use_case="routine",
         )
-        for i in range(5)
-    ]
-    # Simulate 2 retained test tasks from an earlier lock.
-    for i in range(2):
-        HarnessTaskSplit.no_workspace_objects.create(
-            environment=environment,
-            scenario_id=retained_tasks[i].scenario_id,
-            split=TaskSplit.TEST,
-            first_locked_version=lock,
-        )
+        retained_tasks.append(Task(sc.id, sc.scenario_key, "routine"))
+        if i < 2:
+            HarnessTaskSplit.no_workspace_objects.create(
+                scenario=sc,
+                split=TaskSplit.TEST,
+                first_locked_version=lock,
+            )
     k_relock = _add_scenarios_needed(retained_tasks, str(environment.id))
     assert k_relock is not None
     assert k_relock >= 1
 
 
 def test_lock_too_few_test_and_ready_test_details(
-    environment, user, workspace, monkeypatch
+    lock, user, workspace, monkeypatch
 ):
     from simulate.services.harness_versioning import locked_versions
+
+    environment = lock.environment
 
     # Mock _plan_lock inputs for user-built environment with 3 runnable tasks.
     tasks_3 = [
@@ -352,9 +386,11 @@ def test_lock_too_few_test_and_ready_test_details(
     assert exc_info.value.details["add_scenarios"] >= 1
 
     # Ready environment refusal has min_test_tasks=4 and NO add_scenarios.
-    ready_line = SimpleNamespace(
-        comparable=True,
+    ready_line = locked_versions.ReadyLine(
+        release=None,
         splits={t.key: TaskSplit.TEST for t in tasks_3[:1]},
+        keys=frozenset(t.key for t in tasks_3),
+        comparable=True,
     )
     monkeypatch.setattr(locked_versions, "ready_line", lambda _job: ready_line)
     monkeypatch.setattr(
@@ -372,16 +408,16 @@ def test_lock_too_few_test_and_ready_test_details(
 
 
 def test_scenarios_pass_rules_attempts_and_leak_prevention(
-    environment, lock, user, workspace, monkeypatch
+    lock, user, workspace, monkeypatch
 ):
+    from simulate.services.harness_versioning.locked_versions import locked_version_splits
+
+    environment = lock.environment
     client = _user_client(workspace, user)
     base = f"/simulate/api/rl-ui/{environment.id}"
-    train_keys = [
-        k for k, v in lock.splits.items() if v == TaskSplit.TRAIN
-    ]
-    test_keys = [
-        k for k, v in lock.splits.items() if v == TaskSplit.TEST
-    ]
+    splits = locked_version_splits(lock.id).splits
+    train_keys = [k for k, v in splits.items() if v == TaskSplit.TRAIN]
+    test_keys = [k for k, v in splits.items() if v == TaskSplit.TEST]
     assert len(train_keys) >= 2 and len(test_keys) >= 1
     sc_a, sc_b = train_keys[0], train_keys[1]
     sc_test = test_keys[0]
@@ -495,6 +531,7 @@ def test_scenarios_pass_rules_attempts_and_leak_prevention(
         workspace=workspace,
         locked_version=lock,
         mode=RlEvaluation.Mode.POLICY_ONLY,
+        test_tasks=1,
         trials=1,
     )
     leak_session = RlSession.no_workspace_objects.create(
@@ -556,7 +593,7 @@ def test_scenarios_pass_rules_attempts_and_leak_prevention(
     assert pr_res.status_code == 200
     rules = {row["rule"]: row for row in pr_res.json()["results"]}
     assert "secret_test_rule" not in rules
-    assert rules["rule_alpha"]["checked"] == 3  # 2 outside + 1 hosted
+    assert rules["rule_alpha"]["checked"] == 4  # 2 outside + 2 hosted
     assert rules["rule_alpha"]["passed"] == 2
     assert rules["rule_alpha"]["common_sentence"] == "Alpha missed"
     assert rules["rule_alpha"]["change_vs_previous"] is None
@@ -614,12 +651,14 @@ def test_scenarios_pass_rules_attempts_and_leak_prevention(
     assert run_logs_res.json()["results"][0]["errors"] == 1
 
 
-def test_hosted_attempt_replay_and_logs(environment, lock, user, workspace):
+def test_hosted_attempt_replay_and_logs(lock, user, workspace):
+    from simulate.services.harness_versioning.locked_versions import locked_version_splits
+
+    environment = lock.environment
     client = _user_client(workspace, user)
     base = f"/simulate/api/rl-ui/{environment.id}"
-    train_keys = [
-        k for k, v in lock.splits.items() if v == TaskSplit.TRAIN
-    ]
+    splits = locked_version_splits(lock.id).splits
+    train_keys = [k for k, v in splits.items() if v == TaskSplit.TRAIN]
     sc = train_keys[0]
     run, execs = _create_hosted_run(lock, scenario_keys=[sc])
     ex = execs[0]
@@ -629,11 +668,15 @@ def test_hosted_attempt_replay_and_logs(environment, lock, user, workspace):
         sub_goals=[{"name": "g1", "held": False, "reason": "Wrong answer"}],
     )
     ChatMessageModel.objects.create(
+        organization=workspace.organization,
+        workspace=workspace,
         call_execution=ex.call_execution,
         role="user",
         content=[{"role": "user", "content": "Where is my refund?"}],
     )
     ChatMessageModel.objects.create(
+        organization=workspace.organization,
+        workspace=workspace,
         call_execution=ex.call_execution,
         role="assistant",
         content=[
