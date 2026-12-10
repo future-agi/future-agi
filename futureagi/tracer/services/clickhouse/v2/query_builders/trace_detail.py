@@ -191,6 +191,7 @@ def _withhold_trace_recordings(
     span_map: dict[str, dict[str, Any]],
     trace_data: dict[str, Any] | None,
     *,
+    resource_json_by_span: dict[str, str],
     test_execution_id: UUID | None = None,
     call_execution_id: UUID | None = None,
     header_tags: list[Any] | None = None,
@@ -200,7 +201,9 @@ def _withhold_trace_recordings(
     Ingestion marks only the span of the pulled call, so where any span of
     the trace, or the metadata of its Postgres trace row, is linked to a
     simulation call whose run keeps no recordings, every span of the trace
-    is served without them. A run or call the request names
+    is served without them. The gate also checks the runs named by each
+    origin-marked span, including marks and run references held only in its
+    resource attributes. A run or call the request names
     (``test_execution_id`` / ``call_execution_id``) is asked too, in the
     caller's organization: it can only withhold more, never serve a trace
     another link withholds. Where the organization is unknown, a provider
@@ -248,16 +251,20 @@ def _withhold_trace_recordings(
     spans = [entry["observation_span"] for entry in entries]
     span_attributes = [span.get("span_attributes") for span in spans]
     span_metadata = [span.get("metadata") for span in spans]
+    # The gate decodes each resource as a JSON object when reading the mark.
+    span_resources = [resource_json_by_span.get(str(span.get("id"))) for span in spans]
     if trace_data is not None:
         # The Postgres trace row's own metadata may link the call too, as
         # the trace list reads it: one more row with no attributes.
         span_attributes.append({})
         span_metadata.append(trace_data.get("metadata"))
+        span_resources.append(None)
     recording_gate = PageRecordingGate(
         organization,
         span_attributes,
         extra_call_ids=(call_execution_id,),
         span_metadata=span_metadata,
+        span_resources=span_resources,
     )
     with recording_lookups():
         named_run_kept = execution_recordings_kept(test_execution_id, organization)
@@ -843,6 +850,7 @@ def retrieve_trace_detail_ch(
         request,
         span_map,
         trace_data,
+        resource_json_by_span=detail_read.resource_json_by_span,
         test_execution_id=test_execution_id,
         call_execution_id=call_execution_id,
         header_tags=header_tags,
