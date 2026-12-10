@@ -64,14 +64,20 @@ def _session_environment(request, session: RlSession, env_name: str | None) -> N
 
 
 def _playable(request, env_name: str | None) -> rl_sessions.Playable:
-    """The environment a discovery call is about: its session's, or the one it names."""
+    """The environment a discovery call is about: its session's, the one it names, or the
+    caller's sole available environment when none is named."""
     if _sid(request):
         session = rl_sessions.live_session(request, _sid(request))
         _session_environment(request, session, env_name)
         playable = rl_sessions.Playable.of_session(session)
         rl_sessions.verify_request_pin(request, playable)
         return playable
-    return rl_sessions.resolve_playable(request, _named(request, env_name))
+    named = _named(request, env_name)
+    if not named:
+        available = rl_sessions.list_environments(request)
+        if len(available) == 1:
+            named = available[0]
+    return rl_sessions.resolve_playable(request, named)
 
 
 class _ProtocolReply(BaseContentNegotiation):
@@ -138,6 +144,17 @@ class _OrsView(_TrainerView):
     swagger_schema = None
 
 
+class HealthView(APIView):
+    """Unauthenticated liveness probe for ORS clients and orchestrators."""
+
+    authentication_classes = []
+    permission_classes = []
+    swagger_schema = None
+
+    def get(self, request):
+        return JsonResponse({"status": "ok"})
+
+
 class ListEnvironmentsView(_OrsView):
     def get(self, request):
         return JsonResponse(rl_sessions.list_environments(request), safe=False)
@@ -159,20 +176,109 @@ class TasksView(_OrsView):
         )
 
 
-class ToolsView(_OrsView):
-    """The environment's tools: built locks answer from Platform before READY (falling back
-    to base relay semantics for legacy built locks with a live session); ready releases
-    keep pure-relay behaviour until READY, when both relay to the sandbox."""
+class NumTasksView(_OrsView):
+    def _answer(self, request, env_name, split):
+        playable = _playable(request, env_name)
+        rl_sessions.require_train_split(split)
+        return JsonResponse(
+            {
+                "num_tasks": len(playable.train_tasks()),
+                "env_name": playable.public_name,
+            }
+        )
 
     def get(self, request, env_name=None):
-        result = rl_sessions.tools_response(
-            request,
-            sid=_sid(request),
-            env_name=_named(request, env_name),
-            fmt=request.GET.get("format"),
-            accept=request.headers.get("Accept", "*/*"),
+        split = request.query_params.get("split")
+        return self._answer(request, env_name, "train" if split is None else split)
+
+    def post(self, request, env_name=None):
+        split = _body(request).get("split")
+        return self._answer(request, env_name, "train" if split is None else split)
+
+
+class TaskView(_OrsView):
+    def post(self, request, env_name=None):
+        playable = _playable(request, env_name)
+        body = _body(request)
+        rl_sessions.require_train_split(body.get("split"))
+        train = playable.train_tasks()
+        index = body.get("index")
+        if type(index) is not int or not 0 <= index < len(train):
+            raise HostedHarnessError("invalid_index", "Invalid index", status_code=400)
+        return JsonResponse({"task": train[index], "env_name": playable.public_name})
+
+
+class TaskRangeView(_OrsView):
+    def post(self, request, env_name=None):
+        playable = _playable(request, env_name)
+        body = _body(request)
+        rl_sessions.require_train_split(body.get("split"))
+        train = playable.train_tasks()
+        start = body.get("start", 0)
+        stop = body.get("stop", len(train))
+        if (
+            type(start) is not int
+            or start < 0
+            or (stop is not None and (type(stop) is not int or stop < 0))
+        ):
+            raise HostedHarnessError(
+                "invalid_range",
+                "start and stop must be non-negative integers",
+                status_code=400,
+            )
+        return JsonResponse(
+            {"tasks": train[start:stop], "env_name": playable.public_name}
         )
-        return JsonResponse(result) if isinstance(result, dict) else result
+
+
+class ToolsView(_OrsView):
+    """ORS tool discovery + built-lock cached tools: certified built locks answer from
+    Platform before READY; otherwise ensures ``X-Session-ID`` sessions boot and relays
+    once ``READY``, or serves the sandbox's cached/discovered ``ListToolsOutput``."""
+
+    def get(self, request, env_name=None):
+        fmt = request.GET.get("format")
+        if _sid(request):
+            session = rl_sessions.live_session(request, _sid(request))
+            _session_environment(request, session, env_name)
+            playable = rl_sessions.Playable.of_session(session)
+            rl_sessions.verify_request_pin(request, playable)
+            if session.state == rl_sessions.RlSession.State.READY:
+                return rl_sessions.relay(
+                    session,
+                    "GET",
+                    f"{playable.name}/tools",
+                    b"",
+                    accept=request.headers.get("Accept", "*/*"),
+                    query=urlencode({"format": fmt}) if fmt else "",
+                )
+            if playable.built_lock is not None:
+                try:
+                    return JsonResponse(rl_sessions.tools_listing(playable, fmt))
+                except HostedHarnessError as exc:
+                    if exc.code != "tools_not_cached":
+                        raise
+            if not rl_sessions.ensure_booting(session):
+                return rl_sessions.starting_response()
+            return rl_sessions.relay(
+                session,
+                "GET",
+                f"{playable.name}/tools",
+                b"",
+                accept=request.headers.get("Accept", "*/*"),
+                query=urlencode({"format": fmt}) if fmt else "",
+            )
+        playable = _playable(request, env_name)
+        if playable.built_lock is not None:
+            try:
+                return JsonResponse(rl_sessions.tools_listing(playable, fmt))
+            except HostedHarnessError as exc:
+                if exc.code != "tools_not_cached":
+                    raise
+        status, content, content_type = rl_sessions.discover_tools(
+            request, playable, fmt
+        )
+        return rl_sessions.tools_http_response(status, content, content_type)
 
 
 class CreateSessionView(_OrsView):

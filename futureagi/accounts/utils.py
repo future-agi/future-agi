@@ -469,7 +469,7 @@ def create_owner_account(email, full_name, password, telemetry_source=None):
     if User.objects.filter(email__iexact=email).exists():
         raise ValidationError(f"A user with the email {email} already exists.")
     # UserSignupSerializer trims the password before it validates and stores it.
-    validate_password(password.strip())
+    validate_password(password.strip(), user=User(email=email, name=full_name))
     signup_data = {
         "email": email,
         "full_name": full_name,
