@@ -35,6 +35,7 @@ from simulate.services.harness_readiness.evidence import (
 from simulate.services.harness_readiness.findings import (
     _watched_tools,
     agent_findings,
+    has_tool_certification,
     preflight_findings,
     structural_findings,
     watched_in_run,
@@ -971,7 +972,7 @@ def _structural(
     resolved = contract_of(pairing) if contract is None else contract
     watched = watched_in_run(documents)
     if (
-        not watched
+        not has_tool_certification(documents)
         and evidence is not None
         and not evidence.unreadable
         and evidence.made_for is None

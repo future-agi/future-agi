@@ -39,14 +39,9 @@ def _watched_tools(tools: Iterable[Any] | None) -> frozenset[str]:
     return frozenset(names)
 
 
-def watched_in_run(documents: Mapping[str, Any] | None) -> frozenset[str]:
-    """Tools the build certified as running inside the agent, with their calls watched in the run.
-
-    The build's tool certification marks an ``unreachable`` entry ``runtime_only`` only when the
-    submitted source defines the callable the entry names; the run then watches that callable, so
-    the tool needs no route to the test world.
-    """
-    names: set[str] = set()
+def _tool_certification_lists(
+    documents: Mapping[str, Any] | None,
+) -> Iterable[Iterable[Any]]:
     for output in (documents or {}).get("stage_outputs") or []:
         if (
             not isinstance(output, Mapping)
@@ -56,7 +51,24 @@ def watched_in_run(documents: Mapping[str, Any] | None) -> frozenset[str]:
         data = output.get("data")
         tools = data.get("tools") if isinstance(data, Mapping) else None
         if isinstance(tools, Iterable) and not isinstance(tools, (str, bytes, Mapping)):
-            names.update(_watched_tools(tools))
+            yield tools
+
+
+def has_tool_certification(documents: Mapping[str, Any] | None) -> bool:
+    """Whether ``documents`` records a ``tool_certification`` stage output."""
+    return any(True for _ in _tool_certification_lists(documents))
+
+
+def watched_in_run(documents: Mapping[str, Any] | None) -> frozenset[str]:
+    """Tools the build certified as running inside the agent, with their calls watched in the run.
+
+    The build's tool certification marks an ``unreachable`` entry ``runtime_only`` only when the
+    submitted source defines the callable the entry names; the run then watches that callable, so
+    the tool needs no route to the test world.
+    """
+    names: set[str] = set()
+    for tools in _tool_certification_lists(documents):
+        names.update(_watched_tools(tools))
     return frozenset(names)
 
 
