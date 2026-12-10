@@ -14,6 +14,7 @@ from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 
 from accounts.models.organization import Organization
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace
 from evaluations.engine import instance as instance_module
@@ -38,6 +39,7 @@ from model_hub.views.utils import evals as evals_module
 from model_hub.views.utils.evals import run_eval_func
 from sdk.utils import evaluations as sdk_evaluations_module
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
+from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tracer.utils import eval as tracer_eval_module
 
@@ -62,6 +64,33 @@ def _make_org_ws_user(prefix: str):
         created_by=user,
     )
     return org, workspace, user
+
+
+def _add_owner_membership(org, workspace, user):
+    """The Owner membership and default-workspace seat the product gives the
+    user who creates an organization, as the root conftest ``user`` fixture
+    does. A view reads the request's workspace scope through them."""
+    from accounts.models.workspace import WorkspaceMembership
+
+    membership, _ = OrganizationMembership.no_workspace_objects.get_or_create(
+        user=user,
+        organization=org,
+        defaults={
+            "role": OrganizationRoles.OWNER,
+            "level": Level.OWNER,
+            "is_active": True,
+        },
+    )
+    WorkspaceMembership.no_workspace_objects.get_or_create(
+        user=user,
+        workspace=workspace,
+        defaults={
+            "role": "Workspace Owner",
+            "level": Level.OWNER,
+            "is_active": True,
+            "organization_membership": membership,
+        },
+    )
 
 
 def _fail_version_reads():
@@ -1106,6 +1135,7 @@ def test_stop_user_eval_view_survives_version_outage_when_off_pinned(monkeypatch
     from tfc.utils.distributed_state import evaluation_tracker
 
     org, workspace, user = _make_org_ws_user("stop-eval-outage")
+    _add_owner_membership(org, workspace, user)
     dataset = Dataset.objects.create(
         name="stop-eval-outage-ds", organization=org, workspace=workspace
     )

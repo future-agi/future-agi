@@ -38,6 +38,7 @@ export default function MetricStrip({ items, wrap = false, sx }) {
       {items.map((m, i) => (
         <Box
           key={m.key || (typeof m.label === "string" ? m.label : i)}
+          {...(m.testId && { "data-testid": m.testId })}
           {...(m.onClick && { component: ButtonBase, onClick: m.onClick })}
           sx={{
             px: 2,
@@ -107,6 +108,7 @@ MetricStrip.propTypes = {
       tooltip: PropTypes.node,
       onClick: PropTypes.func,
       key: PropTypes.string,
+      testId: PropTypes.string,
     }),
   ).isRequired,
   wrap: PropTypes.bool,

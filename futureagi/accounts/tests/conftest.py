@@ -117,6 +117,12 @@ def listed_example_provider(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _captcha_off_by_default(monkeypatch):
+    # Account-flow tests do not need a provider. Policy tests enable it explicitly.
+    monkeypatch.setattr("accounts.views.signup.RECAPTCHA_ENABLED", False)
+
+
+@pytest.fixture(autouse=True)
 def _signup_caps_off(settings):
     """Leave the sign-up caps off unless a test turns them on.
 

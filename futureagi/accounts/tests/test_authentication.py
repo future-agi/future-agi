@@ -93,11 +93,7 @@ class TestLoginAPI:
 @pytest.mark.integration
 @pytest.mark.api
 class TestTokenRefreshAPI:
-    """Tests for /accounts/token/refresh/ endpoint.
-
-    Note: The refresh endpoint has recaptcha verification.
-    Use localhost_bypass=True (only works in DEBUG mode) to skip it in tests.
-    """
+    """Tests for /accounts/token/refresh/ with a verified reCAPTCHA response."""
 
     @pytest.fixture(autouse=True)
     def _mock_recaptcha(self):
