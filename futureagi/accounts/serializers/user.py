@@ -1,6 +1,7 @@
 from django.contrib.auth.password_validation import (
     validate_password as django_validate_password,
 )
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.validators import EmailValidator
 from rest_framework import serializers
 
@@ -26,9 +27,13 @@ class UserSignupSerializer(serializers.ModelSerializer):
         model = User
         fields = ["email", "full_name", "password", "company_name"]
 
-    def validate_password(self, value):
-        django_validate_password(value)
-        return value
+    def validate(self, attrs):
+        candidate = User(email=attrs["email"], name=attrs["full_name"])
+        try:
+            django_validate_password(attrs["password"], user=candidate)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError({"password": exc.messages}) from exc
+        return attrs
 
     def create(self, validated_data):
         validated_data.pop("company_name")

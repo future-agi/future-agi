@@ -18,6 +18,10 @@ from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ViewSet
 
+from agentcc.guardrail_config_validation import (
+    canonical_check_name,
+    check_collision_error,
+)
 from agentcc.guardrail_settings import (
     canonical_setting_keys,
     normalize_guardrail_settings,
@@ -303,10 +307,17 @@ def _guardrail_rule_slot(
     field, rows = "rules", rules
     if isinstance(checks, list) and checks:
         field, rows = "checks", checks
+    canonical = canonical_check_name(name)
     # Both list projections keep the last matching name, regardless of provider.
+    # A row under an accepted alias is the same check, so it is found, not
+    # shadowed by an appended second row.
     for i in reversed(range(len(rows))):
         old = rows[i]
-        if isinstance(old, dict) and old.get("name") == name:
+        if (
+            isinstance(old, dict)
+            and isinstance(old.get("name"), str)
+            and canonical_check_name(old["name"]) == canonical
+        ):
             if futureagi_check_config(name, old, rule=True) is not None:
                 return field, rows, i
             # Checks merge; a rules update replaces, and a toggle keeps the row.
@@ -318,7 +329,13 @@ def _guardrail_rule_slot(
         return field, rows, i
     # Preserve the existing write path for other providers.
     index = next(
-        (i for i, row in enumerate(rules) if row.get("name") == name), len(rules)
+        (
+            i
+            for i, row in enumerate(rules)
+            if isinstance(row.get("name"), str)
+            and canonical_check_name(row["name"]) == canonical
+        ),
+        len(rules),
     )
     return "rules", rules, index
 
@@ -821,6 +838,11 @@ class AgentccGatewayViewSet(ViewSet):
                         # A patched value is a new write: refuse ambiguous settings.
                         value = normalize_guardrail_settings(value)
                     if field == "guardrails":
+                        # The merged section, so a patch that removes one of
+                        # two spellings (a null value) repairs a stored config.
+                        reason = check_collision_error(value)
+                        if reason:
+                            raise ValueError(reason)
                         reason = guardrail_settings_error(
                             value, lookups=lookups, submitted=False
                         )
