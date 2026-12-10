@@ -350,7 +350,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 			fail(responsesCallError(ctx, http.StatusOK, readErr))
 			return
 		}
-		namedFailure := responsesFailureType(ev.Name)
+		namedFailure := responsesFailureType(ev.Name) || streamFailureName(ev.Name)
 		data := ev.Data()
 		if namedFailure || (data != nil && !bytes.Equal(bytes.TrimSpace(data), []byte("[DONE]"))) {
 			var payload *responsesPayload
@@ -365,7 +365,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 					rejection := models.UpstreamRejection(http.StatusOK)
 					rc.AddError(rejection)
 					endRelay(ctx, w, flusher, rc, responsesFailureEvent(rejection, nil, nil), nil, func(detach bool) {
-						readResponsesTerminalUsage(ctx, events, rc)
+						readResponsesTerminalUsage(ctx, events, stream, rc)
 						finalize(detach || ctx.Err() != nil)
 					})
 					return
@@ -378,7 +378,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 				ev = responsesFailureEvent(apiErr, payload.SequenceNumber, failed)
 				if failed == nil {
 					endRelay(ctx, w, flusher, rc, ev, nil, func(detach bool) {
-						readResponsesTerminalUsage(ctx, events, rc)
+						readResponsesTerminalUsage(ctx, events, stream, rc)
 						finalize(detach || ctx.Err() != nil)
 					})
 				} else {
@@ -403,7 +403,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 					endRelay(ctx, w, flusher, rc, failure, stream, finalize)
 				} else {
 					endRelay(ctx, w, flusher, rc, failure, nil, func(detach bool) {
-						readResponsesTerminalUsage(ctx, events, rc)
+						readResponsesTerminalUsage(ctx, events, stream, rc)
 						finalize(detach || ctx.Err() != nil)
 					})
 				}
@@ -444,7 +444,14 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 // from the same buffered, request-bound stream without relaying another event.
 // A final payload returned together with a clean end of stream is read too;
 // partial JSON and any other read failure end the search.
-func readResponsesTerminalUsage(ctx context.Context, events *streaming.EventReader, rc *models.RequestContext) {
+// The rest of the stream is then read to its end so the upstream connection
+// can be reused.
+func readResponsesTerminalUsage(ctx context.Context, events *streaming.EventReader, stream io.Reader, rc *models.RequestContext) {
+	defer func() {
+		if ctx.Err() == nil {
+			drain(stream)
+		}
+	}()
 	for ctx.Err() == nil {
 		ev, err := events.Next()
 		if err != nil && err != io.EOF {

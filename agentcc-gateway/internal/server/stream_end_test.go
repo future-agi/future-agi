@@ -1534,6 +1534,51 @@ func TestResponsesTerminalErrorKeepsTheUpstreamConnection(t *testing.T) {
 	}
 }
 
+func TestResponsesNestedErrorKeepsTheUpstreamConnection(t *testing.T) {
+	const nested = `data: {"type":"response.output_item.done","item":{"type":"function_call","error":{"message":"provider-only detail"}}}` + "\n\n"
+	// Keep more bytes after the error than the relay reads ahead.
+	tail := ": " + strings.Repeat("x", 64<<10) + "\n\n"
+	var peers sync.Map
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/responses") {
+			io.WriteString(w, `{"data":[]}`)
+			return
+		}
+		peers.Store(r.RemoteAddr, true)
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, nested+tail)
+	}))
+	t.Cleanup(upstream.Close)
+	capture := &capturePlugin{}
+	gateway := streamingGateway(t, upstream.URL, capture)
+	for range 2 {
+		_, body := postStream(t, gateway, responsesRoute, nil)
+		assertMappedStreamError(t, body, "", "error", "provider_502", "provider-only detail")
+	}
+	count := 0
+	peers.Range(func(any, any) bool { count++; return true })
+	if count != 1 || capture.runs.Load() != 2 {
+		t.Errorf("two streams used %d connections and ran post-plugins %d times, want 1 and 2", count, capture.runs.Load())
+	}
+}
+
+func TestResponsesCapitalizedErrorEventWithoutDataIsMapped(t *testing.T) {
+	for _, tc := range []struct{ name, frame string }{
+		{"no data", "event: Error\n\n"},
+		{"sentinel", "event: Error\ndata: [DONE]\n\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			capture := &capturePlugin{}
+			gateway := gatewayForEventStream(t, tc.frame, capture)
+			_, body := postStream(t, gateway, responsesRoute, nil)
+			assertMappedStreamError(t, body, "", "error", "provider_502", "Error")
+			if capture.runs.Load() != 1 || capture.status.Load() != http.StatusBadGateway {
+				t.Errorf("post-plugins ran %d times with status %d, want once with 502", capture.runs.Load(), capture.status.Load())
+			}
+		})
+	}
+}
+
 // /v1/messages reports the timeout it applied, as every other route does.
 func TestAnthropicMessagesReportsTheAppliedTimeout(t *testing.T) {
 	upstream, _ := streamingUpstream(t, upstreamFinishes)
