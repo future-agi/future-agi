@@ -35455,6 +35455,19 @@ export interface PersonaDetailsApi {
   traits: string[];
 }
 
+/**
+ * Sub-goal grading verdict: passed, failed, skipped, or pending.
+ */
+export type SubGoalResultApiVerdict =
+  (typeof SubGoalResultApiVerdict)[keyof typeof SubGoalResultApiVerdict];
+
+export const SubGoalResultApiVerdict = {
+  passed: "passed",
+  failed: "failed",
+  skipped: "skipped",
+  pending: "pending",
+} as const;
+
 export type SubGoalResultApiResult =
   (typeof SubGoalResultApiResult)[keyof typeof SubGoalResultApiResult];
 
@@ -35476,10 +35489,17 @@ export interface SubGoalResultApi {
   /** @minLength 1 */
   name: string;
   passed: boolean | null;
+  /** Sub-goal grading verdict: passed, failed, skipped, or pending. */
+  verdict?: SubGoalResultApiVerdict;
   result?: SubGoalResultApiResult;
   reason?: string;
   /** What the check was decided from: world_state, tool_calls, transcript, recording. */
   evidence?: string[];
+  /**
+   * 1-based transcript turn cited by the grader, when given.
+   * @minimum 1
+   */
+  cited_turn?: number;
   /** @minLength 1 */
   subject?: string;
   subject_kind?: SubGoalResultApiSubjectKind;
@@ -41683,6 +41703,8 @@ export interface HarnessSubGoalApi {
   verdict?: HarnessSubGoalApiVerdict;
   /** @maxItems 16 */
   evidence?: string[];
+  /** @minimum 1 */
+  cited_turn?: number;
   /**
    * @minLength 1
    * @maxLength 255
@@ -48317,6 +48339,8 @@ export interface ScenarioEvaluationApi {
    * @minLength 1
    */
   status: string;
+  /** Grader reason from the first failing trial, else the first trial with a reason. */
+  reason?: string;
   /** Trials by choice picked, for an eval with no pass or fail. */
   values: ScenarioEvaluationApiValues;
 }
