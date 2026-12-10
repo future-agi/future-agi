@@ -35,6 +35,32 @@ class RequiresIndependentAuth(BasePermission):
         return True
 
 
+class RefusesSupportSession(BasePermission):
+    """Turn away a session support started for the user, and nothing else.
+
+    It signs in as the user but is not the user's own sign-in, so it may not
+    change how the organization signs in, who belongs to it, or which outside
+    accounts it connects, nor read the organization's key pair.
+    """
+
+    message = (
+        "Sign in to the web app yourself to do this; "
+        "a session started by support cannot"
+    )
+
+    def has_permission(self, request, view):
+        refuse_support_session(request)
+        return True
+
+
+def refuse_support_session(request):
+    """Raise ``support_session`` when ``request`` carries a support session."""
+    from accounts.authentication import is_support_session
+
+    if is_support_session(request):
+        raise PermissionDenied(RefusesSupportSession.message, code="support_session")
+
+
 class RefusesWorkspaceBoundKey(BasePermission):
     """The organization's own key is read only by organization-wide callers.
 
@@ -95,3 +121,4 @@ def refuse_org_api_key_change(request):
     """
     if getattr(request, "org_api_key", None) is not None:
         raise PermissionDenied(RefuseOrgApiKeyChanges.message, code="api_key_session")
+    refuse_support_session(request)

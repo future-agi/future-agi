@@ -14,7 +14,11 @@ from rest_framework.viewsets import ViewSet
 
 from accounts.key_cache import publish_key_revocation as _publish_key_revocation
 from accounts.models import OrgApiKey, User
-from accounts.permissions import RefusesWorkspaceBoundKey, RequiresIndependentAuth
+from accounts.permissions import (
+    RefusesSupportSession,
+    RefusesWorkspaceBoundKey,
+    RequiresIndependentAuth,
+)
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     AccountsStringResultResponseSerializer,
@@ -109,6 +113,7 @@ class GetKeysView(APIView):
         IsNotViewer,
         CanReadOrganizationKey,
         RefusesWorkspaceBoundKey,
+        RefusesSupportSession,
     ]
     viewer_denied_action = "see API keys"
     _gm = GeneralMethods()

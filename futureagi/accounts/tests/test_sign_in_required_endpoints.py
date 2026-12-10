@@ -411,6 +411,13 @@ OWN_SIGN_IN_ONLY = (
     "passkey-delete",
     "connected-app-consent",
     "connected-app-approve",
+    "two-factor-policy-update",
+    "idp-upload",
+    "idp-update",
+    "idp-delete",
+    "slack-install",
+    "github-install",
+    "github-install-complete",
 )
 
 
@@ -466,6 +473,66 @@ def test_a_support_session_cannot_mint_a_key(account, signed_in_client):
 
     assert allowed.status_code == status.HTTP_200_OK, allowed.content
     assert keys.filter(name="own-sign-in-mints").exists()
+
+
+def test_a_support_session_cannot_read_the_organization_key_pair(
+    account, signed_in_client
+):
+    """The organization's system key pair is shown only to the user's own
+    sign-in."""
+    path = "/accounts/keys/"
+
+    refused = _support_client(account).get(path)
+
+    _assert_refused(refused, (SUPPORT_REFUSED_CODE,))
+    assert "secret_key" not in refused.content.decode()
+
+    allowed = signed_in_client.get(path)
+
+    assert allowed.status_code == status.HTTP_200_OK, allowed.content
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        (
+            "/accounts/organization/invite/",
+            {
+                "emails": ["invited-by-support@futureagi.com"],
+                "org_level": Level.MEMBER,
+            },
+        ),
+        (
+            "/accounts/organization/members/role/",
+            {"user_id": "00000000-0000-0000-0000-000000000000"},
+        ),
+    ],
+    ids=["invite", "role-change"],
+)
+def test_a_support_session_cannot_invite_or_change_a_role(
+    account, signed_in_client, path, body
+):
+    """Inviting someone and changing a role answer only the user's own sign-in."""
+    from accounts.models.organization_invite import OrganizationInvite
+
+    refused = _support_client(account).post(path, body, format="json")
+
+    _assert_refused(refused, (SUPPORT_REFUSED_CODE,))
+    assert not OrganizationInvite.objects.filter(
+        target_email="invited-by-support@futureagi.com"
+    ).exists()
+
+    # The user's own sign-in is not turned away: the view answers it.
+    allowed = signed_in_client.post(path, body, format="json")
+
+    if path.endswith("/invite/"):
+        assert allowed.status_code == status.HTTP_200_OK, allowed.content
+        assert OrganizationInvite.objects.filter(
+            target_email="invited-by-support@futureagi.com"
+        ).exists()
+    else:
+        assert allowed.json().get("code") != SUPPORT_REFUSED_CODE, allowed.content
+        assert allowed.json().get("code") != REFUSED_CODE, allowed.content
 
 
 def test_a_support_session_still_reads_the_users_account(account):

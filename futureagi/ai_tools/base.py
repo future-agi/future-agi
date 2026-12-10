@@ -59,6 +59,8 @@ class ToolContext:
     background_execution_scope: BackgroundExecutionScope | None = field(
         default=None, kw_only=True
     )
+    # The session is one support started for the user, not the user's own sign-in.
+    support_session: bool = field(default=False, kw_only=True)
 
     def require_foreground_execution(self) -> None:
         # An assignment (even without its captured credential) is not an

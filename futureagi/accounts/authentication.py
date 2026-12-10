@@ -322,9 +322,19 @@ def is_support_session(request) -> bool:
         return False
     if not isinstance(token, str) or not token:
         return False
-    token_id = decrypt_message(token).get("id")
+    return bearer_is_support_session(request.user, token)
+
+
+def bearer_is_support_session(user, token: str) -> bool:
+    """Whether ``token``, a bearer already accepted for ``user``, is a session
+    support started for the user, read from its access row. A bearer that
+    cannot be read or whose row is not the user's own counts as one."""
+    try:
+        token_id = decrypt_message(token).get("id")
+    except AuthenticationFailed:
+        return True
     own_sign_in = (
-        AuthToken.objects.filter(id=token_id, user_id=request.user.pk)
+        AuthToken.objects.filter(id=token_id, user_id=user.pk)
         .exclude(auth_origin=SOS_ORIGIN)
         .exists()
     )

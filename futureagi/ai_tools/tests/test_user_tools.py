@@ -357,6 +357,28 @@ def test_an_admin_of_the_organization_runs_user_write_tools(
     assert not result.is_error, result.content
 
 
+def test_a_support_session_cannot_create_an_api_key_through_the_assistant(
+    tool_context,
+):
+    import dataclasses
+
+    from accounts.models.user import OrgApiKey
+
+    support = dataclasses.replace(tool_context, support_session=True)
+    name = f"support-{uuid.uuid4().hex[:6]}"
+
+    refused = run_tool("create_api_key", {"name": name}, support)
+
+    assert refused.is_error, refused.content
+    assert refused.error_code == "PERMISSION_DENIED", refused.content
+    assert not OrgApiKey.no_workspace_objects.filter(name=name).exists()
+
+    own = run_tool("create_api_key", {"name": name}, tool_context)
+
+    assert not own.is_error, own.content
+    assert OrgApiKey.no_workspace_objects.filter(name=name).exists()
+
+
 @pytest.mark.parametrize(
     ("inviter_role", "invited_role", "allowed"),
     [

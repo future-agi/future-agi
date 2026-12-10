@@ -39,6 +39,13 @@ class CreateApiKeyTool(BaseTool):
         org = context.organization
         actor = context.user
 
+        if context.support_session:
+            return ToolResult.error(
+                "Sign in to the web app yourself to create API keys; a session "
+                "started by support cannot.",
+                error_code="PERMISSION_DENIED",
+            )
+
         if not is_organization_admin(actor, org):
             return ToolResult.error(
                 "You do not have permission to create API keys. "
