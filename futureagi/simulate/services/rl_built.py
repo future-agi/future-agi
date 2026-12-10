@@ -73,6 +73,7 @@ def sealed_pair(lock: HarnessLockedVersion) -> Any | None:
         (job.payload or {}).get("metadata") or {},
         lock.environment_version,
         lock.suite_version,
+        agent_version_id=lock.agent_version_id,
     )
 
 
@@ -143,16 +144,17 @@ def refusal(lock: HarnessLockedVersion) -> HostedHarnessError | None:
     return None
 
 
-def _agent_runtime(job) -> Any | None:
-    """The facts the environment's default agent runs with."""
+def _agent_runtime(job, *, agent_version_id: Any = None) -> Any | None:
+    """The facts the target agent (defaulting to the environment's) runs with."""
     from simulate.services.harness_versioning.backfill import effective_runtime
 
-    if not job.agent_version_id:
+    target_id = agent_version_id or job.agent_version_id
+    if not target_id:
         return None
     return effective_runtime(
         job,
         HarnessAgentVersionRuntime.no_workspace_objects.filter(
-            agent_version_id=job.agent_version_id
+            agent_version_id=target_id
         ).first(),
     )
 
@@ -174,7 +176,7 @@ def staged_archives(lock: HarnessLockedVersion) -> list[tuple[str, bytes]]:
         if assembly.is_transient(exc):
             raise
         raise not_built() from exc
-    runtime = _agent_runtime(job)
+    runtime = _agent_runtime(job, agent_version_id=lock.agent_version_id)
     source, _commit = acquire_source_archive(
         job.organization_id,
         job.workspace_id,
@@ -204,7 +206,9 @@ def serve_secrets(lock: HarnessLockedVersion) -> dict[str, dict[str, str]]:
 
 def _bundle_key(lock: HarnessLockedVersion) -> str:
     """The sealed bundle key the agent runs for ``lock``; empty when no runtime is attached."""
-    runtime = _agent_runtime(lock.environment)
+    runtime = _agent_runtime(
+        lock.environment, agent_version_id=lock.agent_version_id
+    )
     return (
         ""
         if runtime is None

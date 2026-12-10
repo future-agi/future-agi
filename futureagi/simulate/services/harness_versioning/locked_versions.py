@@ -803,6 +803,7 @@ def lock_version(
             # The pair the caller saw, which the checks above proved is the default.
             environment_version_id=environment_version_id,
             suite_version_id=suite_version_id,
+            agent_version_id=locked.agent_version_id,
             label=_next_label(locked, now),
             locked_at=now,
             locked_by=user if getattr(user, "is_authenticated", False) else None,
