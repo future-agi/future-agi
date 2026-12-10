@@ -11,6 +11,7 @@ import {
   InputAdornment,
   useMediaQuery,
 } from "@mui/material";
+import { alpha } from "@mui/material/styles";
 
 import Iconify from "src/components/iconify";
 import { SegmentedTabs } from "src/components/tabs/tabs";
@@ -21,7 +22,7 @@ import ToolCallGroup from "src/components/VoiceDetailDrawerV2/ToolCallGroup";
 import { DEFAULT_ROLE_LABELS } from "src/components/VoiceDetailDrawerV2/constants";
 import { isOtherRole } from "src/components/VoiceDetailDrawerV2/transcriptUtils";
 import { highlightMatches } from "src/components/VoiceDetailDrawerV2/highlightMatches";
-import { seriesColor } from "src/theme/data-colors";
+import useSpeakerColors from "src/components/VoiceDetailDrawerV2/useSpeakerColors";
 import { OutcomeReason } from "./chatDrawerCells";
 
 // `task`: a scenario's start message no person or actor sent.
@@ -31,7 +32,8 @@ const ROLE_LABEL = {
   task: "Task",
   tool: "Tool call",
 };
-const TOOL_SERIES = 1;
+// Chat roles under the names the voice palette knows them by.
+const SPEAKER_KEY = { agent: "assistant", customer: "user", task: "system" };
 
 // Voice turns carry a real `at` (seconds into the recording); chat turns don't,
 // so a made-up mm:ss there would misrepresent the transcript. Fall back to the
@@ -132,6 +134,10 @@ export default function ChatTranscriptPane({
   query: heldQuery,
   onQueryChange,
 }) {
+  const colors = useSpeakerColors();
+  const speakerColor = (role) =>
+    colors[SPEAKER_KEY[role] || role] ||
+    (isOtherRole(role) ? colors.others : colors.unknown);
   const [roleFilter, setRoleFilter] = useState("all");
   const [ownQuery, setOwnQuery] = useState("");
   // The drawer can hold the query, so it survives a visit to another tab.
@@ -220,22 +226,27 @@ export default function ChatTranscriptPane({
           outlineColor: "primary.main",
           outlineOffset: -2,
         }),
-        borderLeft: "2px solid",
-        // Each speaker keeps its own mark, so a tool call never reads as the customer.
-        borderColor: (t) =>
-          s.role === "agent"
-            ? t.palette.text.secondary
-            : s.role === "tool"
-              ? seriesColor(t, TOOL_SERIES)
-              : t.palette.text.disabled,
-        bgcolor:
-          s.role === "agent"
-            ? "action.hover"
-            : s.role === "tool"
-              ? "transparent"
-              : "background.neutral",
-        px: 1.75,
-        py: 1.25,
+        // The voice transcript's speaker colours, so a speaker reads the same in both.
+        position: "relative",
+        pl: 1.75,
+        pr: 1.25,
+        py: 1,
+        borderBottom: "1px solid",
+        borderColor: "divider",
+        bgcolor: isOtherRole(s.role)
+          ? alpha(speakerColor(s.role), 0.08)
+          : "transparent",
+        "&::before": {
+          content: '""',
+          position: "absolute",
+          left: 0,
+          top: 6,
+          bottom: 6,
+          width: "3px",
+          borderRadius: "4px",
+          bgcolor: speakerColor(s.role),
+          opacity: 0.7,
+        },
       }}
     >
       <Typography

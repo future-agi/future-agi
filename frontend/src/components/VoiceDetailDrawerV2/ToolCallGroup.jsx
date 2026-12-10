@@ -412,12 +412,13 @@ const ToolCallGroup = forwardRef(function ToolCallGroup(
             </Typography>
           )}
           <Typography
-            noWrap
             sx={{
               typography: "s3",
               fontFamily: MONO,
               color: "text.subtitle",
               flex: 1,
+              overflowWrap: "anywhere",
+              py: 0.5,
               minWidth: 0,
             }}
           >

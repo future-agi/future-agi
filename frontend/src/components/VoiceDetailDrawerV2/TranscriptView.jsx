@@ -13,7 +13,6 @@ import {
   Stack,
   Tooltip,
   Typography,
-  useTheme,
 } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
@@ -29,43 +28,13 @@ import {
   isOtherRole,
   otherPartyLabel,
 } from "./transcriptUtils";
-import {
-  DEFAULT_ROLE_LABELS,
-  OTHER_PARTY_SERIES,
-  WORLD_ACTOR_SERIES,
-} from "./constants";
+import { DEFAULT_ROLE_LABELS } from "./constants";
 import ToolCallGroup from "./ToolCallGroup";
 import OtherPartyName from "./OtherPartyName";
 import CallParticipants from "./CallParticipants";
 import WorldActorAction from "./WorldActorAction";
 import { highlightMatches } from "./highlightMatches";
-import { statusColors } from "src/utils/runStatus";
-import { seriesColor } from "src/theme/data-colors";
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Speaker colors (theme-aware via palette lookup)
-// ─────────────────────────────────────────────────────────────────────────────
-const useSpeakerColors = () => {
-  const theme = useTheme();
-  return useMemo(
-    () => ({
-      assistant:
-        theme.palette.mode === "dark"
-          ? theme.palette.primary.light
-          : theme.palette.primary.main,
-      // The caller (customer) reads orange, as in the live product — the
-      // design system's orange data colour (light and dark).
-      user: theme.palette.data?.[5] || statusColors(theme, "warning").fg,
-      system: theme.palette.text.secondary,
-      tool: statusColors(theme, "warning").fg,
-      actor: seriesColor(theme, OTHER_PARTY_SERIES),
-      world_actor: seriesColor(theme, WORLD_ACTOR_SERIES),
-      others: seriesColor(theme, OTHER_PARTY_SERIES),
-      unknown: theme.palette.text.disabled,
-    }),
-    [theme],
-  );
-};
+import useSpeakerColors from "./useSpeakerColors";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Header — talk ratio + speaker timeline strip
