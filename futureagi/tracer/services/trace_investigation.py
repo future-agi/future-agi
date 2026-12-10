@@ -611,15 +611,15 @@ def claim_due_investigations(
                     )
                     .order_by("not_before", "created_at", "id")[:available]
                 )
-                for job in jobs:
-                    if job.test_execution_id is None:
+                for sim_job in jobs:
+                    if sim_job.test_execution_id is None:
                         continue
                     token = secrets.token_urlsafe(32)
-                    memory = []
+                    memory: list[dict] = []
                     memory_digest = _digest(memory)
                     attempt = TraceInvestigationAttempt.no_workspace_objects.create(
-                        job=job,
-                        generation=job.generation,
+                        job=sim_job,
+                        generation=sim_job.generation,
                         worker_id=worker_id,
                         engine_version=engine_version,
                         lease_token_digest=_token_digest(token),
@@ -628,15 +628,15 @@ def claim_due_investigations(
                         read_cutoff=now,
                         memory_snapshot_id=str(
                             uuid.uuid5(
-                                uuid.NAMESPACE_URL, f"simulation-memory:{job.id}"
+                                uuid.NAMESPACE_URL, f"simulation-memory:{sim_job.id}"
                             )
                         ),
                         memory_digest=memory_digest,
                         memory=memory,
                         limits=_DEFAULT_LIMITS.copy(),
                     )
-                    job.state = TraceInvestigationJobState.RUNNING
-                    job.save(update_fields=["state", "updated_at"])
+                    sim_job.state = TraceInvestigationJobState.RUNNING
+                    sim_job.save(update_fields=["state", "updated_at"])
                     claims.append(_claim_payload(attempt, token))
     if len(claims) >= limit:
         return {"claims": claims}

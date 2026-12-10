@@ -5,6 +5,7 @@ import pytest
 from django.test import override_settings
 from django.utils import timezone
 
+from simulate.models import Scenarios
 from simulate.models.run_test import RunTest
 from simulate.models.test_execution import CallExecution, TestExecution
 from tracer.models.project import Project, ProjectSourceChoices
@@ -112,9 +113,16 @@ def test_simulation_claims_before_observe_backlog_and_uses_simulation_concurrenc
         source=ProjectSourceChoices.SIMULATOR.value,
         metadata={"simulation_test_execution_id": str(execution.id)},
     )
+    scenario = Scenarios.objects.create(
+        name="interactive-debug-scenario",
+        source="test",
+        organization=observe_project.organization,
+        workspace=observe_project.workspace,
+    )
     for idx in range(6):
         call = CallExecution.objects.create(
             test_execution=execution,
+            scenario=scenario,
             status=CallExecution.CallStatus.COMPLETED,
             call_summary=f"call {idx}",
         )
@@ -188,9 +196,16 @@ def test_competing_simulation_runs_do_not_starve_each_other(observe_project):
             metadata={"simulation_test_execution_id": str(execution.id)},
         )
         projects.append(sim_project)
+        scenario = Scenarios.objects.create(
+            name=f"sim-run-{run_idx}-scenario",
+            source="test",
+            organization=observe_project.organization,
+            workspace=observe_project.workspace,
+        )
         for idx in range(job_count):
             call = CallExecution.objects.create(
                 test_execution=execution,
+                scenario=scenario,
                 status=CallExecution.CallStatus.COMPLETED,
                 call_summary=f"run-{run_idx}-call-{idx}",
             )
