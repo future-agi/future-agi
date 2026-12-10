@@ -43330,11 +43330,11 @@ export interface RlRunEpisodesApi {
   /** @minLength 1 */
   state: string;
   /** @minLength 1 */
-  /** @minLength 1 */
   training_run?: string;
   round?: number;
   /** @minLength 1 */
   checkpoint?: string;
+  /** @minLength 1 */
   cancel_reason: string;
   error: RlRunErrorApi;
   total: number;

@@ -108606,6 +108606,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    RlRuns: {
+      required: ["runs"],
+      type: "object",
+      properties: {
+        runs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RlRun",
+          },
+        },
+      },
+    },
     RlTrainingRunFinish: {
       required: ["training_run", "state", "evaluation_id"],
       type: "object",
@@ -108657,18 +108669,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         policy: {
           $ref: "#/definitions/RlEvaluationPolicy",
-        },
-      },
-    },
-    RlRuns: {
-      required: ["runs"],
-      type: "object",
-      properties: {
-        runs: {
-          type: "array",
-          items: {
-            $ref: "#/definitions/RlRun",
-          },
         },
       },
     },

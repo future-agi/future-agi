@@ -103321,6 +103321,9 @@ export const SimulateApiRlV1RunsListResponse = zod.object({
         model: zod.string().min(1).optional(),
       }),
       state: zod.string().min(1),
+      training_run: zod.string().min(1).optional(),
+      round: zod.number().optional(),
+      checkpoint: zod.string().min(1).optional(),
       cancel_reason: zod.string().min(1),
       error: zod.object({
         code: zod.string().min(1),
