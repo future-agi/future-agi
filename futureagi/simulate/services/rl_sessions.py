@@ -290,11 +290,22 @@ class Playable:
 
     @classmethod
     def of(cls, lock: HarnessLockedVersion) -> Playable:
+        from simulate.services.hosted_harness import stage_output_data
+
+        unserved: dict[str, str] = (
+            dict(rl_built.unserved(lock)) if rl_built.is_built(lock) else {}
+        )
+        proc = stage_output_data(lock.environment, "procedural_coverage")
+        if isinstance(proc, Mapping):
+            for key in proc.get("rl_excluded") or []:
+                name = str(key).strip()
+                if name:
+                    unserved.setdefault(name, "excluded_pass_at_k")
         return cls(
             lock,
             locked_version_splits(lock.id).splits,
             *served_releases(lock),
-            unserved=rl_built.unserved(lock) if rl_built.is_built(lock) else {},
+            unserved=unserved,
         )
 
     @classmethod
@@ -566,12 +577,21 @@ def list_environments(request) -> list[str]:
     """The ORS names of every environment the caller may train on: its own locked ones, those
     built from its agents and the ready ones from the catalogue. A built name two environments
     share is listed once and refused when used (``environment_ambiguous``)."""
-    own = set(
-        _named_releases(request)
-        .filter(
-            digest__in=_published_locks(request).values("environment_version__hash")
+    published_hashes = {
+        lock.environment_version.hash
+        for lock in _published_locks(request).select_related(
+            "environment", "environment_version"
         )
-        .values_list("name", flat=True)
+        if rl_built.cua_rl_refusal(lock.environment) is None
+    }
+    own = (
+        set(
+            _named_releases(request)
+            .filter(digest__in=published_hashes)
+            .values_list("name", flat=True)
+        )
+        if published_hashes
+        else set()
     )
     for lock in _built_locks(request):
         name = served_name(lock)
@@ -594,13 +614,31 @@ def environment_ambiguous(env_name: str) -> HostedHarnessError:
     )
 
 
-def _built_playable(request, env_name: str) -> Playable | None:
-    """The latest playable lock of the built environment named ``env_name``. None when no
-    lock bears the name; when some do and none can be played, the refusal of the latest.
-    Two environments bearing it are refused, never told apart by which lock is newer."""
+def _built_playable(
+    request, env_name: str, *, lock_id: str | None = None
+) -> Playable | None:
+    """The latest playable lock of the built environment named ``env_name`` (or the pinned
+    active lock when ``lock_id`` is provided). None when no lock bears the name; when some do
+    and none can be played, the refusal of the latest. Two environments bearing it are
+    refused, never told apart by which lock is newer."""
     named = [lock for lock in _built_locks(request) if served_name(lock) == env_name]
     if len({lock.environment_id for lock in named}) > 1:
         raise environment_ambiguous(env_name)
+    if lock_id is not None and named:
+        match = next(
+            (lock for lock in named if str(lock.id).lower() == lock_id),
+            None,
+        )
+        if match is None:
+            raise _refuse(
+                "lock_mismatch",
+                f"Environment {env_name!r} is not on locked version {lock_id!r}.",
+                409,
+            )
+        why = rl_built.refusal(match)
+        if why is not None:
+            raise why
+        return Playable.of(match)
     refused = None
     for lock in named:
         why = rl_built.refusal(lock)
@@ -671,22 +709,25 @@ def _verify_pin_values(
         if (
             check_ambiguous
             and lock_id is None
-            and release_digest == env_digest
-            and env_digest != suite_digest
+            and release_digest in (env_digest, suite_digest)
             and environment_id is not None
         ):
-            matching_suites = set(
+            matching_locks = list(
                 HarnessLockedVersion.no_workspace_objects.filter(
                     environment_id=environment_id,
                     unlocked_at__isnull=True,
-                    environment_version__hash=release_digest,
-                ).values_list("suite_version_id", flat=True)
+                )
+                .filter(
+                    Q(environment_version__hash=release_digest)
+                    | Q(suite_version__hash=release_digest)
+                )
+                .values_list("id", flat=True)[:2]
             )
-            if len(matching_suites) > 1:
+            if len(matching_locks) > 1:
                 raise _refuse(
                     "lock_mismatch",
                     f"{subject} has multiple active locks for release digest"
-                    f" {release_digest!r} with different suites; pass"
+                    f" {release_digest!r}; pass"
                     " '<env_digest>:<suite_digest>' or 'lock_id' to select one.",
                     409,
                 )
@@ -745,6 +786,7 @@ def resolve_playable(request, env_name: str | None) -> Playable:
     (``<environment>@<release>``). A name never falls back from one to the other, so an
     organization's environment that was unlocked is refused instead of quietly training on a
     catalogue release that happens to share its name."""
+    lock_id, release_digest = pin_from_request(request)
     if env_name and READY_NAME_SEPARATOR in env_name:
         suite = _ready_suite(request, env_name)
         if suite is None:
@@ -756,7 +798,7 @@ def resolve_playable(request, env_name: str | None) -> Playable:
         playable = Playable.of_release(suite)
     else:
         try:
-            playable = _own_playable(request, env_name)
+            playable = _own_playable(request, env_name, lock_id=lock_id)
         except HostedHarnessError as exc:
             if (
                 exc.code == "environment_not_found"
@@ -769,7 +811,6 @@ def resolve_playable(request, env_name: str | None) -> Playable:
                     410,
                 ) from exc
             raise
-    lock_id, release_digest = pin_from_request(request)
     verify_playable_pin(
         playable,
         lock_id=lock_id,
@@ -792,25 +833,34 @@ def _was_unlocked(request, env_name: str) -> bool:
     return unlocked.exists()
 
 
-def _own_playable(request, env_name: str | None) -> Playable:
-    lock = (
+def _own_playable(
+    request, env_name: str | None, *, lock_id: str | None = None
+) -> Playable:
+    published = (
         _published_locks(request)
+        .select_related("environment")
         .filter(
             environment_version__hash__in=_named_releases(request)
             .filter(name=env_name)
             .values("digest")
         )
-        .first()
         if env_name
         else None
     )
-    playable = (
-        Playable.of(lock)
-        if lock is not None
-        else _built_playable(request, env_name)
-        if env_name
-        else None
-    )
+    lock = None
+    if published is not None:
+        if lock_id is not None:
+            lock = published.filter(id=lock_id).first() or published.first()
+        else:
+            lock = published.first()
+    if lock is not None:
+        if (why := rl_built.cua_rl_refusal(lock.environment)) is not None:
+            raise why
+        playable: Playable | None = Playable.of(lock)
+    else:
+        playable = (
+            _built_playable(request, env_name, lock_id=lock_id) if env_name else None
+        )
     if playable is None or not playable.servable:
         raise _refuse(
             "environment_not_found",
@@ -1760,7 +1810,28 @@ def _forget_sandbox_for_retry(session_id) -> bool:
     )
 
 
-def _boot(session: RlSession, provider: hosted_sandbox.SandboxRuntimeProvider) -> None:
+def _boot(
+    session_or_id: RlSession | uuid.UUID | str,
+    provider: hosted_sandbox.SandboxRuntimeProvider | None = None,
+) -> None:
+    if isinstance(session_or_id, (str, uuid.UUID)):
+        session: RlSession = RlSession.no_workspace_objects.select_related(
+            "locked_version__environment",
+            "locked_version__environment_version",
+            "locked_version__suite_version",
+            "environment_release",
+            "suite_release__environment",
+        ).get(id=session_or_id)
+    else:
+        session = session_or_id
+    if provider is None:
+        provider = hosted_sandbox.get_sandbox_provider()
+    from simulate.services.browser_sites import browser_sites_at_pin
+    from simulate.services.browser_surface import (
+        detect_surface_kind,
+        effective_surface_metadata,
+        surface_summary_from_metadata,
+    )
     from simulate.services.hosted_harness_gateway import (
         _CHAT_RUNTIME_PATH,
         _SIMULATOR_SECRETS_PATH,
@@ -1768,6 +1839,7 @@ def _boot(session: RlSession, provider: hosted_sandbox.SandboxRuntimeProvider) -
         _alk_source_overlay,
         _platform_simulator_material,
         _resolved_egress_domains,
+        _surface_launch_labels,
         _validate_resolved_egress_domains,
     )
 
@@ -1787,13 +1859,31 @@ def _boot(session: RlSession, provider: hosted_sandbox.SandboxRuntimeProvider) -
     token = session.bearer()
     simulator_env = _platform_simulator_material()
     # A ready environment has no job of the organization's: no customer egress of its own.
+    from simulate.services.hosted_harness import authored_contract_data
+
+    env_payload = playable.lock.environment.payload if playable.lock is not None else {}
+    env_contract = (
+        authored_contract_data(playable.lock.environment)
+        if playable.lock is not None
+        else {}
+    )
     allowed_domains = _resolved_egress_domains(
-        playable.lock.environment.payload if playable.lock is not None else {},
+        env_payload,
         {},
         simulator_env,
+        browser_sites=browser_sites_at_pin(env_payload),
     )
     _validate_resolved_egress_domains(
         allowed_domains, max_domains=provider.max_egress_domains
+    )
+    surface_kind = detect_surface_kind(
+        env_payload, contract=env_contract, is_payload=True
+    )
+    surface_meta = effective_surface_metadata(env_payload)
+    surface_summary = (
+        surface_summary_from_metadata(surface_meta, contract=env_contract)
+        if surface_kind is not None
+        else None
     )
     sandbox = provider.create(
         SandboxLaunchSpec(
@@ -1803,7 +1893,10 @@ def _boot(session: RlSession, provider: hosted_sandbox.SandboxRuntimeProvider) -
             disk_gb=int(getattr(settings, "ALK_E2B_TEMPLATE_DISK_GB", 10)),
             ttl_seconds=MAX_SESSION_SECONDS,
             os_user=str(getattr(settings, "ALK_HOSTED_SANDBOX_OS_USER", "svc-control")),
-            labels={"futureagi.rl_session": str(session.id)},
+            labels={
+                "futureagi.rl_session": str(session.id),
+                **_surface_launch_labels(env_payload, contract=env_contract),
+            },
             allowed_domains=tuple(sorted(allowed_domains)),
             unrestricted_egress=bool(
                 getattr(settings, "ALK_HOSTED_EGRESS_UNRESTRICTED", False)
@@ -1922,6 +2015,23 @@ def _boot(session: RlSession, provider: hosted_sandbox.SandboxRuntimeProvider) -
     )
     headers = {**preview.headers, "Authorization": f"Bearer {token}"}
     built = built_lock is not None
+    cua_serve_fields: dict[str, Any] = {}
+    if surface_kind in ("browser", "desktop"):
+        cua_serve_fields["surface"] = surface_kind
+        if not built:
+            allowed_sites = browser_sites_at_pin(env_payload)
+            if allowed_sites:
+                cua_serve_fields["browser_sites"] = list(allowed_sites)
+        if surface_kind == "desktop":
+            vp = (surface_summary or {}).get("viewport") or {
+                "width": 1280,
+                "height": 800,
+            }
+            cua_serve_fields["desktop_environment"] = {
+                "enabled": True,
+                "width": int(vp.get("width", 1280)),
+                "height": int(vp.get("height", 800)),
+            }
     served = requests.post(
         target_url(preview.url, "rl/serve", ""),
         json={
@@ -1930,6 +2040,7 @@ def _boot(session: RlSession, provider: hosted_sandbox.SandboxRuntimeProvider) -
             "roster": dict(playable.roster),
             **({"lanes": BUILT_LANES} if built else {}),
             **({"secrets": secrets} if secrets else {}),
+            **cua_serve_fields,
         },
         headers=headers,
         # A built environment starts its world first: its database, and the agent's own build.
@@ -2396,7 +2507,9 @@ def _enqueue_episode_log(session_id) -> None:
         logger.exception("rl_episode_log_enqueue_failed", session_id=str(session_id))
 
 
-def _cap_jsonl_bytes(rows: list[Any], max_bytes: int = _LOG_MAX_BYTES) -> tuple[bytes, bool]:
+def _cap_jsonl_bytes(
+    rows: list[Any], max_bytes: int = _LOG_MAX_BYTES
+) -> tuple[bytes, bool]:
     """Serialize log rows as JSONL capped at ``max_bytes``, returning ``(payload, truncated)``."""
     lines: list[bytes] = []
     total = 0
@@ -2583,6 +2696,31 @@ def record_call(session_id, request_body: bytes, stream: bytes) -> None:
         else None
     )
     tool_name = sent.get("name")
+    raw_output_obs = output.get("observation") if isinstance(output, Mapping) else None
+    raw_answer_obs = answer.get("observation")
+    observation: Mapping[str, Any] = (
+        raw_output_obs
+        if isinstance(raw_output_obs, Mapping)
+        else raw_answer_obs
+        if isinstance(raw_answer_obs, Mapping)
+        else {}
+    )
+    raw_out_meta = output.get("metadata") if isinstance(output, Mapping) else None
+    out_meta: Mapping[str, Any] = (
+        raw_out_meta if isinstance(raw_out_meta, Mapping) else {}
+    )
+    screenshot_digest = (
+        observation.get("screenshot_digest")
+        or (output.get("screenshot_digest") if isinstance(output, Mapping) else None)
+        or out_meta.get("screenshot_digest")
+        or answer.get("screenshot_digest")
+    )
+    rlds_digest = (
+        observation.get("rlds_digest")
+        or (output.get("rlds_digest") if isinstance(output, Mapping) else None)
+        or out_meta.get("rlds_digest")
+        or answer.get("rlds_digest")
+    )
     with transaction.atomic():
         session = (
             RlSession.no_workspace_objects.select_for_update(of=("self",))
@@ -2600,14 +2738,17 @@ def record_call(session_id, request_body: bytes, stream: bytes) -> None:
             existing_bytes = sum(
                 len(str(m.get("output") or "").encode("utf-8")) for m in moves
             )
-            if existing_bytes + len(candidate.encode("utf-8")) > _MOVES_OUTPUT_BUDGET_BYTES:
+            if (
+                existing_bytes + len(candidate.encode("utf-8"))
+                > _MOVES_OUTPUT_BUDGET_BYTES
+            ):
                 stored_output = _cut(raw_output, _MOVE_TEXT_CHARS)
                 moves_truncated = True
             else:
                 stored_output = candidate
         else:
             stored_output = _cut(raw_output, _MOVE_TEXT_CHARS)
-        move = {
+        move: dict[str, Any] = {
             "tool": tool_name,
             "arguments": _cut(sent.get("input") or {}),
             "ok": bool(answer.get("ok")),
@@ -2616,6 +2757,10 @@ def record_call(session_id, request_body: bytes, stream: bytes) -> None:
             "output": stored_output,
             "at": timezone.now().isoformat(),
         }
+        if isinstance(screenshot_digest, str) and screenshot_digest.strip():
+            move["screenshot_digest"] = screenshot_digest.strip()[:128]
+        if isinstance(rlds_digest, str) and rlds_digest.strip():
+            move["rlds_digest"] = rlds_digest.strip()[:128]
         if len(moves) < _MAX_MOVES:
             moves.append(move)
         fields: dict[str, Any] = {"moves": moves, "moves_truncated": moves_truncated}
@@ -2877,11 +3022,26 @@ def rl_access(
     cannot see it: the active lock with its train and test task counts, the address and names
     a trainer uses, and its attempts, newest first. ``extra_attempts`` adds rows of another
     kind ("train my model" episodes) for the same environment."""
+    from simulate.services.browser_surface import (
+        effective_surface_metadata,
+        surface_summary_from_metadata,
+    )
     from simulate.services.harness_environment import environment_name
 
     environment = _rl_environments(request).filter(id=environment_id).first()
     if environment is None:
         return None
+    from simulate.services.hosted_harness import (
+        authored_contract_data,
+        stage_output_data,
+    )
+
+    env_surface = surface_summary_from_metadata(
+        effective_surface_metadata(environment.payload),
+        contract=authored_contract_data(environment),
+        certification=stage_output_data(environment, "cua_certification"),
+        coverage=stage_output_data(environment, "procedural_coverage"),
+    )
     lock = (
         HarnessLockedVersion.no_workspace_objects.filter(
             environment=environment, unlocked_at__isnull=True
@@ -2894,6 +3054,7 @@ def rl_access(
         "environment_id": str(environment.id),
         "locked": lock is not None,
         "lock": None,
+        "surface": env_surface,
         "sessions": [],
     }
     if lock is None:
@@ -2901,7 +3062,11 @@ def rl_access(
     playable = Playable.of(lock)
     splits = list(playable.roster.values())
     train_tasks = playable.train_tasks()
-    served = playable.servable and len(train_tasks) > 0
+    served = (
+        playable.servable
+        and len(train_tasks) > 0
+        and rl_built.cua_rl_refusal(environment) is None
+    )
     body["lock"] = {
         "label": lock.label,
         "train_tasks": splits.count("train"),

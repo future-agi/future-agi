@@ -9,9 +9,13 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from decimal import Decimal
+from typing import TYPE_CHECKING
 from uuid import UUID, uuid5
 
 from tfc.ee_gating import is_oss
+
+if TYPE_CHECKING:
+    from simulate.models import HostedHarnessExecution, RlSession
 
 _AI_CREDITS_DIMENSION = "ai_credits"
 
@@ -46,7 +50,7 @@ def credits_by_event_ids(
     }
 
 
-def session_credits(sessions: Iterable[object]) -> dict[UUID, Decimal | None]:
+def session_credits(sessions: Iterable[RlSession]) -> dict[UUID, Decimal | None]:
     """Return ``{session.id: credits_or_None}`` for non-test ``RlSession`` rows."""
     from simulate.services.rl_sessions import _usage_event_id
 
@@ -66,7 +70,7 @@ def session_credits(sessions: Iterable[object]) -> dict[UUID, Decimal | None]:
 
 
 def hosted_execution_event_ids(
-    executions: Iterable[object],
+    executions: Iterable[HostedHarnessExecution],
 ) -> dict[UUID, list[UUID]]:
     """Recompute the billing ``event_id`` values emitted for each ``HostedHarnessExecution``."""
     from simulate.models import HostedHarnessAttempt
@@ -121,7 +125,7 @@ def hosted_execution_event_ids(
 
 
 def hosted_execution_credits(
-    executions: Iterable[object],
+    executions: Iterable[HostedHarnessExecution],
 ) -> dict[UUID, Decimal | None]:
     """Return ``{execution.id: total_credits_or_None}`` for hosted-agent executions."""
     event_map = hosted_execution_event_ids(executions)
