@@ -282,14 +282,21 @@ class OrgApiKeyAdmin(admin.ModelAdmin):
             return
         # The form loaded the row earlier, so a plain save would write its
         # stale ``deleted`` flag over a delete made in the meantime. Re-read the
-        # row under a lock and write only the fields the form changed.
+        # row under a lock and write only the fields the form changed. The
+        # manager reads by key alone (no workspace scope, whose outer join
+        # Postgres cannot lock) and skips deleted rows.
         with transaction.atomic():
             current = (
-                OrgApiKey.all_objects.select_for_update().filter(pk=obj.pk).first()
+                OrgApiKey.no_workspace_objects.select_for_update()
+                .filter(pk=obj.pk)
+                .first()
             )
-            if current is None or current.deleted:
+            if current is None:
                 request._org_api_key_save_refused = True
                 self.message_user(request, DELETED_WHILE_OPEN, messages.ERROR)
+                return
+            if form is None:
+                obj.save()
                 return
             changed = [
                 name
