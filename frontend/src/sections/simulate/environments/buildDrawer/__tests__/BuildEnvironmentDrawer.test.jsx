@@ -1032,7 +1032,7 @@ describe("BuildEnvironmentDrawer setup", () => {
     fireEvent.click(screen.getByRole("button", { name: "Run preflight" }));
     await screen.findByText("Ready to build");
     fireEvent.click(screen.getByRole("button", { name: /Build environment/ }));
-    await screen.findByText("Building…");
+    await screen.findByText("Building the environment…");
     expect(
       screen.getByRole("button", { name: "Back to build environment" }),
     ).toBeDisabled();

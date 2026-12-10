@@ -547,8 +547,14 @@ ParallelRow.propTypes = { build: PropTypes.object.isRequired };
 const IDLE_TEXT =
   "Preflight checks the source and credentials before building.";
 
+const probeWord = (probe) => {
+  if (probe.ok) return "Verified";
+  if (probe.rejected) return "Rejected";
+  return probe.retryable ? "Not checked" : "Failed";
+};
+
 // The rows a finished preflight lists, from the hosted preflight report.
-function checksOf(result) {
+function checksOf(result, probeOutcomes) {
   const credentials = result?.credentials;
   if (!credentials) {
     return [
@@ -595,6 +601,10 @@ function checksOf(result) {
     label: p.label,
     detail: p.message,
     ok: !!p.ok,
+    ...(probeOutcomes && {
+      word: probeWord(p),
+      unreached: !p.ok && !p.rejected && !!p.retryable,
+    }),
   }));
   return [...requirements, ...choices, ...probeRows];
 }
@@ -606,6 +616,8 @@ export function PreflightRow({
   blockedReason,
   onRun,
   readyTitle = "Ready to build",
+  probeOutcomes = false,
+  connectorName = (id) => id,
 }) {
   const { status } = build;
   if (status === "idle" || status === "running") {
@@ -656,7 +668,7 @@ export function PreflightRow({
     );
   }
   const failedToRun = status === "error";
-  const checks = failedToRun ? [] : checksOf(build.result);
+  const checks = failedToRun ? [] : checksOf(build.result, probeOutcomes);
   const failed = checks.filter((c) => !c.ok).length;
   const ready = build.readyToSubmit;
   const credentials = build.result?.credentials;
@@ -665,19 +677,26 @@ export function PreflightRow({
     !ready &&
     failed > 0 &&
     checks.every((c) => c.ok || c.missing);
+  const unreachedOnly =
+    !failedToRun &&
+    !ready &&
+    failed > 0 &&
+    checks.every((c) => c.ok || c.unreached);
   const title = failedToRun
     ? "Preflight couldn't run"
     : ready
       ? readyTitle
       : missingOnly
         ? `Add ${failed} required key${failed === 1 ? "" : "s"} to continue`
-        : failed
-          ? `Needs attention: ${failed} of ${checks.length} check${checks.length === 1 ? "" : "s"} failed`
-          : "Needs attention";
+        : unreachedOnly
+          ? "Couldn't finish the credential check, try again"
+          : failed
+            ? `Needs attention: ${failed} of ${checks.length} check${checks.length === 1 ? "" : "s"} failed`
+            : "Needs attention";
   const summary = failedToRun
     ? errorMessage(build.error)
     : credentials
-      ? `${credentials.scanned_files ?? 0} source files scanned${credentials.detected_connectors?.length ? ` · Detected: ${credentials.detected_connectors.join(", ")}` : ""}`
+      ? `${credentials.scanned_files ?? 0} source files scanned${credentials.detected_connectors?.length ? ` · Detected: ${credentials.detected_connectors.map(connectorName).join(", ")}` : ""}`
       : null;
   return (
     <Box data-testid="preflight-row" sx={{ ...ROW_BOX_SX, overflow: "hidden" }}>
@@ -700,7 +719,7 @@ export function PreflightRow({
           sx={{
             color: ready
               ? BUILD_TONES.green
-              : missingOnly
+              : missingOnly || unreachedOnly
                 ? "warning.main"
                 : "error.main",
             flexShrink: 0,
@@ -761,7 +780,7 @@ export function PreflightRow({
               flexShrink: 0,
               color: c.ok
                 ? BUILD_TONES.green
-                : c.missing
+                : c.missing || c.unreached
                   ? "warning.main"
                   : "error.main",
             }}
@@ -779,6 +798,8 @@ PreflightRow.propTypes = {
   blockedReason: PropTypes.string,
   onRun: PropTypes.func.isRequired,
   readyTitle: PropTypes.string,
+  probeOutcomes: PropTypes.bool,
+  connectorName: PropTypes.func,
 };
 
 const UI_ONLY_NOTICE =
