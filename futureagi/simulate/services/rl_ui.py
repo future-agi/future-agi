@@ -238,6 +238,9 @@ def _is_allowed_train_key(
         return False
     roster = rl_sessions.Playable.of(lock_obj).roster
     return roster.get(key) == TaskSplit.TRAIN
+
+
+def _train_scenario_keys(target: rl_ui_runs.UiTarget) -> set[str]:
     if target.playable is None:
         return set()
     return {
@@ -771,16 +774,7 @@ def _hosted_step_counts(
     executions: list[tuple[HostedHarnessJob, HostedHarnessExecution]],
 ) -> dict[uuid.UUID, int]:
     call_ids = [
-        ex.call_execution_id
-        for run, ex in executions
-        if ex.call_execution_id is not None
-        and _is_allowed_train_key(
-            ex.source_scenario.scenario_key,
-            locked_version_id=run.locked_version_id,
-            target=target,
-            active_train_keys=train_keys,
-            lock_obj=run.locked_version,
-        )
+        ex.call_execution_id for _, ex in executions if ex.call_execution_id is not None
     ]
     if not call_ids:
         return {}
@@ -1154,7 +1148,9 @@ def attempt_detail(
     run, execution = hosted_pair
     key = execution.source_scenario.scenario_key
     result_label, value, _, _, not_scored_reason = _hosted_result(run, execution)
-    goals, reasons = _hosted_sub_goals(execution, lock=run.locked_version or target.lock)
+    goals, reasons = _hosted_sub_goals(
+        execution, lock=run.locked_version or target.lock
+    )
     rules = [
         {
             "rule": rule,
@@ -1350,8 +1346,15 @@ def run_logs(
 
     call_ids = [
         ex.call_execution_id
-        for _, ex in executions
+        for run, ex in executions
         if ex.call_execution_id is not None
+        and _is_allowed_train_key(
+            ex.source_scenario.scenario_key,
+            locked_version_id=run.locked_version_id,
+            target=target,
+            active_train_keys=train_keys,
+            lock_obj=run.locked_version,
+        )
     ]
     if call_ids:
         log_counts = {

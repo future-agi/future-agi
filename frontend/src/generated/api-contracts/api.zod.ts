@@ -55344,7 +55344,7 @@ export const simulateAgentDefinitionsCreateCreateBodyObservabilityEnabledDefault
   false;
 export const simulateAgentDefinitionsCreateCreateBodyLivekitUrlMax = 500;
 
-export const simulateAgentDefinitionsCreateCreateBodyLivekitMaxConcurrencyMax = 25;
+export const simulateAgentDefinitionsCreateCreateBodyLivekitMaxConcurrencyMax = 5;
 
 export const SimulateAgentDefinitionsCreateCreateBody = zod.object({
   production_project_id: zod.string().uuid().optional(),
@@ -55985,7 +55985,7 @@ export const simulateAgentDefinitionsEditUpdateBodyAgentNameMax = 255;
 
 export const simulateAgentDefinitionsEditUpdateBodyLivekitUrlMax = 500;
 
-export const simulateAgentDefinitionsEditUpdateBodyLivekitMaxConcurrencyMax = 25;
+export const simulateAgentDefinitionsEditUpdateBodyLivekitMaxConcurrencyMax = 5;
 
 export const simulateAgentDefinitionsEditUpdateBodyEpochConstraintsLockedPathsItemMax = 512;
 
@@ -57017,7 +57017,7 @@ export const simulateAgentDefinitionsVersionsCreateCreateBodyLivekitApiSecretMax
 
 export const simulateAgentDefinitionsVersionsCreateCreateBodyLivekitAgentNameMax = 255;
 
-export const simulateAgentDefinitionsVersionsCreateCreateBodyLivekitMaxConcurrencyMax = 25;
+export const simulateAgentDefinitionsVersionsCreateCreateBodyLivekitMaxConcurrencyMax = 5;
 
 export const simulateAgentDefinitionsVersionsCreateCreateBodyCommitMessageDefault = ``;
 
@@ -59428,7 +59428,7 @@ export const simulateApiAgentDefinitionOperationsCreateBodyLivekitApiKeyMax = 25
 
 export const simulateApiAgentDefinitionOperationsCreateBodyLivekitAgentNameMax = 255;
 
-export const simulateApiAgentDefinitionOperationsCreateBodyLivekitMaxConcurrencyMax = 25;
+export const simulateApiAgentDefinitionOperationsCreateBodyLivekitMaxConcurrencyMax = 5;
 
 export const SimulateApiAgentDefinitionOperationsCreateBody = zod.object({
   agent_name: zod
@@ -59861,7 +59861,7 @@ export const simulateApiAgentDefinitionOperationsUpdateBodyLivekitApiKeyMax = 25
 
 export const simulateApiAgentDefinitionOperationsUpdateBodyLivekitAgentNameMax = 255;
 
-export const simulateApiAgentDefinitionOperationsUpdateBodyLivekitMaxConcurrencyMax = 25;
+export const simulateApiAgentDefinitionOperationsUpdateBodyLivekitMaxConcurrencyMax = 5;
 
 export const SimulateApiAgentDefinitionOperationsUpdateBody = zod.object({
   agent_name: zod
@@ -60038,7 +60038,7 @@ export const simulateApiAgentDefinitionOperationsUpdateResponseLivekitApiKeyMax 
 
 export const simulateApiAgentDefinitionOperationsUpdateResponseLivekitAgentNameMax = 255;
 
-export const simulateApiAgentDefinitionOperationsUpdateResponseLivekitMaxConcurrencyMax = 25;
+export const simulateApiAgentDefinitionOperationsUpdateResponseLivekitMaxConcurrencyMax = 5;
 
 export const SimulateApiAgentDefinitionOperationsUpdateResponse = zod.object({
   id: zod.string().uuid().optional(),
@@ -60232,7 +60232,7 @@ export const simulateApiAgentDefinitionOperationsPartialUpdateBodyLivekitApiKeyM
 
 export const simulateApiAgentDefinitionOperationsPartialUpdateBodyLivekitAgentNameMax = 255;
 
-export const simulateApiAgentDefinitionOperationsPartialUpdateBodyLivekitMaxConcurrencyMax = 25;
+export const simulateApiAgentDefinitionOperationsPartialUpdateBodyLivekitMaxConcurrencyMax = 5;
 
 export const SimulateApiAgentDefinitionOperationsPartialUpdateBody = zod.object(
   {
@@ -60419,7 +60419,7 @@ export const simulateApiAgentDefinitionOperationsPartialUpdateResponseLivekitApi
 
 export const simulateApiAgentDefinitionOperationsPartialUpdateResponseLivekitAgentNameMax = 255;
 
-export const simulateApiAgentDefinitionOperationsPartialUpdateResponseLivekitMaxConcurrencyMax = 25;
+export const simulateApiAgentDefinitionOperationsPartialUpdateResponseLivekitMaxConcurrencyMax = 5;
 
 export const SimulateApiAgentDefinitionOperationsPartialUpdateResponse =
   zod.object({
@@ -103248,6 +103248,115 @@ export const SimulateApiPersonasDuplicateBody = zod.object({
   name: zod.string().min(1).max(simulateApiPersonasDuplicateBodyNameMax),
 });
 
+/**
+ * Paginated attempts list across outside-agent and hosted-agent runs.
+ */
+export const SimulateApiRlUiReadyAttemptsListParams = zod.object({
+  suite_release_id: zod.string(),
+});
+
+export const simulateApiRlUiReadyAttemptsListQueryPageSizeMax = 200;
+
+export const SimulateApiRlUiReadyAttemptsListQueryParams = zod.object({
+  page: zod.number().min(1).optional(),
+  page_size: zod
+    .number()
+    .min(1)
+    .max(simulateApiRlUiReadyAttemptsListQueryPageSizeMax)
+    .optional(),
+  run: zod.string().optional(),
+  checkpoint: zod.string().optional(),
+  scenario: zod.string().optional(),
+  result: zod.string().optional(),
+});
+
+export const SimulateApiRlUiReadyAttemptsListResponse = zod.object({
+  count: zod.number(),
+  page: zod.number(),
+  page_size: zod.number(),
+  results: zod.array(
+    zod.object({
+      attempt_ref: zod.string().min(1),
+      kind: zod.string().min(1),
+      number: zod.number(),
+      round: zod.number(),
+      checkpoint: zod.string().min(1),
+      scenario: zod.string().min(1),
+      title: zod.string().min(1),
+      result: zod.string().min(1),
+      reward: zod.number(),
+      status: zod.string().min(1),
+      not_scored_reason: zod.string().min(1),
+      steps: zod.number(),
+      credits: zod.string().min(1),
+      opened_at: zod.string().datetime({ offset: true }),
+      finished_at: zod.string().datetime({ offset: true }),
+    }),
+  ),
+});
+
+/**
+ * Attempt detail, pass rules, failure sentences, and replay.
+ */
+export const SimulateApiRlUiReadyAttemptsReadParams = zod.object({
+  suite_release_id: zod.string(),
+  attempt_ref: zod.string(),
+});
+
+export const SimulateApiRlUiReadyAttemptsReadResponse = zod.object({
+  attempt_ref: zod.string().min(1),
+  kind: zod.string().min(1),
+  scenario: zod.string().min(1),
+  title: zod.string().min(1),
+  result: zod.string().min(1),
+  reward: zod.number(),
+  reward_version: zod.string().min(1),
+  credits: zod.string().min(1),
+  round: zod.number(),
+  checkpoint: zod.string().min(1),
+  run_ref: zod.string().min(1),
+  rules: zod.array(
+    zod.object({
+      rule: zod.string().min(1),
+      what: zod.string(),
+      kind: zod.string().min(1),
+      held: zod.boolean(),
+      sentence: zod.string().min(1),
+    }),
+  ),
+  replay: zod.array(
+    zod.object({
+      role: zod.string().min(1),
+      text: zod.string().optional(),
+      tool: zod.string().optional(),
+      arguments: zod.record(zod.string(), zod.string()).optional(),
+      ok: zod.boolean().optional(),
+      output: zod.object({}).passthrough().optional(),
+    }),
+  ),
+  not_scored_reason: zod.string().min(1),
+  has_log: zod.boolean(),
+});
+
+/**
+ * Stored sandbox or call log for one attempt.
+ */
+export const SimulateApiRlUiReadyAttemptsLogListParams = zod.object({
+  suite_release_id: zod.string(),
+  attempt_ref: zod.string(),
+});
+
+export const SimulateApiRlUiReadyAttemptsLogListResponse = zod.object({
+  lines: zod.array(
+    zod.object({
+      at: zod.string().min(1),
+      level: zod.string().min(1),
+      text: zod.string(),
+    }),
+  ),
+  truncated: zod.boolean(),
+});
+
 export const SimulateApiRlUiReadyCompareListParams = zod.object({
   suite_release_id: zod.string(),
 });
@@ -103410,6 +103519,33 @@ export const SimulateApiRlUiReadyHeldOutReadResponse = zod.object({
   ended_at: zod.string().datetime({ offset: true }),
 });
 
+/**
+ * Per-rule pass rates and common failure sentences across scored train attempts.
+ */
+export const SimulateApiRlUiReadyPassRulesListParams = zod.object({
+  suite_release_id: zod.string(),
+});
+
+export const SimulateApiRlUiReadyPassRulesListQueryParams = zod.object({
+  run: zod.string().optional(),
+  checkpoint: zod.string().optional(),
+});
+
+export const SimulateApiRlUiReadyPassRulesListResponse = zod.object({
+  results: zod.array(
+    zod.object({
+      rule: zod.string().min(1),
+      what: zod.string(),
+      kind: zod.string().min(1),
+      scenarios: zod.number(),
+      checked: zod.number(),
+      passed: zod.number(),
+      pass_rate: zod.number(),
+      common_sentence: zod.string().min(1),
+    }),
+  ),
+});
+
 export const SimulateApiRlUiReadyRunsListParams = zod.object({
   suite_release_id: zod.string(),
 });
@@ -103499,6 +103635,236 @@ export const SimulateApiRlUiReadyRunsReadResponse = zod.object({
       coverage_too_low: zod.boolean(),
     }),
   ),
+});
+
+/**
+ * Paginated list of attempts in a run that have a stored log.
+ */
+export const SimulateApiRlUiReadyRunsLogsListParams = zod.object({
+  suite_release_id: zod.string(),
+  run_ref: zod.string(),
+});
+
+export const simulateApiRlUiReadyRunsLogsListQueryPageSizeMax = 200;
+
+export const SimulateApiRlUiReadyRunsLogsListQueryParams = zod.object({
+  page: zod.number().min(1).optional(),
+  page_size: zod
+    .number()
+    .min(1)
+    .max(simulateApiRlUiReadyRunsLogsListQueryPageSizeMax)
+    .optional(),
+});
+
+export const SimulateApiRlUiReadyRunsLogsListResponse = zod.object({
+  count: zod.number(),
+  page: zod.number(),
+  page_size: zod.number(),
+  results: zod.array(
+    zod.object({
+      attempt_ref: zod.string().min(1),
+      scenario: zod.string().min(1),
+      result: zod.string().min(1),
+      errors: zod.number(),
+      finished_at: zod.string().datetime({ offset: true }),
+    }),
+  ),
+});
+
+/**
+ * Per-scenario pass rates, last-20 outcomes, and most common failure.
+ */
+export const SimulateApiRlUiReadyScenariosListParams = zod.object({
+  suite_release_id: zod.string(),
+});
+
+export const simulateApiRlUiReadyScenariosListQueryPageSizeMax = 200;
+
+export const SimulateApiRlUiReadyScenariosListQueryParams = zod.object({
+  page: zod.number().min(1).optional(),
+  page_size: zod
+    .number()
+    .min(1)
+    .max(simulateApiRlUiReadyScenariosListQueryPageSizeMax)
+    .optional(),
+  run: zod.string().optional(),
+  checkpoint: zod.string().optional(),
+});
+
+export const SimulateApiRlUiReadyScenariosListResponse = zod.object({
+  count: zod.number(),
+  page: zod.number(),
+  page_size: zod.number(),
+  results: zod.array(
+    zod.object({
+      scenario: zod.string().min(1),
+      title: zod.string().min(1),
+      category: zod.string().min(1),
+      attempts: zod.number(),
+      scored: zod.number(),
+      passed: zod.number(),
+      not_scored: zod.number(),
+      pass_rate: zod.number(),
+      last_20: zod.array(zod.number()),
+      most_common_failure: zod.object({
+        rule: zod.string().min(1),
+        what: zod.string(),
+        kind: zod.string().min(1),
+        missed: zod.number(),
+        sentence: zod.string().min(1),
+      }),
+    }),
+  ),
+});
+
+/**
+ * Training support, active lock summary, unserved scenarios, and held-out availability.
+ */
+export const SimulateApiRlUiReadySupportListParams = zod.object({
+  suite_release_id: zod.string(),
+});
+
+export const SimulateApiRlUiReadySupportListResponse = zod.object({
+  locked: zod.boolean(),
+  lock: zod.object({
+    label: zod.string().min(1),
+    train_tasks: zod.number(),
+    test_tasks: zod.number(),
+  }),
+  outside_agent: zod.object({
+    supported: zod.boolean(),
+    reason_code: zod.string().min(1),
+    reason: zod.string().min(1),
+    unserved_scenarios: zod.object({
+      known: zod.boolean(),
+      count: zod.number(),
+      items: zod.array(
+        zod.object({
+          scenario: zod.string().min(1),
+          reason: zod.string().min(1).optional(),
+        }),
+      ),
+    }),
+  }),
+  hosted_agent: zod.object({
+    supported: zod.boolean(),
+    reason_code: zod.string().min(1),
+    reason: zod.string().min(1),
+  }),
+  held_out: zod.object({
+    available: zod.boolean(),
+    reason_code: zod.string().min(1),
+    reason: zod.string().min(1),
+  }),
+});
+
+/**
+ * Paginated attempts list across outside-agent and hosted-agent runs.
+ */
+export const SimulateApiRlUiAttemptsListParams = zod.object({
+  environment_id: zod.string(),
+});
+
+export const simulateApiRlUiAttemptsListQueryPageSizeMax = 200;
+
+export const SimulateApiRlUiAttemptsListQueryParams = zod.object({
+  page: zod.number().min(1).optional(),
+  page_size: zod
+    .number()
+    .min(1)
+    .max(simulateApiRlUiAttemptsListQueryPageSizeMax)
+    .optional(),
+  run: zod.string().optional(),
+  checkpoint: zod.string().optional(),
+  scenario: zod.string().optional(),
+  result: zod.string().optional(),
+});
+
+export const SimulateApiRlUiAttemptsListResponse = zod.object({
+  count: zod.number(),
+  page: zod.number(),
+  page_size: zod.number(),
+  results: zod.array(
+    zod.object({
+      attempt_ref: zod.string().min(1),
+      kind: zod.string().min(1),
+      number: zod.number(),
+      round: zod.number(),
+      checkpoint: zod.string().min(1),
+      scenario: zod.string().min(1),
+      title: zod.string().min(1),
+      result: zod.string().min(1),
+      reward: zod.number(),
+      status: zod.string().min(1),
+      not_scored_reason: zod.string().min(1),
+      steps: zod.number(),
+      credits: zod.string().min(1),
+      opened_at: zod.string().datetime({ offset: true }),
+      finished_at: zod.string().datetime({ offset: true }),
+    }),
+  ),
+});
+
+/**
+ * Attempt detail, pass rules, failure sentences, and replay.
+ */
+export const SimulateApiRlUiAttemptsReadParams = zod.object({
+  environment_id: zod.string(),
+  attempt_ref: zod.string(),
+});
+
+export const SimulateApiRlUiAttemptsReadResponse = zod.object({
+  attempt_ref: zod.string().min(1),
+  kind: zod.string().min(1),
+  scenario: zod.string().min(1),
+  title: zod.string().min(1),
+  result: zod.string().min(1),
+  reward: zod.number(),
+  reward_version: zod.string().min(1),
+  credits: zod.string().min(1),
+  round: zod.number(),
+  checkpoint: zod.string().min(1),
+  run_ref: zod.string().min(1),
+  rules: zod.array(
+    zod.object({
+      rule: zod.string().min(1),
+      what: zod.string(),
+      kind: zod.string().min(1),
+      held: zod.boolean(),
+      sentence: zod.string().min(1),
+    }),
+  ),
+  replay: zod.array(
+    zod.object({
+      role: zod.string().min(1),
+      text: zod.string().optional(),
+      tool: zod.string().optional(),
+      arguments: zod.record(zod.string(), zod.string()).optional(),
+      ok: zod.boolean().optional(),
+      output: zod.object({}).passthrough().optional(),
+    }),
+  ),
+  not_scored_reason: zod.string().min(1),
+  has_log: zod.boolean(),
+});
+
+/**
+ * Stored sandbox or call log for one attempt.
+ */
+export const SimulateApiRlUiAttemptsLogListParams = zod.object({
+  environment_id: zod.string(),
+  attempt_ref: zod.string(),
+});
+
+export const SimulateApiRlUiAttemptsLogListResponse = zod.object({
+  lines: zod.array(
+    zod.object({
+      at: zod.string().min(1),
+      level: zod.string().min(1),
+      text: zod.string(),
+    }),
+  ),
+  truncated: zod.boolean(),
 });
 
 export const SimulateApiRlUiCompareListParams = zod.object({
@@ -103663,6 +104029,33 @@ export const SimulateApiRlUiHeldOutReadResponse = zod.object({
   ended_at: zod.string().datetime({ offset: true }),
 });
 
+/**
+ * Per-rule pass rates and common failure sentences across scored train attempts.
+ */
+export const SimulateApiRlUiPassRulesListParams = zod.object({
+  environment_id: zod.string(),
+});
+
+export const SimulateApiRlUiPassRulesListQueryParams = zod.object({
+  run: zod.string().optional(),
+  checkpoint: zod.string().optional(),
+});
+
+export const SimulateApiRlUiPassRulesListResponse = zod.object({
+  results: zod.array(
+    zod.object({
+      rule: zod.string().min(1),
+      what: zod.string(),
+      kind: zod.string().min(1),
+      scenarios: zod.number(),
+      checked: zod.number(),
+      passed: zod.number(),
+      pass_rate: zod.number(),
+      common_sentence: zod.string().min(1),
+    }),
+  ),
+});
+
 export const SimulateApiRlUiRunsListParams = zod.object({
   environment_id: zod.string(),
 });
@@ -103752,6 +104145,127 @@ export const SimulateApiRlUiRunsReadResponse = zod.object({
       coverage_too_low: zod.boolean(),
     }),
   ),
+});
+
+/**
+ * Paginated list of attempts in a run that have a stored log.
+ */
+export const SimulateApiRlUiRunsLogsListParams = zod.object({
+  environment_id: zod.string(),
+  run_ref: zod.string(),
+});
+
+export const simulateApiRlUiRunsLogsListQueryPageSizeMax = 200;
+
+export const SimulateApiRlUiRunsLogsListQueryParams = zod.object({
+  page: zod.number().min(1).optional(),
+  page_size: zod
+    .number()
+    .min(1)
+    .max(simulateApiRlUiRunsLogsListQueryPageSizeMax)
+    .optional(),
+});
+
+export const SimulateApiRlUiRunsLogsListResponse = zod.object({
+  count: zod.number(),
+  page: zod.number(),
+  page_size: zod.number(),
+  results: zod.array(
+    zod.object({
+      attempt_ref: zod.string().min(1),
+      scenario: zod.string().min(1),
+      result: zod.string().min(1),
+      errors: zod.number(),
+      finished_at: zod.string().datetime({ offset: true }),
+    }),
+  ),
+});
+
+/**
+ * Per-scenario pass rates, last-20 outcomes, and most common failure.
+ */
+export const SimulateApiRlUiScenariosListParams = zod.object({
+  environment_id: zod.string(),
+});
+
+export const simulateApiRlUiScenariosListQueryPageSizeMax = 200;
+
+export const SimulateApiRlUiScenariosListQueryParams = zod.object({
+  page: zod.number().min(1).optional(),
+  page_size: zod
+    .number()
+    .min(1)
+    .max(simulateApiRlUiScenariosListQueryPageSizeMax)
+    .optional(),
+  run: zod.string().optional(),
+  checkpoint: zod.string().optional(),
+});
+
+export const SimulateApiRlUiScenariosListResponse = zod.object({
+  count: zod.number(),
+  page: zod.number(),
+  page_size: zod.number(),
+  results: zod.array(
+    zod.object({
+      scenario: zod.string().min(1),
+      title: zod.string().min(1),
+      category: zod.string().min(1),
+      attempts: zod.number(),
+      scored: zod.number(),
+      passed: zod.number(),
+      not_scored: zod.number(),
+      pass_rate: zod.number(),
+      last_20: zod.array(zod.number()),
+      most_common_failure: zod.object({
+        rule: zod.string().min(1),
+        what: zod.string(),
+        kind: zod.string().min(1),
+        missed: zod.number(),
+        sentence: zod.string().min(1),
+      }),
+    }),
+  ),
+});
+
+/**
+ * Training support, active lock summary, unserved scenarios, and held-out availability.
+ */
+export const SimulateApiRlUiSupportListParams = zod.object({
+  environment_id: zod.string(),
+});
+
+export const SimulateApiRlUiSupportListResponse = zod.object({
+  locked: zod.boolean(),
+  lock: zod.object({
+    label: zod.string().min(1),
+    train_tasks: zod.number(),
+    test_tasks: zod.number(),
+  }),
+  outside_agent: zod.object({
+    supported: zod.boolean(),
+    reason_code: zod.string().min(1),
+    reason: zod.string().min(1),
+    unserved_scenarios: zod.object({
+      known: zod.boolean(),
+      count: zod.number(),
+      items: zod.array(
+        zod.object({
+          scenario: zod.string().min(1),
+          reason: zod.string().min(1).optional(),
+        }),
+      ),
+    }),
+  }),
+  hosted_agent: zod.object({
+    supported: zod.boolean(),
+    reason_code: zod.string().min(1),
+    reason: zod.string().min(1),
+  }),
+  held_out: zod.object({
+    available: zod.boolean(),
+    reason_code: zod.string().min(1),
+    reason: zod.string().min(1),
+  }),
 });
 
 /**

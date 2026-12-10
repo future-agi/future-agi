@@ -1380,12 +1380,19 @@ import type {
   RlRunsApi,
   RlTrainingRunFinishApi,
   RlTrainingRunFinishRequestApi,
+  RlUiAttemptDetailApi,
+  RlUiAttemptListApi,
+  RlUiAttemptLogApi,
   RlUiCompareApi,
   RlUiHeldOutApi,
   RlUiHeldOutListApi,
   RlUiHeldOutStartRequestApi,
+  RlUiPassRuleListApi,
   RlUiRunDetailApi,
   RlUiRunListApi,
+  RlUiRunLogListApi,
+  RlUiScenarioListApi,
+  RlUiSupportApi,
   RollbackPlanRequestApi,
   RootSpansResponseApi,
   RunAnalyticsV3ResponseApi,
@@ -1591,12 +1598,20 @@ import type {
   SimulateApiPersonasSystemPersonasParams,
   SimulateApiPersonasWorkspacePersonas200,
   SimulateApiPersonasWorkspacePersonasParams,
+  SimulateApiRlUiAttemptsListParams,
   SimulateApiRlUiCompareListParams,
   SimulateApiRlUiHeldOutListParams,
+  SimulateApiRlUiPassRulesListParams,
+  SimulateApiRlUiReadyAttemptsListParams,
   SimulateApiRlUiReadyCompareListParams,
   SimulateApiRlUiReadyHeldOutListParams,
+  SimulateApiRlUiReadyPassRulesListParams,
   SimulateApiRlUiReadyRunsListParams,
+  SimulateApiRlUiReadyRunsLogsListParams,
+  SimulateApiRlUiReadyScenariosListParams,
   SimulateApiRlUiRunsListParams,
+  SimulateApiRlUiRunsLogsListParams,
+  SimulateApiRlUiScenariosListParams,
   SimulateApiRlV1RunsEpisodesListParams,
   SimulateApiRlV1RunsListParams,
   SimulateApiRunTestsListParams,
@@ -96906,6 +96921,163 @@ export const simulateApiPersonasDuplicate = async (
   );
 };
 
+export type simulateApiRlUiReadyAttemptsListResponse200 = {
+  data: RlUiAttemptListApi;
+  status: 200;
+};
+
+export type simulateApiRlUiReadyAttemptsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiRlUiReadyAttemptsListResponseSuccess =
+  simulateApiRlUiReadyAttemptsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlUiReadyAttemptsListResponseError =
+  simulateApiRlUiReadyAttemptsListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlUiReadyAttemptsListResponse =
+  | simulateApiRlUiReadyAttemptsListResponseSuccess
+  | simulateApiRlUiReadyAttemptsListResponseError;
+
+export const getSimulateApiRlUiReadyAttemptsListUrl = (
+  suiteReleaseId: string,
+  params?: SimulateApiRlUiReadyAttemptsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/rl-ui/ready/${suiteReleaseId}/attempts/?${stringifiedParams}`
+    : `/simulate/api/rl-ui/ready/${suiteReleaseId}/attempts/`;
+};
+
+/**
+ * Paginated attempts list across outside-agent and hosted-agent runs.
+ */
+export const simulateApiRlUiReadyAttemptsList = async (
+  suiteReleaseId: string,
+  params?: SimulateApiRlUiReadyAttemptsListParams,
+  options?: RequestInit,
+): Promise<simulateApiRlUiReadyAttemptsListResponse> => {
+  return apiMutator<simulateApiRlUiReadyAttemptsListResponse>(
+    getSimulateApiRlUiReadyAttemptsListUrl(suiteReleaseId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiRlUiReadyAttemptsReadResponse200 = {
+  data: RlUiAttemptDetailApi;
+  status: 200;
+};
+
+export type simulateApiRlUiReadyAttemptsReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiRlUiReadyAttemptsReadResponseSuccess =
+  simulateApiRlUiReadyAttemptsReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlUiReadyAttemptsReadResponseError =
+  simulateApiRlUiReadyAttemptsReadResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlUiReadyAttemptsReadResponse =
+  | simulateApiRlUiReadyAttemptsReadResponseSuccess
+  | simulateApiRlUiReadyAttemptsReadResponseError;
+
+export const getSimulateApiRlUiReadyAttemptsReadUrl = (
+  suiteReleaseId: string,
+  attemptRef: string,
+) => {
+  return `/simulate/api/rl-ui/ready/${suiteReleaseId}/attempts/${attemptRef}/`;
+};
+
+/**
+ * Attempt detail, pass rules, failure sentences, and replay.
+ */
+export const simulateApiRlUiReadyAttemptsRead = async (
+  suiteReleaseId: string,
+  attemptRef: string,
+  options?: RequestInit,
+): Promise<simulateApiRlUiReadyAttemptsReadResponse> => {
+  return apiMutator<simulateApiRlUiReadyAttemptsReadResponse>(
+    getSimulateApiRlUiReadyAttemptsReadUrl(suiteReleaseId, attemptRef),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiRlUiReadyAttemptsLogListResponse200 = {
+  data: RlUiAttemptLogApi;
+  status: 200;
+};
+
+export type simulateApiRlUiReadyAttemptsLogListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiRlUiReadyAttemptsLogListResponseSuccess =
+  simulateApiRlUiReadyAttemptsLogListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlUiReadyAttemptsLogListResponseError =
+  simulateApiRlUiReadyAttemptsLogListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlUiReadyAttemptsLogListResponse =
+  | simulateApiRlUiReadyAttemptsLogListResponseSuccess
+  | simulateApiRlUiReadyAttemptsLogListResponseError;
+
+export const getSimulateApiRlUiReadyAttemptsLogListUrl = (
+  suiteReleaseId: string,
+  attemptRef: string,
+) => {
+  return `/simulate/api/rl-ui/ready/${suiteReleaseId}/attempts/${attemptRef}/log/`;
+};
+
+/**
+ * Stored sandbox or call log for one attempt.
+ */
+export const simulateApiRlUiReadyAttemptsLogList = async (
+  suiteReleaseId: string,
+  attemptRef: string,
+  options?: RequestInit,
+): Promise<simulateApiRlUiReadyAttemptsLogListResponse> => {
+  return apiMutator<simulateApiRlUiReadyAttemptsLogListResponse>(
+    getSimulateApiRlUiReadyAttemptsLogListUrl(suiteReleaseId, attemptRef),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type simulateApiRlUiReadyCompareListResponse200 = {
   data: RlUiCompareApi;
   status: 200;
@@ -97115,6 +97287,69 @@ export const simulateApiRlUiReadyHeldOutRead = async (
   );
 };
 
+export type simulateApiRlUiReadyPassRulesListResponse200 = {
+  data: RlUiPassRuleListApi;
+  status: 200;
+};
+
+export type simulateApiRlUiReadyPassRulesListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiRlUiReadyPassRulesListResponseSuccess =
+  simulateApiRlUiReadyPassRulesListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlUiReadyPassRulesListResponseError =
+  simulateApiRlUiReadyPassRulesListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlUiReadyPassRulesListResponse =
+  | simulateApiRlUiReadyPassRulesListResponseSuccess
+  | simulateApiRlUiReadyPassRulesListResponseError;
+
+export const getSimulateApiRlUiReadyPassRulesListUrl = (
+  suiteReleaseId: string,
+  params?: SimulateApiRlUiReadyPassRulesListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/rl-ui/ready/${suiteReleaseId}/pass-rules/?${stringifiedParams}`
+    : `/simulate/api/rl-ui/ready/${suiteReleaseId}/pass-rules/`;
+};
+
+/**
+ * Per-rule pass rates and common failure sentences across scored train attempts.
+ */
+export const simulateApiRlUiReadyPassRulesList = async (
+  suiteReleaseId: string,
+  params?: SimulateApiRlUiReadyPassRulesListParams,
+  options?: RequestInit,
+): Promise<simulateApiRlUiReadyPassRulesListResponse> => {
+  return apiMutator<simulateApiRlUiReadyPassRulesListResponse>(
+    getSimulateApiRlUiReadyPassRulesListUrl(suiteReleaseId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type simulateApiRlUiReadyRunsListResponse200 = {
   data: RlUiRunListApi;
   status: 200;
@@ -97212,6 +97447,336 @@ export const simulateApiRlUiReadyRunsRead = async (
 ): Promise<simulateApiRlUiReadyRunsReadResponse> => {
   return apiMutator<simulateApiRlUiReadyRunsReadResponse>(
     getSimulateApiRlUiReadyRunsReadUrl(suiteReleaseId, runRef),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiRlUiReadyRunsLogsListResponse200 = {
+  data: RlUiRunLogListApi;
+  status: 200;
+};
+
+export type simulateApiRlUiReadyRunsLogsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiRlUiReadyRunsLogsListResponseSuccess =
+  simulateApiRlUiReadyRunsLogsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlUiReadyRunsLogsListResponseError =
+  simulateApiRlUiReadyRunsLogsListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlUiReadyRunsLogsListResponse =
+  | simulateApiRlUiReadyRunsLogsListResponseSuccess
+  | simulateApiRlUiReadyRunsLogsListResponseError;
+
+export const getSimulateApiRlUiReadyRunsLogsListUrl = (
+  suiteReleaseId: string,
+  runRef: string,
+  params?: SimulateApiRlUiReadyRunsLogsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/rl-ui/ready/${suiteReleaseId}/runs/${runRef}/logs/?${stringifiedParams}`
+    : `/simulate/api/rl-ui/ready/${suiteReleaseId}/runs/${runRef}/logs/`;
+};
+
+/**
+ * Paginated list of attempts in a run that have a stored log.
+ */
+export const simulateApiRlUiReadyRunsLogsList = async (
+  suiteReleaseId: string,
+  runRef: string,
+  params?: SimulateApiRlUiReadyRunsLogsListParams,
+  options?: RequestInit,
+): Promise<simulateApiRlUiReadyRunsLogsListResponse> => {
+  return apiMutator<simulateApiRlUiReadyRunsLogsListResponse>(
+    getSimulateApiRlUiReadyRunsLogsListUrl(suiteReleaseId, runRef, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiRlUiReadyScenariosListResponse200 = {
+  data: RlUiScenarioListApi;
+  status: 200;
+};
+
+export type simulateApiRlUiReadyScenariosListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiRlUiReadyScenariosListResponseSuccess =
+  simulateApiRlUiReadyScenariosListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlUiReadyScenariosListResponseError =
+  simulateApiRlUiReadyScenariosListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlUiReadyScenariosListResponse =
+  | simulateApiRlUiReadyScenariosListResponseSuccess
+  | simulateApiRlUiReadyScenariosListResponseError;
+
+export const getSimulateApiRlUiReadyScenariosListUrl = (
+  suiteReleaseId: string,
+  params?: SimulateApiRlUiReadyScenariosListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/rl-ui/ready/${suiteReleaseId}/scenarios/?${stringifiedParams}`
+    : `/simulate/api/rl-ui/ready/${suiteReleaseId}/scenarios/`;
+};
+
+/**
+ * Per-scenario pass rates, last-20 outcomes, and most common failure.
+ */
+export const simulateApiRlUiReadyScenariosList = async (
+  suiteReleaseId: string,
+  params?: SimulateApiRlUiReadyScenariosListParams,
+  options?: RequestInit,
+): Promise<simulateApiRlUiReadyScenariosListResponse> => {
+  return apiMutator<simulateApiRlUiReadyScenariosListResponse>(
+    getSimulateApiRlUiReadyScenariosListUrl(suiteReleaseId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiRlUiReadySupportListResponse200 = {
+  data: RlUiSupportApi;
+  status: 200;
+};
+
+export type simulateApiRlUiReadySupportListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiRlUiReadySupportListResponseSuccess =
+  simulateApiRlUiReadySupportListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlUiReadySupportListResponseError =
+  simulateApiRlUiReadySupportListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlUiReadySupportListResponse =
+  | simulateApiRlUiReadySupportListResponseSuccess
+  | simulateApiRlUiReadySupportListResponseError;
+
+export const getSimulateApiRlUiReadySupportListUrl = (
+  suiteReleaseId: string,
+) => {
+  return `/simulate/api/rl-ui/ready/${suiteReleaseId}/support/`;
+};
+
+/**
+ * Training support, active lock summary, unserved scenarios, and held-out availability.
+ */
+export const simulateApiRlUiReadySupportList = async (
+  suiteReleaseId: string,
+  options?: RequestInit,
+): Promise<simulateApiRlUiReadySupportListResponse> => {
+  return apiMutator<simulateApiRlUiReadySupportListResponse>(
+    getSimulateApiRlUiReadySupportListUrl(suiteReleaseId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiRlUiAttemptsListResponse200 = {
+  data: RlUiAttemptListApi;
+  status: 200;
+};
+
+export type simulateApiRlUiAttemptsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiRlUiAttemptsListResponseSuccess =
+  simulateApiRlUiAttemptsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlUiAttemptsListResponseError =
+  simulateApiRlUiAttemptsListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlUiAttemptsListResponse =
+  | simulateApiRlUiAttemptsListResponseSuccess
+  | simulateApiRlUiAttemptsListResponseError;
+
+export const getSimulateApiRlUiAttemptsListUrl = (
+  environmentId: string,
+  params?: SimulateApiRlUiAttemptsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/rl-ui/${environmentId}/attempts/?${stringifiedParams}`
+    : `/simulate/api/rl-ui/${environmentId}/attempts/`;
+};
+
+/**
+ * Paginated attempts list across outside-agent and hosted-agent runs.
+ */
+export const simulateApiRlUiAttemptsList = async (
+  environmentId: string,
+  params?: SimulateApiRlUiAttemptsListParams,
+  options?: RequestInit,
+): Promise<simulateApiRlUiAttemptsListResponse> => {
+  return apiMutator<simulateApiRlUiAttemptsListResponse>(
+    getSimulateApiRlUiAttemptsListUrl(environmentId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiRlUiAttemptsReadResponse200 = {
+  data: RlUiAttemptDetailApi;
+  status: 200;
+};
+
+export type simulateApiRlUiAttemptsReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiRlUiAttemptsReadResponseSuccess =
+  simulateApiRlUiAttemptsReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlUiAttemptsReadResponseError =
+  simulateApiRlUiAttemptsReadResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlUiAttemptsReadResponse =
+  | simulateApiRlUiAttemptsReadResponseSuccess
+  | simulateApiRlUiAttemptsReadResponseError;
+
+export const getSimulateApiRlUiAttemptsReadUrl = (
+  environmentId: string,
+  attemptRef: string,
+) => {
+  return `/simulate/api/rl-ui/${environmentId}/attempts/${attemptRef}/`;
+};
+
+/**
+ * Attempt detail, pass rules, failure sentences, and replay.
+ */
+export const simulateApiRlUiAttemptsRead = async (
+  environmentId: string,
+  attemptRef: string,
+  options?: RequestInit,
+): Promise<simulateApiRlUiAttemptsReadResponse> => {
+  return apiMutator<simulateApiRlUiAttemptsReadResponse>(
+    getSimulateApiRlUiAttemptsReadUrl(environmentId, attemptRef),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiRlUiAttemptsLogListResponse200 = {
+  data: RlUiAttemptLogApi;
+  status: 200;
+};
+
+export type simulateApiRlUiAttemptsLogListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiRlUiAttemptsLogListResponseSuccess =
+  simulateApiRlUiAttemptsLogListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlUiAttemptsLogListResponseError =
+  simulateApiRlUiAttemptsLogListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlUiAttemptsLogListResponse =
+  | simulateApiRlUiAttemptsLogListResponseSuccess
+  | simulateApiRlUiAttemptsLogListResponseError;
+
+export const getSimulateApiRlUiAttemptsLogListUrl = (
+  environmentId: string,
+  attemptRef: string,
+) => {
+  return `/simulate/api/rl-ui/${environmentId}/attempts/${attemptRef}/log/`;
+};
+
+/**
+ * Stored sandbox or call log for one attempt.
+ */
+export const simulateApiRlUiAttemptsLogList = async (
+  environmentId: string,
+  attemptRef: string,
+  options?: RequestInit,
+): Promise<simulateApiRlUiAttemptsLogListResponse> => {
+  return apiMutator<simulateApiRlUiAttemptsLogListResponse>(
+    getSimulateApiRlUiAttemptsLogListUrl(environmentId, attemptRef),
     {
       ...options,
       method: "GET",
@@ -97426,6 +97991,69 @@ export const simulateApiRlUiHeldOutRead = async (
   );
 };
 
+export type simulateApiRlUiPassRulesListResponse200 = {
+  data: RlUiPassRuleListApi;
+  status: 200;
+};
+
+export type simulateApiRlUiPassRulesListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiRlUiPassRulesListResponseSuccess =
+  simulateApiRlUiPassRulesListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlUiPassRulesListResponseError =
+  simulateApiRlUiPassRulesListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlUiPassRulesListResponse =
+  | simulateApiRlUiPassRulesListResponseSuccess
+  | simulateApiRlUiPassRulesListResponseError;
+
+export const getSimulateApiRlUiPassRulesListUrl = (
+  environmentId: string,
+  params?: SimulateApiRlUiPassRulesListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/rl-ui/${environmentId}/pass-rules/?${stringifiedParams}`
+    : `/simulate/api/rl-ui/${environmentId}/pass-rules/`;
+};
+
+/**
+ * Per-rule pass rates and common failure sentences across scored train attempts.
+ */
+export const simulateApiRlUiPassRulesList = async (
+  environmentId: string,
+  params?: SimulateApiRlUiPassRulesListParams,
+  options?: RequestInit,
+): Promise<simulateApiRlUiPassRulesListResponse> => {
+  return apiMutator<simulateApiRlUiPassRulesListResponse>(
+    getSimulateApiRlUiPassRulesListUrl(environmentId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type simulateApiRlUiRunsListResponse200 = {
   data: RlUiRunListApi;
   status: 200;
@@ -97523,6 +98151,177 @@ export const simulateApiRlUiRunsRead = async (
 ): Promise<simulateApiRlUiRunsReadResponse> => {
   return apiMutator<simulateApiRlUiRunsReadResponse>(
     getSimulateApiRlUiRunsReadUrl(environmentId, runRef),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiRlUiRunsLogsListResponse200 = {
+  data: RlUiRunLogListApi;
+  status: 200;
+};
+
+export type simulateApiRlUiRunsLogsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiRlUiRunsLogsListResponseSuccess =
+  simulateApiRlUiRunsLogsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlUiRunsLogsListResponseError =
+  simulateApiRlUiRunsLogsListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlUiRunsLogsListResponse =
+  | simulateApiRlUiRunsLogsListResponseSuccess
+  | simulateApiRlUiRunsLogsListResponseError;
+
+export const getSimulateApiRlUiRunsLogsListUrl = (
+  environmentId: string,
+  runRef: string,
+  params?: SimulateApiRlUiRunsLogsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/rl-ui/${environmentId}/runs/${runRef}/logs/?${stringifiedParams}`
+    : `/simulate/api/rl-ui/${environmentId}/runs/${runRef}/logs/`;
+};
+
+/**
+ * Paginated list of attempts in a run that have a stored log.
+ */
+export const simulateApiRlUiRunsLogsList = async (
+  environmentId: string,
+  runRef: string,
+  params?: SimulateApiRlUiRunsLogsListParams,
+  options?: RequestInit,
+): Promise<simulateApiRlUiRunsLogsListResponse> => {
+  return apiMutator<simulateApiRlUiRunsLogsListResponse>(
+    getSimulateApiRlUiRunsLogsListUrl(environmentId, runRef, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiRlUiScenariosListResponse200 = {
+  data: RlUiScenarioListApi;
+  status: 200;
+};
+
+export type simulateApiRlUiScenariosListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiRlUiScenariosListResponseSuccess =
+  simulateApiRlUiScenariosListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlUiScenariosListResponseError =
+  simulateApiRlUiScenariosListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlUiScenariosListResponse =
+  | simulateApiRlUiScenariosListResponseSuccess
+  | simulateApiRlUiScenariosListResponseError;
+
+export const getSimulateApiRlUiScenariosListUrl = (
+  environmentId: string,
+  params?: SimulateApiRlUiScenariosListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/rl-ui/${environmentId}/scenarios/?${stringifiedParams}`
+    : `/simulate/api/rl-ui/${environmentId}/scenarios/`;
+};
+
+/**
+ * Per-scenario pass rates, last-20 outcomes, and most common failure.
+ */
+export const simulateApiRlUiScenariosList = async (
+  environmentId: string,
+  params?: SimulateApiRlUiScenariosListParams,
+  options?: RequestInit,
+): Promise<simulateApiRlUiScenariosListResponse> => {
+  return apiMutator<simulateApiRlUiScenariosListResponse>(
+    getSimulateApiRlUiScenariosListUrl(environmentId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiRlUiSupportListResponse200 = {
+  data: RlUiSupportApi;
+  status: 200;
+};
+
+export type simulateApiRlUiSupportListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiRlUiSupportListResponseSuccess =
+  simulateApiRlUiSupportListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlUiSupportListResponseError =
+  simulateApiRlUiSupportListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlUiSupportListResponse =
+  | simulateApiRlUiSupportListResponseSuccess
+  | simulateApiRlUiSupportListResponseError;
+
+export const getSimulateApiRlUiSupportListUrl = (environmentId: string) => {
+  return `/simulate/api/rl-ui/${environmentId}/support/`;
+};
+
+/**
+ * Training support, active lock summary, unserved scenarios, and held-out availability.
+ */
+export const simulateApiRlUiSupportList = async (
+  environmentId: string,
+  options?: RequestInit,
+): Promise<simulateApiRlUiSupportListResponse> => {
+  return apiMutator<simulateApiRlUiSupportListResponse>(
+    getSimulateApiRlUiSupportListUrl(environmentId),
     {
       ...options,
       method: "GET",

@@ -1833,27 +1833,21 @@ def test_org_wide_key_catalogue_training_lands_in_default_workspace_ui(
 
 @pytest.mark.django_db
 def test_hosted_run_pass_rate_sparkline_and_auto_held_out_linkage(
-    lock, trainer, signed_in_client, monkeypatch, settings
+    chat_agent, lock, started, trainer, signed_in_client, monkeypatch, settings
 ):
     """Blocker 2 + 4 + Should-fix 12 + UI gap 3: hosted runs score via _attempt_status,
     emit sparklines, and auto held-out links source_run & training_run on COMPLETED only."""
     from simulate.models import (
+        HostedHarnessAttempt,
         HostedHarnessExecution,
         HostedHarnessJob,
         HostedHarnessReceipt,
-        HostedHarnessScenario,
-        RlEvaluation,
     )
     from simulate.services import rl_evaluations
-    from simulate.services.hosted_harness_gateway import project_terminal_job_onto_run
 
     env = lock.environment
 
     settings.RL_TEST_EVALUATION_HOSTED_AGENT = True
-    monkeypatch.setattr(
-        "simulate.services.rl_evaluations.start_hosted_harness_gateway_workflow",
-        lambda *args, **kwargs: None,
-    )
     monkeypatch.setattr(
         "simulate.services.rl_evaluations._launch_hosted",
         lambda *args, **kwargs: None,
@@ -1863,35 +1857,21 @@ def test_hosted_run_pass_rate_sparkline_and_auto_held_out_linkage(
     resp = _start(trainer, {"checkpoint": "ckpt-a"})
     assert resp.status_code == 201
     hr_job = HostedHarnessJob.no_workspace_objects.get(id=resp.json()["run_id"])
-    scenario = HostedHarnessScenario.no_workspace_objects.filter(
-        job=hr_job, split="train"
-    ).first()
-    if scenario is None:
-        scenario = HostedHarnessScenario.no_workspace_objects.create(
-            organization=env.organization,
-            workspace=env.workspace,
-            job=hr_job,
-            scenario_key="s1",
-            split="train",
-            title="S1",
-        )
     ex = HostedHarnessExecution.no_workspace_objects.filter(job=hr_job).first()
-    if ex is None:
-        ex = HostedHarnessExecution.no_workspace_objects.create(
-            organization=env.organization,
-            workspace=env.workspace,
-            job=hr_job,
-            source_scenario=scenario,
-            trial_index=1,
-            execution_key="s1",
-        )
-    HostedHarnessReceipt.no_workspace_objects.create(
-        organization=env.organization,
-        workspace=env.workspace,
+    assert ex is not None
+    attempt = HostedHarnessAttempt.no_workspace_objects.create(
         job=hr_job,
+        attempt_number=1,
+        expires_at=timezone.now() + timedelta(hours=1),
+    )
+    HostedHarnessReceipt.no_workspace_objects.create(
+        job=hr_job,
+        attempt=attempt,
         execution=ex,
-        status="completed",
-        body={"call": {"policy_calls": 1, "reward_definition": "pass_v1"}},
+        scenario=ex.source_scenario,
+        attempt_number=1,
+        status="passed",
+        body={"call": {"policy_calls": 1}},
     )
 
     runs_res = signed_in_client.get(_ui_url(env.id, "runs/"))
@@ -1925,16 +1905,16 @@ def test_hosted_run_pass_rate_sparkline_and_auto_held_out_linkage(
     assert [r["evaluation_id"] for r in ho_list.json()["results"]] == [str(ev.id)]
 
     # 2. Labelled hosted run links both training_run and source_run.
-    resp2 = _start(trainer, {"training_run": "hosted-tr", "round": 1, "checkpoint": "ckpt-b"})
+    resp2 = _start(
+        trainer, {"training_run": "hosted-tr", "round": 1, "checkpoint": "ckpt-b"}
+    )
     assert resp2.status_code == 201
     tr_job = HostedHarnessJob.no_workspace_objects.get(id=resp2.json()["run_id"])
     tr_job.state = HostedHarnessJob.State.COMPLETED
     tr_job.terminal_at = timezone.now()
     tr_job.save(update_fields=["state", "terminal_at"])
-    project_terminal_job_onto_run(tr_job, timezone.now())
-    tr_ev = RlEvaluation.no_workspace_objects.get(
-        organization=env.organization, idempotency_key=f"rl-auto-eval:{tr_job.id}"
-    )
+    tr_ev = rl_evaluations.start_hosted_auto_evaluation(tr_job)
+    assert tr_ev is not None
     assert tr_ev.source_run_id == tr_job.id
     assert tr_ev.training_run is not None
     assert tr_ev.training_run.name == "hosted-tr"
@@ -1948,14 +1928,17 @@ def test_relock_preserves_older_run_tabs_and_same_org_other_workspace_404(
     another workspace in the same org returns 404."""
     from rest_framework.test import APIClient
 
-    from accounts.models.user import User
+    from accounts.models.user import OrgApiKey
     from accounts.models.workspace import Workspace
-    from simulate.models import HarnessLockedVersion, OrgApiKey, RlTrainingRun
+    from simulate.models import HarnessLockedVersion, RlTrainingRun
 
     env = lock.environment
     lock1 = lock
     key = OrgApiKey.objects.create(
-        organization=env.organization, workspace=env.workspace, user=user, name="relock-k"
+        organization=env.organization,
+        workspace=env.workspace,
+        user=user,
+        name="relock-k",
     )
 
     tr = RlTrainingRun.no_workspace_objects.create(
@@ -1967,10 +1950,15 @@ def test_relock_preserves_older_run_tabs_and_same_org_other_workspace_404(
         trains=RlTrainingRun.Trains.MODEL,
         api_key=key,
     )
+    from simulate.services import rl_sessions
+
+    train_key = next(
+        k for k, v in rl_sessions.Playable.of(lock1).roster.items() if v == "train"
+    )
     _make_session(
         lock1,
         api_key=key,
-        task="s1",
+        task=train_key,
         training_run=tr,
         round_num=1,
         checkpoint="c1",
@@ -1982,13 +1970,14 @@ def test_relock_preserves_older_run_tabs_and_same_org_other_workspace_404(
         unlocked_at=timezone.now()
     )
     HarnessLockedVersion.no_workspace_objects.create(
-        organization=env.organization,
-        workspace=env.workspace,
         environment=env,
         environment_version=lock1.environment_version,
         suite_version=lock1.suite_version,
         label="v2",
         locked_by=user,
+        locked_at=timezone.now(),
+        train_count=lock1.train_count,
+        test_count=lock1.test_count,
     )
 
     att = signed_in_client.get(_ui_url(env.id, f"attempts/?run=tr_{tr.id}"))
@@ -1999,18 +1988,18 @@ def test_relock_preserves_older_run_tabs_and_same_org_other_workspace_404(
     assert any(r["attempts"] == 1 for r in sc.json()["results"])
 
     # Same org, different workspace -> 404.
-    ws_user = User.objects.create(
-        email="other-ws@example.com", organization=env.organization, is_active=True
-    )
+    from accounts.models.workspace import WorkspaceMembership
+
     other_ws = Workspace.objects.create(
         organization=env.organization,
         name="Other WS",
         is_default=False,
         is_active=True,
-        created_by=ws_user,
+        created_by=user,
     )
+    WorkspaceMembership.objects.create(user=user, workspace=other_ws)
     ws_client = APIClient()
-    ws_client.force_authenticate(user=ws_user)
+    ws_client.force_authenticate(user=user)
     ws_client.defaults["HTTP_X_WORKSPACE_ID"] = str(other_ws.id)
     assert ws_client.get(_ui_url(env.id, "runs/")).status_code == 404
 
@@ -2020,27 +2009,48 @@ def test_workspace_scoped_ready_runs_and_reopen_finished_run(monkeypatch):
     """Should-fix 4 & 15: two workspaces in one org can use the same run name on a
     ready release without colliding, and joining a finished run reopens it."""
     from accounts.models import Organization
-    from accounts.models.user import OrgApiKey, User
+    from accounts.models.user import OrgApiKey
     from accounts.models.workspace import Workspace
-    from simulate.models import HarnessSuiteRelease, RlTrainingRun
+    from simulate.models import (
+        HarnessEnvironmentRelease,
+        HarnessSuiteRelease,
+        RlTrainingRun,
+    )
     from simulate.services import rl_training_runs
 
     org = Organization.objects.create(name="WS Scope Org")
-    user = User.objects.create(email="ws-scope@example.com", organization=org, is_active=True)
+    user = User.objects.create(
+        email="ws-scope@example.com", organization=org, is_active=True
+    )
     ws_a = Workspace.objects.create(
         organization=org, name="WS A", is_default=True, is_active=True, created_by=user
     )
     ws_b = Workspace.objects.create(
         organization=org, name="WS B", is_default=False, is_active=True, created_by=user
     )
-    key_a = OrgApiKey.objects.create(organization=org, workspace=ws_a, user=user, name="k-a")
-    key_b = OrgApiKey.objects.create(organization=org, workspace=ws_b, user=user, name="k-b")
+    key_a = OrgApiKey.objects.create(
+        organization=org, workspace=ws_a, user=user, name="k-a", type="user"
+    )
+    key_b = OrgApiKey.objects.create(
+        organization=org, workspace=ws_b, user=user, name="k-b", type="user"
+    )
+    env_rel = HarnessEnvironmentRelease.objects.create(
+        organization=None,
+        name="ws_scope_env",
+        digest="sha256:" + "d" * 64,
+        object_key="ready/ws-scope-env",
+        manifest={"name": "ws_scope_env"},
+    )
     suite = HarnessSuiteRelease.objects.create(
         organization=None,
+        environment=env_rel,
         name="ws_scope_suite",
         digest="sha256:" + "e" * 64,
         object_key="ready/ws-scope",
-        manifest={"name": "ws_scope_suite", "scenarios": [{"key": "s1", "split": "train"}]},
+        manifest={
+            "name": "ws_scope_suite",
+            "scenarios": [{"key": "s1", "split": "train"}],
+        },
         splits={"s1": "train"},
     )
 

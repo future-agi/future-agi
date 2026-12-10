@@ -672,63 +672,25 @@ def test_auto_held_out_skips_expired_key_and_records_error(
 
 @pytest.mark.django_db
 def test_delete_view_fetches_episode_log_before_relaying_delete(
-    monkeypatch, settings
+    lock, organization, workspace, trainer, monkeypatch
 ):
     """Blocker 5 + Should-fix 7: DeleteView fetches /episode_log synchronously before
     relaying POST /delete so logs and log_error_count are stored even when /delete closes the episode."""
-    from rest_framework.test import APIClient
-
-    from accounts.models import Organization
-    from accounts.models.user import OrgApiKey, User
-    from accounts.models.workspace import Workspace
-    from simulate.models import HostedHarnessJob, RlSession
-    from simulate.models.harness_versioning import (
-        HarnessEnvironmentVersion,
-        HarnessLockedVersion,
-        HarnessSuiteVersion,
-    )
+    from simulate.models import RlSession
     from simulate.services import rl_sessions
 
-    org = Organization.objects.create(name="Log Delete Org")
-    user = User.objects.create(
-        email="logdel@example.com", organization=org, is_active=True
-    )
-    ws = Workspace.objects.create(
-        organization=org, name="WS", is_default=True, is_active=True, created_by=user
-    )
-    key = OrgApiKey.objects.create(organization=org, workspace=ws, user=user, name="k")
-    env = HostedHarnessJob.no_workspace_objects.create(
-        organization=org,
-        workspace=ws,
-        state=HostedHarnessJob.State.COMPLETED,
-        payload={"name": "log-del-env"},
-    )
-    ev = HarnessEnvironmentVersion.objects.create(
-        organization=org, workspace=ws, environment=env, hash="sha256:" + "a" * 64
-    )
-    sv = HarnessSuiteVersion.objects.create(
-        organization=org, workspace=ws, environment=env, hash="sha256:" + "b" * 64,
-        manifest={"scenarios": [{"key": "s1", "split": "train"}]},
-    )
-    lock = HarnessLockedVersion.no_workspace_objects.create(
-        organization=org,
-        workspace=ws,
-        environment=env,
-        environment_version=ev,
-        suite_version=sv,
-        label="v1",
-        locked_by=user,
-    )
+    now = timezone.now()
     session = RlSession.no_workspace_objects.create(
-        organization=org,
-        workspace=ws,
+        organization=organization,
+        workspace=workspace,
         locked_version=lock,
-        api_key=key,
         state=RlSession.State.READY,
         provider_ref="sbx-1",
         sandbox_session_id="sbx-sess-1",
         task="s1",
         split="train",
+        last_seen_at=now,
+        expires_at=now + timedelta(hours=1),
     )
 
     events: list[str] = []
@@ -771,17 +733,18 @@ def test_delete_view_fetches_episode_log_before_relaying_delete(
     monkeypatch.setattr(
         rl_sessions,
         "relay_buffered",
-        lambda *args, **kwargs: (events.append("delete"), (200, b"{}", "application/json"))[1],
+        lambda *args, **kwargs: (
+            events.append("delete"),
+            (200, b"{}", "application/json"),
+        )[1],
     )
 
-    client = APIClient()
-    client.credentials(HTTP_AUTHORIZATION=f"Bearer {key.key}")
-    res = client.post(
-        "/simulate/api/rl/v1/ors/delete",
+    res = trainer.post(
+        "/simulate/api/rl/v1/delete",
         HTTP_X_SESSION_ID=str(session.id),
     )
     assert res.status_code == 200
     assert events == ["fetch", "delete"]
     session.refresh_from_db()
-    assert session.log_key == f"rl-logs/{org.id}/{session.id}.jsonl"
+    assert session.log_key == f"rl-logs/{organization.id}/{session.id}.jsonl"
     assert session.log_error_count == 1

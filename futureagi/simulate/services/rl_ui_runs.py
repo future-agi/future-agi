@@ -187,7 +187,9 @@ def _paginate(
 
 
 def target_sessions_qs(
-    target: UiTarget, *, defer_fields: tuple[str, ...] = ("moves", "first_message", "grading")
+    target: UiTarget,
+    *,
+    defer_fields: tuple[str, ...] = ("moves", "first_message", "grading"),
 ):
     """Every RlSession read filters test_evaluation__isnull=True, split='train', and task!=''."""
     base = RlSession.no_workspace_objects.filter(
@@ -597,7 +599,9 @@ def _build_run_entries(
         by_round = _by_round_points(pts)
         round_rows = [r for r in by_round if r["round"] is not None]
         trend_source = round_rows if round_rows else by_round
-        trend = [r["pass_rate"] for r in trend_source[-10:] if r["pass_rate"] is not None]
+        trend = [
+            r["pass_rate"] for r in trend_source[-10:] if r["pass_rate"] is not None
+        ]
 
         held_out_latest = _eval_summary(entry["evals"][0]) if entry["evals"] else None
         entry["attempts"] = attempts

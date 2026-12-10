@@ -27,6 +27,7 @@ def credits_by_event_ids(
     if is_oss():
         return {}
     from ee.usage.models.usage import UsageEventLog
+
     normalized: list[UUID] = []
     for raw in event_ids:
         if not raw:
@@ -83,10 +84,8 @@ def hosted_execution_event_ids(
     """Compute the billable ``event_id`` values emitted for each ``HostedHarnessExecution``."""
     from simulate.models import HostedHarnessAttempt
     from simulate.services import harness_usage
-    from simulate.services.hosted_harness import (
-        PLATFORM_FAILURE_DOMAINS,
-        is_billable_receipt,
-    )
+    from simulate.services.harness_usage import is_billable_receipt
+    from simulate.services.hosted_harness import PLATFORM_FAILURE_DOMAINS
 
     execution_list = list(executions)
     if not execution_list:
@@ -108,9 +107,6 @@ def hosted_execution_event_ids(
             if not item_id or not scenario_key:
                 continue
             if item.get("failure_domain") in PLATFORM_FAILURE_DOMAINS:
-                continue
-            amount = item.get("amount")
-            if amount is not None and amount == 0:
                 continue
             try:
                 event_id = harness_usage.usage_event_id(attempt.id, str(item_id))
