@@ -597,6 +597,7 @@ def test_legacy_lock_without_certify_data_lists_and_uses_redis(
     assert train_key not in tasks_resp.json()["tasks"]
 
     monkeypatch.setattr(rl_sessions, "_start_boot", lambda _sid: None)
+    monkeypatch.setattr(rl_sessions, "_start_tools_discovery", lambda *_a, **_kw: None)
     tools_resp = trainer.get(f"{BASE}/legacy-built/tools")
     assert tools_resp.status_code == 503
     assert tools_resp["X-Backend-State"] == "starting"
