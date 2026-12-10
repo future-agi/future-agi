@@ -6,7 +6,6 @@ import WidgetRenderer from "./WidgetRenderer";
 import { resolveBindings } from "./resolveBindings";
 import useDynamicAnalysis, { runAnalysis } from "./useDynamicAnalysis";
 import useImagineStore, { analysisKey } from "./useImagineStore";
-import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
 
 const DEFAULT_ROW_HEIGHT = 260;
 
@@ -138,11 +137,6 @@ export default function WidgetCanvas({
               },
             }}
           >
-            {widget.contentUnavailable?.length > 0 && (
-              <Box sx={{ flexShrink: 0, px: 1.5, pt: 1 }}>
-                <ContentUnavailableChip sides={widget.contentUnavailable} />
-              </Box>
-            )}
             <WidgetRenderer
               widget={widget}
               traceData={traceData}

@@ -79,11 +79,6 @@ import useErrorLocalizerPoll from "../hooks/useErrorLocalizerPoll";
 import {
   buildAutoCtx,
   buildCompositeCtx,
-  contentUnavailableContextMessage,
-  contentUnavailableRunMessage,
-  findUnavailableMappedVariables,
-  findUnavailableWholeContextSides,
-  mappedPaths,
   resolveMappingFromRow,
 } from "../utils/evalExecution";
 import {
@@ -560,11 +555,6 @@ const TracingTestMode = React.forwardRef(
       allowCustomFieldPath = false,
       taskMapping = false,
       useWorkingCopy = false,
-      // The eval's type (agent / llm / code) and the evaluator its template
-      // runs (config.eval_type_id). An agent or custom code eval reads a
-      // Span row's span_context whole, not only the mapped values.
-      evalType = null,
-      evalTypeId = null,
     },
     ref,
   ) => {
@@ -1812,37 +1802,6 @@ const TracingTestMode = React.forwardRef(
         for (const variable of variables) {
           if (mapping[variable]) scopedMapping[variable] = mapping[variable];
         }
-        // A side marked content_unavailable is only the stored preview:
-        // refuse the run instead of evaluating the preview as content.
-        const unavailableVariables = findUnavailableMappedVariables(
-          scopedMapping,
-          spanDetail,
-          rowFields,
-          currentRow,
-        );
-        if (unavailableVariables.length) {
-          const errMsg = contentUnavailableRunMessage(unavailableVariables);
-          setError(errMsg);
-          onTestResult?.(false, errMsg);
-          return;
-        }
-        // An agent or custom code eval reads the whole span_context: any
-        // side that is only the preview refuses the run, whatever is mapped.
-        // A composite's children are checked by the server.
-        const unavailableSides = isComposite
-          ? []
-          : findUnavailableWholeContextSides({
-              evalTypeId,
-              evalType,
-              rowType,
-              spanDetail,
-            });
-        if (unavailableSides.length) {
-          const errMsg = contentUnavailableContextMessage(unavailableSides);
-          setError(errMsg);
-          onTestResult?.(false, errMsg);
-          return;
-        }
         const evalMapping = resolveMappingFromRow(
           scopedMapping,
           spanDetail,
@@ -1859,10 +1818,6 @@ const TracingTestMode = React.forwardRef(
         const compositeConfig = buildCompositeRuntimeConfig({
           codeParams,
         });
-        // The paths the mapped values came from: the server re-checks only
-        // the sides they read.
-        const paths = rowType === "Session" ? {} : mappedPaths(scopedMapping);
-        if (Object.keys(paths).length) compositeConfig.mapping_paths = paths;
 
         const { data } = isComposite
           ? compositeAdhocConfig
@@ -1901,7 +1856,6 @@ const TracingTestMode = React.forwardRef(
                   ? { params: codeParams }
                   : {}),
               },
-              ...(Object.keys(paths).length ? { mapping_paths: paths } : {}),
               ...autoCtx,
             });
 
@@ -1958,8 +1912,6 @@ const TracingTestMode = React.forwardRef(
       runConfig,
       model,
       useWorkingCopy,
-      evalType,
-      evalTypeId,
     ]);
 
     useImperativeHandle(
@@ -2772,8 +2724,6 @@ TracingTestMode.propTypes = {
   allowCustomFieldPath: PropTypes.bool,
   taskMapping: PropTypes.bool,
   useWorkingCopy: PropTypes.bool,
-  evalType: PropTypes.string,
-  evalTypeId: PropTypes.string,
 };
 
 export default TracingTestMode;

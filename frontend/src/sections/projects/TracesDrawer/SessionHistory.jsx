@@ -18,7 +18,6 @@ const SessionHistory = ({
       traceId: trace.trace_id,
       Human: trace.input,
       AI: trace.output,
-      contentUnavailable: trace.content_unavailable,
       systemMetrics: trace.system_metrics,
       evaluationMetrics: trace.evals_metrics,
       traceData: { traceId: trace.trace_id },
@@ -48,7 +47,6 @@ const SessionHistory = ({
             traceId={interaction.traceId}
             human={interaction.Human}
             ai={interaction.AI}
-            contentUnavailable={interaction.contentUnavailable}
             systemMetrics={interaction.systemMetrics}
             evaluationMetrics={interaction.evaluationMetrics}
             activeSessionId={activeSessionId}

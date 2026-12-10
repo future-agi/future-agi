@@ -20,8 +20,6 @@ import {
 } from "@mui/material";
 import { alpha, keyframes, useTheme } from "@mui/material/styles";
 import { UNITS } from "src/sections/projects/observePopulation";
-import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
-import { knownUnavailableSides } from "src/components/traceDetailDrawer/contentUnavailable";
 import { INSIGHTS_REPLAY_BLOCK_PROPS } from "src/utils/insights-telemetry";
 import { answerText } from "../../instantEvalAnswers";
 import {
@@ -812,12 +810,7 @@ function SquaresPlot({
         modifiers={[{ name: "offset", options: { offset: [0, 8] } }]}
       >
         {hoverItem && (
-          <SquareCard
-            item={hoverItem}
-            question={question}
-            colorOf={colorOf}
-            unit={unit}
-          />
+          <SquareCard item={hoverItem} question={question} colorOf={colorOf} />
         )}
         {hoverColumn && (
           <TipCard>
@@ -1794,12 +1787,8 @@ export default function AskTimeline({
   );
 }
 
-function SquareCard({ item, question, colorOf, unit }) {
+function SquareCard({ item, question, colorOf }) {
   const record = item.record;
-  // The row's excerpt input could not be read in full, so no message is
-  // shown for it: the card says so next to the label.
-  const unreadable =
-    knownUnavailableSides(record.content_unavailable).length > 0;
   const entry = record.answers?.[question?.configId] || {};
   const explanation = String(entry.explanation || "").split(/\n|(?<=\.)\s/)[0];
   const status =
@@ -1822,32 +1811,19 @@ function SquareCard({ item, question, colorOf, unit }) {
       >
         {[timeOf(record.time), record.user_id].filter(Boolean).join(" · ")}
       </Typography>
-      {(record.label || record.excerpt || unreadable) && (
-        <Stack
-          direction="row"
-          alignItems="flex-start"
-          spacing={0.5}
-          sx={{ mt: 0.5 }}
+      {(record.label || record.excerpt) && (
+        <Typography
+          variant="body1"
+          sx={{
+            mt: 0.5,
+            display: "-webkit-box",
+            WebkitLineClamp: 2,
+            WebkitBoxOrient: "vertical",
+            overflow: "hidden",
+          }}
         >
-          <Typography
-            variant="body1"
-            sx={{
-              display: "-webkit-box",
-              WebkitLineClamp: 2,
-              WebkitBoxOrient: "vertical",
-              overflow: "hidden",
-              minWidth: 0,
-            }}
-          >
-            {record.excerpt || record.label}
-          </Typography>
-          <ContentUnavailableChip
-            sides={record.content_unavailable}
-            subject={unit === "users" ? "session" : UNITS[unit]?.noun}
-            compact
-            previewShown={false}
-          />
-        </Stack>
+          {record.excerpt || record.label}
+        </Typography>
       )}
       <Stack direction="row" spacing={0.75} alignItems="center" sx={{ mt: 1 }}>
         {status ? (
@@ -1905,7 +1881,6 @@ SquareCard.propTypes = {
   item: PropTypes.object.isRequired,
   question: PropTypes.object,
   colorOf: PropTypes.func.isRequired,
-  unit: PropTypes.string,
 };
 
 AskTimeline.propTypes = {

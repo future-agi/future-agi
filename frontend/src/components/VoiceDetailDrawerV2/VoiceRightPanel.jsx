@@ -31,8 +31,6 @@ import MessagesView from "./MessagesView";
 import CallDetailsBar from "./CallDetailsBar";
 import ScenarioView from "./ScenarioView";
 import { isEmptyPersona } from "./persona.utils";
-import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
-import { knownUnavailableSides } from "src/components/traceDetailDrawer/contentUnavailable";
 import { passedByEvalId } from "src/components/traceDetail/evalVerdict";
 
 const TABS = {
@@ -356,18 +354,6 @@ const VoiceRightPanel = ({
     );
   }, [data, observationSpan]);
 
-  // Sides of the call's root span that are only the stored preview: their
-  // promoted attribute is absent from Attributes and must not look complete.
-  const unavailableSides = useMemo(
-    () => [
-      ...new Set([
-        ...knownUnavailableSides(observationSpan?.content_unavailable),
-        ...knownUnavailableSides(data?.content_unavailable),
-      ]),
-    ],
-    [observationSpan, data?.content_unavailable],
-  );
-
   return (
     <Stack
       sx={{
@@ -387,12 +373,6 @@ const VoiceRightPanel = ({
         onAction={onAction}
         hiddenActionIds={hiddenActionIds}
       />
-
-      {unavailableSides.length > 0 && (
-        <Box sx={{ flexShrink: 0, px: 1.25, pb: 0.5 }}>
-          <ContentUnavailableChip sides={unavailableSides} subject="call" />
-        </Box>
-      )}
 
       <Stack
         direction="row"
