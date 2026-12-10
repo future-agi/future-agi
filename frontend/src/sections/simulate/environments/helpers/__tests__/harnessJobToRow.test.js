@@ -126,6 +126,15 @@ describe("harnessEnvToRow", () => {
     expect(row.updatedAt).toBe("2026-09-10T09:00:00Z");
   });
 
+  it("maps browser and computer to their agent types", () => {
+    expect(harnessEnvToRow(env({ agent_type: "browser" })).agentType).toBe(
+      "browser",
+    );
+    expect(harnessEnvToRow(env({ agent_type: "computer" })).agentType).toBe(
+      "computer",
+    );
+  });
+
   it("keeps sub-goals, runs and domain null when the backend omits them", () => {
     const row = harnessEnvToRow(env());
     expect(row.subgoals).toBeNull();
