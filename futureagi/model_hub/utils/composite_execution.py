@@ -267,19 +267,15 @@ def _execute_child(
         )
 
     except Exception as e:  # noqa: BLE001
-        from model_hub.views.utils.evals import failed_evaluation_reason
+        from tfc.ee_gates import jev_error_message
 
-        # The judge's text can quote a provider's reply: record the fixed
-        # reason and log only the error class.
-        logger.warning(
-            "Child eval %s failed: %s", child_template.name, type(e).__name__
-        )
+        logger.warning("Child eval %s failed: %s", child_template.name, str(e))
         return CompositeChildResult(
             child_id=str(child_template.id),
             child_name=child_template.name,
             order=link.order,
             status="failed",
-            error=failed_evaluation_reason(e),
+            error=jev_error_message(e) or str(e),
             weight=weight,
         )
 

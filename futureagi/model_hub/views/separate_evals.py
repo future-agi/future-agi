@@ -188,7 +188,6 @@ from tfc.utils.error_codes import get_error_message
 from tfc.utils.evaluation_denials import EvaluationDenied
 from tfc.utils.functions import calculate_eval_average
 from tfc.utils.general_methods import GeneralMethods
-from tfc.utils.safe_traceback import sanitized_exception_traceback
 from tracer.models.custom_eval_config import CustomEvalConfig, InlineEval, ModelChoices
 from tracer.models.external_eval_config import ExternalEvalConfig
 from tracer.models.observation_span import EvalLogger
@@ -7553,10 +7552,9 @@ class TraceEvalView(APIView):
             except Exception as eval_error:
                 from tfc.ee_gates import jev_error_message
 
-                logger.error(
+                logger.exception(
                     "trace_evaluation_execution_failed",
                     error_type=type(eval_error).__name__,
-                    exception_traceback=sanitized_exception_traceback(eval_error),
                 )
                 response = TraceEvalResponse(
                     template_id=str(template_id),
@@ -7571,10 +7569,9 @@ class TraceEvalView(APIView):
             return self._gm.success_response(response.model_dump())
 
         except Exception as exc:
-            logger.error(
+            logger.exception(
                 "trace_evaluation_request_failed",
                 error_type=type(exc).__name__,
-                exception_traceback=sanitized_exception_traceback(exc),
             )
             return self._gm.bad_request("Trace evaluation could not be completed")
 
@@ -8289,20 +8286,18 @@ class EvalPlayGroundAPIView(APIView):
                         "eval_playground_jev_error", code=jev_error.data["code"]
                     )
                     return jev_error
-                logger.error(
+                logger.exception(
                     "eval_playground_execution_failed",
                     error_type=type(exc).__name__,
-                    exception_traceback=sanitized_exception_traceback(exc),
                 )
                 return self._gm.bad_request(
                     "Evaluation could not be completed. Please retry."
                 )
 
         except Exception as exc:
-            logger.error(
+            logger.exception(
                 "eval_playground_request_failed",
                 error_type=type(exc).__name__,
-                exception_traceback=sanitized_exception_traceback(exc),
             )
             return self._gm.bad_request(
                 "Evaluation playground request could not be completed"
@@ -9115,10 +9110,9 @@ class TestEvaluationTemplateAPIView(APIView):
                     "evaluation_template_test_jev_error", code=jev_error.data["code"]
                 )
                 return jev_error
-            logger.error(
+            logger.exception(
                 "evaluation_template_test_failed",
                 error_type=type(exc).__name__,
-                exception_traceback=sanitized_exception_traceback(exc),
             )
             return self._gm.bad_request(
                 "Evaluation template test could not be completed"

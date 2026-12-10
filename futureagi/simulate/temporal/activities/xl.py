@@ -56,7 +56,6 @@ from simulate.utils.verdicts import has_stored_verdict, store_eval_row
 from tfc.constants.api_calls import FIX_CHECK_RUN_EVAL_SOURCE
 from tfc.utils.case import to_camel_case, to_snake_case
 from tfc.utils.evaluation_denials import EvaluationDenied
-from tfc.utils.safe_traceback import sanitized_exception_traceback
 from tfc.utils.storage_client import server_reachable_url
 
 logger = structlog.get_logger(__name__)
@@ -832,8 +831,9 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
     from model_hub.models.choices import StatusType
     from model_hub.models.develop_dataset import Cell, Column
     from model_hub.tasks.user_evaluation import trigger_error_localization_for_simulate
-    from model_hub.views.utils.evals import failed_evaluation_reason, run_eval_func
+    from model_hub.views.utils.evals import run_eval_func
     from simulate.models import Scenarios
+    from tfc.utils.error_codes import get_specific_error_message
 
     try:
         close_old_connections()
@@ -1159,19 +1159,13 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
         record_evaluation_denial(call_execution, eval_config, denial)
         raise
     except Exception as e:
-        # The judge's text can quote a provider's reply: log the class only.
-        logger.error(
-            "simulate_evaluation_failed",
-            eval_config_id=str(eval_config.id),
-            error_type=type(e).__name__,
-            exception_traceback=sanitized_exception_traceback(e),
-        )
+        logger.error(f"Error running evaluation {eval_config.id}: {str(e)}")
 
         if not call_execution.eval_outputs:
             call_execution.eval_outputs = {}
 
         error_result = {
-            "reason": failed_evaluation_reason(e),
+            "reason": get_specific_error_message(e),
             "error": "error",
             "name": eval_config.name,
             "timestamp": timezone.now().isoformat(),
@@ -1412,13 +1406,8 @@ def _run_evaluations_standalone(
             except EvaluationDenied as denial:
                 logger.warning("simulation_evaluation_denied", code=denial.code)
             except Exception as e:
-                # The judge's text can quote a provider's reply: log the class only.
-                logger.error(
-                    "simulate_evaluation_loop_failed",
-                    eval_config_id=str(eval_config.id),
-                    error_type=type(e).__name__,
-                    exception_traceback=sanitized_exception_traceback(e),
-                )
+                logger.error(f"Error running evaluation {eval_config.id}: {str(e)}")
+                traceback.print_exc()
 
         # Check completion — sets call_metadata.eval_completed = True
         _check_eval_completion(
@@ -1632,7 +1621,7 @@ def _run_tool_evaluation_standalone(call_execution, test_execution):
     from sdk.utils.helpers import _get_api_call_type
     from simulate.models import AgentDefinition
     from tfc.constants.api_calls import APICallStatusChoices
-    from model_hub.views.utils.evals import failed_evaluation_reason
+    from tfc.utils.error_codes import get_specific_error_message
     from tracer.models.observability_provider import ProviderChoices
 
     try:
@@ -2008,19 +1997,16 @@ def _run_tool_evaluation_standalone(call_execution, test_execution):
 
             except Exception as e:
                 logger.error(
-                    "simulate_tool_evaluation_failed",
-                    call_execution_id=str(call_execution.id),
-                    tool_call_index=idx + 1,
-                    error_type=type(e).__name__,
-                    exception_traceback=sanitized_exception_traceback(e),
+                    f"Error evaluating tool call #{idx + 1} for call {call_execution.id}: {str(e)}"
                 )
+                traceback.print_exc()
 
                 if idx in tool_eval_ids_map:
                     tool_eval_id = tool_eval_ids_map[idx]["tool_eval_id"]
                     tool_name = tool_eval_ids_map[idx]["tool_name"]
                     call_execution.tool_outputs[tool_eval_id] = {
                         "value": "",
-                        "reason": failed_evaluation_reason(e),
+                        "reason": get_specific_error_message(str(e)),
                         "type": EvalOutputType.PASS_FAIL.value,
                         "name": f"{tool_name} #{idx + 1}",
                         "error": True,
