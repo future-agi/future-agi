@@ -1245,7 +1245,10 @@ class TestResendAccountIdentity:
             response = client.post(
                 INVITE_RESEND_URL, {"invite_id": str(invite.pk)}, format="json"
             )
-            build_link.assert_called_once_with(account)
+            build_link.assert_called_once()
+            # The link is the one bound to this offer.
+            assert build_link.call_args.args == (account,)
+            assert build_link.call_args.kwargs["offer"] == invite
             mail.assert_not_called()
 
         assert response.status_code == status.HTTP_200_OK
@@ -1289,7 +1292,10 @@ class TestResendAccountIdentity:
         assert response.status_code == status.HTTP_200_OK, response.content
         self.assert_recipient(mail, mixed)
         assert response.json()["result"]["invites"] == [
-            {"email": mixed.email, "invite_link": mail.call_args.args[2]["invite_link"]}
+            {
+                "email": mixed.email.lower(),
+                "invite_link": mail.call_args.args[2]["invite_link"],
+            }
         ]
         selected.refresh_from_db()
         other.refresh_from_db()
@@ -1538,7 +1544,7 @@ class TestResendAccountIdentity:
             owner_client, [member.email], Level.VIEWER, _member_access(default_ws)
         )
         assert response.status_code == status.HTTP_200_OK, response.content
-        assert response.json()["result"]["already_members"] == [member.email]
+        assert response.json()["result"]["already_members"] == [member.email.lower()]
         assert WorkspaceMembership._base_manager.filter(
             user=member, workspace=default_ws, is_active=True
         ).exists()
@@ -1728,6 +1734,173 @@ class TestResendAccountIdentity:
         assert selected.invited_by == admin
         assert sibling.workspace_access == _member_access(second_ws)
         assert sibling.invited_by == owner
+
+    @staticmethod
+    def _bound_offer(org, owner, default_ws, account):
+        OrganizationMembership.all_objects.create(
+            user=account,
+            organization=org,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            is_active=False,
+        )
+        offer = _pending_invite(org, owner, default_ws, account.email)
+        OrganizationInvite.objects.filter(pk=offer.pk).update(accepted_by=account)
+        return offer
+
+    @staticmethod
+    def _assert_untouched(org, offer, account):
+        offer.refresh_from_db()
+        assert (offer.status, offer.accepted_by_id) == (
+            InviteStatus.PENDING,
+            account.pk,
+        )
+        assert OrganizationMembership.all_objects.filter(
+            user=account, organization=org, deleted=False
+        ).exists()
+
+    def test_remove_cancels_only_the_removed_accounts_offer(
+        self, pending_account, owner_client, org, owner, default_ws
+    ):
+        first = pending_account("Reader@example.com")
+        second = pending_account("reader@example.com")
+        own = self._bound_offer(org, owner, default_ws, first)
+        sibling = self._bound_offer(org, owner, default_ws, second)
+
+        response = owner_client.delete(
+            MEMBER_REMOVE_URL, {"user_id": str(first.id)}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        own.refresh_from_db()
+        assert own.status == InviteStatus.CANCELLED
+        assert not OrganizationMembership.all_objects.filter(
+            user=first, organization=org, deleted=False
+        ).exists()
+        self._assert_untouched(org, sibling, second)
+
+    def test_reactivate_cancels_only_the_reactivated_accounts_offer(
+        self, pending_account, owner_client, org, owner, default_ws
+    ):
+        former = _make_user(org, "Reader@example.com", "Member", Level.MEMBER)
+        sibling_account = pending_account("reader@example.com")
+        _deactivate_by_org(owner_client, former)
+        own = _pending_invite(org, owner, default_ws, former.email)
+        OrganizationInvite.objects.filter(pk=own.pk).update(accepted_by=former)
+        sibling = self._bound_offer(org, owner, default_ws, sibling_account)
+
+        response = _reactivate(owner_client, former)
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        former.refresh_from_db()
+        assert former.is_active is True
+        own.refresh_from_db()
+        assert own.status == InviteStatus.CANCELLED
+        self._assert_untouched(org, sibling, sibling_account)
+
+    def test_cancel_acts_only_on_the_targeted_accounts_offer(
+        self, pending_account, owner_client, org, owner, default_ws
+    ):
+        first = pending_account("Reader@example.com")
+        second = pending_account("reader@example.com")
+        own = self._bound_offer(org, owner, default_ws, first)
+        sibling = self._bound_offer(org, owner, default_ws, second)
+
+        response = owner_client.delete(
+            INVITE_CANCEL_URL, {"invite_id": str(own.id)}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        own.refresh_from_db()
+        assert own.status == InviteStatus.CANCELLED
+        assert not OrganizationMembership.all_objects.filter(
+            user=first, organization=org, deleted=False
+        ).exists()
+        self._assert_untouched(org, sibling, second)
+
+    def _workspace_admin(self, org, default_ws):
+        admin = _make_user(org, "manager@example.com", "Viewer", Level.VIEWER)
+        WorkspaceMembership.no_workspace_objects.create(
+            user=admin,
+            workspace=default_ws,
+            organization_membership=OrganizationMembership.all_objects.get(user=admin),
+            level=Level.WORKSPACE_ADMIN,
+            role=OrganizationRoles.WORKSPACE_ADMIN,
+            is_active=True,
+        )
+        return admin
+
+    def test_sibling_offer_does_not_make_a_removed_account_wait(
+        self, pending_account, org, owner, default_ws
+    ):
+        admin = self._workspace_admin(org, default_ws)
+        removed = _make_user(org, "Reader@example.com", "Member", Level.MEMBER)
+        OrganizationMembership.all_objects.filter(
+            user=removed, organization=org
+        ).update(is_active=False)
+        sibling = pending_account("reader@example.com")
+        offer = _pending_invite(org, owner, default_ws, sibling.email)
+        OrganizationInvite.objects.filter(pk=offer.pk).update(
+            level=Level.VIEWER, accepted_by=sibling
+        )
+        client = _make_client(admin, default_ws)
+        try:
+            with (
+                patch("accounts.utils.email_helper") as mail,
+                TestCase.captureOnCommitCallbacks(execute=True),
+            ):
+                response = _invite_user(client, [removed.email], Level.VIEWER)
+        finally:
+            client.stop_workspace_injection()
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+        assert get_error_message("INVITE_MEMBERSHIP_REMOVED") in str(response.json())
+        mail.assert_not_called()
+        membership = OrganizationMembership.all_objects.get(
+            user=removed, organization=org
+        )
+        assert membership.is_active is False
+        offer.refresh_from_db()
+        assert (offer.status, offer.accepted_by_id) == (
+            InviteStatus.PENDING,
+            sibling.pk,
+        )
+
+    def test_own_offer_keeps_a_waiting_account_invitable_below_admin(
+        self, pending_account, org, owner, default_ws
+    ):
+        admin = self._workspace_admin(org, default_ws)
+        waiting = pending_account("Reader@example.com")
+        sibling = pending_account("reader@example.com")
+        OrganizationMembership.all_objects.create(
+            user=waiting,
+            organization=org,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            is_active=False,
+        )
+        own = _pending_invite(org, owner, default_ws, waiting.email)
+        other = _pending_invite(org, owner, default_ws, sibling.email)
+        OrganizationInvite.objects.filter(pk=own.pk).update(
+            level=Level.VIEWER, accepted_by=waiting
+        )
+        OrganizationInvite.objects.filter(pk=other.pk).update(
+            level=Level.VIEWER, accepted_by=sibling
+        )
+        client = _make_client(admin, default_ws)
+        try:
+            with (
+                patch("accounts.utils.email_helper") as mail,
+                TestCase.captureOnCommitCallbacks(execute=True),
+            ):
+                response = _invite_user(client, [waiting.email], Level.VIEWER)
+        finally:
+            client.stop_workspace_injection()
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        self.assert_recipient(mail, waiting)
+        own.refresh_from_db()
+        assert own.invited_by == admin
 
     def test_batches_write_in_offer_order_and_answer_in_request_order(
         self, pending_account, owner_client, org, owner, default_ws
@@ -1965,7 +2138,7 @@ class TestResendAccountIdentity:
             assert offer.level == Level.MEMBER
         else:
             assert response.status_code == status.HTTP_200_OK, response.content
-            assert response.json()["result"]["invited"] == [account.email]
+            assert response.json()["result"]["invited"] == [address.lower()]
             self.assert_recipient(mail, account)
             assert offer.level == Level.VIEWER
             assert User.objects.filter(email__iexact=address).count() == 1

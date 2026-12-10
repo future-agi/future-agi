@@ -538,12 +538,10 @@ def removed_membership_refusal(user, organization, email):
     # any other inactive row was removed or deactivated, whatever invite was
     # left open. The invite must also be one that can still be accepted.
     if live_membership is not None and not user.is_active and not user.ever_activated:
+        # Only offers addressed to this account count, not another account's
+        # offer for a differently cased spelling of the address.
         pending_invites = list(
-            OrganizationInvite.objects.filter(
-                organization=organization,
-                target_email__iexact=email,
-                status=InviteStatus.PENDING,
-            )
+            OrganizationInvite.pending_for(user).filter(organization=organization)
         )
         if any(not invite.is_expired for invite in pending_invites):
             return None

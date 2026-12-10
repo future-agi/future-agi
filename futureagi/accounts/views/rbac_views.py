@@ -88,6 +88,27 @@ logger = structlog.get_logger(__name__)
 # =====================================================================
 
 
+def _offers_for_account(account, organization):
+    """The pending offers in ``organization`` that belong to ``account``."""
+    return OrganizationInvite.objects.filter(
+        pk__in=OrganizationInvite.pending_for(account)
+        .filter(organization=organization)
+        .values("pk")
+    )
+
+
+def _account_of_offer(invite):
+    """The account an offer belongs to: the bound recipient, else the sole
+    account whose address matches the offer's address."""
+    if invite.accepted_by_id is not None:
+        return User.objects.filter(pk=invite.accepted_by_id).first()
+    exact = User.objects.filter(email=invite.target_email).first()
+    if exact is not None:
+        return exact
+    matches = list(User.objects.filter(email__iexact=invite.target_email)[:2])
+    return matches[0] if len(matches) == 1 else None
+
+
 def _cancel_pending_invites(pending_invites, user_id):
     """Cancel invites a deactivated account can no longer accept, and return
     how many were cancelled."""
@@ -277,11 +298,11 @@ def _membership_removed(account, organization, email):
     ).exists()
     if not waiting_row:
         return True
-    return not OrganizationInvite.objects.filter(
-        organization=organization,
-        target_email__iexact=email,
-        status=InviteStatus.PENDING,
-    ).exists()
+    return (
+        not OrganizationInvite.pending_for(account)
+        .filter(organization=organization)
+        .exists()
+    )
 
 
 def _still_a_member(organization, account):
@@ -450,7 +471,9 @@ class InviteCreateAPIView(APIView):
             if key not in outcomes:
                 continue
             message, already_member = outcomes[key]
-            email = message.account.email
+            # The answer names the submitted address, lowercased, whatever
+            # spelling the account stores.
+            email = targets[key][0].lower()
             if already_member:
                 result.setdefault("already_members", []).append(email)
             else:
@@ -835,7 +858,9 @@ class InviteResendAPIView(APIView):
                     invite.level = new_org_level
                     invite.save(update_fields=["level"])
                 invite.refresh_expiration()
-                send_invite_email(invite.target_email, organization, request.user)
+                send_invite_email(
+                    invite.target_email, organization, request.user, offer=invite
+                )
         except InviteAddressRefused as exc:
             return gm.bad_request(exc)
 
@@ -913,8 +938,8 @@ class InviteCancelAPIView(APIView):
         # memberships here when this organization turned it off or is its own
         # organization, so Reactivate can still restore them. Otherwise its
         # membership here was still waiting on this invite and goes with it.
-        try:
-            user = User.objects.get(email__iexact=invite.target_email)
+        user = _account_of_offer(invite)
+        if user is not None:
             if not user.is_active and not user.ever_activated:
                 now = timezone.now()
                 # Use _base_manager to bypass soft-delete and workspace filtering
@@ -938,8 +963,6 @@ class InviteCancelAPIView(APIView):
                 ).update(deleted=True, deleted_at=timezone.now())
             elif user.deactivation_source != str(organization.id):
                 _drop_waiting_membership(user, organization)
-        except User.DoesNotExist:
-            pass
 
         log_audit(
             organization=organization,
@@ -1415,11 +1438,7 @@ class MemberRemoveAPIView(APIView):
             was_active = target_membership.is_active
             target_user = User.objects.filter(id=user_id).first()
             pending_invites = (
-                OrganizationInvite.objects.filter(
-                    organization=organization,
-                    target_email__iexact=target_user.email,
-                    status=InviteStatus.PENDING,
-                )
+                _offers_for_account(target_user, organization)
                 if target_user
                 else OrganizationInvite.objects.none()
             )
@@ -1650,11 +1669,7 @@ class MemberReactivateAPIView(APIView):
             target_user = locked_users.filter(id=user_id).first()
             restores_account = False
             if target_user:
-                pending_invites = OrganizationInvite.objects.filter(
-                    organization=organization,
-                    target_email__iexact=target_user.email,
-                    status=InviteStatus.PENDING,
-                )
+                pending_invites = _offers_for_account(target_user, organization)
                 # A membership still waiting on an invite becomes active only
                 # when the user accepts it.
                 may_still_accept = (
