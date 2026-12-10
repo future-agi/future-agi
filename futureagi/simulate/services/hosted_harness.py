@@ -1036,6 +1036,11 @@ def create_selected_harness_run(
                 "suite_version",
                 "assembled_bundle",
             ]
+        from simulate.services.harness_releases import world_cache_value
+
+        # The copied release samples keep their REAL marker through the save.
+        copied_outputs = child.stage_outputs
+        child.stage_outputs = world_cache_value(copied_outputs)
         child.save(
             update_fields=[
                 "payload",
@@ -1051,6 +1056,7 @@ def create_selected_harness_run(
                 *pin_fields,
             ]
         )
+        child.stage_outputs = copied_outputs
         if reproduce_import is not None:
             from simulate.models import EvidenceReproduceRun
 

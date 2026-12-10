@@ -1038,6 +1038,7 @@ def serialize_job(
         from simulate.services.harness_releases import (
             bounded_cached_world,
             composition_stage_outputs,
+            numeric_sample_cell_dropped,
             world_cache_value,
         )
 
@@ -1052,9 +1053,22 @@ def serialize_job(
             if not stage_outputs:
                 stage_outputs = composition_stage_outputs(job, cache=True)
             elif trimmed or stage_outputs != cached:
-                HostedHarnessJob.no_workspace_objects.filter(
-                    id=job.id, updated_at=job.updated_at
-                ).update(stage_outputs=world_cache_value(stage_outputs))
+                stored = None
+                if trimmed:
+                    stored = (
+                        HostedHarnessJob.no_workspace_objects.filter(id=job.id)
+                        .values_list("stage_outputs", flat=True)
+                        .first()
+                    )
+                if numeric_sample_cell_dropped(stored, stage_outputs):
+                    # The cache was written without the REAL marker and the
+                    # projection nulled a valid number; rebuild from the sealed
+                    # world rather than writing the nulls back.
+                    stage_outputs = composition_stage_outputs(job, cache=True)
+                else:
+                    HostedHarnessJob.no_workspace_objects.filter(
+                        id=job.id, updated_at=job.updated_at
+                    ).update(stage_outputs=world_cache_value(stage_outputs))
     # Scenarios — bounded to job.scenario_count.
     scenario_regs = list(
         HostedHarnessScenario.no_workspace_objects.filter(job=job).order_by(

@@ -372,6 +372,45 @@ def test_completed_composition_preserves_numeric_samples_on_cache_read(
 
 
 @pytest.mark.django_db
+def test_cached_read_reloads_a_real_that_an_unmarked_cache_would_null(
+    user, workspace, tmp_path, monkeypatch
+):
+    path = tmp_path / "world.sqlite"
+    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
+        connection.execute("CREATE TABLE numbers (n)")
+        connection.execute("INSERT INTO numbers VALUES (1e16)")
+    job = _completed_composition(user, workspace, path.read_bytes(), monkeypatch)
+    request = SimpleNamespace(organization=job.organization, workspace=job.workspace)
+    provider = HostedHarnessProvider()
+    # The REAL token (5 bytes) fits exactly; the unmarked integer (17) does not.
+    monkeypatch.setattr(
+        harness_releases, "_WORLD_SAMPLE_BYTES", len(json.dumps([[1e16]]))
+    )
+
+    def read_sample():
+        response = provider.retrieve(request, job.pk)
+        assert response.status_code == 200
+        (table,) = response.data["stage_outputs"][1]["data"]["tables"]
+        return table["sample"]
+
+    assert read_sample() == [[1e16]]
+    job.refresh_from_db(fields=["stage_outputs"])
+    legacy = job.stage_outputs
+    legacy[1]["data"]["tables"][0]["sample"] = [[10**16]]
+    HostedHarnessJob.no_workspace_objects.filter(pk=job.pk).update(
+        stage_outputs=legacy
+    )
+
+    sample = read_sample()
+    assert sample == [[1e16]]
+    assert isinstance(sample[0][0], float)
+    job.refresh_from_db(fields=["stage_outputs"])
+    stored = job.stage_outputs[1]["data"]["tables"][0]["sample"]
+    assert stored == [[1e16]]
+    assert isinstance(stored[0][0], float)
+
+
+@pytest.mark.django_db
 def test_composition_caches_readable_cells_beside_undecodable_text(
     user, workspace, tmp_path, monkeypatch
 ):
@@ -502,6 +541,46 @@ def test_only_fitting_generated_text_crosses_the_world_cursor(tmp_path, monkeypa
     assert table["rows"] == 2
     assert table["sample"] == [[label, label.lower(), None]]
     assert observed == [label, label.lower()]
+
+
+@pytest.mark.parametrize("encoding", ["UTF-8", "UTF-16le", "UTF-16be"])
+def test_text_that_grows_when_escaped_does_not_cross_the_world_cursor(
+    tmp_path, monkeypatch, encoding
+):
+    quotes = '"' * 80  # 80 bytes stored, 160 once JSON-escaped
+    wide = "é" * 70  # 70 characters, 420 bytes once JSON-escaped
+    path = tmp_path / "world.sqlite"
+    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
+        connection.execute(f"PRAGMA encoding = '{encoding}'")
+        connection.execute("CREATE TABLE items (a TEXT, b TEXT, c TEXT)")
+        connection.execute("INSERT INTO items VALUES (?, ?, 'ok')", (quotes, wide))
+
+    piece = 16
+    monkeypatch.setattr(harness_releases, "_WORLD_SAMPLE_PIECE", piece)
+    monkeypatch.setattr(harness_releases, "_WORLD_SAMPLE_BYTES", 160)
+    observed = []
+
+    def observe(_cursor, row):
+        observed.extend(
+            cell for cell in row if isinstance(cell, str) and set(cell) <= {'"', "é"}
+        )
+        return row
+
+    connect = sqlite3.connect
+
+    def observed_connect(*args, **kwargs):
+        connection = connect(*args, **kwargs)
+        connection.row_factory = observe
+        return connection
+
+    monkeypatch.setattr(sqlite3, "connect", observed_connect)
+    (table,) = _world_tables(path.read_bytes())
+    assert table["sample"] == [[None, None, "ok"]]
+    # The quotation marks are ruled out by the stored size alone; the wide text
+    # may cross only in pieces, never whole.
+    assert quotes not in observed
+    assert wide not in observed
+    assert all(len(cell) <= piece for cell in observed)
 
 
 def test_world_preview_bounds_total_sample_bytes(tmp_path, monkeypatch):

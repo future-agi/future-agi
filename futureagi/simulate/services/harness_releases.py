@@ -2403,6 +2403,9 @@ def _world_sample_source(connection: sqlite3.Connection, table: str) -> str:
     return f"{table} NOT INDEXED"
 
 
+_WORLD_SAMPLE_PIECE = 4096
+
+
 def _world_sample_cell(
     connection: sqlite3.Connection,
     source: str,
@@ -2416,21 +2419,56 @@ def _world_sample_cell(
     text_factory = connection.text_factory
     connection.text_factory = _decode_sample_text
     try:
-        # Each byte (UTF-8) or code unit (UTF-16) needs at least one byte
-        # inside the ASCII JSON string. Numbers are sized by their JSON text.
-        (value,) = connection.execute(
-            f"SELECT CASE typeof({field}) WHEN 'blob' THEN NULL "  # noqa: S608
-            f"WHEN 'text' THEN CASE WHEN length(CAST({field} AS BLOB)) <= ? "
-            f"THEN {field} END ELSE {field} END FROM {source} LIMIT 1 OFFSET ?",
-            ((budget - 2) * text_unit_bytes, offset),
+        # Numbers are sized by their JSON text. Text is only read in pieces
+        # once its stored size could fit, so no oversized string crosses.
+        kind, stored_bytes, quoted_chars, value = connection.execute(
+            f"SELECT typeof({field}), "  # noqa: S608
+            f"CASE typeof({field}) WHEN 'text' THEN length(CAST({field} AS BLOB)) END, "
+            # Each quotation mark or backslash costs a second byte once escaped.
+            f"CASE typeof({field}) WHEN 'text' THEN length({field}) - "
+            f"length(replace(replace({field}, '\"', ''), '\\', '')) END, "
+            f"CASE WHEN typeof({field}) IN ('text', 'blob') THEN NULL "
+            f"ELSE {field} END FROM {source} LIMIT 1 OFFSET ?",
+            (offset,),
         ).fetchone()
+        if kind != "text":
+            return value
+        # Each byte (UTF-8) or code unit (UTF-16) needs at least one byte
+        # inside the ASCII JSON string.
+        if (
+            stored_bytes > (budget - 2) * text_unit_bytes
+            or stored_bytes // text_unit_bytes + quoted_chars > budget - 2
+        ):
+            return None
+        pieces: list[str] = []
+        escaped = 0
+        for start in range(1, stored_bytes + 1, _WORLD_SAMPLE_PIECE):
+            (piece,) = connection.execute(
+                f"SELECT substr({field}, ?, ?) FROM {source} LIMIT 1 OFFSET ?",  # noqa: S608
+                (start, _WORLD_SAMPLE_PIECE, offset),
+            ).fetchone()
+            if piece is None:
+                return None
+            # JSON escaping can grow a piece; stop as soon as the text cannot fit.
+            escaped += len(json.dumps(piece)) - 2
+            if escaped > budget - 2:
+                return None
+            pieces.append(piece)
+            if not piece:
+                break
     except sqlite3.DataError as exc:
         if exc.sqlite_errorcode != sqlite3.SQLITE_TOOBIG:
             raise
         return None
     finally:
         connection.text_factory = text_factory
-    return value
+    text = "".join(pieces)
+    try:
+        encoded = text.encode("utf-8" if text_unit_bytes == 1 else "utf-16-le")
+    except UnicodeEncodeError:
+        return None
+    # A piece read stops at an embedded NUL; a short read is not the stored text.
+    return text if len(encoded) == stored_bytes else None
 
 
 def _sample_scalar(value: Any, budget: int) -> tuple[Any, int]:
@@ -2671,6 +2709,39 @@ def bounded_cached_world(output: dict[str, Any]) -> dict[str, Any]:
                 entry = {**table, "sample": sample}
         bounded.append(entry)
     return {**output, "data": {**data, "tables": bounded}}
+
+
+def _sample_rows(output: Any) -> list[list[Any]]:
+    """Each table's sample rows in a stage output."""
+    data = output.get("data") if isinstance(output, dict) else None
+    tables = data.get("tables") if isinstance(data, dict) else None
+    result: list[list[Any]] = []
+    for table in tables if isinstance(tables, list) else []:
+        sample = table.get("sample") if isinstance(table, dict) else None
+        result.append(sample if isinstance(sample, list) else [])
+    return result
+
+
+def numeric_sample_cell_dropped(stored: Any, projected: Any) -> bool:
+    """Whether a projection replaced a stored numeric sample cell with null.
+
+    A cache written without the REAL marker prices a large REAL as an integer, so
+    a projection can drop a number the sealed world still holds.
+    """
+    for before, after in zip(stored or [], projected or [], strict=False):
+        old_tables, new_tables = _sample_rows(before), _sample_rows(after)
+        for old_rows, new_rows in zip(old_tables, new_tables, strict=False):
+            for old_row, new_row in zip(old_rows, new_rows, strict=False):
+                if not isinstance(old_row, list) or not isinstance(new_row, list):
+                    continue
+                for old, new in zip(old_row, new_row, strict=False):
+                    if (
+                        new is None
+                        and isinstance(old, (int, float))
+                        and not isinstance(old, bool)
+                    ):
+                        return True
+    return False
 
 
 def _world_tables(world: bytes) -> list[dict[str, Any]]:

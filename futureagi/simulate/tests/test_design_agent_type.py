@@ -113,6 +113,46 @@ def test_complete_design_records_the_approved_type(
     assert finished.payload["metadata"]["design"]["modality"] == after
 
 
+@pytest.mark.django_db
+def test_complete_design_keeps_real_and_integer_samples_apart(
+    organization, tmp_path, monkeypatch
+):
+    job = _design_job(organization, "done-numbers", None)
+    attempt = SimpleNamespace(
+        id=uuid4(), job_id=job.id, attempt_number=job.current_attempt_number
+    )
+    (tmp_path / "result.json").write_text(
+        json.dumps({"status": "completed", "attempt_id": str(attempt.id)})
+    )
+    sample = [[1e16, 10**16, 1e300, "1e+16"]]
+    world = [
+        {
+            "kind": "environment",
+            "title": "World",
+            "data": {"tables": [{"name": "n", "sample": sample}]},
+        }
+    ]
+    environment = SimpleNamespace(id=uuid4(), digest="d", name="e")
+    suite = SimpleNamespace(id=uuid4(), digest="d", name="s", personas=[1])
+    monkeypatch.setattr(
+        designs, "register_release", lambda *a, **k: (environment, suite)
+    )
+    monkeypatch.setattr(designs, "_expected_design", lambda *a: None)
+    monkeypatch.setattr(designs, "design_world_outputs", lambda *a: world)
+    monkeypatch.setattr(
+        designs.HarnessEnvironmentRelease.no_workspace_objects,
+        "select_related",
+        lambda *a: SimpleNamespace(get=lambda **k: None),
+    )
+    finished = designs.complete_design(attempt, tmp_path)
+    # The caller keeps the Python values it passed in, not the cache encoding.
+    assert finished.stage_outputs[-1]["data"]["tables"][0]["sample"] == sample
+    finished.refresh_from_db()
+    (stored,) = finished.stage_outputs[-1]["data"]["tables"][0]["sample"]
+    assert stored == sample[0]
+    assert [type(cell) for cell in stored] == [float, int, float, str]
+
+
 WAV = b"RIFF\x24\x00\x00\x00WAVEfmt "
 MP3_ID3 = b"ID3\x04\x00\x00\x00\x00\x00\x00"
 MP3_FRAME = b"\xff\xfb\x90\x00" + b"\x00" * 8
