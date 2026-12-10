@@ -206,3 +206,43 @@ describe("TrialChart", () => {
     expect(lead).not.toHaveTextContent(/[▲▼]/);
   });
 });
+
+describe("queue banner in FixSteps", () => {
+  it("renders queue rank, reason, and estimated wait for queued epochs", () => {
+    const queued = byId("fix-queued");
+    queued.queue = {
+      position: 1,
+      ahead: 0,
+      reason: "platform_capacity",
+      estimated_wait_seconds: 900,
+    };
+    renderView(queued);
+    const banner = screen.getByTestId("epoch-queue-banner");
+    expect(banner).toHaveTextContent("Next in line");
+    expect(banner).toHaveTextContent("Waiting for platform capacity.");
+    expect(screen.getByTestId("epoch-queue-wait")).toHaveTextContent(
+      "Est. ~15 min wait",
+    );
+  });
+
+  it("renders org_limit queue copy and hides banner when running", () => {
+    const queued = byId("fix-queued");
+    queued.queue = {
+      position: 2,
+      ahead: 1,
+      reason: "org_limit",
+      estimated_wait_seconds: null,
+    };
+    const { unmount } = renderView(queued);
+    const banner = screen.getByTestId("epoch-queue-banner");
+    expect(banner).toHaveTextContent("Queued · #2 in line");
+    expect(banner).toHaveTextContent(
+      "Waiting for one of your running epochs to finish.",
+    );
+    expect(screen.queryByTestId("epoch-queue-wait")).toBeNull();
+    unmount();
+
+    renderView(byId("fix-search"));
+    expect(screen.queryByTestId("epoch-queue-banner")).toBeNull();
+  });
+});

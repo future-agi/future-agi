@@ -127,6 +127,9 @@ export function epochLabel(status) {
   const key = epochKey(status);
   if (!key) return null;
   if (PRE_LAUNCH[key]) return PRE_LAUNCH[key];
+  if (key === "queued" && status.epoch?.queue?.position != null) {
+    return `Queued (#${status.epoch.queue.position} in line)`;
+  }
   return STATE_LABEL[key] || key;
 }
 
@@ -207,8 +210,15 @@ function failedText(fix) {
 function epochText(fix) {
   const name = fixName(fix);
   switch (fix.state) {
-    case "queued":
+    case "queued": {
+      if (fix.queue?.reason === "org_limit") {
+        return `${name} is queued behind your running epochs.`;
+      }
+      if (fix.queue?.reason === "platform_capacity") {
+        return `${name} is queued for platform capacity.`;
+      }
       return `${name} is queued.`;
+    }
     case "running":
       return STAGE_PHRASE[stageOf(fix)]
         ? `${name} is ${STAGE_PHRASE[stageOf(fix)]}.`

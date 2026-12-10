@@ -488,6 +488,9 @@ def _resolve_resource(link):
         if link.resource_type == "trace":
             from tracer.services.clickhouse.v2 import get_reader
             from tracer.services.clickhouse.v2.span_reader import CHSpanReader
+            from tracer.services.simulation_recordings import (
+                recording_resource_marks,
+            )
 
             trace_id = str(uuid.UUID(str(link.resource_id)))
             project_id = _get_shared_trace_project_id(
@@ -504,12 +507,21 @@ def _resolve_resource(link):
             with get_reader() as reader:
                 ch_spans = reader.list_by_trace(trace_id, project_id=project_id)
             spans_data = [CHSpanReader.to_django_dict(s) for s in ch_spans]
+            # The mark and run fields of each span's resource attributes, in
+            # the order of ``spans_data``: gate input only, never served.
+            span_resources = [
+                recording_resource_marks(getattr(s, "resource_attrs", None))
+                for s in ch_spans
+            ]
             # The Postgres trace row, read before the gate: its own metadata
             # may link the call too, as the trace detail reads it.
             trace_row = _shared_trace_row(trace_id, project_id)
             # Before the header reads the root span: as the trace detail does.
             recording_urls = _withhold_shared_trace_recordings(
-                link.organization, spans_data, trace_row
+                link.organization,
+                spans_data,
+                trace_row,
+                span_resources=span_resources,
             )
 
             # Build tree structure (parent→children)
@@ -804,7 +816,9 @@ def _get_shared_trace_project_id(resource_id, organization, workspace):
     return live_projects.pop() if len(live_projects) == 1 else None
 
 
-def _withhold_shared_trace_recordings(organization, spans_data, trace_row=None):
+def _withhold_shared_trace_recordings(
+    organization, spans_data, trace_row=None, span_resources=()
+):
     """Serve a shared trace's spans without recordings where its run keeps none.
 
     As the trace detail serves them: where any span, or the metadata of the
@@ -814,7 +828,10 @@ def _withhold_shared_trace_recordings(organization, spans_data, trace_row=None):
     (``withhold_trace_spans``), whoever opens the link, the linked calls'
     own recording URLs included, and with no URL at all, whether or not the
     links resolve. A span's link is read by the resolver every surface
-    shares, its metadata included. Where the link's organization is unknown
+    shares, its metadata included, and the simulation mark and run
+    references held only in its resource attributes are read from
+    ``span_resources`` (in the order of ``spans_data``), which is never
+    served. Where the link's organization is unknown
     no link can be checked there, so every span is served without
     recordings and with no URL at all. Changes the spans in place. Returns
     the recording URLs left out, or ``None`` when nothing is withheld.
@@ -828,12 +845,21 @@ def _withhold_shared_trace_recordings(organization, spans_data, trace_row=None):
         return withhold_trace_spans(spans_data, every_url=True)
     span_attributes = [span.get("span_attributes") for span in spans_data]
     span_metadata = [span.get("metadata") for span in spans_data]
+    resources = (list(span_resources or ()) + [None] * len(spans_data))[
+        : len(spans_data)
+    ]
     if trace_row is not None:
         # The Postgres trace row's own metadata may link the call too, as
         # the trace detail reads it: one more row with no attributes.
         span_attributes.append({})
         span_metadata.append(trace_row.get("metadata"))
-    gate = PageRecordingGate(organization, span_attributes, span_metadata=span_metadata)
+        resources.append(None)
+    gate = PageRecordingGate(
+        organization,
+        span_attributes,
+        span_metadata=span_metadata,
+        span_resources=resources,
+    )
     if not gate.withholds_any:
         return None
     return withhold_trace_spans(spans_data, gate.call_urls(), every_url=True)

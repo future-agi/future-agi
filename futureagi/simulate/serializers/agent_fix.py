@@ -33,6 +33,7 @@ from simulate.pydantic_schemas.agent_fix import (
     VariationsProgress,
 )
 from simulate.selectors.agent_fix import (
+    QueuePosition,
     agent_identity,
     agent_moved_on,
     base_check_runs,
@@ -49,6 +50,7 @@ from simulate.selectors.agent_fix import (
     lineage_budget_usd,
     lineage_spent_usd,
     overridable_regressions,
+    queue_positions_for_runs,
     recheck_preview,
     variations_progress,
     verdict_tiers,
@@ -685,6 +687,15 @@ class AgentFixCheckedVersionSerializer(serializers.Serializer):
     ref = serializers.CharField(allow_null=True)
 
 
+class AgentFixQueueSerializer(serializers.Serializer):
+    """Fair-share queue placement for a queued Epoch."""
+
+    position = serializers.IntegerField(min_value=1)
+    ahead = serializers.IntegerField(min_value=0)
+    reason = serializers.ChoiceField(choices=["org_limit", "platform_capacity"])
+    estimated_wait_seconds = serializers.IntegerField(allow_null=True, min_value=0)
+
+
 class AgentFixRunSerializer(serializers.ModelSerializer):
     """An epoch. A list passes ``issue_links`` (selectors.agent_fix_issue.jobs_of_epochs
     for its page) in the context, so its issues are read once.
@@ -738,6 +749,8 @@ class AgentFixRunSerializer(serializers.ModelSerializer):
     from_issue = serializers.SerializerMethodField()
     # Honest time-left estimate while active; null until >=1 check run completes.
     estimated_seconds_remaining = serializers.SerializerMethodField()
+    # Queue position, reason, and wait estimate while state is queued; null otherwise.
+    queue = serializers.SerializerMethodField()
     # Whether the requesting user will receive an email when this Epoch finishes.
     notify_me = serializers.SerializerMethodField()
     # Whether Raise budget and continue can start a continuation from this Epoch.
@@ -995,6 +1008,27 @@ class AgentFixRunSerializer(serializers.ModelSerializer):
     def get_agent(self, fix_run: AgentFixRun) -> dict:
         return agent_identity(fix_run.base_agent_version).model_dump(mode="json")
 
+    @swagger_serializer_method(
+        serializer_or_field=AgentFixQueueSerializer(allow_null=True)
+    )
+    def get_queue(self, fix_run: AgentFixRun) -> dict[str, Any] | None:
+        if fix_run.state != AgentFixRun.State.QUEUED:
+            return None
+        positions: dict[UUID, QueuePosition] | None = self.context.get(
+            "queue_positions"
+        )
+        if positions is None:
+            positions = queue_positions_for_runs([fix_run])
+        pos = positions.get(fix_run.id)
+        if pos is None:
+            return None
+        return {
+            "position": pos.position,
+            "ahead": pos.ahead,
+            "reason": pos.reason,
+            "estimated_wait_seconds": pos.estimated_wait_seconds,
+        }
+
     @swagger_serializer_method(serializer_or_field=AgentFixEnvironmentSerializer)
     def get_environment(self, fix_run: AgentFixRun) -> dict:
         environment = fix_run.environment
@@ -1058,6 +1092,7 @@ class AgentFixRunSerializer(serializers.ModelSerializer):
             "lineage_spent_credits",
             "lineage_budget_credits",
             "estimated_seconds_remaining",
+            "queue",
             "notify_me",
             "agent_moved_on",
             "current_agent_version",

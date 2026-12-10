@@ -4910,6 +4910,104 @@ def test_a_branch_head_is_read_with_the_branch_name_quoted(branch):
     assert "#" not in path and "?" not in path
 
 
+class TestAgentFixQueuePositionAPI:
+    def test_non_queued_returns_null_and_queued_reports_fair_share_rank_and_estimate(
+        self, auth_client, user, workspace, environment, source_run, settings
+    ):
+        from django.core.cache import cache
+
+        from simulate.selectors.agent_fix import QueuePosition, queue_positions_for_runs
+        from simulate.tests.test_agent_fix_sandbox import _new_fix, _running
+
+        cache.clear()
+        settings.AGENT_FIX_MAX_RUNNING = 3
+        settings.AGENT_FIX_MAX_RUNNING_PER_ORG = 2
+
+        now = timezone.now()
+        for idx in range(5):
+            done_run = _new_fix(user, workspace)
+            AgentFixRun.no_workspace_objects.filter(id=done_run.id).update(
+                state=AgentFixRun.State.READY,
+                started_at=now - timedelta(seconds=200 + idx * 10),
+                finished_at=now - timedelta(seconds=idx * 10),
+            )
+
+        _running(_new_fix(user, workspace))
+        _running(_new_fix(user, workspace))
+        org_b = Organization.objects.create(name="Queue Position Org B")
+        b_running = _new_fix(user, workspace)
+        AgentFixRun.no_workspace_objects.filter(id=b_running.id).update(
+            organization=org_b
+        )
+        _running(b_running)
+
+        q_a1 = _fix_run(source_run, state=AgentFixRun.State.QUEUED)
+        q_a2 = _new_fix(user, workspace)
+        AgentFixRun.no_workspace_objects.filter(id=q_a1.id).update(
+            started_at=None, created_at=now - timedelta(minutes=5)
+        )
+        AgentFixRun.no_workspace_objects.filter(id=q_a2.id).update(
+            started_at=None, created_at=now - timedelta(minutes=4)
+        )
+        q_b1 = _new_fix(user, workspace)
+        AgentFixRun.no_workspace_objects.filter(id=q_b1.id).update(
+            organization=org_b,
+            started_at=None,
+            created_at=now - timedelta(minutes=1),
+        )
+
+        listed = auth_client.get(f"{BASE}/", {"workspace_id": str(workspace.id)})
+        assert listed.status_code == 200, listed.content
+        by_id = {row["id"]: row for row in listed.json()["results"]}
+
+        assert by_id[str(done_run.id)]["queue"] is None
+        assert by_id[str(q_a1.id)]["queue"] == {
+            "position": 1,
+            "ahead": 0,
+            "reason": "org_limit",
+            "estimated_wait_seconds": 100,
+        }
+        assert by_id[str(q_a2.id)]["queue"] == {
+            "position": 2,
+            "ahead": 1,
+            "reason": "org_limit",
+            "estimated_wait_seconds": 100,
+        }
+
+        detail = auth_client.get(f"{BASE}/{q_a1.id}/")
+        assert detail.status_code == 200, detail.content
+        assert detail.json()["queue"] == by_id[str(q_a1.id)]["queue"]
+
+        def count_queries():
+            with CaptureQueriesContext(connection) as captured:
+                res = auth_client.get(f"{BASE}/", {"workspace_id": str(workspace.id)})
+            assert res.status_code == 200
+            return len(captured.captured_queries)
+
+        base_queries = count_queries()
+        for _ in range(3):
+            extra = _new_fix(user, workspace)
+            AgentFixRun.no_workspace_objects.filter(id=extra.id).update(started_at=None)
+        assert count_queries() == base_queries
+
+        assert queue_positions_for_runs([q_b1])[q_b1.id] == QueuePosition(
+            position=1,
+            ahead=0,
+            reason="platform_capacity",
+            estimated_wait_seconds=100,
+        )
+
+        # Without >=5 completed duration samples, return honest None for wait estimate.
+        cache.clear()
+        AgentFixRun.no_workspace_objects.filter(state=AgentFixRun.State.READY).delete()
+        assert queue_positions_for_runs([q_b1])[q_b1.id] == QueuePosition(
+            position=1,
+            ahead=0,
+            reason="platform_capacity",
+            estimated_wait_seconds=None,
+        )
+
+
 def test_relaunched_candidates_serialize_sequential_display_numbers(
     auth_client, environment, source_run
 ):
