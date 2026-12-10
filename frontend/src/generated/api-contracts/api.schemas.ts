@@ -26839,15 +26839,32 @@ export interface AgentVersionActionResponseApi {
   readonly message?: string;
 }
 
-export type EvalTemplateSummaryApiOutput = { [key: string]: unknown };
+export type EvalBindingSummaryApiOutput = { [key: string]: unknown };
+
+export interface EvalBindingSummaryApi {
+  name: string | null;
+  /** @minLength 1 */
+  id: string;
+  total_cells: number;
+  output: EvalBindingSummaryApiOutput;
+  avg_score?: number | null;
+}
+
+export type EvalTemplateSummaryApiTotalChoicesAvg = {
+  [key: string]: number;
+} | null;
 
 export interface EvalTemplateSummaryApi {
   /** @minLength 1 */
   name: string;
   /** @minLength 1 */
   id: string;
-  total_cells: number;
-  output: EvalTemplateSummaryApiOutput;
+  /** @minLength 1 */
+  output_type: string;
+  result: EvalBindingSummaryApi[];
+  total_pass_rate?: number | null;
+  total_avg?: number | null;
+  total_choices_avg?: EvalTemplateSummaryApiTotalChoicesAvg;
 }
 
 export interface EvalSummaryResponseApi {

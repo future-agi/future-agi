@@ -58129,8 +58129,21 @@ export const SimulateAgentDefinitionsVersionsEvalSummaryListResponse =
       zod.object({
         name: zod.string().min(1),
         id: zod.string().min(1),
-        total_cells: zod.number(),
-        output: zod.object({}).passthrough(),
+        output_type: zod.string().min(1),
+        result: zod.array(
+          zod.object({
+            name: zod.union([zod.string(), zod.null()]),
+            id: zod.string().min(1),
+            total_cells: zod.number(),
+            output: zod.object({}).passthrough(),
+            avg_score: zod.union([zod.number(), zod.null()]).optional(),
+          }),
+        ),
+        total_pass_rate: zod.union([zod.number(), zod.null()]).optional(),
+        total_avg: zod.union([zod.number(), zod.null()]).optional(),
+        total_choices_avg: zod
+          .union([zod.record(zod.string(), zod.number()), zod.null()])
+          .optional(),
       }),
     ),
   });
@@ -108495,8 +108508,21 @@ export const SimulateRunTestsEvalSummaryComparisonListResponse = zod.object({
       zod.object({
         name: zod.string().min(1),
         id: zod.string().min(1),
-        total_cells: zod.number(),
-        output: zod.object({}).passthrough(),
+        output_type: zod.string().min(1),
+        result: zod.array(
+          zod.object({
+            name: zod.union([zod.string(), zod.null()]),
+            id: zod.string().min(1),
+            total_cells: zod.number(),
+            output: zod.object({}).passthrough(),
+            avg_score: zod.union([zod.number(), zod.null()]).optional(),
+          }),
+        ),
+        total_pass_rate: zod.union([zod.number(), zod.null()]).optional(),
+        total_avg: zod.union([zod.number(), zod.null()]).optional(),
+        total_choices_avg: zod
+          .union([zod.record(zod.string(), zod.number()), zod.null()])
+          .optional(),
       }),
     ),
   ),
@@ -108530,8 +108556,21 @@ export const SimulateRunTestsEvalSummaryListResponse = zod.object({
     zod.object({
       name: zod.string().min(1),
       id: zod.string().min(1),
-      total_cells: zod.number(),
-      output: zod.object({}).passthrough(),
+      output_type: zod.string().min(1),
+      result: zod.array(
+        zod.object({
+          name: zod.union([zod.string(), zod.null()]),
+          id: zod.string().min(1),
+          total_cells: zod.number(),
+          output: zod.object({}).passthrough(),
+          avg_score: zod.union([zod.number(), zod.null()]).optional(),
+        }),
+      ),
+      total_pass_rate: zod.union([zod.number(), zod.null()]).optional(),
+      total_avg: zod.union([zod.number(), zod.null()]).optional(),
+      total_choices_avg: zod
+        .union([zod.record(zod.string(), zod.number()), zod.null()])
+        .optional(),
     }),
   ),
 });
