@@ -161,27 +161,6 @@ const INSTANT_MANAGED_RATES = {
   },
 };
 
-const OAUTH_FIRST_APP_IDS = new Set([
-  "github",
-  "slack",
-  "google",
-  "gmail",
-  "google-drive",
-  "google-calendar",
-  "google-docs",
-  "google-sheets",
-  "figma",
-  "atlassian",
-  "jira",
-  "confluence",
-  "dropbox",
-  "asana",
-  "notion",
-  "linear",
-  "hubspot",
-  "salesforce",
-]);
-
 function normalizeSlug(app) {
   return String(app?.id || app?.slug || "")
     .trim()
@@ -215,86 +194,27 @@ export function enrichFallbackCatalogApp(app) {
   if (!app || typeof app !== "object") return app;
   const slug = normalizeSlug(app);
 
+  // Never fabricate managed_vendor or oauth2 providers client-side: only attach
+  // fallback display pricing when the backend already returned a real
+  // managed_vendor provider for this app.
   if (Object.hasOwn(INSTANT_MANAGED_RATES, slug)) {
-    const rate = app.managed_pricing || INSTANT_MANAGED_RATES[slug];
     const providers = Array.isArray(app.providers) ? app.providers : [];
-    const hasManagedProvider = providers.some(
+    const hasBackendManaged = providers.some(
       (p) =>
         p?.credential?.kind === "managed_vendor" ||
-        p?.credential?.placement === "managed",
+        p?.credential?.managed_by_platform === true,
     );
-    const managedProviderId = `${app.id || slug}/managed`;
-    const nextProviders = hasManagedProvider
-      ? providers
-      : [
-          {
-            id: managedProviderId,
-            label: "Instant Managed (Future AGI)",
-            credential: {
-              kind: "managed_vendor",
-              placement: "managed",
-            },
-            managed_pricing: rate,
-          },
-          ...providers,
-        ];
-    const existingModes = Array.isArray(app.auth_modes) ? app.auth_modes : [];
-    const authModes = [
-      ...new Set(["managed_vendor", ...existingModes, "api_key"]),
-    ];
+    if (!hasBackendManaged) return app;
+    const rate = app.managed_pricing || INSTANT_MANAGED_RATES[slug];
     return {
       ...app,
-      supports_managed_instant: app.supports_managed_instant ?? true,
-      auth_modes: authModes,
-      default_auth_mode: app.default_auth_mode || "managed_vendor",
-      default_provider: hasManagedProvider
-        ? app.default_provider
-        : managedProviderId,
       managed_pricing: rate,
-      providers: nextProviders,
-    };
-  }
-
-  if (
-    OAUTH_FIRST_APP_IDS.has(slug) &&
-    app.supports_platform_oauth === undefined &&
-    !Array.isArray(app.auth_modes)
-  ) {
-    const providers = Array.isArray(app.providers) ? app.providers : [];
-    const existingOAuth = providers.find((p) => {
-      const kind = p?.credential?.kind;
-      return kind === "oauth2" || kind === "mcp_oauth" || kind === "oauth";
-    });
-    const oauthProviderId = existingOAuth?.id || `${app.id || slug}/oauth`;
-    const appLabel = app.name || slug;
-    const nextProviders = existingOAuth
-      ? providers
-      : [
-          {
-            id: oauthProviderId,
-            label: `${appLabel} OAuth`,
-            credential: {
-              kind: "oauth2",
-              mode: "per_user",
-              label: `${appLabel} OAuth`,
-            },
-            connect: {
-              served: true,
-              modes: ["user", "agent"],
-            },
-            account_modes: ["user", "agent"],
-            ...(providers[0]?.tools ? { tools: providers[0].tools } : {}),
-          },
-          ...providers,
-        ];
-    return {
-      ...app,
-      auth_type: app.auth_type || "oauth2",
-      supports_platform_oauth: true,
-      auth_modes: ["oauth2", "api_key"],
-      default_auth_mode: app.default_auth_mode || "oauth2",
-      default_provider: oauthProviderId,
-      providers: nextProviders,
+      providers: providers.map((p) =>
+        p?.credential?.kind === "managed_vendor" ||
+        p?.credential?.managed_by_platform === true
+          ? { ...p, managed_pricing: p.managed_pricing || rate }
+          : p,
+      ),
     };
   }
 

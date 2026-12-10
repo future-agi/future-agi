@@ -202,7 +202,7 @@ function useFixRunsList({
   const { allowed, isLoading: capabilityLoading } = useFeatureAllowed(
     CAPABILITY.FIX_MY_AGENT,
   );
-  const { data, isLoading, error, refetch } = useQuery({
+  const { data, isLoading, isFetching, error, refetch } = useQuery({
     queryKey: key,
     queryFn: () =>
       listFixRuns(envId, {
@@ -239,6 +239,7 @@ function useFixRunsList({
     // Every environment with an epoch, whatever the page or filter.
     environments: data?.environments ?? NO_ENVIRONMENTS,
     isLoading: capabilityLoading || isLoading,
+    isFetching,
     // A page past the end answers 404: the list's page can step back.
     error,
     refetch,

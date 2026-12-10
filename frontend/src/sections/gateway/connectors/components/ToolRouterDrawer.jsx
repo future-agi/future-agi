@@ -439,7 +439,11 @@ export default function ToolRouterDrawer({
             </Box>
 
             <Box sx={{ display: "flex", justifyContent: "flex-end", gap: 1 }}>
-              <Button variant="contained" onClick={handleCopyConfig}>
+              <Button
+                variant="contained"
+                color="primary"
+                onClick={handleCopyConfig}
+              >
                 {copied ? "Copied MCP config" : "Copy MCP client config"}
               </Button>
             </Box>

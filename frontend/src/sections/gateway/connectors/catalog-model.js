@@ -6,6 +6,10 @@
 
 import { APP_TOOLS } from "./app-tools.generated";
 import { serverStartTarget } from "./connect-flow";
+import {
+  UNREACHABLE_HOST_REASON,
+  hasUnreachableHost,
+} from "./unreachable-hosts";
 
 // The manifest's eeCategory values (connector-manifest/v1), in page order.
 export const CATEGORIES = [
@@ -90,9 +94,40 @@ export function signInServed(provider) {
 // offered where its sign-in does not run. A sign-in only the org's own
 // OAuth app can serve also needs a console that can store that app
 // (`ownAppStorable`: the org's own OAuth client routes).
-function connectable(provider, ownAppStorable) {
+export function isManagedVendorReady(
+  provider,
+  { managedInstantEnabled = true } = {},
+) {
+  if (!isManagedVendorCredential(provider?.credential)) return false;
+  if (hasUnreachableHost(provider)) return false;
+  if (
+    provider?.connect?.served === false ||
+    provider?.managed_ready === false ||
+    provider?.credential?.managed_ready === false
+  ) {
+    return false;
+  }
+  if (!managedInstantEnabled) {
+    return (
+      provider?.connect?.served === true ||
+      provider?.managed_ready === true ||
+      provider?.credential?.managed_ready === true
+    );
+  }
+  return true;
+}
+
+function connectable(
+  provider,
+  ownAppStorable,
+  { managedInstantEnabled = true } = {},
+) {
+  if (hasUnreachableHost(provider)) return false;
   const credential = provider?.credential;
-  if (credential?.mode === "none" || isManagedVendorCredential(credential)) {
+  if (isManagedVendorCredential(credential)) {
+    return isManagedVendorReady(provider, { managedInstantEnabled });
+  }
+  if (credential?.mode === "none") {
     return true;
   }
   if (isSignInCredential(credential)) {
@@ -144,6 +179,7 @@ export function connectableApps(
     upstreamOAuth = false,
     k2Apps = false,
     oauthSetupOnly = false,
+    managedInstantEnabled = true,
   } = {},
 ) {
   return (apps || [])
@@ -160,40 +196,74 @@ export function connectableApps(
             (upstreamOAuth && (!oauthSetupOnly || savedProvider(provider)))) &&
           (k2Apps || !k2Provider(app, provider)),
       );
-      const comingSoon =
+      const servers = (app.servers || []).filter((server) => {
+        const provider = (app.providers || []).find(
+          (item) => item.id === server.provider,
+        );
+        if (!upstreamOAuth && isSignInServer(server, provider)) return false;
+        if (
+          !k2Apps &&
+          (k2Provider(app, provider) ||
+            ((K2_APP_IDS.has(app.id) || K2_GROUPS.has(app.group)) &&
+              isSignInServer(server, provider)))
+        )
+          return false;
+        return true;
+      });
+      const baseComingSoon =
         app.status === APP_STATUS.COMING_SOON || visible.some(microsoftHold);
+      const keptProviders = visible
+        .filter((provider) =>
+          baseComingSoon
+            ? microsoftHold(provider)
+            : (oauthSetupOnly &&
+                upstreamOAuth &&
+                isSignInCredential(provider.credential) &&
+                savedProvider(provider)) ||
+              connectable(provider, ownAppStorable, { managedInstantEnabled }),
+        )
+        .map((provider) =>
+          upstreamOAuth ? provider : { ...provider, connect: undefined },
+        );
+      const allUnreachable =
+        !baseComingSoon &&
+        visible.length > 0 &&
+        keptProviders.length === 0 &&
+        servers.length === 0 &&
+        visible.every(hasUnreachableHost);
+      const allManagedUnready =
+        !baseComingSoon &&
+        !allUnreachable &&
+        visible.length > 0 &&
+        keptProviders.length === 0 &&
+        servers.length === 0 &&
+        visible.every(
+          (provider) =>
+            isManagedVendorCredential(provider?.credential) ||
+            hasUnreachableHost(provider),
+        );
+      const comingSoon = baseComingSoon || allUnreachable || allManagedUnready;
+      const defaultProvider =
+        comingSoon
+          ? null
+          : keptProviders.some((p) => p.id === app.default_provider)
+            ? app.default_provider
+            : keptProviders[0]?.id ?? null;
       return {
         ...app,
         ...(comingSoon
-          ? { status: APP_STATUS.COMING_SOON, default_provider: null }
-          : {}),
-        providers: visible
-          .filter((provider) =>
-            comingSoon
-              ? microsoftHold(provider)
-              : (oauthSetupOnly &&
-                  upstreamOAuth &&
-                  isSignInCredential(provider.credential) &&
-                  savedProvider(provider)) ||
-                connectable(provider, ownAppStorable),
-          )
-          .map((provider) =>
-            upstreamOAuth ? provider : { ...provider, connect: undefined },
-          ),
-        servers: (app.servers || []).filter((server) => {
-          const provider = (app.providers || []).find(
-            (item) => item.id === server.provider,
-          );
-          if (!upstreamOAuth && isSignInServer(server, provider)) return false;
-          if (
-            !k2Apps &&
-            (k2Provider(app, provider) ||
-              ((K2_APP_IDS.has(app.id) || K2_GROUPS.has(app.group)) &&
-                isSignInServer(server, provider)))
-          )
-            return false;
-          return true;
-        }),
+          ? {
+              status: APP_STATUS.COMING_SOON,
+              default_provider: null,
+              ...(allUnreachable
+                ? { unavailable_reason: UNREACHABLE_HOST_REASON }
+                : allManagedUnready
+                  ? { unavailable_reason: "managed_not_configured" }
+                  : {}),
+            }
+          : { default_provider: defaultProvider }),
+        providers: keptProviders,
+        servers,
       };
     })
     .filter(
@@ -591,6 +661,10 @@ const HELD_REASONS = {
   microsoft_coming_soon:
     "Microsoft sign-in is not open in this deployment yet.",
   google_coming_soon: "Google sign-in is not open in this deployment yet.",
+  [UNREACHABLE_HOST_REASON]:
+    "This app's upstream endpoint is currently unreachable.",
+  managed_not_configured:
+    "This managed connector requires platform-managed credentials that are not configured on this deployment.",
 };
 const HELD_REASON_GENERAL = "This app's connection is not finished yet.";
 
@@ -853,17 +927,26 @@ export function appAuthText(app) {
 
 export function isManagedInstantApp(app) {
   if (!app || app.status === APP_STATUS.COMING_SOON) return false;
+  if (Array.isArray(app.providers)) {
+    return app.providers.some((provider) => isManagedVendorReady(provider));
+  }
   if (app.supports_managed_instant === true) return true;
   if (Array.isArray(app.auth_modes) && app.auth_modes.includes("managed_vendor")) {
     return true;
   }
-  return (app.providers || []).some((provider) =>
-    isManagedVendorCredential(provider?.credential),
-  );
+  return false;
 }
 
 export function isOAuthApp(app) {
   if (!app || app.status === APP_STATUS.COMING_SOON) return false;
+  if (Array.isArray(app.providers)) {
+    return app.providers.some(
+      (provider) =>
+        isSignInCredential(provider?.credential) &&
+        !hasUnreachableHost(provider) &&
+        provider?.connect?.served !== false,
+    );
+  }
   if (app.supports_platform_oauth === true) return true;
   if (
     Array.isArray(app.auth_modes) &&
@@ -871,20 +954,23 @@ export function isOAuthApp(app) {
   ) {
     return true;
   }
-  return (app.providers || []).some((provider) =>
-    isSignInCredential(provider?.credential),
-  );
+  return false;
 }
 
 export function isApiKeyApp(app) {
   if (!app || app.status === APP_STATUS.COMING_SOON) return false;
+  if (Array.isArray(app.providers)) {
+    return app.providers.some(
+      (provider) =>
+        !hasUnreachableHost(provider) &&
+        authType(provider?.credential) === "api_key",
+    );
+  }
   if (app.supports_api_key === true) return true;
   if (Array.isArray(app.auth_modes) && app.auth_modes.includes("api_key")) {
     return true;
   }
-  return (app.providers || []).some(
-    (provider) => authType(provider?.credential) === "api_key",
-  );
+  return false;
 }
 
 export function hasStructuredAuthCapabilities(app) {
@@ -975,23 +1061,12 @@ const TIER_BADGES = {
   },
 };
 
-// Native schema-validated REST connectors and current-release official vendor
-// MCP catalog connectors carry verified/official quality tiers even when the
-// upstream feed emits the default "listed" tag.
+// Honor the provider's own audited quality tier; never upgrade unreviewed
+// ("listed") providers or dead/unreachable endpoints to verified or official.
 export function effectiveTier(provider) {
   if (!provider) return null;
-  if (provider.tier === "verified" || provider.tier === "optimized") {
-    return provider.tier;
-  }
-  if (provider.tier === "listed") {
-    if (provider.kind === "rest_openapi") return "verified";
-    if (
-      provider.kind === "vendor_mcp" &&
-      typeof provider.catalog_ref === "string" &&
-      /@2026\.12\./.test(provider.catalog_ref)
-    ) {
-      return "official";
-    }
+  if (hasUnreachableHost(provider)) {
+    return provider.tier === "listed" ? "listed" : null;
   }
   return provider.tier || null;
 }

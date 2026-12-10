@@ -171,7 +171,7 @@ export default function AddPoolAccountDialog({
   const callbackUri = `${apiBase}/agentcc/account-pools/oauth/callback`;
   const cliCommand =
     selectedProviderMeta.cliCommand ||
-    `omega auth login ${selectedProviderMeta.id}`;
+    `omega login ${selectedProviderMeta.id}`;
 
   const resetAndClose = () => {
     setErrorMsg("");
@@ -229,14 +229,34 @@ export default function AddPoolAccountDialog({
             : undefined,
         strategy: defaultStrategy,
       });
+      const authUrl = resp?.authorization_url || "";
+      let missingClientId = false;
+      if (authUrl) {
+        try {
+          const parsedAuth = new URL(authUrl);
+          if (!parsedAuth.searchParams.get("client_id")) {
+            missingClientId = true;
+          }
+        } catch {
+          // Non-standard URL handled below.
+        }
+      }
+      if (missingClientId && !isCodexProvider) {
+        setOauthSession(null);
+        setShowClientConfig(true);
+        setErrorMsg(
+          `No OAuth Client ID is configured for ${selectedProviderMeta.shortName} on this deployment. Add a Custom OAuth Client below before signing in.`,
+        );
+        return;
+      }
       setOauthSession(resp);
       setCallbackUrlInput("");
       if (
-        resp?.authorization_url &&
+        authUrl &&
         typeof window !== "undefined" &&
         (isCodexProvider || resp.needs_manual_callback)
       ) {
-        window.open(resp.authorization_url, "_blank", "noopener,noreferrer");
+        window.open(authUrl, "_blank", "noopener,noreferrer");
       }
       enqueueSnackbar(
         isCodexProvider

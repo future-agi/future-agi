@@ -62,11 +62,11 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
     expect(screen.queryByTestId("pool-api-key-input")).toBeNull();
   });
 
-  it("expands Terminal / CLI section with omega auth login command and submits CLI OAuth token", async () => {
+  it("expands Terminal / CLI section with omega login command and submits CLI OAuth token", async () => {
     renderDialog({ initialProvider: "anthropic" });
     fireEvent.click(screen.getByTestId("toggle-cli-connect-btn"));
     expect(screen.getByTestId("pool-cli-command")).toHaveTextContent(
-      "omega auth login claude",
+      "omega login claude",
     );
 
     fireEvent.change(screen.getByTestId("pool-oauth-access-token-input"), {

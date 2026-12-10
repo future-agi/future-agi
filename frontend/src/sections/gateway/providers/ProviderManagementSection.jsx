@@ -234,9 +234,9 @@ export default function ProviderManagementSection() {
       title="Providers · Bring Your Own Key (BYOK)"
       description={
         <>
-          Add your provider keys once — automatically shared across AI Gateway,
-          Evals, Prompts, Experiments, and Omega Agents. Have a Claude Pro/Max,
-          ChatGPT/Codex, or Gemini subscription? Sign in via OAuth in{" "}
+          Add your own provider API keys for AI Gateway routing and usage
+          tracking. Have a Claude Pro/Max, ChatGPT/Codex, or Gemini
+          subscription? Sign in via OAuth in{" "}
           <Link
             component={RouterLink}
             href={paths.dashboard.gateway.accounts}

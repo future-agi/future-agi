@@ -37,14 +37,16 @@ function categoryPalette(app, theme) {
       tint: alpha(paletteColor.main, isDark ? 0.22 : 0.1),
       tintColor: isDark
         ? theme.palette.common.white
-        : paletteColor.dark || paletteColor.main,
+        : theme.palette.text.primary,
       tintBorder: alpha(paletteColor.main, isDark ? 0.4 : 0.24),
     };
   }
   const key = app?.id || app?.name || "";
   return {
     tint: key ? tagBg(hashColor(key), isDark) : undefined,
-    tintColor: isDark ? theme.palette.common.white : undefined,
+    tintColor: isDark
+      ? theme.palette.common.white
+      : theme.palette.text.primary,
     tintBorder: undefined,
   };
 }
@@ -54,7 +56,20 @@ function categoryPalette(app, theme) {
 // tile; in dark mode they keep the light artwork on a white tile instead.
 const LIGHT_TILE_LOGOS = new Set(["notion"]);
 
-// Only bundled, root-relative assets are loaded from catalog icon fields.
+// Multi-product vendor suites whose sibling apps share a bundled brand mark.
+const SUITE_PREFIXES = new Set([
+  "adobe",
+  "atlassian",
+  "aws",
+  "azure",
+  "cloudflare",
+  "google",
+  "microsoft",
+  "sap",
+  "zoho",
+]);
+
+// Only bundled, root-relative assets are loaded from path-based catalog icons.
 function bundled(src) {
   return typeof src === "string" &&
     src.startsWith("/assets/") &&
@@ -63,31 +78,85 @@ function bundled(src) {
     : null;
 }
 
-// Tail-catalog apps without a bundled SVG fall back directly to crisp DS
-// initials tiles (avoiding unguarded external favicon requests that 404).
-function vendorFavicon() {
+// Backend catalog icons (`connector_catalog._icon_card`) are validated plain
+// inline SVGs. Render them safely as data URIs in <img> (browsers never run
+// scripts or fetch external resources inside <img src="data:image/svg+xml">),
+// while still rejecting any unsafe tags/handlers or remote URLs.
+function inlineSvgDataUri(raw) {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!/^<svg\b[\s\S]*<\/svg>$/i.test(trimmed)) return null;
+  const withoutXmlns = trimmed.replace(
+    /\bxmlns(?::xlink)?=["']https?:\/\/www\.w3\.org\/(?:2000\/svg|1999\/xlink)["']/gi,
+    "",
+  );
+  if (
+    /<(?:script|foreignObject|iframe|object|embed|link|meta|style)\b/i.test(
+      withoutXmlns,
+    ) ||
+    /\bon[a-z]+\s*=/i.test(withoutXmlns) ||
+    /javascript:|data:|https?:\/\//i.test(withoutXmlns)
+  ) {
+    return null;
+  }
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(trimmed)}`;
+}
+
+function ownLogoEntry(app) {
+  const id = typeof app?.id === "string" ? app.id.trim().toLowerCase() : "";
+  if (id && Object.hasOwn(APP_LOGOS, id)) {
+    return { key: id, entry: APP_LOGOS[id] };
+  }
+  if (id) {
+    const stripped = id.replace(
+      /-(?:remote-mcp|mcp-server|mcp|cloud|api)$/,
+      "",
+    );
+    if (stripped && stripped !== id && Object.hasOwn(APP_LOGOS, stripped)) {
+      return { key: stripped, entry: APP_LOGOS[stripped] };
+    }
+    const prefix = id.split("-")[0];
+    if (
+      prefix &&
+      prefix !== id &&
+      SUITE_PREFIXES.has(prefix) &&
+      Object.hasOwn(APP_LOGOS, prefix)
+    ) {
+      return { key: prefix, entry: APP_LOGOS[prefix] };
+    }
+  }
+  const group =
+    typeof app?.group === "string" ? app.group.trim().toLowerCase() : "";
+  if (group && Object.hasOwn(APP_LOGOS, group)) {
+    return { key: group, entry: APP_LOGOS[group] };
+  }
   return null;
 }
 
-// The app's mark: the console's own logo for its catalog id (APP_LOGOS, its
-// dark variant in dark mode when there is one), else the catalog's icon when
-// that is a bundled asset, else a verified vendor-domain brand favicon, else
-// none (LogoMark then shows the initials).
+// The app's mark: the console's own bundled logo for its catalog id (or twin/
+// suite slug), else the catalog's bundled asset or validated inline SVG icon,
+// else none (LogoMark then shows high-contrast Inter initials).
 function appLogoSrc(app, mode) {
-  const own =
-    typeof app?.id === "string" && Object.hasOwn(APP_LOGOS, app.id)
-      ? APP_LOGOS[app.id]
-      : null;
-  const darkArtwork = mode === "dark" && !LIGHT_TILE_LOGOS.has(app?.id);
-  const ownSrc =
-    own && bundled(darkArtwork ? own.dark || own.light : own.light);
-  if (ownSrc) return ownSrc;
+  const matched = ownLogoEntry(app);
+  if (matched) {
+    const darkArtwork = mode === "dark" && !LIGHT_TILE_LOGOS.has(matched.key);
+    const ownSrc = bundled(
+      darkArtwork
+        ? matched.entry.dark || matched.entry.light
+        : matched.entry.light,
+    );
+    if (ownSrc) return ownSrc;
+  }
   const icon = app?.icon;
-  const catalogBundled = bundled(
-    icon && (mode === "dark" ? icon.dark : icon.light),
-  );
-  if (catalogBundled) return catalogBundled;
-  return vendorFavicon(app);
+  if (icon && typeof icon === "object") {
+    const candidate =
+      mode === "dark" ? icon.dark || icon.light : icon.light || icon.dark;
+    const catalogBundled = bundled(candidate);
+    if (catalogBundled) return catalogBundled;
+    const inlineUri = inlineSvgDataUri(candidate);
+    if (inlineUri) return inlineUri;
+  }
+  return null;
 }
 
 // The initials of an app with no logo, chosen to tell apart apps whose names

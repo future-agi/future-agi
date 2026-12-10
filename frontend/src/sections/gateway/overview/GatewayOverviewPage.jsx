@@ -715,6 +715,7 @@ export default function GatewayOverviewPage() {
               <Button
                 size="small"
                 variant={recipe === "request" ? "contained" : "outlined"}
+                color={recipe === "request" ? "primary" : "inherit"}
                 aria-pressed={recipe === "request"}
                 onClick={() => setRecipe("request")}
               >
@@ -723,6 +724,7 @@ export default function GatewayOverviewPage() {
               <Button
                 size="small"
                 variant={recipe === "discover" ? "contained" : "outlined"}
+                color={recipe === "discover" ? "primary" : "inherit"}
                 aria-pressed={recipe === "discover"}
                 onClick={() => setRecipe("discover")}
               >

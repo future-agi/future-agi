@@ -787,7 +787,20 @@ export default function ConnectForm({
           : await store(serverId, credential, typed);
     } catch (err) {
       if (!takesKey) {
-        if (isCurrent()) setError(turnOnRefusal(err) || messageOf(err));
+        if (isCurrent()) {
+          const managedFailure =
+            isManaged &&
+            (err?.code === "connector_credential_rejected" ||
+              err?.code === "connector_tool_listing_failed" ||
+              err?.code === "vendor_key_not_configured" ||
+              err?.statusCode === 502 ||
+              err?.statusCode === 503)
+              ? byoApiKeyProvider
+                ? "This managed connector is not available on this deployment. Try connecting with your own API key instead."
+                : "This managed connector is not available on this deployment."
+              : null;
+          setError(turnOnRefusal(err) || managedFailure || messageOf(err));
+        }
         return;
       }
       if (attempts.read(scope) !== writingAttempt) return;

@@ -37,6 +37,7 @@ const tileSx = (size) => ({
   alignItems: "center",
   justifyContent: "center",
   overflow: "hidden",
+  fontFamily: (theme) => theme.typography.fontFamily,
   typography: size >= 40 ? "s1" : size >= 24 ? "s2" : "s3",
   fontWeight: 600,
   letterSpacing: "0.02em",

@@ -146,18 +146,18 @@ function CategoryPill({ label, selected, onClick }) {
         minHeight: "32px",
         borderRadius: "9999px",
         border: "1px solid",
-        borderColor: selected ? "text.primary" : "divider",
-        bgcolor: selected ? "text.primary" : pillSurface(theme),
-        color: selected ? "background.paper" : "text.secondary",
+        borderColor: selected ? "border.strong" : "divider",
+        bgcolor: selected ? "action.selected" : pillSurface(theme),
+        color: selected ? "text.primary" : "text.secondary",
         typography: "s2",
-        fontWeight: selected ? 500 : 400,
+        fontWeight: selected ? 600 : 400,
         whiteSpace: "nowrap",
         transition:
           "background-color 140ms ease, border-color 140ms ease, color 140ms ease",
         "&:hover": {
-          bgcolor: selected ? "text.primary" : pillHover(theme),
-          borderColor: selected ? "text.primary" : "border.strong",
-          color: selected ? "background.paper" : "text.primary",
+          bgcolor: selected ? "action.selected" : pillHover(theme),
+          borderColor: "border.strong",
+          color: "text.primary",
         },
         "&:focus-visible": FOCUS,
       })}
@@ -449,7 +449,14 @@ export default function IntegrationsFilterBar({
           { id: "managed_vendor", label: "Instant Managed" },
           { id: "oauth", label: "1-Click OAuth" },
           { id: "api_key", label: "API Key" },
-        ].map((item) => {
+        ]
+          .filter(
+            (item) =>
+              item.id === null ||
+              filters.auth === item.id ||
+              (authOptions || []).some((opt) => opt.id === item.id),
+          )
+          .map((item) => {
           const selected = (filters.auth || null) === item.id;
           return (
             <CategoryPill

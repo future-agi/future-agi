@@ -108,7 +108,10 @@ describe("Hub URLs with VITE_OMEGA_CONSOLE=1", () => {
     "%s lands on the standard 404 for an organisation not admitted to the Hub",
     async (url, hubPage) => {
       const others = OMEGA_PRODUCTS.filter((product) => product !== "hub");
-      const location = renderAt(url, rolloutQueryClient({ admitted: others }));
+      const location = renderAt(
+        url,
+        rolloutQueryClient({ admitted: others, displayMode: "cloud" }),
+      );
       expect(await screen.findByTestId("fa-404")).toBeInTheDocument();
       expect(location.pathname).toBe("/404");
       expect(screen.queryByTestId(hubPage)).toBeNull();
