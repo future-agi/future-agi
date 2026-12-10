@@ -21,6 +21,7 @@ import os
 import re
 import time
 import uuid
+from contextlib import aclosing
 from datetime import UTC, datetime
 from io import BytesIO
 from typing import Any
@@ -41,6 +42,7 @@ from agentic_eval.core_evals.fi_utils.evals_result import EvalResult
 from agentic_eval.core_evals.fi_utils.exceptions import (
     EvalConfigError,
     MediaNotAccessibleError,
+    UpstreamUnavailableError,
 )
 from ee.evals.llm.agent_evaluator.context import EvalLLMClient
 from ee.evals.llm.agent_evaluator.context.budget import PER_MESSAGE_CHARS_CAP
@@ -1633,7 +1635,7 @@ class AgentEvaluator:
         )
 
         # Single LLM call using the resolved alias
-        from agentic_eval.core.llm.llm import LLM
+        from agentic_eval.core.llm.llm import LLM, GatewayTransportError
 
         llm = LLM(
             provider="protect" if not is_flash else "protect_flash",
@@ -1641,17 +1643,28 @@ class AgentEvaluator:
             temperature=0.0,
             max_tokens=protect_max_tokens,
         )
-        response = llm._try_gateway_completion(
-            {
-                "model": alias,
-                "messages": messages,
-                "temperature": 0.0,
-                "max_tokens": protect_max_tokens,
-                "stream": False,
-            }
-        )
+        try:
+            response = llm._try_gateway_completion(
+                {
+                    "model": alias,
+                    "messages": messages,
+                    "temperature": 0.0,
+                    "max_tokens": protect_max_tokens,
+                    "stream": False,
+                },
+                raise_on_transport_failure=True,
+            )
+        except GatewayTransportError as exc:
+            # Only a transport outage (connection, timeout, gateway 5xx after
+            # the retries) is retryable upstream unavailability.
+            raise UpstreamUnavailableError(
+                "Protect evaluation failed: gateway unreachable "
+                "(connection, timeout or 5xx)."
+            ) from exc
 
         if response is None:
+            # No gateway client, a skipped gateway, or a 4xx/auth error: a
+            # configuration fault, kept on the server-error path.
             raise ValueError(
                 "Protect evaluation failed: gateway unavailable or returned no response."
             )
@@ -2628,16 +2641,21 @@ class AgentEvaluator:
                 # Keep the configured response schema on the recovery call.
                 # It is the last attempt even if its transport fails.
                 final_text = ""
-                async for chunk in agent.llm_client.stream_completion(
-                    clean_messages, tools=None
-                ):
-                    usage = chunk.get("usage") or {}
-                    agent.total_input_tokens += usage.get("prompt_tokens", 0)
-                    agent.total_output_tokens += usage.get("completion_tokens", 0)
-                    for choice in chunk.get("choices", []) or []:
-                        final_text += (choice.get("delta") or {}).get("content") or ""
-                        if choice.get("finish_reason"):
-                            agent_result["finish_reason"] = choice["finish_reason"]
+                # Close the stream in this task, not later from the loop's
+                # async-generator finalizer, so a cancelled call's tracing
+                # context is detached in the context that attached it.
+                async with aclosing(
+                    agent.llm_client.stream_completion(clean_messages, tools=None)
+                ) as stream:
+                    async for chunk in stream:
+                        usage = chunk.get("usage") or {}
+                        agent.total_input_tokens += usage.get("prompt_tokens", 0)
+                        agent.total_output_tokens += usage.get("completion_tokens", 0)
+                        for choice in chunk.get("choices", []) or []:
+                            delta = choice.get("delta") or {}
+                            final_text += delta.get("content") or ""
+                            if choice.get("finish_reason"):
+                                agent_result["finish_reason"] = choice["finish_reason"]
                 agent_result["content"] = final_text
                 agent_result["input_tokens"] = agent.total_input_tokens
                 agent_result["output_tokens"] = agent.total_output_tokens
