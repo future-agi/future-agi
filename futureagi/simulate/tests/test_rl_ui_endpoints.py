@@ -208,7 +208,7 @@ def test_runs_list_mixed_kinds_delta_and_run_page_by_round_vs_day(
 
     by_ref = {r["run_ref"]: r for r in rows}
     assert by_ref[f"tr_{tr2.id}"]["training_pass_rate"] == 1.0
-    assert by_ref[f"tr_{tr2.id}"]["change_vs_previous"] == 0.5
+    assert "change_vs_previous" not in by_ref[f"tr_{tr2.id}"]
     assert by_ref[f"tr_{tr2.id}"]["trend"] == [1.0, 1.0]
     assert by_ref[f"hr_{hosted_id}"]["trains"] == "agent"
     assert by_ref["untagged"]["kind"] == "untagged"
@@ -826,13 +826,13 @@ def test_full_response_shapes_runs_detail_held_out_and_compare(
         "not_scored",
         "training_pass_rate",
         "trend",
-        "change_vs_previous",
         "credits",
         "credits_partial",
         "held_out",
         "started_at",
         "ended_at",
     }
+    assert "change_vs_previous" not in row
     assert set(row["held_out"].keys()) == {
         "evaluation_id",
         "state",
@@ -840,8 +840,8 @@ def test_full_response_shapes_runs_detail_held_out_and_compare(
         "pass_rate",
         "ci95",
         "coverage_too_low",
-        "change_vs_previous",
     }
+    assert "change_vs_previous" not in row["held_out"]
 
     # 2. Run detail shape.
     detail_resp = signed_in_client.get(_ui_url(env.id, f"runs/tr_{tr2.id}/"))
@@ -860,12 +860,12 @@ def test_full_response_shapes_runs_detail_held_out_and_compare(
     assert "previous_run" not in detail
     assert set(detail["tiles"].keys()) == {
         "training_pass_rate",
-        "change_vs_previous",
         "attempts",
         "not_scored",
         "credits",
         "credits_partial",
     }
+    assert "change_vs_previous" not in detail["tiles"]
     assert detail["tiles"]["not_scored"] == 1
     assert set(detail["by_round"][0].keys()) == {
         "round",

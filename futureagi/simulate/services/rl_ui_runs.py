@@ -265,24 +265,15 @@ def _job_points(job: HostedHarnessJob) -> list[_AttemptPoint]:
     return points
 
 
-def _eval_summary(
-    ev: RlEvaluation, *, prev_rate: float | None = None
-) -> dict[str, Any]:
+def _eval_summary(ev: RlEvaluation) -> dict[str, Any]:
     view = rl_evaluations.evaluation_view(ev)
-    pass_rate = view["pass_rate"]
-    delta = (
-        round(pass_rate - prev_rate, 4)
-        if pass_rate is not None and prev_rate is not None
-        else None
-    )
     return {
         "evaluation_id": str(ev.id),
         "state": _eval_ui_state(ev.state),
         "checkpoint": ev.checkpoint_id,
-        "pass_rate": pass_rate,
+        "pass_rate": view["pass_rate"],
         "ci95": view["pass_rate_wilson_95"],
         "coverage_too_low": view["coverage_too_low"],
-        "change_vs_previous": delta,
     }
 
 
@@ -545,9 +536,7 @@ def _build_run_entries(
 
     entries.sort(key=lambda e: e["started_at"], reverse=True)
 
-    # Compute per-entry metrics and previous-run deltas within each trains kind.
-    prev_by_trains: dict[str, dict[str, Any]] = {}
-    for entry in reversed(entries):
+    for entry in entries:
         pts: list[_AttemptPoint] = entry["points"]
         attempts = len(pts)
         scored = sum(1 for p in pts if p.scored)
@@ -557,29 +546,7 @@ def _build_run_entries(
         round_rows = [r for r in by_round if r["round"] is not None]
         trend = [r["pass_rate"] for r in round_rows[-10:] if r["pass_rate"] is not None]
 
-        prev = prev_by_trains.get(entry["trains"])
-        prev_rate = prev["training_pass_rate"] if prev else None
-        delta = (
-            round(pass_rate - prev_rate, 4)
-            if pass_rate is not None and prev_rate is not None
-            else None
-        )
-        prev_eval_rate = None
-        if prev and prev["evals"]:
-            prev_finished = [
-                rl_evaluations.evaluation_view(ev)["pass_rate"]
-                for ev in prev["evals"]
-                if ev.state == RlEvaluation.State.COMPLETED
-            ]
-            prev_finished = [r for r in prev_finished if r is not None]
-            if prev_finished:
-                prev_eval_rate = prev_finished[0]
-
-        held_out_latest = (
-            _eval_summary(entry["evals"][0], prev_rate=prev_eval_rate)
-            if entry["evals"]
-            else None
-        )
+        held_out_latest = _eval_summary(entry["evals"][0]) if entry["evals"] else None
         entry["attempts"] = attempts
         entry["scored"] = scored
         entry["passed"] = passed
@@ -588,10 +555,7 @@ def _build_run_entries(
         entry["rounds"] = len(round_rows)
         entry["trend"] = trend
         entry["by_round"] = by_round
-        entry["change_vs_previous"] = delta
-        entry["previous_entry"] = prev
         entry["held_out_latest"] = held_out_latest
-        prev_by_trains[entry["trains"]] = entry
 
     return entries
 
@@ -620,7 +584,6 @@ def list_runs(
                 "not_scored": e["not_scored"],
                 "training_pass_rate": e["training_pass_rate"],
                 "trend": e["trend"],
-                "change_vs_previous": e["change_vs_previous"],
                 "credits": e["credits"],
                 "credits_partial": e["credits_partial"],
                 "held_out": e["held_out_latest"],
@@ -650,7 +613,6 @@ def get_run(request, target: UiTarget, run_ref: str) -> dict[str, Any]:
         "state": e["state"],
         "tiles": {
             "training_pass_rate": e["training_pass_rate"],
-            "change_vs_previous": e["change_vs_previous"],
             "attempts": e["attempts"],
             "not_scored": e["not_scored"],
             "credits": e["credits"],

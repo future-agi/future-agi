@@ -29,7 +29,6 @@ class RlUiHeldOutSummarySerializer(serializers.Serializer):
     pass_rate = serializers.FloatField(allow_null=True)
     ci95 = serializers.ListField(child=serializers.FloatField(), allow_null=True)
     coverage_too_low = serializers.BooleanField()
-    change_vs_previous = serializers.FloatField(allow_null=True)
 
 
 class RlUiRunRowSerializer(serializers.Serializer):
@@ -46,7 +45,6 @@ class RlUiRunRowSerializer(serializers.Serializer):
     not_scored = serializers.IntegerField()
     training_pass_rate = serializers.FloatField(allow_null=True)
     trend = serializers.ListField(child=serializers.FloatField())
-    change_vs_previous = serializers.FloatField(allow_null=True)
     credits = serializers.CharField(allow_null=True)
     credits_partial = serializers.BooleanField()
     held_out = RlUiHeldOutSummarySerializer(allow_null=True)
@@ -63,7 +61,6 @@ class RlUiRunListSerializer(serializers.Serializer):
 
 class RlUiRunTilesSerializer(serializers.Serializer):
     training_pass_rate = serializers.FloatField(allow_null=True)
-    change_vs_previous = serializers.FloatField(allow_null=True)
     attempts = serializers.IntegerField()
     not_scored = serializers.IntegerField()
     credits = serializers.CharField(allow_null=True)
