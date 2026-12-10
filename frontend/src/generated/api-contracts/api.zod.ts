@@ -9545,9 +9545,9 @@ export const ApiCapabilitiesListResponse = zod.object({
 });
 
 /**
- * Public deployment mode, host update status capability and, off Future AGI
-Cloud, the URLs SDKs send API calls and spans to (``sdk_urls``): the first
-run screen shows them before anyone has signed in.
+ * Public deployment mode, host update status capability and, off production
+Future AGI Cloud, the URLs SDKs send API calls and spans to (``sdk_urls``):
+the first run screen shows them before anyone has signed in.
  */
 export const apiDeploymentInfoListResponseStatusDefault = true;
 
@@ -9559,7 +9559,7 @@ export const ApiDeploymentInfoListResponse = zod.object({
     sdk_urls: zod.union([
       zod.object({
         api_url: zod.string().min(1),
-        traces_url: zod.string().min(1),
+        traces_url: zod.string(),
       }),
       zod.null(),
     ]),
@@ -55922,6 +55922,14 @@ export const SimulateAgentDefinitionsReadResponse = zod.object({
           }),
         )
         .optional(),
+    })
+    .optional(),
+  tracing_setup: zod
+    .object({
+      entry: zod.union([zod.string().min(1), zod.null()]).optional(),
+      instrumentor_packages: zod.array(zod.string().min(1)).optional(),
+      github_write_access: zod.boolean().optional(),
+      github_app_configured: zod.boolean().optional(),
     })
     .optional(),
 });
