@@ -244,6 +244,8 @@ def _stress_ch(request):
                 cfg["password"] or "",
                 "--ch-database",
                 "default",
+                # The stress database carries the full schema, gated files included.
+                apply_schema.ALLOW_GATED_FLAG,
             ]
         )
         if rc != 0:
