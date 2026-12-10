@@ -288,13 +288,21 @@ empty is no storageClassName (the cluster default), "-" is storageClassName
 {{- $errors = append $errors "fiCollector.persistence with accessMode ReadWriteOnce allows one collector replica: set fiCollector.replicas=1 and fiCollector.autoscaling.enabled=false, or use a ReadWriteMany volume (accessMode=ReadWriteMany)" -}}
 {{- end -}}
 {{- end -}}
-{{- /* Trajectory store: dedup writes rows only readers that hydrate can
-show in full, so it never renders with readers switched off. */ -}}
+{{- /* Trajectory store: this release ships it dormant. Its collector stops
+at startup on any dedup mode other than off, so the chart never renders one.
+The rules after this one describe what dedup will need once it can be turned
+on. */ -}}
 {{- $trajMode := include "futureagi.trajectory.mode" . -}}
 {{- $trajRead := include "futureagi.trajectory.readMode" . -}}
 {{- $traj := dig "trajectory" dict ($v.fiCollector | default dict) -}}
-{{- if and (ne $trajMode "off") (eq $trajRead "false") -}}
-{{- $errors = append $errors (printf "fiCollector.trajectory.dedupMode=%s needs backend.trajectoryStore.readMode auto or true: with readers off, deduplicated spans would show only their previews" $trajMode) -}}
+{{- if ne $trajMode "off" -}}
+{{- $errors = append $errors (printf "fiCollector.trajectory.dedupMode=%s: this release's collector refuses any dedup mode other than off at startup (the trajectory store ships dormant), so leave it off; dedup arrives with the next release" $trajMode) -}}
+{{- end -}}
+{{- /* Dedup writes rows only readers that hydrate can show in full, so it
+never renders with readers off: readMode false, or empty (unset, which the
+backend reads as off). */ -}}
+{{- if and (ne $trajMode "off") (has $trajRead (list "" "false")) -}}
+{{- $errors = append $errors (printf "fiCollector.trajectory.dedupMode=%s needs backend.trajectoryStore.readMode auto or true: with readers off (readMode empty or false), deduplicated spans would show only their previews" $trajMode) -}}
 {{- end -}}
 {{- if and (eq $trajMode "canary") (not (dig "canaryProjects" "" $traj | toString | trim)) -}}
 {{- $errors = append $errors "fiCollector.trajectory.dedupMode=canary needs fiCollector.trajectory.canaryProjects: the project UUIDs to deduplicate" -}}

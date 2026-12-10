@@ -8,9 +8,11 @@ as before. A bare YAML off / on is a boolean: both forms are accepted.
 {{- if or (eq $m "false") (eq $m "") }}off{{ else if eq $m "true" }}on{{ else }}{{ $m }}{{ end -}}
 {{- end -}}
 
+{{/* backend.trajectoryStore.readMode as set: empty (the default) leaves
+FI_TRAJECTORY_STORE_READ_ENABLED unset, which the backend reads as readers
+off; auto, true and false are rendered as they are. */}}
 {{- define "futureagi.trajectory.readMode" -}}
-{{- $m := dig "trajectoryStore" "readMode" "auto" (.Values.backend | default dict) | toString | lower | trim -}}
-{{- if eq $m "" }}auto{{ else }}{{ $m }}{{ end -}}
+{{- dig "trajectoryStore" "readMode" "" (.Values.backend | default dict) | toString | lower | trim -}}
 {{- end -}}
 
 {{/* The headless Service that resolves to every collector pod's admin
@@ -27,7 +29,7 @@ listener (rendered only while dedup is on). */}}
 {{- $mode := include "futureagi.trajectory.mode" $root -}}
 {{- $read := include "futureagi.trajectory.readMode" $root -}}
 {{- $out := dict -}}
-{{- if ne $read "auto" }}{{ $_ := set $out "FI_TRAJECTORY_STORE_READ_ENABLED" $read }}{{ end -}}
+{{- with $read }}{{ $_ := set $out "FI_TRAJECTORY_STORE_READ_ENABLED" . }}{{ end -}}
 {{- with (dig "probeCluster" "" $store | toString | trim) }}{{ $_ := set $out "FI_TRAJECTORY_READ_PROBE_CLUSTER" . }}{{ end -}}
 {{- $report := dig "canaryReportProjects" "" $store | toString | trim -}}
 {{- if and (not $report) (eq $mode "canary") }}{{ $report = dig "canaryProjects" "" $collector | toString | trim }}{{ end -}}

@@ -782,7 +782,7 @@
         },
         "user": {
           "type": "string",
-          "description": "[CH_USERNAME] needs CREATE on the database; the bootstrap also creates the observed-attribute index (CREATE DATABASE, CREATE USER, GRANT) unless `bootstrap.propertyCatalog` is false. Bundled: `default`, the bundled server's only user."
+          "description": "[CH_USERNAME] needs CREATE on the database and ALTER on its `spans` table (on an existing install the bootstrap adds the trajectory store's columns to it); the bootstrap also creates the observed-attribute index (CREATE DATABASE, CREATE USER, GRANT) unless `bootstrap.propertyCatalog` is false. Bundled: `default`, the bundled server's only user."
         },
         "password": {
           "type": "string",
@@ -1389,13 +1389,14 @@
                 {
                   "type": "string",
                   "enum": [
+                    "",
                     "auto",
                     "true",
                     "false"
                   ]
                 }
               ],
-              "description": "[FI_TRAJECTORY_STORE_READ_ENABLED] `auto` (unset: hydrate once the 040 schema is on every probed replica), `true` (the same probe, logged when it refuses) or `false` (honoured only while trajectory_items is empty)."
+              "description": "[FI_TRAJECTORY_STORE_READ_ENABLED] empty (unset: the release default, readers off), `auto` (hydrate once the 040 schema is on every probed replica), `true` (the same probe, logged when it refuses) or `false` (readers off, honoured only while trajectory_items is empty)."
             },
             "probeCluster": {
               "type": "string",
@@ -2352,7 +2353,7 @@
                   ]
                 }
               ],
-              "description": "[FI_TRAJECTORY_DEDUP_MODE] `off`, `canary` (only `canaryProjects`) or `on`. Not `off` needs `backend.trajectoryStore.readMode` auto or true; with `redis.external.tls` it also gives the collector the Redis connection (FI_AUTH_REDIS_ADDR, FI_REDIS_TLS) the gate key needs, and so needs `acceptCollectorRedisMetering`."
+              "description": "[FI_TRAJECTORY_DEDUP_MODE] `off`, `canary` (only `canaryProjects`) or `on`. This release accepts only `off`: its collector refuses the others at startup, so the chart does too; dedup arrives with the next release. Not `off` needs `backend.trajectoryStore.readMode` auto or true; with `redis.external.tls` it also gives the collector the Redis connection (FI_AUTH_REDIS_ADDR, FI_REDIS_TLS) the gate key needs, and so needs `acceptCollectorRedisMetering`."
             },
             "canaryProjects": {
               "type": "string",

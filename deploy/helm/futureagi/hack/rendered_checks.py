@@ -1866,71 +1866,69 @@ def check_trajectory_redis_tls_dormant(name: str, docs: list[dict]) -> list[str]
 
 
 def check_trajectory(docs: list[dict]) -> list[str]:
-    """ci/trajectory.yaml: canary dedup over external Redis with TLS."""
+    """ci/trajectory.yaml: the dormant store this release ships, over external
+    Redis with TLS. What exists with dedup off renders (readMode auto, the probe
+    cluster, the billing kill switch); the dedup-only settings it also sets
+    render nothing."""
     failed = []
     collector = by_name(docs, "Deployment").get("futureagi-fi-collector")
     if collector is None:
         return ["trajectory: no collector Deployment"]
     (container,) = [c for c in containers(collector) if c["name"] == "fi-collector"]
     values = env_values(container)
-    want = {
-        "FI_TRAJECTORY_DEDUP_MODE": "canary",
-        "FI_TRAJECTORY_DEDUP_PROJECTS": "11111111-1111-4111-8111-111111111111,22222222-2222-4222-8222-222222222222",
-        "FI_TRAJECTORY_MAX_REUSE_AGE": "24h",
-        # false is the billing kill switch: a dropped false would bill dedup.
-        "FI_BILL_DEDUPED_BYTES": "false",
-        "FI_REDIS_TLS": "true",
-        "FI_AUTH_REDIS_ADDR": "redis.example.internal:6379",
-    }
-    for key, expected in want.items():
-        if values.get(key) != expected:
-            failed.append(
-                f"trajectory: collector {key}={values.get(key)!r}, want {expected!r}"
-            )
-    if "FI_AUTH_REDIS_PASSWORD" not in secret_refs(container):
+    # false is the billing kill switch, which the collector accepts with
+    # dedup off: a dropped false would bill dedup once it is turned on.
+    if values.get("FI_BILL_DEDUPED_BYTES") != "false":
         failed.append(
-            "trajectory: collector has no FI_AUTH_REDIS_PASSWORD for the TLS Redis"
+            f"trajectory: collector FI_BILL_DEDUPED_BYTES={values.get('FI_BILL_DEDUPED_BYTES')!r}, want 'false'"
         )
+    # With dedup off the chart renders none of these (the collector refuses
+    # any FI_TRAJECTORY_DEDUP_MODE other than off, and any
+    # FI_TRAJECTORY_DEDUP_PROJECTS, at startup).
+    for key in (
+        "FI_TRAJECTORY_DEDUP_MODE",
+        "FI_TRAJECTORY_DEDUP_PROJECTS",
+        "FI_TRAJECTORY_MAX_REUSE_AGE",
+    ):
+        if key in values:
+            failed.append(
+                f"trajectory: collector sets {key}={values[key]!r} with dedup off"
+            )
+    # acceptCollectorRedisMetering alone gives the collector no Redis.
+    failed += check_trajectory_redis_tls_dormant("trajectory", docs)
     python_want = {
+        # auto renders as auto: unset means readers off.
+        "FI_TRAJECTORY_STORE_READ_ENABLED": "auto",
         "FI_TRAJECTORY_READ_PROBE_CLUSTER": "prod",
-        "FI_TRAJECTORY_CANARY_PROJECTS": want["FI_TRAJECTORY_DEDUP_PROJECTS"],
-        "FI_TRAJECTORY_COLLECTOR_HEALTHZ": f"{TRAJECTORY_PODS_SERVICE}.futureagi.svc:9464",
-        # fiCollector.replicas (examples/external.yaml leaves it at 1).
-        "FI_TRAJECTORY_COLLECTOR_MIN_PODS": "1",
     }
-    pythons = [d for d in app_workloads(docs) if is_python(d)]
-    if not pythons:
-        failed.append("trajectory: no Python workload")
-    for doc in pythons:
+    # The canary report reads the collectors' /healthz: off with dedup off.
+    python_absent = (
+        "FI_TRAJECTORY_CANARY_PROJECTS",
+        "FI_TRAJECTORY_COLLECTOR_HEALTHZ",
+        "FI_TRAJECTORY_COLLECTOR_MIN_PODS",
+    )
+    checked = 0
+    for doc in (d for d in app_workloads(docs) if is_python(d)):
         for container in containers(doc):
             values = env_values(container)
             if "DJANGO_SETTINGS_MODULE" not in values:
                 continue
+            checked += 1
+            where = f"{doc['metadata']['name']}/{container['name']}"
             for key, expected in python_want.items():
                 if values.get(key) != expected:
                     failed.append(
-                        f"trajectory: {doc['metadata']['name']}/{container['name']} {key}={values.get(key)!r}, want {expected!r}"
+                        f"trajectory: {where} {key}={values.get(key)!r}, want {expected!r}"
                     )
-            # auto is the default: the read flag stays unset.
-            if "FI_TRAJECTORY_STORE_READ_ENABLED" in values:
-                failed.append(
-                    f"trajectory: {doc['metadata']['name']} sets FI_TRAJECTORY_STORE_READ_ENABLED for readMode auto"
-                )
-    service = by_name(docs, "Service").get(TRAJECTORY_PODS_SERVICE)
-    if service is None:
-        failed.append(f"trajectory: no {TRAJECTORY_PODS_SERVICE} Service")
-    elif service["spec"].get("clusterIP") != "None" or [
-        p.get("targetPort") for p in service["spec"]["ports"]
-    ] != ["admin"]:
-        failed.append(
-            f"trajectory: {TRAJECTORY_PODS_SERVICE} must be headless on the admin port"
-        )
-    elif service["spec"].get("publishNotReadyAddresses") is not True:
-        # A pod whose /healthz answers 503 fails readiness: the report must
-        # still resolve and read it.
-        failed.append(
-            f"trajectory: {TRAJECTORY_PODS_SERVICE} must publish not-ready pods"
-        )
+            for key in python_absent:
+                if key in values:
+                    failed.append(
+                        f"trajectory: {where} sets {key}={values[key]!r} with dedup off"
+                    )
+    if not checked:
+        failed.append("trajectory: no Python container")
+    if TRAJECTORY_PODS_SERVICE in by_name(docs, "Service"):
+        failed.append(f"trajectory: renders {TRAJECTORY_PODS_SERVICE} with dedup off")
     return failed
 
 

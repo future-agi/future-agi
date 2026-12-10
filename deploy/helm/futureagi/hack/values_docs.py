@@ -145,12 +145,13 @@ RULES: list[tuple[str, dict]] = [
         "fiCollector.trajectory.canaryProjects",
         {"type": "string", "pattern": "^[0-9A-Fa-f, -]*$"},
     ),
+    # Empty (unset) is the release default, readers off; auto is the probe.
     (
         "backend.trajectoryStore.readMode",
         {
             "anyOf": [
                 {"type": "boolean"},
-                {"type": "string", "enum": ["auto", "true", "false"]},
+                {"type": "string", "enum": ["", "auto", "true", "false"]},
             ]
         },
     ),
