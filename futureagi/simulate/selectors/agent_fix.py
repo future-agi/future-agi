@@ -1,19 +1,22 @@
 """Reads for "Fix my agent": the engine's brief, a check run's results, the run list."""
 
+import heapq
 import json
+import math
 import re
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_CEILING, Decimal
 from hashlib import sha256
 from statistics import median
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 from uuid import UUID
 
 import structlog
 from django.conf import settings
+from django.core.cache import cache
 from django.db.models import (
     Case,
     Count,
@@ -22,6 +25,7 @@ from django.db.models import (
     Exists,
     ExpressionWrapper,
     F,
+    Func,
     IntegerField,
     Max,
     OuterRef,
@@ -39,6 +43,7 @@ from django.db.models.functions import Cast, Coalesce, Greatest, Now
 from django.db.models.lookups import Exact, GreaterThan, IsNull
 from django.utils import timezone
 
+from simulate.constants.harness_environment import AGENT_TYPE_VOICE
 from simulate.models import (
     AgentFixCandidate,
     AgentFixIssueJob,
@@ -97,6 +102,7 @@ from simulate.pydantic_schemas.agent_fix import (
     model_key as model_key,
 )
 from simulate.selectors.agent_epoch_constraints import read_epoch_constraints
+from simulate.selectors.environment_documents import version_contract
 from simulate.selectors.evidence_import import evidence_origins
 from simulate.selectors.runs import user_executions, user_runs
 from simulate.services.agent_fix_agents import (
@@ -107,6 +113,8 @@ from simulate.services.agent_fix_agents import (
 )
 from simulate.services.agent_fix_tree import TreeCheck, run_tree, tree_blocker
 from simulate.services.harness_environment import (
+    _with_agent_type,
+    agent_type,
     environment_menu,
     environment_name,
     filter_for_list,
@@ -119,6 +127,8 @@ from simulate.services.harness_github import safe_repository, short_ref
 from simulate.services.harness_usage import check_harness_action
 from simulate.services.hosted_harness import (
     HostedHarnessError,
+    admitted_slots,
+    launch_snapshot_digest,
     requested_scenario_keys,
     run_max_duration_seconds,
 )
@@ -128,6 +138,7 @@ from simulate.services.hosted_harness_ingestion import (
     graded_call_receipt,
     sub_goal_result,
 )
+from simulate.services.hosted_sandbox import sandbox_runtime_policy
 from simulate.services.run_compare import REGRESSED, verdict
 from simulate.services.run_results_v3_scoring import (
     ERRORED_CALL_STATUSES,
@@ -270,10 +281,15 @@ def variations_minutes(fix_run: AgentFixRun) -> int:
     )
 
 
-def queue_deadline(fix_run: AgentFixRun) -> datetime:
-    """When a fix still waiting for room fails. A fix ahead may run its whole limit and end
-    up to the grace after it, so a fix waits its own limit and the grace, or the queue
-    setting when that is longer."""
+def queue_deadline(fix_run: AgentFixRun) -> datetime | None:
+    """When a fix still waiting for room fails, or None when queue waits have no cap.
+
+    When ``AGENT_FIX_MAX_QUEUED_SECONDS`` is positive, a fix ahead may run its whole
+    limit and end up to the grace after it, so a fix waits its own limit and the grace,
+    or the queue setting when that is longer.
+    """
+    if settings.AGENT_FIX_MAX_QUEUED_SECONDS <= 0:
+        return None
     minutes = FixRequest.model_validate(fix_run.request).max_minutes
     wait = max(
         settings.AGENT_FIX_MAX_QUEUED_SECONDS,
@@ -308,6 +324,7 @@ def engine_brief(fix_run: AgentFixRun) -> EngineBrief:
             status_code=409,
         )
     request = FixRequest.model_validate(fix_run.request)
+    per_exec = effective_usd_per_execution(fix_run)
     return EngineBrief(
         fix_run_id=str(fix_run.id),
         environment_name=environment_name(fix_run.environment),
@@ -317,11 +334,11 @@ def engine_brief(fix_run: AgentFixRun) -> EngineBrief:
         inventory=inventory(fix_run),
         lost_models=list(recent_lost_models(fix_run.engine_notes)),
         last_attempt=fix_run.candidates.aggregate(last=Max("attempt"))["last"] or 0,
-        committed_usd=float(committed_usd(fix_run)),
-        worst_case_usd_per_execution=float(worst_case_usd_per_execution()),
+        committed_usd=float(committed_usd(fix_run, per_execution_usd=per_exec)),
+        worst_case_usd_per_execution=float(per_exec),
         # Evals are reserved and capped only once a winner is graded, so Verify reserves
         # simulation cost alone — matching check-run budget admission.
-        worst_case_usd_per_graded_execution=float(worst_case_usd_per_execution()),
+        worst_case_usd_per_graded_execution=float(per_exec),
         deadline_at=fix_deadline(fix_run).isoformat(),
         source_failures=source_failures(
             fix_run.source_run, request, variations_run(fix_run)
@@ -1004,10 +1021,166 @@ def is_graded_label(label: str) -> bool:
     return bool(_BASELINE_LABEL.match(label) or _FINALIST_LABEL.match(label))
 
 
+_MONEY_STEP = Decimal("0.0001")
+
+
 def worst_case_usd_per_execution() -> Decimal:
     """What a check run reserves of the fix's budget for each execution: its simulation
     worst case. Platform evals are reserved and capped only once a winner is graded."""
     return _worst_case(0)
+
+
+def is_voice_environment(environment: HostedHarnessJob | None) -> bool:
+    """Whether ``environment`` targets a voice agent."""
+    if environment is None:
+        return False
+    contract = (
+        version_contract(environment)
+        if environment.environment_version_id is not None
+        else None
+    )
+    return agent_type(environment, contract=contract) == AGENT_TYPE_VOICE
+
+
+def base_usd_per_execution(environment: HostedHarnessJob | None) -> Decimal:
+    """Configured simulation worst-case floor per execution for ``environment``."""
+    floor = Decimal(str(settings.AGENT_FIX_WORST_CASE_USD_PER_EXECUTION))
+    if is_voice_environment(environment):
+        voice_floor = Decimal(
+            str(settings.AGENT_FIX_VOICE_WORST_CASE_USD_PER_EXECUTION)
+        )
+        floor = max(floor, voice_floor)
+    return floor
+
+
+def _observed_run_rate(cost: Decimal | None, scenarios: int | None) -> Decimal:
+    if not cost or cost <= 0 or not scenarios or scenarios <= 0:
+        return Decimal(0)
+    return (Decimal(cost) / Decimal(scenarios)).quantize(
+        _MONEY_STEP, rounding=ROUND_CEILING
+    )
+
+
+def observed_usd_per_execution(
+    source_run: HostedHarnessJob | None,
+    fix_run_ids: Sequence[Any] = (),
+) -> Decimal:
+    """Highest settled simulation cost per scenario across ``source_run`` and completed
+    check runs in ``fix_run_ids``."""
+    rate = Decimal(0)
+    if (
+        source_run is not None
+        and not source_run.deleted
+        and source_run.state == HostedHarnessJob.State.COMPLETED
+    ):
+        rate = max(
+            rate,
+            _observed_run_rate(source_run.fix_cost_usd, source_run.scenario_count),
+        )
+    if fix_run_ids:
+        completed = HostedHarnessJob.no_workspace_objects.filter(
+            fix_run_id__in=fix_run_ids,
+            state=HostedHarnessJob.State.COMPLETED,
+            deleted=False,
+            fix_cost_usd__gt=0,
+            scenario_count__gt=0,
+        ).values_list("fix_cost_usd", "scenario_count")
+        for cost, scenarios in completed:
+            rate = max(rate, _observed_run_rate(cost, scenarios))
+    return rate
+
+
+def effective_usd_per_execution(fix_run: AgentFixRun) -> Decimal:
+    """Simulation budget reserve per execution: ``max(floor, observed_rate)`` where the
+    floor accounts for voice environments and observed rates read completed check runs in
+    the fix lineage plus ``source_run``."""
+    floor = base_usd_per_execution(fix_run.environment)
+    observed = observed_usd_per_execution(fix_run.source_run, fix_lineage(fix_run))
+    return max(floor, observed).quantize(_MONEY_STEP, rounding=ROUND_CEILING)
+
+
+def _ceil_rate_sql(cost_expr: Any, scenarios_expr: Any) -> Cast:
+    """Compute ceil(cost / scenarios, 0.0001) in SQL to match Python quantization."""
+    scale: DecimalField = DecimalField(max_digits=16, decimal_places=4)
+    return Cast(
+        ExpressionWrapper(
+            Func(
+                ExpressionWrapper(
+                    cost_expr
+                    * Value(Decimal("10000"), output_field=scale)
+                    / Cast(
+                        scenarios_expr, DecimalField(max_digits=12, decimal_places=0)
+                    ),
+                    output_field=DecimalField(max_digits=20, decimal_places=8),
+                ),
+                function="CEIL",
+                output_field=DecimalField(max_digits=16, decimal_places=0),
+            )
+            / Value(Decimal("10000"), output_field=scale),
+            output_field=scale,
+        ),
+        DecimalField(max_digits=12, decimal_places=4),
+    )
+
+
+def _sql_per_execution(money: DecimalField) -> Greatest:
+    """SQL expression matching ``effective_usd_per_execution`` for list/detail reads."""
+    text_floor = Decimal(str(settings.AGENT_FIX_WORST_CASE_USD_PER_EXECUTION)).quantize(
+        _MONEY_STEP, rounding=ROUND_CEILING
+    )
+    voice_floor = max(
+        text_floor,
+        Decimal(str(settings.AGENT_FIX_VOICE_WORST_CASE_USD_PER_EXECUTION)).quantize(
+            _MONEY_STEP, rounding=ROUND_CEILING
+        ),
+    )
+    is_voice = Exists(
+        _with_agent_type(
+            HostedHarnessJob.no_workspace_objects.filter(id=OuterRef("environment_id"))
+        )
+        .filter(Q(list_agent_type=AGENT_TYPE_VOICE))
+        .values("pk")
+    )
+    floor_expr = Case(
+        When(is_voice, then=Value(voice_floor, output_field=money)),
+        default=Value(text_floor, output_field=money),
+        output_field=money,
+    )
+    source_rate_expr = Case(
+        When(
+            Q(
+                source_run__deleted=False,
+                source_run__state=HostedHarnessJob.State.COMPLETED,
+                source_run__fix_cost_usd__gt=0,
+                source_run__scenario_count__gt=0,
+            ),
+            then=_ceil_rate_sql(
+                F("source_run__fix_cost_usd"), F("source_run__scenario_count")
+            ),
+        ),
+        default=Value(Decimal(0), output_field=money),
+        output_field=money,
+    )
+    completed_check_rate = (
+        HostedHarnessJob.no_workspace_objects.filter(
+            Q(fix_run_id=OuterRef("pk"))
+            | Q(fix_run_id=OuterRef("retried_from_id"))
+            | Q(fix_run_id=OuterRef("attempt_of_id")),
+            state=HostedHarnessJob.State.COMPLETED,
+            deleted=False,
+            fix_cost_usd__gt=0,
+            scenario_count__gt=0,
+        )
+        .annotate(rate=_ceil_rate_sql(F("fix_cost_usd"), F("scenario_count")))
+        .order_by("-rate")
+        .values("rate")[:1]
+    )
+    check_rate_expr = Coalesce(
+        Subquery(completed_check_rate, output_field=money),
+        Value(Decimal(0), output_field=money),
+        output_field=money,
+    )
+    return Greatest(floor_expr, source_rate_expr, check_rate_expr, output_field=money)
 
 
 # The repeats of the baseline and of the final check an outside attempt is sized for.
@@ -1052,8 +1225,18 @@ def outside_attempt_hold_usd(
             "fix_source_not_a_run", "Epoch starts from a run", status_code=422
         )
     config_ids = runnable_eval_config_ids(environment.run_test_id)
-    ungraded: Decimal = _worst_case(0)
-    graded: Decimal = _worst_case(len(config_ids))
+    per_exec = (
+        effective_usd_per_execution(attempt_of)
+        if attempt_of is not None
+        else max(
+            base_usd_per_execution(environment),
+            observed_usd_per_execution(source_run),
+        ).quantize(_MONEY_STEP, rounding=ROUND_CEILING)
+    )
+    ungraded: Decimal = per_exec
+    graded: Decimal = per_exec + len(config_ids) * Decimal(
+        settings.AGENT_FIX_WORST_CASE_USD_PER_EVAL
+    )
     every = inventory_size(source_run)
     held_back = set(request.held_back_scenario_keys)
     searched = len(set(request.target_scenario_keys) - held_back)
@@ -1074,6 +1257,7 @@ def with_spend(
     *,
     eval_count: int | None = None,
     model_held_usd: Decimal | None = None,
+    per_execution_usd: Decimal | None = None,
 ) -> QuerySet[AgentFixRun]:
     """Each fix's spend in billed US dollars. ``fix_spent_usd`` is the engine's model calls,
     every check run's sealed usage and what its evals billed. ``committed_usd`` is what the
@@ -1129,6 +1313,11 @@ def with_spend(
         ).values("agent_version_id")[:1],
         output_field=UUIDField(),
     )
+    sim_per_execution: Any = (
+        Value(per_execution_usd, output_field=money)
+        if per_execution_usd is not None
+        else _sql_per_execution(money)
+    )
     eval_per_execution = evals * Decimal(settings.AGENT_FIX_WORST_CASE_USD_PER_EVAL)
     eval_reserve = ExpressionWrapper(
         F("check_runs__scenario_count") * eval_per_execution,
@@ -1137,7 +1326,7 @@ def with_spend(
     sim_held = Greatest(
         actual,
         ExpressionWrapper(
-            F("check_runs__scenario_count") * Value(_worst_case(0), output_field=money),
+            F("check_runs__scenario_count") * sim_per_execution,
             output_field=money,
         ),
         output_field=money,
@@ -1173,7 +1362,10 @@ def with_spend(
                 ),
             ),
             default=ExpressionWrapper(
-                F("check_runs__scenario_count") * _worst_case(evals),
+                F("check_runs__scenario_count")
+                * ExpressionWrapper(
+                    sim_per_execution + eval_per_execution, output_field=money
+                ),
                 output_field=money,
             ),
             output_field=money,
@@ -1256,6 +1448,7 @@ def committed_usd(
     *,
     eval_count: int | None = None,
     model_held_usd: Decimal | None = None,
+    per_execution_usd: Decimal | None = None,
 ) -> Decimal:
     """What the fix's limit is held against: its spend, simulation worst cases for unsettled
     check runs, and active winner-grading eval reserves. ``eval_count`` is ``with_spend``'s."""
@@ -1265,6 +1458,7 @@ def committed_usd(
             AgentFixRun.no_workspace_objects.filter(id=fix_run.id),
             eval_count=eval_count,
             model_held_usd=model_held_usd,
+            per_execution_usd=per_execution_usd,
         )
         .values_list("committed_usd", flat=True)
         .get()
@@ -1833,7 +2027,7 @@ def recheck_preview(fix_run: AgentFixRun) -> dict[str, Any] | None:
         return None
     baseline = reusable_recheck_baseline(fix_run, current_version["id"], keys)
     steps = 1 if baseline is not None else 2
-    per_exec = worst_case_usd_per_execution()
+    per_exec = effective_usd_per_execution(fix_run)
     estimated_credits = round(float(len(keys) * steps * per_exec) * 100, 2)
     return {
         "reuses_baseline": baseline is not None,
@@ -1952,22 +2146,107 @@ def check_run_reusable(run: HostedHarnessJob) -> bool:
     return run.id in reusable_check_run_ids((run.id,))
 
 
-def check_run_parallelism(fix_run: AgentFixRun) -> int:
-    """The parallelism a fix's next check run asks for. Arms compare only at one parallelism,
-    and a baseline can run below the setting: a bundle sealed by an older runtime can hold its
-    agent to one world while a new candidate's would not. So candidates follow the baseline."""
-    baselines = list(
-        HostedHarnessJob.no_workspace_objects.filter(
-            fix_run_id__in=fix_lineage(fix_run),
-            agent_version_id=fix_run.base_agent_version_id,
-            state=HostedHarnessJob.State.COMPLETED,
-            deleted=False,
-        ).order_by("-created_at")
+def _baseline_matches_active_runtime(baseline: HostedHarnessJob) -> bool:
+    """Whether an earlier fix's completed baseline ran on the active sandbox snapshot
+    digest and parallelism admission guard. Returns False after a snapshot upgrade,
+    missing recorded digest on a pinned runtime, or admission unlock so retries and
+    next attempts do not stay pinned to 1."""
+    payload = baseline.payload if isinstance(baseline.payload, Mapping) else {}
+    configured = settings.AGENT_FIX_CHECK_RUN_PARALLELISM
+    raw_runtime = payload.get("runtime")
+    runtime = dict(raw_runtime) if isinstance(raw_runtime, Mapping) else {}
+    probe = {
+        **payload,
+        "runtime": {**runtime, "parallelism": configured},
+    }
+    try:
+        active = launch_snapshot_digest(probe).strip()
+    except ValueError:
+        active = sandbox_runtime_policy().digest.strip()
+    attempt = baseline.attempts.order_by("-attempt_number").first()
+    recorded = ((attempt.snapshot_digest if attempt is not None else "") or "").strip()
+    if recorded != active:
+        return False
+    metadata = payload.get("metadata")
+    clamped = (
+        metadata.get("parallelism_clamped") if isinstance(metadata, Mapping) else None
     )
+    if isinstance(clamped, Mapping):
+        raw_admitted = clamped.get("admitted")
+        if raw_admitted and not isinstance(raw_admitted, bool):
+            try:
+                previous_admitted = int(raw_admitted)
+                current_admitted = admitted_slots(probe, active)
+            except (TypeError, ValueError):
+                return False
+            if previous_admitted > 0 and current_admitted > previous_admitted:
+                return False
+    return True
+
+
+def _latched_parallelism(fix_run: AgentFixRun) -> int | None:
+    """The parallelism pinned on ``fix_run`` when it reused an earlier fix's baseline."""
+    notes = fix_run.engine_notes
+    raw = notes.get("check_run_parallelism") if isinstance(notes, Mapping) else None
+    if raw is None:
+        fresh = (
+            AgentFixRun.no_workspace_objects.filter(id=fix_run.id)
+            .values_list("engine_notes", flat=True)
+            .first()
+        )
+        raw = fresh.get("check_run_parallelism") if isinstance(fresh, Mapping) else None
+    if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 1:
+        return raw
+    return None
+
+
+def check_run_parallelism(
+    fix_run: AgentFixRun, *, for_next_attempt: bool = False
+) -> int:
+    """The parallelism a fix's next check run asks for. Arms compare only at one
+    parallelism, and a baseline can run below the setting: a bundle sealed by an older
+    runtime can hold its agent to one world while a new candidate's would not. So
+    candidates follow the baseline.
+
+    The pre-engine variations run is excluded because candidates never compare against it.
+    A baseline from ``fix_run`` itself, or a parallelism latched when ``fix_run`` reused
+    an earlier fix's baseline, anchors ``fix_run``'s remaining runs so an in-flight engine
+    never sees mismatched arms after a mid-run deploy. An unlatched baseline from an
+    earlier fix in the lineage anchors only when its sandbox snapshot digest and admission
+    guard still match the active runtime, so a runtime upgrade unlocks parallelism."""
+    lineage = fix_lineage(fix_run)
+    baselines_qs = HostedHarnessJob.no_workspace_objects.filter(
+        fix_run_id__in=lineage,
+        agent_version_id=fix_run.base_agent_version_id,
+        state=HostedHarnessJob.State.COMPLETED,
+        deleted=False,
+    ).exclude(fix_label=VARIATIONS_LABEL)
+    if for_next_attempt:
+        baselines = list(baselines_qs.order_by("-created_at"))
+    else:
+        baselines = list(
+            baselines_qs.order_by(
+                Case(
+                    When(fix_run_id=fix_run.id, then=Value(0)),
+                    default=Value(1),
+                    output_field=IntegerField(),
+                ),
+                "-created_at",
+            )
+        )
     usable = reusable_check_run_ids([run.id for run in baselines])
+    if not for_next_attempt:
+        for baseline in baselines:
+            if baseline.fix_run_id == fix_run.id and baseline.id in usable:
+                return ran_at(baseline)
+        if len(lineage) > 1 and (latched := _latched_parallelism(fix_run)) is not None:
+            return latched
     for baseline in baselines:
-        if baseline.id in usable:
-            return ran_at(baseline)
+        if baseline.id not in usable:
+            continue
+        if not _baseline_matches_active_runtime(baseline):
+            return settings.AGENT_FIX_CHECK_RUN_PARALLELISM
+        return ran_at(baseline)
     return settings.AGENT_FIX_CHECK_RUN_PARALLELISM
 
 
@@ -1976,7 +2255,7 @@ def answers_request(
     *,
     scenario_keys: Sequence[str],
     trials: int | None,
-    parallelism: int,
+    parallelism: int | None,
     usable: bool | None = None,
 ) -> bool:
     """Whether a finished check run answers a request for these scenarios (in any order),
@@ -1984,12 +2263,13 @@ def answers_request(
     running it. An attempt may ask for the same scenarios in another order, and the hold
     counts that run as read again (_reused_baselines). A run at another parallelism is not
     comparable (ran_at), and one whose trials mostly errored is not reusable, so both run
-    again."""
+    again; ``parallelism=None`` skips the parallelism check for non-comparative runs such
+    as variations."""
     metadata = (run.payload or {}).get("metadata") or {}
     if not (
         sorted(requested_scenario_keys(metadata)) == sorted(scenario_keys)
         and metadata.get("trials") == trials
-        and ran_at(run) == parallelism
+        and (parallelism is None or ran_at(run) == parallelism)
     ):
         return False
     return check_run_reusable(run) if usable is None else usable
@@ -2012,7 +2292,7 @@ def _reused_baselines(attempt_of: AgentFixRun) -> list[HostedHarnessJob]:
     if not finished:
         return []
     newest = (finished[-1].payload or {}).get("metadata") or {}
-    parallelism = check_run_parallelism(attempt_of)
+    parallelism = check_run_parallelism(attempt_of, for_next_attempt=True)
     usable = reusable_check_run_ids([run.id for run in finished])
     matching = [
         run
@@ -2211,8 +2491,8 @@ def graded_check_runs(
         ).order_by("created_at")
     )
     labels = {run.fix_label for run in [*own, *adopted]}
-    # Newest first, as _finished_earlier reads again: parallelism only falls along
-    # a lineage, so each repeat's newest claimed run is the one this fix compared.
+    # Newest first, as _finished_earlier reads again: each repeat's newest
+    # claimed run is the one this fix compared.
     graded_earlier = [
         run
         for run in HostedHarnessJob.no_workspace_objects.filter(
@@ -3291,3 +3571,220 @@ def launch_options(source_run: HostedHarnessJob) -> LaunchOptions:
         ship=ship_readiness(version_id, source_run),
         agent_constraints=constraints if version is not None else None,
     )
+
+
+# Sandbox-free verify-change and recheck runs do not occupy an Epoch engine sandbox slot.
+ENGINE_SLOT_Q = ~(
+    Q(request__verify_change__number__isnull=False)
+    | Q(request__recheck__source_fix_run_id__isnull=False)
+)
+
+_MEDIAN_DURATION_CACHE_KEY = "agent_fix:median_duration_seconds"
+_MEDIAN_DURATION_TTL_SECONDS = 300
+_MEDIAN_MIN_SAMPLES = 5
+_MEDIAN_SAMPLE_SIZE = 50
+_COMPLETED_DURATION_STATES = (
+    AgentFixRun.State.READY,
+    AgentFixRun.State.NO_IMPROVEMENT,
+    AgentFixRun.State.NOT_REPRODUCED,
+    AgentFixRun.State.OUT_OF_BUDGET,
+)
+
+
+class QueuePosition(NamedTuple):
+    """Fair-share queue rank and estimated wait for one queued Epoch."""
+
+    position: int
+    ahead: int
+    reason: Literal["org_limit", "platform_capacity"]
+    estimated_wait_seconds: int | None
+
+
+def effective_org_max_running(organization_id: UUID | str) -> int:
+    """Maximum concurrent engine-backed Epochs permitted for ``organization_id``."""
+    _ = organization_id
+    limit = settings.AGENT_FIX_MAX_RUNNING_PER_ORG
+    if limit < 0:
+        return settings.AGENT_FIX_MAX_RUNNING
+    return min(limit, settings.AGENT_FIX_MAX_RUNNING)
+
+
+def fair_share_pick(
+    running_by_org: Mapping[UUID, int],
+    queued_rows: Sequence[tuple[UUID, UUID, datetime]],
+    org_caps: Mapping[UUID, int],
+    *,
+    limit: int | None = None,
+) -> tuple[list[UUID], dict[UUID, deque[UUID]]]:
+    """Pick queued fix IDs in fair-share min-heap order across organizations.
+
+    ``queued_rows`` must be ordered by ``(created_at, id)``. Returns
+    ``(picked_ids, remaining_by_org)``.
+    """
+    if limit is not None and limit <= 0:
+        remaining: dict[UUID, deque[UUID]] = defaultdict(deque)
+        for fix_id, org_id, _created_at in queued_rows:
+            remaining[org_id].append(fix_id)
+        return [], remaining
+
+    org_queues: dict[UUID, deque[tuple[UUID, datetime]]] = defaultdict(deque)
+    for fix_id, org_id, created_at in queued_rows:
+        org_queues[org_id].append((fix_id, created_at))
+
+    sim_running: dict[UUID, int] = dict(running_by_org)
+    heap: list[tuple[int, datetime, UUID, UUID]] = []
+    for org_id, queue in org_queues.items():
+        if sim_running.get(org_id, 0) < org_caps[org_id]:
+            oldest_id, oldest_created_at = queue[0]
+            heapq.heappush(
+                heap, (sim_running.get(org_id, 0), oldest_created_at, oldest_id, org_id)
+            )
+
+    picked: list[UUID] = []
+    while heap and (limit is None or len(picked) < limit):
+        _running_count, _created_at, fix_id, org_id = heapq.heappop(heap)
+        queue = org_queues[org_id]
+        queue.popleft()
+        picked.append(fix_id)
+        sim_running[org_id] = sim_running.get(org_id, 0) + 1
+        if queue and sim_running[org_id] < org_caps[org_id]:
+            next_id, next_created_at = queue[0]
+            heapq.heappush(
+                heap, (sim_running[org_id], next_created_at, next_id, org_id)
+            )
+
+    remaining_by_org = {
+        org_id: deque(item[0] for item in queue)
+        for org_id, queue in org_queues.items()
+        if queue
+    }
+    return picked, remaining_by_org
+
+
+def _median_epoch_duration_seconds() -> float | None:
+    """Cached median wall duration of recent completed Epochs, or None if too few."""
+    try:
+        cached = cache.get(_MEDIAN_DURATION_CACHE_KEY)
+    except Exception:  # noqa: BLE001 - wait estimates fail open without cache
+        logger.warning("agent_fix_median_duration_cache_get_failed", exc_info=True)
+        cached = None
+    if cached is not None:
+        val = float(cached)
+        return None if val <= 0 else val
+
+    rows = (
+        AgentFixRun.no_workspace_objects.filter(
+            ENGINE_SLOT_Q,
+            deleted=False,
+            state__in=_COMPLETED_DURATION_STATES,
+            started_at__isnull=False,
+            finished_at__isnull=False,
+        )
+        .order_by("-finished_at", "-id")
+        .values_list("started_at", "finished_at")[:_MEDIAN_SAMPLE_SIZE]
+    )
+    durations = [
+        (finished_at - started_at).total_seconds()
+        for started_at, finished_at in rows
+        if started_at is not None
+        and finished_at is not None
+        and finished_at > started_at
+    ]
+    result = float(median(durations)) if len(durations) >= _MEDIAN_MIN_SAMPLES else None
+    try:
+        cache.set(
+            _MEDIAN_DURATION_CACHE_KEY,
+            result if result is not None else -1,
+            _MEDIAN_DURATION_TTL_SECONDS,
+        )
+    except Exception:  # noqa: BLE001 - cache warming is fail-open
+        logger.warning("agent_fix_median_duration_cache_set_failed", exc_info=True)
+    return result
+
+
+def _estimate_wait_seconds(
+    position: int, concurrency: int, median_duration: float | None
+) -> int | None:
+    if median_duration is None or median_duration <= 0:
+        return None
+    slots = max(1, concurrency)
+    return max(0, int(math.ceil(position / slots) * median_duration / 2))
+
+
+def queue_positions_for_runs(
+    fix_runs: Sequence[AgentFixRun],
+) -> dict[UUID, QueuePosition]:
+    """Compute fair-share queue positions for any queued runs in ``fix_runs``."""
+    queued_targets = [run for run in fix_runs if run.state == AgentFixRun.State.QUEUED]
+    if not queued_targets:
+        return {}
+
+    running_by_org: dict[UUID, int] = dict(
+        AgentFixRun.no_workspace_objects.filter(
+            ENGINE_SLOT_Q,
+            deleted=False,
+            state__in=(AgentFixRun.State.RUNNING, AgentFixRun.State.STOPPING),
+        )
+        .order_by()
+        .values("organization_id")
+        .annotate(n=Count("id"))
+        .values_list("organization_id", "n")
+    )
+    queued_rows = list(
+        AgentFixRun.no_workspace_objects.filter(
+            ENGINE_SLOT_Q,
+            deleted=False,
+            state=AgentFixRun.State.QUEUED,
+        )
+        .order_by("created_at", "id")
+        .values_list("id", "organization_id", "created_at")
+    )
+    if not queued_rows:
+        return {}
+
+    org_caps = {
+        org_id: effective_org_max_running(org_id)
+        for org_id in {row[1] for row in queued_rows}
+    }
+    org_fifo_index: dict[UUID, int] = {}
+    org_counts: dict[UUID, int] = defaultdict(int)
+    for fix_id, org_id, _created_at in queued_rows:
+        org_fifo_index[fix_id] = org_counts[org_id]
+        org_counts[org_id] += 1
+
+    picked, remaining_by_org = fair_share_pick(
+        running_by_org, queued_rows, org_caps, limit=None
+    )
+    target_ids = {run.id for run in queued_targets}
+    total_running = sum(running_by_org.values())
+    median_duration = _median_epoch_duration_seconds()
+
+    positions: dict[UUID, QueuePosition] = {}
+    for idx, fix_id in enumerate(picked):
+        if fix_id not in target_ids:
+            continue
+        pos = idx + 1
+        positions[fix_id] = QueuePosition(
+            position=pos,
+            ahead=idx,
+            reason="platform_capacity",
+            estimated_wait_seconds=_estimate_wait_seconds(
+                pos, total_running, median_duration
+            ),
+        )
+    for org_id, rem_queue in remaining_by_org.items():
+        org_running = running_by_org.get(org_id, 0)
+        for fix_id in rem_queue:
+            if fix_id not in target_ids:
+                continue
+            org_idx = org_fifo_index[fix_id]
+            pos = org_idx + 1
+            positions[fix_id] = QueuePosition(
+                position=pos,
+                ahead=org_idx,
+                reason="org_limit",
+                estimated_wait_seconds=_estimate_wait_seconds(
+                    pos, org_running, median_duration
+                ),
+            )
+    return positions

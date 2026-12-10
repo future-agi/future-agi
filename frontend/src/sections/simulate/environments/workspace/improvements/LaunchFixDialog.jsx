@@ -419,6 +419,8 @@ export function LaunchFixSetup({
         reply_latency_margin_pct: latencyMargin,
         cost_margin_pct: costMargin,
         cost_limit_usd: costLimitOf(costLimit),
+        // On by default; the epoch's own header turns it off.
+        notify_me: true,
       });
       onClose();
       go(paths.dashboard.simulate.environments.improvement(envId, fix.id));

@@ -69,6 +69,30 @@ export function formatTimeRemaining(seconds) {
   return `About ${formatMinutes(mins)} left`;
 }
 
+export function formatWaitTime(seconds) {
+  if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return null;
+  if (seconds < 60) return "Est. <1 min wait";
+  const mins = Math.max(1, Math.round(seconds / 60));
+  return `Est. ~${formatMinutes(mins)} wait`;
+}
+
+export function queueBanner(fix) {
+  if (fix?.state !== "queued") return null;
+  const queue = fix.queue || null;
+  const headline =
+    queue?.position === 1
+      ? "Next in line"
+      : queue?.position
+        ? `Queued · #${queue.position} in line`
+        : "Queued";
+  const subline =
+    queue?.reason === "org_limit"
+      ? "Waiting for one of your running epochs to finish."
+      : "Waiting for platform capacity. Your epoch starts automatically when a slot opens.";
+  const wait = formatWaitTime(queue?.estimated_wait_seconds);
+  return { headline, subline, wait };
+}
+
 export const dispositionLabel = (fix) => {
   if (fix?.closed_as === "superseded") return "Superseded";
   if (fix?.closed_as === "dismissed") return "Dismissed";
