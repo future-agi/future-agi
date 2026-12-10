@@ -84,8 +84,9 @@ class TestReadFileCache:
     def test_cache_is_keyed_by_content_hash(self, served):
         agent_code.read_file(None, "app.py")
         served.archive = _archive({"app.py": b"print('changed')\n"})
-        # Same identity, new content: the old text must not be served.
-        agent_code.cache.clear()
+        # Same identity and path, new content: only the index is dropped, so the
+        # old text stays cached under the old hash and must not be served.
+        agent_code.cache.delete("agent-code:index:archive:org:artifact")
         changed = agent_code.read_file(None, "app.py")
         assert changed["content"] == "print('changed')\n"
 
