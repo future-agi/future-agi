@@ -3026,7 +3026,7 @@
         "/accounts/organizations/": {
             "get": {
                 "operationId": "accounts_organizations_list",
-                "description": "Get all organizations the user has access to.",
+                "description": "List organizations available to this session or key.",
                 "parameters": [],
                 "responses": {
                     "200": {
