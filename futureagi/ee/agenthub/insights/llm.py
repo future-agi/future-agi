@@ -47,6 +47,16 @@ def refused(exc: BaseException | None) -> bool:
     return getattr(exc, "status_code", None) in _REFUSED_STATUSES
 
 
+# Models that refused a request because it set temperature (newer thinking
+# models fix their own sampling). Later calls to them leave it out.
+_NO_TEMPERATURE: set[str] = set()
+
+
+def refused_temperature(exc: BaseException | None) -> bool:
+    """Whether the provider refused the call because it set temperature."""
+    return refused(exc) and "temperature" in str(exc).lower()
+
+
 # Why no model call can succeed until someone changes the setup, as a run's
 # error code: the licence (Settings → License) or the Insights model settings.
 LICENSE = "license"
@@ -310,7 +320,7 @@ def _managed(model: str) -> bool:
 
 
 def _complete_managed(
-    messages: list[dict], model: str, max_tokens: int, temperature: float
+    messages: list[dict], model: str, max_tokens: int, temperature: float | None
 ):
     from ee.licensing.managed_ai import (
         chat_completion,
@@ -318,15 +328,10 @@ def _complete_managed(
         response_usage,
     )
 
-    response = chat_completion(
-        {
-            "model": model,
-            "messages": messages,
-            "temperature": temperature,
-            "max_tokens": max_tokens,
-        },
-        timeout=_TIMEOUT,
-    )
+    payload = {"model": model, "messages": messages, "max_tokens": max_tokens}
+    if temperature is not None:
+        payload["temperature"] = temperature
+    response = chat_completion(payload, timeout=_TIMEOUT)
     if not response.get("choices"):
         # An error body, not a reply: retry it as a provider failure rather
         # than as a reply cut short.
@@ -342,7 +347,10 @@ def _complete_managed(
     return response_content(response), cost, prompt_tokens, completion_tokens
 
 
-def _complete(messages: list[dict], model: str, max_tokens: int, temperature: float):
+def _complete(
+    messages: list[dict], model: str, max_tokens: int, temperature: float | None
+):
+    """One call to ``model``; ``temperature`` None leaves it out of the request."""
     if _managed(model):
         return _complete_managed(messages, model, max_tokens, temperature)
 
@@ -352,13 +360,16 @@ def _complete(messages: list[dict], model: str, max_tokens: int, temperature: fl
         get_gateway_client,
     )
 
+    sampling = {} if temperature is None else {"temperature": temperature}
     client = get_gateway_client()
     if client is None:
+        # call_llm swallows the provider's errors, so no refusal is learned
+        # here and temperature is always set.
         content = call_llm(
             model=model,
             messages=messages,
-            temperature=temperature,
             max_tokens=max_tokens,
+            **sampling,
         )
         if not content:
             raise InsightModelError(
@@ -369,9 +380,9 @@ def _complete(messages: list[dict], model: str, max_tokens: int, temperature: fl
         client,
         model=model,
         messages=messages,
-        temperature=temperature,
         max_tokens=max_tokens,
         timeout=_TIMEOUT,
+        **sampling,
     )
     try:
         content = result.response.choices[0].message.content
@@ -405,10 +416,28 @@ def chat_json(
     last_error: Exception | None = None
     budget = max_tokens
     for attempt in range(attempts):
+        sent = None if model in _NO_TEMPERATURE else temperature
         try:
-            content, cost, prompt_tokens, completion_tokens = _complete(
-                messages, model, budget, temperature
-            )
+            try:
+                content, cost, prompt_tokens, completion_tokens = _complete(
+                    messages, model, budget, sent
+                )
+            except Exception as exc:
+                if sent is None or not refused_temperature(exc):
+                    raise
+                # The model sets its own sampling: ask again without it, once,
+                # and leave it out of this model's later calls.
+                if model not in _NO_TEMPERATURE:
+                    # Once per model and process, with the provider's words.
+                    logger.warning(
+                        "insight_model_refused_temperature",
+                        model=model,
+                        error=str(exc)[:300],
+                    )
+                _NO_TEMPERATURE.add(model)
+                content, cost, prompt_tokens, completion_tokens = _complete(
+                    messages, model, budget, None
+                )
             # A reply that isn't JSON was still paid for.
             if spend is not None:
                 spend.add(cost, prompt_tokens, completion_tokens)

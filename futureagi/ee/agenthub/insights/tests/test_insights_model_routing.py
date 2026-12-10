@@ -219,3 +219,149 @@ def test_oss_refuses_insights_before_any_model_call(deployment, monkeypatch):
 
     assert answered
     assert managed == [] and gateway.requests == []
+
+
+def _bad_request(message):
+    """The gateway's answer when the provider refuses a parameter, as the
+    OpenAI client raises it."""
+    import httpx
+    import openai
+
+    request = httpx.Request("POST", "http://gateway.test/v1/chat/completions")
+    body = {"error": {"message": message, "type": "invalid_request_error"}}
+    response = httpx.Response(400, request=request, json=body)
+    return openai.BadRequestError(message, response=response, body=body)
+
+
+class RefusesTemperature(Gateway):
+    """A gateway whose model refuses any request that sets temperature."""
+
+    def __init__(self, message="temperature is not supported for this model"):
+        super().__init__()
+        answer = self.chat.completions.with_raw_response.create
+
+        def create(**kwargs):
+            if "temperature" in kwargs:
+                self.requests.append(kwargs)
+                raise _bad_request(message)
+            return answer(**kwargs)
+
+        self.chat.completions.with_raw_response.create = create
+
+
+@pytest.fixture
+def own_model(deployment, monkeypatch, settings):
+    """A self-hosted install whose thinking tier is its own model on its
+    gateway, which refuses temperature."""
+    deployment(cloud=False)
+    settings.INSIGHTS_THINKING_MODEL = f"claude-thinking-{uuid.uuid4().hex[:8]}"
+
+    def use(gateway):
+        monkeypatch.setattr(
+            "ee.usage.services.gateway_llm_client.get_gateway_client",
+            lambda: gateway,
+        )
+        return settings.INSIGHTS_THINKING_MODEL
+
+    return use
+
+
+def test_a_model_that_refuses_temperature_is_asked_again_without_it(own_model):
+    gateway = RefusesTemperature()
+    model = own_model(gateway)
+    spend = llm.Spend()
+
+    answer = llm.chat_json("s", "u", tier=llm.THINKING, temperature=0.3, spend=spend)
+
+    assert answer == {"ok": True}
+    refused, answered = gateway.requests
+    assert refused["model"] == answered["model"] == model
+    assert refused["temperature"] == 0.3
+    assert "temperature" not in answered
+    # The refused call wasn't answered: only the answer is counted.
+    assert spend.calls == 1
+
+
+def test_later_calls_to_that_model_leave_temperature_out(own_model):
+    gateway = RefusesTemperature()
+    own_model(gateway)
+    llm.chat_json("s", "u", tier=llm.THINKING)
+    gateway.requests.clear()
+
+    assert llm.chat_json("s", "u", tier=llm.THINKING) == {"ok": True}
+    [request] = gateway.requests
+    assert "temperature" not in request
+
+
+def test_a_refusal_that_is_not_about_temperature_still_fails_at_once(own_model):
+    gateway = RefusesTemperature(message="max_tokens is too large for this model")
+    own_model(gateway)
+
+    with pytest.raises(llm.InsightModelError) as caught:
+        llm.chat_json("s", "u", tier=llm.THINKING)
+    assert str(caught.value) == llm.MODEL_REFUSED_MESSAGE
+    # No second request, with or without temperature.
+    assert len(gateway.requests) == 1
+    assert "temperature" in gateway.requests[0]
+
+
+def test_a_model_that_accepts_temperature_keeps_it(deployment, settings):
+    gateway, _ = deployment(cloud=False)
+    settings.INSIGHTS_FAST_MODEL = "gpt-4o-mini"
+
+    llm.chat_json("s", "u", tier=llm.FAST, temperature=0.1)
+    llm.chat_json("s", "u", tier=llm.FAST, temperature=0.1)
+
+    assert [r["temperature"] for r in gateway.requests] == [0.1, 0.1]
+
+
+def test_a_refusal_without_temperature_too_fails_as_before(own_model):
+    gateway = RefusesTemperature()
+    own_model(gateway)
+
+    def refuse_all(**kwargs):
+        gateway.requests.append(kwargs)
+        raise _bad_request("temperature is not supported for this model")
+
+    gateway.chat.completions.with_raw_response.create = refuse_all
+
+    with pytest.raises(llm.InsightModelError) as caught:
+        llm.chat_json("s", "u", tier=llm.THINKING)
+    assert str(caught.value) == llm.MODEL_REFUSED_MESSAGE
+    # The call with temperature, the one without it, and nothing more.
+    assert ["temperature" in r for r in gateway.requests] == [True, False]
+
+
+def test_the_first_refusal_is_logged_with_the_model(own_model, monkeypatch):
+    model = own_model(RefusesTemperature())
+    warnings = []
+    monkeypatch.setattr(
+        llm.logger, "warning", lambda event, **kw: warnings.append((event, kw))
+    )
+
+    llm.chat_json("s", "u", tier=llm.THINKING)
+    llm.chat_json("s", "u", tier=llm.THINKING)
+
+    [fields] = [
+        kw for event, kw in warnings if event == "insight_model_refused_temperature"
+    ]
+    assert fields["model"] == model
+    assert "temperature is not supported" in fields["error"]
+
+
+def test_without_a_gateway_client_temperature_is_still_sent(own_model, monkeypatch):
+    model = own_model(None)
+    calls = []
+
+    def call_llm(**kwargs):
+        calls.append(kwargs)
+        return '{"ok": true}'
+
+    monkeypatch.setattr("ee.usage.services.gateway_llm_client.call_llm", call_llm)
+
+    answer = llm.chat_json("s", "u", tier=llm.THINKING, temperature=0.3)
+
+    assert answer == {"ok": True}
+    [request] = calls
+    assert request["model"] == model
+    assert request["temperature"] == 0.3
