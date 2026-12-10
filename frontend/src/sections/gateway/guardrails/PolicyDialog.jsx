@@ -44,6 +44,13 @@ const initial = {
   checks: [],
   is_active: true,
 };
+// The gateway writes PII remediation back only to a request it forwards
+// itself under an Enforce policy: Monitor checks a private copy, and a
+// pass-through route forwards the client's own request.
+const REMEDIATION_MONITOR_NOTE =
+  "Monitor mode only logs, so content is not redacted.";
+const REMEDIATION_ENFORCE_NOTE =
+  "Content is not redacted on pass-through routes, which forward the request unchanged.";
 const errorText = (value) => {
   if (Array.isArray(value)) return value.map(errorText).join(" ");
   if (value && typeof value === "object")
@@ -490,6 +497,18 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                           data-testid={`policy-mask-warning-${item.name}`}
                         >
                           {`${MASK_ACTION_WARNING} Choose Block, Warn or Log to save this policy.`}
+                        </Typography>
+                      )}
+                      {enabled && item.name === "pii-detection" && (
+                        <Typography
+                          variant="s3"
+                          color="text.secondary"
+                          data-testid="pii-remediation-mode-note"
+                          sx={{ flexBasis: "100%" }}
+                        >
+                          {form.mode === "monitor"
+                            ? REMEDIATION_MONITOR_NOTE
+                            : REMEDIATION_ENFORCE_NOTE}
                         </Typography>
                       )}
                     </Stack>
