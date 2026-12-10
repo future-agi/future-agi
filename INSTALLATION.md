@@ -372,6 +372,8 @@ the files already in it:
 COMPOSE_FILE=docker-compose.yml:deploy/docker-compose.memory-limits.standalone.yml
 ```
 
+On native Windows, Compose separates the files with `;` instead of `:`.
+
 ClickHouse sizes its own memory budget to three quarters of its limit. The
 values were tested with a fresh install and steady trace ingestion, not with
 heavy query loads or large data volumes. If a process is killed for memory,

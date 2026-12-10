@@ -7,7 +7,7 @@
 # COMPOSE_FILE, Compose does not load docker-compose.override.yml: add this file
 # to that list instead, for example
 # COMPOSE_FILE=docker-compose.yml:deploy/docker-compose.memory-limits.standalone.yml
-# Then run ./bin/install or `docker compose up -d` again.
+# (on native Windows, separate the files with ";"). Then run ./bin/install or `docker compose up -d` again.
 #
 # Tested with these values on an 8 GB, 2 vCPU Linux host: a fresh install, its
 # first boot and migrations, then 15 minutes of steady trace ingestion and trace
