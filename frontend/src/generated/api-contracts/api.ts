@@ -24931,9 +24931,17 @@ export type modelHubAnnotationQueuesExportAnnotationsResponse500 = {
   status: 500;
 };
 
+export type modelHubAnnotationQueuesExportAnnotationsResponse503 = {
+  data: ApiTextErrorResponseApi;
+  status: 503;
+};
+
 export type modelHubAnnotationQueuesExportAnnotationsResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 413 | 500>;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 403 | 404 | 409 | 413 | 500 | 503
+  >;
 };
 
 export type modelHubAnnotationQueuesExportAnnotationsResponseSuccess =
@@ -24947,6 +24955,7 @@ export type modelHubAnnotationQueuesExportAnnotationsResponseError = (
   | modelHubAnnotationQueuesExportAnnotationsResponse409
   | modelHubAnnotationQueuesExportAnnotationsResponse413
   | modelHubAnnotationQueuesExportAnnotationsResponse500
+  | modelHubAnnotationQueuesExportAnnotationsResponse503
   | modelHubAnnotationQueuesExportAnnotationsResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -26652,9 +26661,14 @@ export type modelHubAnnotationQueuesItemsAnnotateDetailResponse500 = {
   status: 500;
 };
 
+export type modelHubAnnotationQueuesItemsAnnotateDetailResponse503 = {
+  data: ApiTextErrorResponseApi;
+  status: 503;
+};
+
 export type modelHubAnnotationQueuesItemsAnnotateDetailResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500 | 503>;
 };
 
 export type modelHubAnnotationQueuesItemsAnnotateDetailResponseSuccess =
@@ -26667,6 +26681,7 @@ export type modelHubAnnotationQueuesItemsAnnotateDetailResponseError = (
   | modelHubAnnotationQueuesItemsAnnotateDetailResponse404
   | modelHubAnnotationQueuesItemsAnnotateDetailResponse409
   | modelHubAnnotationQueuesItemsAnnotateDetailResponse500
+  | modelHubAnnotationQueuesItemsAnnotateDetailResponse503
   | modelHubAnnotationQueuesItemsAnnotateDetailResponseDefault
 ) & {
   headers: ApiResponseHeaders;

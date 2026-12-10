@@ -514,9 +514,7 @@ class QueueItemListSerializer(serializers.ListSerializer):
         # a preview quotes their content, so it is served as the content is, by
         # one gate primed for the page (the evidence of each trace read once).
         tracer_items = [
-            item
-            for item in items
-            if item.source_type in _RECORDING_GATED_SOURCE_TYPES
+            item for item in items if item.source_type in _RECORDING_GATED_SOURCE_TYPES
         ]
         needed = [
             item

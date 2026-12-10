@@ -265,9 +265,7 @@ def test_a_trace_marked_in_its_resources_of_a_run_that_keeps_them_is_served(
 ):
     run_test, _ = _run(organization, workspace, "full")
     resources = _marked(RESOURCES, {RUN_TEST_ID_KEY: run_test.id})
-    _, item, _, _ = seed(
-        kind, _with_docs(linked_attributes(None)), resources=resources
-    )
+    _, item, _, _ = seed(kind, _with_docs(linked_attributes(None)), resources=resources)
 
     _assert_served(_text(helpers.resolve_source_content(item)))
 
@@ -289,9 +287,7 @@ def test_the_spans_own_resource_marks_count_where_the_evidence_holds_none(
     _assert_withheld(_text(helpers.resolve_source_content(item)))
 
 
-def test_a_withheld_item_serves_no_marks_it_did_not_hold(
-    seed, organization, workspace
-):
+def test_a_withheld_item_serves_no_marks_it_did_not_hold(seed, organization, workspace):
     # The marks are read from the resources for the verdict only.
     execution = _unkept_run(organization, workspace)
     resources = _marked(RESOURCES, {SIMULATION_RUN_ID_KEY: execution.id})
@@ -389,9 +385,7 @@ def test_the_evidence_of_a_trace_is_read_once_for_every_item_of_a_request(
     seed, organization, workspace
 ):
     call = linked_call(organization, workspace, "traces")
-    queue, span_item, span, sent = seed(
-        "span", _with_docs(linked_attributes(call.id))
-    )
+    queue, span_item, span, sent = seed("span", _with_docs(linked_attributes(call.id)))
     trace_item = QueueItem.objects.create(
         queue=queue,
         source_type=QueueItemSourceType.TRACE.value,
@@ -415,9 +409,7 @@ def test_a_primed_gate_has_read_the_evidence_of_every_item_before_they_are_serve
     seed, organization, workspace
 ):
     call = linked_call(organization, workspace, "traces")
-    queue, span_item, span, sent = seed(
-        "span", _with_docs(linked_attributes(call.id))
-    )
+    queue, span_item, span, sent = seed("span", _with_docs(linked_attributes(call.id)))
     trace_item = QueueItem.objects.create(
         queue=queue,
         source_type=QueueItemSourceType.TRACE.value,
