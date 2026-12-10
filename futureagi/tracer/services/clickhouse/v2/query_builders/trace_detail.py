@@ -33,7 +33,7 @@ from tracer.utils.helper import _normalize_eval_output_type
 from tracer.utils.semantic_conventions import AttributeAliases
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Sequence
     from uuid import UUID
 
     from rest_framework.request import Request
@@ -191,6 +191,7 @@ def _withhold_trace_recordings(
     span_map: dict[str, dict[str, Any]],
     trace_data: dict[str, Any] | None,
     *,
+    resource_json_by_span: dict[str, str],
     test_execution_id: UUID | None = None,
     call_execution_id: UUID | None = None,
 ) -> dict[str, Any] | None:
@@ -199,7 +200,9 @@ def _withhold_trace_recordings(
     Ingestion marks only the span of the pulled call, so where any span of
     the trace, or the metadata of its Postgres trace row, is linked to a
     simulation call whose run keeps no recordings, every span of the trace
-    is served without them. A run or call the request names
+    is served without them. The gate also checks the runs named by each
+    origin-marked span, including marks and run references held only in its
+    resource attributes. A run or call the request names
     (``test_execution_id`` / ``call_execution_id``) is asked too, in the
     caller's organization: it can only withhold more, never serve a trace
     another link withholds. Where the organization is unknown, a provider
@@ -242,16 +245,20 @@ def _withhold_trace_recordings(
     spans = [entry["observation_span"] for entry in entries]
     span_attributes = [span.get("span_attributes") for span in spans]
     span_metadata = [span.get("metadata") for span in spans]
+    # The gate decodes each resource as a JSON object when reading the mark.
+    span_resources = [resource_json_by_span.get(str(span.get("id"))) for span in spans]
     if trace_data is not None:
         # The Postgres trace row's own metadata may link the call too, as
         # the trace list reads it: one more row with no attributes.
         span_attributes.append({})
         span_metadata.append(trace_data.get("metadata"))
+        span_resources.append(None)
     recording_gate = PageRecordingGate(
         organization,
         span_attributes,
         extra_call_ids=(call_execution_id,),
         span_metadata=span_metadata,
+        span_resources=span_resources,
     )
     with recording_lookups():
         named_run_kept = execution_recordings_kept(test_execution_id, organization)
@@ -333,6 +340,7 @@ def retrieve_trace_detail_ch(
     project_id: str | None = None,
     test_execution_id: UUID | None = None,
     call_execution_id: UUID | None = None,
+    scope_project_ids: Sequence[str] | None = None,
 ) -> TraceDetail:
     """V2 trace detail from ClickHouse.
 
@@ -346,6 +354,10 @@ def retrieve_trace_detail_ch(
     project outside the caller's scope resolves like a missing trace. With a
     run the caller can read, the hidden project of that run's agent replaces
     the caller's set.
+
+    ``scope_project_ids``, when given, is the complete set of projects the
+    read may search (a shared link's projects); it replaces the request's
+    workspace scope, and ``project_id`` still pins the read within it.
     """
     from django.db.utils import ProgrammingError
 
@@ -375,6 +387,12 @@ def retrieve_trace_detail_ch(
 
     if run_scope is not None:
         authorized_project_ids = run_scope_project_ids(run_scope, project_id)
+    elif scope_project_ids is not None:
+        authorized_project_ids = [
+            str(value)
+            for value in scope_project_ids
+            if not project_id or str(value) == str(project_id)
+        ][:4097]
     else:
         # Resolve the caller's authorized project scope *before* touching CH.
         # The old first query searched trace_id across every tenant and only
@@ -783,6 +801,7 @@ def retrieve_trace_detail_ch(
         request,
         span_map,
         trace_data,
+        resource_json_by_span=detail_read.resource_json_by_span,
         test_execution_id=test_execution_id,
         call_execution_id=call_execution_id,
     )
