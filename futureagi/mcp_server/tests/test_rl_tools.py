@@ -66,6 +66,7 @@ def test_rl_run_tool_schemas(registry):
         "env_name",
         "task_specs",
         "trials",
+        "parallelism",
         "policy",
         "lock_id",
         "release_digest",
