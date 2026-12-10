@@ -16459,6 +16459,10 @@ export type RuntimeComparisonResultApiConsequence = {
   [key: string]: string | null;
 } | null;
 
+export type RuntimeComparisonResultApiAttribution = {
+  [key: string]: string | null;
+} | null;
+
 export interface RuntimeComparisonResultApi {
   event_id: string | null;
   /** @minLength 1 */
@@ -16492,6 +16496,7 @@ export interface RuntimeComparisonResultApi {
   /** @minLength 1 */
   totals_note: string;
   consequence?: RuntimeComparisonResultApiConsequence;
+  attribution?: RuntimeComparisonResultApiAttribution;
 }
 
 export interface SkillsRuntimeComparisonResultResponseApi {
