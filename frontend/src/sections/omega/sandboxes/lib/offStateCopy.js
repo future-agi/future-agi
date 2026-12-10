@@ -71,6 +71,11 @@ const SHAREABLE_OFF_REASONS = messageAllowlist([
   UPGRADE_OFF_REASON,
   "Your plan includes no sandboxes.",
   "Sandboxes need the artifact store and the accounts plane; this deployment has neither wired.",
+  "Sandboxes are withheld on this deployment (product_withheld).",
+  "Sandboxes are turned off in this deployment's configuration (OMEGA_WORKSPACE_SANDBOXES is off).",
+  "No container sandbox runtime is bound on this deployment (OMEGA_CONTAINER_SANDBOX=1).",
+  "This deployment's sandbox host is not ready yet.",
+  "Sandboxes need account services, and none are wired on this deployment.",
 ]);
 const STOCK_503_MESSAGES = messageAllowlist([
   "Service unavailable.",

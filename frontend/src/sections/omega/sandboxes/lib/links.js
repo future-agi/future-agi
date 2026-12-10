@@ -12,11 +12,8 @@ const ROOT = "/dashboard/sandboxes";
 // has no service or port route, so a preview-links tab could only say there is
 // nothing to preview. It comes back when the API publishes ports.
 export const SANDBOX_TABS = [
-  "terminal",
-  "files",
-  "logs",
-  "sdk",
   "overview",
+  "files",
   "run",
   "snapshots",
   "activity",

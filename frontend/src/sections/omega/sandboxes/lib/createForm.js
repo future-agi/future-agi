@@ -117,13 +117,42 @@ function limitsOf(caps, sizeId) {
   return caps.limits.default;
 }
 
-export function initialForm(caps) {
+function imageCandidates(selectedImage) {
+  if (!selectedImage) return [];
+  if (typeof selectedImage === "string") {
+    const trimmed = selectedImage.trim();
+    return trimmed ? [trimmed] : [];
+  }
+  if (typeof selectedImage !== "object") return [];
+  const refs = [];
+  if (typeof selectedImage.id === "string" && selectedImage.id.trim()) {
+    refs.push(selectedImage.id.trim());
+  }
+  if (
+    typeof selectedImage.baseImage === "string" &&
+    selectedImage.baseImage.trim()
+  ) {
+    refs.push(selectedImage.baseImage.trim());
+  }
+  if (typeof selectedImage.name === "string" && selectedImage.name.trim()) {
+    const name = selectedImage.name.trim();
+    const tag =
+      typeof selectedImage.tag === "string" && selectedImage.tag.trim()
+        ? selectedImage.tag.trim()
+        : "";
+    if (tag) refs.push(`${name}:${tag}`);
+    refs.push(name);
+  }
+  return [...new Set(refs)];
+}
+
+export function initialForm(caps, selectedImage = null) {
   const catalog = hasTemplates(caps) && caps.defaultTemplate;
   const extras = extraImages(caps);
   const size =
     hasSizes(caps) && caps.defaultSize ? caps.defaultSize : CUSTOM_SIZE;
   const limits = limitsOf(caps, size);
-  return {
+  const base = {
     name: "",
     source: catalog ? "catalog" : "image",
     template: catalog ? caps.defaultTemplate : "",
@@ -149,6 +178,38 @@ export function initialForm(caps) {
     sizeSuggested: null,
     sizeBumped: null,
   };
+
+  const candidates = imageCandidates(selectedImage);
+  if (candidates.length === 0) return base;
+
+  const matchedTemplate = (caps.templates || []).find(
+    (tpl) =>
+      tpl?.available !== false &&
+      candidates.some(
+        (ref) => tpl.id === ref || tpl.image === ref || tpl.imageId === ref,
+      ),
+  );
+  if (matchedTemplate) {
+    const withCatalog = { ...base, source: "catalog" };
+    return {
+      ...withCatalog,
+      ...chooseTemplate(withCatalog, caps, matchedTemplate.id),
+    };
+  }
+
+  const matchedImage = (caps.images || []).find((img) =>
+    candidates.includes(img),
+  );
+  if (matchedImage) {
+    return {
+      ...base,
+      source: "image",
+      template: "",
+      image: matchedImage,
+    };
+  }
+
+  return base;
 }
 
 /** The custom-limit fields filled with a size's shape. */

@@ -92,6 +92,7 @@ export function createCapsStatus(caps) {
 export default function CreateSandboxDrawer({
   open,
   caps,
+  initialImage = null,
   onClose,
   onCreated,
   onCheckAgain,
@@ -115,7 +116,8 @@ export default function CreateSandboxDrawer({
         items == null || (Array.isArray(items) && items.every(Boolean)),
     );
   const [draft, setDraft] = useState(null);
-  const form = draft ?? (formUsable && !refused ? initialForm(caps) : null);
+  const form =
+    draft ?? (formUsable && !refused ? initialForm(caps, initialImage) : null);
   const [errors, setErrors] = useState({});
   // Read when the drawer opens: the Environment source shows only when the
   // workspace has a container environment to start from.
@@ -129,13 +131,13 @@ export default function CreateSandboxDrawer({
 
   useEffect(() => {
     if (open) {
-      setDraft(submitBlocked ? null : initialForm(caps));
+      setDraft(submitBlocked ? null : initialForm(caps, initialImage));
       setErrors({});
       create.reset();
     }
-    // Reset only when the drawer opens.
+    // Reset when the drawer opens or its preselected image changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, initialImage]);
 
   const change = (patch) => {
     setDraft((current) => ({ ...(current ?? form), ...patch }));
@@ -378,6 +380,7 @@ function summary(form, caps) {
 CreateSandboxDrawer.propTypes = {
   open: PropTypes.bool.isRequired,
   caps: PropTypes.object,
+  initialImage: PropTypes.oneOfType([PropTypes.string, PropTypes.object]),
   onClose: PropTypes.func.isRequired,
   onCreated: PropTypes.func.isRequired,
   /** A refusal's Check again (admin): reads the list and settings again. */

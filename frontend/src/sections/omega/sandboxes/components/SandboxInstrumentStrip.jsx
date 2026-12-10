@@ -4,42 +4,132 @@ import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 import { alpha } from "@mui/material/styles";
 
+function positiveNumber(value) {
+  if (value === null || value === undefined || value === "" || typeof value === "boolean") {
+    return null;
+  }
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function formatNumber(value, maxDecimals = 1) {
+  return Number(value.toFixed(maxDecimals)).toString();
+}
+
+function formatMemory(totalMb) {
+  if (totalMb >= 1024) {
+    return `${formatNumber(totalMb / 1024, 1)} GiB`;
+  }
+  return `${Math.round(totalMb)} MiB`;
+}
+
+function formatDurationMs(ms) {
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  return `${formatNumber(ms / 1000, 2)} s`;
+}
+
+function hasExplicitGpu(sandbox) {
+  const gpu = sandbox?.gpu ?? sandbox?.limits?.gpu ?? null;
+  if (typeof gpu === "number") return Number.isFinite(gpu) && gpu > 0;
+  if (typeof gpu === "string") {
+    const normalized = gpu.trim().toLowerCase();
+    return normalized.length > 0 && normalized !== "none" && normalized !== "0";
+  }
+  return false;
+}
+
+function isRunningSandbox(sandbox) {
+  if (!sandbox || sandbox.state === "destroyed") return false;
+  if (sandbox.pausedAt) return false;
+  if (typeof sandbox.state === "string") {
+    return sandbox.state === "active";
+  }
+  return String(sandbox.status || "").toLowerCase() === "running";
+}
+
+function readColdStartMs(sandbox) {
+  return (
+    positiveNumber(sandbox?.coldStartMs) ??
+    positiveNumber(sandbox?.startupMs) ??
+    positiveNumber(sandbox?.bootDurationMs) ??
+    positiveNumber(sandbox?.bootMs) ??
+    positiveNumber(sandbox?.meter?.coldStartMs) ??
+    positiveNumber(sandbox?.meter?.startupMs)
+  );
+}
+
 /**
- * Clean Modal / E2B-style compact KPI strip for Sandboxes:
- * Running, Stopped, Compute Active, and Avg Cold Start (<1s).
+ * Compact KPI strip for Sandboxes derived strictly from live sandbox records:
+ * Running, Stopped, Compute Active, and Avg Cold Start (or "—" when not reported).
  */
 export default function SandboxInstrumentStrip({ sandboxes = [] }) {
-  const runningList = sandboxes.filter(
-    (s) =>
-      (s.state === "active" && !s.pausedAt) ||
-      String(s.status || "").toLowerCase() === "running",
+  const liveSandboxes = (Array.isArray(sandboxes) ? sandboxes : []).filter(
+    (s) => s && s.state !== "destroyed",
   );
+  const runningList = liveSandboxes.filter(isRunningSandbox);
   const runningCount = runningList.length;
-  const stoppedCount = Math.max(0, sandboxes.length - runningCount);
+  const stoppedCount = Math.max(0, liveSandboxes.length - runningCount);
 
-  const totalCpu = runningList.reduce(
-    (sum, s) => sum + Number(s.limits?.cpus ?? s.cpu ?? 1),
-    0,
-  );
-  const totalRamGb = runningList.reduce((sum, s) => {
-    if (Number.isFinite(Number(s.memoryGb))) return sum + Number(s.memoryGb);
-    return sum + Number(s.limits?.memoryMb ?? 2048) / 1024;
-  }, 0);
-  const gpuCount = runningList.filter(
-    (s) =>
-      Boolean(s.gpu) ||
-      String(s.profile || s.image || "")
-        .toLowerCase()
-        .includes("a10g") ||
-      String(s.profile || s.image || "")
-        .toLowerCase()
-        .includes("cuda"),
-  ).length;
+  let totalCpu = 0;
+  let hasCpu = false;
+  let totalRamMb = 0;
+  let hasRam = false;
+  let gpuCount = 0;
+
+  for (const s of runningList) {
+    const cpu = positiveNumber(s.limits?.cpus) ?? positiveNumber(s.cpu);
+    if (cpu !== null) {
+      totalCpu += cpu;
+      hasCpu = true;
+    }
+    const memMb =
+      positiveNumber(s.limits?.memoryMb) ??
+      (() => {
+        const gb = positiveNumber(s.memoryGb);
+        return gb !== null ? gb * 1024 : null;
+      })();
+    if (memMb !== null) {
+      totalRamMb += memMb;
+      hasRam = true;
+    }
+    if (hasExplicitGpu(s)) {
+      gpuCount += 1;
+    }
+  }
+
+  const computeParts = [];
+  if (hasCpu) computeParts.push(`${formatNumber(totalCpu, 2)} vCPU`);
+  if (hasRam) computeParts.push(formatMemory(totalRamMb));
+  if (gpuCount > 0) computeParts.push(`${gpuCount}× GPU`);
 
   const computeText =
-    runningCount > 0
-      ? `${totalCpu} vCPU · ${Math.round(totalRamGb)} GiB${gpuCount > 0 ? ` · ${gpuCount}× GPU` : ""}`
-      : "0 vCPU · 0 GiB";
+    runningCount === 0
+      ? "0 vCPU · 0 GiB"
+      : computeParts.length > 0
+        ? computeParts.join(" · ")
+        : "—";
+
+  const computeSub =
+    runningCount === 0
+      ? "No active containers"
+      : computeParts.length > 0
+        ? "Allocated container limits"
+        : "Limits not reported";
+
+  const coldStartSamples = liveSandboxes
+    .map(readColdStartMs)
+    .filter((ms) => ms !== null);
+  const avgColdStartText =
+    coldStartSamples.length > 0
+      ? formatDurationMs(
+          coldStartSamples.reduce((sum, ms) => sum + ms, 0) /
+            coldStartSamples.length,
+        )
+      : "—";
+  const avgColdStartSub =
+    coldStartSamples.length > 0
+      ? `Measured across ${coldStartSamples.length} sandbox${coldStartSamples.length === 1 ? "" : "es"}`
+      : "Not reported";
 
   const cards = [
     {
@@ -62,15 +152,15 @@ export default function SandboxInstrumentStrip({ sandboxes = [] }) {
       id: "compute",
       label: "Compute Active",
       value: computeText,
-      sub: runningCount > 0 ? "Isolated microVM compute" : "Scale-to-zero idle",
+      sub: computeSub,
       dotColor: "primary.main",
       pulse: false,
     },
     {
       id: "cold-start",
       label: "Avg Cold Start",
-      value: "< 1s",
-      sub: "Sub-second snapshot boot",
+      value: avgColdStartText,
+      sub: avgColdStartSub,
       dotColor: "info.main",
       pulse: false,
     },

@@ -64,10 +64,12 @@ export default function LiveResizePanel({ sandbox, onResize }) {
   const handleApply = async () => {
     setApplying(true);
     setResizeError(null);
+    const nextGpu = gpu === "none" ? null : gpu;
+    const currentGpu = initialGpu === "none" ? null : initialGpu;
     const payload = {
       cpu,
       memoryMb: ramGib * 1024,
-      gpu: gpu === "none" ? null : gpu,
+      ...(nextGpu !== null && nextGpu !== currentGpu ? { gpu: nextGpu } : {}),
     };
     try {
       let response = null;
@@ -95,7 +97,7 @@ export default function LiveResizePanel({ sandbox, onResize }) {
         direction,
         cpu: appliedCpu,
         ramGib: appliedRamGib,
-        gpu: response?.sandbox?.gpu ?? response?.gpu ?? payload.gpu,
+        gpu: response?.sandbox?.gpu ?? response?.gpu ?? nextGpu,
         hourlyUsd: nextHourly.toFixed(3),
         deltaUsd: delta.toFixed(3),
         at: new Date().toLocaleTimeString(),
@@ -197,7 +199,8 @@ export default function LiveResizePanel({ sandbox, onResize }) {
               color="text.secondary"
               sx={{ fontFamily: "monospace" }}
             >
-              fagi sandbox resize {sandbox.id} --cpu {cpu} --memory {ramGib * 1024} --gpu {gpu}
+              fagi sandbox resize {sandbox.id} --cpu {cpu} --memory {ramGib * 1024}
+              {gpu !== "none" ? ` --gpu ${gpu}` : ""}
             </Typography>
           </Box>
           <Button

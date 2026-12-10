@@ -3,7 +3,11 @@ import {
   WORKSPACE_ADMIN,
   WORKSPACE_FALLBACK,
 } from "./recipients";
-import { projectRecovery, resolveRecovery } from "./recovery";
+import {
+  CANONICAL_REASON_FAMILIES,
+  projectRecovery,
+  resolveRecovery,
+} from "./recovery";
 import { resolveOfferRecovery } from "./recoveryOffers";
 import {
   isCurrentRecoveryModel,
@@ -79,9 +83,7 @@ function supportsCause(model, answer, viewer) {
   const { wire, caps } = answer;
   const canonical =
     ["reason", "message"].includes(wire.reasonAuthority) &&
-    ["upgrade", "maintenance", "plan", "artifact_store"].includes(
-      wire.reasonFamily,
-    );
+    CANONICAL_REASON_FAMILIES.has(wire.reasonFamily);
   if (answer.source === "create") {
     const promoted =
       answer.primaryComponent === "list" &&

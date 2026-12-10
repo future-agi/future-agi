@@ -101,12 +101,17 @@ function offAnswerKey(reason, fromError) {
  * role decides.
  */
 export function useListRecoveryViewer(canEdit, updatesAllowed) {
-  const { role: authWorkspaceRole } = useSafeAuthContext();
-  const workspace = useWorkspace();
+  const { user, role: authWorkspaceRole } = useSafeAuthContext() || {};
+  const workspace = useWorkspace() || {};
   const byRole = useMayEditSandboxSettings();
-  const workspaceRole = workspace.currentWorkspaceRole ?? authWorkspaceRole;
+  const workspaceRole =
+    workspace.currentWorkspaceRole ??
+    authWorkspaceRole ??
+    user?.organization_role;
   const normalized =
-    typeof workspaceRole === "string" ? workspaceRole.toLowerCase() : null;
+    typeof workspaceRole === "string"
+      ? workspaceRole.trim().toLowerCase()
+      : null;
   const role = ["owner", "workspace_owner"].includes(normalized)
     ? "owner"
     : ["admin", "workspace_admin"].includes(normalized)

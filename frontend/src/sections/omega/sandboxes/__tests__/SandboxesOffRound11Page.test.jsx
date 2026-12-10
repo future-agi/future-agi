@@ -295,54 +295,61 @@ it("does not pass the client fallback off as a server message", async () => {
 it.each([
   [
     "deployment admin",
+    "Admin",
     () => wire503("Service unavailable."),
     "Copy details for your deployment admin",
     "Request copied. Paste it to your deployment admin.",
   ],
   [
     "workspace admin",
+    "Member",
     () => json(200, offList(false)),
     "Copy request for your workspace admin",
     "Request copied. Paste it to your workspace admin.",
   ],
 ])(
   "names the %s in the preview, copy action and confirmation",
-  async (recipient, list, label, toast) => {
-    const writeText = clipboardSpy();
-    const service = recipient === "deployment admin";
-    const { off } = await openOff(
-      createSandboxesApi(listClient(list)),
-      service ? "SERVICE" : "HOST",
-    );
-    const copy = off.getByRole("button", { name: label, exact: true });
-    expect(copy).toHaveAttribute(
-      "data-testid",
-      `recovery-action-${service ? "copy-details" : "copy-request"}`,
-    );
-    const preview = openPreview(off);
-    expect(
-      within(preview).getByText(`For: your ${recipient}`, { exact: true }),
-    ).toBeVisible();
-    let copyText;
-    if (service) {
-      const rows = serviceDetails(initialTime);
-      expect(diagnosticRows(preview)).toEqual(
-        rows.filter((row) => row !== serviceStatus),
+  async (recipient, viewerRole, list, label, toast) => {
+    role = viewerRole;
+    try {
+      const writeText = clipboardSpy();
+      const service = recipient === "deployment admin";
+      const { off } = await openOff(
+        createSandboxesApi(listClient(list)),
+        service ? "SERVICE" : "HOST",
       );
-      expect(off.getByTestId("recovery-visible-status")).toBe(
-        off.getByText(serviceStatus, { exact: true }),
+      const copy = off.getByRole("button", { name: label, exact: true });
+      expect(copy).toHaveAttribute(
+        "data-testid",
+        `recovery-action-${service ? "copy-details" : "copy-request"}`,
       );
-      copyText = rows.join("\n");
-    } else {
-      copyText = preview.querySelector("pre").textContent;
-      expect(copyText).toBe(hostRequest(true));
+      const preview = openPreview(off);
+      expect(
+        within(preview).getByText(`For: your ${recipient}`, { exact: true }),
+      ).toBeVisible();
+      let copyText;
+      if (service) {
+        const rows = serviceDetails(initialTime);
+        expect(diagnosticRows(preview)).toEqual(
+          rows.filter((row) => row !== serviceStatus),
+        );
+        expect(off.getByTestId("recovery-visible-status")).toBe(
+          off.getByText(serviceStatus, { exact: true }),
+        );
+        copyText = rows.join("\n");
+      } else {
+        copyText = preview.querySelector("pre").textContent;
+        expect(copyText).toBe(hostRequest(true));
+      }
+      await act(async () => fireEvent.click(copy));
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(copyText);
+      expect(off.getByTestId("recovery-copy-status")).toBe(
+        off.getByText(toast, { exact: true }),
+      );
+      expect(off.getByTestId("recovery-copy-status")).toBeVisible();
+    } finally {
+      role = "Admin";
     }
-    await act(async () => fireEvent.click(copy));
-    expect(writeText).toHaveBeenCalledExactlyOnceWith(copyText);
-    expect(off.getByTestId("recovery-copy-status")).toBe(
-      off.getByText(toast, { exact: true }),
-    );
-    expect(off.getByTestId("recovery-copy-status")).toBeVisible();
   },
 );
 

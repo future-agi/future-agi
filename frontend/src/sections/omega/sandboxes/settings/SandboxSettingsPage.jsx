@@ -33,6 +33,7 @@ import { sizeSummary, ttlOptions } from "../lib/createForm";
 import { formatDuration } from "../lib/format";
 import { SANDBOX_SETTINGS_PATH } from "../lib/links";
 import { joinNames, sizeReason, templateReason } from "../lib/offerCopy";
+import { useMayEditSandboxSettings } from "../lib/settingsRole";
 import {
   buildSettingsPayload,
   defaultTemplateChoices,
@@ -868,6 +869,7 @@ SettingsForm.propTypes = {
 
 function SettingsBody({ onRead }) {
   const query = useSandboxSettings();
+  const byRole = useMayEditSandboxSettings();
   // Nothing here can be set until sandboxes are set up on this deployment. The
   // off answer holds while the settings are read again (an older EE's 503
   // leaves no data, so a refetch looks like a first load), and wins over it.
@@ -887,7 +889,14 @@ function SettingsBody({ onRead }) {
         reason={unavailable.reason}
         // Only those who can edit sandbox settings reach this page (the route's
         // RoleProtection), so with no data to say, the reader is one of them.
-        canEdit={unavailable.canEdit ?? true}
+        // On a 200 deployment-off response, EE's unavailableSandboxCaps sets
+        // canEdit=false unconditionally; respect Owner/Admin role so Owners are
+        // never told to ask their workspace admin.
+        canEdit={
+          unavailable.fromError
+            ? (unavailable.canEdit ?? true)
+            : Boolean(unavailable.canEdit || byRole)
+        }
         fromError={unavailable.fromError}
         onCheckAgain={() => query.refetch({ throwOnError: true })}
       />

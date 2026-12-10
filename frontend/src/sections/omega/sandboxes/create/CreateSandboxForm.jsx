@@ -134,7 +134,17 @@ function SourcePicker({ caps, form, errors, onChange, environments }) {
       hasEnvironment ||
       form.source === "environment",
   );
-  const images = caps.templates?.length ? extraImages(caps) : caps.images;
+  if (form.source === "image" && !choices.includes("image")) {
+    choices.push("image");
+  }
+  const baseImages = caps.templates?.length ? extraImages(caps) : caps.images;
+  const images =
+    form.source === "image" &&
+    form.image &&
+    caps.images.includes(form.image) &&
+    !baseImages.includes(form.image)
+      ? [form.image, ...baseImages]
+      : baseImages;
   return (
     <Group
       label={form.source === "catalog" ? "Template" : "Source"}

@@ -186,41 +186,49 @@ describe("R10 off-state rechecks and handoffs", () => {
   });
 
   it("explains the upgrade without repeating the member heading", async () => {
-    const reason =
-      "Sandboxes are turned off on this deployment during an upgrade.";
-    const { off } = await openOffPage(
-      async () => ({
-        ...noHost,
-        caps: {
-          ...noHost.caps,
-          settings: { canEdit: false },
-          createRefusal: { ...noHost.caps.createRefusal, reason },
-        },
-      }),
-      "REASON",
-    );
-    expect(
-      off.getByRole("heading", {
-        level: 2,
-        name: "Sandboxes are unavailable on this deployment",
-      }),
-    ).toBeVisible();
-    expect(
-      off.getByText("Sandboxes are paused during an upgrade."),
-    ).toBeVisible();
-    const preview = reveal(off);
-    expect(
-      within(preview).getByText("For: your workspace admin"),
-    ).toBeVisible();
-    const draft = [
-      "Workspace: Acme Labs",
-      "Sandboxes are paused during an upgrade.",
-      "Please pass this to the deployment admin and ask them to confirm when the upgrade is complete.",
-      "Checked at: 27 Nov 2026, 14:32:05 UTC",
-    ].join("\n");
-    const request = preview.querySelector("pre");
-    expect(request).toBeVisible();
-    expect(request.textContent).toBe(draft);
+    const prevUser = reader.user;
+    reader.role = "Member";
+    reader.user = { id: "user-a", organization_role: "Member", org_level: 1 };
+    try {
+      const reason =
+        "Sandboxes are turned off on this deployment during an upgrade.";
+      const { off } = await openOffPage(
+        async () => ({
+          ...noHost,
+          caps: {
+            ...noHost.caps,
+            settings: { canEdit: false },
+            createRefusal: { ...noHost.caps.createRefusal, reason },
+          },
+        }),
+        "REASON",
+      );
+      expect(
+        off.getByRole("heading", {
+          level: 2,
+          name: "Sandboxes are unavailable on this deployment",
+        }),
+      ).toBeVisible();
+      expect(
+        off.getByText("Sandboxes are paused during an upgrade."),
+      ).toBeVisible();
+      const preview = reveal(off);
+      expect(
+        within(preview).getByText("For: your workspace admin"),
+      ).toBeVisible();
+      const draft = [
+        "Workspace: Acme Labs",
+        "Sandboxes are paused during an upgrade.",
+        "Please pass this to the deployment admin and ask them to confirm when the upgrade is complete.",
+        "Checked at: 27 Nov 2026, 14:32:05 UTC",
+      ].join("\n");
+      const request = preview.querySelector("pre");
+      expect(request).toBeVisible();
+      expect(request.textContent).toBe(draft);
+    } finally {
+      reader.role = "Admin";
+      reader.user = prevUser;
+    }
   });
 
   it("distinguishes two rechecks completed in different seconds", async () => {

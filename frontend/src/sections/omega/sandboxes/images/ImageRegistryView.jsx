@@ -12,6 +12,7 @@ import Typography from "@mui/material/Typography";
 import { useSandboxesApi } from "../api/SandboxesApiContext";
 
 function sdkSnippetFor(image) {
+  const imageRef = image.baseImage || image.id;
   const ports = Array.isArray(image.exposedPorts) && image.exposedPorts.length
     ? image.exposedPorts.join(", ")
     : "8000";
@@ -19,7 +20,7 @@ function sdkSnippetFor(image) {
     "# Python SDK (omega_client)",
     "from omega_client import Sandbox",
     "",
-    `with Sandbox.create(image="${image.id}", cpu=2, memory_mb=4096${image.gpuRequired ? ', gpu="L4"' : ""}) as sbx:`,
+    `with Sandbox.create(image="${imageRef}", cpu=2, memory_mb=4096${image.gpuRequired ? ', gpu="L4"' : ""}) as sbx:`,
     '    print(sbx.exec("uname -a").stdout)',
     `# Exposed ports: ${ports}`,
   ].join("\n");
@@ -27,7 +28,7 @@ function sdkSnippetFor(image) {
 
 /**
  * Custom Images & Templates Registry backed by the real workspace sandboxes API.
- * Never fabricates images, digests, build outputs, or warm pool counts locally.
+ * Never fabricates images, digests, build progress, or warm pool slots locally.
  */
 export default function ImageRegistryView({ onLaunchWithImage }) {
   const api = useSandboxesApi();
@@ -38,11 +39,8 @@ export default function ImageRegistryView({ onLaunchWithImage }) {
   const [specTab, setSpecTab] = useState("dockerfile");
   const [buildingOpen, setBuildingOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [warmBusy, setWarmBusy] = useState(false);
-  const [warmError, setWarmError] = useState("");
   const [name, setName] = useState("");
   const [tag, setTag] = useState("v1");
-  const [warmTarget, setWarmTarget] = useState("0");
   const [gpuRequired, setGpuRequired] = useState(false);
   const [dockerfileText, setDockerfileText] = useState(
     "FROM python:3.12-slim-bookworm\nRUN pip install --no-cache-dir uv fastapi uvicorn\nWORKDIR /workspace\nEXPOSE 8000\n",
@@ -114,10 +112,6 @@ export default function ImageRegistryView({ onLaunchWithImage }) {
       setBuildError("Image build API is not enabled on this deployment.");
       return;
     }
-    const targetNum = Math.max(
-      0,
-      Math.min(64, Number.parseInt(warmTarget, 10) || 0),
-    );
     setSubmitting(true);
     setBuildError("");
     try {
@@ -126,7 +120,6 @@ export default function ImageRegistryView({ onLaunchWithImage }) {
         tag: tag.trim() || "latest",
         dockerfile: dockerfileText,
         gpuRequired,
-        warmPoolTarget: targetNum,
       });
       const created = response?.image || response;
       if (!created?.id) {
@@ -148,37 +141,6 @@ export default function ImageRegistryView({ onLaunchWithImage }) {
       );
     } finally {
       setSubmitting(false);
-    }
-  };
-
-  const adjustWarm = async (delta) => {
-    if (!selected || typeof api?.setImageWarmPool !== "function") return;
-    const next = Math.max(
-      0,
-      Math.min(64, Number(selected.warmPoolTarget || 0) + delta),
-    );
-    setWarmBusy(true);
-    setWarmError("");
-    try {
-      const res = await api.setImageWarmPool(selected.id, next);
-      const updated = res?.image || res;
-      setImages((prev) =>
-        prev.map((img) =>
-          img.id === selected.id
-            ? {
-                ...img,
-                ...(updated && typeof updated === "object" ? updated : {}),
-                warmPoolTarget: updated?.warmPoolTarget ?? next,
-              }
-            : img,
-        ),
-      );
-    } catch (err) {
-      setWarmError(
-        err?.message || "Failed to update warm pool target on server.",
-      );
-    } finally {
-      setWarmBusy(false);
     }
   };
 
@@ -249,7 +211,7 @@ export default function ImageRegistryView({ onLaunchWithImage }) {
           <Box
             sx={{
               display: "grid",
-              gridTemplateColumns: { xs: "1fr", sm: "1.4fr 0.8fr 0.8fr" },
+              gridTemplateColumns: { xs: "1fr", sm: "1.6fr 1fr" },
               gap: 1.25,
             }}
           >
@@ -266,13 +228,6 @@ export default function ImageRegistryView({ onLaunchWithImage }) {
               label="Tag"
               value={tag}
               onChange={(e) => setTag(e.target.value)}
-            />
-            <TextField
-              size="small"
-              label="Warm target"
-              type="number"
-              value={warmTarget}
-              onChange={(e) => setWarmTarget(e.target.value)}
             />
           </Box>
           <TextField
@@ -465,7 +420,7 @@ export default function ImageRegistryView({ onLaunchWithImage }) {
                   size="small"
                   variant="contained"
                   color="primary"
-                  onClick={() => onLaunchWithImage(selected.id)}
+                  onClick={() => onLaunchWithImage(selected)}
                   data-testid="launch-with-image"
                 >
                   Launch sandbox
@@ -483,46 +438,17 @@ export default function ImageRegistryView({ onLaunchWithImage }) {
               </Typography>
             )}
 
-            <Box
-              sx={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                flexWrap: "wrap",
-                gap: 1,
-                p: 1.25,
-                border: "1px solid",
-                borderColor: "divider",
-                borderRadius: 1,
-              }}
-            >
-              <Typography typography="s2">
-                Warm pool: {selected.warmPoolReady ?? 0} ready /{" "}
-                {selected.warmPoolTarget ?? 0} target
+            {(Number(selected.warmPoolReady) > 0 ||
+              Number(selected.warmPoolTarget) > 0) && (
+              <Typography
+                typography="s3"
+                color="text.secondary"
+                data-testid="image-warm-pool-status"
+              >
+                Warm pool reported by host: {Number(selected.warmPoolReady) || 0}{" "}
+                ready / {Number(selected.warmPoolTarget) || 0} target
               </Typography>
-              <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
-                <Button
-                  size="small"
-                  variant="outlined"
-                  color="inherit"
-                  disabled={warmBusy || (selected.warmPoolTarget ?? 0) <= 0}
-                  onClick={() => adjustWarm(-1)}
-                >
-                  -1
-                </Button>
-                <Button
-                  size="small"
-                  variant="outlined"
-                  color="inherit"
-                  disabled={warmBusy}
-                  onClick={() => adjustWarm(1)}
-                >
-                  +1
-                </Button>
-              </Box>
-            </Box>
-
-            {warmError && <Alert severity="error">{warmError}</Alert>}
+            )}
 
             <Box sx={{ display: "flex", gap: 1 }}>
               <Button

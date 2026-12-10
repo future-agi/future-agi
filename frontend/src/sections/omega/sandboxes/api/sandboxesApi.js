@@ -51,8 +51,8 @@ export const sandboxRoutes = {
   settings: () => `${ROOT}/settings`,
   one: (id) => `${ROOT}/${segment(id)}`,
   lifecycle: (id, verb) => `${ROOT}/${segment(id)}/${verb}`,
-  logs: (id) => `${ROOT}/${segment(id)}/logs`,
   exec: (id) => `${ROOT}/${segment(id)}/exec`,
+  code: (id) => `${ROOT}/${segment(id)}/code`,
   cancel: (id, execId) =>
     `${ROOT}/${segment(id)}/exec/${segment(execId)}/cancel`,
   files: (id) => `${ROOT}/${segment(id)}/files`,
@@ -134,8 +134,58 @@ const FAMILIES = new Map(
       "Sandboxes need the artifact store and the accounts plane; this deployment has neither wired.",
       "artifact_store",
     ],
+    ["product_withheld", "product_withheld"],
+    [
+      "Sandboxes are off on this deployment. An operator enables them with OMEGA_WORKSPACE_SANDBOXES=1 and a container sandbox binding.",
+      "disabled_config",
+    ],
+    [
+      "Sandboxes need this deployment's container sandbox binding (OMEGA_CONTAINER_SANDBOX=1); none is bound.",
+      "no_container_binding",
+    ],
+    ["No container binding.", "no_container_binding"],
+    [
+      "Sandboxes are not available on this deployment right now: its sandbox machine is not ready. Try again later. The reason is in the server log for an operator.",
+      "remote_not_ready",
+    ],
+    [
+      "Sandboxes need the accounts plane; this deployment has none wired.",
+      "accounts_plane",
+    ],
+    [
+      "Sandboxes are off: a cloud-only Console daemon does not send sandboxes to a sandbox machine. Leave OMEGA_CLOUD_ONLY unset on a Console whose sandboxes run on one.",
+      "cloud_only_conflict",
+    ],
+    [
+      "Sandboxes are off: a daemon either is a sandbox host or sends its sandboxes to one, not both. Remove one set of settings.",
+      "both_roles_conflict",
+    ],
+    [
+      "Sandboxes are unavailable on this deployment right now: part of the sandbox service could not start. The reason is in the server log for an operator.",
+      "runtime_config",
+    ],
+    [
+      "Sandboxes are unavailable on this deployment: the sandbox host's one-use key store could not be opened. The reason is in the server log for an operator.",
+      "runtime_config",
+    ],
+    [
+      "Sandboxes are unavailable on this deployment: the warm pool's claims could not be read. The reason is in the server log for an operator.",
+      "runtime_config",
+    ],
+    [
+      "Sandboxes are unavailable on this deployment: the sandbox runtime could not be configured. The reason is in the server log for an operator.",
+      "runtime_config",
+    ],
+    [
+      "Sandboxes are unavailable on this deployment: the sandbox snapshot store could not be configured. The reason is in the server log for an operator.",
+      "runtime_config",
+    ],
   ].map(([text, family]) => [keyFor(text), family]),
 );
+const RUNTIME_CONFIG_PREFIXES = [
+  "sandboxes are off: ",
+  "omega_workspace_sandbox_network must be ",
+];
 const SERVICE_BOILERPLATE = new Set(
   [
     "Service unavailable.",
@@ -211,7 +261,11 @@ function classify(
   if (value == null) return slot();
   if (typeof value !== "string") return slot("unreadable");
   if (!key && !value.trim()) return slot("blank");
-  const family = FAMILIES.get(key);
+  const family =
+    FAMILIES.get(key) ??
+    (RUNTIME_CONFIG_PREFIXES.some((prefix) => key.startsWith(prefix))
+      ? "runtime_config"
+      : null);
   if (family) return slot("canonical", family);
   if (STOCK_OFF.has(key)) return slot("stock");
   // The shared 409/503 off-code presentation uses COPY1 without name allowances.
@@ -323,7 +377,16 @@ async function inspectErrorAnswer(response, retrySafe) {
     nested?.message,
   );
   const reasonFact = record
-    ? classify(selectSlot(record.reason, nested?.reason, rawDetail?.reason))
+    ? classify(
+        selectSlot(
+          record.reason,
+          nested?.reason,
+          rawDetail?.reason,
+          record.cause,
+          nested?.cause,
+          rawDetail?.cause,
+        ),
+      )
     : slot("unreadable");
   const messageKey =
     typeof messageValue === "string" ? keyFor(messageValue) : null;
@@ -741,34 +804,29 @@ function normalizeSandboxListPayload(data) {
   };
 }
 
-function normalizeCreateInput(input) {
-  if (!input || typeof input !== "object") return input;
-  // Pass through pure EE payloads that already specify image + limits.
-  if (input.image && input.limits && !input.template && !input.size) {
-    return input;
+function stripNullGpu(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return input;
+  if (
+    input.gpu === null ||
+    input.gpu === undefined ||
+    input.gpu === "" ||
+    (typeof input.gpu === "string" && input.gpu.trim().toLowerCase() === "none")
+  ) {
+    const { gpu: _gpu, ...rest } = input;
+    return rest;
   }
-  const tmplEntry = Object.entries(TEMPLATE_META).find(
-    ([img, meta]) => meta.id === input.template || img === input.image,
-  );
-  const image = input.image || tmplEntry?.[0] || "omega/python-3.12:latest";
-  const cpus = Number(input.limits?.cpus ?? input.cpu ?? (input.size === "large" ? 4 : input.size === "small" ? 1 : 2));
-  const memoryGb = Number(
-    input.memoryGb ??
-      (input.limits?.memoryMb ? Math.round(input.limits.memoryMb / 1024) : input.size === "large" ? 8 : input.size === "small" ? 2 : 4),
-  );
-  const profileLabel =
-    input.profile ||
-    (input.size === "xl" || image.includes("cuda")
-      ? `CUDA A10G GPU (${cpus} vCPU · ${Math.max(16, memoryGb)} GiB)`
-      : `${(input.size || "medium").replace(/^./, (c) => c.toUpperCase())} (${cpus} vCPU · ${memoryGb} GiB)`);
-  return {
-    ...input,
-    image,
-    cpu: cpus,
-    memoryGb: input.size === "xl" ? Math.max(16, memoryGb) : memoryGb,
-    profile: profileLabel,
-    timeoutSeconds: input.idleTtlSeconds ?? input.timeoutSeconds ?? 1800,
-  };
+  return input;
+}
+
+function attachAuthProxyMeta(body) {
+  const list = Array.isArray(body?.rules) ? [...body.rules] : [];
+  if (body?.enforced === true) {
+    Object.defineProperty(list, "enforced", {
+      value: true,
+      enumerable: false,
+    });
+  }
+  return list;
 }
 
   return {
@@ -783,12 +841,13 @@ function normalizeCreateInput(input) {
       observe(
         "create",
         sandboxRoutes.list(),
-        postOptions(normalizeCreateInput(input), idempotencyKey),
+        postOptions(input, idempotencyKey),
       ).then((body) => normalizeSandboxRecord(body.sandbox || body)),
     update: (id, input) =>
-      omegaJson(sandboxRoutes.one(id), { method: "PATCH", json: input }).then(
-        (body) => normalizeSandboxRecord(body.sandbox || body),
-      ),
+      omegaJson(sandboxRoutes.one(id), {
+        method: "PATCH",
+        json: stripNullGpu(input),
+      }).then((body) => normalizeSandboxRecord(body.sandbox || body)),
     destroy: (id) =>
       omegaJson(sandboxRoutes.one(id), { method: "DELETE" }).then(
         (body) => normalizeSandboxRecord(body.sandbox || body),
@@ -805,27 +864,6 @@ function normalizeCreateInput(input) {
       post(sandboxRoutes.lifecycle(id, "resume")).then((b) =>
         normalizeSandboxRecord(b.sandbox || b),
       ),
-    stop: (id) =>
-      post(sandboxRoutes.lifecycle(id, "stop")).then((b) =>
-        normalizeSandboxRecord(b.sandbox || b),
-      ),
-    start: (id) =>
-      post(sandboxRoutes.lifecycle(id, "start")).then((b) =>
-        normalizeSandboxRecord(b.sandbox || b),
-      ),
-    restart: (id) =>
-      post(sandboxRoutes.lifecycle(id, "restart")).then((b) =>
-        normalizeSandboxRecord(b.sandbox || b),
-      ),
-    logs: (id, { signal } = {}) =>
-      omegaJson(sandboxRoutes.logs(id), signal ? { signal } : {}).then(
-        (b) => b?.logs ?? [],
-      ),
-    execCommand: (id, command, options = {}) =>
-      omegaJson(sandboxRoutes.exec(id), {
-        method: "POST",
-        json: { command, ...options },
-      }),
     fork: (id, input = {}, { idempotencyKey } = {}) =>
       post(sandboxRoutes.fork(id), input, idempotencyKey).then(
         (b) => b.sandbox,
@@ -848,7 +886,7 @@ function normalizeCreateInput(input) {
       omegaJson(sandboxRoutes.serviceLogs(id, serviceId)),
     mintPreviewToken: (id, serviceId) =>
       post(sandboxRoutes.servicePreviewToken(id, serviceId)),
-    resize: (id, input) => post(sandboxRoutes.resize(id), input),
+    resize: (id, input) => post(sandboxRoutes.resize(id), stripNullGpu(input)),
     listImages: ({ signal } = {}) =>
       omegaJson(sandboxRoutes.images(), signal ? { signal } : {}).then(
         (b) => b?.images ?? [],
@@ -858,14 +896,103 @@ function normalizeCreateInput(input) {
       post(sandboxRoutes.imageWarm(imageId), { target }),
     getAuthProxy: (id, { signal } = {}) =>
       omegaJson(sandboxRoutes.authProxy(id), signal ? { signal } : {}).then(
-        (b) => b?.rules ?? [],
+        attachAuthProxyMeta,
       ),
     updateAuthProxy: (id, rules) =>
       omegaJson(sandboxRoutes.authProxy(id), {
         method: "PUT",
         json: { rules },
-      }).then((b) => b?.rules ?? []),
-    runCode: (id, input) => post(`${sandboxRoutes.one(id)}/code`, input),
+      }).then(attachAuthProxyMeta),
+    /**
+     * Run Python code in the sandbox code interpreter (`POST /workspace/sandboxes/:id/code`).
+     * EE streams Server-Sent Events (`started`, `stdout`, `stderr`, `result`, `error`, `end`)
+     * on success and returns a JSON refusal before opening the stream when unavailable.
+     */
+    runCode: (id, input, { signal } = {}) =>
+      new Promise((resolve, reject) => {
+        let stdout = "";
+        let stderr = "";
+        const results = [];
+        let error = null;
+        let endInfo = null;
+        let startedInfo = null;
+        const handle = openOmegaStream(sandboxRoutes.code(id), {
+          method: "POST",
+          json: input,
+          resumable: false,
+          signal,
+          ...(omegaFetch !== sharedOmegaFetch ? { omegaFetch } : {}),
+          onEvent: (event) => {
+            const payload =
+              event?.json && typeof event.json === "object"
+                ? event.json
+                : event?.data && typeof event.data === "object"
+                  ? event.data
+                  : {};
+            if (event?.event === "started") {
+              startedInfo = payload;
+            } else if (event?.event === "stdout") {
+              const text = payload.data ?? payload.chunk ?? "";
+              if (typeof text === "string") stdout += text;
+            } else if (event?.event === "stderr") {
+              const text = payload.data ?? payload.chunk ?? "";
+              if (typeof text === "string") stderr += text;
+            } else if (event?.event === "result") {
+              results.push(payload);
+            } else if (event?.event === "error") {
+              error = payload;
+            } else if (event?.event === "end" || event?.event === "exit") {
+              endInfo = payload;
+            }
+          },
+        });
+        Promise.resolve(handle?.done)
+          .then((doneResult) => {
+            if (doneResult && doneResult.ok === false) {
+              reject(new OmegaError(doneResult));
+              return;
+            }
+            const failure =
+              typeof endInfo?.failure === "string" ? endInfo.failure : undefined;
+            const timedOut = Boolean(endInfo?.timedOut);
+            const cancelled = Boolean(endInfo?.cancelled);
+            const interrupted = Boolean(endInfo?.interrupted);
+            const truncated = Boolean(endInfo?.truncated);
+            const exitCode =
+              typeof endInfo?.exitCode === "number"
+                ? endInfo.exitCode
+                : error || failure || timedOut || cancelled || interrupted
+                  ? 1
+                  : 0;
+            resolve({
+              stdout,
+              stderr,
+              results,
+              error,
+              exitCode,
+              durationMs:
+                typeof endInfo?.durationMs === "number"
+                  ? endInfo.durationMs
+                  : undefined,
+              executionCount:
+                typeof endInfo?.executionCount === "number"
+                  ? endInfo.executionCount
+                  : typeof startedInfo?.executionCount === "number"
+                    ? startedInfo.executionCount
+                    : null,
+              timedOut,
+              cancelled,
+              interrupted,
+              truncated,
+              ...(failure !== undefined ? { failure } : {}),
+              ...(startedInfo?.execId ? { execId: startedInfo.execId } : {}),
+              ...(startedInfo?.contextId
+                ? { contextId: startedInfo.contextId }
+                : {}),
+            });
+          })
+          .catch(reject);
+      }),
     networkPolicy: (id, { signal } = {}) =>
       omegaJson(sandboxRoutes.networkPolicy(id), signal ? { signal } : {}).then(
         (b) => b.policy,
@@ -916,11 +1043,6 @@ function normalizeCreateInput(input) {
         method: "PUT",
         json: { content, encoding: "utf8" },
       }).then((body) => body.file || body),
-    createFile: (id, path, content) =>
-      omegaJson(sandboxRoutes.files(id), {
-        method: "POST",
-        json: { path, content },
-      }),
     /**
      * -> Blob: one file's bytes, streamed from inside the sandbox (EE types
      * it by extension only and always as an attachment).
@@ -1013,6 +1135,7 @@ function normalizeCreateInput(input) {
         onEvent,
         onState,
         signal,
+        ...(omegaFetch !== sharedOmegaFetch ? { omegaFetch } : {}),
       }),
   };
 }

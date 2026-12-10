@@ -334,44 +334,49 @@ describe("R10 off-state pages", () => {
   it.each([null, REASON])(
     "lets a member preview and copy a request without repeating the heading (%s)",
     async (reason) => {
-      const off = await offPage(
-        () => offList({ canEdit: false, reason }),
-        reason ? "REASON" : "HOST",
-      );
-      expect(off.getByRole("heading", { level: 2 })).not.toHaveTextContent(
-        /set up/i,
-      );
-      const preview = reviewPreview(off);
-      expect(
-        within(preview).getByText("For: your workspace admin"),
-      ).toBeVisible();
-      const change = reason
-        ? "confirm when the upgrade is complete"
-        : "connect a sandbox host to this deployment";
-      const cause = reason ?? HOST;
-      const text = requestText(
-        cause,
-        `Please pass this to the deployment admin and ask them to ${change}.`,
-      );
-      expectRequestPreview(preview, text);
-      if (reason) expect(text).toContain(reason);
-      else {
-        expect(off.getByText(HOST)).toBeVisible();
+      reader.user.organization_role = "Member";
+      try {
+        const off = await offPage(
+          () => offList({ canEdit: false, reason }),
+          reason ? "REASON" : "HOST",
+        );
+        expect(off.getByRole("heading", { level: 2 })).not.toHaveTextContent(
+          /set up/i,
+        );
+        const preview = reviewPreview(off);
         expect(
-          off.getByText(
-            `Send the copied request to your workspace admin (an Owner or Admin of Acme Labs) so they can ask the person who runs Future AGI for your organization to ${change}.`,
-          ),
+          within(preview).getByText("For: your workspace admin"),
         ).toBeVisible();
+        const change = reason
+          ? "confirm when the upgrade is complete"
+          : "connect a sandbox host to this deployment";
+        const cause = reason ?? HOST;
+        const text = requestText(
+          cause,
+          `Please pass this to the deployment admin and ask them to ${change}.`,
+        );
+        expectRequestPreview(preview, text);
+        if (reason) expect(text).toContain(reason);
+        else {
+          expect(off.getByText(HOST)).toBeVisible();
+          expect(
+            off.getByText(
+              `Send the copied request to your workspace admin (an Owner or Admin of Acme Labs) so they can ask the person who runs Future AGI for your organization to ${change}.`,
+            ),
+          ).toBeVisible();
+        }
+        const copy = off.getByRole("button", { name: WORKSPACE_COPY });
+        fireEvent.click(copy);
+        await waitFor(() =>
+          expect(navigator.clipboard.writeText).toHaveBeenCalledWith(text),
+        );
+        expect(await off.findByRole("button", { name: "Copied" })).toBe(copy);
+        expect(off.getByTestId("recovery-copy-status")).toHaveTextContent(
+          /^Request copied\. Paste it to your workspace admin\.$/,
+        );
+      } finally {
+        reader.user.organization_role = "Owner";
       }
-      const copy = off.getByRole("button", { name: WORKSPACE_COPY });
-      fireEvent.click(copy);
-      await waitFor(() =>
-        expect(navigator.clipboard.writeText).toHaveBeenCalledWith(text),
-      );
-      expect(await off.findByRole("button", { name: "Copied" })).toBe(copy);
-      expect(off.getByTestId("recovery-copy-status")).toHaveTextContent(
-        /^Request copied\. Paste it to your workspace admin\.$/,
-      );
     },
   );
 

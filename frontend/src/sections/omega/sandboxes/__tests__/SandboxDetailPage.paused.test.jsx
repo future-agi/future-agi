@@ -16,18 +16,14 @@ vi.mock("src/sections/omega/shared", async (importOriginal) => ({
   ...(await importOriginal()),
   useOmegaSession: () => session,
 }));
-vi.mock("../detail/SandboxLiveTabs", async (importOriginal) => {
-  const actual = await importOriginal();
-  return {
-    ...actual,
-    SandboxTerminalPane: function MockTerminalPane(props) {
-      if (terminalCrash.shouldThrow) {
-        throw new Error("Simulated terminal render failure");
-      }
-      return <div data-testid="mock-terminal-ok">{props.sandbox.name}</div>;
-    },
-  };
-});
+vi.mock("../detail/OverviewTab", () => ({
+  default: function MockOverviewTab(props) {
+    if (terminalCrash.shouldThrow) {
+      throw new Error("Simulated terminal render failure");
+    }
+    return <div data-testid="mock-terminal-ok">{props.sandbox.name}</div>;
+  },
+}));
 
 const { default: SandboxDetailPage } = await import("../SandboxDetailPage");
 

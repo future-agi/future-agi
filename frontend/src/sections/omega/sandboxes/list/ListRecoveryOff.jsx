@@ -24,15 +24,30 @@ import { useListRecovery } from "../lib/useListRecovery";
 
 /** The viewer the resolver projects the answer through. */
 function useRecoveryViewer(answer, updatesAllowed) {
-  const workspace = useWorkspace();
+  const { user, role: authRole } = useSafeAuthContext() || {};
+  const workspace = useWorkspace() || {};
   const byRole = useMayEditSandboxSettings();
   const reported = answer?.viewerCanEdit;
-  const canEdit = typeof reported === "boolean" ? reported : byRole;
-  const role = String(workspace?.currentWorkspaceRole ?? "").toLowerCase();
+  const isDeploymentOff = answer?.wire?.marker === "deployment-off";
+  const canEdit = isDeploymentOff
+    ? Boolean(reported === true || byRole)
+    : typeof reported === "boolean"
+      ? reported
+      : byRole;
+  const rawRole = String(
+    workspace?.currentWorkspaceRole ?? authRole ?? user?.organization_role ?? "",
+  )
+    .trim()
+    .toLowerCase();
+  const role = ["owner", "workspace_owner"].includes(rawRole)
+    ? "owner"
+    : ["admin", "workspace_admin"].includes(rawRole)
+      ? "admin"
+      : rawRole || null;
   return {
     canEdit,
     canOpenUpdates: Boolean(canEdit && updatesAllowed),
-    role: role === "owner" || role === "admin" ? role : role || null,
+    role,
     workspaceName:
       workspace?.currentWorkspaceDisplayName ||
       workspace?.currentWorkspaceName ||

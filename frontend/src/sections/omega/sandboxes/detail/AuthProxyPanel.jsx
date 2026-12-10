@@ -12,11 +12,12 @@ import Section from "../components/Section";
 
 /**
  * Outbound Egress Firewall & Auth Proxy Inspector backed by the real sandbox auth-proxy API.
- * Never pre-seeds fake rules or pretends local edits are enforced on the proxy.
+ * Never pre-seeds fake rules or pretends in-memory rules are enforced on live container egress.
  */
 export default function AuthProxyPanel({ sandbox }) {
   const api = useSandboxesApi();
   const [rules, setRules] = useState([]);
+  const [enforced, setEnforced] = useState(false);
   const [loading, setLoading] = useState(true);
   const [unavailableReason, setUnavailableReason] = useState("");
   const [saving, setSaving] = useState(false);
@@ -25,10 +26,26 @@ export default function AuthProxyPanel({ sandbox }) {
   const [scheme, setScheme] = useState("bearer");
   const [error, setError] = useState("");
 
+  const applyProxyPayload = (payload) => {
+    if (Array.isArray(payload)) {
+      setRules(payload);
+      setEnforced(payload.enforced === true);
+      return;
+    }
+    if (payload && typeof payload === "object") {
+      setRules(Array.isArray(payload.rules) ? payload.rules : []);
+      setEnforced(payload.enforced === true);
+      return;
+    }
+    setRules([]);
+    setEnforced(false);
+  };
+
   const loadRules = useCallback(
     async (signal) => {
       if (!sandbox?.id || typeof api?.getAuthProxy !== "function") {
         setRules([]);
+        setEnforced(false);
         setLoading(false);
         setUnavailableReason(
           "Auth proxy rules API is not configured on this deployment.",
@@ -38,11 +55,12 @@ export default function AuthProxyPanel({ sandbox }) {
       setLoading(true);
       setUnavailableReason("");
       try {
-        const list = await api.getAuthProxy(sandbox.id, { signal });
-        setRules(Array.isArray(list) ? list : []);
+        const result = await api.getAuthProxy(sandbox.id, { signal });
+        applyProxyPayload(result);
       } catch (err) {
         if (err?.name === "AbortError") return;
         setRules([]);
+        setEnforced(false);
         setUnavailableReason(
           err?.message ||
             "Outbound auth proxy rules are not available for this sandbox.",
@@ -72,7 +90,11 @@ export default function AuthProxyPanel({ sandbox }) {
     setError("");
     try {
       const saved = await api.updateAuthProxy(sandbox.id, nextRules);
-      setRules(Array.isArray(saved) ? saved : nextRules);
+      if (Array.isArray(saved) || (saved && typeof saved === "object")) {
+        applyProxyPayload(saved);
+      } else {
+        setRules(nextRules);
+      }
       return true;
     } catch (err) {
       setError(
@@ -124,7 +146,7 @@ export default function AuthProxyPanel({ sandbox }) {
   return (
     <Section
       title="Egress & auth proxy"
-      caption="Manage server-enforced outbound HTTPS credential injection rules for this sandbox."
+      caption="Manage outbound HTTPS credential-injection rules stored by the workspace API for this sandbox."
       testId="sandbox-auth-proxy"
     >
       <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
@@ -137,6 +159,17 @@ export default function AuthProxyPanel({ sandbox }) {
         {!loading && unavailableReason && (
           <Alert severity="info" data-testid="auth-proxy-unavailable">
             {unavailableReason}
+          </Alert>
+        )}
+
+        {!loading && !unavailableReason && (
+          <Alert
+            severity={enforced ? "success" : "warning"}
+            data-testid="auth-proxy-enforcement-status"
+          >
+            {enforced
+              ? "Active: outbound sandbox HTTPS traffic is routed through the auth proxy and these rules are enforced."
+              : "Not enforced on live container egress: rules saved here are held in server memory only (cleared on restart) and are not applied to or injected into outbound container traffic on this runtime."}
           </Alert>
         )}
 

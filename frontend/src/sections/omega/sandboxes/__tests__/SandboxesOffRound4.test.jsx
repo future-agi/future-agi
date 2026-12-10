@@ -251,11 +251,19 @@ describe("Sandboxes off state when an older EE answers 503", () => {
     },
   );
 
-  it("R4-ADMIN-ON-ERROR-PATH: data that says the reader cannot edit still wins over an admin role", async () => {
+  it("R4-ADMIN-ON-ERROR-PATH: an admin on deployment-off keeps deployment-admin guidance even when EE sends canEdit false", async () => {
     setRoles("Admin", "workspace_admin");
     const api = fakeApi({ list: vi.fn(async () => offList(false)) });
     renderSandboxes(<SandboxesListPage />, { api });
-    expectMember(await findRecoveryPanel("HOST"));
+    const panel = await findRecoveryPanel("HOST");
+    expect(
+      within(panel).getByRole("button", {
+        name: "Copy request for your deployment admin",
+      }),
+    ).toBeVisible();
+    expect(
+      within(panel).queryByRole("button", { name: COPY_REQUEST }),
+    ).toBeNull();
   });
 
   it.each([

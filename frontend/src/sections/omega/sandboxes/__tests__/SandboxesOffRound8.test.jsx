@@ -662,15 +662,20 @@ describe("Fix 6: a non-host reason (s1b)", () => {
   });
 
   it("R8-6 (pin): a member keeps Copy request", async () => {
-    renderSandboxes(<SandboxesListPage />, {
-      api: fakeApi({
-        list: vi.fn(async () => confirmedOffList(false, UPLOAD_REASON)),
-      }),
-    });
-    const state = await findRecoveryPanel("REASON");
-    expect(
-      within(state).getByRole("button", { name: MEMBER_COPY }),
-    ).toBeVisible();
+    reader.user.organization_role = "Member";
+    try {
+      renderSandboxes(<SandboxesListPage />, {
+        api: fakeApi({
+          list: vi.fn(async () => confirmedOffList(false, UPLOAD_REASON)),
+        }),
+      });
+      const state = await findRecoveryPanel("REASON");
+      expect(
+        within(state).getByRole("button", { name: MEMBER_COPY }),
+      ).toBeVisible();
+    } finally {
+      reader.user.organization_role = "Owner";
+    }
   });
 });
 

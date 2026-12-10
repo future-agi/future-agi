@@ -19,9 +19,10 @@ import SandboxesListPage from "../SandboxesListPage";
 import { CAPS_V2, renderSandboxes, settingsView } from "./helpers";
 import { session } from "./session-mock";
 
+let viewerRole = "Admin";
 vi.mock("src/auth/hooks/use-auth-context", async (importOriginal) => ({
   ...(await importOriginal()),
-  useSafeAuthContext: () => ({ authenticated: false, role: "Admin" }),
+  useSafeAuthContext: () => ({ authenticated: false, role: viewerRole }),
 }));
 vi.mock("src/contexts/WorkspaceContext", () => ({
   useWorkspace: () => ({
@@ -347,31 +348,36 @@ function routeReads(list, settings = vi.fn()) {
 
 describe("Phase 2A check attempts", () => {
   it("L016 L024 L026 reports the exact two-line timeout result without altering the held clipboard", async () => {
-    const writeText = mockClipboard();
-    const list = vi
-      .fn()
-      .mockImplementationOnce(() => json(200, hostForMember()))
-      .mockImplementationOnce(() => json(504, { error: { code } }));
-    const { off } = await openPage(routeReads(list));
-    const copy = off.getByRole("button", {
-      name: "Copy request for your workspace admin",
-    });
-    await act(async () => fireEvent.click(copy));
-    await check(off);
-    expect(off.getByText(heldCause)).toBeVisible();
-    await assertTwoLines(
-      `Couldn't confirm availability — tried ${checkedTime}`,
-      failureLine,
-    );
-    await act(async () => fireEvent.click(copy));
-    const draft = [
-      "Workspace: Acme Labs",
-      heldCause,
-      "Please pass this to the deployment admin and ask them to connect a sandbox host to this deployment.",
-      `Checked at: ${initialTime}`,
-    ].join("\n");
-    expect(writeText.mock.calls).toEqual([[draft], [draft]]);
-    expect(list).toHaveBeenCalledTimes(2);
+    viewerRole = "Member";
+    try {
+      const writeText = mockClipboard();
+      const list = vi
+        .fn()
+        .mockImplementationOnce(() => json(200, hostForMember()))
+        .mockImplementationOnce(() => json(504, { error: { code } }));
+      const { off } = await openPage(routeReads(list));
+      const copy = off.getByRole("button", {
+        name: "Copy request for your workspace admin",
+      });
+      await act(async () => fireEvent.click(copy));
+      await check(off);
+      expect(off.getByText(heldCause)).toBeVisible();
+      await assertTwoLines(
+        `Couldn't confirm availability — tried ${checkedTime}`,
+        failureLine,
+      );
+      await act(async () => fireEvent.click(copy));
+      const draft = [
+        "Workspace: Acme Labs",
+        heldCause,
+        "Please pass this to the deployment admin and ask them to connect a sandbox host to this deployment.",
+        `Checked at: ${initialTime}`,
+      ].join("\n");
+      expect(writeText.mock.calls).toEqual([[draft], [draft]]);
+      expect(list).toHaveBeenCalledTimes(2);
+    } finally {
+      viewerRole = "Admin";
+    }
   });
 
   it("L026 L027 reports a required Settings failure without replacing the held host answer", async () => {

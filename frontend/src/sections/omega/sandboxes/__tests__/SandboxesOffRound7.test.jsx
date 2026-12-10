@@ -451,22 +451,27 @@ describe("Fix 2: a non-host cause gets its own title", () => {
   });
 
   it("R7-REASON-TITLE: a member with a reason keeps Copy request, under the same title", async () => {
-    renderSandboxes(<SandboxesListPage />, {
-      api: fakeApi({
-        list: vi.fn(async () =>
-          offList(false, "Sandboxes are paused for maintenance."),
-        ),
-      }),
-    });
-    const state = await findRecoveryPanel("REASON");
-    expect(within(state).getByRole("heading", { level: 2 })).toHaveTextContent(
-      NOT_AVAILABLE_TITLE,
-    );
-    expect(
-      within(state).getByRole("button", {
-        name: "Copy request for your workspace admin",
-      }),
-    ).toBeInTheDocument();
+    reader.user.organization_role = "Member";
+    try {
+      renderSandboxes(<SandboxesListPage />, {
+        api: fakeApi({
+          list: vi.fn(async () =>
+            offList(false, "Sandboxes are paused for maintenance."),
+          ),
+        }),
+      });
+      const state = await findRecoveryPanel("REASON");
+      expect(within(state).getByRole("heading", { level: 2 })).toHaveTextContent(
+        NOT_AVAILABLE_TITLE,
+      );
+      expect(
+        within(state).getByRole("button", {
+          name: "Copy request for your workspace admin",
+        }),
+      ).toBeInTheDocument();
+    } finally {
+      reader.user.organization_role = "Owner";
+    }
   });
 
   it("R7-REASON-TITLE: an answer from an error (503) gets the not-available title; no reason keeps the no-host title", async () => {
@@ -1039,52 +1044,57 @@ describe("Fix 6: Settings", () => {
 
 describe("Fix 7: Copied", () => {
   it("R7-COPIED-CENTRED: the Copied label and icon stay in place; the icon passes 3:1 in dark", async () => {
-    renderThemed(<SandboxesListPage />, {
-      api: fakeApi({ list: vi.fn(async () => offList(false)) }),
-      mode: "dark",
-    });
-    const state = await findRecoveryPanel("HOST");
-    const panel = within(state);
-    const request = "Copy request for your workspace admin";
-    const button = panel.getByRole("button", { name: request });
-    const idleLabel = within(button).getByText(request);
-    const copiedLabel = within(button).getByText("Copied");
-    const startIcon = button.querySelector(".MuiButton-startIcon");
-    const iconBox = startIcon.firstElementChild;
-    const idleGlyph = iconBox.querySelector("svg").innerHTML;
-    expect(copiedLabel).not.toBeVisible();
-    expect(iconBox).toHaveStyle({ width: "16px", height: "16px" });
-    fireEvent.click(button);
-    const status = panel.getByTestId("recovery-copy-status");
-    await waitFor(() =>
-      expect(status).toHaveTextContent(
-        /^Request copied\. Paste it to your workspace admin\.$/,
-      ),
-    );
-    expect(status).toHaveAttribute("aria-live", "polite");
-    expect(panel.getByRole("button", { name: "Copied" })).toBe(button);
-    expect(button).toHaveClass("MuiButton-outlined");
-    expect(copiedLabel).toBeVisible();
-    expect(idleLabel).not.toBeVisible();
-    // Overlaying the labels reserves the widest label even when it is hidden.
-    expect(idleLabel.parentElement).toBe(copiedLabel.parentElement);
-    expect(copiedLabel.parentElement).toHaveStyle({ display: "grid" });
-    for (const label of [idleLabel, copiedLabel]) {
-      expect(getComputedStyle(label).getPropertyValue("grid-area")).toMatch(
-        /^1\s*\/\s*1$/,
+    reader.user.organization_role = "Member";
+    try {
+      renderThemed(<SandboxesListPage />, {
+        api: fakeApi({ list: vi.fn(async () => offList(false)) }),
+        mode: "dark",
+      });
+      const state = await findRecoveryPanel("HOST");
+      const panel = within(state);
+      const request = "Copy request for your workspace admin";
+      const button = panel.getByRole("button", { name: request });
+      const idleLabel = within(button).getByText(request);
+      const copiedLabel = within(button).getByText("Copied");
+      const startIcon = button.querySelector(".MuiButton-startIcon");
+      const iconBox = startIcon.firstElementChild;
+      const idleGlyph = iconBox.querySelector("svg").innerHTML;
+      expect(copiedLabel).not.toBeVisible();
+      expect(iconBox).toHaveStyle({ width: "16px", height: "16px" });
+      fireEvent.click(button);
+      const status = panel.getByTestId("recovery-copy-status");
+      await waitFor(() =>
+        expect(status).toHaveTextContent(
+          /^Request copied\. Paste it to your workspace admin\.$/,
+        ),
       );
+      expect(status).toHaveAttribute("aria-live", "polite");
+      expect(panel.getByRole("button", { name: "Copied" })).toBe(button);
+      expect(button).toHaveClass("MuiButton-outlined");
+      expect(copiedLabel).toBeVisible();
+      expect(idleLabel).not.toBeVisible();
+      // Overlaying the labels reserves the widest label even when it is hidden.
+      expect(idleLabel.parentElement).toBe(copiedLabel.parentElement);
+      expect(copiedLabel.parentElement).toHaveStyle({ display: "grid" });
+      for (const label of [idleLabel, copiedLabel]) {
+        expect(getComputedStyle(label).getPropertyValue("grid-area")).toMatch(
+          /^1\s*\/\s*1$/,
+        );
+      }
+      expect(button.querySelector(".MuiButton-startIcon").firstElementChild).toBe(
+        iconBox,
+      );
+      expect(iconBox.querySelector("svg").innerHTML).not.toBe(idleGlyph);
+      // Iconify paints the glyph with currentColor; the start slot sets it.
+      expect(
+        contrast(
+          getComputedStyle(startIcon).color,
+          getComputedStyle(button).backgroundColor,
+        ),
+      ).toBeGreaterThanOrEqual(3);
+    } finally {
+      reader.user.organization_role = "Owner";
     }
-    expect(button.querySelector(".MuiButton-startIcon").firstElementChild).toBe(
-      iconBox,
-    );
-    expect(iconBox.querySelector("svg").innerHTML).not.toBe(idleGlyph);
-    // Iconify paints the glyph with currentColor; the start slot sets it.
-    expect(
-      contrast(
-        getComputedStyle(startIcon).color,
-        getComputedStyle(button).backgroundColor,
-      ),
-    ).toBeGreaterThanOrEqual(3);
   });
 });
 

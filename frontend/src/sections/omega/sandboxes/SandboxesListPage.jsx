@@ -343,9 +343,15 @@ function ListOwner({ workspaceId }) {
           const result = queryClient.getQueryState(
             sandboxKeys.list(workspaceId),
           );
+          const listRefusal = result?.data?.caps?.createRefusal;
+          const isDeploymentOff =
+            result?.data?.facts?.marker === "deployment-off" ||
+            (listRefusal?.code === "sandboxes_unavailable" &&
+              (!listRefusal.field || listRefusal.field === "deployment"));
           return (
             !roleCanEdit.current ||
-            (result?.status === "success" &&
+            (!isDeploymentOff &&
+              result?.status === "success" &&
               result.data?.caps?.settings?.canEdit === false)
           );
         },
@@ -426,6 +432,7 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
         ? caps?.templates
         : null;
   const [creating, setCreating] = useState(false);
+  const [launchImage, setLaunchImage] = useState(null);
   const [sdkOpen, setSdkOpen] = useState(false);
   const [activeSurface, setActiveSurface] = useState("fleet");
   const [openedSetupFor, setOpenedSetupFor] = useState(null);
@@ -435,18 +442,22 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
   const pageFrame = useRef(null);
   const offHadFocus = useRef(false);
   const heldOffFallback = useRef(false);
-  // A failed check cannot grant access that the held 200 explicitly denied.
-  // An actual newer error answer, unlike a failed check, uses the role fallback.
-  const editBit =
-    list.isSuccess || answer?.wire.status === 200
-      ? caps?.settings?.canEdit
-      : undefined;
-  const viewer = useListRecoveryViewer(editBit, updatesAllowed);
   const confirmedOff = answer?.wire.marker === "deployment-off";
   const rawOff =
     data?.facts?.marker === "deployment-off" ||
     (refusal?.code === "sandboxes_unavailable" &&
       (!field || field === "deployment"));
+  // On deployment-off, EE's unavailableSandboxCaps sets settings.canEdit=false
+  // unconditionally (even for Owners) because no settings can be saved while
+  // the backend is off. Let the viewer's own workspace/org role decide admin
+  // vs member guidance so Owners are never told to ask their workspace admin.
+  const editBit =
+    confirmedOff || rawOff
+      ? undefined
+      : list.isSuccess || answer?.wire.status === 200
+        ? caps?.settings?.canEdit
+        : undefined;
+  const viewer = useListRecoveryViewer(editBit, updatesAllowed);
   const listError = list.isFetchedAfterMount ? list.error : null;
   // An unverified off shape only permits the neutral fallback. Keep even
   // that shell mounted through a pending, paused or failed replacement.
@@ -648,6 +659,7 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
     <NewButton
       onClick={() => {
         if (canCreate) {
+          setLaunchImage(null);
           setCreating(true);
           owner.setDrawerOpen(true);
         }
@@ -713,8 +725,9 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
   else if (activeSurface === "images") {
     content = (
       <ImageRegistryView
-        onLaunchWithImage={() => {
+        onLaunchWithImage={(chosenImage) => {
           if (canCreate) {
+            setLaunchImage(chosenImage ?? null);
             setCreating(true);
             owner.setDrawerOpen(true);
           }
@@ -724,14 +737,7 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
   } else if (sandboxes.length === 0) {
     content = (
       <>
-        <SandboxInstrumentStrip
-          sandboxes={sandboxes}
-          canCreate={canCreate}
-          onInstantClaim={() => {
-            setCreating(true);
-            owner.setDrawerOpen(true);
-          }}
-        />
+        <SandboxInstrumentStrip sandboxes={sandboxes} />
         <StatePanel
           testId="sandboxes-empty"
           title={hasBannerReason ? "No sandboxes" : "No sandboxes yet"}
@@ -910,13 +916,16 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
         <CreateSandboxDrawer
           open={creating}
           caps={drawerCaps}
+          initialImage={launchImage}
           onCheckAgain={checkLegacyRefusal}
           onClose={() => {
             setCreating(false);
+            setLaunchImage(null);
             owner.setDrawerOpen(false);
           }}
           onCreated={(sandbox) => {
             setCreating(false);
+            setLaunchImage(null);
             owner.setDrawerOpen(false);
             list.refetch();
             navigate(sandboxPath(sandbox.id));

@@ -503,51 +503,61 @@ describe("The off state with a reason doesn't blame a missing host", () => {
   });
 
   it("R6B-REASON-NOT-HOST: with the deployment's reason, a member's copied request doesn't claim a missing host", async () => {
-    renderSandboxes(<SandboxesListPage />, {
-      api: fakeApi({
-        list: vi.fn(async () =>
-          offList(false, "Sandboxes are paused for this region."),
-        ),
-      }),
-    });
-    const state = await findRecoveryPanel("NEUTRAL");
-    expect(
-      within(state).getByRole("heading", {
-        level: 2,
-        name: "Sandboxes are off on this deployment",
-      }),
-    ).toBeInTheDocument();
-    fireEvent.click(
-      within(state).getByRole("button", {
-        name: "Copy request for your workspace admin",
-      }),
-    );
-    await waitFor(() =>
-      expect(navigator.clipboard.writeText).toHaveBeenCalledTimes(1),
-    );
-    const text = navigator.clipboard.writeText.mock.calls[0][0];
-    expect(text).toBe(
-      "Workspace: Acme Labs\nNo reason was confirmed.\nPlease pass this to the deployment admin and ask them to check Sandboxes and restore access.\nChecked at: 27 Nov 2026, 14:32:15 UTC",
-    );
-    expect(text).not.toMatch(/sandbox host/);
+    reader.user.organization_role = "Member";
+    try {
+      renderSandboxes(<SandboxesListPage />, {
+        api: fakeApi({
+          list: vi.fn(async () =>
+            offList(false, "Sandboxes are paused for this region."),
+          ),
+        }),
+      });
+      const state = await findRecoveryPanel("NEUTRAL");
+      expect(
+        within(state).getByRole("heading", {
+          level: 2,
+          name: "Sandboxes are off on this deployment",
+        }),
+      ).toBeInTheDocument();
+      fireEvent.click(
+        within(state).getByRole("button", {
+          name: "Copy request for your workspace admin",
+        }),
+      );
+      await waitFor(() =>
+        expect(navigator.clipboard.writeText).toHaveBeenCalledTimes(1),
+      );
+      const text = navigator.clipboard.writeText.mock.calls[0][0];
+      expect(text).toBe(
+        "Workspace: Acme Labs\nNo reason was confirmed.\nPlease pass this to the deployment admin and ask them to check Sandboxes and restore access.\nChecked at: 27 Nov 2026, 14:32:15 UTC",
+      );
+      expect(text).not.toMatch(/sandbox host/);
+    } finally {
+      reader.user.organization_role = "Owner";
+    }
   });
 
   it("R6B-REASON-NOT-HOST: with no reason, a member's copied request still asks for a sandbox host", async () => {
-    renderSandboxes(<SandboxesListPage />, {
-      api: fakeApi({ list: vi.fn(async () => offList(false)) }),
-    });
-    const state = await findRecoveryPanel("HOST");
-    fireEvent.click(
-      within(state).getByRole("button", {
-        name: "Copy request for your workspace admin",
-      }),
-    );
-    await waitFor(() =>
-      expect(navigator.clipboard.writeText).toHaveBeenCalledTimes(1),
-    );
-    expect(navigator.clipboard.writeText.mock.calls[0][0]).toBe(
-      "Workspace: Acme Labs\nNo sandbox host is connected.\nPlease pass this to the deployment admin and ask them to connect a sandbox host to this deployment.\nChecked at: 27 Nov 2026, 14:32:15 UTC",
-    );
+    reader.user.organization_role = "Member";
+    try {
+      renderSandboxes(<SandboxesListPage />, {
+        api: fakeApi({ list: vi.fn(async () => offList(false)) }),
+      });
+      const state = await findRecoveryPanel("HOST");
+      fireEvent.click(
+        within(state).getByRole("button", {
+          name: "Copy request for your workspace admin",
+        }),
+      );
+      await waitFor(() =>
+        expect(navigator.clipboard.writeText).toHaveBeenCalledTimes(1),
+      );
+      expect(navigator.clipboard.writeText.mock.calls[0][0]).toBe(
+        "Workspace: Acme Labs\nNo sandbox host is connected.\nPlease pass this to the deployment admin and ask them to connect a sandbox host to this deployment.\nChecked at: 27 Nov 2026, 14:32:15 UTC",
+      );
+    } finally {
+      reader.user.organization_role = "Owner";
+    }
   });
 
   it("R6B-REASON-NOT-HOST: with no reason, the admin still reads the host setup and its action", async () => {
@@ -718,20 +728,25 @@ describe("The primary refusal action and the quiet docs link", () => {
 
 describe("Learn more keeps its arrow", () => {
   it("R6B-LEARN-MORE-NOWRAP: the legacy member's Learn more never wraps, and its arrow sits in the same link", async () => {
-    const list = renderSandboxes(<SandboxesListPage />, {
-      api: fakeApi({ list: vi.fn(async () => offList(false)) }),
-    });
-    const state = await findRecoveryPanel("HOST");
-    expectNoSetupDocs(state);
-    list.unmount();
-    // Later gates still use the legacy member link.
-    renderSandboxes(
-      <SandboxesOffState title="Sandboxes are off on this deployment" />,
-    );
-    const link = screen.getByRole("link", { name: /Learn more/ });
-    expect(link).toHaveAttribute("href", SELF_HOST_DOCS);
-    expect(link).toHaveStyle("white-space: nowrap");
-    expect(link.querySelector("svg")).not.toBeNull();
+    reader.user.organization_role = "Member";
+    try {
+      const list = renderSandboxes(<SandboxesListPage />, {
+        api: fakeApi({ list: vi.fn(async () => offList(false)) }),
+      });
+      const state = await findRecoveryPanel("HOST");
+      expectNoSetupDocs(state);
+      list.unmount();
+      // Later gates still use the legacy member link.
+      renderSandboxes(
+        <SandboxesOffState title="Sandboxes are off on this deployment" />,
+      );
+      const link = screen.getByRole("link", { name: /Learn more/ });
+      expect(link).toHaveAttribute("href", SELF_HOST_DOCS);
+      expect(link).toHaveStyle("white-space: nowrap");
+      expect(link.querySelector("svg")).not.toBeNull();
+    } finally {
+      reader.user.organization_role = "Owner";
+    }
   });
 
   it("R6B-LEARN-MORE-NOWRAP: an admin's Open setup guide never wraps either", async () => {
@@ -805,43 +820,48 @@ describe("Polish", () => {
   });
 
   it("R6B-COPIED-GAP: Copied and its check icon replace the label and copy icon in the same button", async () => {
-    renderSandboxes(<SandboxesListPage />, {
-      api: fakeApi({ list: vi.fn(async () => offList(false)) }),
-    });
-    const state = await findRecoveryPanel("HOST");
-    const panel = within(state);
-    const button = panel.getByRole("button", {
-      name: "Copy request for your workspace admin",
-    });
-    const label = within(button).getByText(
-      "Copy request for your workspace admin",
-    );
-    const copied = within(button).getByText("Copied");
-    const icon = button.querySelector(".MuiButton-startIcon svg");
-    expect(icon).toBeInTheDocument();
-    const idleIcon = icon.innerHTML;
-    expect(label).toBeVisible();
-    expect(copied).not.toBeVisible();
-    fireEvent.click(button);
-    await waitFor(() => expect(copied).toBeVisible());
-    expect(button).toBe(panel.getByTestId("recovery-action-copy-request"));
-    expect(button).toHaveClass("MuiButton-outlined");
-    expect(label).not.toBeVisible();
-    // Both labels occupy the same grid cell to reserve the width for either.
-    expect(label.parentElement).toBe(copied.parentElement);
-    expect(label.parentElement).toHaveStyle({ display: "grid" });
-    for (const text of [label, copied]) {
-      expect(
-        getComputedStyle(text).getPropertyValue("grid-area").replace(/\s/g, ""),
-      ).toBe("1/1");
+    reader.user.organization_role = "Member";
+    try {
+      renderSandboxes(<SandboxesListPage />, {
+        api: fakeApi({ list: vi.fn(async () => offList(false)) }),
+      });
+      const state = await findRecoveryPanel("HOST");
+      const panel = within(state);
+      const button = panel.getByRole("button", {
+        name: "Copy request for your workspace admin",
+      });
+      const label = within(button).getByText(
+        "Copy request for your workspace admin",
+      );
+      const copied = within(button).getByText("Copied");
+      const icon = button.querySelector(".MuiButton-startIcon svg");
+      expect(icon).toBeInTheDocument();
+      const idleIcon = icon.innerHTML;
+      expect(label).toBeVisible();
+      expect(copied).not.toBeVisible();
+      fireEvent.click(button);
+      await waitFor(() => expect(copied).toBeVisible());
+      expect(button).toBe(panel.getByTestId("recovery-action-copy-request"));
+      expect(button).toHaveClass("MuiButton-outlined");
+      expect(label).not.toBeVisible();
+      // Both labels occupy the same grid cell to reserve the width for either.
+      expect(label.parentElement).toBe(copied.parentElement);
+      expect(label.parentElement).toHaveStyle({ display: "grid" });
+      for (const text of [label, copied]) {
+        expect(
+          getComputedStyle(text).getPropertyValue("grid-area").replace(/\s/g, ""),
+        ).toBe("1/1");
+      }
+      const confirmationIcon = button.querySelector(".MuiButton-startIcon svg");
+      expect(confirmationIcon).toBeInTheDocument();
+      expect(confirmationIcon.innerHTML).not.toBe(idleIcon);
+      const status = panel.getByTestId("recovery-copy-status");
+      expect(status).toHaveAttribute("aria-live", "polite");
+      expect(status).toHaveTextContent(
+        /^Request copied\. Paste it to your workspace admin\.$/,
+      );
+    } finally {
+      reader.user.organization_role = "Owner";
     }
-    const confirmationIcon = button.querySelector(".MuiButton-startIcon svg");
-    expect(confirmationIcon).toBeInTheDocument();
-    expect(confirmationIcon.innerHTML).not.toBe(idleIcon);
-    const status = panel.getByTestId("recovery-copy-status");
-    expect(status).toHaveAttribute("aria-live", "polite");
-    expect(status).toHaveTextContent(
-      /^Request copied\. Paste it to your workspace admin\.$/,
-    );
   });
 });

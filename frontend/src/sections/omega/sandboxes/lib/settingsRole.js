@@ -1,24 +1,43 @@
 import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
+import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { SANDBOX_SETTINGS_ROLES } from "src/routes/sections/omega";
+
+const ADMIN_ROLE_KEYS = new Set([
+  ...SANDBOX_SETTINGS_ROLES.map((item) => item.toLowerCase()),
+  "owner",
+  "admin",
+  "workspace_owner",
+  "workspace_admin",
+]);
+
+export function isSandboxAdminRole(role) {
+  return (
+    typeof role === "string" && ADMIN_ROLE_KEYS.has(role.trim().toLowerCase())
+  );
+}
 
 /**
  * Whether the viewer may open sandbox settings, by the same roles and the
  * same reading as the Settings route's guard (RoleProtection): the
- * organization role or the workspace role is one of SANDBOX_SETTINGS_ROLES.
+ * organization role, auth role, or current workspace role is an Owner/Admin role.
  */
 export function useMayEditSandboxSettings() {
-  const { user, role } = useSafeAuthContext();
+  const { user, role } = useSafeAuthContext() || {};
+  const workspace = useWorkspace() || {};
   const orgRole = user?.organization_role;
+  const workspaceRole = workspace.currentWorkspaceRole;
   return Boolean(
-    (orgRole && SANDBOX_SETTINGS_ROLES.includes(orgRole)) ||
-      (role && SANDBOX_SETTINGS_ROLES.includes(role)),
+    isSandboxAdminRole(orgRole) ||
+      isSandboxAdminRole(role) ||
+      isSandboxAdminRole(workspaceRole),
   );
 }
 
 /**
  * Whether the reader can edit sandbox settings: what the data says when it
  * says it (a boolean), else the viewer's role, as when an older EE answers
- * 503 with no data at all.
+ * 503 with no data at all or EE's deployment-off response sets canEdit:false
+ * unconditionally.
  */
 export function useCanEditSandboxSettings(canEdit) {
   const byRole = useMayEditSandboxSettings();

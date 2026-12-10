@@ -39,12 +39,12 @@ const { default: SandboxesListPage } = await import("../SandboxesListPage");
 const SERVICE_FINDING =
   "We don't know what's preventing Sandboxes from opening.";
 
-function expectBlockedOffEntry() {
+function expectBlockedOffEntry(
+  description = "Can't create sandboxes: Sandboxes are unavailable.",
+) {
   const button = screen.getByTestId("new-sandbox");
   expect(button).toBeDisabled();
-  expect(button).toHaveAccessibleDescription(
-    "Can't create sandboxes: Sandboxes are unavailable.",
-  );
+  expect(button).toHaveAccessibleDescription(description);
   fireEvent.click(button);
   expect(screen.queryByTestId("create-sandbox-drawer")).toBeNull();
 }
@@ -538,14 +538,18 @@ describe("Sandboxes list page when only the gateway check fails", () => {
     await probeFails(fetchImpl);
     renderSandboxes(<SandboxesListPage />, { api: realApi(fetchImpl) });
     const state = await screen.findByTestId("sandboxes-recovery");
-    expect(state).toHaveAttribute("data-cause", "SERVICE");
+    expect(state).toHaveAttribute("data-cause", "REASON");
     expect(
       within(state).getByRole("heading", {
         level: 2,
-        name: "Sandboxes are unavailable",
+        name: "Sandboxes are unavailable on this deployment",
       }),
     ).toBeVisible();
-    expect(within(state).getByText(SERVICE_FINDING)).toBeVisible();
+    expect(
+      within(state).getByText(
+        "Sandboxes are withheld on this deployment (product_withheld).",
+      ),
+    ).toBeVisible();
     expect(screen.queryByTestId("sandboxes-unavailable")).toBeNull();
     expect(state).not.toHaveTextContent(/Omega/);
     expect(
@@ -554,7 +558,9 @@ describe("Sandboxes list page when only the gateway check fails", () => {
     expect(
       within(state).getByRole("button", { name: "Check again" }),
     ).toBeEnabled();
-    expectBlockedOffEntry();
+    expectBlockedOffEntry(
+      "Can't create sandboxes: Sandboxes are withheld on this deployment.",
+    );
     expect(fetchImpl).toHaveBeenCalledWith(
       `${BASE}/workspace/sandboxes`,
       expect.objectContaining({

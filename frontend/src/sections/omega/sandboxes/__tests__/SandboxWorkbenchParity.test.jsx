@@ -100,18 +100,20 @@ describe("Future AGI Sandboxes real API-wired UI surfaces (no client-side mockup
     );
 
     // Live vertical resize calls authenticated api.resize (never raw fetch)
+    // and omits gpu when CPU-only (OME-1385: EE returns 501 if gpu: null is sent).
     fireEvent.click(screen.getByTestId("resize-apply-button"));
     await waitFor(() => {
       expect(api.resize).toHaveBeenCalledWith(sampleSandbox.id, {
         cpu: 2,
         memoryMb: 4096,
-        gpu: null,
       });
     });
     expect(await screen.findByTestId("resize-receipt")).toBeTruthy();
 
     // Auth proxy loads from server (no pre-seeded fake GITHUB_TOKEN / OPENAI_API_KEY)
+    // and surfaces honest in-memory enforcement status (OME-1383).
     expect(await screen.findByTestId("auth-proxy-empty")).toBeTruthy();
+    expect(screen.getByTestId("auth-proxy-enforcement-status")).toBeTruthy();
     expect(screen.queryByText(/GITHUB_TOKEN/)).toBeNull();
 
     // Live preview mints real signed URL from server (no fabricated preview.futureagi.com URL)

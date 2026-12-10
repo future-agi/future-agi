@@ -87,7 +87,81 @@ const reasons = new Map([
       "Check again after both are connected.",
     ],
   ],
+  [
+    "product_withheld",
+    [
+      "Sandboxes are withheld on this deployment (product_withheld).",
+      "enable Sandboxes on this deployment",
+      "Can't create sandboxes: Sandboxes are withheld on this deployment.",
+      "Check again after Sandboxes are enabled on this deployment.",
+    ],
+  ],
+  [
+    "disabled_config",
+    [
+      "Sandboxes are turned off in this deployment's configuration (OMEGA_WORKSPACE_SANDBOXES is off).",
+      "enable Sandboxes and bind a container sandbox runtime on this deployment",
+      "Can't create sandboxes: Sandboxes are turned off in this deployment's configuration.",
+      "Check again after Sandboxes are enabled on this deployment.",
+    ],
+  ],
+  [
+    "no_container_binding",
+    [
+      "No container sandbox runtime is bound on this deployment (OMEGA_CONTAINER_SANDBOX=1).",
+      "bind a container sandbox runtime on this deployment",
+      "Can't create sandboxes: no container sandbox runtime is bound on this deployment.",
+      "Check again after a container sandbox runtime is bound.",
+    ],
+  ],
+  [
+    "remote_not_ready",
+    [
+      "This deployment's sandbox host is not ready yet.",
+      "check the sandbox host readiness and server logs",
+      "Can't create sandboxes: this deployment's sandbox host is not ready.",
+      "Try again after the sandbox host becomes ready.",
+    ],
+  ],
+  [
+    "accounts_plane",
+    [
+      "Sandboxes need account services, and none are wired on this deployment.",
+      "connect account services to this deployment",
+      "Can't create sandboxes: account services aren't connected.",
+      "Check again after account services are connected.",
+    ],
+  ],
+  [
+    "cloud_only_conflict",
+    [
+      "Sandboxes are off because this cloud-only deployment is configured to target a sandbox host.",
+      "fix the cloud-only and sandbox host configuration on this deployment",
+      "Can't create sandboxes: cloud-only and sandbox host settings conflict.",
+      "Check again after the deployment configuration is fixed.",
+    ],
+  ],
+  [
+    "both_roles_conflict",
+    [
+      "Sandboxes are off because this deployment has conflicting sandbox host and remote settings.",
+      "remove one of the conflicting sandbox host or remote settings on this deployment",
+      "Can't create sandboxes: sandbox host and remote settings conflict.",
+      "Check again after the conflicting settings are removed.",
+    ],
+  ],
+  [
+    "runtime_config",
+    [
+      "Sandboxes are off due to a sandbox runtime configuration error on this deployment (check server logs).",
+      "review the sandbox server logs and fix the runtime configuration",
+      "Can't create sandboxes: the sandbox runtime failed to initialize.",
+      "Check again after the runtime configuration is fixed.",
+    ],
+  ],
 ]);
+
+export const CANONICAL_REASON_FAMILIES = new Set(reasons.keys());
 
 function wireDiagnosis(wire) {
   if (

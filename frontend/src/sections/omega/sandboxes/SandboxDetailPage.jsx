@@ -1,12 +1,10 @@
-import React from "react";
+import React, { useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import Chip from "@mui/material/Chip";
 import Tab from "@mui/material/Tab";
 import Tabs from "@mui/material/Tabs";
 import Typography from "@mui/material/Typography";
-import { alpha } from "@mui/material/styles";
 import { Navigate, useNavigate, useParams } from "react-router-dom";
 
 import { OMEGA_STATE } from "src/sections/omega/shared";
@@ -16,29 +14,34 @@ import CopyIdButton from "./components/CopyIdButton";
 import RelativeTime from "./components/RelativeTime";
 import SandboxErrorState from "./components/SandboxErrorState";
 import SandboxPageFrame from "./components/SandboxPageFrame";
-import { SandboxSdkSnippets } from "./components/SandboxSdkModal";
-import { QuietTag } from "./components/SandboxStatus";
+import { QuietTag, RuntimeChip, StateChip } from "./components/SandboxStatus";
 import SessionGate, { LoadingRows } from "./components/SessionGate";
 import StatePanel from "./components/StatePanel";
-import {
-  SandboxFilesPane,
-  SandboxLogsPane,
-  SandboxQuickActions,
-  SandboxTerminalPane,
-} from "./detail/SandboxLiveTabs";
-import useNow from "./lib/useNow";
+import ActivityTab from "./detail/ActivityTab";
+import DetailActions from "./detail/DetailActions";
+import FilesTab from "./detail/FilesTab";
+import OverviewTab from "./detail/OverviewTab";
+import RunTab from "./detail/RunTab";
+import SnapshotsTab from "./detail/SnapshotsTab";
 import {
   SANDBOX_TABS,
   isSandboxId,
   sandboxPath,
   sandboxesPath,
 } from "./lib/links";
+import useNow from "./lib/useNow";
 
-const PRIMARY_TABS = [
-  { key: "terminal", label: "Terminal" },
+const LIVE_TABS = [
+  { key: "overview", label: "Overview" },
   { key: "files", label: "Files" },
-  { key: "logs", label: "Logs" },
-  { key: "sdk", label: "SDK / Connect" },
+  { key: "run", label: "Run" },
+  { key: "snapshots", label: "Snapshots" },
+  { key: "activity", label: "Activity" },
+];
+
+const DESTROYED_TABS = [
+  { key: "overview", label: "Overview" },
+  { key: "activity", label: "Activity" },
 ];
 
 const BACK = { href: sandboxesPath(), label: "Sandboxes" };
@@ -47,13 +50,6 @@ const ROUTE_REFUSALS = new Set(["route_not_in_manifest", "path_refused"]);
 const isRouteRefusal = (error) =>
   error?.state === OMEGA_STATE.REFUSED &&
   (ROUTE_REFUSALS.has(error.code) || ROUTE_REFUSALS.has(error.reason));
-
-function normalizeTab(tab) {
-  if (!tab || tab === "overview" || tab === "run") return "terminal";
-  if (tab === "activity") return "logs";
-  if (PRIMARY_TABS.some((t) => t.key === tab)) return tab;
-  return "terminal";
-}
 
 class SandboxDetailErrorBoundary extends React.Component {
   constructor(props) {
@@ -123,8 +119,14 @@ function DetailBody({ id, tab }) {
   const query = useSandbox(id);
   const caps = useSandboxList().data?.caps;
   const now = useNow();
+  const leavingRef = useRef(false);
+  const [leaving, setLeaving] = useState(false);
+  const handleLeaving = (next) => {
+    leavingRef.current = Boolean(next);
+    setLeaving(Boolean(next));
+  };
   const sandbox = query.data;
-  const current = normalizeTab(tab);
+  const current = tab || "overview";
 
   if (query.fetchStatus === "paused" && !sandbox) {
     return (
@@ -184,30 +186,26 @@ function DetailBody({ id, tab }) {
     );
   }
 
-  const isRunning = sandbox.state === "active" && !sandbox.pausedAt;
-  const cpus = sandbox.limits?.cpus ?? sandbox.cpu ?? 1;
-  const ramGb =
-    sandbox.memoryGb ??
-    Math.max(1, Math.round((sandbox.limits?.memoryMb ?? 2048) / 1024));
+  const destroyed = sandbox.state === "destroyed";
+  const tabs = destroyed ? DESTROYED_TABS : LIVE_TABS;
+  if (
+    destroyed &&
+    !leaving &&
+    !leavingRef.current &&
+    !DESTROYED_TABS.some((item) => item.key === current)
+  ) {
+    return <Navigate to={sandboxPath(sandbox.id, "activity")} replace />;
+  }
+  const activeTab = tabs.some((item) => item.key === current)
+    ? current
+    : "overview";
 
   const panels = {
-    terminal: <SandboxTerminalPane sandbox={sandbox} />,
-    files: <SandboxFilesPane sandbox={sandbox} />,
-    logs: <SandboxLogsPane sandbox={sandbox} />,
-    sdk: (
-      <Box
-        data-testid="sandbox-sdk-pane"
-        sx={{
-          p: 2.5,
-          border: "1px solid",
-          borderColor: "divider",
-          borderRadius: 1.5,
-          bgcolor: "background.paper",
-        }}
-      >
-        <SandboxSdkSnippets sandboxId={sandbox.id} />
-      </Box>
-    ),
+    overview: <OverviewTab sandbox={sandbox} caps={caps} />,
+    files: <FilesTab sandbox={sandbox} />,
+    run: <RunTab sandbox={sandbox} />,
+    snapshots: <SnapshotsTab sandbox={sandbox} />,
+    activity: <ActivityTab sandbox={sandbox} />,
   };
 
   return (
@@ -218,42 +216,14 @@ function DetailBody({ id, tab }) {
       back={BACK}
       meta={
         <>
-          <Chip
-            size="small"
-            label={isRunning ? "Running" : "Stopped"}
-            icon={
-              <Box
-                component="span"
-                sx={{
-                  width: 7,
-                  height: 7,
-                  borderRadius: "50%",
-                  ml: 1,
-                  bgcolor: isRunning ? "success.main" : "text.disabled",
-                  ...(isRunning && {
-                    boxShadow: (theme) =>
-                      `0 0 0 3px ${alpha(theme.palette.success.main, 0.25)}`,
-                  }),
-                }}
-              />
-            }
-            sx={(theme) => ({
-              fontWeight: 600,
-              bgcolor: alpha(
-                isRunning
-                  ? theme.palette.success.main
-                  : theme.palette.text.secondary,
-                0.12,
-              ),
-              color: isRunning ? "success.main" : "text.secondary",
-            })}
-            data-testid="sandbox-status-pill"
-          />
-          <QuietTag>{sandbox.image || "omega/python-3.12:latest"}</QuietTag>
-          <QuietTag>
-            {cpus} vCPU · {ramGb} GiB
-          </QuietTag>
-          {sandbox.region && <QuietTag>{sandbox.region}</QuietTag>}
+          <StateChip state={sandbox.state} pausedAt={sandbox.pausedAt} />
+          <RuntimeChip provider={sandbox.provider} />
+          {sandbox.origin === "agent_run" && (
+            <QuietTag>
+              {sandbox.readOnly ? "Agent run · read-only" : "Agent run"}
+            </QuietTag>
+          )}
+          {sandbox.origin === "restored" && <QuietTag>Restored</QuietTag>}
           <Box
             component="span"
             sx={{ display: "inline-flex", alignItems: "center", gap: 0.25 }}
@@ -274,26 +244,38 @@ function DetailBody({ id, tab }) {
             data-testid="sandbox-times"
           >
             <RelativeTime
-              prefix="Up since "
+              prefix="Created "
               iso={sandbox.createdAt}
               now={now}
               testId="sandbox-created"
               focusable
             />
+            {sandbox.updatedAt && (
+              <>
+                {" · "}
+                <RelativeTime
+                  prefix="Updated "
+                  iso={sandbox.updatedAt}
+                  now={now}
+                  testId="sandbox-updated"
+                  focusable
+                />
+              </>
+            )}
           </Typography>
         </>
       }
-      action={<SandboxQuickActions sandbox={sandbox} />}
+      action={<DetailActions sandbox={sandbox} onLeaving={handleLeaving} />}
     >
       <Box sx={{ borderBottom: "1px solid", borderColor: "divider", mb: 2 }}>
         <Tabs
-          value={current}
+          value={activeTab}
           onChange={(_, value) => navigate(sandboxPath(sandbox.id, value))}
           variant="scrollable"
           scrollButtons={false}
           aria-label="Sandbox sections"
         >
-          {PRIMARY_TABS.map(({ key, label }) => (
+          {tabs.map(({ key, label }) => (
             <Tab
               key={key}
               value={key}
@@ -306,10 +288,10 @@ function DetailBody({ id, tab }) {
       </Box>
       <Box
         role="tabpanel"
-        data-testid={`panel-${current}`}
+        data-testid={`panel-${activeTab}`}
         sx={{ minWidth: 0 }}
       >
-        {panels[current]}
+        {panels[activeTab]}
       </Box>
     </SandboxPageFrame>
   );

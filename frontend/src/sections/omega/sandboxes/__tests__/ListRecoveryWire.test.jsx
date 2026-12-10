@@ -289,20 +289,18 @@ describe("Sandboxes list recovery details", () => {
 });
 
 describe("Sandboxes list recovery, review follow-ups", () => {
-  it("uses the server's explicit edit permission over the viewer's role", async () => {
-    // An admin by role whose list answer says canEdit false gets the
-    // member handoff, not the deployment-admin request or the setup guide.
+  it("keeps deployment-admin guidance for an admin when deployment-off reports canEdit false", async () => {
+    // OME-1390: EE's unavailableSandboxCaps hardcodes settings.canEdit=false on
+    // deployment-off for every role including Owner/Admin. An admin must still
+    // get deployment-admin guidance, never "ask your workspace admin".
     viewer.role = "admin";
     const { api } = realListApi(() => json(200, offList(false)));
     renderSandboxes(<SandboxesListPage />, { api });
     const panel = await screen.findByTestId(RECOVERY);
     expect(
       within(panel).getByTestId("recovery-action-copy-request"),
-    ).toHaveTextContent("Copy request for your workspace admin");
-    expect(panel).not.toHaveTextContent("Open setup guide");
-    expect(panel).not.toHaveTextContent(
-      "A sandbox host is a machine that gives agents an isolated place to run code.",
-    );
+    ).toHaveTextContent("Copy request for your deployment admin");
+    expect(panel).toHaveTextContent("Open setup guide");
   });
 
   it("keeps the confirmed cause when a later read answers 200 with an unreadable body", async () => {
