@@ -40101,6 +40101,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             404: {
               $ref: "#/definitions/ApiTextErrorResponse",
             },
+            413: {
+              $ref: "#/definitions/ApiTextErrorResponse",
+            },
             500: {
               $ref: "#/definitions/ApiTextErrorResponse",
             },
