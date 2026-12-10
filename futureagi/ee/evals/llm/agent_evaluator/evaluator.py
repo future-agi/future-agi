@@ -2332,19 +2332,21 @@ class AgentEvaluator:
         # `{internet, connectors[]}` or legacy `{uuid: true}` shape.
         if tools_allowed and self.tools_config:
             connector_ids = _coerce_connector_ids(self.tools_config)
-            if connector_ids and self.organization_id:
+            # Connectors load only for a fully resolved scope: the same org,
+            # user and workspace the tool context carries.
+            scope_resolved = (
+                tool_context.organization is not None
+                and tool_context.user is not None
+                and tool_context.workspace is not None
+            )
+            if connector_ids and scope_resolved:
                 try:
-                    from accounts.models.organization import Organization
-                    from accounts.models.workspace import Workspace
                     from ee.falcon_ai.mcp_tools import load_mcp_tools
 
-                    org = Organization.objects.get(id=self.organization_id)
-                    ws = None
-                    if self.workspace_id:
-                        ws = Workspace.objects.filter(
-                            id=self.workspace_id, organization=org
-                        ).first()
-                    mcp_tools = load_mcp_tools(organization=org, workspace=ws)
+                    mcp_tools = load_mcp_tools(
+                        organization=tool_context.organization,
+                        workspace=tool_context.workspace,
+                    )
                     requested_ids = {str(cid) for cid in connector_ids}
                     for mcp_tool in mcp_tools:
                         connector_id = str(mcp_tool._connector.id)
@@ -2791,10 +2793,14 @@ class AgentEvaluator:
     def _build_tool_context(self):
         """Build a ToolContext from the eval's recorded org, user and workspace.
 
-        The tools run as the recorded user in the recorded workspace only. When
-        any of the three is missing or does not resolve, the context carries no
-        organization, so the tools reach no project data.
+        The tools run as the recorded user in the recorded workspace only. The
+        user must be active, an active member of the organization, and have
+        access to the workspace. When any of the three is missing or does not
+        resolve, the context carries no organization, so the tools reach no
+        project data.
         """
+        from django.core.exceptions import ValidationError
+
         from accounts.models import User
         from accounts.models.organization import Organization
         from accounts.models.workspace import Workspace
@@ -2807,7 +2813,7 @@ class AgentEvaluator:
         if self.organization_id:
             try:
                 org = Organization.objects.get(id=self.organization_id)
-            except Organization.DoesNotExist:
+            except (Organization.DoesNotExist, ValueError, ValidationError):
                 pass
 
         if self.workspace_id and org:
@@ -2815,16 +2821,21 @@ class AgentEvaluator:
                 workspace = Workspace.objects.get(
                     id=self.workspace_id, organization=org
                 )
-            except Workspace.DoesNotExist:
+            except (Workspace.DoesNotExist, ValueError, ValidationError):
                 pass
 
         if self.user_id:
             try:
                 user = User.objects.get(id=self.user_id)
-            except User.DoesNotExist:
+            except (User.DoesNotExist, ValueError, ValidationError):
                 pass
 
         if org is None or user is None or workspace is None:
+            return ToolContext(user=None, organization=None, workspace=None)
+
+        # can_access_workspace requires an active membership in the
+        # workspace's organization plus workspace access.
+        if not user.is_active or not user.can_access_workspace(workspace):
             return ToolContext(user=None, organization=None, workspace=None)
 
         return ToolContext(user=user, organization=org, workspace=workspace)
