@@ -1643,6 +1643,8 @@ def test_eval_identity_only_span_and_trace_classifiers_execute_on_ch25(
     assert trace_rows[0][0] == "trace-eval"
 
 
+# Its 10 s deadline ran out under four pytest-xdist workers.
+@pytest.mark.exclusive
 @pytest.mark.parametrize("row_type", ["spans", "traces"])
 @pytest.mark.parametrize("limit", [5_100, 10_000])
 def test_eval_candidate_reader_proves_large_prefix_on_ch25(

@@ -442,10 +442,11 @@ def _resolve_shared_issue_trace(request, link, trace_id):
     scope = _shared_issue_scope(link, trace_id)
     if scope is None:
         return None
-    _, _, group = scope
+    _, project_ids, group = scope
 
     # Read as the link sees it: its organization and workspace, the
-    # issue's project, never the viewer's own scope.
+    # issue's project, never the viewer's own scope. The projects searched
+    # are the ones the issue page itself resolves for this link.
     scoped_request = SimpleNamespace(
         organization=link.organization,
         workspace=link.workspace,
@@ -461,6 +462,7 @@ def _resolve_shared_issue_trace(request, link, trace_id):
         trace_id,
         V2AnalyticsQueryService(),
         project_id=str(group.project_id),
+        scope_project_ids=project_ids,
     )
     if link.organization is None and isinstance(detail, dict):
         from typing import cast

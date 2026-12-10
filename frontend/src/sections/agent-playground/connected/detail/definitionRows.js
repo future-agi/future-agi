@@ -58,7 +58,9 @@ export const factsOf = (agent = {}, version = {}, stored = null) => {
 };
 
 const rowsOf = (entries) =>
-  entries.filter((row) => row.items || (row.value != null && row.value !== ""));
+  entries.filter(
+    (row) => row.items || row.flow || (row.value != null && row.value !== ""),
+  );
 
 /** Identity: name, type and languages. A hosted agent's prompt is under Configuration. */
 export const identityRows = (facts) =>
@@ -216,6 +218,7 @@ const modelRow = ({ kind, model, extension }) => {
 /** What the SDK stored for a code agent version (the stored Agent). A part the code doesn't describe is left out. */
 export const storedAgentRows = ({ agent }) => {
   const { voice, provider_ref: ref } = agent;
+  const behaviour = (agent.behaviour ?? []).filter(Boolean);
   const rows = [
     { label: "Kind", value: humanize(agent.kind) },
     { label: "Type", value: humanize(agent.type) },
@@ -245,15 +248,16 @@ export const storedAgentRows = ({ agent }) => {
           ])
         : null,
     },
-    {
-      label: (agent.behaviour ?? []).length > 1 ? "Prompts" : "Prompt",
-      value:
-        (agent.behaviour ?? [])
-          .map((b) => b.instructions)
-          .filter(Boolean)
-          .join("\n\n") || null,
-      multiline: true,
-    },
+    behaviour.length > 1
+      ? {
+          label: `Agents · ${behaviour.length}`,
+          flow: { behaviour, gaps: agent.gaps ?? [] },
+        }
+      : {
+          label: "Prompt",
+          value: behaviour[0]?.instructions || null,
+          multiline: true,
+        },
     {
       label: `Tools · ${(agent.tools ?? []).length}`,
       items: (agent.tools ?? []).map((t) => t.name),

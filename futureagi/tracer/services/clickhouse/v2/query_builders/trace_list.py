@@ -925,6 +925,19 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
     # (end_users, etc.) instead of the dropped legacy CDC tables.
     _FILTER_BUILDER_CLS = ClickHouseFilterBuilderV2
 
+    # The root identity ``_validated_root_identity`` reads, from the same
+    # columns as ``_root_replay_query``. ``build(include_root_identity=True)``
+    # selects it so a legacy page row can key the content replay.
+    _root_replay_projection = ",\n            ".join(
+        (
+            "id AS root_span_id",
+            "observation_type AS _root_observation_type",
+            "service_name AS _root_service_name",
+            "toStartOfHour(start_time) AS _root_start_hour",
+            "_version AS _root_version",
+        )
+    )
+
     def _attribute_coordinate_replay_regime(self) -> str:
         """Which coordinate-replay regime this read is in, or ``""`` for none.
 
@@ -2487,6 +2500,19 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
                 f"{self.project_filter_sql('sp')} AND sp.trace_id IN %(user_trace_ids)s"
             )
         span_window = self._span_time_window(params, column="sp.start_time")
+        # A version-scoped list shows each trace's user from its own project
+        # version; another version may reuse the trace id with another user.
+        version_select = version_filter = ""
+        if self.project_version_id:
+            params["project_version_id"] = str(self.project_version_id)
+            version_select = (
+                ",\n                        argMax(tuple(sp.project_version_id), "
+                "sp._version).1 AS latest_project_version_id"
+            )
+            version_filter = (
+                "\n                  AND latest_project_version_id = "
+                "%(project_version_id)s"
+            )
 
         query = f"""
         WITH
@@ -2510,13 +2536,13 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
                         sp.start_time,
                         argMax(tuple(sp.end_user_id), sp._version).1
                             AS latest_end_user_id,
-                        argMax(sp.is_deleted, sp._version) AS latest_is_deleted
+                        argMax(sp.is_deleted, sp._version) AS latest_is_deleted{version_select}
                     FROM spans AS sp
                     PREWHERE {page_filter}
                       {span_window}
                     GROUP BY sp.project_id, sp.trace_id, sp.id, sp.start_time
                 ) AS latest_page_spans
-                WHERE latest_is_deleted = 0
+                WHERE latest_is_deleted = 0{version_filter}
                   AND latest_end_user_id IS NOT NULL
                   AND latest_end_user_id !=
                       toUUID('00000000-0000-0000-0000-000000000000')
@@ -2730,7 +2756,12 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
 
         return BoundedUserResolution(data=resolved_rows, query_count=2)
 
-    def build_count_query(self) -> tuple[str, dict[str, Any]]:
+    def build_count_query(
+        self,
+        *,
+        root_row_metrics: bool = False,
+        exact: bool = False,
+    ) -> tuple[str, dict[str, Any]]:
         """Pagination count.
 
         Fast path: when no per-row filter / search / project-version is set,
@@ -2788,7 +2819,10 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
             )
 
         # Slow path: v1's raw uniq over spans; the mixin rewrites + applies SETTINGS.
-        return super().build_count_query()
+        return super().build_count_query(
+            root_row_metrics=root_row_metrics,
+            exact=exact,
+        )
 
 
 class TraceListQueryBuilderV2(V2RewriteMixin, _TraceListQueryBuilderV2Core):

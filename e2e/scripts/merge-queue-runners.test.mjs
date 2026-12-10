@@ -67,7 +67,6 @@ const MOVED = {
   "e2e-ci": [
     "changes",
     "skill-packages",
-    "application-wheels",
     "lock-wheels",
     "skills-receipts",
     "report",
@@ -120,7 +119,6 @@ const EXPLICIT_SUCCESS = {
   "e2e-ci": [
     "changes",
     "skill-packages",
-    "application-wheels",
     "lock-wheels",
     "campaign-executor",
     "skills-journeys",
@@ -471,6 +469,9 @@ test("all eligible backend, E2E and Python types queue jobs use the selected poo
       "${{ !cancelled() && github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.BACKEND_QUEUE_RUNNER == 'blacksmith-overflow' }}",
     "backend-ci/timings":
       "${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/dev' }}",
+    // Log mode for coverage-based selection: pull requests only, never a merge group.
+    "backend-ci/impact-log":
+      "${{ !cancelled() && github.event_name == 'pull_request' && vars.BACKEND_IMPACT_MODE == 'log' && github.workflow == 'Backend CI' && github.base_ref == 'dev' && github.event.pull_request.head.repo.full_name == github.repository && needs.changes.outputs.backend == 'true' && (needs.test.result == 'success' || needs.test.result == 'failure') }}",
     // The GCE route (BACKEND_QUEUE_RUNNER gce or overflow, never a Blacksmith
     // value): the dispatcher, its read-only watchdog and the result reader
     // stay on hosted runners.
@@ -681,11 +682,8 @@ test("all eligible backend, E2E and Python types queue jobs use the selected poo
           followsRunsOn(step.with["cache-key-prefix"], "mq-bs-", "");
         }
         if (step.uses?.startsWith("astral-sh/setup-uv@")) {
-          // These E2E steps already skip this cache on either pool.
-          const neverCached = [
-            "e2e-ci/skill-packages",
-            "e2e-ci/application-wheels",
-          ].includes(key);
+          // This E2E job already skips this cache on either pool.
+          const neverCached = key === "e2e-ci/skill-packages";
           assert.equal(
             step.with?.["enable-cache"],
             neverCached ? false : `\${{ ${STEP_HOSTED} }}`,

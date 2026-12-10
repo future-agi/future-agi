@@ -11,7 +11,7 @@ from functools import wraps
 
 import structlog
 from django.conf import settings
-from django.db import DatabaseError, connection, transaction
+from django.db import DatabaseError, connection, connections, transaction
 from django.db.models import (
     Count,
     Exists,
@@ -115,6 +115,8 @@ from model_hub.serializers.annotation_queues import (
     QueueProgressResponseSerializer,
     QueueReleaseReservationResponseSerializer,
     QueueRemoveLabelResponseSerializer,
+    QueueRemoveMemberRequestSerializer,
+    QueueRemoveMemberResponseSerializer,
     QueueReviewItemResponseSerializer,
     QueueStatusRequestSerializer,
     QueueStatusResponseSerializer,
@@ -153,6 +155,7 @@ from model_hub.utils.utils import send_message_to_channel
 from simulate.models.test_execution import CallTranscript
 from simulate.selectors.call_transcripts import with_speakers
 from simulate.utils.stored_transcript_roles import get_displayable_transcript_roles
+from tfc.routers import primary_required
 from tfc.utils import email_unsubscribe
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import ApiErrorCode
@@ -974,13 +977,14 @@ def _discussion_notification_recipient_ids(item, comment, thread):
     return recipient_ids
 
 
-def _send_annotation_discussion_email(*, item, comment, thread, recipient_emails):
-    if not recipient_emails:
-        return
-    actor_name = comment.reviewer.name if comment.reviewer else "Someone"
-    queue_name = item.queue.name if item.queue_id else "an annotation queue"
-    subject = f"{actor_name} {_notification_event_label(comment)} in {queue_name}"
+def _send_annotation_discussion_email(*, item, comment, thread, recipient_ids):
     try:
+        recipient_emails = _discussion_recipient_emails(item.queue, recipient_ids)
+        if not recipient_emails:
+            return
+        actor_name = comment.reviewer.name if comment.reviewer else "Someone"
+        queue_name = item.queue.name if item.queue_id else "an annotation queue"
+        subject = f"{actor_name} {_notification_event_label(comment)} in {queue_name}"
         email_helper(
             subject,
             "annotation_discussion_notification.html",
@@ -1040,11 +1044,14 @@ def _run_annotation_discussion_notification_after_commit(
             callback()
             return
 
-        threading.Thread(
-            target=callback,
-            name=name,
-            daemon=True,
-        ).start()
+        def run_in_thread():
+            try:
+                callback()
+            finally:
+                # Delivery can query current membership outside the request.
+                connections.close_all()
+
+        threading.Thread(target=run_in_thread, name=name, daemon=True).start()
 
     transaction.on_commit(_send)
 
@@ -1086,24 +1093,37 @@ def _broadcast_annotation_discussion_update(item, comment, thread=None):
     )
 
 
+@primary_required
+def _discussion_recipient_emails(queue, recipient_ids):
+    """Thread history selects candidates, not permission to receive new replies."""
+    membership = AnnotationQueueAnnotator.objects.filter(
+        annotation_queue_role_q(*FULL_ACCESS_QUEUE_ROLES),
+        queue=queue,
+        user_id=OuterRef("pk"),
+        deleted=False,
+    )
+    # Thread participants, score owners and earlier mentions can include
+    # someone since removed from the organization or workspace; mail only
+    # users still in the queue's scope.
+    candidates = (
+        annotation_queue_scope_users(queue)
+        .filter(pk__in=recipient_ids, is_active=True, email__isnull=False)
+        .exclude(email="")
+        .only("email", "is_active", "organization_id", "organization_role")
+        .annotate(is_queue_member=Exists(membership))
+    )
+    return [
+        user.email
+        for user in candidates
+        if user.is_queue_member or user_has_annotation_queue_admin_access(queue, user)
+    ]
+
+
 def _notify_annotation_discussion(item, comment, thread=None):
     thread = thread or comment.thread
     _broadcast_annotation_discussion_update(item, comment, thread)
     recipient_ids = _discussion_notification_recipient_ids(item, comment, thread)
     if not recipient_ids:
-        return
-    # Thread participants, score owners and earlier mentions can include
-    # someone since removed from the organization or workspace; mail only
-    # users still in the queue's scope.
-    recipient_emails = list(
-        annotation_queue_scope_users(item.queue)
-        .filter(id__in=recipient_ids)
-        .exclude(email__isnull=True)
-        .exclude(email="")
-        .values_list("email", flat=True)
-        .distinct()
-    )
-    if not recipient_emails:
         return
 
     logger.info(
@@ -1111,15 +1131,13 @@ def _notify_annotation_discussion(item, comment, thread=None):
         queue_id=str(item.queue_id),
         item_id=str(item.id),
         comment_id=str(comment.id),
-        recipient_count=len(recipient_emails),
+        candidate_count=len(recipient_ids),
         async_delivery=_discussion_notifications_are_async(),
     )
+
     _run_annotation_discussion_notification_after_commit(
         lambda: _send_annotation_discussion_email(
-            item=item,
-            comment=comment,
-            thread=thread,
-            recipient_emails=recipient_emails,
+            item=item, comment=comment, thread=thread, recipient_ids=recipient_ids
         ),
         name=f"annotation-discussion-email-{comment.id}",
     )
@@ -2611,6 +2629,28 @@ def _is_queue_manager(queue, user):
     return AnnotatorRole.MANAGER.value in annotation_queue_effective_roles(queue, user)
 
 
+def _can_configure_queue(queue, request):
+    """Org/workspace admins, or queue managers who can write to the workspace.
+
+    Changing a queue's settings, labels or other members needs workspace write
+    access too. Default queues give every active requester a manager row, so
+    the role alone would let a workspace viewer change them.
+    """
+    user = request.user
+    workspace = getattr(request, "workspace", None)
+    if workspace is None:
+        return user.has_global_workspace_access(queue.organization)
+    if not user.can_write_to_workspace(workspace):
+        return False
+    if (
+        queue.workspace_id
+        and queue.workspace_id != workspace.pk
+        and not user.can_write_to_workspace(queue.workspace)
+    ):
+        return False
+    return _is_queue_manager(queue, user)
+
+
 def _has_queue_role(queue_id, user, *roles):
     normalized_roles = set(roles)
     if not normalized_roles:
@@ -3111,37 +3151,53 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
     queryset = AnnotationQueue.objects.all()
     _gm = GeneralMethods()
 
+    def _scope_all_objects_to_request(self, queryset):
+        """Scope an ``AnnotationQueue.all_objects`` queryset to the request's
+        workspace and organization.
+
+        ``all_objects`` only applies the workspace filter when the workspace
+        context var is set, so actions that must reach archived queues apply
+        the request scope here (the same scope ``list?archived=true`` uses).
+        """
+        request = getattr(self, "request", None)
+        org = getattr(request, "organization", None)
+        if request is None or org is None:
+            return queryset.none()
+        workspace = getattr(request, "workspace", None)
+        if workspace:
+            if workspace.organization_id != org.pk:
+                return queryset.none()
+            if getattr(workspace, "is_default", False):
+                queryset = queryset.filter(
+                    Q(workspace=workspace)
+                    | Q(
+                        workspace__is_default=True,
+                        workspace__organization=workspace.organization,
+                    )
+                    | Q(
+                        workspace__isnull=True,
+                        organization=workspace.organization,
+                    )
+                )
+            else:
+                queryset = queryset.filter(workspace=workspace)
+        elif not (
+            self._no_workspace_read_allowed(request)
+            and request.user.can_access_organization(org)
+        ):
+            # A legacy role on User is not an active organization membership.
+            return queryset.none()
+
+        return queryset.filter(organization=org)
+
     def get_queryset(self):
         is_list_action = getattr(self, "action", None) == "list"
         query_params = getattr(self, "_validated_queue_list_query", {})
         archived = bool(query_params.get("archived")) if is_list_action else False
         if archived:
-            queryset = AnnotationQueue.all_objects.filter(deleted=True)
-            request = getattr(self, "request", None)
-            workspace = getattr(request, "workspace", None)
-            if workspace:
-                if getattr(workspace, "is_default", False):
-                    queryset = queryset.filter(
-                        Q(workspace=workspace)
-                        | Q(
-                            workspace__is_default=True,
-                            workspace__organization=workspace.organization,
-                        )
-                        | Q(
-                            workspace__isnull=True,
-                            organization=workspace.organization,
-                        )
-                    )
-                else:
-                    queryset = queryset.filter(workspace=workspace)
-
-            org = getattr(request, "organization", None) or getattr(
-                getattr(request, "user", None),
-                "organization",
-                None,
+            queryset = self._scope_all_objects_to_request(
+                AnnotationQueue.all_objects.filter(deleted=True)
             )
-            if org:
-                queryset = queryset.filter(organization=org)
         else:
             queryset = super().get_queryset()
 
@@ -3242,7 +3298,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
     def update(self, request, *args, **kwargs):
         """Only managers of the queue may update queue settings."""
         instance = self.get_object()
-        if not _is_queue_manager(instance, request.user):
+        if not _can_configure_queue(instance, request):
             return self._gm.forbidden_response(
                 "Only queue managers can update queue settings."
             )
@@ -3316,11 +3372,9 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
     @action(detail=True, methods=["post"], url_path="restore")
     def restore(self, request, pk=None):
         try:
-            queue = AnnotationQueue.all_objects.get(
-                pk=pk,
-                deleted=True,
-                organization=request.organization,
-            )
+            queue = self._scope_all_objects_to_request(
+                AnnotationQueue.all_objects.filter(deleted=True)
+            ).get(pk=pk)
         except AnnotationQueue.DoesNotExist:
             return self._gm.not_found("Queue not found or not archived.")
 
@@ -3845,13 +3899,6 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 )
             except Dataset.DoesNotExist:
                 return self._gm.not_found("Dataset not found.")
-        else:
-            dataset = Dataset.objects.create(
-                name=dataset_name,
-                organization=request.organization,
-                workspace=queue.workspace,
-                user=request.user,
-            )
 
         # Tracer sources resolve CH-native via CollectorSourceCache below — no PG
         # select_related on trace / observation_span / trace_session (a join to the
@@ -3915,6 +3962,14 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
 
         if not column_mapping:
             return self._gm.bad_request("Select at least one export column.")
+
+        if not dataset_id:
+            dataset = Dataset.objects.create(
+                name=dataset_name,
+                organization=request.organization,
+                workspace=queue.workspace,
+                user=request.user,
+            )
 
         existing_columns = {
             col.name.lower(): col
@@ -4241,6 +4296,8 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         Queue items are created lazily when someone actually annotates.
         """
         queue = self.get_object()
+        if not _can_configure_queue(queue, request):
+            return self._gm.forbidden_response("Only queue managers can change labels.")
         data = request.validated_data
         label_id = data.get("label_id")
         required = _is_truthy(data.get("required", False))
@@ -4311,6 +4368,8 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
     def remove_label(self, request, pk=None):
         """Remove a label from an annotation queue."""
         queue = self.get_object()
+        if not _can_configure_queue(queue, request):
+            return self._gm.forbidden_response("Only queue managers can change labels.")
         label_id = request.validated_data.get("label_id")
 
         deleted_count = AnnotationQueueLabel.objects.filter(
@@ -4321,6 +4380,68 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             return self._gm.not_found("Label not found in this queue.")
 
         return self._gm.success_response({"removed": True})
+
+    @validated_request(
+        request_serializer=QueueRemoveMemberRequestSerializer,
+        responses={200: QueueRemoveMemberResponseSerializer, **ERROR_RESPONSES},
+    )
+    @action(detail=True, methods=["post"], url_path="remove-member")
+    @primary_required
+    @transaction.atomic
+    def remove_member(self, request, pk=None):
+        """Remove one queue membership by its exact id.
+
+        Works on active and archived queues: the queue is resolved through
+        ``all_objects`` scoped to the request's workspace and organization,
+        not ``get_object()`` (which only sees active queues). Any member may
+        remove their own membership. Removing someone else takes org or
+        workspace admin access, or the queue manager role plus write access
+        to the workspace.
+
+        The membership is soft-deleted (``deleted`` + ``deleted_at``). Item
+        assignments to the removed user are left as they are, and a manager
+        can still unassign them. Score writes that resolve the default queue
+        (no explicit queue item), get-or-create-default and item assignment
+        on a default queue add the writer back as a manager.
+        """
+        try:
+            queue_pk = uuid.UUID(str(pk))
+        except (TypeError, ValueError):
+            return self._gm.not_found("Queue not found.")
+
+        # Serialize remove-member requests before checking the caller's role.
+        queue = (
+            self._scope_all_objects_to_request(
+                AnnotationQueue.all_objects.filter(pk=queue_pk)
+            )
+            .select_related("organization", "workspace")
+            .select_for_update(of=("self",))
+            .first()
+        )
+        if queue is None:
+            return self._gm.not_found("Queue not found.")
+
+        member_id = request.validated_data["member_id"]
+        member = AnnotationQueueAnnotator.objects.filter(
+            pk=member_id, queue=queue, deleted=False
+        ).first()
+        if member is None:
+            return self._gm.not_found("Member not found in this queue.")
+
+        if member.user_id != request.user.id and not _can_configure_queue(
+            queue, request
+        ):
+            return self._gm.forbidden_response(
+                "Only queue managers with write access can remove other members."
+            )
+
+        removed_count = AnnotationQueueAnnotator.objects.filter(
+            pk=member.pk, queue=queue, deleted=False
+        ).update(deleted=True, deleted_at=timezone.now())
+        if removed_count == 0:
+            return self._gm.not_found("Member not found in this queue.")
+
+        return self._gm.success_response({"removed": True, "member_id": str(member.pk)})
 
     @validated_request(
         query_serializer=QueueForSourceQuerySerializer,
@@ -6705,29 +6826,36 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         ):
             _ensure_default_queue_member_can_manage(queue, request.user)
 
-        # Adding or setting assignees needs a member who is still active in
-        # the queue's organization (and workspace). Removing accepts any queue
-        # row, so a manager can still unassign someone who has since left.
-        queue_members = AnnotationQueueAnnotator.objects.filter(
-            queue_id=queue_id, deleted=False
-        )
-        if action != "remove":
-            queue_members = active_queue_annotators(queue, queue_members)
-        queue_member_ids = set(queue_members.values_list("user_id", flat=True))
-        for uid in user_ids:
-            if uid not in queue_member_ids and str(uid) not in {
-                str(mid) for mid in queue_member_ids
-            }:
-                return self._gm.bad_request(
-                    f"User {uid} is not an annotator in this queue."
-                )
-
         items = QueueItem.objects.filter(
             id__in=item_ids,
             queue_id=queue_id,
             organization=request.organization,
             deleted=False,
         )
+        queue_members = AnnotationQueueAnnotator.objects.filter(
+            queue=queue, user_id__in=user_ids, deleted=False
+        )
+        if action != "remove":
+            queue_members = active_queue_annotators(queue, queue_members)
+        eligible_ids = set(queue_members.values_list("user_id", flat=True))
+        if action == "remove" and (former_ids := set(user_ids) - eligible_ids):
+            # A former member can be removed only from work in this selection.
+            eligible_ids.update(
+                QueueItemAssignment.objects.filter(
+                    queue_item__in=items, user_id__in=former_ids, deleted=False
+                ).values_list("user_id", flat=True)
+            )
+            eligible_ids.update(
+                items.filter(assigned_to_id__in=former_ids).values_list(
+                    "assigned_to_id", flat=True
+                )
+            )
+        for uid in user_ids:
+            if uid not in eligible_ids:
+                return self._gm.bad_request(
+                    f"User {uid} is not an annotator in this queue."
+                )
+
         item_pks = list(items.values_list("pk", flat=True))
 
         if action == "set":
@@ -6793,7 +6921,11 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         for item_pk in item_pks:
             pks_by_assignee.setdefault(first_by_item.get(item_pk), []).append(item_pk)
         for user_id, assignee_pks in pks_by_assignee.items():
-            QueueItem.objects.filter(pk__in=assignee_pks).update(assigned_to_id=user_id)
+            batch = QueueItem.objects.filter(pk__in=assignee_pks)
+            if action == "remove" and user_id is None:
+                # A legacy-only assignment to someone else is not being removed.
+                batch = batch.filter(assigned_to_id__in=user_ids)
+            batch.update(assigned_to_id=user_id)
 
         return self._gm.success_response({"assigned": len(item_pks) * len(user_ids)})
 
@@ -7919,6 +8051,15 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
     def import_annotations(self, request, queue_id=None, pk=None):
         """Import annotations from external sources."""
         try:
+            queue = AnnotationQueue.objects.get(
+                pk=queue_id,
+                organization=request.organization,
+                deleted=False,
+            )
+        except AnnotationQueue.DoesNotExist:
+            return self._gm.not_found("Queue not found.")
+
+        try:
             item = QueueItem.objects.get(
                 pk=pk,
                 queue_id=queue_id,
@@ -7928,9 +8069,52 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         except QueueItem.DoesNotExist:
             return self._gm.not_found("Queue item not found.")
 
+        # Same status rule as submit, minus the skipped-item retry: an import
+        # never reactivates a completed queue.
+        is_completed_item_edit = (
+            queue.status == AnnotationQueueStatusChoices.COMPLETED.value
+            and item.status == QueueItemStatus.COMPLETED.value
+        )
+        if (
+            queue.status != AnnotationQueueStatusChoices.ACTIVE.value
+            and not is_completed_item_edit
+        ):
+            return self._gm.bad_request(
+                "Annotations can only be imported when the queue is active."
+            )
+
+        # _has_queue_role: org/workspace admins count as managers, as in submit.
+        if not _has_queue_role(
+            queue_id,
+            request.user,
+            AnnotatorRole.ANNOTATOR.value,
+            AnnotatorRole.MANAGER.value,
+        ):
+            return self._gm.forbidden_response(
+                "Only queue annotators or managers can import annotations."
+            )
+
+        if _targeted_rework_denies_user(
+            item,
+            request.user,
+            allow_reviewer_override=True,
+        ):
+            return self._gm.forbidden_response(
+                "This item was sent back to a different annotator."
+            )
+
         data = request.validated_data
         annotations_data = data["annotations"]
         annotator_id = data.get("annotator_id")
+
+        # Imports are always recorded as imported scores. Checked for every
+        # entry before any write so a mixed payload writes nothing.
+        for ann_data in annotations_data:
+            requested_source = ann_data.get("score_source")
+            if requested_source and requested_source != ScoreSource.IMPORTED.value:
+                return self._gm.bad_request(
+                    "score_source must be 'imported' for imported annotations."
+                )
 
         annotator = request.user
         if annotator_id and str(annotator_id) == str(request.user.pk):
@@ -7969,8 +8153,34 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 annotator = user_qs.distinct().get()
             except User.DoesNotExist:
                 return self._gm.bad_request("Annotator not found in this workspace.")
+            if not _has_queue_role(
+                queue_id,
+                annotator,
+                AnnotatorRole.ANNOTATOR.value,
+                AnnotatorRole.MANAGER.value,
+            ):
+                return self._gm.bad_request("Annotator is not a member of this queue.")
 
         delegated = annotator.pk != request.user.pk
+        # Only rework open for the annotator the scores are written for
+        # (request.user unless delegated) lifts the review hold.
+        if (
+            queue.requires_review
+            and item.review_status == "pending_review"
+            and not _has_open_rework_for_user(item, annotator)
+        ):
+            return self._gm.bad_request(
+                "This item is waiting for review. It can be edited after a "
+                "reviewer requests changes."
+            )
+
+        reason = _manual_assignment_denial_reason(queue, item, annotator)
+        if reason and delegated and not _queue_item_has_assignments(item):
+            # The importing manager can claim an unassigned item for the annotator.
+            reason = _manual_assignment_denial_reason(queue, item, request.user)
+        if reason:
+            return self._gm.forbidden_response(reason)
+
         delegation_log_fields = {
             "importer_id": str(request.user.pk),
             "annotator_id": str(annotator.pk),
@@ -8003,21 +8213,13 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         )
 
         imported = 0
-        valid_sources = {c.value for c in ScoreSource}
         try:
             for ann_data in annotations_data:
                 label_id = ann_data.get("label_id")
                 value = ann_data.get("value")
-                score_source = (
-                    ann_data.get("score_source") or ScoreSource.IMPORTED.value
-                )
                 notes = ann_data.get("notes", "")
 
                 if not label_id or value is None:
-                    continue
-
-                # Validate score_source against allowed choices
-                if score_source not in valid_sources:
                     continue
 
                 try:
@@ -8049,7 +8251,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                         defaults={
                             "source_type": item.source_type,
                             "value": value,
-                            "score_source": score_source,
+                            "score_source": ScoreSource.IMPORTED.value,
                             "notes": notes,
                             "organization": request.organization,
                             "workspace": getattr(request, "workspace", None)
