@@ -82,6 +82,35 @@ export const createTryState = () => ({
   runs: {},
 });
 
+function sanitizeTryErrorMessage(raw, fallback = "Gateway request failed.") {
+  const text = String(raw || "").trim();
+  if (!text) return fallback;
+  if (/<\s*(?:!doctype|html|head|body)\b/i.test(text)) {
+    const titleMatch = /<title[^>]*>([^<]+)<\/title>/i.exec(text);
+    const title = titleMatch?.[1]?.trim();
+    return title
+      ? `Gateway playground request failed (${title}).`
+      : fallback;
+  }
+  return text;
+}
+
+function resolveModelRatePerMillion(row, side) {
+  const m = row?.model || {};
+  const direct =
+    side === "input"
+      ? (m.input_per_mtok ?? m.pricing?.input_per_m_tokens ?? row?.input)
+      : (m.output_per_mtok ?? m.pricing?.output_per_m_tokens ?? row?.output);
+  if (direct != null && direct !== "" && Number.isFinite(Number(direct))) {
+    return Number(direct);
+  }
+  const perToken = side === "input" ? m.prices?.prompt : m.prices?.completion;
+  if (perToken != null && perToken !== "" && Number.isFinite(Number(perToken))) {
+    return Number(perToken) * 1e6;
+  }
+  return null;
+}
+
 function estimateCost(inTok, outTok, inputPerM, outputPerM) {
   if (
     !Number.isFinite(inTok) ||
@@ -241,11 +270,19 @@ async function streamModelResponse({
         emit(true);
         continue;
       }
-      if (event === "delta" && typeof data?.delta === "string") {
-        if (!firstTokenAt) firstTokenAt = performance.now();
-        content += data.delta;
-        emit(true);
-        continue;
+      if (event === "delta") {
+        const piece =
+          typeof data?.content === "string"
+            ? data.content
+            : typeof data?.delta === "string"
+              ? data.delta
+              : null;
+        if (piece) {
+          if (!firstTokenAt) firstTokenAt = performance.now();
+          content += piece;
+          emit(true);
+          continue;
+        }
       }
       if (data.usage) usage = data.usage;
       if (data.model) actualModel = data.model;
@@ -286,7 +323,7 @@ async function streamModelResponse({
 }
 
 function TelemetryBar({ run, inputPerM, outputPerM }) {
-  if (!run) return null;
+  if (!run || run.error) return null;
   const cost = estimateCost(run.inputTokens, run.outputTokens, inputPerM, outputPerM);
   const tokensText =
     run.inputTokens != null || run.outputTokens != null
@@ -629,7 +666,7 @@ function ViewApiModal({ open, onClose, modelId, baseUrl, prompt, system, tempera
             Open in API tab
           </Button>
         )}
-        <Button onClick={onClose} variant="contained" size="small">
+        <Button onClick={onClose} variant="contained" color="primary" size="small">
           Close
         </Button>
       </DialogActions>
@@ -681,14 +718,8 @@ export default function ModelTryIt({
           id: r.id,
           name: r.name || r.id,
           vendor: r.vendorName || r.id.split("/")[0],
-          inputPerM:
-            r.model?.input_per_mtok != null
-              ? Number(r.model.input_per_mtok)
-              : null,
-          outputPerM:
-            r.model?.output_per_mtok != null
-              ? Number(r.model.output_per_mtok)
-              : null,
+          inputPerM: resolveModelRatePerMillion(r, "input"),
+          outputPerM: resolveModelRatePerMillion(r, "output"),
         });
       }
     });
@@ -768,7 +799,10 @@ export default function ModelTryIt({
                 [targetId]: {
                   ...(prev.runs?.[targetId] || {}),
                   streaming: false,
-                  error: err?.message || "Request failed.",
+                  error: sanitizeTryErrorMessage(
+                    err?.message || err?.detail,
+                    "Request failed.",
+                  ),
                 },
               },
             }));
@@ -817,10 +851,8 @@ export default function ModelTryIt({
   }
 
   const playgroundDisabled = testsUnavailable(delegatedPlaygroundAvailable);
-  const primaryInM =
-    row.model?.input_per_mtok != null ? Number(row.model.input_per_mtok) : null;
-  const primaryOutM =
-    row.model?.output_per_mtok != null ? Number(row.model.output_per_mtok) : null;
+  const primaryInM = resolveModelRatePerMillion(row, "input");
+  const primaryOutM = resolveModelRatePerMillion(row, "output");
 
   return (
     <Box
@@ -1072,8 +1104,8 @@ export default function ModelTryIt({
         >
           <Typography typography="s3" color="text.secondary">
             {current.toolsEnabled
-              ? "Tools attached: get_weather, calculate_metrics · Live Gateway SSE"
-              : "Live streaming via Future AGI AI Gateway (:8090)"}
+              ? "Tools attached: get_weather · Live Gateway SSE"
+              : "Live streaming via Future AGI AI Gateway"}
           </Typography>
           <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
             {(primaryRun || compareRun) && !isRunning && (

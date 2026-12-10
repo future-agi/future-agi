@@ -763,6 +763,8 @@ export default function IntegrationsSection() {
       ? landing
       : { serverId: null, binding: null };
   const ownAppStorable = upstreamOAuth && Boolean(ownAppRoutes());
+  const managedInstantEnabled =
+    hosted === true || mcpStatus?.features?.managed_connectors === true;
   const apps = useMemo(
     () =>
       catalog
@@ -771,9 +773,18 @@ export default function IntegrationsSection() {
             upstreamOAuth,
             k2Apps,
             oauthSetupOnly: !oauthCatalogVisible,
+            managedInstantEnabled,
           })
         : [],
-    [data, catalog, ownAppStorable, upstreamOAuth, k2Apps, oauthCatalogVisible],
+    [
+      data,
+      catalog,
+      ownAppStorable,
+      upstreamOAuth,
+      k2Apps,
+      oauthCatalogVisible,
+      managedInstantEnabled,
+    ],
   );
   const authOptions = useMemo(() => authOptionsOf(apps), [apps]);
   const categories = useMemo(

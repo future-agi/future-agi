@@ -27,6 +27,7 @@ import {
 } from "../../store/alertFilterState";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { DataTable, DataTablePagination } from "src/components/data-table";
+import ErrorState from "src/components/error-state";
 import { formatNumberWithCommas } from "../../../UsersView/common";
 import _ from "lodash";
 import {
@@ -234,7 +235,7 @@ export default function AlertsListView() {
   }, [refreshFn, setRefreshFn]);
 
   // Fetch data
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, isFetching, refetch } = useQuery({
     queryKey: [
       "alerts-list",
       page,
@@ -270,7 +271,9 @@ export default function AlertsListView() {
     },
     select: (d) => d.data?.result,
     keepPreviousData: true,
-    refetchInterval: 10000,
+    meta: { errorHandled: true },
+    refetchInterval: (query) =>
+      query.state.status === "error" ? false : 10000,
   });
 
   const items = useMemo(
@@ -637,45 +640,60 @@ export default function AlertsListView() {
           </Typography>
         )}
 
-        <DataTable
-          ariaLabel="Alerts list"
-          columns={orderedColumns}
-          showScrollbar={isPhone}
-          headerHeight={
-            isPhone ? Math.max(44, TABLE_HEADER_HEIGHT.default) : undefined
-          }
-          data={items}
-          isLoading={isLoading}
-          rowCount={total}
-          rowSelection={rowSelection}
-          selectionScope={[
-            page,
-            pageSize,
-            searchQuery,
-            debouncedSearchTerm,
-            extractedFilterObject,
-            observeId,
-            mainPage,
-          ]}
-          onRowSelectionChange={handleRowSelectionChange}
-          columnVisibility={columnVisibility}
-          onRowClick={handleRowClick}
-          getRowId={(row) => row.id}
-          enableSelection
-          rowHeight={rowHeight}
-          emptyMessage="No alerts found"
-        />
+        {isError && !data ? (
+          <ErrorState
+            role="alert"
+            title="Couldn't load alerts"
+            detail="The alerts request failed. Try again in a moment."
+            onRetry={() => refetch()}
+            retrying={isFetching}
+            sx={{ flex: 1 }}
+          />
+        ) : (
+          <>
+            <DataTable
+              ariaLabel="Alerts list"
+              columns={orderedColumns}
+              showScrollbar={isPhone}
+              headerHeight={
+                isPhone
+                  ? Math.max(44, TABLE_HEADER_HEIGHT.default)
+                  : undefined
+              }
+              data={items}
+              isLoading={isLoading}
+              rowCount={total}
+              rowSelection={rowSelection}
+              selectionScope={[
+                page,
+                pageSize,
+                searchQuery,
+                debouncedSearchTerm,
+                extractedFilterObject,
+                observeId,
+                mainPage,
+              ]}
+              onRowSelectionChange={handleRowSelectionChange}
+              columnVisibility={columnVisibility}
+              onRowClick={handleRowClick}
+              getRowId={(row) => row.id}
+              enableSelection
+              rowHeight={rowHeight}
+              emptyMessage="No alerts found"
+            />
 
-        <DataTablePagination
-          page={page}
-          pageSize={pageSize}
-          total={total}
-          onPageChange={setPage}
-          onPageSizeChange={(size) => {
-            setPageSize(size);
-            setPage(0);
-          }}
-        />
+            <DataTablePagination
+              page={page}
+              pageSize={pageSize}
+              total={total}
+              onPageChange={setPage}
+              onPageSizeChange={(size) => {
+                setPageSize(size);
+                setPage(0);
+              }}
+            />
+          </>
+        )}
       </Box>
       <Suspense>
         <AlertsSheetView />

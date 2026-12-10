@@ -91,14 +91,15 @@ export function pricingRows(model, { sold } = {}) {
     });
   };
   const prices = model?.prices || {};
+  const pricing = model?.pricing || {};
   PRICE_ROWS.forEach(([key, label]) => {
     const listPerMillion =
       key === "prompt"
-        ? model?.input_per_mtok
+        ? (model?.input_per_mtok ?? pricing.input_per_m_tokens)
         : key === "completion"
-          ? model?.output_per_mtok
+          ? (model?.output_per_mtok ?? pricing.output_per_m_tokens)
           : key === "cache_read"
-            ? model?.cache_read_per_mtok
+            ? (model?.cache_read_per_mtok ?? pricing.cache_read_per_m_tokens)
             : undefined;
     add(label, prices[key], listPerMillion);
   });

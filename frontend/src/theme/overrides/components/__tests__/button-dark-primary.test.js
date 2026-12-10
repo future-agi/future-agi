@@ -22,6 +22,12 @@ describe("contained buttons with the default colour (DS v0.2.5 Decision D1)", ()
     const style = rootStyle("dark", ownerState);
     expect(style["&:hover"].backgroundColor.toLowerCase()).toBe("#a1a1aa");
   });
+
+  it("use DS primary purple with white text in light mode (never charcoal)", () => {
+    const style = rootStyle("light", ownerState);
+    expect(style.backgroundColor.toLowerCase()).toBe("#7857fc");
+    expect(style.color.toLowerCase()).toBe("#ffffff");
+  });
 });
 
 describe("contained buttons with color primary (DS v0.2.5 Decision D1)", () => {

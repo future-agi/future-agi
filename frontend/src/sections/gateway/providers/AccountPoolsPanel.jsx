@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
+import { useQueryClient } from "@tanstack/react-query";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -27,6 +28,7 @@ import { enqueueSnackbar } from "notistack";
 
 import { ClosableDialog, ConfirmDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
+import { gatewayEndpoint, gatewayPublishedPort } from "../utils/gatewayEndpoint";
 import AccountPoolRow from "./AccountPoolRow";
 import AddPoolAccountDialog from "./AddPoolAccountDialog";
 import {
@@ -104,19 +106,39 @@ function ProviderLogo({ providerId }) {
 
 ProviderLogo.propTypes = { providerId: PropTypes.string.isRequired };
 
+function resolveClientGatewayUrl(queryClient) {
+  const cached = queryClient?.getQueryData?.(["agentcc-gateways"]);
+  const gw = Array.isArray(cached?.result) ? cached.result[0] : null;
+  const runtimeConfig =
+    (typeof window !== "undefined" && window.__FUTURE_AGI_CONFIG__) || {};
+  const reported =
+    gw?.baseUrl ||
+    gw?.base_url ||
+    runtimeConfig.AGENTCC_GATEWAY_PUBLIC_URL ||
+    "";
+  if (reported) {
+    const endpoint = gatewayEndpoint(reported, {
+      hosted: false,
+      deploymentModeConfirmed: true,
+    });
+    if (endpoint.configured && endpoint.url) return endpoint.url;
+  }
+  const publishedPort = gatewayPublishedPort();
+  if (typeof window !== "undefined" && publishedPort) {
+    return `${window.location.protocol}//${window.location.hostname}:${publishedPort}/v1`;
+  }
+  return "http://127.0.0.1:8090/v1";
+}
+
 function ClientConnectDialog({ open, onClose, health, models }) {
   const [clientTab, setClientTab] = useState("claude");
-  const origin =
-    typeof window !== "undefined"
-      ? window.location.origin
-      : "http://127.0.0.1:8090";
-  const gatewayUrl = origin.includes(":4300")
-    ? origin.replace(":4300", ":8090")
-    : `${origin}/v1`;
+  const queryClient = useQueryClient();
+  const gatewayUrl = resolveClientGatewayUrl(queryClient).replace(/\/+$/, "");
   const baseV1 = gatewayUrl.endsWith("/v1") ? gatewayUrl : `${gatewayUrl}/v1`;
+  const anthropicBase = baseV1.replace(/\/v1$/, "");
 
   const snippets = {
-    claude: `export ANTHROPIC_BASE_URL="${gatewayUrl.replace(/\/v1$/, "")}"\nexport ANTHROPIC_AUTH_TOKEN="<your-gateway-key>"\nclaude`,
+    claude: `export ANTHROPIC_BASE_URL="${anthropicBase}"\nexport ANTHROPIC_AUTH_TOKEN="<your-gateway-key>"\nclaude`,
     codex: `export OPENAI_BASE_URL="${baseV1}"\nexport OPENAI_API_KEY="<your-gateway-key>"\ncodex`,
     cursor: `OpenAI API Base URL: ${baseV1}\nAPI Key: <your-gateway-key>\n# Works in Cursor Settings → Models & Windsurf Custom Provider`,
     omega: `# Omega Console is auto-connected!\n# All ${health?.total_accounts ?? 0} connected accounts & ${models?.length ?? health?.models_available ?? 0} models are immediately available in Omega Agents & Playground.`,

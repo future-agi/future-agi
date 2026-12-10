@@ -14,6 +14,7 @@ export function capabilitiesAnswer({
   admitted = OMEGA_PRODUCTS,
   paused = [],
   parts = [],
+  displayMode = "oss",
 } = {}) {
   const features = {};
   for (const product of OMEGA_PRODUCTS) {
@@ -47,8 +48,8 @@ export function capabilitiesAnswer({
     };
   }
   return {
-    deployment_flavor: "oss",
-    display_mode: "oss",
+    deployment_flavor: displayMode === "cloud" ? "cloud_image" : "oss",
+    display_mode: displayMode,
     license_state: "missing",
     features,
   };

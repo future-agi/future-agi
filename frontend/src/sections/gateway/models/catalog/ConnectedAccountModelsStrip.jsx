@@ -8,7 +8,6 @@ import { enqueueSnackbar } from "notistack";
 
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
-import { OFFICIAL_16_PROVIDERS } from "../../providers/providerBrands";
 import {
   extractPoolError,
   useAccountPoolModels,
@@ -24,16 +23,23 @@ export default function ConnectedAccountModelsStrip() {
   const pooledModels = Array.isArray(modelsQuery.data?.models)
     ? modelsQuery.data.models
     : [];
+  const connectedProviderCount = new Set(
+    pooledModels.map((m) => m?.provider).filter(Boolean),
+  ).size;
 
   const handleRefresh = async () => {
     try {
       const res = await refreshModels.mutateAsync();
       setLastSyncedAt(res?.last_refreshed_at || new Date().toISOString());
       setSyncedCount(res?.model_count ?? null);
-      enqueueSnackbar(
-        `Model list refreshed (${res?.model_count ?? 0} models across ${res?.provider_count ?? 16} providers)`,
-        { variant: "success" },
-      );
+      const count = res?.model_count ?? pooledModels.length;
+      const providersText =
+        typeof res?.provider_count === "number" && res.provider_count > 0
+          ? ` across ${res.provider_count} ${res.provider_count === 1 ? "provider" : "providers"}`
+          : "";
+      enqueueSnackbar(`Model list refreshed (${count} models${providersText})`, {
+        variant: "success",
+      });
     } catch (err) {
       enqueueSnackbar(extractPoolError(err, "Could not refresh models"), {
         variant: "error",
@@ -41,12 +47,14 @@ export default function ConnectedAccountModelsStrip() {
     }
   };
 
-  const formattedSync = lastSyncedAt
-    ? new Date(lastSyncedAt).toLocaleTimeString([], {
+  const effectiveSyncTime =
+    lastSyncedAt || modelsQuery.data?.last_refreshed_at || null;
+  const formattedSync = effectiveSyncTime
+    ? new Date(effectiveSyncTime).toLocaleTimeString([], {
         hour: "2-digit",
         minute: "2-digit",
       })
-    : "Auto-sync every 30m";
+    : "Not synced yet";
 
   return (
     <Box
@@ -67,22 +75,22 @@ export default function ConnectedAccountModelsStrip() {
           spacing={1}
         >
           <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-            <Typography variant="subtitle2" fontWeight={600}>
-              Connected Accounts & 16-Provider Frontier Catalog
+            <Typography variant="m3" fontWeight={600}>
+              Connected account models
             </Typography>
             <Chip
               size="small"
-              color="success"
+              color={pooledModels.length > 0 ? "success" : "default"}
               variant="outlined"
               label={
                 pooledModels.length > 0
-                  ? `${pooledModels.length} Available via Connected Account`
-                  : `${OFFICIAL_16_PROVIDERS.length} Official Providers Ready`
+                  ? `${pooledModels.length} ${pooledModels.length === 1 ? "model" : "models"} · ${connectedProviderCount} ${connectedProviderCount === 1 ? "provider" : "providers"}`
+                  : "No connected accounts yet"
               }
             />
-            <Typography variant="caption" color="text.secondary" data-testid="models-last-synced">
+            <Typography variant="s3" color="text.secondary" data-testid="models-last-synced">
               Last synced: {formattedSync}
-              {syncedCount ? ` · ${syncedCount} models` : ""}
+              {syncedCount != null ? ` · ${syncedCount} models` : ""}
             </Typography>
           </Stack>
           <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>

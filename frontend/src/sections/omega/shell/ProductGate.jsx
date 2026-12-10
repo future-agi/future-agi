@@ -2,23 +2,42 @@ import React from "react";
 import PropTypes from "prop-types";
 import Button from "@mui/material/Button";
 import { useIsFetching, useQueryClient } from "@tanstack/react-query";
+import { Helmet } from "react-helmet-async";
 import { Navigate } from "react-router-dom";
 
+import { useAuthContext } from "src/auth/hooks";
+import FeatureOffState from "src/components/feature-off-state";
 import { LoadingScreen } from "src/components/loading-screen";
 import { CAPABILITIES_QUERY_KEY } from "src/hooks/useCapabilities";
 
 import OmegaEmptyState from "./OmegaEmptyState";
-import { OMEGA_PRODUCTS, PRODUCT_LABEL, PRODUCT_STATUS } from "./rollout";
-import { useOmegaProductStatus } from "./useOmegaProducts";
+import { OMEGA_GATEWAY_GUIDE } from "./OmegaNotEnabledPage";
+import {
+  OMEGA_PRODUCT,
+  OMEGA_PRODUCTS,
+  PRODUCT_LABEL,
+  PRODUCT_STATUS,
+} from "./rollout";
+import { useOmegaProducts } from "./useOmegaProducts";
 
 // The route-level rollout gate (READINESS 3.13, RC-01). No route of a product
 // renders unless the server admits this org and workspace:
-//   - not admitted: Future AGI's standard 404, exactly as for an unknown URL,
-//     so a dark product does not reveal itself;
+//   - not admitted on hosted (or unknown deployment mode): Future AGI's
+//     standard 404, exactly as for an unknown URL, so a dark product does not
+//     reveal itself;
+//   - not admitted on a confirmed self-hosted install (oss / oss_locked /
+//     enterprise): a clear FeatureOffState explaining what is missing and how
+//     an admin admits the organization (matching SandboxesNotAdmitted);
 //   - paused: Future AGI's own paused copy (never a 404, so the product does
 //     not seem to vanish for its users);
 //   - the answer cannot be read: a retry state, and still nothing renders;
 //   - while loading: the host's loading screen, never the product.
+
+const ADMIN_ROLES = ["Owner", "Admin", "workspace_admin"];
+const PLURAL_PRODUCTS = new Set([
+  OMEGA_PRODUCT.DEPLOYMENTS,
+  OMEGA_PRODUCT.SANDBOXES,
+]);
 
 const ICONS = {
   console: "console",
@@ -26,6 +45,61 @@ const ICONS = {
   deployments: "deployments",
   studio_tab: "studio",
   hub: "hub",
+};
+
+function ProductNotAdmittedView({ product }) {
+  const { user, role } = useAuthContext() || {};
+  const orgRole = user?.organization_role;
+  const isAdmin = Boolean(
+    (orgRole && ADMIN_ROLES.includes(orgRole)) ||
+      (role && ADMIN_ROLES.includes(role)),
+  );
+  const label = PRODUCT_LABEL[product] || product;
+  const verb = PLURAL_PRODUCTS.has(product) ? "aren't" : "isn't";
+  const status = `${label} ${verb} turned on for this organization`;
+  const cause = `This organization isn't admitted to ${label}.`;
+  const adminLine = isAdmin
+    ? `${cause} You or your deployment admin can admit it: open For admins for the step.`
+    : `${cause} Ask your workspace admin (an Owner or Admin of this workspace) to get ${label} turned on.`;
+
+  const adminDetails = isAdmin ? (
+    <>
+      <p>
+        In the API container, staff holding{" "}
+        <code>omega_rollout.operate_rollout</code> runs{" "}
+        <code>
+          python manage.py omega_rollout allow {product} --org &lt;organization
+          id&gt; --cohort staff --actor &lt;their email&gt; --reason
+          &quot;...&quot;
+        </code>
+        . Then reload this page.
+      </p>
+      <p>
+        {label} also needs the agent gateway on this site at{" "}
+        <code>/omega/api</code>; the setup guide shows how to start it.
+      </p>
+    </>
+  ) : null;
+
+  return (
+    <>
+      <Helmet>
+        <title>{label}</title>
+      </Helmet>
+      <FeatureOffState
+        testId={`product-not-admitted-${product}`}
+        title={label}
+        status={status}
+        adminLine={adminLine}
+        docsHref={OMEGA_GATEWAY_GUIDE}
+        adminDetails={adminDetails}
+      />
+    </>
+  );
+}
+
+ProductNotAdmittedView.propTypes = {
+  product: PropTypes.oneOf(OMEGA_PRODUCTS).isRequired,
 };
 
 export function ProductPausedView({ product }) {
@@ -77,7 +151,8 @@ ProductUnavailableView.propTypes = {
 };
 
 export default function ProductGate({ product, children }) {
-  const status = useOmegaProductStatus(product);
+  const { statusOf, isSelfHosted } = useOmegaProducts();
+  const status = statusOf(product);
   if (status === PRODUCT_STATUS.ADMITTED) return children;
   if (status === PRODUCT_STATUS.LOADING)
     return <LoadingScreen sx={undefined} />;
@@ -86,6 +161,9 @@ export default function ProductGate({ product, children }) {
   }
   if (status === PRODUCT_STATUS.UNAVAILABLE) {
     return <ProductUnavailableView product={product} />;
+  }
+  if (isSelfHosted) {
+    return <ProductNotAdmittedView product={product} />;
   }
   return <Navigate to="/404" replace />;
 }

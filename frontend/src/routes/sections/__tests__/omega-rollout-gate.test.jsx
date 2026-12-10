@@ -91,7 +91,10 @@ describe("Omega product routes behind the rollout gate", () => {
   it.each(PRODUCT_URLS)(
     "B (nothing admitted) typing %s's URL %s lands on the standard 404",
     async (_product, url) => {
-      const location = renderAt(url, rolloutQueryClient({ admitted: [] }));
+      const location = renderAt(
+        url,
+        rolloutQueryClient({ admitted: [], displayMode: "cloud" }),
+      );
       expect(await screen.findByTestId("fa-404")).toBeInTheDocument();
       expect(location.pathname).toBe("/404");
       expect(screen.queryByTestId("host-layout")).not.toBeInTheDocument();
@@ -103,7 +106,10 @@ describe("Omega product routes behind the rollout gate", () => {
     "A2 (every product but %s admitted) gets the 404 at %s",
     async (product, url) => {
       const others = OMEGA_PRODUCTS.filter((p) => p !== product);
-      const location = renderAt(url, rolloutQueryClient({ admitted: others }));
+      const location = renderAt(
+        url,
+        rolloutQueryClient({ admitted: others, displayMode: "cloud" }),
+      );
       expect(await screen.findByTestId("fa-404")).toBeInTheDocument();
       expect(location.pathname).toBe("/404");
     },

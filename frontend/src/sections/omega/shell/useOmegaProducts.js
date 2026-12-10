@@ -18,6 +18,7 @@ const HOSTED_PART = {
   [OMEGA_PRODUCT.SANDBOXES]: partCapabilityId("hosted_sandboxes"),
   [OMEGA_PRODUCT.DEPLOYMENTS]: partCapabilityId("hosted_deployments"),
 };
+const SELF_HOSTED_MODES = new Set(["oss", "oss_locked", "enterprise"]);
 const isNotAdmitted = (feature) =>
   feature?.allowed === false && feature.reason_code === "PRODUCT_NOT_ADMITTED";
 
@@ -41,6 +42,8 @@ export function useOmegaProducts() {
     // Cloud and EU share display_mode=cloud. No hostname inference, extra
     // mode query, or cached-data fallback while this observation is unreadable.
     const isHosted = !isLoading && !isError && data?.display_mode === "cloud";
+    const isSelfHosted =
+      !isLoading && !isError && SELF_HOSTED_MODES.has(data?.display_mode);
     const explicitlyDenied = (product) => {
       if (isLoading || isError) return false;
       const feature = data?.features?.[capabilityIdFor(product)];
@@ -54,6 +57,7 @@ export function useOmegaProducts() {
     return {
       isLoading,
       isHosted,
+      isSelfHosted,
       statusOf: (product) => statuses[product],
       listed: (product) => isListed(statuses[product]),
       explicitlyDenied,

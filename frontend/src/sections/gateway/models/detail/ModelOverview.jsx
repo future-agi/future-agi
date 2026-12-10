@@ -64,33 +64,63 @@ export function capabilityBadges(row) {
   return list;
 }
 
+function finitePositiveOrZero(value) {
+  if (value == null || value === "") return null;
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+function resolveModelPricingPerMillion(row) {
+  const m = row?.model || {};
+  const inputPrice =
+    finitePositiveOrZero(m.input_per_mtok) ??
+    finitePositiveOrZero(m.pricing?.input_per_m_tokens) ??
+    (m.prices?.prompt != null && Number.isFinite(Number(m.prices.prompt))
+      ? Number(m.prices.prompt) * 1e6
+      : null) ??
+    finitePositiveOrZero(row?.input);
+  const outputPrice =
+    finitePositiveOrZero(m.output_per_mtok) ??
+    finitePositiveOrZero(m.pricing?.output_per_m_tokens) ??
+    (m.prices?.completion != null && Number.isFinite(Number(m.prices.completion))
+      ? Number(m.prices.completion) * 1e6
+      : null) ??
+    finitePositiveOrZero(row?.output);
+  return { inputPrice, outputPrice };
+}
+
 function HeroCard({ row, onTryInPlayground }) {
   const m = row.model || {};
   const badges = capabilityBadges(row);
-  const inputPrice = m.input_per_mtok ?? (m.prices?.prompt ? Number(m.prices.prompt) * 1e6 : null);
-  const outputPrice = m.output_per_mtok ?? (m.prices?.completion ? Number(m.prices.completion) * 1e6 : null);
+  const { inputPrice, outputPrice } = resolveModelPricingPerMillion(row);
   const priceDisplay =
     inputPrice != null || outputPrice != null
       ? `$${Number(inputPrice ?? 0).toFixed(2).replace(/\.00$/, "")} / $${Number(outputPrice ?? 0).toFixed(2).replace(/\.00$/, "")}`
       : DASH;
 
+  const contextTokens = row.context ?? m.context_length ?? m.context_window ?? null;
+  const maxOutputTokens = row.maxOutput ?? m.max_output_tokens ?? null;
   const measuredTtft =
-    m.median_ttft_ms != null && Number.isFinite(Number(m.median_ttft_ms))
+    m.median_ttft_ms != null &&
+    Number.isFinite(Number(m.median_ttft_ms)) &&
+    Number(m.median_ttft_ms) > 0
       ? Number(m.median_ttft_ms)
       : null;
 
   const kpis = [
     {
       label: "Context Window",
-      value: row.context ? `${formatTokenCount(row.context)} tokens` : DASH,
-      sub: Array.isArray(m.input_modalities) && m.input_modalities.length
-        ? `Input: ${m.input_modalities.join(", ")}`
-        : "Reported by provider catalog",
+      value: contextTokens ? `${formatTokenCount(contextTokens)} tokens` : DASH,
+      sub: !contextTokens
+        ? "Not reported"
+        : Array.isArray(m.input_modalities) && m.input_modalities.length
+          ? `Input: ${m.input_modalities.join(", ")}`
+          : "Reported by provider catalog",
     },
     {
       label: "Max Output",
-      value: row.maxOutput ? `${formatTokenCount(row.maxOutput)} tokens` : DASH,
-      sub: row.maxOutput ? "Maximum completion tokens" : "Not reported",
+      value: maxOutputTokens ? `${formatTokenCount(maxOutputTokens)} tokens` : DASH,
+      sub: maxOutputTokens ? "Maximum completion tokens" : "Not reported",
     },
     {
       label: "Input / Output (per 1M)",
@@ -106,7 +136,7 @@ function HeroCard({ row, onTryInPlayground }) {
       sub:
         measuredTtft != null
           ? "Measured from gateway traffic"
-          : "Not measured",
+          : "No live traffic yet",
     },
   ];
 
