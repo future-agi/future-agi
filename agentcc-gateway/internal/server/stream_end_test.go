@@ -897,14 +897,20 @@ func TestResponsesNamedFailureWithoutDetails(t *testing.T) {
 
 func TestResponsesStreamMessageDiagnostic(t *testing.T) {
 	stream := upstreamStreamFor(responsesRoute)
-	for _, tc := range []struct{ name, prefix string }{
-		{"data only", ""},
-		{"default event", "event: message\n"},
-		{"completed event", "event: response.completed\n"},
-		{"incomplete event", "event: response.incomplete\n"},
+	const nullCompleted = `{"type":"response.completed","response":null,"message":"` + responsesDiagnosticMarker + `"}`
+	const nullIncomplete = `{"type":"response.incomplete","response":null,"message":"` + responsesDiagnosticMarker + `"}`
+	for _, tc := range []struct{ name, prefix, data string }{
+		{"data only", "", responsesMessageDiagnostic},
+		{"default event", "event: message\n", responsesMessageDiagnostic},
+		{"completed event", "event: response.completed\n", responsesMessageDiagnostic},
+		{"incomplete event", "event: response.incomplete\n", responsesMessageDiagnostic},
+		{"null response completed", "", nullCompleted},
+		{"null response incomplete", "", nullIncomplete},
+		{"null response under completed event", "event: response.completed\n", nullCompleted},
+		{"null response under incomplete event", "event: response.incomplete\n", nullIncomplete},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			frame := tc.prefix + "data: " + responsesMessageDiagnostic + "\n\n"
+			frame := tc.prefix + "data: " + tc.data + "\n\n"
 			w, capture := relayResponsesStream(t, stream.head+frame+stream.tail, nil)
 			tail, ok := strings.CutPrefix(w.Body.String(), stream.head)
 			frames := sseFrames(tail)
@@ -922,6 +928,25 @@ func TestResponsesStreamMessageDiagnostic(t *testing.T) {
 				t.Errorf("recorded usage = %+v, want the provider's 18 tokens", usage)
 			}
 		})
+	}
+}
+
+// A terminal payload returned together with a clean end of stream, without a
+// final blank line, still reports the usage after a generic error.
+func TestResponsesTrailingUsageAtEndOfStream(t *testing.T) {
+	stream := upstreamStreamFor(responsesRoute)
+	frame := "event: permission_error\ndata: " + responsesMessageDiagnostic + "\n\n"
+	w, capture := relayResponsesStream(t, stream.head+frame+"data: "+responsesFailedEnvelope, nil)
+	tail, ok := strings.CutPrefix(w.Body.String(), stream.head)
+	frames := sseFrames(tail)
+	if w.Code != http.StatusOK || !ok || len(frames) != 1 || frames[0].event != "error" || strings.Contains(w.Body.String(), responsesDiagnosticMarker) {
+		t.Fatalf("want deltas followed by one gateway error, got %d %q", w.Code, w.Body.String())
+	}
+	if capture.runs.Load() != 1 || capture.status.Load() != http.StatusForbidden {
+		t.Errorf("post-plugins ran %d times with status %d, want once with 403", capture.runs.Load(), capture.status.Load())
+	}
+	if usage := capture.usage.Load(); usage == nil || usage.TotalTokens != 18 || capture.estimated.Load() {
+		t.Errorf("recorded usage = %+v, want the provider's 18 tokens", usage)
 	}
 }
 
@@ -945,6 +970,8 @@ func TestResponsesStreamFraming(t *testing.T) {
 		{"named rate limit", "event: rate_limit_error\ndata: " + `{"message":"` + marker + `"}` + "\n\n" + stream.tail, "", 429},
 		{"named rate limit with generic type", "event: rate_limit_error\ndata: " + `{"type":"error","message":"` + marker + `"}` + "\n\n" + stream.tail, "", 429},
 		{"named rate limit with permission type", "event: rate_limit_error\ndata: " + `{"type":"permission_error","message":"` + marker + `"}` + "\n\n" + stream.tail, "", 502},
+		{"named rate limit with permission code", "event: rate_limit_error\ndata: " + `{"code":403,"message":"` + marker + `"}` + "\n\n" + stream.tail, "", 502},
+		{"named rate limit with permission code and generic type", "event: rate_limit_error\ndata: " + `{"type":"error","code":403,"message":"` + marker + `"}` + "\n\n" + stream.tail, "", 502},
 		{"default event with error object", "event: message\ndata: " + responsesTaggedDiagnostic + "\n\n", "", 502},
 		{"delta event with error object", "event: response.output_text.delta\ndata: " + responsesTaggedDiagnostic + "\n\n", "", 502},
 		{"data-only server error", `data: {"type":"server_error","message":"` + marker + `"}` + "\n\n" + stream.tail, "", 502},
@@ -971,6 +998,12 @@ func TestResponsesStreamFraming(t *testing.T) {
 			}
 			if capture.runs.Load() != 1 || capture.status.Load() != tc.wantStatus {
 				t.Errorf("post-plugins ran %d times with status %d, want once with %d", capture.runs.Load(), capture.status.Load(), tc.wantStatus)
+			}
+			if tc.name == "malformed data frame" {
+				// The terminal event after the malformed frame still reports usage.
+				if usage := capture.usage.Load(); usage == nil || usage.TotalTokens != 18 || capture.estimated.Load() {
+					t.Errorf("recorded usage = %+v, want the provider's 18 tokens", usage)
+				}
 			}
 			tail, ok := strings.CutPrefix(w.Body.String(), tc.wantRelay)
 			if !ok || strings.Contains(w.Body.String(), marker) {

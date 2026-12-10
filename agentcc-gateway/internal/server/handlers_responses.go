@@ -358,7 +358,18 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 			var payload *responsesPayload
 			if err := json.Unmarshal(data, &payload); err != nil || payload == nil {
 				if !namedFailure {
-					fail(models.UpstreamRejection(http.StatusOK))
+					if ctx.Err() != nil {
+						fail(models.UpstreamRejection(http.StatusOK))
+						return
+					}
+					// A frame that cannot be decoded ends the stream with one
+					// mapped error, after the accounting the provider may still send.
+					rejection := models.UpstreamRejection(http.StatusOK)
+					rc.AddError(rejection)
+					endRelay(ctx, w, flusher, rc, responsesFailureEvent(rejection, nil, nil), nil, func(detach bool) {
+						readResponsesTerminalUsage(ctx, events, rc)
+						finalize(detach || ctx.Err() != nil)
+					})
 					return
 				}
 				// The event name is sufficient; discard any partially decoded fields.
@@ -414,26 +425,33 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 
 // After a generic error the provider can still report authoritative usage. Read
 // from the same buffered, request-bound stream without relaying another event.
+// A final payload returned together with a clean end of stream is read too;
+// partial JSON and any other read failure end the search.
 func readResponsesTerminalUsage(ctx context.Context, events *streaming.EventReader, rc *models.RequestContext) {
 	for ctx.Err() == nil {
 		ev, err := events.Next()
-		if err != nil {
+		if err != nil && err != io.EOF {
 			return
 		}
 		var p responsesPayload
-		if json.Unmarshal(ev.Data(), &p) != nil {
-			continue
+		if data := ev.Data(); len(bytes.TrimSpace(data)) > 0 && json.Unmarshal(data, &p) == nil {
+			switch p.eventType(ev.Name) {
+			case "response.completed", "response.incomplete", "response.failed":
+				result := &p.responsesResult
+				if p.Response.populated() {
+					result = &p.Response.value
+				}
+				if usage := result.failureUsage(); usage != nil {
+					if rc.Response == nil {
+						rc.Response = &models.ChatCompletionResponse{Model: rc.ResolvedModel}
+					}
+					rc.Response.Usage = usage
+					return
+				}
+			}
 		}
-		switch p.eventType(ev.Name) {
-		case "response.completed", "response.incomplete", "response.failed":
-			result := &p.responsesResult
-			if p.Response.seen {
-				result = &p.Response.value
-			}
-			if usage := result.failureUsage(); usage != nil {
-				rc.Response.Usage = usage
-				return
-			}
+		if err != nil {
+			return
 		}
 	}
 }
@@ -568,6 +586,7 @@ func responsesCallError(ctx context.Context, status int, err error) *models.APIE
 // Keys inside output, metadata and other application data remain unrestricted.
 type responsesField[T any] struct {
 	seen  bool
+	null  bool
 	value T
 }
 
@@ -576,7 +595,14 @@ func (f *responsesField[T]) UnmarshalJSON(data []byte) error {
 		return errors.New("repeated Responses classification field")
 	}
 	f.seen = true
+	f.null = bytes.Equal(bytes.TrimSpace(data), []byte("null"))
 	return json.Unmarshal(data, &f.value)
+}
+
+// populated reports a field that carried a value: a JSON null is seen, so a
+// repeat of it is still refused, but supplies nothing.
+func (f *responsesField[T]) populated() bool {
+	return f.seen && !f.null
 }
 
 type responsesFailureFields struct {
@@ -613,19 +639,19 @@ func (p *responsesPayload) classifyFailure(eventName string, rc *models.RequestC
 	result := &p.responsesResult
 	var failed *responsesResult
 	if eventName == "response.failed" || p.Type.value == "response.failed" {
-		if p.Response.seen {
+		if p.Response.populated() {
 			result = &p.Response.value
 		}
 		failed = result
 		if !responsesFailureType(eventName) {
 			eventName = "response.failed"
 		}
-	} else if p.Response.seen && p.Response.value.diagnosticStatus("") != 0 {
+	} else if p.Response.populated() && p.Response.value.diagnosticStatus("") != 0 {
 		result = &p.Response.value
 		failed = result
 	}
 	status := result.diagnosticStatus(eventName)
-	if status == 0 && rc.IsStream && p.Message.value != nil && !p.Response.seen {
+	if status == 0 && rc.IsStream && p.Message.value != nil && !p.Response.populated() {
 		// A message without a response is not a completion, even under a terminal event name.
 		switch p.Type.value {
 		case "", "response.completed", "response.incomplete":
@@ -644,7 +670,10 @@ func (p *responsesPayload) classifyFailure(eventName string, rc *models.RequestC
 // diagnosticStatus returns zero for ordinary data. A code and message alone
 // identify a diagnostic, but only a known provider label identifies its class.
 func (f responsesFailureFields) diagnosticStatus(eventName string) int {
-	explicit := f.Object.value == "error" || f.Error.value != nil || f.Status.value == "failed" || responsesFailureType(f.Type.value)
+	// A recognised failure event name is evidence, like a generic type, that a
+	// numeric code is an error class.
+	explicit := f.Object.value == "error" || f.Error.value != nil || f.Status.value == "failed" ||
+		responsesFailureType(f.Type.value) || responsesFailureType(eventName)
 	flat := f.Code.value != nil && f.Message.value != nil
 	if !explicit && !flat && !responsesFailureType(eventName) {
 		return 0
