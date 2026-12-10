@@ -86885,9 +86885,40 @@
             ]
         },
         "/simulate/api/rl/v1/runs/": {
+            "get": {
+                "operationId": "simulate_api_rl_v1_runs_list",
+                "description": "List or start train-split runs whose agent calls the trainer's model; the split is not a field.",
+                "parameters": [
+                    {
+                        "name": "env_name",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RlRuns"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
             "post": {
                 "operationId": "simulate_api_rl_v1_runs_create",
-                "description": "Start a train-split run whose agent calls the trainer's model; the split is not a field.",
+                "description": "List or start train-split runs whose agent calls the trainer's model; the split is not a field.",
                 "parameters": [
                     {
                         "name": "data",
@@ -86926,11 +86957,86 @@
             },
             "parameters": []
         },
+        "/simulate/api/rl/v1/runs/{run_id}/cancel/": {
+            "post": {
+                "operationId": "simulate_api_rl_v1_runs_cancel_create",
+                "description": "Cancel a live path-B run; idempotent if already cancelling or terminal.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/EmptyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RlRun"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "run_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/api/rl/v1/runs/{run_id}/episodes/": {
             "get": {
                 "operationId": "simulate_api_rl_v1_runs_episodes_list",
                 "description": "",
-                "parameters": [],
+                "parameters": [
+                    {
+                        "name": "finished",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "x-nullable": true
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 100,
+                        "maximum": 500,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "offset",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 0,
+                        "minimum": 0
+                    },
+                    {
+                        "name": "include_tool_calls",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "",
@@ -86948,6 +87054,7 @@
                 "tags": [
                     "simulate"
                 ],
+                "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
             },
             "parameters": [
@@ -214385,7 +214492,9 @@
                         "infrastructure",
                         "grading",
                         "platform_sync",
-                        "artifact"
+                        "artifact",
+                        "policy",
+                        "trainer"
                     ],
                     "x-nullable": true
                 },
@@ -228155,6 +228264,17 @@
                     "type": "integer",
                     "minimum": 0
                 },
+                "policy_attempted_calls": {
+                    "title": "Policy attempted calls",
+                    "type": "integer",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "attempt_id": {
+                    "title": "Attempt id",
+                    "type": "string",
+                    "x-nullable": true
+                },
                 "reward_definition": {
                     "title": "Reward definition",
                     "type": "string",
@@ -228184,7 +228304,9 @@
                         "infrastructure",
                         "grading",
                         "platform_sync",
-                        "artifact"
+                        "artifact",
+                        "policy",
+                        "trainer"
                     ]
                 },
                 "stage": {
@@ -228759,7 +228881,9 @@
                         "infrastructure",
                         "grading",
                         "artifact",
-                        "platform_sync"
+                        "platform_sync",
+                        "policy",
+                        "trainer"
                     ],
                     "x-nullable": true
                 }
@@ -231016,55 +231140,6 @@
                 }
             }
         },
-        "RlPolicy": {
-            "required": [
-                "base_url",
-                "api_key"
-            ],
-            "type": "object",
-            "properties": {
-                "base_url": {
-                    "title": "Base url",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "api_key": {
-                    "title": "Api key",
-                    "type": "string",
-                    "minLength": 1
-                }
-            }
-        },
-        "RlRunRequest": {
-            "required": [
-                "policy"
-            ],
-            "type": "object",
-            "properties": {
-                "env_name": {
-                    "title": "Env name",
-                    "type": "string"
-                },
-                "task_specs": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "minLength": 1
-                    },
-                    "x-nullable": true
-                },
-                "trials": {
-                    "title": "Trials",
-                    "type": "integer",
-                    "default": 1,
-                    "maximum": 20,
-                    "minimum": 1
-                },
-                "policy": {
-                    "$ref": "#/definitions/RlPolicy"
-                }
-            }
-        },
         "RlPolicyView": {
             "required": [
                 "base_url"
@@ -231075,8 +231150,34 @@
                     "title": "Base url",
                     "type": "string",
                     "minLength": 1
+                },
+                "model": {
+                    "title": "Model",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 }
             }
+        },
+        "RlRunError": {
+            "required": [
+                "code",
+                "message"
+            ],
+            "type": "object",
+            "properties": {
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
         },
         "RlRun": {
             "required": [
@@ -231085,9 +231186,12 @@
                 "split",
                 "task_specs",
                 "trials",
+                "parallelism",
                 "episodes",
                 "policy",
-                "state"
+                "state",
+                "cancel_reason",
+                "error"
             ],
             "type": "object",
             "properties": {
@@ -231117,6 +231221,10 @@
                     "title": "Trials",
                     "type": "integer"
                 },
+                "parallelism": {
+                    "title": "Parallelism",
+                    "type": "integer"
+                },
                 "episodes": {
                     "title": "Episodes",
                     "type": "integer"
@@ -231128,6 +231236,100 @@
                     "title": "State",
                     "type": "string",
                     "minLength": 1
+                },
+                "cancel_reason": {
+                    "title": "Cancel reason",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "error": {
+                    "$ref": "#/definitions/RlRunError"
+                }
+            }
+        },
+        "RlRuns": {
+            "required": [
+                "runs"
+            ],
+            "type": "object",
+            "properties": {
+                "runs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/RlRun"
+                    }
+                }
+            }
+        },
+        "RlPolicy": {
+            "required": [
+                "base_url",
+                "api_key"
+            ],
+            "type": "object",
+            "properties": {
+                "base_url": {
+                    "title": "Base url",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "api_key": {
+                    "title": "Api key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "url_mode": {
+                    "title": "Url mode",
+                    "type": "string",
+                    "enum": [
+                        "header",
+                        "path"
+                    ],
+                    "default": "header"
+                },
+                "model": {
+                    "title": "Model",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                }
+            }
+        },
+        "RlRunRequest": {
+            "required": [
+                "policy"
+            ],
+            "type": "object",
+            "properties": {
+                "env_name": {
+                    "title": "Env name",
+                    "type": "string"
+                },
+                "task_specs": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "x-nullable": true
+                },
+                "trials": {
+                    "title": "Trials",
+                    "type": "integer",
+                    "default": 1,
+                    "maximum": 20,
+                    "minimum": 1
+                },
+                "parallelism": {
+                    "title": "Parallelism",
+                    "type": "integer",
+                    "maximum": 8,
+                    "minimum": 1,
+                    "x-nullable": true
+                },
+                "policy": {
+                    "$ref": "#/definitions/RlPolicy"
                 }
             }
         },
@@ -231236,6 +231438,17 @@
                 "content": {
                     "title": "Content",
                     "type": "string"
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "tool_calls": {
+                    "type": "array",
+                    "items": {
+                        "type": "object"
+                    }
                 }
             },
             "x-nullable": true
@@ -231245,6 +231458,8 @@
                 "episode_id",
                 "task_spec",
                 "trial_index",
+                "attempt_number",
+                "attempt_id",
                 "finished",
                 "reward",
                 "grading",
@@ -231266,6 +231481,17 @@
                 "trial_index": {
                     "title": "Trial index",
                     "type": "integer"
+                },
+                "attempt_number": {
+                    "title": "Attempt number",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "attempt_id": {
+                    "title": "Attempt id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "finished": {
                     "title": "Finished",
@@ -231300,9 +231526,15 @@
                 "split",
                 "task_specs",
                 "trials",
+                "parallelism",
                 "episodes",
                 "policy",
-                "state"
+                "state",
+                "cancel_reason",
+                "error",
+                "total",
+                "has_more",
+                "next_offset"
             ],
             "type": "object",
             "properties": {
@@ -231332,6 +231564,10 @@
                     "title": "Trials",
                     "type": "integer"
                 },
+                "parallelism": {
+                    "title": "Parallelism",
+                    "type": "integer"
+                },
                 "episodes": {
                     "type": "array",
                     "items": {
@@ -231345,6 +231581,28 @@
                     "title": "State",
                     "type": "string",
                     "minLength": 1
+                },
+                "cancel_reason": {
+                    "title": "Cancel reason",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "error": {
+                    "$ref": "#/definitions/RlRunError"
+                },
+                "total": {
+                    "title": "Total",
+                    "type": "integer"
+                },
+                "has_more": {
+                    "title": "Has more",
+                    "type": "boolean"
+                },
+                "next_offset": {
+                    "title": "Next offset",
+                    "type": "integer",
+                    "x-nullable": true
                 }
             }
         },
@@ -243909,7 +244167,9 @@
                         "infrastructure",
                         "grading",
                         "platform_sync",
-                        "artifact"
+                        "artifact",
+                        "policy",
+                        "trainer"
                     ],
                     "x-nullable": true
                 },
