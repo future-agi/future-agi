@@ -100,21 +100,23 @@ def test_saml_session_cannot_mint_user_api_key(idp_a, make_saml_token, saml_tena
 
 
 @pytest.mark.parametrize(
-    ("action", "method", "start_enabled", "after"),
+    ("action", "method", "start_enabled", "after", "signer"),
     [
-        ("enable_key", "post", False, {"enabled": True, "deleted": False}),
-        ("disable_key", "post", True, {"enabled": False, "deleted": False}),
-        ("delete_secret_key", "delete", True, {"enabled": True, "deleted": True}),
+        ("enable_key", "post", False, {"enabled": True, "deleted": False}, "a1b"),
+        ("disable_key", "post", True, {"enabled": False, "deleted": False}, "a1b"),
+        # Deleting a key was already limited to the organization's Owner.
+        ("delete_secret_key", "delete", True, {"enabled": True, "deleted": True}, "a1"),
     ],
 )
 def test_saml_admin_can_switch_and_delete_a_key(
-    idp_a, make_saml_token, saml_tenants, action, method, start_enabled, after
+    idp_a, make_saml_token, saml_tenants, action, method, start_enabled, after, signer
 ):
     """Only a session support started is turned away from these routes; an
-    admin who signed in through the organization's SSO keeps them."""
+    admin (or, to delete, the Owner) who signed in through the organization's
+    SSO keeps them."""
     from accounts.models.user import OrgApiKey
 
-    admin = saml_tenants.a1b
+    admin = getattr(saml_tenants, signer)
     key = OrgApiKey.no_workspace_objects.create(
         name=f"synthetic-saml-{action}",
         organization=saml_tenants.org_a,
