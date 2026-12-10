@@ -612,8 +612,8 @@ func (p *Provider) StreamGenerateContent(ctx context.Context, model string, reqB
 	if resp.StatusCode >= 400 {
 		defer resp.Body.Close()
 		p.releaseSemaphore()
-		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
-		return nil, resp.StatusCode, models.ErrUpstreamProvider(resp.StatusCode, string(respBody))
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1024*1024))
+		return nil, resp.StatusCode, models.UpstreamRejection(resp.StatusCode)
 	}
 
 	return &semaphoreReadCloser{ReadCloser: resp.Body, release: p.releaseSemaphore}, resp.StatusCode, nil
