@@ -37,8 +37,7 @@ from simulate.services.hosted_harness_gateway import (
 )
 from simulate.services.hosted_harness_ingestion import graded_call_receipt
 from simulate.services.run_compare import (
-    failed_by_required_eval,
-    trial_passed,
+    trial_verdict,
     wilson_interval,
 )
 
@@ -247,9 +246,9 @@ CAUSE_WORDS = {
     ),
     # No guest text reaches the reader, so the next step is the reader's own.
     UNKNOWN_FAILURE_CAUSE: (
-        "We couldn't run this agent version in its environment, and the run recorded no cause. "
-        "Run it again; if it repeats, start the agent on your own machine and check that it "
-        "comes up."
+        "We couldn't run this agent version in its environment. "
+        "Run it again; if it repeats, start the agent on your own machine and check "
+        "that it comes up."
     ),
 }
 
@@ -437,15 +436,15 @@ def verify_result(run: HostedHarnessJob) -> dict[str, Any]:
         receipt = graded_call_receipt(call_metadata)
         if not isinstance(receipt, Mapping):
             continue
-        verdict = trial_passed(
+        verdict = trial_verdict(
             receipt.get("sub_goals"),
             receipt.get("status"),
             receipt.get("failure"),
-            required_eval_failed=judged_by_required
-            and failed_by_required_eval(
-                call_metadata.get("harness_outcome_status"),
-                call_outcome(call, configs, specs),
-            ),
+            harness_status=call_metadata.get("harness_outcome_status"),
+            call_outcome=call_outcome(call, configs, specs)
+            if judged_by_required
+            else None,
+            judged=judged_by_required,
         )
         passed += verdict is True
         failed += verdict is False
