@@ -834,13 +834,16 @@ class ConfigureEvaluationsView(APIView):
             500: SDKErrorResponseSerializer,
         },
         validation_error_response=sdk_validation_error_response,
-        serializer_context=lambda request: {"request": request},
+        serializer_context=lambda request: {
+            "request": request,
+            "organization": getattr(request, "organization", None)
+            or request.user.organization,
+        },
     )
     def post(self, request, *args, **kwargs):
         try:
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            context = request.validated_serializer.context
+            user_organization = context["organization"]
             eval_config = request.validated_data.get("eval_config")
             platform = request.validated_data.get("platform")
             custom_eval_name = request.validated_data.get("custom_eval_name")
@@ -851,14 +854,30 @@ class ConfigureEvaluationsView(APIView):
             credentials.pop("custom_eval_name", None)
 
             serializer = ConfigureEvaluationsSerializer(
-                data=eval_config, context={"request": request}
+                data=eval_config, context=context
             )
             if not serializer.is_valid():
                 return sdk_validation_error_response(serializer.errors)
 
-            eval_template = EvalTemplate.objects.get(
-                name=serializer.validated_data.get("eval_templates")
-            )
+            template_name = serializer.validated_data["eval_templates"]
+            try:
+                # The serializer's scope: EvalTemplate.objects never returns a
+                # built-in (system) template once a workspace is set.
+                eval_template = EvalTemplate.no_workspace_objects.get(
+                    Q(name=template_name)
+                    & (
+                        Q(
+                            organization=user_organization,
+                            workspace=getattr(request, "workspace", None),
+                        )
+                        | Q(organization__isnull=True)
+                    )
+                )
+            except EvalTemplate.DoesNotExist:
+                message = f"Evaluation template '{template_name}' not found."
+                return sdk_validation_error_response(
+                    {"eval_config.eval_templates": message}
+                )
             from model_hub.utils.jev_templates import validate_jev_binding
 
             # Rejected here, as the dataset run path does, rather than
