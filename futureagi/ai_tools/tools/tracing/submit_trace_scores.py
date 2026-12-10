@@ -8,7 +8,7 @@ from pydantic import Field
 from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.formatting import format_number, key_value_block, section
 from ai_tools.registry import register_tool
-from ai_tools.tools.tracing._scope import project_scope_q
+from ai_tools.tools.tracing._scope import project_scope_q, write_refusal
 
 logger = structlog.get_logger(__name__)
 
@@ -141,6 +141,12 @@ class SubmitTraceScoresTool(BaseTool):
         )
         if project is None:
             return ToolResult.not_found("Trace", str(params.trace_id))
+
+        # Saving scores, releasing the analysis marker, embedding and
+        # clustering all need write access to the caller's workspace.
+        refusal = write_refusal(context)
+        if refusal is not None:
+            return refusal
 
         if analysis is not None and analysis.project_id != project.id:
             analysis = None
