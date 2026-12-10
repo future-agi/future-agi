@@ -11,7 +11,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from asgiref.sync import async_to_sync
+from rest_framework.exceptions import ValidationError
 
+from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
@@ -430,6 +432,93 @@ def test_agent_gets_skill_id_only_from_the_socket_workspace(
     run.assert_awaited_once()
     expected = skill if skill_home == "current" else None
     assert run.call_args.kwargs["skill"] == expected
+
+
+def test_agent_ignores_a_skill_deactivated_after_selection(
+    user, organization, workspace
+):
+    private = _private_workspace(organization, user)
+    member = _member(organization, [private])
+    skill = Skill.no_workspace_objects.create(
+        organization=organization,
+        workspace=private,
+        name="Synthetic skill",
+        slug=f"synthetic-skill-{uuid.uuid4().hex[:8]}",
+        instructions="synthetic skill instructions",
+        is_active=False,
+    )
+    current = _conversation(member, organization, private)
+    consumer = _connect(member)
+    consumer.send_json = AsyncMock()
+    allowed = SimpleNamespace(allowed=True, reason="")
+
+    with (
+        patch("ee.falcon_ai.consumers.check_usage", return_value=allowed),
+        patch("ee.falcon_ai.consumers.StreamBuffer"),
+        patch("ee.falcon_ai.consumers.AgentLoop") as agent_loop,
+    ):
+        run = agent_loop.return_value.run = AsyncMock(side_effect=RuntimeError)
+        async_to_sync(consumer._run_agent)(
+            str(current.id), "synthetic question", None, skill_id=str(skill.id)
+        )
+
+    run.assert_awaited_once()
+    assert run.call_args.kwargs["skill"] is None
+
+
+def test_recreated_memory_is_among_the_newest(user, organization, workspace):
+    def save(key):
+        return FalconMemory.save_value(
+            organization=organization,
+            workspace=workspace,
+            key=key,
+            value="synthetic value",
+            source="user",
+            user=user,
+        )
+
+    original, _ = save("synthetic_recreated")
+    for index in range(21):
+        save(f"synthetic_newer_{index}")
+    original.delete()
+
+    replacement, created = save("synthetic_recreated")
+
+    assert created is True
+    assert replacement.id != original.id
+    keys = [row["key"] for row in _load_memories(user, organization, workspace)]
+    assert len(keys) == 20
+    assert keys[0] == "synthetic_recreated"
+
+
+def test_saving_over_a_legacy_row_of_another_organization_is_a_client_error(
+    user, organization, workspace
+):
+    other = Organization.objects.create(
+        name=f"Synthetic other organization {uuid.uuid4().hex[:8]}"
+    )
+    legacy = FalconMemory.all_objects.create(
+        organization=other,
+        workspace=workspace,
+        key="synthetic_legacy",
+        value="synthetic legacy value",
+    )
+
+    with pytest.raises(ValidationError) as raised:
+        FalconMemory.save_value(
+            organization=organization,
+            workspace=workspace,
+            key="synthetic_legacy",
+            value="synthetic new value",
+            source="user",
+            user=user,
+        )
+
+    assert raised.value.status_code == 400
+    assert "synthetic legacy value" not in str(raised.value.detail)
+    legacy.refresh_from_db()
+    assert legacy.value == "synthetic legacy value"
+    assert FalconMemory.all_objects.filter(key="synthetic_legacy").count() == 1
 
 
 def test_member_of_default_workspace_gets_it(user, organization, workspace):
