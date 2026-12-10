@@ -33,9 +33,7 @@ def test_binder_cookie_secure_follows_base_url_scheme(
     assert bool(_binder(response)["secure"]) is secure
 
 
-def test_binder_cookie_path_works_under_a_path_prefix(
-    api_client, idp_a, saml_tenants
-):
+def test_binder_cookie_path_works_under_a_path_prefix(api_client, idp_a, saml_tenants):
     with override_settings(BASE_URL="https://selfhost.example.test/api"):
         response = api_client.get(
             "/saml2_auth/idp-login/", {"email": saml_tenants.a1.email}
