@@ -28882,7 +28882,7 @@ export interface AgentFixOrgQuotasApi {
   /** @minimum 0 */
   monthly_spend_credits: number;
   monthly_spend_limit_credits: number;
-  remaining_spend_credits: number;
+  remaining_spend_credits: number | null;
 }
 
 export interface AgentFixMustPassSummaryApi {
@@ -28909,7 +28909,7 @@ export interface AgentFixLaunchOptionsApi {
   held_back_from: AgentFixLaunchOptionsApiHeldBackFrom;
   locked_version_label: string | null;
   agent_constraints?: AgentEpochConstraintsApi;
-  quotas?: AgentFixOrgQuotasApi;
+  quotas?: AgentFixOrgQuotasApi | null;
   must_pass_summary?: AgentFixMustPassSummaryApi | null;
 }
 

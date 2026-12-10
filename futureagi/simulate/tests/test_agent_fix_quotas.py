@@ -28,7 +28,7 @@ from simulate.selectors.agent_fix import (
     org_epoch_quota_usage,
 )
 from simulate.services import harness_usage
-from simulate.services.agent_fix_issue import run_issue_job
+from simulate.services.agent_fix_issue import advance_issue_job, run_issue_job
 from simulate.services.agent_fix_runs import (
     close_fix_run,
     continue_fix_run,
@@ -514,7 +514,16 @@ def test_retry_and_continue_quotas_and_spend_rules(
         budget_usd=6.0,
         spent_usd=Decimal("2.0000"),
     )
-    # Reused spend is $2 -> remaining new spend on retry is $4 (400 cr). Total 200+400=600 <= 1000.
+    # Retries project full budget_usd ($6 = 600 cr), NOT budget - prior_spend ($4):
+    # 200 cr spent + 600 cr projected = 800 cr > 700 cr cap -> 402!
+    settings.AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG = 700
+    with pytest.raises(HostedHarnessError) as exc:
+        retry_fix_run(failed, user=user)
+    assert exc.value.code == "fix_org_spend_cap_exceeded"
+    assert exc.value.status_code == 402
+
+    # Raise cap to 1000 cr -> 200 + 600 = 800 <= 1000 -> retry succeeds even with monthly runs & rate exhausted.
+    settings.AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG = 1000
     retried = retry_fix_run(failed, user=user)
     assert retried.retried_from_id == failed.id
     close_fix_run(retried.id, AgentFixRun.State.STOPPED)
@@ -705,6 +714,65 @@ def test_run_issue_job_prechecks_quotas_without_consuming_start_rate(
         ).current
         == 0
     )
+
+
+def test_advance_issue_job_reraises_429_and_closes_402(
+    user, source_run, temporal, settings
+):
+    from simulate.models import AgentFixIssueJob
+
+    project = Project.objects.create(
+        name="Issue Advance Quota Project",
+        organization=user.organization,
+        workspace=source_run.workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
+    issue = _issue(project, cluster_id="adv-quota-1")
+    job, _ = _in_review(source_run.environment, issue, user)
+    launch = IssueLaunch(surfaces=[Surface.PROMPT], budget_credits=500)
+    AgentFixIssueJob.no_workspace_objects.filter(id=job.id).update(
+        baseline_run=source_run,
+        launch=launch.model_dump(mode="json"),
+    )
+
+    # 1. Queue limit 429 is retryable -> advance_issue_job re-raises and leaves job open.
+    settings.AGENT_FIX_MAX_QUEUED_PER_ORG = 0
+    with pytest.raises(HostedHarnessError) as exc_queue:
+        advance_issue_job(str(job.id))
+    assert exc_queue.value.code == "fix_org_queue_limit_exceeded"
+    assert exc_queue.value.status_code == 429
+    assert exc_queue.value.retryable is True
+    job.refresh_from_db()
+    assert job.ending is None
+    assert job.fix_run_id is None
+
+    # 2. Start rate limit 429 is retryable -> advance_issue_job re-raises and leaves job open.
+    settings.AGENT_FIX_MAX_QUEUED_PER_ORG = 10
+    settings.AGENT_FIX_START_RATE_PER_HOUR = 1
+    assert (
+        harness_usage.check_epoch_start_rate(
+            source_run.organization_id, consume=True
+        ).allowed
+        is True
+    )
+    with pytest.raises(HostedHarnessError) as exc_rate:
+        advance_issue_job(str(job.id))
+    assert exc_rate.value.code == "fix_start_rate_limited"
+    assert exc_rate.value.status_code == 429
+    assert exc_rate.value.retryable is True
+    job.refresh_from_db()
+    assert job.ending is None
+    assert job.fix_run_id is None
+
+    # 3. Monthly run quota 402 is NOT retryable -> advance_issue_job closes the job cleanly.
+    settings.AGENT_FIX_START_RATE_PER_HOUR = 10
+    settings.AGENT_FIX_MONTHLY_RUNS_PER_ORG = 0
+    assert advance_issue_job(str(job.id)) is True
+    job.refresh_from_db()
+    assert job.ending is not None
+    assert job.ending["code"] == "fix_org_monthly_quota_exceeded"
+    assert job.fix_run_id is None
 
 
 def test_launch_options_unlimited_spend_returns_null_remaining_and_zero_remaining_blocks(

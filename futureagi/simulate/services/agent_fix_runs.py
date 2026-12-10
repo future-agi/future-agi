@@ -702,10 +702,6 @@ def create_fix_run(
     is_continuation = parsed.continued_from_budget_usd is not None
     is_retry = retried_from is not None and not is_continuation
     requested_budget_usd = Decimal(str(parsed.budget_usd))
-    if is_retry and retried_from is not None:
-        requested_budget_usd = max(
-            Decimal(0), requested_budget_usd - lineage_spent_usd(retried_from)
-        )
     try:
         with transaction.atomic():
             advisory_xact_lock(

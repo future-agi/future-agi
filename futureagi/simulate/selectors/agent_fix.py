@@ -2464,6 +2464,7 @@ def org_epoch_admission_blocker(
             f" epochs (limit {resolved_limits.max_queued}). Wait for one to start or"
             " stop a queued epoch.",
             status_code=429,
+            retryable=True,
             details={
                 "queued": resolved_usage.queued_count,
                 "limit": resolved_limits.max_queued,
@@ -2479,6 +2480,7 @@ def org_epoch_admission_blocker(
                 f"Too many epochs started this hour ({rate.limit}/hr). Try again in"
                 f" {minutes} min.",
                 status_code=429,
+                retryable=True,
                 details={
                     "limit": rate.limit,
                     "retry_after_seconds": rate.retry_after,

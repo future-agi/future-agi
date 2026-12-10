@@ -268,7 +268,9 @@ export function fixErrorOf(error) {
   const status = error?.response?.status ?? error?.statusCode;
   if (status === 402) {
     const stringCode =
-      typeof data.error === "string" && data.error ? data.error : null;
+      typeof data.error === "string" && /^[a-z][a-z0-9_]*$/.test(data.error)
+        ? data.error
+        : null;
     const entitlement = data.upgrade_required === true;
     return {
       code: stringCode || (entitlement ? "entitlement" : "usage"),
