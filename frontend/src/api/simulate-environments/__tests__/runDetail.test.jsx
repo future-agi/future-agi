@@ -34,7 +34,7 @@ const {
   withScoringStatus,
   useRunCalls,
 } = await import("../runDetail");
-const { runSummaryKey } = await import("../runCalls");
+const { countsWholeRun, runSummaryKey } = await import("../runCalls");
 const { RUN_COLORS } = await import(
   "src/sections/simulate/environments/workspace/runs/runs.constants"
 );
@@ -1047,6 +1047,38 @@ describe("useRunDetail", () => {
     );
   });
 
+  it("maps execution status_reason timed_out into identity.runState ahead of stop", async () => {
+    axios.get.mockResolvedValueOnce({
+      data: {
+        execution: {
+          id: "ex-timeout",
+          ordinal: 3,
+          agent_version: "v2",
+          agent_type: "TEXT",
+          status: "failed",
+          status_reason: "timed_out",
+          stop: { status: "confirmed" },
+          started_at: "2026-01-14T09:12:00.000Z",
+          summary: {
+            total: 4,
+            measured: 0,
+            pass_rate: null,
+            outcomes: { passed: 0, failed: 0, error: 0, inconclusive: 0 },
+          },
+        },
+      },
+    });
+
+    const { result } = renderHook(
+      () => useRunDetail("rt1", "ex-timeout", { envName: "Refund Copilot" }),
+      { wrapper: makeWrapper() },
+    );
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.identity.runState).toBe("timed_out");
+    expect(result.current.identity.statusReason).toBe("timed_out");
+  });
+
   it("counts the run's scenarios for the Test runs tab, as its All chip does", async () => {
     axios.get.mockReset();
     axios.get.mockResolvedValue({
@@ -1951,6 +1983,217 @@ describe("useRunDetail fed by the calls table", () => {
     expect(result.current.header.stats).toEqual(before.stats);
     expect(callsRequests()).toHaveLength(1);
   });
+
+  // A table page whose scoring counts, like the rest of its summary, follow
+  // its filters: `pending` calls still to grade.
+  const scoredPage = (execution, pending, filteredTotal = 12) => ({
+    ...tablePage(execution, filteredTotal),
+    summary: {
+      total: filteredTotal,
+      outcomes: { passed: filteredTotal },
+      scoring: { pending },
+    },
+  });
+  // The header and the calls table as the run page wires them: the table
+  // feeds the header only while its counts are the whole run's.
+  const useRunPage = ({ filters }) => {
+    const query = { ...listQuery(filters), unit: "scenario" };
+    return {
+      header: useRunDetail("rt1", "ex-new", {
+        callsShown: countsWholeRun(query),
+      }),
+      table: useRunCalls("ex-new", { ...query, keepPrevious: true }),
+    };
+  };
+  const isHeaderRead = ([, config]) => config.params.page_size === 1;
+  const headerQuery = (queryClient) =>
+    queryClient.getQueryCache().find({ queryKey: runSummaryKey("ex-new") });
+  // The calls still to grade, as the header holds them.
+  const headerPending = (queryClient) =>
+    queryClient.getQueryData(runSummaryKey("ex-new")).summary.scoring.pending;
+
+  it("counts the whole run with no search and no filter but the scenario chips", () => {
+    expect(countsWholeRun(null)).toBe(true);
+    expect(countsWholeRun(listQuery())).toBe(true);
+    expect(countsWholeRun(listQuery({ scenario_result: ["flaky"] }))).toBe(
+      true,
+    );
+    expect(countsWholeRun(listQuery({ status: ["failed"] }))).toBe(false);
+    expect(
+      countsWholeRun(
+        listQuery({ scenario_result: ["flaky"], goal: ["Refunds"] }),
+      ),
+    ).toBe(false);
+    expect(countsWholeRun({ ...listQuery(), search: "refund" })).toBe(false);
+  });
+
+  it("keeps the whole run's grading pending while a filtered page has none left", async () => {
+    const { queryClient, wrapper } = setup();
+    let runPending = 2;
+    axios.get.mockImplementation((url, { params }) =>
+      Promise.resolve({
+        data:
+          params.page_size === 1 || params.filters === "{}"
+            ? scoredPage(wholeRun(), runPending)
+            : scoredPage(wholeRun(), 0, 3),
+      }),
+    );
+    const { result, rerender } = renderHook(useRunPage, {
+      wrapper,
+      initialProps: { filters: {} },
+    });
+    await waitFor(() =>
+      expect(result.current.header.identity?.scoringPending).toBe(true),
+    );
+    // Sent later than the page above, so its answer is the newer one.
+    await act(() => tick(5));
+
+    rerender({ filters: { status: ["failed"] } });
+    await waitFor(() => expect(result.current.table.summary?.total).toBe(3));
+    await act(() => tick(20));
+    expect(result.current.header.identity.scoringPending).toBe(true);
+    // The header reads the run itself while it grades …
+    const query = headerQuery(queryClient);
+    expect(query.options.refetchInterval(query)).toBe(3000);
+
+    // … and sees grading finish over the whole run.
+    runPending = 0;
+    await act(() =>
+      queryClient.invalidateQueries({ queryKey: runSummaryKey("ex-new") }),
+    );
+    await waitFor(() =>
+      expect(result.current.header.identity.scoringPending).toBe(false),
+    );
+    expect(callsRequests().some(isHeaderRead)).toBe(true);
+  });
+
+  it("doesn't take a filtered page kept on screen for the whole run's", async () => {
+    const { queryClient, wrapper } = setup();
+    axios.get.mockImplementation((url, { params }) =>
+      params.page_size === 1
+        ? Promise.resolve({ data: scoredPage(wholeRun(), 2) })
+        : params.filters === "{}"
+          ? new Promise(() => {})
+          : Promise.resolve({ data: scoredPage(wholeRun(), 0, 3) }),
+    );
+    const { result, rerender } = renderHook(useRunPage, {
+      wrapper,
+      initialProps: { filters: { status: ["failed"] } },
+    });
+    await waitFor(() =>
+      expect(result.current.header.identity?.scoringPending).toBe(true),
+    );
+    await waitFor(() => expect(result.current.table.summary?.total).toBe(3));
+    // The filtered page is read again, later than the header.
+    await act(() => tick(5));
+    await act(() =>
+      queryClient.invalidateQueries({
+        queryKey: ["simulation-run-results-v3", "ex-new", 1],
+      }),
+    );
+
+    // Cleared: the filtered page stays on screen while the whole run's loads.
+    rerender({ filters: {} });
+    await act(() => tick(20));
+    expect(result.current.table.summary.total).toBe(3);
+    expect(result.current.header.identity.scoringPending).toBe(true);
+  });
+
+  it("reads the run again when a filtered page sees it grading", async () => {
+    const { queryClient, wrapper } = setup();
+    // Between the two pages, another session started grading the run again.
+    axios.get.mockImplementation((url, { params }) =>
+      Promise.resolve({
+        data:
+          params.page_size === 1
+            ? scoredPage(wholeRun("evaluating"), 5)
+            : params.filters === "{}"
+              ? scoredPage(wholeRun(), 0)
+              : scoredPage(wholeRun("evaluating"), 0, 3),
+      }),
+    );
+    const { result, rerender } = renderHook(useRunPage, {
+      wrapper,
+      initialProps: { filters: {} },
+    });
+    await waitFor(() =>
+      expect(result.current.header.identity?.executionStatus).toBe("completed"),
+    );
+    await act(() => tick(5));
+
+    rerender({ filters: { status: ["failed"] } });
+    await waitFor(() =>
+      expect(result.current.header.identity.executionStatus).toBe("evaluating"),
+    );
+    expect(callsRequests().some(isHeaderRead)).toBe(true);
+    // The header's own count, never the filtered page's.
+    expect(headerPending(queryClient)).toBe(5);
+    const query = headerQuery(queryClient);
+    expect(query.options.refetchInterval(query)).toBe(3000);
+  });
+
+  it("reads the run again when a filtered page sees calls still scoring", async () => {
+    const { queryClient, wrapper } = setup();
+    // Between the two pages, an eval was added: one filtered call is grading.
+    axios.get.mockImplementation((url, { params }) =>
+      Promise.resolve({
+        data:
+          params.page_size === 1
+            ? scoredPage(wholeRun(), 4)
+            : params.filters === "{}"
+              ? scoredPage(wholeRun(), 0)
+              : scoredPage(wholeRun(), 1, 3),
+      }),
+    );
+    const { result, rerender } = renderHook(useRunPage, {
+      wrapper,
+      initialProps: { filters: {} },
+    });
+    await waitFor(() =>
+      expect(result.current.header.identity?.scoringPending).toBe(false),
+    );
+    await act(() => tick(5));
+
+    rerender({ filters: { status: ["failed"] } });
+    await waitFor(() =>
+      expect(result.current.header.identity.scoringPending).toBe(true),
+    );
+    expect(callsRequests().some(isHeaderRead)).toBe(true);
+    expect(headerPending(queryClient)).toBe(4);
+  });
+
+  it("keeps the table as the header's source under a scenario result chip", async () => {
+    const { queryClient, wrapper } = setup();
+    let runPending = 2;
+    // The server counts scoring before it applies the result filter.
+    axios.get.mockImplementation(() =>
+      Promise.resolve({ data: scoredPage(wholeRun(), runPending, 3) }),
+    );
+    const { result } = renderHook(useRunPage, {
+      wrapper,
+      initialProps: { filters: { scenario_result: ["failed"] } },
+    });
+    await waitFor(() =>
+      expect(result.current.header.identity?.scoringPending).toBe(true),
+    );
+
+    // The table's next poll.
+    runPending = 0;
+    await act(() => tick(5));
+    await act(() =>
+      queryClient.invalidateQueries({
+        queryKey: ["simulation-run-results-v3", "ex-new", 1],
+      }),
+    );
+    await waitFor(() =>
+      expect(result.current.header.identity.scoringPending).toBe(false),
+    );
+    // One read of the run, the table's.
+    expect(callsRequests().some(isHeaderRead)).toBe(false);
+    expect(JSON.parse(callsRequests()[0][1].params.filters)).toEqual({
+      result: ["failed"],
+    });
+  });
 });
 
 describe("useCallTraces", () => {
@@ -2600,5 +2843,50 @@ describe("useTrialRoutes", () => {
     });
     renderHook(() => useTrialRoutes(null, "s", false), { wrapper: wrapper() });
     expect(axios.get).not.toHaveBeenCalled();
+  });
+});
+
+describe("CUA audit safety nets in runDetail", () => {
+  it("hides Stop and avoids Queued when execution is pending but every call has ended", async () => {
+    axios.get.mockResolvedValue({
+      status: 200,
+      data: {
+        execution: {
+          id: "ex-stuck-queued",
+          status: "pending",
+          agent_type: "text",
+          summary: {
+            total: 2,
+            outcomes: { passed: 1, failed: 1, queued: 0, in_progress: 0 },
+          },
+        },
+        summary: { scoring: { pending: 0 } },
+        results: [],
+      },
+    });
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const w = ({ children }) => (
+      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(
+      () => useRunDetail("rt-1", "ex-stuck-queued"),
+      { wrapper: w },
+    );
+    await waitFor(() => expect(result.current.identity).not.toBeNull());
+    expect(result.current.identity.stoppable).toBe(false);
+    expect(result.current.identity.runState).toBe("finished");
+    expect(result.current.identity.status).toBe("passed");
+  });
+
+  it("prefers duration_seconds over duration in mapCallDetail", () => {
+    const mapped = mapCallDetail({
+      id: "call-1",
+      duration: 0,
+      duration_seconds: 69,
+      chat_messages: [],
+    });
+    expect(mapped.durationS).toBe(69);
   });
 });
