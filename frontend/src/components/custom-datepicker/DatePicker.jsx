@@ -22,6 +22,7 @@ export default function CustomDateRangePicker({
   setDateFilter,
   setDateOption,
   value,
+  displayValue: calendarValue = value,
   rangeConvention = "half-open",
 }) {
   const { control } = useForm();
@@ -37,9 +38,9 @@ export default function CustomDateRangePicker({
     prevOpenRef.current = open;
     if (!justOpened) return;
     setRange({ start: null, end: null });
-    if (!value?.[0] || !value?.[1]) return;
-    const start = new Date(value[0]);
-    const end = new Date(value[1]);
+    if (!calendarValue?.[0] || !calendarValue?.[1]) return;
+    const start = new Date(calendarValue[0]);
+    const end = new Date(calendarValue[1]);
     if (
       !isValid(start) ||
       !isValid(end) ||
@@ -58,7 +59,7 @@ export default function CustomDateRangePicker({
     });
     setCurrentDate1(start);
     setCurrentDate2(addMonths(start, 1));
-  }, [open, value, rangeConvention]);
+  }, [open, value, calendarValue, rangeConvention]);
 
   const handleSelectDate = (date) => {
     if (!range.start || (range.start && range.end)) {
@@ -250,6 +251,12 @@ CustomDateRangePicker.propTypes = {
   setDateOption: PropType.func,
   rangeConvention: PropType.oneOf(["half-open", "inclusive-local"]),
   value: PropType.arrayOf(
+    PropType.oneOfType([PropType.instanceOf(Date), PropType.string]),
+  ),
+  // Seeds the calendar instead of `value` when `value` holds exact wire
+  // bounds a Date cannot represent (a sub-millisecond end, say). `value` is
+  // still what Done returns while the selection is unchanged.
+  displayValue: PropType.arrayOf(
     PropType.oneOfType([PropType.instanceOf(Date), PropType.string]),
   ),
 };
