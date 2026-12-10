@@ -846,7 +846,7 @@ def run_verdict_summaries(
     return trials, scenario_rollups, graded, run_numbers
 
 
-BASELINE_CANDIDATES_PER_PIN = 3
+BASELINE_CANDIDATES_PER_PIN = 20
 VersionPin = tuple[str | None, str | None]  # (environment_version_id, suite_version_id)
 
 

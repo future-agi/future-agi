@@ -964,4 +964,93 @@ describe("RunsSummary compare", () => {
       screen.queryByRole("button", { name: "Set as baseline" }),
     ).toBeNull();
   });
+
+  it("clamps back to page 1 with rows and no false empty banner when matches shrink from 11 to 10", async () => {
+    let currentAll = Array.from({ length: 12 }, (_, idx) => {
+      const ordinal = 12 - idx;
+      return run(ordinal, {
+        runState: ordinal >= 2 ? "running" : "finished",
+      });
+    });
+
+    useRunFilterIndex.mockImplementation(() => ({
+      runs: currentAll,
+      count: currentAll.length,
+      isLoading: false,
+      error: null,
+    }));
+    useEnvironmentRuns.mockImplementation(
+      (_e, _s, { page = 0, pageSize = 10, ids } = {}) => {
+        const list = ids
+          ? currentAll.filter((r) => ids.includes(r.id))
+          : currentAll;
+        return {
+          runs: list.slice(page * pageSize, (page + 1) * pageSize),
+          count: list.length,
+          isLoading: false,
+        };
+      },
+    );
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const ui = () => (
+      <MemoryRouter>
+        <QueryClientProvider client={client}>
+          <RunsSummary
+            env={env}
+            envState={envState}
+            onStart={vi.fn()}
+            onOpenRun={vi.fn()}
+            onGo={vi.fn()}
+          />
+        </QueryClientProvider>
+      </MemoryRouter>
+    );
+    const { rerender } = render(ui());
+
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    await pickFilterChoice("Status", "Running");
+    closeFilterPanel();
+
+    await waitFor(() => {
+      expect(screen.getByText("Runs (11 of 12)")).toBeInTheDocument();
+    });
+    const pager = screen.getByText("1–10 of 11").parentElement;
+    fireEvent.click(within(pager).getAllByRole("button").at(-1));
+    expect(screen.getByText("11–11 of 11")).toBeInTheDocument();
+    expect(screen.getByText(/^Run 2/)).toBeInTheDocument();
+
+    // One running run settles so only 10 match "Running" now.
+    currentAll = currentAll.map((r) =>
+      r.ordinal === 2 ? { ...r, runState: "finished" } : r,
+    );
+    rerender(ui());
+
+    await waitFor(() => {
+      expect(screen.getByText("Runs (10 of 12)")).toBeInTheDocument();
+    });
+    expect(screen.getByText(/^Run 12/)).toBeInTheDocument();
+    expect(screen.getByText(/^Run 3/)).toBeInTheDocument();
+    expect(screen.queryByText("No runs match these filters.")).toBeNull();
+  });
+
+  it("shows an inline retry error in the Filter popover when the filter index fails", async () => {
+    const retry = vi.fn();
+    renderSummary({}, RUNS, false, {}, {
+      runs: [],
+      count: null,
+      isLoading: false,
+      error: new Error("index failed"),
+      refetch: retry,
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    expect(await screen.findByText("Couldn't load filters.")).toBeInTheDocument();
+    expect(screen.queryByText(/No properties found/i)).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
 });

@@ -1,11 +1,12 @@
 import PropTypes from "prop-types";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Box,
   Stack,
   Typography,
   Button,
+  Popover,
   TextField,
   MenuItem,
   Checkbox,
@@ -69,9 +70,7 @@ export default function RunsSummary({
   const [baselineState, setBaselineState] = useState(null);
   const navigate = useNavigate();
   const filterCount = countRunFilters(filters);
-  const filterIndex = useRunFilterIndex(env, envState, {
-    poll: filterCount > 0,
-  });
+  const filterIndex = useRunFilterIndex(env, envState);
   const matchedIds = useMemo(
     () =>
       filterCount
@@ -81,6 +80,11 @@ export default function RunsSummary({
         : undefined,
     [filterIndex.runs, filters, filterCount],
   );
+  const matchedMaxPage = matchedIds
+    ? Math.max(0, Math.ceil(matchedIds.length / pageSize) - 1)
+    : null;
+  const effectivePage =
+    matchedMaxPage != null ? Math.min(page, matchedMaxPage) : page;
   const selectedIds = selected.map((r) => r.executionId);
   const canSelect = (row) =>
     selected.length < MAX_COMPARE_RUNS &&
@@ -105,9 +109,18 @@ export default function RunsSummary({
   } = useRunsSummary(
     env,
     envState,
-    { page, pageSize, ids: matchedIds },
+    { page: effectivePage, pageSize, ids: matchedIds },
     graphRuns,
   );
+  const maxPage =
+    count != null ? Math.max(0, Math.ceil(count / pageSize) - 1) : null;
+  const activePage =
+    maxPage != null ? Math.min(effectivePage, maxPage) : effectivePage;
+  useEffect(() => {
+    if (maxPage != null && page > maxPage) {
+      setPage(maxPage);
+    }
+  }, [page, maxPage]);
   // A ticked run on this page reads its latest state: one no longer finished
   // (re-graded, say) can't be compared or kept as an active baseline.
   const pickedBaseline =
@@ -414,16 +427,50 @@ export default function RunsSummary({
           >
             Filter{filterCount ? ` (${filterCount})` : ""}
           </Button>
-          <ObjectFilterPanel
-            anchorEl={filterAnchor}
-            open={Boolean(filterAnchor)}
-            onClose={() => setFilterAnchor(null)}
-            filterFields={filterFields}
-            currentFilters={filters}
-            onApply={applyFilters}
-            basicOnly
-            placement="bottom-end"
-          />
+          {filterIndex.error && filterIndex.runs.length === 0 ? (
+            <Popover
+              open={Boolean(filterAnchor)}
+              anchorEl={filterAnchor}
+              onClose={() => setFilterAnchor(null)}
+              anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+              transformOrigin={{ vertical: "top", horizontal: "right" }}
+              slotProps={{
+                paper: {
+                  sx: {
+                    mt: 0.5,
+                    p: 1.5,
+                    border: "1px solid",
+                    borderColor: "divider",
+                    borderRadius: 1,
+                  },
+                },
+              }}
+            >
+              <Stack direction="row" alignItems="center" spacing={1.5}>
+                <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+                  Couldn&apos;t load filters.
+                </Typography>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  onClick={() => filterIndex.refetch?.()}
+                >
+                  Retry
+                </Button>
+              </Stack>
+            </Popover>
+          ) : (
+            <ObjectFilterPanel
+              anchorEl={filterAnchor}
+              open={Boolean(filterAnchor)}
+              onClose={() => setFilterAnchor(null)}
+              filterFields={filterFields}
+              currentFilters={filters}
+              onApply={applyFilters}
+              basicOnly
+              placement="bottom-end"
+            />
+          )}
           <Button
             variant="outlined"
             size="small"
@@ -452,7 +499,7 @@ export default function RunsSummary({
           </CustomTooltip>
         </Stack>
 
-        {filterCount > 0 && !isLoading && rows.length === 0 && (
+        {filterCount > 0 && !isLoading && count === 0 && (
           <Stack
             direction="row"
             alignItems="center"
@@ -496,7 +543,7 @@ export default function RunsSummary({
             }}
           >
             <DataTablePagination
-              page={page}
+              page={activePage}
               pageSize={pageSize}
               total={count}
               onPageChange={setPage}

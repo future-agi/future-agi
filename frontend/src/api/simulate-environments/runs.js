@@ -231,7 +231,7 @@ export async function listRunFilterIndex(runTestId) {
   };
 }
 
-export function useRunFilterIndex(env, envState, { poll = false } = {}) {
+export function useRunFilterIndex(env, envState, { poll = true } = {}) {
   const [params] = useSearchParams();
   const mockRuns = import.meta.env.DEV && params.get("mockRuns") === "1";
   const runTestId = env?.platform?.runTestId;
@@ -251,17 +251,29 @@ export function useRunFilterIndex(env, envState, { poll = false } = {}) {
   });
 
   if (mockRuns) {
-    return { runs: MOCK_RUNS, count: MOCK_RUNS.length, isLoading: false };
+    return {
+      runs: MOCK_RUNS,
+      count: MOCK_RUNS.length,
+      isLoading: false,
+      error: null,
+    };
   }
   if (runTestId) {
     return {
       runs: query.data?.runs ?? [],
       count: query.data?.count ?? null,
       isLoading: query.isLoading,
+      error: query.error,
+      refetch: query.refetch,
     };
   }
   const localRuns = envState?.runs ?? [];
-  return { runs: localRuns, count: localRuns.length, isLoading: false };
+  return {
+    runs: localRuns,
+    count: localRuns.length,
+    isLoading: false,
+    error: null,
+  };
 }
 
 // A new run changes both the run-test's executions and the environment's run
@@ -301,16 +313,23 @@ export function useEnvironmentRuns(
           .filter((run) => ACTIVE_EXECUTION_STATUSES.has(run.executionStatus))
           .map((run) => run.executionId),
       );
+      let settled = false;
       for (const run of runs) {
         if (
           liveIds.has(run.executionId) &&
           run.executionStatus &&
           !ACTIVE_EXECUTION_STATUSES.has(run.executionStatus)
         ) {
+          settled = true;
           client.invalidateQueries({
             queryKey: kpisQueryOptions(run.executionId).queryKey,
           });
         }
+      }
+      if (settled) {
+        client.invalidateQueries({
+          queryKey: ["run-test-executions", runTestId, "filter-index"],
+        });
       }
       return {
         runs,

@@ -17,6 +17,7 @@ from simulate.models import (
     CallExecution,
     HostedHarnessJob,
     HostedHarnessReceipt,
+    RunTest,
     TestExecution,
 )
 from simulate.models.harness_versioning import (
@@ -204,6 +205,31 @@ def test_default_baseline_skips_unscored_first_run(
 
 
 @pytest.mark.django_db
+def test_default_baseline_skips_three_unscored_runs(
+    auth_client,
+    four_pinned_runs,
+):
+    environment, runs = four_pinned_runs
+    for job, _, run_calls in runs[:3]:
+        HostedHarnessReceipt.no_workspace_objects.filter(job=job).delete()
+        for call in run_calls:
+            meta = dict(call.call_metadata or {})
+            meta.pop("harness_outcome_status", None)
+            call.call_metadata = meta
+            call.save(update_fields=["call_metadata"])
+
+    scored_exec = runs[3][1]
+    resp = auth_client.get(
+        f"/simulate/run-tests/{environment.run_test_id}/executions/?page=1&limit=4"
+    )
+    assert resp.status_code == 200, resp.content
+    for row in resp.json()["results"]:
+        assert row["default_baseline"] is not None
+        assert row["default_baseline"]["id"] == str(scored_exec.id)
+        assert row["default_baseline"]["run_number"] == 4
+
+
+@pytest.mark.django_db
 def test_default_baseline_null_for_unpinned_run(
     auth_client,
     four_pinned_runs,
@@ -353,3 +379,65 @@ def test_summary_rows_carry_stop_reason_and_agent_version(
     assert completed_row["status_reason"] is None
     assert runs[0][1].agent_version is not None
     assert completed_row["agent_version"] == runs[0][1].agent_version.version_name
+
+
+@pytest.mark.django_db
+def test_summary_query_count_constant_for_failed_runs_without_jobs(
+    auth_client,
+    user,
+    workspace,
+):
+    agent = AgentDefinition.objects.create(
+        agent_name="Summary query count agent",
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        inbound=True,
+        organization=user.organization,
+        workspace=workspace,
+        languages=["en"],
+    )
+    agent_version = agent.create_version(
+        description="v1",
+        commit_message="v1",
+        status=AgentVersion.StatusChoices.ACTIVE,
+    )
+    run_test = RunTest.objects.create(
+        name="Summary query count run test",
+        organization=user.organization,
+        workspace=workspace,
+    )
+    TestExecution.objects.create(
+        run_test=run_test,
+        agent_definition=agent,
+        agent_version=agent_version,
+        status=TestExecution.ExecutionStatus.FAILED,
+        execution_metadata={"status_reason": "timed_out"},
+    )
+
+    url = f"/simulate/run-tests/{run_test.id}/executions/?summary=true"
+    assert auth_client.get(url).status_code == 200
+    with CaptureQueriesContext(connection) as one_queries:
+        resp_one = auth_client.get(url)
+    assert resp_one.status_code == 200
+    assert len(resp_one.json()["results"]) == 1
+    assert resp_one.json()["results"][0]["status_reason"] == "timed_out"
+
+    for idx in range(4):
+        TestExecution.objects.create(
+            run_test=run_test,
+            agent_definition=agent,
+            agent_version=agent_version,
+            status=(
+                TestExecution.ExecutionStatus.CANCELLED
+                if idx % 2 == 0
+                else TestExecution.ExecutionStatus.FAILED
+            ),
+            execution_metadata={
+                "status_reason": "stopped" if idx % 2 == 0 else "timed_out"
+            },
+        )
+
+    with CaptureQueriesContext(connection) as five_queries:
+        resp_five = auth_client.get(url)
+    assert resp_five.status_code == 200
+    assert len(resp_five.json()["results"]) == 5
+    assert len(five_queries) == len(one_queries)
