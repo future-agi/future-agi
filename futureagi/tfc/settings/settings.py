@@ -1401,9 +1401,13 @@ AGENT_FIX_HEARTBEAT_TIMEOUT_SECONDS = int(
     os.getenv("AGENT_FIX_HEARTBEAT_TIMEOUT_SECONDS", "600")
 )
 # A check run reserves this much of a fix's budget for each scenario execution, for its
-# simulation, and the second for each platform eval a winner's grading may run on it.
+# simulation (unseeded voice runs use the higher voice floor), and the last for each
+# platform eval a winner's grading may run on it.
 AGENT_FIX_WORST_CASE_USD_PER_EXECUTION = os.getenv(
     "AGENT_FIX_WORST_CASE_USD_PER_EXECUTION", "0.05"
+)
+AGENT_FIX_VOICE_WORST_CASE_USD_PER_EXECUTION = os.getenv(
+    "AGENT_FIX_VOICE_WORST_CASE_USD_PER_EXECUTION", "0.40"
 )
 AGENT_FIX_WORST_CASE_USD_PER_EVAL = os.getenv(
     "AGENT_FIX_WORST_CASE_USD_PER_EVAL", "0.02"
