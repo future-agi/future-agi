@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 from rest_framework import status
-from rest_framework.test import APIClient
+from rest_framework.test import APIClient, APIRequestFactory, force_authenticate
 
 from accounts.models.organization_invite import OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
@@ -21,6 +21,8 @@ from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.services.token_service import issue_tokens
 from accounts.services.workspace_membership import create_workspace_membership
 from accounts.tests._api_key_tenant import add_user, make_key, make_organization
+from accounts.views.workspace import WorkspaceManagementView
+from accounts.views.workspace_management import WorkspaceListAPIView
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import clear_workspace_context
@@ -29,6 +31,7 @@ from tfc.permissions.rbac import BOUND_KEY_OTHER_WORKSPACE
 pytestmark = pytest.mark.django_db
 
 SIGN_IN_CODE = "api_key_session"
+SELECTION_CODE = "tenant_selection_unavailable"
 PENDING_EMAIL = "pending-invitee@example.invalid"
 NEW_EMAIL = "new-invitee@example.invalid"
 
@@ -145,6 +148,36 @@ def _asks_for_sign_in(response):
 def _refused(response):
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.data
     assert BOUND_KEY_OTHER_WORKSPACE in str(response.data)
+
+
+def _selection_denied(response, tenant):
+    """Authentication refuses a bound key whose route names another workspace."""
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.data
+    body = response.content.decode()
+    assert SELECTION_CODE in body, body
+    assert str(tenant.other.id) not in body
+    assert tenant.other.name not in body
+
+
+def _direct(view, method, path, tenant, *, workspace, body=None, **kwargs):
+    """Call ``view`` as the key's user with authentication skipped and the
+    request resolved to ``workspace``, so the view's own check is what runs."""
+    factory = APIRequestFactory()
+    if method == "get":
+        request = factory.get(path)
+    else:
+        request = getattr(factory, method)(path, body, format="json")
+    force_authenticate(request, user=tenant.key.user)
+    request.org_api_key = tenant.key
+    request.workspace = workspace
+    return view.as_view()(request, **kwargs)
+
+
+def _warmed_snapshot(client, tenant):
+    """The snapshot after a first read, which is when authentication records
+    the key user's own seat."""
+    client.get("/accounts/workspaces/")
+    return tenant.snapshot()
 
 
 def _calls(t):
@@ -393,17 +426,31 @@ def _caller(kind):
     return tenant, _key_client(tenant.key)
 
 
+NAMED_IN_THE_URL = {
+    "workspace-members-add",
+    "workspace-members-remove",
+    "workspace-delete",
+}
+
+
 @pytest.mark.parametrize("kind", ["bound", "unbound", "system"])
 @pytest.mark.parametrize("call_id", CALL_IDS)
 def test_key_changes_ask_for_sign_in_and_write_nothing(kind, call_id):
+    """Locks the sign-in rule that is already in place for key changes: it
+    holds with this slice's view checks removed. The checks this slice adds
+    are pinned by the create-refused, workspace-list, list-page and
+    direct-call tests below."""
     tenant, client = _caller(kind)
-    before = tenant.snapshot()
+    before = _warmed_snapshot(client, tenant)
     call = next(c for c in _calls(tenant) if c[0] == call_id)
     _, method, path, body = call
 
     response = getattr(client, method)(path, body, format="json")
 
-    _asks_for_sign_in(response)
+    if kind == "bound" and call_id in NAMED_IN_THE_URL:
+        _selection_denied(response, tenant)
+    else:
+        _asks_for_sign_in(response)
     assert tenant.snapshot() == before
     assert not User.objects.filter(email=NEW_EMAIL).exists()
 
@@ -446,7 +493,7 @@ def test_workspace_update_by_url_stays_in_the_keys_workspace(workspace_access):
 
     stored = Workspace.no_workspace_objects.get(pk=target.pk)
     if caller == "bound-other":
-        _refused(response)
+        _selection_denied(response, tenant)
         assert stored.display_name == before
         return
     assert response.status_code == status.HTTP_200_OK, response.data
@@ -463,15 +510,13 @@ def test_workspace_detail_by_url_stays_in_the_keys_workspace(workspace_access):
     response = client.get(f"/accounts/workspaces/{target.id}/")
 
     if caller == "bound-other":
-        _refused(response)
-        assert tenant.other.name not in str(response.data)
-        assert str(tenant.other.id) not in str(response.data)
+        _selection_denied(response, tenant)
         return
     assert response.status_code == status.HTTP_200_OK, response.data
     assert str(target.id) in str(response.data)
 
 
-def test_workspace_update_by_a_bound_key_is_refused_before_the_lookup():
+def test_workspace_update_of_an_unknown_workspace_by_a_bound_key_is_denied():
     tenant = Tenant()
 
     response = _key_client(tenant.key).put(
@@ -480,7 +525,98 @@ def test_workspace_update_by_a_bound_key_is_refused_before_the_lookup():
         format="json",
     )
 
+    _selection_denied(response, tenant)
+
+
+# Authentication refuses a bound key whose route names another workspace, so the
+# view checks below are called directly, with the request resolved as a bound
+# key's request is. They keep a bound key in its workspace if that earlier
+# refusal does not apply.
+
+
+def test_view_update_refuses_a_workspace_other_than_the_keys():
+    tenant = Tenant()
+    path = f"/accounts/workspaces/{tenant.other.id}/"
+
+    refused = _direct(
+        WorkspaceManagementView,
+        "put",
+        path,
+        tenant,
+        workspace=tenant.own,
+        body={"display_name": "Renamed workspace"},
+        workspace_id=tenant.other.id,
+    )
+    unknown = _direct(
+        WorkspaceManagementView,
+        "put",
+        path,
+        tenant,
+        workspace=tenant.own,
+        body={"display_name": "Renamed workspace"},
+        workspace_id=uuid.uuid4(),
+    )
+    own = _direct(
+        WorkspaceManagementView,
+        "put",
+        f"/accounts/workspaces/{tenant.own.id}/",
+        tenant,
+        workspace=tenant.own,
+        body={"display_name": "Renamed workspace"},
+        workspace_id=tenant.own.id,
+    )
+
+    _refused(refused)
+    _refused(unknown)
+    other = Workspace.no_workspace_objects.get(pk=tenant.other.pk)
+    assert other.display_name != "Renamed workspace"
+    assert own.status_code == status.HTTP_200_OK, own.data
+    stored = Workspace.no_workspace_objects.get(pk=tenant.own.pk)
+    assert stored.display_name == "Renamed workspace"
+
+
+def test_view_detail_refuses_a_workspace_other_than_the_keys():
+    tenant = Tenant()
+
+    refused = _direct(
+        WorkspaceManagementView,
+        "get",
+        f"/accounts/workspaces/{tenant.other.id}/",
+        tenant,
+        workspace=tenant.own,
+        workspace_id=tenant.other.id,
+    )
+    own = _direct(
+        WorkspaceManagementView,
+        "get",
+        f"/accounts/workspaces/{tenant.own.id}/",
+        tenant,
+        workspace=tenant.own,
+        workspace_id=tenant.own.id,
+    )
+
+    _refused(refused)
+    assert tenant.other.name not in str(refused.data)
+    assert own.status_code == status.HTTP_200_OK, own.data
+    assert str(tenant.own.id) in str(own.data)
+
+
+@pytest.mark.parametrize(
+    ("view", "path"),
+    [
+        (WorkspaceManagementView, "/accounts/workspaces/"),
+        (WorkspaceListAPIView, "/accounts/workspace/list/"),
+    ],
+    ids=["workspaces", "workspace-list"],
+)
+def test_view_lists_refuse_a_request_resolved_outside_the_keys_workspace(view, path):
+    tenant = Tenant()
+
+    response = _direct(view, "get", path, tenant, workspace=tenant.other)
+
     _refused(response)
+    assert tenant.other.name not in str(response.data)
+    assert str(tenant.other.id) not in str(response.data)
 
 
 @pytest.fixture(params=["bound", "unbound", "system", "session"])
@@ -521,7 +657,7 @@ def test_workspace_list_page_by_a_bound_key_holds_only_its_own_workspace(
 
 def test_workspace_create_by_a_bound_key_is_refused(list_caller):
     caller, tenant, client = list_caller
-    before = tenant.snapshot()
+    before = _warmed_snapshot(client, tenant)
 
     response = client.post(
         "/accounts/workspaces/", {"name": "Created workspace"}, format="json"
