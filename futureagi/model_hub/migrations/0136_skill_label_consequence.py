@@ -9,7 +9,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
     dependencies = [
         ("accounts", "0030_queue_existing_demo_trace_publications"),
-        ("model_hub", "0132_evaltemplateversion_created_source"),
+        ("model_hub", "0134_provider_key_auth_email_claim"),
     ]
 
     operations = [
