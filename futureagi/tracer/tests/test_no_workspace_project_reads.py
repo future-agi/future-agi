@@ -642,6 +642,116 @@ def test_falcon_socket_requires_jwt_and_org_access_for_tracing(
         reader.list_by_trace.assert_not_called()
 
 
+def _feed_request(caller):
+    return SimpleNamespace(
+        user=caller.user,
+        organization=caller.organization,
+        workspace=None,
+        org_api_key=caller.org_api_key,
+    )
+
+
+def test_feed_project_ids_follow_the_no_workspace_rule(caller, project):
+    from tracer.views.feed._permissions import (
+        get_accessible_project_ids,
+        resolve_requested_project_ids,
+    )
+
+    request = _feed_request(caller)
+    with restored_workspace_context(
+        workspace=None, organization=caller.organization, user=caller.user
+    ):
+        accessible = get_accessible_project_ids(request)
+        requested = resolve_requested_project_ids(request, str(project.pk))
+    assert (str(project.pk) in accessible) == caller.sees_projects
+    assert requested == ([str(project.pk)] if caller.sees_projects else None)
+
+
+def test_feed_list_follows_the_no_workspace_rule(caller, project, monkeypatch):
+    monkeypatch.setattr("tfc.ee_gating.check_ee_feature", Mock())
+    listing = Mock(return_value=SimpleNamespace())
+    monkeypatch.setattr(
+        "tracer.views.feed.list_view.feed_service.list_feed_issues", listing
+    )
+    monkeypatch.setattr(
+        "tracer.views.feed.list_view.FeedListResponseSerializer",
+        Mock(return_value=SimpleNamespace(data={"issues": []})),
+    )
+
+    response = caller.get("/tracer/feed/issues/")
+    assert response.status_code == 200
+    assert (str(project.pk) in listing.call_args.kwargs["project_ids"]) == (
+        caller.sees_projects
+    )
+
+    asked = caller.get("/tracer/feed/issues/", project_id=str(project.pk))
+    assert asked.status_code == (200 if caller.sees_projects else 403)
+
+
+def _anonymous_get(path):
+    request = APIRequestFactory().get(path)
+    route = resolve(request.path_info)
+    return route.func(request, *route.args, **route.kwargs)
+
+
+@pytest.mark.parametrize("caller", ROLE_CASES, indirect=True)
+def test_shared_link_without_a_workspace_is_created_only_by_a_wide_reader(
+    caller, project
+):
+    from tracer.models.shared_link import SharedLink
+
+    request = APIRequestFactory().post(
+        "/tracer/shared-links/",
+        {
+            "resource_type": "project",
+            "resource_id": str(project.pk),
+            "access_type": "public",
+        },
+        format="json",
+    )
+    response = caller.dispatch(request)
+    created = SharedLink.no_workspace_objects.filter(resource_id=str(project.pk))
+    if caller.sees_projects:
+        assert response.status_code == 201
+        assert created.get().workspace_id is None
+    else:
+        assert response.status_code == 404
+        assert not created.exists()
+
+
+@pytest.mark.parametrize("caller", ROLE_CASES, indirect=True)
+def test_shared_link_without_a_workspace_resolves_for_a_wide_reader_creator(
+    caller, project
+):
+    from tracer.models.shared_link import SharedLink
+
+    link = SharedLink.no_workspace_objects.create(
+        resource_type="project",
+        resource_id=str(project.pk),
+        access_type="public",
+        created_by=caller.user,
+        organization=caller.organization,
+        workspace=None,
+    )
+    response = _anonymous_get(f"/tracer/shared/{link.token}/")
+    assert response.status_code == (200 if caller.sees_projects else 404)
+
+
+@pytest.mark.parametrize("caller", ROLE_CASES, indirect=True)
+def test_workspace_scoped_shared_link_resolves_for_any_creator(caller, project):
+    from tracer.models.shared_link import SharedLink
+
+    link = SharedLink.no_workspace_objects.create(
+        resource_type="project",
+        resource_id=str(project.pk),
+        access_type="public",
+        created_by=caller.user,
+        organization=caller.organization,
+        workspace=project.workspace,
+    )
+    assert _anonymous_get(f"/tracer/shared/{link.token}/").status_code == 200
+
+
 def test_organization_without_a_caller_grants_no_projects(project):
     request = SimpleNamespace(organization=project.organization)
     assert not project_queryset_for_request(request).filter(pk=project.pk).exists()

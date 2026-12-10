@@ -19,6 +19,25 @@ def get_request_workspace(request):
     )
 
 
+def reads_every_workspace_in(user, organization, org_api_key=None) -> bool:
+    """Whether ``user`` reads every workspace of ``organization`` with none resolved.
+
+    The condition under which ``resolved_project_scope_q`` keeps a caller with
+    no workspace inside the organization.
+    """
+    caller = SimpleNamespace(
+        user=user,
+        organization=organization,
+        workspace=None,
+        org_api_key=org_api_key,
+    )
+    return bool(
+        organization is not None
+        and RefusesWorkspaceBoundKey().has_permission(caller, None)
+        and reads_every_workspace(caller)
+    )
+
+
 def project_workspace_scope_q(request, project_prefix="project__"):
     caller = SimpleNamespace(
         user=getattr(request, "user", None),

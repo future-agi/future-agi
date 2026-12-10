@@ -5,7 +5,7 @@ the Enterprise license gate.
 
 from typing import List, Optional
 
-from tracer.models.project import Project
+from tracer.utils.workspace_scope import project_queryset_for_request
 
 
 class ErrorFeedLicenseRequired:
@@ -28,7 +28,9 @@ def get_accessible_project_ids(request) -> List[str]:
     """
     Return list of project IDs the request's user has access to.
 
-    Scoped by organization (+ workspace if present on the request).
+    Follows the project scope of the other tracing reads: the resolved
+    workspace's projects, or, with no workspace resolved, the organization's
+    projects for a caller who reads every workspace and none otherwise.
     Returns empty list if the user has no organization.
     """
     org = getattr(request, "organization", None) or getattr(
@@ -37,10 +39,7 @@ def get_accessible_project_ids(request) -> List[str]:
     if not org:
         return []
 
-    qs = Project.objects.filter(organization_id=org.id)
-    workspace = getattr(request, "workspace", None)
-    if workspace is not None:
-        qs = qs.filter(workspace_id=workspace.id)
+    qs = project_queryset_for_request(request)
     return [str(pid) for pid in qs.values_list("id", flat=True)]
 
 

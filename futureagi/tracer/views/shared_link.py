@@ -54,6 +54,7 @@ from tracer.serializers.shared_link import (
     SharedLinkUpdateSerializer,
 )
 from tracer.serializers.trace import TraceDetailResponseSerializer
+from tracer.utils.workspace_scope import get_request_workspace, reads_every_workspace_in
 
 logger = structlog.get_logger(__name__)
 _gm = GeneralMethods()
@@ -116,7 +117,14 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
             return self._gm.bad_request("This resource type cannot be shared yet")
 
         organization = get_request_organization(request)
-        workspace = getattr(request, "workspace", None)
+        workspace = get_request_workspace(request)
+
+        # With no workspace resolved, the link covers the whole organization,
+        # so only a caller who reads every workspace may create it.
+        if workspace is None and not reads_every_workspace_in(
+            request.user, organization, getattr(request, "org_api_key", None)
+        ):
+            return self._gm.not_found("Shared resource not found")
 
         if not _shared_resource_exists(
             data["resource_type"],
@@ -221,6 +229,13 @@ def _check_shared_link_access(request, token):
             "Shared link resolver is temporarily unavailable.",
             code="service_unavailable",
         )
+
+    # A link stored without a workspace covers its whole organization, and
+    # resolves only while its creator still reads every workspace there.
+    if link.workspace_id is None and not reads_every_workspace_in(
+        link.created_by, link.organization
+    ):
+        return None, _gm.not_found("Shared link not found")
 
     if not link.is_accessible:
         reason = "expired" if link.is_expired else "revoked"
