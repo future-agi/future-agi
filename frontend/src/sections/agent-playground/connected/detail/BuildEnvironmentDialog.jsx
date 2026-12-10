@@ -692,7 +692,7 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     !rejectedKeys.length &&
     !sources.blocked;
 
-  const build = async () => {
+  const build = async (buildVersion) => {
     if (inFlight.current) return;
     inFlight.current = true;
     if (!buildKey.current) buildKey.current = harnessIdempotencyKey();
@@ -702,7 +702,7 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
       const dto = await createHarnessJob(
         buildFromAgentPayload({
           agent,
-          version,
+          version: buildVersion,
           name: name.trim(),
           scenarioCount,
           parallelism: DEFAULT_PARALLELISM,
@@ -720,10 +720,14 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
       const spent = e?.error === "idempotency_conflict";
       if (spent) buildKey.current = harnessIdempotencyKey();
       setBuilding(false);
+      if (buildVersion.id !== chosen) {
+        setRefusedAtBuild(null);
+        setVersionId(buildVersion.id);
+      }
       const refused = refusedKeysOf(e);
       if (refused.length) {
         buildKey.current = harnessIdempotencyKey();
-        setRefusedAtBuild({ versionId: chosen, names: refused });
+        setRefusedAtBuild({ versionId: buildVersion.id, names: refused });
         return;
       }
       setError(spent ? SPENT_KEY_TEXT : errorMessage(e));
@@ -731,6 +735,12 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     } finally {
       inFlight.current = false;
     }
+  };
+  const buildOnSaved = (data) => {
+    const savedId = data?.version?.id ?? data?.result?.version?.id;
+    if (!savedId) return;
+    buildKey.current = harnessIdempotencyKey();
+    build({ ...version, id: savedId });
   };
 
   return (
@@ -949,6 +959,11 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
                 rows={keyRows}
                 choiceGroups={missingChoices}
                 onReady={keysSaved}
+                onSaved={
+                  refusedAtBuild?.versionId === chosen
+                    ? buildOnSaved
+                    : undefined
+                }
                 disabled={building}
                 savesOn={savesOn}
                 missingOptional
@@ -1008,7 +1023,7 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
               color="primary"
               size="small"
               disabled={!canBuild}
-              onClick={build}
+              onClick={() => build(version)}
             >
               {warned ? "Build anyway" : "Build environment"}
             </LoadingButton>

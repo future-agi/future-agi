@@ -2693,6 +2693,9 @@ def preflight_agent_version(
     logger.info(
         "harness_agent_version_preflighted version=%s status=%s", version.id, status
     )
+    from simulate.services.harness_held_builds import release_on_commit
+
+    release_on_commit(version.id)
     payload = runtime.agent_payload or {}
     if passed and activate:
         activate_agent_version(version)
@@ -4765,8 +4768,10 @@ def _require_ready(runtime: HarnessAgentVersionRuntime | None) -> None:
 
 
 # How a bound version must be ready, one value per rule a build has: a build naming
-# a connected agent, a build reusing one, and a build of an environment's own agent.
+# a connected agent, a build held until the version it names passes its check, a
+# build reusing one, and a build of an environment's own agent.
 READY_NAMED = "named"
+READY_HELD = "held"
 READY_REUSED = "reused"
 READY_ENVIRONMENT = "environment"
 
@@ -4795,6 +4800,8 @@ def bind_version(
 
     - ``named``: what was found about the agent is confirmed, and the version's
       check passed (or it is legacy); a version with no runtime row passes.
+    - ``held``: as ``named``, and a check still pending passes too: the build is
+      started only once it passes.
     - ``reused``: any check status but failed or discarded, except a LiveKit or
       phone version, whose check must have passed (or it is legacy).
     - ``environment``: a runtime row whose check passed (or is legacy).
@@ -4823,9 +4830,14 @@ def bind_version(
             )
         _require_ready(runtime)
         return BoundVersion(definition, version, runtime)
-    if readiness == READY_NAMED:
+    if readiness in (READY_NAMED, READY_HELD):
         require_found_check(definition)
-        _require_ready(runtime)
+        if not (
+            readiness == READY_HELD
+            and runtime is not None
+            and runtime.preflight_status == Status.PENDING
+        ):
+            _require_ready(runtime)
     elif readiness == READY_REUSED:
         if runtime is not None and (
             runtime.preflight_status in (Status.FAILED, Status.DISCARDED)
@@ -4937,12 +4949,20 @@ def _bind_connected_agent(
     if claimed_version_id is not None:
         # Holding the claimed row, the bind never waits on a second one.
         hold_row = str(claimed_version_id) == str(version.id)
+    from simulate.services.harness_held_builds import held_version_id
+
+    if reused:
+        readiness = READY_REUSED
+    elif held_version_id(job) == str(version.id):
+        readiness = READY_HELD
+    else:
+        readiness = READY_NAMED
     return _bind_connected_version(
         job,
         definition.id,
         version,
         metadata,
-        readiness=READY_REUSED if reused else READY_NAMED,
+        readiness=readiness,
         hold_row=hold_row,
     )
 

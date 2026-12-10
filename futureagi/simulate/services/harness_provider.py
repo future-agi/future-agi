@@ -4337,6 +4337,25 @@ class HostedHarnessProvider:
             review_wanted(payload, connected_runtime)
             and (connected_build or versioning_enabled())
         )
+        from simulate.services.harness_agent_versions import MATCH_NAMED
+        from simulate.services.harness_held_builds import (
+            HOLD_KEY,
+            HOLD_STAGE,
+            held_version_id,
+            hold_record,
+            release_held_build,
+            waits_for_check,
+        )
+
+        held = (
+            replay is None
+            and admitted is not None
+            and admitted.kind == MATCH_NAMED
+            and not review_pending
+            and selection is None
+            and not configured_runtime(connected_runtime)
+            and waits_for_check(connected_runtime, payload.get("metadata") or {})
+        )
         if (
             replay is None
             and not connected_build
@@ -4589,6 +4608,11 @@ class HostedHarnessProvider:
                 source_fingerprint = uploaded_fingerprint(
                     organization.id, payload.get("source") or {}
                 )
+            if held:
+                payload["metadata"] = {
+                    **payload["metadata"],
+                    HOLD_KEY: hold_record(connected_runtime),
+                }
             prepared_job_id = None
             bundle_authoring_key = None
             if replayed is None and source.get("kind") == "bundle":
@@ -4664,10 +4688,13 @@ class HostedHarnessProvider:
                     job_id=prepared_job_id,
                     state=(
                         HostedHarnessJob.State.RECEIVED
-                        if review_pending
+                        if review_pending or held
                         else HostedHarnessJob.State.QUEUED
                     ),
                 )
+                if created and held:
+                    job.current_stage = HOLD_STAGE
+                    job.save(update_fields=["current_stage", "updated_at"])
                 if created and source.get("kind") == "bundle":
                     job.payload["metadata"]["authoring_object_key"] = (
                         bundle_authoring_key
@@ -4703,6 +4730,16 @@ class HostedHarnessProvider:
         if selection or design_review_pending(job):
             from simulate.services.harness_failure_attribution import viewer_audience
 
+            return Response(
+                serialize_job(job, audience=viewer_audience(request)),
+                status=status.HTTP_202_ACCEPTED,
+            )
+        if held_version_id(job) is not None:
+            from simulate.services.harness_failure_attribution import viewer_audience
+
+            # The check may have settled before the build was stored.
+            release_held_build(job.id)
+            job.refresh_from_db()
             return Response(
                 serialize_job(job, audience=viewer_audience(request)),
                 status=status.HTTP_202_ACCEPTED,

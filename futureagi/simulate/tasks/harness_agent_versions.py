@@ -21,6 +21,7 @@ __all__ = [
     "schedule_agent_document_reading",
     "schedule_agent_preflight",
     "schedule_design_reading",
+    "sweep_held_builds",
     "sweep_stale_design_readings",
 ]
 
@@ -235,5 +236,16 @@ def sweep_stale_design_readings() -> dict[str, int]:
     close_old_connections()
     try:
         return sweep_stale_readings()
+    finally:
+        close_old_connections()
+
+
+@temporal_activity(time_limit=300, max_retries=0, queue="default")
+def sweep_held_builds() -> dict[str, int]:
+    from simulate.services.harness_held_builds import sweep_held_builds as sweep
+
+    close_old_connections()
+    try:
+        return sweep()
     finally:
         close_old_connections()

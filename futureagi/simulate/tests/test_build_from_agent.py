@@ -488,12 +488,12 @@ def test_a_creation_can_pin_a_specific_ready_version(
     assert pinned.agent_version_id == production.id
     assert pinned.payload["metadata"][POLICY_KEY] == "pinned"
 
-    not_ready = _post(
-        client, workspace, _creation(agent, agent_version_id=str(third.id))
+    held = _job(
+        _post(client, workspace, _creation(agent, agent_version_id=str(third.id)))
     )
-    assert not_ready.status_code == status.HTTP_409_CONFLICT, not_ready.content
-    assert not_ready.json()["error"] == "version_not_ready"
-    assert HostedHarnessJob.no_workspace_objects.count() == 1
+    assert held.agent_version_id == third.id
+    assert held.state == HostedHarnessJob.State.RECEIVED
+    assert gates.start.call_count == 1
 
 
 def test_an_agent_without_a_version_cannot_be_built_from(

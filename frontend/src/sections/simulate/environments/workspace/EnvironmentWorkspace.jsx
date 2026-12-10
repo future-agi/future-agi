@@ -99,6 +99,7 @@ import { blockedReason } from "./runBlocked";
 import useSimulationAccess from "../hooks/useSimulationAccess";
 import BuildStoppedStrip from "./BuildStoppedStrip";
 import {
+  HELD_FOR_CHECK_STAGE,
   buildStartTime,
   designBuildStep,
   designStartTime,
@@ -1454,6 +1455,11 @@ export default function EnvironmentWorkspace() {
           readsAgent={readsAgent}
           brief={design?.requirements}
           onOpenLogs={backed ? () => openBuildLogs(null) : undefined}
+          heldFor={
+            buildStage === HELD_FOR_CHECK_STAGE
+              ? metadata.agent_check_hold?.version_label || ""
+              : undefined
+          }
         />
       )}
       {building && sourcedReview && (

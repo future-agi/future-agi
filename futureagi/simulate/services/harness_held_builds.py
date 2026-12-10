@@ -1,0 +1,227 @@
+"""Builds held until the agent version they name passes its check. A held build is
+created and bound but not started: no sandbox runs and nothing is spent until the
+check settles. A pass starts it as any build starts; a failure ends it with the
+check's own reason."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from datetime import timedelta
+from typing import Any
+
+import structlog
+from django.db import DatabaseError, transaction
+from django.utils import timezone
+from temporalio.exceptions import TemporalError
+
+from simulate.models import HarnessAgentVersionRuntime, HostedHarnessJob
+from simulate.services.harness_agent_versions import (
+    _side_row,
+    version_not_ready_message,
+)
+from simulate.services.hosted_harness import (
+    HostedHarnessError,
+    project_terminal_job_onto_run,
+)
+
+logger = structlog.get_logger(__name__)
+
+Status = HarnessAgentVersionRuntime.PreflightStatus
+
+HOLD_KEY = "agent_check_hold"
+HOLD_STAGE = "waiting_for_agent_check"
+HOLD_DEADLINE = timedelta(hours=2)
+
+STARTED = "started"
+FAILED = "failed"
+HELD = "held"
+NOT_HELD = "not_held"
+
+
+def waits_for_check(
+    runtime: HarnessAgentVersionRuntime, metadata: Mapping[str, Any]
+) -> bool:
+    """Whether a build naming this version is held: the version it names is still
+    being checked."""
+    return runtime.preflight_status == Status.PENDING and str(
+        metadata.get("agent_version_id") or ""
+    ) == str(runtime.agent_version_id)
+
+
+def hold_record(runtime: HarnessAgentVersionRuntime) -> dict[str, str]:
+    version = runtime.agent_version
+    return {
+        "agent_version_id": str(runtime.agent_version_id),
+        "version_label": version.version_name or f"v{version.version_number}",
+    }
+
+
+def held_version_id(job: HostedHarnessJob) -> str | None:
+    record = ((job.payload or {}).get("metadata") or {}).get(HOLD_KEY)
+    if not isinstance(record, dict) or not record.get("agent_version_id"):
+        return None
+    return str(record["agent_version_id"])
+
+
+def ended_at_hold(job: HostedHarnessJob) -> bool:
+    """A build ended while it was held: its version never passed its check."""
+    return (job.failure or {}).get("stage") == HOLD_STAGE
+
+
+def _unheld_payload(job: HostedHarnessJob) -> dict[str, Any]:
+    metadata = dict((job.payload or {}).get("metadata") or {})
+    metadata.pop(HOLD_KEY, None)
+    return {**job.payload, "metadata": metadata}
+
+
+def _start(job: HostedHarnessJob) -> bool:
+    from simulate.services.hosted_harness_ingress import public_base_url
+    from simulate.temporal.client import start_hosted_harness_gateway_workflow
+
+    retry = job.payload["retry"]
+    try:
+        start_hosted_harness_gateway_workflow(
+            str(job.id),
+            public_base_url(None),
+            retry["max_infrastructure_attempts"],
+            retry["initial_backoff_seconds"],
+            retry["max_backoff_seconds"],
+        )
+    except (HostedHarnessError, OSError, RuntimeError, TemporalError):
+        logger.warning(
+            "held_build_not_started", environment_id=str(job.id), exc_info=True
+        )
+        return False
+    job.payload = _unheld_payload(job)
+    job.state = HostedHarnessJob.State.QUEUED
+    job.current_stage = "queued"
+    job.deadline_at = timezone.now() + timedelta(
+        seconds=job.payload["runtime"]["max_duration_seconds"]
+    )
+    job.save(
+        update_fields=["payload", "state", "current_stage", "deadline_at", "updated_at"]
+    )
+    logger.info("held_build_started", environment_id=str(job.id))
+    return True
+
+
+def _fail(job: HostedHarnessJob, *, code: str, message: str) -> None:
+    now = timezone.now()
+    job.payload = _unheld_payload(job)
+    job.state = HostedHarnessJob.State.FAILED
+    job.current_stage = "failed"
+    job.terminal_at = now
+    job.failure = {
+        "domain": "agent",
+        "stage": HOLD_STAGE,
+        "code": code,
+        "message": message,
+        "retryable": False,
+    }
+    job.save(
+        update_fields=[
+            "payload",
+            "state",
+            "current_stage",
+            "terminal_at",
+            "failure",
+            "updated_at",
+        ]
+    )
+    project_terminal_job_onto_run(job, now)
+    logger.info("held_build_failed", environment_id=str(job.id), code=code)
+
+
+def release_held_build(job_id: Any) -> str:
+    """Start a held build whose version passed its check, or end it when the check
+    failed or did not settle within ``HOLD_DEADLINE``. Runs once per build under its
+    row lock; a build no longer held is left as it is. A build whose start could not
+    be scheduled stays held for the next release."""
+    from simulate.services.agent_version_steps import check_failure
+
+    with transaction.atomic():
+        job = (
+            HostedHarnessJob.no_workspace_objects.select_for_update()
+            .filter(id=job_id)
+            .first()
+        )
+        version_id = held_version_id(job) if job is not None else None
+        if version_id is None or job.state != HostedHarnessJob.State.RECEIVED:
+            return NOT_HELD
+        runtime = _side_row(version_id)
+        if runtime is not None and runtime.preflight_status in (
+            Status.PASSED,
+            Status.LEGACY,
+        ):
+            return STARTED if _start(job) else HELD
+        if runtime is not None and runtime.preflight_status == Status.PENDING:
+            if job.created_at > timezone.now() - HOLD_DEADLINE:
+                return HELD
+            label = job.payload["metadata"][HOLD_KEY].get("version_label") or (
+                "The agent version"
+            )
+            _fail(
+                job,
+                code="agent_check_timed_out",
+                message=f"{label}'s check didn't finish in time, so nothing was"
+                " built. Build again.",
+            )
+            return FAILED
+        if runtime is None:
+            _fail(
+                job,
+                code="version_not_found",
+                message="The agent version this build names is gone, so nothing"
+                " was built. Build again.",
+            )
+            return FAILED
+        _fail(
+            job,
+            code=str((check_failure(runtime) or {}).get("code") or "version_not_ready"),
+            message=version_not_ready_message(runtime),
+        )
+        return FAILED
+
+
+def _held_job_ids(**filters: Any) -> list[Any]:
+    return list(
+        HostedHarnessJob.no_workspace_objects.filter(
+            state=HostedHarnessJob.State.RECEIVED,
+            current_stage=HOLD_STAGE,
+            **filters,
+        ).values_list("id", flat=True)
+    )
+
+
+def release_held_builds(version_id: Any) -> None:
+    """Release every build held on this version, once its check settled."""
+    for job_id in _held_job_ids(agent_version_id=version_id):
+        try:
+            release_held_build(job_id)
+        except DatabaseError:
+            logger.warning(
+                "held_build_release_failed",
+                environment_id=str(job_id),
+                exc_info=True,
+            )
+
+
+def release_on_commit(version_id: Any) -> None:
+    transaction.on_commit(lambda: release_held_builds(version_id))
+
+
+def sweep_held_builds() -> dict[str, int]:
+    """Release what a settle missed, and end builds held past ``HOLD_DEADLINE``."""
+    counts = {"checked": 0, STARTED: 0, FAILED: 0}
+    for job_id in _held_job_ids():
+        counts["checked"] += 1
+        try:
+            outcome = release_held_build(job_id)
+        except DatabaseError:
+            logger.warning(
+                "held_build_sweep_failed", environment_id=str(job_id), exc_info=True
+            )
+            continue
+        if outcome in (STARTED, FAILED):
+            counts[outcome] += 1
+    return counts

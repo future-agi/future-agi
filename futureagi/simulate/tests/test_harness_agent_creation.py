@@ -50,6 +50,7 @@ from simulate.services.harness_agent_versions import (
 )
 from simulate.services.harness_credential_probes import LIVEKIT_URL_REFUSED_MESSAGE
 from simulate.services.harness_credentials import AGENT_VERSION_FILE_KEY
+from simulate.services.harness_held_builds import HOLD_STAGE
 from simulate.services.harness_provider import _environment_agent_maker, serialize_job
 from simulate.services.harness_versioning import run_warnings
 from simulate.services.hosted_harness import (
@@ -2269,14 +2270,19 @@ class TestOneAgentPerRepository:
 
         self._refused_as_not_ready(client, workspace, body)
 
-    def test_a_named_build_of_a_pending_version_is_still_refused(
+    def test_a_named_build_of_a_pending_version_is_held_until_its_check_settles(
         self, client, user, workspace, gates
     ):
         body = self._named_build_of(
             user, workspace, HarnessAgentVersionRuntime.PreflightStatus.PENDING
         )
 
-        self._refused_as_not_ready(client, workspace, body)
+        job = _job(_post(client, workspace, body))
+
+        assert job.state == HostedHarnessJob.State.RECEIVED
+        assert job.current_stage == HOLD_STAGE
+        assert str(job.agent_version_id) == body["metadata"]["agent_version_id"]
+        gates.start.assert_not_called()
 
     def test_an_admitted_reuse_of_a_pending_version_still_binds_it(
         self, client, user, workspace, gates
