@@ -63337,6 +63337,14 @@ export const simulateApiAgentFixRunsLaunchOptionsResponseAgentConstraintsCostMar
 export const simulateApiAgentFixRunsLaunchOptionsResponseAgentConstraintsReplyLatencyMarginPctMin = 0;
 export const simulateApiAgentFixRunsLaunchOptionsResponseAgentConstraintsReplyLatencyMarginPctMax = 1000;
 
+export const simulateApiAgentFixRunsLaunchOptionsResponseQuotasRunningMin = 0;
+
+export const simulateApiAgentFixRunsLaunchOptionsResponseQuotasQueuedMin = 0;
+
+export const simulateApiAgentFixRunsLaunchOptionsResponseQuotasMonthlyRunsUsedMin = 0;
+
+export const simulateApiAgentFixRunsLaunchOptionsResponseQuotasMonthlySpendCreditsMin = 0;
+
 export const simulateApiAgentFixRunsLaunchOptionsResponseMustPassSummaryOneTotalMin = 0;
 
 export const simulateApiAgentFixRunsLaunchOptionsResponseMustPassSummaryOneRerunWithCandidateMin = 0;
@@ -63550,6 +63558,34 @@ export const SimulateApiAgentFixRunsLaunchOptionsResponse = zod.object({
         ),
     })
     .optional(),
+  quotas: zod
+    .object({
+      running: zod
+        .number()
+        .min(simulateApiAgentFixRunsLaunchOptionsResponseQuotasRunningMin),
+      max_running: zod.number(),
+      queued: zod
+        .number()
+        .min(simulateApiAgentFixRunsLaunchOptionsResponseQuotasQueuedMin),
+      max_queued: zod.number(),
+      monthly_runs_used: zod
+        .number()
+        .min(
+          simulateApiAgentFixRunsLaunchOptionsResponseQuotasMonthlyRunsUsedMin,
+        ),
+      monthly_runs_limit: zod.number(),
+      monthly_spend_credits: zod
+        .number()
+        .min(
+          simulateApiAgentFixRunsLaunchOptionsResponseQuotasMonthlySpendCreditsMin,
+        ),
+      monthly_spend_limit_credits: zod.number(),
+      remaining_spend_credits: zod.number(),
+    })
+    .optional()
+    .describe(
+      "Organization-wide Epoch concurrency, monthly quota, and spend cap usage.",
+    ),
   must_pass_summary: zod
     .union([
       zod.object({

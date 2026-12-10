@@ -19,11 +19,13 @@ from django.utils.dateparse import parse_datetime
 from simulate.models import AgentFixRun
 from simulate.pydantic_schemas.agent_fix import EngineCapability, EngineModels
 from simulate.selectors.agent_fix import (
+    ENGINE_SLOT_Q,
     fix_deadline,
     queue_deadline,
     recent_lost_models,
 )
 from simulate.services.agent_fix_runs import close_fix_run
+from simulate.services.harness_usage import effective_org_max_running
 from simulate.services.hosted_harness import HostedHarnessError, hash_secret
 from simulate.services.hosted_harness_diagnostics import (
     cache_attempt_redaction_values,
@@ -628,13 +630,13 @@ def claim(fix_run_id: str) -> Observation | None:
 def _has_room(fix_run: AgentFixRun) -> bool:
     """Whether a queued fix may start: the platform and its organization are under their
     caps, and no older fix of the organization is still waiting."""
-    fixes = AgentFixRun.no_workspace_objects.filter(deleted=False)
+    fixes = AgentFixRun.no_workspace_objects.filter(ENGINE_SLOT_Q, deleted=False)
     running = Q(state__in=(AgentFixRun.State.RUNNING, AgentFixRun.State.STOPPING))
     if fixes.filter(running).count() >= settings.AGENT_FIX_MAX_RUNNING:
         return False
     older = Q(state=AgentFixRun.State.QUEUED, created_at__lt=fix_run.created_at)
     ahead = fixes.filter(running | older, organization_id=fix_run.organization_id)
-    return ahead.count() < settings.AGENT_FIX_MAX_RUNNING_PER_ORG
+    return ahead.count() < effective_org_max_running(fix_run.organization_id)
 
 
 def _settled(fix_run: AgentFixRun) -> Observation | None:

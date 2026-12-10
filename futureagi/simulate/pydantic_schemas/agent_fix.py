@@ -666,6 +666,20 @@ class ShipReadiness(BaseModel):
     blocked: LaunchBlocked | None = None
 
 
+class LaunchOrgQuotas(BaseModel):
+    """Organization-wide Epoch concurrency, monthly quota, and spend cap usage."""
+
+    running: int
+    max_running: int
+    queued: int
+    max_queued: int
+    monthly_runs_used: int
+    monthly_runs_limit: int
+    monthly_spend_credits: float
+    monthly_spend_limit_credits: int
+    remaining_spend_credits: float | None = None
+
+
 class LaunchOptions(BaseModel):
     """Everything the launch form shows and prefills for one finished run."""
 
@@ -696,6 +710,8 @@ class LaunchOptions(BaseModel):
     locked_version_label: str | None = None
     # Effective Constraints on this run's agent; None when no agent version is linked.
     agent_constraints: AgentEpochConstraints | None = None
+    # Organization-wide Epoch concurrency, monthly quota, and spend cap snapshot.
+    quotas: "LaunchOrgQuotas | None" = None
 
 
 class CodingAgentTarget(BaseModel):
