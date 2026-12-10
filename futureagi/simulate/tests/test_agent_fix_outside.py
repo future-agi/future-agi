@@ -106,6 +106,7 @@ from simulate.tests.test_agent_fix_services import (
     KEYS,
     _candidate,
     _check,
+    _complete_check,
     _degraded,
     _executions,
     _finished_and_sealed,
@@ -256,6 +257,8 @@ def _add(fix_run, files=FIXED, attempt=1):
 
 def _finished(fix_run, label, *, state="completed", key=None):
     run = _run(fix_run.environment, keys=[KEYS[0]], key=key or label, fix_run=fix_run)
+    if state == "completed":
+        _complete_check(run)
     HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
         fix_label=label, state=state
     )
@@ -1104,9 +1107,7 @@ class TestLineage:
         mine = _check(
             first, label="c1-target", version_id=first_candidate.agent_version_id
         )
-        HostedHarnessJob.no_workspace_objects.filter(
-            id__in=[baseline.id, mine.id]
-        ).update(state="completed")
+        _complete_check(baseline, mine)
         close_fix_run(first.id, State.NO_IMPROVEMENT)
 
         second = _submit(
@@ -1147,9 +1148,7 @@ class TestLineage:
         )
         won = _add(first)
         baseline = _check(first, label="baseline-r1")
-        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
-            state="completed"
-        )
+        _complete_check(baseline)
         if first_won:
             AgentFixCandidate.no_workspace_objects.filter(id=won.id).update(
                 outcome="winner"
@@ -1473,9 +1472,7 @@ class TestLineage:
             _check(first, label=f"baseline-r{n}", keys=KEYS, repeat=n)
             for n in (1, 2, 3)
         ]
-        HostedHarnessJob.no_workspace_objects.filter(
-            id__in=[run.id for run in repeats]
-        ).update(state="completed")
+        _complete_check(*repeats)
         request = FixRequest.model_validate(first.request)
         nothing = outside_attempt_hold_usd(source_run, request, None)
         # Each repeat read again holds its evals only, not its simulation.
@@ -1507,9 +1504,7 @@ class TestLineage:
         _mapped_eval(source_run)
         first = _attempt(source_run, 1, state=State.RUNNING)
         baseline = _check(first, label="baseline-r1", keys=KEYS, repeat=1)
-        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
-            state="completed"
-        )
+        _complete_check(baseline)
         AgentFixRun.no_workspace_objects.filter(id=first.id).update(
             state=State.NO_IMPROVEMENT
         )
@@ -1525,6 +1520,40 @@ class TestLineage:
 
         assert again.id == baseline.id
 
+    def test_the_hold_and_next_attempt_do_not_reuse_an_errored_baseline(
+        self, source_run, temporal
+    ):
+        _mapped_eval(source_run)
+        first = _attempt(source_run, 1, state=State.RUNNING)
+        baseline = _check(first, label="baseline-r1", keys=KEYS, repeat=1)
+        for execution in _executions(baseline):
+            call = execution.call_execution
+            call.call_metadata = {
+                **(call.call_metadata or {}),
+                "hosted_harness_receipt": {
+                    "scenario_key": execution.source_scenario.scenario_key,
+                    "status": "errored",
+                    "failure": {"domain": "harness", "code": "sealed_without_door"},
+                    "sub_goals": [],
+                },
+            }
+            call.save(update_fields=["call_metadata"])
+        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
+            state="completed"
+        )
+        AgentFixRun.no_workspace_objects.filter(id=first.id).update(
+            state=State.NO_IMPROVEMENT
+        )
+        second = _attempt(source_run, 2, previous=first, state=State.RUNNING)
+        request = FixRequest.model_validate(second.request)
+
+        assert outside_attempt_hold_usd(
+            source_run, request, first
+        ) == outside_attempt_hold_usd(source_run, request, None)
+        assert (
+            _check(second, label="baseline-r1", keys=KEYS, repeat=1).id != baseline.id
+        )
+
     def test_a_claimed_repeat_is_graded_as_the_attempt_read_it_again(
         self, source_run, settings, temporal
     ):
@@ -1536,9 +1565,10 @@ class TestLineage:
             _check(first, label=f"baseline-r{n}", keys=KEYS, repeat=n)
             for n in (1, 2, 3)
         ]
+        _complete_check(*repeats)
         HostedHarnessJob.no_workspace_objects.filter(
             id__in=[run.id for run in repeats]
-        ).update(state="completed", graded_at=timezone.now())
+        ).update(graded_at=timezone.now())
         # The first repeat ran at 2, the later ones at 1; its winner claimed all three.
         _degraded(repeats[1], to=1)
         _degraded(repeats[2], to=1)
@@ -1549,8 +1579,9 @@ class TestLineage:
         # Asked at 1, the first repeat runs again; its winner claims it.
         own = _check(second, label="baseline-r1", keys=KEYS, repeat=1)
         assert own.id != repeats[0].id
+        _complete_check(own)
         HostedHarnessJob.no_workspace_objects.filter(id=own.id).update(
-            state="completed", graded_at=timezone.now()
+            graded_at=timezone.now()
         )
         AgentFixRun.no_workspace_objects.filter(id=second.id).update(
             state=State.NO_IMPROVEMENT
@@ -1576,9 +1607,7 @@ class TestLineage:
         )
         won = _add(first)
         baseline = _check(first, label="baseline-r1")
-        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
-            state="completed"
-        )
+        _complete_check(baseline)
         AgentFixCandidate.no_workspace_objects.filter(id=won.id).update(
             outcome="winner"
         )
