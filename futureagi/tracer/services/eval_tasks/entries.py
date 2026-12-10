@@ -82,6 +82,7 @@ class MaterializeTally:
     """
 
     skipped: int = 0
+    sampled_created: int = 0
 
 
 # Set by ``tallying_materialize`` so a reconcile pass can report its counts
@@ -307,6 +308,14 @@ def materialize_pending(
             if rows:
                 EvalLogger.objects.bulk_create(rows, ignore_conflicts=True)
                 submitted += len(rows)
+                if tally is not None and sampling_metadata is not None:
+                    # Each attempted insert has a fresh UUID. Only the UUIDs
+                    # present on this connection were inserted by this batch.
+                    tally.sampled_created += (
+                        EvalLogger.objects.using("default")
+                        .filter(pk__in=[row.pk for row in rows])
+                        .count()
+                    )
             if target_type == EvalTargetType.TRACE and witnesses_by_trace:
                 _refresh_waiting_trace_witnesses(
                     task,

@@ -720,6 +720,8 @@ def _read_changed_eval_refs(
     ceiling: datetime,
     budget: _ReadBudget,
 ) -> list[tuple[str, str, str]]:
+    from tracer.selectors.eval_tasks.row_resolver import project_eval_config_ids
+
     # Eval results are co-located with CH25 spans, but production may retain
     # the legacy physical table name while writing there directly. Follow the
     # authoritative storage selector rather than assuming the empty v2 table.
@@ -738,14 +740,20 @@ def _read_changed_eval_refs(
         # A row without a landing time is windowed on its own change time.
         arrival_predicate = _cdc_arrival_window_sql(arrival_column, "updated_at")
         bounds = _arrival_window_bounds(floor, ceiling)
-    return _read_relation_refs_paged(
-        analytics,
-        project_id=project_id,
-        table=table,
-        arrival_column=arrival_column,
-        arrival_predicate=arrival_predicate,
-        bounds=bounds,
-        project_predicate="",
+
+    return _read_candidate_batches(
+        project_eval_config_ids(project_id, include_retired=True),
+        lambda configs: _read_relation_refs_paged(
+            analytics,
+            project_id=project_id,
+            table=table,
+            arrival_column=arrival_column,
+            arrival_predicate=arrival_predicate,
+            bounds={**bounds, "relation_config_ids": configs},
+            project_predicate="AND custom_eval_config_id IN %(relation_config_ids)s",
+            budget=budget,
+        ),
+        batch_size=_CANDIDATE_ID_BATCH_SIZE,
         budget=budget,
     )
 
@@ -787,17 +795,15 @@ def _read_relation_refs_paged(
 ) -> list[tuple[str, str, str]]:
     """Page changed refs, mapping every small page through project spans.
 
-    Eval rows have no reliable tracer-project column, so a global arrival page
-    is unavoidable.  Crucially, this never constructs the unbounded FutureSet
-    subqueries that timed out production: each page is <=200 driver-bound refs,
-    is expanded project-locally, and the shared query/deadline cap fails closed
-    if unrelated traffic is too large to prove exhaustion. Score rows are
-    project-scoped before paging via ``tracer_project_id``.
+    Eval configs and score project IDs scope each change stream before LIMIT.
+    Include the reference in the key: revisions of one relation can share a
+    landing timestamp while referring to different rows.
     """
 
     affected: list[tuple[str, str, str]] = []
-    after_order: Any | None = None
-    after_id = ""
+    after = None
+    keys = ("arrival_order", "relation_id", "trace_id", "span_id", "session_id")
+    order_by = ", ".join(keys)
     # An integer key: a bound datetime would lose its microseconds, and a page
     # of rows sharing one second would then never advance.
     order_sql = _arrival_order_sql(arrival_column)
@@ -809,33 +815,25 @@ def _read_relation_refs_paged(
             "nil_uuid": NIL_UUID,
             "relation_page_size": _RELATION_PAGE_SIZE,
         }
-        if after_order is not None:
-            params.update(
-                {"relation_after_order": after_order, "relation_after_id": after_id}
-            )
-            keyset = f"""
-              AND (
-                  {order_sql} > %(relation_after_order)s
-                  OR (
-                      {order_sql} = %(relation_after_order)s
-                      AND toString(id) > %(relation_after_id)s
-                  )
-              )
-            """
+        if after is not None:
+            params["relation_after"] = after
+            keyset = f"WHERE tuple({order_by}) > %(relation_after)s"
         page = _execute(
             analytics,
             f"""
-            SELECT
-                {order_sql} AS arrival_order,
-                toString(id) AS relation_id,
-                ifNull(toString(trace_id), '') AS trace_id,
-                ifNull(toString(observation_span_id), '') AS span_id,
-                ifNull(toString(trace_session_id), '') AS session_id
-            FROM {table}
-            WHERE {arrival_predicate}
-              {project_predicate}
-              {keyset}
-            ORDER BY arrival_order, relation_id
+            SELECT * FROM (
+                SELECT
+                    {order_sql} AS arrival_order,
+                    toString(id) AS relation_id,
+                    ifNull(toString(trace_id), '') AS trace_id,
+                    ifNull(toString(observation_span_id), '') AS span_id,
+                    ifNull(toString(trace_session_id), '') AS session_id
+                FROM {table}
+                WHERE {arrival_predicate}
+                  {project_predicate}
+            )
+            {keyset}
+            ORDER BY {order_by}
             LIMIT %(relation_page_size)s
             """,
             params,
@@ -843,9 +841,8 @@ def _read_relation_refs_paged(
         )
         if not page:
             break
-        last = page[-1]
-        key = (last["arrival_order"], str(last["relation_id"]))
-        if after_order is not None and key <= (after_order, after_id):
+        key = tuple(page[-1][column] for column in keys)
+        if after is not None and key <= after:
             raise ContinuousCandidateReadError(
                 "continuous relation page did not advance"
             )
@@ -869,7 +866,7 @@ def _read_relation_refs_paged(
             ),
             budget=budget,
         )
-        after_order, after_id = key
+        after = key
         if len(page) < _RELATION_PAGE_SIZE:
             break
     return list(dict.fromkeys(affected))

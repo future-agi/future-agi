@@ -1319,13 +1319,9 @@ class TestContinuousPassLog:
 
     def test_no_candidates(self, monkeypatch, project, custom_eval_config):
         task = _continuous_pass_task(project, evals=[custom_eval_config])
-        floor = timezone.now() - timedelta(minutes=10)
+        floor = task.start_time
         proven = timezone.now() - timedelta(minutes=1)
-        _resolve_to(
-            monkeypatch,
-            ResolvedRowSet((), (), False, covered_through=proven, window_floor=floor),
-        )
-        monkeypatch.setattr(reconciler_module, "materialize_pending", _no_materialize)
+        monkeypatch.setattr(reconciler_module.timezone, "now", lambda: proven)
 
         with capture_logs() as logs:
             reconcile(task)
@@ -1344,18 +1340,24 @@ class TestContinuousPassLog:
         )
 
     def test_candidates_without_matches(self, monkeypatch, project, custom_eval_config):
+        from tracer.selectors.eval_tasks import continuous_candidates
+
         task = _continuous_pass_task(project, evals=[custom_eval_config])
-        floor = timezone.now() - timedelta(minutes=10)
-        _resolve_to(
-            monkeypatch,
-            ResolvedRowSet(("changed-a", "changed-b"), (), False, window_floor=floor),
+        now = timezone.now()
+        floor = now - timedelta(minutes=20)
+        midpoint = now - timedelta(minutes=10)
+        EvalTask.objects.filter(pk=task.pk).update(
+            continuous_cursor=floor, filters={"observation_type": ["embedding"]}
         )
-        monkeypatch.setattr(reconciler_module, "materialize_pending", _no_materialize)
+        _make_spans_at(project, 2, floor + timedelta(minutes=1))
+        _make_spans_at(project, 1, midpoint + timedelta(minutes=1))
+        monkeypatch.setattr(continuous_candidates, "_MAX_PUBLIC_CANDIDATES", 2)
+        monkeypatch.setattr(reconciler_module.timezone, "now", lambda: now)
 
         with capture_logs() as logs:
             reconcile(task)
 
-        line = _assert_one_pass_line(
+        _assert_one_pass_line(
             logs,
             task,
             candidates=2,
@@ -1363,9 +1365,10 @@ class TestContinuousPassLog:
             created=0,
             skipped=0,
             window_floor=floor.isoformat(),
+            covered_through=midpoint.isoformat(),
         )
-        # Without a narrower proof ceiling the pass covered its frozen now.
-        assert line["covered_through"] is not None
+        task.refresh_from_db()
+        assert task.continuous_cursor == midpoint - _CONTINUOUS_CURSOR_OVERLAP
 
     def test_task_without_evals_counts_every_match_as_skipped(
         self, monkeypatch, project

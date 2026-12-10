@@ -193,14 +193,32 @@ def _eval_config_ids_for_filters(
     empty project set and preserves positive-false/negative-true semantics.
     """
 
-    needs_eval_membership = any(
-        (item.get("column_id") or item.get("columnId")) == "has_eval"
-        for item in ui_filters
-        if isinstance(item, dict)
-    )
-    if not needs_eval_membership:
-        return None
+    for item in ui_filters:
+        if not isinstance(item, dict):
+            continue
+        if (item.get("column_id") or item.get("columnId")) != "has_eval":
+            continue
+        config = item.get("filter_config") or item.get("filterConfig")
+        if not isinstance(config, dict) or not config:
+            continue
+        # Explicit sources take precedence over native column names in translate().
+        col_type = config.get("col_type") or config.get("colType")
+        if col_type in {
+            "SPAN_ATTRIBUTE",
+            "EVAL_METRIC",
+            "ANNOTATION",
+            "SKILL",
+            "METRIC_FIELD",
+            "metric",
+        } or str(item.get("property_id") or "").startswith("metric_field:"):
+            continue
+        return project_eval_config_ids(project_id)
+    return None
 
+
+def project_eval_config_ids(
+    project_id: str, *, include_retired: bool = False
+) -> tuple[str, ...]:
     from django.db import DatabaseError
 
     from tracer.models.custom_eval_config import CustomEvalConfig
@@ -208,12 +226,16 @@ def _eval_config_ids_for_filters(
     try:
         # Primary: a config created or deleted moments ago changes the fence,
         # and the reconcile pass that consumes it advances the task cursor.
+        # A retired config still owns its result deletions, but cannot
+        # satisfy an active membership predicate.
+        configs = (
+            CustomEvalConfig.all_objects
+            if include_retired
+            else CustomEvalConfig.objects
+        )
         return tuple(
             str(config_id)
-            for config_id in CustomEvalConfig.objects.filter(
-                project_id=project_id,
-                deleted=False,
-            )
+            for config_id in configs.filter(project_id=project_id)
             .using("default")
             .values_list("id", flat=True)
         )
@@ -1796,6 +1818,10 @@ def _build_sample_query(
             "resolved_candidate_spans_table": resolved_source.value,
             "observation_types": observation_types,
         }
+    if resolved_source is not None and row_type != RowType.TRACES:
+        config_ids = _eval_config_ids_for_filters(project_id, ui_filters)
+        if config_ids is not None:
+            id_kwargs["project_eval_config_ids"] = config_ids
     inner_sql, params = builder.build_id_query(
         created_at_floor=created_at_floor,
         created_at_ceiling=created_at_ceiling,
