@@ -1282,6 +1282,60 @@ def test_unified_progress_freezes_authoring_for_saved_reruns(organization, monke
 
 
 @pytest.mark.django_db
+def test_validation_evidence_written_after_the_first_freeze_is_frozen_again(
+    organization, monkeypatch
+):
+    """Manifest and scenarios first, the invariant review later: the snapshot follows it once."""
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="freeze-late-invariants"
+    )
+    attempt = SimpleNamespace(id="attempt-1", job_id=job.id, attempt_number=1)
+    files = {
+        "/work/authoring/contract.json": b'{"modality":"voice"}',
+        "/work/authoring/environment-bundle/environment-plan.json": b'{"runtime":{}}',
+        "/work/authoring/scenarios.json": b'[{"scenario_key":"one"}]',
+        "/work/bundle/manifest.json": b'{"schema_version":"v2"}',
+        "/tmp/authoring-rerun.tar.gz": b"early-authoring",
+    }
+    sandbox = SimpleNamespace(
+        fs=SimpleNamespace(download_file=lambda path, timeout=None: files[path]),
+        process=SimpleNamespace(
+            exec=lambda command, **kwargs: SimpleNamespace(exit_code=0, result="")
+        ),
+    )
+    monkeypatch.setattr(
+        "simulate.services.harness_usage.record_sandbox_runtime",
+        lambda *args, **kwargs: None,
+    )
+
+    def store(stored_job, body, **kwargs):
+        key = f"harness-authoring/{stored_job.organization_id}/{stored_job.id}.tar.gz"
+        payload = dict(stored_job.payload)
+        payload["metadata"] = {**payload["metadata"], "authoring_object_key": key}
+        type(stored_job).no_workspace_objects.filter(id=stored_job.id).update(
+            payload=payload
+        )
+        frozen.append(body)
+        return key
+
+    frozen: list[bytes] = []
+    with patch(
+        "simulate.services.hosted_harness_gateway.store_authoring_archive",
+        side_effect=store,
+    ):
+        HostedHarnessGateway._sync_authoring_progress(attempt, sandbox)
+        HostedHarnessGateway._sync_authoring_progress(attempt, sandbox)
+        assert frozen == [b"early-authoring"]
+
+        files["/work/authoring/source-data-invariants.json"] = b'{"checks":[1]}'
+        files["/tmp/authoring-rerun.tar.gz"] = b"final-authoring"
+        HostedHarnessGateway._sync_authoring_progress(attempt, sandbox)
+        HostedHarnessGateway._sync_authoring_progress(attempt, sandbox)
+
+    assert frozen == [b"early-authoring", b"final-authoring"]
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize(
     ("supports", "freezes"),
     [({"cases": 2, "asked": 3, "written": 2}, True), (None, False)],
