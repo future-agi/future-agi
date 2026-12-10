@@ -15,26 +15,31 @@ from urllib.parse import urlencode
 from django.http import HttpResponse, JsonResponse
 from rest_framework.exceptions import AuthenticationFailed, NotAuthenticated
 from rest_framework.negotiation import BaseContentNegotiation
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import BasePermission, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from simulate.authentication import TrainerApiKeyAuthentication
 from simulate.models import RlSession
+from simulate.selectors import rl_ready
 from simulate.serializers.rl_evaluations import (
     RlEvaluationRequestSerializer,
     RlEvaluationSerializer,
 )
 from simulate.serializers.rl_runs import (
+    RlRunEpisodesQuerySerializer,
     RlRunEpisodesSerializer,
     RlRunRequestSerializer,
     RlRunSerializer,
+    RlRunsQuerySerializer,
+    RlRunsSerializer,
 )
 from simulate.services import rl_evaluations, rl_runs, rl_sessions
 from simulate.services.harness_provider import _usage_limit_response
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.sandbox_relay import request_body
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_serializers import EmptyRequestSerializer
 from tfc.utils.errors import format_validation_error
 
 
@@ -80,9 +85,19 @@ class _ProtocolReply(BaseContentNegotiation):
         return renderers[0], renderers[0].media_type
 
 
+class _HasOrgApiKey(BasePermission):
+    message = (
+        "RL endpoints require API key authentication; "
+        "OAuth and browser-session bearer tokens are not accepted."
+    )
+
+    def has_permission(self, request, view):
+        return getattr(request, "org_api_key", None) is not None
+
+
 class _TrainerView(APIView):
     authentication_classes = [TrainerApiKeyAuthentication]
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, _HasOrgApiKey]
     content_negotiation_class = _ProtocolReply
 
     def handle_exception(self, exc):
@@ -270,7 +285,16 @@ def _run_refused(errors: dict) -> Response:
 
 
 class RunsView(_TrainerView):
-    """Start a train-split run whose agent calls the trainer's model; the split is not a field."""
+    """List or start train-split runs whose agent calls the trainer's model; the split is not a field."""
+
+    @validated_request(
+        query_serializer=RlRunsQuerySerializer,
+        responses={200: RlRunsSerializer},
+        validation_error_response=_run_refused,
+    )
+    def get(self, request):
+        env_name = request.validated_query_data.get("env_name") or None
+        return Response({"runs": rl_runs.runs_of(request, env_name)})
 
     @validated_request(
         RlRunRequestSerializer,
@@ -287,11 +311,40 @@ class RunsView(_TrainerView):
         return Response(rl_runs.run_view(run), status=201 if created else 200)
 
 
+class RunCancelView(_TrainerView):
+    """Cancel a live path-B run; idempotent if already cancelling or terminal."""
+
+    @validated_request(
+        request_serializer=EmptyRequestSerializer,
+        responses={200: RlRunSerializer},
+    )
+    def post(self, request, run_id):
+        run = rl_runs.cancel_run(rl_runs.run_of(request, run_id))
+        return Response(rl_runs.run_view(run))
+
+
 class RunEpisodesView(_TrainerView):
-    @validated_request(responses={200: RlRunEpisodesSerializer})
+    @validated_request(
+        query_serializer=RlRunEpisodesQuerySerializer,
+        responses={200: RlRunEpisodesSerializer},
+        validation_error_response=_run_refused,
+    )
     def get(self, request, run_id):
         run = rl_runs.run_of(request, run_id)
-        return Response({**rl_runs.run_view(run), "episodes": rl_runs.episodes(run)})
+        query = request.validated_query_data
+        page = rl_runs.episodes_page(
+            run,
+            finished=query.get("finished"),
+            limit=query.get("limit"),
+            offset=query.get("offset", 0),
+            include_tool_calls=query.get("include_tool_calls", False),
+        )
+        return Response(
+            {
+                **rl_runs.run_view(run),
+                **page,
+            }
+        )
 
 
 # --- score a checkpoint on the test split, blind ------------------------------------------
@@ -439,27 +492,12 @@ class ReadyRlAccessView(_RlAccessScreenView):
     trainer uses, and this organization's sessions on it."""
 
     def get(self, request, suite_release_id):
-        suite = next(
-            (
-                suite
-                for suite in rl_sessions.ready_suites()
-                if suite.id == suite_release_id
-            ),
-            None,
-        )
-        if suite is None:
+        found = rl_ready.ready_access_release(request, suite_release_id)
+        if found is None:
             raise _environment_not_found()
+        suite, sessions = found
         playable = rl_sessions.Playable.of_release(suite)
         splits = list(playable.roster.values())
-        sessions = rl_sessions.rl_scope(
-            request,
-            RlSession.no_workspace_objects.filter(
-                suite_release=suite,
-                locked_version__isnull=True,
-                test_evaluation__isnull=True,
-            ),
-            "locked_version__environment_id",
-        ).exclude(task="", state__in=(RlSession.State.CLOSED, RlSession.State.EXPIRED))
         rows = []
         for session in sessions.order_by("-created_at")[:50]:
             row = rl_sessions.session_view(session)

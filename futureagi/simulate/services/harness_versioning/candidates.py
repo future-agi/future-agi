@@ -210,7 +210,10 @@ def validate_drafts(
         # A pairing that can be validated pins an agent version.
         if not validation_available(locked) or locked.agent_version_id is None:
             return UNAVAILABLE, False
+        from simulate.services.hosted_harness import refuse_ungradable_suite_version
+
         versions = create_candidates(locked, opened, reviewed, user=user)
+        refuse_ungradable_suite_version(versions["suite"], versions["environment"])
         started = validation.start_validation(
             locked,
             AgentVersion.no_workspace_objects.get(id=locked.agent_version_id),

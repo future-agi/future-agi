@@ -6,11 +6,13 @@ import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { recordRequests, seedProject } from './hub-seed';
 
-// This flow needs a frontend built with VITE_INSIGHTS_HUB=on and VITE_TOPICS_TAB=on, so the
-// hub exists with its Topics tab and a project opens on Topics. Each flag reaches Vite only
-// through a frontend/Dockerfile ARG fed by docker-bake.hcl, e2e-ci.yml, bin/e2e and
-// bin/lib/build-local.sh. Without VITE_TOPICS_TAB, topicsTabFlag.js falls back to PostHog
-// (off here): no ⓘ, no Topics default tab, no T shortcut, and every /topics stage below fails.
+// This flow needs a frontend running with VITE_INSIGHTS_HUB=on and VITE_TOPICS_TAB=on, so the
+// hub exists with its Topics tab and a project opens on Topics. The ordinary legs pass both at
+// container start (e2e-ci.yml job env -> docker-compose.e2e.yml and
+// docker-compose.standalone-e2e.yml -> frontend/docker-entrypoint.sh writing /config.js); local
+// bin/e2e builds also bake them in. Without VITE_TOPICS_TAB, topicsTabFlag.js falls back to
+// PostHog (off here): no ⓘ, no Topics default tab, no T shortcut, and every /topics stage below
+// fails.
 // The isolated stack has no Enterprise licence: Instant eval and Insights are denied with
 // LICENSE_MISSING (OBS-E2E-053, OBS-E2E-058), so each hub tab shows the same upgrade page its
 // Observe route shows (Topics reads Insights, so it shows the Insights one). That is what proves

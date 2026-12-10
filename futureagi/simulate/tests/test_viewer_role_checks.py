@@ -48,6 +48,8 @@ VIEWER_REFUSALS = [
     ),
     ("post", f"{JOBS}secret-values/", "add or change secrets"),
     ("post", f"{JOBS}secret-files/", "add or change secrets"),
+    ("post", f"{JOBS}bundles/", "upload an environment bundle"),
+    ("post", f"{ENVIRONMENT}secrets/compare/", "compare secrets"),
     ("post", JOBS, "create an environment"),
     ("post", "/simulate/api/harness-environment-designs/", "create environment design"),
     (
@@ -205,6 +207,11 @@ VIEWER_REFUSALS = [
         "post",
         f"/simulate/api/harness-image-worlds/{ID}/review/",
         "review a container image world",
+    ),
+    (
+        "post",
+        f"/simulate/api/harness-image-worlds/{ID}/build/",
+        "build a container image world",
     ),
     (
         "post",

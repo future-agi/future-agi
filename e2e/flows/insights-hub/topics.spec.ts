@@ -3,9 +3,10 @@ import { test, expect } from '../../lib/fixtures';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { recordRequests, seedProject } from './hub-seed';
 
-// The Topics tab is behind a second flag, topicsTab. The E2E frontend is built with
-// VITE_INSIGHTS_HUB=on and VITE_TOPICS_TAB=on (e2e-ci.yml, docker-bake.hcl), so the
-// hub shows Topics first. The isolated stack has no Enterprise licence and Topics
+// The Topics tab is behind a second flag, topicsTab. The E2E frontend runs with
+// VITE_INSIGHTS_HUB=on and VITE_TOPICS_TAB=on, passed at container start (e2e-ci.yml job env ->
+// docker-compose.e2e.yml / docker-compose.standalone-e2e.yml -> frontend/docker-entrypoint.sh),
+// so the hub shows Topics first. The isolated stack has no Enterprise licence and Topics
 // reads Insights reports, so the Topics pages sit behind the Insights upgrade page
 // (as INSIGHTSHUB-E2E-001 reads the Reports tab): this flow proves the Topics routes,
 // tab row and gate, not the topic list, which Vitest covers. The flag-off fallbacks

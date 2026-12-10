@@ -673,14 +673,12 @@ class TestContinuousReclassification:
     table: legacy NULL hashes and out-of-scope completed rows carrying an old
     hash can never be re-stamped and used to latch the trigger permanently."""
 
-    def _continuous_with_entries(self, project, custom_eval_config):
-        _make_spans(project, 3)
-        task = _task(project, evals=[custom_eval_config])
-        reconcile(task)
-        _mark(task, EvalEntryStatus.COMPLETED)
-        EvalTask.objects.filter(id=task.id).update(
-            run_type=RunType.CONTINUOUS, continuous_cursor=timezone.now()
-        )
+    def _continuous_task(self, project, custom_eval_config, *, stamped=False):
+        task = _task(project, evals=[custom_eval_config], run_type=RunType.CONTINUOUS)
+        fields = {"continuous_cursor": task.created_at}
+        if stamped:
+            fields["reclassified_evals_revision"] = _evals_revision(task)
+        EvalTask.objects.filter(id=task.id).update(**fields)
         task.refresh_from_db()
         return task
 
@@ -690,7 +688,7 @@ class TestContinuousReclassification:
         # Rollout / first-cursor case: nothing is known to have changed, so no
         # surprise full pass (which would re-admit pre-cursor history); the
         # current eval set becomes the baseline the next edit is compared to.
-        task = self._continuous_with_entries(project, custom_eval_config)
+        task = self._continuous_task(project, custom_eval_config)
         assert task.reclassified_evals_revision is None
         assert _continuous_requires_full_reclassification(task) is False
         task.refresh_from_db()
@@ -699,35 +697,34 @@ class TestContinuousReclassification:
     def test_stamped_revision_suppresses_full_pass_despite_stale_rows(
         self, project, custom_eval_config
     ):
-        task = self._continuous_with_entries(project, custom_eval_config)
-        # Legacy NULL hashes and an out-of-scope stale hash both present.
-        first = _live(task).order_by("id").first()
-        _live(task, id=first.id).update(config_hash=None)
-        _live(task).exclude(id=first.id).update(config_hash="stale-hash")
-        EvalTask.objects.filter(id=task.id).update(
-            reclassified_evals_revision=_evals_revision(task)
-        )
-        task.refresh_from_db()
+        task = self._continuous_task(project, custom_eval_config, stamped=True)
+        for config_hash in (None, "stale-hash"):
+            EvalLogger.objects.create(
+                eval_task_id=str(task.id),
+                custom_eval_config=custom_eval_config,
+                observation_span_id=uuid.uuid4().hex,
+                trace_id=uuid.uuid4(),
+                status=EvalEntryStatus.COMPLETED,
+                config_hash=config_hash,
+            )
         assert _continuous_requires_full_reclassification(task) is False
 
     def test_eval_config_edit_changes_revision_and_forces_full_pass(
         self, project, custom_eval_config
     ):
-        task = self._continuous_with_entries(project, custom_eval_config)
-        EvalTask.objects.filter(id=task.id).update(
-            reclassified_evals_revision=_evals_revision(task)
-        )
-        task.refresh_from_db()
+        task = self._continuous_task(project, custom_eval_config, stamped=True)
+        assert not _live(task).exists()
+        assert _continuous_requires_full_reclassification(task) is False
         CustomEvalConfig.objects.filter(id=custom_eval_config.id).update(
             config={"threshold": 0.9}
         )
-        task = EvalTask.objects.get(id=task.id)
+        task.refresh_from_db()
         assert _continuous_requires_full_reclassification(task) is True
 
     def test_full_state_pass_stamps_revision_but_delta_does_not(
         self, project, custom_eval_config
     ):
-        task = self._continuous_with_entries(project, custom_eval_config)
+        task = self._continuous_task(project, custom_eval_config)
         now = timezone.now()
         _apply_resolved(task, resolved=ResolvedRowSet((), (), False), now=now)
         task.refresh_from_db()

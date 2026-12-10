@@ -9,8 +9,11 @@ import { isTopicsTabEnabled, useTopicsTabEnabled } from "./topicsTabFlag";
 // topicsTab flags on too: without the Topics pages there is nothing to explore.
 //
 // The flag is OFF unless one of these turns it on:
-//   1. the build sets VITE_TOPICS_EXPLORE=on (or true/1), for self-hosted
-//      installs and the E2E stack, where PostHog is not initialised;
+//   1. the container environment (window.__FUTURE_AGI_CONFIG__.VITE_TOPICS_EXPLORE,
+//      written by frontend/docker-entrypoint.sh) or build sets
+//      VITE_TOPICS_EXPLORE=on (or true/1). A non-empty runtime value overrides
+//      the build setting. Self-hosted installs and the E2E stack use this,
+//      because PostHog is not initialised there;
 //   2. the PostHog feature flag `topicsExplore` is on, which the hosted app
 //      can target per organization through the `organization` group.
 // Tests use `setTopicsExploreOverride(true | false | null)`.
@@ -27,10 +30,18 @@ const ON_VALUES = new Set(["on", "true", "1"]);
 let override = null;
 const listeners = new Set();
 
-function buildSetting() {
+function configuredSetting() {
   try {
-    const value = import.meta.env.VITE_TOPICS_EXPLORE;
-    return ON_VALUES.has(String(value ?? "").trim().toLowerCase());
+    const runtime =
+      typeof window !== "undefined" ? window.__FUTURE_AGI_CONFIG__ : undefined;
+    const runtimeValue = String(runtime?.VITE_TOPICS_EXPLORE ?? "").trim();
+    const value =
+      runtimeValue !== "" ? runtimeValue : import.meta.env.VITE_TOPICS_EXPLORE;
+    return ON_VALUES.has(
+      String(value ?? "")
+        .trim()
+        .toLowerCase(),
+    );
   } catch {
     return false;
   }
@@ -58,7 +69,7 @@ function hasOrganizationGroup() {
 // `fresh` marks a read made on that answer.
 function ownSetting(fresh = false) {
   if (override !== null) return override;
-  if (buildSetting()) return true;
+  if (configuredSetting()) return true;
   if (!fresh && organizationFlagsPending()) return false;
   try {
     return Boolean(
@@ -76,7 +87,7 @@ export function isTopicsExploreEnabled() {
 
 // Off is final unless PostHog is running and may still turn the flag on.
 function answerIsFinal() {
-  return override !== null || buildSetting() || !posthogLoaded();
+  return override !== null || configuredSetting() || !posthogLoaded();
 }
 
 /** Test and preview seam. `null` restores the real setting. */
@@ -158,9 +169,9 @@ function useOwnFlag() {
  * `{ enabled, ready }` for the explore views: enabled only when the hub,
  * topicsTab and this flag are all on. Once the hub has answered, it is ready
  * as soon as one of the three is known to be off. topicsTab has no waiting
- * state of its own, and a hub turned on by the build does not wait for
- * PostHog, so a topicsTab that reads off counts only once this organization's
- * flags are known.
+ * state of its own, and a hub turned on by runtime config or the build does
+ * not wait for PostHog, so a topicsTab that reads off counts only once this
+ * organization's flags are known.
  */
 export function useTopicsExploreFlag() {
   const hub = useInsightsHubFlag();

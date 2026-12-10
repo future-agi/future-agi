@@ -66,6 +66,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  delete window.__FUTURE_AGI_CONFIG__;
   setInsightsHubOverride(null);
   setTopicsTabOverride(null);
   setTopicsExploreOverride(null);
@@ -112,6 +113,55 @@ describe("topicsExplore flag", () => {
     parentsOn();
     vi.stubEnv("VITE_TOPICS_EXPLORE", value);
     expect(isTopicsExploreEnabled()).toBe(false);
+  });
+
+  it.each(["on", "true", "1", " ON "])(
+    "turns on from runtime config %j even when the build sets off",
+    (value) => {
+      parentsOn();
+      vi.stubEnv("VITE_TOPICS_EXPLORE", "off");
+      window.__FUTURE_AGI_CONFIG__ = { VITE_TOPICS_EXPLORE: value };
+      expect(isTopicsExploreEnabled()).toBe(true);
+    },
+  );
+
+  it.each(["off", "false", "0", "no"])(
+    "lets non-empty falsy runtime config %j override a build-time on",
+    (value) => {
+      parentsOn();
+      vi.stubEnv("VITE_TOPICS_EXPLORE", "on");
+      window.__FUTURE_AGI_CONFIG__ = { VITE_TOPICS_EXPLORE: value };
+      expect(isTopicsExploreEnabled()).toBe(false);
+    },
+  );
+
+  it.each(["", "   ", undefined, null])(
+    "falls back to the build setting when runtime config is %j",
+    (value) => {
+      // docker-entrypoint.sh writes "" for a variable that is not set.
+      parentsOn();
+      vi.stubEnv("VITE_TOPICS_EXPLORE", "on");
+      window.__FUTURE_AGI_CONFIG__ = { VITE_TOPICS_EXPLORE: value };
+      expect(isTopicsExploreEnabled()).toBe(true);
+    },
+  );
+
+  it("lets the override win over runtime config and null restore it", () => {
+    parentsOn();
+    window.__FUTURE_AGI_CONFIG__ = { VITE_TOPICS_EXPLORE: "on" };
+    setTopicsExploreOverride(false);
+    expect(isTopicsExploreEnabled()).toBe(false);
+    setTopicsExploreOverride(null);
+    expect(isTopicsExploreEnabled()).toBe(true);
+  });
+
+  it("is on when runtime config turns all three flags on", () => {
+    window.__FUTURE_AGI_CONFIG__ = {
+      VITE_INSIGHTS_HUB: "on",
+      VITE_TOPICS_TAB: "on",
+      VITE_TOPICS_EXPLORE: "on",
+    };
+    expect(isTopicsExploreEnabled()).toBe(true);
   });
 
   it("follows the PostHog flags once PostHog is running", () => {
@@ -201,6 +251,17 @@ describe("useTopicsExploreFlag", () => {
     setTopicsExploreOverride(true);
     const { result } = renderHook(() => useTopicsExploreFlag());
     expect(result.current).toEqual({ enabled: false, ready: true });
+  });
+
+  it("is on and ready at once when runtime config turns all three flags on", () => {
+    ph.__loaded = true;
+    window.__FUTURE_AGI_CONFIG__ = {
+      VITE_INSIGHTS_HUB: "on",
+      VITE_TOPICS_TAB: "on",
+      VITE_TOPICS_EXPLORE: "on",
+    };
+    const { result } = renderHook(() => useTopicsExploreFlag());
+    expect(result.current).toEqual({ enabled: true, ready: true });
   });
 
   it("follows the override after it mounts", () => {

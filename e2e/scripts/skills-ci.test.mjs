@@ -72,66 +72,68 @@ test("cohort-only and ordinary-only steps stay where they belong", () => {
   ]) {
     assert.ok(cohort.includes(name), name);
   }
-  // The cohorts build the frontend with the Skills trace UI through the shared bake step: only
-  // their job env sets VITE_SKILL_TRACES, which docker-bake.hcl passes to the frontend build.
-  // The ordinary leg keeps the production default (frontend/Dockerfile: ARG VITE_SKILL_TRACES=off).
+  // Every E2E job builds the single default frontend image and toggles UI flags
+  // at container start through compose + frontend/docker-entrypoint.sh.
   for (const id of ["skills", "campaign-executor"])
     assert.equal(jobs[id].env.VITE_SKILL_TRACES, "on", id);
-  for (const id of ["e2e", "report"])
+  for (const id of ["e2e", "report", "error-feed"])
     assert.equal(jobs[id].env?.VITE_SKILL_TRACES, undefined, id);
+  assert.equal(jobs.e2e.env.VITE_INSIGHTS_HUB, "on");
+  for (const id of ["skills", "campaign-executor", "report", "error-feed"])
+    assert.equal(jobs[id].env?.VITE_INSIGHTS_HUB, undefined, id);
+  // The Topics tab and its explore views follow the same path. The explore
+  // views need the tab, so both flags are pinned together.
+  const TOPICS_FLAGS = ["VITE_TOPICS_TAB", "VITE_TOPICS_EXPLORE"];
+  for (const flag of TOPICS_FLAGS) {
+    assert.equal(jobs.e2e.env[flag], "on", flag);
+    for (const id of ["skills", "campaign-executor", "report", "error-feed"])
+      assert.equal(jobs[id].env?.[flag], undefined, `${id} ${flag}`);
+  }
+
+  const errorFeedBake = jobs["error-feed"].steps.find(
+    (step) => step.name === "Build the five profile images from the tested commit",
+  );
+  assert.doesNotMatch(errorFeedBake.run, /frontend\.args\./);
+
   const hcl = readFileSync(
     new URL("../stack/docker-bake.hcl", import.meta.url),
     "utf8",
   );
-  assert.match(hcl, /^variable "VITE_SKILL_TRACES" \{\n {2}default = ""\n\}$/m);
+  assert.doesNotMatch(hcl, /^variable "VITE_SKILL_TRACES"/m);
+  assert.doesNotMatch(hcl, /^variable "VITE_INSIGHTS_HUB"/m);
+  for (const flag of TOPICS_FLAGS)
+    assert.doesNotMatch(hcl, new RegExp(`^variable "${flag}"`, "m"), flag);
   const frontend = hcl.match(/^target "frontend" \{([\s\S]*?)^\}/m)[1];
+  assert.doesNotMatch(frontend, /\bargs\s*=/);
   assert.match(
     frontend,
-    /VITE_SKILL_TRACES += VITE_SKILL_TRACES != "" \? VITE_SKILL_TRACES : null/,
+    /cache-from\s*=\s*\["type=registry,ref=\$\{CACHE_REPO\}:frontend"\]/,
   );
-  // The ordinary leg builds the frontend with the Insights hub through the same bake step, so
-  // the hub flows run there. The cohorts and the report job leave it unset (Dockerfile default off).
-  assert.equal(jobs.e2e.env.VITE_INSIGHTS_HUB, "on");
-  for (const id of ["skills", "campaign-executor", "report"])
-    assert.equal(jobs[id].env?.VITE_INSIGHTS_HUB, undefined, id);
-  assert.match(hcl, /^variable "VITE_INSIGHTS_HUB" \{\n {2}default = ""\n\}$/m);
-  assert.match(
-    frontend,
-    /VITE_INSIGHTS_HUB += VITE_INSIGHTS_HUB != "" \? VITE_INSIGHTS_HUB : null/,
-  );
-  // The Topics tab and its explore views follow the same path: on for the ordinary leg, unset
-  // elsewhere. The explore views need the tab, so both flags are pinned together.
-  for (const flag of ["VITE_TOPICS_TAB", "VITE_TOPICS_EXPLORE"]) {
-    assert.equal(jobs.e2e.env[flag], "on", flag);
-    for (const id of ["skills", "campaign-executor", "report"])
-      assert.equal(jobs[id].env?.[flag], undefined, `${id} ${flag}`);
-    assert.match(
-      hcl,
-      new RegExp(`^variable "${flag}" \\{\\n {2}default = ""\\n\\}$`, "m"),
-    );
-    assert.match(
-      frontend,
-      new RegExp(`${flag} += ${flag} != "" \\? ${flag} : null`),
-    );
+
+  for (const [file, service] of [
+    ["../stack/docker-compose.e2e.yml", "frontend"],
+    ["../stack/docker-compose.standalone-e2e.yml", "app"],
+  ]) {
+    const compose = parse(readFileSync(new URL(file, import.meta.url), "utf8"), {
+      logLevel: "silent",
+    });
+    const env = compose.services[service].environment;
+    assert.equal(env.VITE_INSIGHTS_HUB, "${VITE_INSIGHTS_HUB:-}", file);
+    assert.equal(env.VITE_SKILL_TRACES, "${VITE_SKILL_TRACES:-}", file);
+    for (const flag of TOPICS_FLAGS)
+      assert.equal(env[flag], `\${${flag}:-}`, `${file} ${flag}`);
   }
-  // Production builds keep every hub flag off: the frontend build stage declares the defaults.
-  const dockerfile = readFileSync(
-    new URL("../../frontend/Dockerfile", import.meta.url),
+  const entrypoint = readFileSync(
+    new URL("../../frontend/docker-entrypoint.sh", import.meta.url),
     "utf8",
   );
-  for (const flag of [
-    "VITE_INSIGHTS_HUB",
-    "VITE_TOPICS_TAB",
-    "VITE_TOPICS_EXPLORE",
-  ]) {
-    assert.match(dockerfile, new RegExp(`^ARG ${flag}=off$`, "m"), flag);
-  }
-  // The hub build's bundle layer is cached under its own tag, so :frontend keeps the Dockerfile defaults
-  // that release-images.yml and standalone-ci.yml read.
-  assert.match(
-    frontend,
-    /VITE_INSIGHTS_HUB == "on" \? \["type=registry,ref=\$\{CACHE_REPO\}:frontend-insights-hub"\] : \[\]/,
-  );
+  assert.match(entrypoint, /^VITE_INSIGHTS_HUB$/m);
+  assert.match(entrypoint, /^VITE_SKILL_TRACES$/m);
+  for (const flag of TOPICS_FLAGS)
+    assert.match(entrypoint, new RegExp(`^${flag}$`, "m"), flag);
+
+  // One shared :frontend cache row serves release-images.yml, standalone-ci.yml,
+  // and every E2E leg.
   const cacheRows = parse(
     readFileSync(
       new URL("../../.github/workflows/e2e-cache.yml", import.meta.url),
@@ -139,10 +141,9 @@ test("cohort-only and ordinary-only steps stay where they belong", () => {
     ),
   ).jobs.publish.strategy.matrix.include;
   assert.equal(cacheRows.find((row) => row.tag === "frontend").args, undefined);
-  // The flag-on tag is warmed with every flag the ordinary leg sets, so its bundle layer matches.
   assert.equal(
-    cacheRows.find((row) => row.tag === "frontend-insights-hub").args,
-    "VITE_INSIGHTS_HUB=on\nVITE_TOPICS_TAB=on\nVITE_TOPICS_EXPLORE=on",
+    cacheRows.find((row) => row.tag === "frontend-insights-hub"),
+    undefined,
   );
   assert.ok(
     !cohort.some(

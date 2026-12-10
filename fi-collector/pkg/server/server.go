@@ -765,7 +765,7 @@ func (s *Server) handleHTTPTraces(w http.ResponseWriter, r *http.Request) {
 
 	// Refusals that need none of the body come before any of it is read.
 	if check, ok := s.checkUsage(r.Context()); !ok {
-		s.rejectHTTP(w, ct, quotaRejection(check.Reason))
+		s.rejectHTTP(w, ct, usageRejection(check))
 		return
 	}
 	if s.heap.overLimit(time.Now()) {

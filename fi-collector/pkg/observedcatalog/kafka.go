@@ -8,12 +8,14 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"net"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
+	"github.com/twmb/franz-go/pkg/kmsg"
 )
 
 type Publisher interface {
@@ -121,7 +123,7 @@ func (p *Producer) Close() {
 // RecordSource is the ordinary manual-commit seam, also used by fault tests.
 type RecordSource interface {
 	PollRecords(context.Context, int) kgo.Fetches
-	CommitRecords(context.Context, ...*kgo.Record) error
+	CommitOffsetsSync(context.Context, map[string]map[int32]kgo.EpochOffset, func(*kgo.Client, *kmsg.OffsetCommitRequest, *kmsg.OffsetCommitResponse, error))
 	AllowRebalance()
 	CloseAllowingRebalance()
 }
@@ -132,13 +134,23 @@ type Consumer struct {
 	cfg    KafkaConfig
 	// joined is set once the current source completes a group assignment.
 	joined *atomic.Bool
-	// Fault tests replace these; zero values select the production client
-	// and the two-hour retry window.
+	// Zero values select the Kafka client and the default retry and work budgets.
 	newSource    func(cfg KafkaConfig, onJoined func()) (RecordSource, error)
 	retryCeiling time.Duration
+	workBudget   time.Duration
+	pollLimit    int // retained across group rejoins
+
+	processedRecords uint64
+	committedBatches uint64
+	committedOffsets map[int32]int64 // last confirmed next offset per partition in this reporting interval
 }
 
-const defaultRetryCeiling = 2 * time.Hour
+const (
+	defaultRetryCeiling      = 2 * time.Hour
+	consumerProgressInterval = 100
+	// A poll holds at most 16 MiB of valid record values before sink batching.
+	maxPollRecords = 32
+)
 
 // errRecoveryPoll means a poll after a rejoin reached the end of the retry
 // window without returning a record or a dependency error.
@@ -176,8 +188,8 @@ func (c *Consumer) openSource() error {
 }
 
 func newRecordSource(cfg KafkaConfig, onJoined func()) (RecordSource, error) {
-	// One record performs at most two 30-second sink requests and a
-	// 30-second commit. Leave another 30 seconds for rebalance headroom.
+	// Writes in a poll share a 60-second deadline. The final commit has its
+	// own 30-second budget, leaving headroom for the rebalance.
 	// Assignment callbacks also run for an empty assignment.
 	client, err := kgo.NewClient(kgo.SeedBrokers(cfg.Brokers...), kgo.ClientID(cfg.ClientID), kgo.ConsumeTopics(cfg.Topic), kgo.ConsumerGroup(cfg.Group), kgo.DisableAutoCommit(), kgo.BlockRebalanceOnPoll(), kgo.ConsumeStartOffset(kgo.NewOffset().AtStart()), kgo.ConsumeResetOffset(kgo.NoResetOffset()), kgo.FetchMaxBytes(4*MaxRecordBytes), kgo.FetchMaxPartitionBytes(MaxRecordBytes+1024), kgo.MaxConcurrentFetches(1), kgo.BrokerMaxReadBytes(8*MaxRecordBytes), kgo.RebalanceTimeout(2*time.Minute),
 		kgo.OnPartitionsAssigned(func(context.Context, *kgo.Client, map[string][]int32) { onJoined() }))
@@ -194,8 +206,12 @@ func (c *Consumer) processOnce(ctx context.Context) error { return c.processWith
 // only the wait for a record; a fetched record is written and committed under
 // ctx and the per-request timeouts, so the poll deadline never interrupts it.
 // errRecoveryPoll is returned only when pollCtx ended with nothing fetched.
-func (c *Consumer) processWithin(ctx, pollCtx context.Context) error {
-	fetches := c.source.PollRecords(pollCtx, 1)
+func (c *Consumer) processWithin(ctx, pollCtx context.Context) (err error) {
+	limit := c.pollLimit
+	if limit == 0 {
+		limit = maxPollRecords
+	}
+	fetches := c.source.PollRecords(pollCtx, limit)
 	defer c.source.AllowRebalance()
 	records := fetches.Records()
 	if len(records) == 0 && ctx.Err() == nil && pollCtx.Err() != nil {
@@ -209,43 +225,167 @@ func (c *Consumer) processWithin(ctx, pollCtx context.Context) error {
 	if len(records) == 0 {
 		return ctx.Err()
 	}
-	if len(records) > 1 {
+	if len(records) > limit {
 		return errors.New("observedcatalog: poll exceeded record bound")
 	}
-	// Validate the entire fetched batch before any writes.
-	batches := make([]Batch, 0, len(records))
-	for _, record := range records {
-		if record.Topic != c.cfg.Topic || record.Offset < 0 || record.Partition < 0 {
-			return errors.New("observedcatalog: invalid Kafka coordinates")
-		}
-		batch, err := Decode(record.Value)
-		if err != nil {
-			return fmt.Errorf("observedcatalog: poison record partition=%d offset=%d: %w", record.Partition, record.Offset, err)
-		}
-		batches = append(batches, batch)
-	}
-	// The Kafka timeout is not a shared budget for ClickHouse plus commit.
-	// A decoded record fits one sink chunk (keys then values); each request
-	// is independently bounded by ClickHouseConfig.Timeout <= 30 seconds.
-	work, cancel := context.WithTimeout(ctx, 2*maxClickHouseRequestTimeout)
-	for _, batch := range batches {
-		if err := c.sink.Insert(work, batch); err != nil {
-			cancel()
-			return err
-		}
-	}
-	err := work.Err()
-	cancel()
+	batches, err := decodeConsumerBatches(c.cfg.Topic, records)
 	if err != nil {
 		return err
 	}
-	commit, stop := context.WithTimeout(ctx, c.cfg.Timeout)
-	defer stop()
-	return kafkaFailure(c.source.CommitRecords(commit, records...))
+	budget := c.workBudget
+	if budget == 0 {
+		budget = 2 * maxClickHouseRequestTimeout
+	}
+	start := time.Now()
+	workDeadline := start.Add(budget)
+	work, cancel := context.WithDeadline(ctx, workDeadline)
+	defer func() {
+		// A quorum write can run out of whole milliseconds before work expires.
+		// A shorter per-table deadline does not constrain the poll size.
+		var quorum insufficientQuorumBudget
+		if ctx.Err() == nil && (work.Err() == context.DeadlineExceeded ||
+			errors.As(err, &quorum) && quorum.deadline.Equal(workDeadline)) {
+			c.pollLimit = max(1, len(records)/2)
+		}
+		cancel()
+	}()
+	for _, batch := range batches {
+		// If an earlier commit consumed the remaining write budget, rejoin
+		// at the committed prefix rather than holding up a rebalance.
+		if err := work.Err(); err != nil {
+			return transientFailure{err}
+		}
+		if err := c.sink.Insert(work, batch.rows); err != nil {
+			if work.Err() == context.DeadlineExceeded && errors.Is(err, context.DeadlineExceeded) {
+				return transientFailure{err}
+			}
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := c.commitBatch(ctx, batch); err != nil {
+			return err
+		}
+	}
+	// Grow only when a full poll finished with headroom for more work.
+	if len(records) == limit && time.Since(start) < budget/2 {
+		c.pollLimit = min(limit+1, maxPollRecords)
+	}
+	return nil
 }
 
-// Only dependency failures marked at the I/O boundary are retried. Decode,
-// configuration, authorization and offset-reset errors remain terminal.
+type consumerBatch struct {
+	rows    Batch
+	bytes   int
+	offsets map[int32]kgo.EpochOffset
+	counts  map[int32]uint64
+}
+
+// Validate the whole poll before any write. Keep records intact and in fetch
+// order; summing canonical envelope sizes conservatively bounds the combined
+// rows, even when Kafka delivers compressed records in a single fetch.
+func decodeConsumerBatches(topic string, records []*kgo.Record) ([]consumerBatch, error) {
+	var batches []consumerBatch
+	var batch *consumerBatch
+	for _, record := range records {
+		if record == nil || record.Topic != topic || record.Offset < 0 || record.Partition < 0 {
+			return nil, errors.New("observedcatalog: invalid Kafka coordinates")
+		}
+		rows, err := Decode(record.Value)
+		if err != nil {
+			return nil, fmt.Errorf("observedcatalog: poison record partition=%d offset=%d: %w", record.Partition, record.Offset, err)
+		}
+		if batch == nil || batch.bytes+len(record.Value) > MaxRecordBytes ||
+			len(batch.rows.Keys)+len(batch.rows.Values)+len(rows.Keys)+len(rows.Values) > MaxRecordRows {
+			batches = append(batches, consumerBatch{
+				rows:    rows,
+				offsets: make(map[int32]kgo.EpochOffset),
+				counts:  make(map[int32]uint64),
+			})
+			batch = &batches[len(batches)-1]
+		} else {
+			batch.rows.Keys = append(batch.rows.Keys, rows.Keys...)
+			batch.rows.Values = append(batch.rows.Values, rows.Values...)
+		}
+		batch.bytes += len(record.Value)
+		batch.counts[record.Partition]++
+		if next := record.Offset + 1; next > batch.offsets[record.Partition].Offset {
+			batch.offsets[record.Partition] = kgo.EpochOffset{Epoch: record.LeaderEpoch, Offset: next}
+		}
+	}
+	return batches, nil
+}
+
+var errUnconfirmedPartition = transientFailure{errors.New("observedcatalog: partition commit not confirmed")}
+
+func (c *Consumer) commitBatch(ctx context.Context, batch consumerBatch) error {
+	commit, stop := context.WithTimeout(ctx, c.cfg.Timeout)
+	defer stop()
+	offsets := map[string]map[int32]kgo.EpochOffset{c.cfg.Topic: batch.offsets}
+	var response *kmsg.OffsetCommitResponse
+	var failure error
+	c.source.CommitOffsetsSync(commit, offsets, func(_ *kgo.Client, _ *kmsg.OffsetCommitRequest, resp *kmsg.OffsetCommitResponse, err error) {
+		response, failure = resp, err
+	})
+	if failure != nil {
+		return kafkaFailure(failure)
+	}
+
+	// Only a unique success for a requested partition confirms its records.
+	results := make(map[int32]error, len(batch.offsets))
+	if response != nil {
+		for _, topic := range response.Topics {
+			if topic.Topic != c.cfg.Topic {
+				continue
+			}
+			for _, p := range topic.Partitions {
+				if _, duplicate := results[p.Partition]; duplicate {
+					results[p.Partition] = errUnconfirmedPartition
+				} else {
+					results[p.Partition] = kerr.ErrorForCode(p.ErrorCode)
+				}
+			}
+		}
+	}
+	for partition, offset := range batch.offsets {
+		err, ok := results[partition]
+		if !ok {
+			err = errUnconfirmedPartition
+		}
+		if err != nil {
+			// A terminal error takes precedence over a retryable partition.
+			var transient transientFailure
+			if failure == nil || errors.As(failure, &transient) {
+				failure = kafkaFailure(err)
+			}
+			continue
+		}
+		if c.committedOffsets == nil {
+			c.committedOffsets = make(map[int32]int64)
+		}
+		c.committedOffsets[partition] = offset.Offset
+		c.processedRecords += batch.counts[partition]
+	}
+	if failure != nil {
+		return failure
+	}
+	c.committedBatches++
+	if c.committedBatches%consumerProgressInterval == 0 {
+		offsets := make([]slog.Attr, 0, len(c.committedOffsets))
+		for partition, offset := range c.committedOffsets {
+			offsets = append(offsets, slog.Int64(strconv.FormatInt(int64(partition), 10), offset))
+		}
+		slog.LogAttrs(ctx, slog.LevelInfo, "observed catalog consumer progress",
+			slog.Uint64("records", c.processedRecords), slog.Uint64("batches", c.committedBatches),
+			slog.GroupAttrs("committed_offsets", offsets...))
+		c.committedOffsets = nil
+	}
+	return nil
+}
+
+// Dependency failures and exhausted poll work budgets can recover on rejoin.
+// Decode, configuration, authorization and offset-reset errors remain terminal.
 type transientFailure struct{ error }
 
 func (e transientFailure) Unwrap() error { return e.error }
@@ -277,11 +417,15 @@ func (c *Consumer) Run(ctx context.Context) error {
 		if !since.IsZero() {
 			pollCtx, stopPoll = context.WithDeadline(ctx, since.Add(ceiling))
 		}
+		before := c.processedRecords
 		err := c.processWithin(ctx, pollCtx)
 		stopPoll()
-		if err == nil {
+		// A confirmed prefix is progress even if a later batch needs replay.
+		if err == nil || c.processedRecords != before {
 			since = time.Time{}
 			delay = time.Second
+		}
+		if err == nil {
 			continue
 		}
 		if ctx.Err() != nil {
