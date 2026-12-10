@@ -909,6 +909,7 @@ def test_collect_static_runs_when_marker_is_missing_even_if_static_dir_populated
 def test_dockerfile_oss_bakes_static_collected_marker_and_cleans_build_logs():
     dockerfile = (ENTRYPOINT.parent / "Dockerfile.oss").read_text()
 
+    assert 'if [ "${IMAGE_VARIANT:-standard}" != "slim" ]; then' in dockerfile
     assert "FUTURE_AGI_TELEMETRY_DISABLED=true" in dockerfile
     assert "python manage.py collectstatic --noinput --clear -v 0" in dockerfile
     assert "touch /etc/futureagi/static-collected" in dockerfile
