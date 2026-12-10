@@ -10,6 +10,7 @@ import {
   formatTimeRemaining,
   heldToRows,
   measuredNotice,
+  queueBanner,
   stepRows,
 } from "./fixRunView";
 
@@ -78,6 +79,7 @@ export default function FixSteps({ fix, runTestId }) {
   const heldTo = heldToRows(fix);
   const notice = measuredNotice(fix);
   const timeLeft = formatTimeRemaining(fix.estimated_seconds_remaining);
+  const queue = queueBanner(fix);
   return (
     <Box
       data-testid="fix-steps"
@@ -89,6 +91,62 @@ export default function FixSteps({ fix, runTestId }) {
         bgcolor: "background.paper",
       }}
     >
+      {queue && (
+        <Stack
+          data-testid="epoch-queue-banner"
+          direction="row"
+          alignItems="center"
+          spacing={1.5}
+          sx={{
+            px: 2,
+            py: 1.25,
+            borderBottom: "1px solid",
+            borderColor: "divider",
+            bgcolor: "background.neutral",
+          }}
+        >
+          <Iconify
+            icon="solar:clock-circle-linear"
+            width={16}
+            sx={{ color: "text.secondary", flexShrink: 0 }}
+          />
+          <Box flex={1} minWidth={0}>
+            <Typography
+              sx={{
+                typography: "s2",
+                fontWeight: 600,
+                color: "text.primary",
+                ...NUM,
+              }}
+            >
+              {queue.headline}
+            </Typography>
+            <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+              {queue.subline}
+            </Typography>
+          </Box>
+          {queue.wait && (
+            <Typography
+              data-testid="epoch-queue-wait"
+              sx={{
+                typography: "s3",
+                fontWeight: 500,
+                color: "text.secondary",
+                px: 1,
+                py: 0.25,
+                borderRadius: "6px",
+                border: "1px solid",
+                borderColor: "divider",
+                bgcolor: "background.paper",
+                flexShrink: 0,
+                ...NUM,
+              }}
+            >
+              {queue.wait}
+            </Typography>
+          )}
+        </Stack>
+      )}
       {timeLeft && (
         <Stack
           data-testid="epoch-time-remaining"
