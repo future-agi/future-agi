@@ -68579,6 +68579,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
         must_pass_summary: {
           $ref: "#/definitions/AgentFixMustPassSummary",
         },
+        excluded_without_sub_goal_count: {
+          title: "Excluded without sub goal count",
+          description:
+            "Scenarios in the source run that failed without any failing sub-goal and so cannot be targeted by an Epoch.",
+          type: "integer",
+          minimum: 0,
+        },
       },
     },
     AgentFixMakeDefault: {

@@ -463,8 +463,14 @@ export function endingText(fix) {
   }
   if (fix.state === "stopped")
     return `You stopped this epoch ${whenEnded(fix)}. Nothing changed.`;
-  if (fix.state === "too_few_cases")
+  if (fix.state === "too_few_cases") {
+    if (ranVariations(fix)) {
+      return fix.failure?.message
+        ? sentence(fix.failure.message)
+        : "The epoch wrote variations and still found too few failing scenarios to fix. Add more failing scenarios to the environment or run again.";
+    }
     return "The run had too few failing scenarios to fix. Pick more failing scenarios, or let the epoch write variations of them.";
+  }
   if (fix.state !== "failed") return null;
   if (code === "fix_patch_conflict") {
     const files = fix.failure?.conflicting_files || [];
@@ -1157,6 +1163,14 @@ function searchCount(plan, candidates) {
 
 const keptVariations = (fix) =>
   Object.keys(fix.request?.variation_parents || {}).length;
+
+export const ranVariations = (fix) =>
+  Boolean(
+    fix?.failure?.code === "fix_variations_none" ||
+      fix?.check_runs?.some((r) => r.label === "variations") ||
+      keptVariations(fix) > 0 ||
+      /wrote (?:no usable|\d+) variation/i.test(fix?.failure?.message || ""),
+  );
 
 const hasVariations = (fix) =>
   fix.step === "variations" ||

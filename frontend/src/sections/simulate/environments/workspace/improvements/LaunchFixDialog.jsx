@@ -27,6 +27,7 @@ import {
   blockerOf,
   costLimitOf,
   countsLine,
+  excludedWithoutSubGoalNote,
   heldBackNote,
   initialAllowedModels,
   isTraced,
@@ -385,6 +386,9 @@ export function LaunchFixSetup({
     </Row>
   ) : null;
   const sourceRun = options.source_run;
+  const excludedNote = excludedWithoutSubGoalNote(
+    options.excluded_without_sub_goal_count,
+  );
   const lockNote = heldBackNote(options);
   const mustPassLine = mustPassSummaryLine(
     options.must_pass_summary,
@@ -529,6 +533,14 @@ export function LaunchFixSetup({
               data-testid="epoch-must-pass-summary"
             >
               {mustPassLine}
+            </Typography>
+          ) : null}
+          {excludedNote ? (
+            <Typography
+              sx={{ typography: "s3", color: "text.secondary", mt: 0.5 }}
+              data-testid="epoch-excluded-without-subgoal-note"
+            >
+              {excludedNote}
             </Typography>
           ) : null}
           {heldBack.pending && targets.length ? (

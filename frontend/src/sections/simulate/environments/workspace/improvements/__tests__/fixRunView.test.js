@@ -16,6 +16,7 @@ import {
   headline,
   heldBackCountOf,
   heldToRows,
+  ranVariations,
   identityLine,
   isShipped,
   listResult,
@@ -234,6 +235,51 @@ describe("headline", () => {
       expect(
         ending(state, { code: "fix_engine_failed", message: "x" }),
       ).not.toMatch(/engine text/);
+    }
+    expect(headline({ ...byId("fix-failed"), state: "too_few_cases" })).toBe(
+      "The run had too few failing scenarios to fix. Pick more failing scenarios, or let the epoch write variations of them.",
+    );
+    const zeroVarMsg =
+      "The run had 6 failing cases. The builder wrote no usable variations of them, and an epoch needs 12.";
+    expect(
+      headline({
+        ...byId("fix-failed"),
+        state: "too_few_cases",
+        failure: { code: "fix_variations_none", message: zeroVarMsg },
+      }),
+    ).toBe(zeroVarMsg);
+    for (const marker of [
+      { failure: { code: "fix_variations_none", message: "" } },
+      { check_runs: [{ label: "variations", state: "completed" }] },
+      {
+        request: {
+          ...byId("fix-failed").request,
+          variation_parents: { v1: "a" },
+        },
+      },
+      {
+        failure: {
+          code: "fix_targets_too_few",
+          message: "wrote 0 variations of them",
+        },
+      },
+      {
+        failure: {
+          code: "fix_targets_too_few",
+          message: "wrote no usable variations of them",
+        },
+      },
+    ]) {
+      const fixWithVariations = {
+        ...byId("fix-failed"),
+        failure: null,
+        ...marker,
+        state: "too_few_cases",
+      };
+      expect(ranVariations(fixWithVariations)).toBe(true);
+      expect(headline(fixWithVariations)).not.toMatch(
+        /let the epoch write variations/,
+      );
     }
   });
 

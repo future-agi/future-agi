@@ -3171,6 +3171,9 @@ def launch_options(source_run: HostedHarnessJob) -> LaunchOptions:
     targets = {
         one.key: one.failing_sub_goals for one in scenarios if one.failing_sub_goals
     }
+    excluded_without_sub_goal_count = sum(
+        1 for one in scenarios if one.passed is False and not one.failing_sub_goals
+    )
     failing = len(targets)
     # Below the floor a fix's suite also holds the variations it writes.
     variations = (
@@ -3290,4 +3293,5 @@ def launch_options(source_run: HostedHarnessJob) -> LaunchOptions:
         locked_version_label=locked_version.label if locked_version else None,
         ship=ship_readiness(version_id, source_run),
         agent_constraints=constraints if version is not None else None,
+        excluded_without_sub_goal_count=excluded_without_sub_goal_count,
     )

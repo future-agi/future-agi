@@ -828,6 +828,37 @@ describe("FixFinishedView", () => {
   };
   const runLink = { name: "Open variations run" };
 
+  it("shows post-variations count and guidance instead of suggesting writing variations again", () => {
+    const serverMsg =
+      "The run had 9 failing cases. The builder wrote no usable variations of them, and an epoch needs 12.";
+    const { unmount } = view({
+      ...tooFew({}),
+      check_runs: [],
+      failure: { code: "fix_variations_none", message: serverMsg },
+    });
+    const ending = within(screen.getByTestId("epoch-ending"));
+    expect(ending.getByText(serverMsg)).toBeInTheDocument();
+    expect(
+      ending.getByTestId("too-few-variations-guidance"),
+    ).toHaveTextContent(
+      "Add more failing scenarios to the environment or run again.",
+    );
+    expect(ending.queryByText(/let the epoch write variations/)).toBeNull();
+    unmount();
+
+    view(tooFew({ v1: "a" }));
+    const fallbackEnding = within(screen.getByTestId("epoch-ending"));
+    expect(
+      fallbackEnding.getByText(/wrote variations and still found too few/i),
+    ).toBeInTheDocument();
+    expect(
+      fallbackEnding.queryByText(/let the epoch write variations/),
+    ).toBeNull();
+    expect(
+      fallbackEnding.queryByTestId("too-few-variations-guidance"),
+    ).toBeNull();
+  });
+
   it("pairs each kept variation with its original case only in the too-few ending", () => {
     const fix = tooFew({ v1: "a", v2: "a", v3: "b" });
     const { unmount } = view(fix);

@@ -28899,6 +28899,11 @@ export interface AgentFixLaunchOptionsApi {
   locked_version_label: string | null;
   agent_constraints?: AgentEpochConstraintsApi;
   must_pass_summary?: AgentFixMustPassSummaryApi | null;
+  /**
+   * Scenarios in the source run that failed without any failing sub-goal and so cannot be targeted by an Epoch.
+   * @minimum 0
+   */
+  excluded_without_sub_goal_count?: number;
 }
 
 export interface AgentFixVerifyCreateApi {
