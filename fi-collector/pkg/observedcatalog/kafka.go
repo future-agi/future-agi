@@ -15,6 +15,7 @@ import (
 
 	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
+	"github.com/twmb/franz-go/pkg/kmsg"
 )
 
 type Publisher interface {
@@ -122,7 +123,7 @@ func (p *Producer) Close() {
 // RecordSource is the ordinary manual-commit seam, also used by fault tests.
 type RecordSource interface {
 	PollRecords(context.Context, int) kgo.Fetches
-	CommitRecords(context.Context, ...*kgo.Record) error
+	CommitOffsetsSync(context.Context, map[string]map[int32]kgo.EpochOffset, func(*kgo.Client, *kmsg.OffsetCommitRequest, *kmsg.OffsetCommitResponse, error))
 	AllowRebalance()
 	CloseAllowingRebalance()
 }
@@ -133,10 +134,11 @@ type Consumer struct {
 	cfg    KafkaConfig
 	// joined is set once the current source completes a group assignment.
 	joined *atomic.Bool
-	// Fault tests replace these; zero values select the production client
-	// and the two-hour retry window.
+	// Zero values select the Kafka client and the default retry and work budgets.
 	newSource    func(cfg KafkaConfig, onJoined func()) (RecordSource, error)
 	retryCeiling time.Duration
+	workBudget   time.Duration
+	pollLimit    int // retained across group rejoins
 
 	processedRecords uint64
 	committedBatches uint64
@@ -204,8 +206,12 @@ func (c *Consumer) processOnce(ctx context.Context) error { return c.processWith
 // only the wait for a record; a fetched record is written and committed under
 // ctx and the per-request timeouts, so the poll deadline never interrupts it.
 // errRecoveryPoll is returned only when pollCtx ended with nothing fetched.
-func (c *Consumer) processWithin(ctx, pollCtx context.Context) error {
-	fetches := c.source.PollRecords(pollCtx, maxPollRecords)
+func (c *Consumer) processWithin(ctx, pollCtx context.Context) (err error) {
+	limit := c.pollLimit
+	if limit == 0 {
+		limit = maxPollRecords
+	}
+	fetches := c.source.PollRecords(pollCtx, limit)
 	defer c.source.AllowRebalance()
 	records := fetches.Records()
 	if len(records) == 0 && ctx.Err() == nil && pollCtx.Err() != nil {
@@ -219,15 +225,30 @@ func (c *Consumer) processWithin(ctx, pollCtx context.Context) error {
 	if len(records) == 0 {
 		return ctx.Err()
 	}
-	if len(records) > maxPollRecords {
+	if len(records) > limit {
 		return errors.New("observedcatalog: poll exceeded record bound")
 	}
 	batches, err := decodeConsumerBatches(c.cfg.Topic, records)
 	if err != nil {
 		return err
 	}
-	work, cancel := context.WithTimeout(ctx, 2*maxClickHouseRequestTimeout)
-	defer cancel()
+	budget := c.workBudget
+	if budget == 0 {
+		budget = 2 * maxClickHouseRequestTimeout
+	}
+	start := time.Now()
+	workDeadline := start.Add(budget)
+	work, cancel := context.WithDeadline(ctx, workDeadline)
+	defer func() {
+		// A quorum write can run out of whole milliseconds before work expires.
+		// A shorter per-table deadline does not constrain the poll size.
+		var quorum insufficientQuorumBudget
+		if ctx.Err() == nil && (work.Err() == context.DeadlineExceeded ||
+			errors.As(err, &quorum) && quorum.deadline.Equal(workDeadline)) {
+			c.pollLimit = max(1, len(records)/2)
+		}
+		cancel()
+	}()
 	for _, batch := range batches {
 		// If an earlier commit consumed the remaining write budget, rejoin
 		// at the committed prefix rather than holding up a rebalance.
@@ -235,6 +256,9 @@ func (c *Consumer) processWithin(ctx, pollCtx context.Context) error {
 			return transientFailure{err}
 		}
 		if err := c.sink.Insert(work, batch.rows); err != nil {
+			if work.Err() == context.DeadlineExceeded && errors.Is(err, context.DeadlineExceeded) {
+				return transientFailure{err}
+			}
 			return err
 		}
 		if err := ctx.Err(); err != nil {
@@ -244,14 +268,18 @@ func (c *Consumer) processWithin(ctx, pollCtx context.Context) error {
 			return err
 		}
 	}
+	// Grow only when a full poll finished with headroom for more work.
+	if len(records) == limit && time.Since(start) < budget/2 {
+		c.pollLimit = min(limit+1, maxPollRecords)
+	}
 	return nil
 }
 
 type consumerBatch struct {
 	rows    Batch
 	bytes   int
-	records int
-	highest map[int32]*kgo.Record
+	offsets map[int32]kgo.EpochOffset
+	counts  map[int32]uint64
 }
 
 // Validate the whole poll before any write. Keep records intact and in fetch
@@ -270,40 +298,79 @@ func decodeConsumerBatches(topic string, records []*kgo.Record) ([]consumerBatch
 		}
 		if batch == nil || batch.bytes+len(record.Value) > MaxRecordBytes ||
 			len(batch.rows.Keys)+len(batch.rows.Values)+len(rows.Keys)+len(rows.Values) > MaxRecordRows {
-			batches = append(batches, consumerBatch{highest: make(map[int32]*kgo.Record)})
+			batches = append(batches, consumerBatch{
+				rows:    rows,
+				offsets: make(map[int32]kgo.EpochOffset),
+				counts:  make(map[int32]uint64),
+			})
 			batch = &batches[len(batches)-1]
+		} else {
+			batch.rows.Keys = append(batch.rows.Keys, rows.Keys...)
+			batch.rows.Values = append(batch.rows.Values, rows.Values...)
 		}
 		batch.bytes += len(record.Value)
-		batch.records++
-		batch.rows.Keys = append(batch.rows.Keys, rows.Keys...)
-		batch.rows.Values = append(batch.rows.Values, rows.Values...)
-		if last := batch.highest[record.Partition]; last == nil || record.Offset > last.Offset {
-			batch.highest[record.Partition] = record
+		batch.counts[record.Partition]++
+		if next := record.Offset + 1; next > batch.offsets[record.Partition].Offset {
+			batch.offsets[record.Partition] = kgo.EpochOffset{Epoch: record.LeaderEpoch, Offset: next}
 		}
 	}
 	return batches, nil
 }
 
+var errUnconfirmedPartition = transientFailure{errors.New("observedcatalog: partition commit not confirmed")}
+
 func (c *Consumer) commitBatch(ctx context.Context, batch consumerBatch) error {
-	records := make([]*kgo.Record, 0, len(batch.highest))
-	for _, record := range batch.highest {
-		records = append(records, record)
-	}
 	commit, stop := context.WithTimeout(ctx, c.cfg.Timeout)
 	defer stop()
-	if err := c.source.CommitRecords(commit, records...); err != nil {
-		return kafkaFailure(err)
+	offsets := map[string]map[int32]kgo.EpochOffset{c.cfg.Topic: batch.offsets}
+	var response *kmsg.OffsetCommitResponse
+	var failure error
+	c.source.CommitOffsetsSync(commit, offsets, func(_ *kgo.Client, _ *kmsg.OffsetCommitRequest, resp *kmsg.OffsetCommitResponse, err error) {
+		response, failure = resp, err
+	})
+	if failure != nil {
+		return kafkaFailure(failure)
 	}
 
-	c.processedRecords += uint64(batch.records)
+	// Only a unique success for a requested partition confirms its records.
+	results := make(map[int32]error, len(batch.offsets))
+	if response != nil {
+		for _, topic := range response.Topics {
+			if topic.Topic != c.cfg.Topic {
+				continue
+			}
+			for _, p := range topic.Partitions {
+				if _, duplicate := results[p.Partition]; duplicate {
+					results[p.Partition] = errUnconfirmedPartition
+				} else {
+					results[p.Partition] = kerr.ErrorForCode(p.ErrorCode)
+				}
+			}
+		}
+	}
+	for partition, offset := range batch.offsets {
+		err, ok := results[partition]
+		if !ok {
+			err = errUnconfirmedPartition
+		}
+		if err != nil {
+			// A terminal error takes precedence over a retryable partition.
+			var transient transientFailure
+			if failure == nil || errors.As(failure, &transient) {
+				failure = kafkaFailure(err)
+			}
+			continue
+		}
+		if c.committedOffsets == nil {
+			c.committedOffsets = make(map[int32]int64)
+		}
+		c.committedOffsets[partition] = offset.Offset
+		c.processedRecords += batch.counts[partition]
+	}
+	if failure != nil {
+		return failure
+	}
 	c.committedBatches++
-	if c.committedOffsets == nil {
-		c.committedOffsets = make(map[int32]int64)
-	}
-	for _, record := range records {
-		// CommitRecords stores the next offset to consume in Kafka.
-		c.committedOffsets[record.Partition] = record.Offset + 1
-	}
 	if c.committedBatches%consumerProgressInterval == 0 {
 		offsets := make([]slog.Attr, 0, len(c.committedOffsets))
 		for partition, offset := range c.committedOffsets {
@@ -350,11 +417,11 @@ func (c *Consumer) Run(ctx context.Context) error {
 		if !since.IsZero() {
 			pollCtx, stopPoll = context.WithDeadline(ctx, since.Add(ceiling))
 		}
-		before := c.committedBatches
+		before := c.processedRecords
 		err := c.processWithin(ctx, pollCtx)
 		stopPoll()
 		// A confirmed prefix is progress even if a later batch needs replay.
-		if err == nil || c.committedBatches != before {
+		if err == nil || c.processedRecords != before {
 			since = time.Time{}
 			delay = time.Second
 		}
