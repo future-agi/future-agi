@@ -2079,11 +2079,11 @@ _VERTEX_ADC_SIGNATURES = (
 # Config-file declarations (.env.example, YAML, Dockerfile, JSON/TOML/cfg) — never
 # matched on Python/JS/TS source files, .txt data, or lockfiles where string literals
 # may be optional provider catalogs. Use [ \t] (not \s) so a bare name in a YAML/JSON
-# list cannot match across a newline, and require a same-line non-null value after ":".
+# list cannot match across a newline, and require a same-line non-null scalar after ":".
 _ADC_DECLARATION = re.compile(
     r"""(?mi)^[ \t]*(?:"""
     r"""ENV[ \t]+GOOGLE_APPLICATION_CREDENTIALS(?:[ \t]*=|[ \t]+\S)"""
-    r"""|(?:export[ \t]+|-[ \t]+)?["']?GOOGLE_APPLICATION_CREDENTIALS["']?[ \t]*(?:=|:[ \t]*(?!null\b|~(?![/\w]))\S)"""
+    r"""|(?:export[ \t]+|-[ \t]+)?["']?GOOGLE_APPLICATION_CREDENTIALS["']?[ \t]*(?:=|:[ \t]*(?!null\b|~(?![/\w])|[{\[])\S)"""
     r""")"""
 )
 

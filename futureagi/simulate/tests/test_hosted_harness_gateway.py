@@ -1637,6 +1637,17 @@ def test_source_scan_requires_adc_for_google_auth_default_and_uncommented_env():
         {"providers.json": '{"env_var": "GOOGLE_APPLICATION_CREDENTIALS"}\n'},
         {"providers.json": '{\n  "GOOGLE_APPLICATION_CREDENTIALS": null\n}\n'},
         {
+            "providers.json": (
+                '{\n  "GOOGLE_APPLICATION_CREDENTIALS": '
+                '{"type": "string", "description": "optional"}\n}\n'
+            )
+        },
+        {
+            "providers.json": (
+                '{\n  "GOOGLE_APPLICATION_CREDENTIALS": ["optional"]\n}\n'
+            )
+        },
+        {
             "catalog.yaml": (
                 "env_vars:\n"
                 "  - GOOGLE_APPLICATION_CREDENTIALS\n"
@@ -1659,6 +1670,8 @@ def test_source_scan_requires_adc_for_google_auth_default_and_uncommented_env():
         "env-name-tuple",
         "json-value",
         "json-null",
+        "json-object-value",
+        "json-array-value",
         "yaml-name-list",
         "yaml-mapping-header",
         "yaml-null",

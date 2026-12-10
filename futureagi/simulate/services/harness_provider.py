@@ -1435,29 +1435,45 @@ def scan_parts(
 _VERTEX_OFF = frozenset({"0", "false", "no", "off"})
 
 
+def _stored_secrets_for(runtime: Any) -> Callable[[], Mapping[str, Any]] | None:
+    """Deferred reader for a connected version's vault, called only if ADC gating needs it."""
+    if runtime is None or runtime.agent_version_id is None:
+        return None
+    version_id = runtime.agent_version_id
+
+    def _load() -> Mapping[str, Any]:
+        from simulate.services.harness_agent_versions import stored_version_values
+
+        return stored_version_values(version_id)
+
+    return _load
+
+
 def _required_files_for(
     payload: Mapping[str, Any],
     required_files: Iterable[str],
     values: Mapping[str, Any] | None = None,
     *,
-    stored_secrets: Mapping[str, Any] | None = None,
+    stored_secrets: Mapping[str, Any] | Callable[[], Mapping[str, Any]] | None = None,
 ) -> list[str]:
-    """The scan's credential files, less Google ADC when the user turned GOOGLE_GENAI_USE_VERTEXAI off."""
+    """The scan's credential files, less Google ADC when GOOGLE_GENAI_USE_VERTEXAI is off."""
     from simulate.services.hosted_harness_gateway import TARGET_GOOGLE_ADC_ALIAS
 
+    files = list(required_files)
+    if TARGET_GOOGLE_ADC_ALIAS not in files:
+        return files
+    vault_secrets = stored_secrets() if callable(stored_secrets) else stored_secrets
+    # Precedence matches launch/version preflight: source.environment_values < vault < request credential_values.
     configured_secrets = {
         **(payload.get("source", {}).get("environment_values") or {}),
-        **(stored_secrets or {}),
+        **(vault_secrets or {}),
         **(payload.get("credential_values") or {} if values is None else values),
     }
-    vertex = {
-        str(k).upper(): str(v).strip().lower() for k, v in configured_secrets.items()
-    }.get("GOOGLE_GENAI_USE_VERTEXAI")
-    return [
-        f
-        for f in required_files
-        if not (vertex in _VERTEX_OFF and f == TARGET_GOOGLE_ADC_ALIAS)
-    ]
+    raw_vertex = configured_secrets.get("GOOGLE_GENAI_USE_VERTEXAI")
+    vertex = str(raw_vertex).strip().lower() if raw_vertex is not None else None
+    if vertex in _VERTEX_OFF:
+        return [f for f in files if f != TARGET_GOOGLE_ADC_ALIAS]
+    return files
 
 
 def _validate_required_credential_files(
@@ -1467,13 +1483,16 @@ def _validate_required_credential_files(
     available_names=(),
     *,
     values: Mapping[str, Any] | None = None,
+    stored_secrets: Mapping[str, Any] | Callable[[], Mapping[str, Any]] | None = None,
 ):
     """Refuse a launch whose source explicitly requires an absent credential file:
     one neither its refs nor ``available_names`` (a connected version's) hold."""
     from simulate.services.hosted_harness import HostedHarnessError
 
     analysis = _preflight_source_connectors(organization, payload, workspace_id)
-    required_files = _required_files_for(payload, scan_parts(analysis)[1], values)
+    required_files = _required_files_for(
+        payload, scan_parts(analysis)[1], values, stored_secrets=stored_secrets
+    )
     present = {
         str(alias).upper()
         for alias in (*(payload["agent"].get("secret_refs") or {}), *available_names)
@@ -1849,7 +1868,7 @@ def run_preflight_checks(
     analysis=None,
     workspace_id=None,
     *,
-    stored_secrets: Mapping[str, Any] | None = None,
+    stored_secrets: Mapping[str, Any] | Callable[[], Mapping[str, Any]] | None = None,
 ):
     """The build preflight's checks of a payload; ``analysis`` (detected connectors,
     required files, scanned files) stands for scanning its source again.
@@ -3275,22 +3294,15 @@ class HostedHarnessProvider:
                 return response
             raise
         try:
-            validation_secrets = secret_values
-            if connected_build and connected_runtime.agent_version_id is not None:
-                from simulate.services.harness_agent_versions import (
-                    stored_version_values,
-                )
-
-                validation_secrets = {
-                    **stored_version_values(connected_runtime.agent_version_id),
-                    **secret_values,
-                }
             source_analysis = _validate_required_credential_files(
                 organization,
                 payload,
                 getattr(workspace, "id", None),
                 available_names=available_names,
-                values=validation_secrets,
+                values=secret_values,
+                stored_secrets=_stored_secrets_for(
+                    connected_runtime if connected_build else None
+                ),
             )
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
@@ -3596,18 +3608,11 @@ class HostedHarnessProvider:
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
         runtime = payload["runtime"]
-        stored_secrets = None
-        if built_runtime is not None and built_runtime.agent_version_id is not None:
-            from simulate.services.harness_agent_versions import (
-                stored_version_values,
-            )
-
-            stored_secrets = stored_version_values(built_runtime.agent_version_id)
         checks, credentials, probe, source_error, analysis = run_preflight_checks(
             request_organization(request),
             payload,
             workspace_id=getattr(request_workspace(request), "id", None),
-            stored_secrets=stored_secrets,
+            stored_secrets=_stored_secrets_for(built_runtime),
         )
         rejected = _rejected_names(
             probe, _check_connected_agent_keys(connected_runtime, checks)
