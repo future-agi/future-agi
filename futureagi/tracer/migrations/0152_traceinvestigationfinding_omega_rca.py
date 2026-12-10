@@ -2,6 +2,8 @@
 
 from django.db import migrations, models
 
+UPDATE_SCOPE = ("postgres:tracer_trace_investigation_finding",)
+
 
 class Migration(migrations.Migration):
     dependencies = [
