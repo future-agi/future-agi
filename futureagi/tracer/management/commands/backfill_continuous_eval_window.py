@@ -15,9 +15,9 @@ the live task workflow claims and runs the pending entries it creates.
 
 from __future__ import annotations
 
+import json
 import uuid
 from copy import copy
-import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
