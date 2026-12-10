@@ -26,6 +26,11 @@ from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey, User
 from accounts.serializers.user import UserSignupSerializer
+from accounts.services.invite_grants import (
+    INVITE_RESEND,
+    check_pending_invite_grant,
+    invite_workspace_levels,
+)
 from analytics.utils import (
     MixpanelEvents,
     get_mixpanel_properties,
@@ -587,23 +592,40 @@ def persist_pending_org_invite(
     return invite
 
 
-def refresh_pending_invite_expiration(organization, email):
+def refresh_pending_invite_expiration(organization, email, *, actor):
     """Reset the expiry of the matching PENDING OrganizationInvite for this
-    email, if one exists (#2437).
+    email, if one exists (#2437), and return it.
 
-    Every place that resends an invitation email must call this, or the
-    invite still reads as expired anywhere OrganizationInvite.is_expired is
-    checked (e.g. the members list), even though a fresh email went out.
-    A no-op when there's no matching invite row — not every legacy invitee
-    has one, and that's fine; resending still just re-sends their email.
+    Every place that resends an invitation email must call this, before the
+    email goes out, or the invite still reads as expired anywhere
+    OrganizationInvite.is_expired is checked (e.g. the members list), even
+    though a fresh email went out.
+
+    ``actor`` must be allowed to resend the invite at its own level, the rule
+    InviteResendAPIView applies. Otherwise this raises InviteGrantRefused,
+    changes nothing, and the caller sends no email.
+
+    Returns None when there's no matching invite row. Not every legacy
+    invitee has one, and that's fine: resending still just re-sends their
+    email.
     """
     invite = OrganizationInvite.objects.filter(
         organization=organization,
         target_email__iexact=email,
         status=InviteStatus.PENDING,
     ).first()
-    if invite:
-        invite.refresh_expiration()
+    if invite is None:
+        return None
+    check_pending_invite_grant(
+        actor,
+        organization,
+        operation=INVITE_RESEND,
+        org_level=invite.level,
+        workspace_levels=invite_workspace_levels(invite),
+        existing_invite=invite,
+    )
+    invite.refresh_expiration()
+    return invite
 
 
 def build_invite_accept_link(user):
