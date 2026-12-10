@@ -461,9 +461,7 @@ def test_session_user_still_reaches_the_invite_routes(call_id):
     call = next(c for c in _calls(tenant) if c[0] == call_id)
     _, method, path, body = call
 
-    response = getattr(_session_client(tenant.owner), method)(
-        path, body, format="json"
-    )
+    response = getattr(_session_client(tenant.owner), method)(path, body, format="json")
 
     # A person's own sign-in is not asked for a key; the route itself decides.
     assert response.status_code != status.HTTP_403_FORBIDDEN, response.data
