@@ -2586,3 +2586,127 @@ class TestInvitingAnAccountTurnedOffElsewhere:
         assert OrganizationInvite.objects.filter(
             organization=inviting_org, target_email=fresh, status=InviteStatus.PENDING
         ).exists()
+
+
+# ── Bulk resend sends a link only to an account waiting on its invite ──
+
+BULK_RESENT_MESSAGE = "Invitation email has been resent."
+
+
+def _bulk_resend(client, accounts):
+    with patch("accounts.views.signup.email_helper") as mail:
+        resp = client.post(
+            BULK_RESEND_URL,
+            {"user_ids": [str(account.id) for account in accounts]},
+            format="json",
+        )
+    assert resp.status_code == status.HTTP_200_OK, resp.content
+    return resp.json(), mail
+
+
+def _resent_answer(accounts):
+    return [
+        {"user_id": str(account.id), "message": BULK_RESENT_MESSAGE}
+        for account in accounts
+    ]
+
+
+def _invitee(client, workspace, email):
+    """An account invited through the org invite and still waiting on it."""
+    resp = _invite_user(client, [email], Level.MEMBER, _member_access(workspace))
+    assert resp.status_code == status.HTTP_200_OK, resp.content
+    invitee = User.objects.get(email=email)
+    assert invitee.is_active is False
+    assert invitee.is_deactivated is False
+    return invitee
+
+
+def _withdraw_invites(organization, account):
+    OrganizationInvite.objects.filter(
+        organization=organization, target_email__iexact=account.email
+    ).update(status=InviteStatus.CANCELLED)
+
+
+@pytest.mark.django_db
+class TestBulkResendReachesOnlyWaitingInvitees:
+    """The bulk resend follows the per-member resend rule: only an account
+    still waiting on a pending invite is sent a link. A deactivated or active
+    account, or one without a pending invite, is sent nothing and gets the
+    same answer."""
+
+    def test_waiting_invitee_is_sent_a_working_link(
+        self, owner_client, org, default_ws
+    ):
+        invitee = _invitee(owner_client, default_ws, "bulk_waiting@example.com")
+
+        body, mail = _bulk_resend(owner_client, [invitee])
+
+        assert body == _resent_answer([invitee])
+        mail.assert_called_once()
+        _subject, template, context, recipients = mail.call_args.args
+        assert template == "member_invite.html"
+        assert recipients == [invitee.email]
+        link = f"/accounts/accept-invitation/{context['uid']}/{context['token']}/"
+        assert _anonymous().get(link).status_code == status.HTTP_200_OK
+
+    def test_active_member_with_a_pending_invite_is_sent_nothing(
+        self, former_member, owner, owner_client, org, default_ws
+    ):
+        # The member accepted an invite earlier. Another one, since expired,
+        # is still pending for the address.
+        invite = _pending_invite(
+            org,
+            owner,
+            default_ws,
+            former_member.email,
+            created_at=timezone.now() - timedelta(days=30),
+        )
+        password = former_member.password
+
+        body, mail = _bulk_resend(owner_client, [former_member])
+
+        assert body == _resent_answer([former_member])
+        mail.assert_not_called()
+        former_member.refresh_from_db()
+        assert former_member.is_active is True
+        assert former_member.password == password
+        invite.refresh_from_db()
+        assert invite.status == InviteStatus.PENDING
+        assert invite.effective_status == "Expired"
+
+    def test_invitee_without_a_pending_invite_is_sent_nothing(
+        self, owner_client, org, default_ws
+    ):
+        invitee = _invitee(owner_client, default_ws, "bulk_withdrawn@example.com")
+        _withdraw_invites(org, invitee)
+
+        body, mail = _bulk_resend(owner_client, [invitee])
+
+        assert body == _resent_answer([invitee])
+        mail.assert_not_called()
+        invitee.refresh_from_db()
+        assert invitee.is_active is False
+
+    def test_a_mixed_batch_gets_one_answer_and_mails_only_the_invitee(
+        self, former_member, deactivate, owner, owner_client, org, default_ws
+    ):
+        deactivate(former_member, org)
+        active = _make_user(
+            org, "bulk_active@example.com", "Member", Level.MEMBER, default_ws
+        )
+        # A pending invite for each, so each is held back by its own state.
+        for account in (former_member, active):
+            _pending_invite(org, owner, default_ws, account.email)
+        withdrawn = _invitee(owner_client, default_ws, "bulk_gone@example.com")
+        _withdraw_invites(org, withdrawn)
+        waiting = _invitee(owner_client, default_ws, "bulk_next@example.com")
+        batch = [former_member, active, withdrawn, waiting]
+
+        body, mail = _bulk_resend(owner_client, batch)
+
+        assert body == _resent_answer(batch)
+        mail.assert_called_once()
+        assert mail.call_args.args[3] == [waiting.email]
+        former_member.refresh_from_db()
+        assert former_member.is_active is False
+        assert not _has_active_membership(former_member, org)

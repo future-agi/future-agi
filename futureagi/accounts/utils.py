@@ -606,6 +606,31 @@ def refresh_pending_invite_expiration(organization, email):
         invite.refresh_expiration()
 
 
+def invite_resend_skip_event(user, organization):
+    """Return the log event for an invitation resend that must send nothing to
+    ``user``, or None when the email may go out.
+
+    A fresh invitation link suits only an account still waiting on its invite
+    in ``organization``: never a deactivated account (it comes back only
+    through Reactivate), never an active account, and never one without a
+    pending invitation (the state the accept link needs). The per-member and
+    bulk resend routes ask this before they issue a password or a link, and
+    answer a skipped recipient exactly as they answer one that was sent it.
+    """
+    if user.is_deactivated:
+        return "invite_email_skipped_deactivated_account"
+    if user.is_active:
+        return "invite_email_skipped_active_account"
+    has_pending_invite = OrganizationInvite.objects.filter(
+        organization=organization,
+        target_email__iexact=user.email,
+        status=InviteStatus.PENDING,
+    ).exists()
+    if not has_pending_invite:
+        return "invite_email_skipped_no_pending_invite"
+    return None
+
+
 def build_invite_accept_link(user):
     """Build the accept-invite link for an inactive invited user.
 

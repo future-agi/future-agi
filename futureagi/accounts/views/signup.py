@@ -75,6 +75,7 @@ from accounts.utils import (
     WorkEmailRequired,
     build_password_reset_link,
     first_signup,
+    invite_resend_skip_event,
     refresh_pending_invite_expiration,
 )
 from accounts.views.workspace_management import (
@@ -1335,46 +1336,50 @@ def resend_invitation_emails(request):
                 pk=user_id, organization=organization
             )
 
-            if user and user.is_deactivated:
-                # A deactivated account gets no new link: it comes back only
-                # through Reactivate. The answer is the usual one.
-                logger.info("invite_email_skipped_deactivated_account", user_id=user_id)
+            # Same rule as the per-member resend: only an account still
+            # waiting on a pending invite gets a link. A deactivated or active
+            # account, or one without a pending invitation, gets no email and
+            # the usual answer.
+            skip_event = invite_resend_skip_event(user, organization)
+            if skip_event:
+                logger.info(skip_event, user_id=user_id)
                 responses.append(
                     {"user_id": user_id, "message": "Invitation email has been resent."}
                 )
-            elif user:
-                logger.info("invite_email_resending", user_id=user_id)
+                continue
 
-                # Refresh the matching OrganizationInvite's expiry too, so
-                # this bulk path behaves the same as the other resend
-                # endpoints (#2437).
-                refresh_pending_invite_expiration(organization, user.email)
+            logger.info("invite_email_resending", user_id=user_id)
 
-                # Generate a token
-                token = invite_token_generator.make_token(user)
+            # Refresh the matching OrganizationInvite's expiry too, so this
+            # bulk path behaves the same as the other resend endpoints (#2437).
+            refresh_pending_invite_expiration(organization, user.email)
 
-                # Generate uidb64
-                uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
+            # Generate a token
+            token = invite_token_generator.make_token(user)
 
-                email_helper(
-                    f"You are invited by {user.organization.display_name if user.organization.display_name else user.organization.name} - Future AGI",
-                    "member_invite.html",
-                    {
-                        "email": user.email,
-                        "uid": str(uidb64),
-                        "token": token,
-                        "app_url": settings.APP_URL,
-                        "ssl": ssl,
-                    },
-                    [user.email],
-                )
+            # Generate uidb64
+            uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
 
-                if settings.DEBUG:
-                    logger.info("invite_email_resent", user_id=user_id)
+            org_name = organization.display_name or organization.name
+            email_helper(
+                f"You are invited by {org_name} - Future AGI",
+                "member_invite.html",
+                {
+                    "email": user.email,
+                    "uid": str(uidb64),
+                    "token": token,
+                    "app_url": settings.APP_URL,
+                    "ssl": ssl,
+                },
+                [user.email],
+            )
 
-                responses.append(
-                    {"user_id": user_id, "message": "Invitation email has been resent."}
-                )
+            if settings.DEBUG:
+                logger.info("invite_email_resent", user_id=user_id)
+
+            responses.append(
+                {"user_id": user_id, "message": "Invitation email has been resent."}
+            )
         except User.DoesNotExist:
             responses.append({"user_id": user_id, "error": "User does not exist."})
         except Exception as e:  # noqa: BLE001 - per-user resend boundary

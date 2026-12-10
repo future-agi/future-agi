@@ -2548,6 +2548,36 @@ class TestResendInviteAPIView:
         assert not inactive_user.check_password("inactivepassword123")
         assert len(sent) == 1
 
+    def test_resend_invite_mail_failure_returns_fixed_message(
+        self, auth_client, organization, inactive_user, monkeypatch
+    ):
+        """A mail failure answers with a fixed message, not the error text."""
+        import accounts.views.workspace_management as wm
+
+        OrganizationInvite.objects.create(
+            organization=organization,
+            target_email=inactive_user.email,
+            level=Level.MEMBER,
+            status=InviteStatus.PENDING,
+        )
+        detail = "smtp said no for synthetic-detail-7f3a"
+
+        def failing_email_helper(*args, **kwargs):
+            raise RuntimeError(detail)
+
+        monkeypatch.setattr(wm, "email_helper", failing_email_helper)
+
+        response = auth_client.post(
+            "/accounts/user/resend-invite/",
+            {"user_id": str(inactive_user.id)},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        body = response.content.decode()
+        assert "Failed to send email" in body
+        assert "synthetic-detail-7f3a" not in body
+
 
 # =============================================================================
 # DeleteUserAPIView Tests - POST /accounts/user/delete/
