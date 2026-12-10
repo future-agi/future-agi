@@ -15,7 +15,7 @@ import (
 // --- Anthropic native types ---
 
 type anthropicRequest struct {
-	Model         string                 `json:"model"`
+	Model         string                 `json:"model,omitempty"` // empty on Vertex, where the model is in the URL
 	Messages      []anthropicMessage     `json:"messages"`
 	System        string                 `json:"system,omitempty"`
 	MaxTokens     int                    `json:"max_tokens"`
@@ -26,6 +26,9 @@ type anthropicRequest struct {
 	Tools         []json.RawMessage      `json:"tools,omitempty"`
 	ToolChoice    *anthropicToolChoice   `json:"tool_choice,omitempty"`
 	OutputConfig  *anthropicOutputConfig `json:"output_config,omitempty"`
+	// Vertex AI only: these travel in the body instead of headers.
+	AnthropicVersion string   `json:"anthropic_version,omitempty"`
+	AnthropicBeta    []string `json:"anthropic_beta,omitempty"`
 }
 
 type anthropicOutputConfig struct {
@@ -733,10 +736,15 @@ func mapStopReason(reason string) string {
 func parseAnthropicError(status int, body []byte) *models.APIError {
 	var errResp anthropicErrorResponse
 	if err := json.Unmarshal(body, &errResp); err == nil && errResp.Error.Message != "" {
+		typ := errResp.Error.Type
+		if typ == "" {
+			// Google's error shape (Vertex AI) has no Anthropic type; take it from the status.
+			typ = errorTypeForStatus[status]
+		}
 		return &models.APIError{
-			Status:  mapAnthropicStatus(status, errResp.Error.Type),
-			Type:    mapAnthropicErrorType(errResp.Error.Type),
-			Code:    "provider_" + errResp.Error.Type,
+			Status:  mapAnthropicStatus(status, typ),
+			Type:    mapAnthropicErrorType(typ),
+			Code:    "provider_" + typ,
 			Message: errResp.Error.Message,
 		}
 	}
@@ -746,6 +754,14 @@ func parseAnthropicError(status int, body []byte) *models.APIError {
 		msg = msg[:500] + "..."
 	}
 	return models.ErrUpstreamProvider(status, fmt.Sprintf("anthropic error (HTTP %d): %s", status, msg))
+}
+
+var errorTypeForStatus = map[int]string{
+	http.StatusBadRequest:      "invalid_request_error",
+	http.StatusUnauthorized:    "authentication_error",
+	http.StatusForbidden:       "permission_error",
+	http.StatusNotFound:        "not_found_error",
+	http.StatusTooManyRequests: "rate_limit_error",
 }
 
 func mapAnthropicStatus(httpStatus int, errorType string) int {

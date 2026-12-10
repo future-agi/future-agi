@@ -10,12 +10,14 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
+	"github.com/futureagi/agentcc-gateway/internal/providers/gauth"
 )
 
 const defaultAnthropicVersion = "2023-06-01"
@@ -28,6 +30,118 @@ type Provider struct {
 	httpClient *http.Client
 	semaphore  chan struct{}
 	headers    map[string]string
+
+	// vertex: Claude on Vertex AI (rawPredict URLs, Google bearer token, version in body).
+	vertex        bool
+	tokenProvider *gauth.TokenProvider
+}
+
+const vertexAnthropicVersion = "vertex-2023-10-16"
+
+// VertexProvider is Claude on Vertex AI. It wraps Provider without the native
+// /v1/messages pass-through, whose URL and body differ on Vertex, so native
+// callers reach it through translation instead.
+type VertexProvider struct{ p *Provider }
+
+// NewVertex creates a Claude-on-Vertex provider authenticated like the Vertex
+// Gemini provider: service_account_json, credentials_file, or (operator config
+// on an official Vertex host only) ambient Workload Identity.
+func NewVertex(id string, cfg config.ProviderConfig) (*VertexProvider, error) {
+	p, err := New(id, cfg)
+	if err != nil {
+		return nil, err
+	}
+	p.vertex = true
+	ambient := cfg.AllowAmbientGoogleAuth && gauth.VertexEndpoint(p.baseURL)
+	if !ambient && cfg.CredentialsFile == "" && cfg.ServiceAccountJSON == "" {
+		return &VertexProvider{p}, nil
+	}
+	var tp *gauth.TokenProvider
+	if cfg.ServiceAccountJSON != "" {
+		tp, err = gauth.NewTokenProviderJSON([]byte(cfg.ServiceAccountJSON), gauth.ScopeCloudPlatform)
+	} else {
+		tp, err = gauth.NewTokenProvider(cfg.CredentialsFile, gauth.ScopeCloudPlatform)
+	}
+	if err != nil {
+		if cfg.CredentialsFile == "" && cfg.ServiceAccountJSON == "" {
+			slog.Warn("Vertex ambient credentials unavailable; provider starting without a bearer token", "provider", id)
+			return &VertexProvider{p}, nil
+		}
+		return nil, fmt.Errorf("vertex_anthropic: vertex ai credentials: %w", err)
+	}
+	p.tokenProvider = tp
+	return &VertexProvider{p}, nil
+}
+
+func (v *VertexProvider) ID() string                   { return v.p.ID() }
+func (v *VertexProvider) ClientTimeout() time.Duration { return v.p.ClientTimeout() }
+func (v *VertexProvider) Close() error                 { return v.p.Close() }
+func (v *VertexProvider) ListModels(ctx context.Context) ([]models.ModelObject, error) {
+	return v.p.ListModels(ctx)
+}
+func (v *VertexProvider) ChatCompletion(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
+	return v.p.ChatCompletion(ctx, req)
+}
+func (v *VertexProvider) StreamChatCompletion(ctx context.Context, req *models.ChatCompletionRequest) (<-chan models.StreamChunk, <-chan error) {
+	return v.p.StreamChatCompletion(ctx, req)
+}
+
+// newChatRequest builds the upstream request for a translated chat call.
+func (p *Provider) newChatRequest(ctx context.Context, ar *anthropicRequest) (*http.Request, error) {
+	target := p.endpoint("/v1/messages")
+	if p.vertex {
+		action := "rawPredict"
+		if ar.Stream {
+			action = "streamRawPredict"
+		}
+		target = fmt.Sprintf("%s/publishers/anthropic/models/%s:%s", p.baseURL, url.PathEscape(ar.Model), action)
+		ar.Model = ""
+		ar.AnthropicVersion = vertexAnthropicVersion
+		for k, beta := range p.headers {
+			if !strings.EqualFold(k, "anthropic-beta") || beta == "" {
+				continue
+			}
+			for _, b := range strings.Split(beta, ",") {
+				ar.AnthropicBeta = append(ar.AnthropicBeta, strings.TrimSpace(b))
+			}
+		}
+	}
+	body, err := json.Marshal(ar)
+	if err != nil {
+		return nil, fmt.Errorf("marshaling request: %w", err)
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, "POST", target, bytes.NewReader(body))
+	if err != nil {
+		return nil, fmt.Errorf("creating request: %w", err)
+	}
+	p.setHeaders(httpReq)
+	return httpReq, nil
+}
+
+// do sends req. On Vertex a 401 discards the rejected Google token and the
+// request is retried once with a fresh one.
+func (p *Provider) do(req *http.Request) (*http.Response, error) {
+	resp, err := p.httpClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusUnauthorized || p.tokenProvider == nil {
+		return resp, err
+	}
+	p.tokenProvider.Invalidate(strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer "))
+	resp.Body.Close()
+	retry := req.Clone(req.Context())
+	if retry.Body, err = req.GetBody(); err != nil {
+		return nil, err
+	}
+	p.setBearer(retry)
+	return p.httpClient.Do(retry)
+}
+
+func (p *Provider) setBearer(req *http.Request) {
+	req.Header.Del("Authorization")
+	if p.tokenProvider != nil {
+		if tok := p.tokenProvider.Token(); tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+	}
 }
 
 // New creates a new Anthropic provider.
@@ -113,19 +227,12 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 	ar.Stream = false
 
-	body, err := json.Marshal(ar)
+	httpReq, err := p.newChatRequest(ctx, ar)
 	if err != nil {
-		return nil, models.ErrInternal(fmt.Sprintf("anthropic: marshaling request: %v", err))
+		return nil, models.ErrInternal("anthropic: " + err.Error())
 	}
 
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/messages"), bytes.NewReader(body))
-	if err != nil {
-		return nil, models.ErrInternal(fmt.Sprintf("anthropic: creating request: %v", err))
-	}
-
-	p.setHeaders(httpReq)
-
-	resp, err := p.httpClient.Do(httpReq)
+	resp, err := p.do(httpReq)
 	if err != nil {
 		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("anthropic: request timed out")
@@ -177,22 +284,14 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		}
 		ar.Stream = true
 
-		body, err := json.Marshal(ar)
+		httpReq, err := p.newChatRequest(ctx, ar)
 		if err != nil {
-			errs <- models.ErrInternal(fmt.Sprintf("anthropic: marshaling request: %v", err))
+			errs <- models.ErrInternal("anthropic: " + err.Error())
 			return
 		}
-
-		httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/messages"), bytes.NewReader(body))
-		if err != nil {
-			errs <- models.ErrInternal(fmt.Sprintf("anthropic: creating request: %v", err))
-			return
-		}
-
-		p.setHeaders(httpReq)
 		httpReq.Header.Set("Accept", "text/event-stream")
 
-		resp, err := p.httpClient.Do(httpReq)
+		resp, err := p.do(httpReq)
 		if err != nil {
 			if common.TimedOut(ctx, err) {
 				errs <- models.ErrGatewayTimeout("anthropic: request timed out")
@@ -421,6 +520,16 @@ func (p *Provider) Close() error {
 
 func (p *Provider) setHeaders(req *http.Request) {
 	req.Header.Set("Content-Type", "application/json")
+	if p.vertex {
+		p.setBearer(req)
+		for k, v := range p.headers {
+			// Version and betas travel in the body; never forward an Anthropic key to Google.
+			if !strings.EqualFold(k, "anthropic-version") && !strings.EqualFold(k, "anthropic-beta") && !strings.EqualFold(k, "x-api-key") {
+				req.Header.Set(k, v)
+			}
+		}
+		return
+	}
 	req.Header.Set("x-api-key", p.apiKey)
 
 	// Set anthropic-version from config headers or use default.

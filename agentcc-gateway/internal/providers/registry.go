@@ -144,7 +144,7 @@ func (r *Registry) activeTargets(cfg config.RoutingConfig) config.RoutingConfig 
 	return cfg
 }
 
-var providerFormats = []string{"openai", "anthropic", "gemini", "google", "bedrock", "cohere", "azure", APIFormatSystemOne, apiFormatTypeSafe, "deepgram", "cartesia"}
+var providerFormats = []string{"openai", "anthropic", "gemini", "google", "bedrock", "cohere", "azure", APIFormatVertexAnthropic, APIFormatSystemOne, apiFormatTypeSafe, "deepgram", "cartesia"}
 
 // operatorProviderConfig grants ambient auth to the registry's copy only.
 func operatorProviderConfig(cfg config.ProviderConfig) config.ProviderConfig {
@@ -161,6 +161,8 @@ func createProvider(name string, cfg config.ProviderConfig) (Provider, error) {
 		return openai.New(name, cfg)
 	case "anthropic":
 		return anthropic.New(name, cfg)
+	case APIFormatVertexAnthropic:
+		return anthropic.NewVertex(name, cfg)
 	case "gemini", "google":
 		return gemini.New(name, cfg)
 	case "bedrock":
@@ -185,6 +187,10 @@ func createProvider(name string, cfg config.ProviderConfig) (Provider, error) {
 		return nil, fmt.Errorf("unsupported api_format %q (supported: %s)", cfg.APIFormat, strings.Join(providerFormats, ", "))
 	}
 }
+
+// APIFormatVertexAnthropic is Claude on Vertex AI: Anthropic Messages over
+// rawPredict, authenticated with Google credentials.
+const APIFormatVertexAnthropic = "vertex_anthropic"
 
 // APIFormatSystemOne is the api_format of a structured-decision provider.
 // "typesafe" is accepted as its alias: TypeSafe defined the format.
