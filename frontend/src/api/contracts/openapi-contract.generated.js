@@ -108284,6 +108284,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "running",
         "waiting",
         "ungraded_by",
+        "per_task",
         "pass_rate",
         "pass_rate_wilson_95",
         "coverage_too_low",
@@ -108375,6 +108376,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "integer",
+          },
+        },
+        per_task: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RlEvaluationPerTask",
           },
         },
         pass_rate: {
@@ -158784,6 +158791,33 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
       default: {},
+    },
+    RlEvaluationPerTask: {
+      required: ["task_id", "trials", "passed", "failed", "ungraded"],
+      type: "object",
+      properties: {
+        task_id: {
+          title: "Task id",
+          type: "string",
+          minLength: 1,
+        },
+        trials: {
+          title: "Trials",
+          type: "integer",
+        },
+        passed: {
+          title: "Passed",
+          type: "integer",
+        },
+        failed: {
+          title: "Failed",
+          type: "integer",
+        },
+        ungraded: {
+          title: "Ungraded",
+          type: "integer",
+        },
+      },
     },
     RlEvaluationProvenance: {
       required: ["environment", "suite"],
