@@ -70,8 +70,10 @@ def test_content_read_returns_the_resource_mark_flag_last(builder_cls, content_i
     # One flag column, from the shared resource-path test, over every stored
     # version of the root, taken at the end of the select list.
     assert f"max({recording_resource_path_sql()}) AS _root_resource_mark" in query
-    assert _select_list(query).rstrip().endswith(
-        "_root_resource_mark AS has_resource_mark"
+    assert (
+        _select_list(query)
+        .rstrip()
+        .endswith("_root_resource_mark AS has_resource_mark")
     )
     # The resource attributes themselves are never selected.
     assert "toJSONString(resource_attrs)" not in query
