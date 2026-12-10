@@ -502,4 +502,27 @@ describe("AgentNextSteps", () => {
       within(traces()).getByRole("button", { name: "Set up tracing" }),
     ).toBeEnabled();
   });
+
+  it("threads agent.tracingSetup entry and packages through LinkTracingProjectPanel", () => {
+    renderCard(
+      codeAgent({
+        observe_project: WAITING,
+        tracing_setup: {
+          entry: "agents/support.py",
+          instrumentor_packages: ["traceAI-langchain", "traceAI-anthropic"],
+          github_write_access: false,
+          github_app_configured: true,
+        },
+      }),
+    );
+
+    fireEvent.click(
+      within(traces()).getByRole("button", { name: "Set up tracing" }),
+    );
+    const setup = screen.getByTestId("send-traces-setup");
+    expect(setup).toHaveTextContent(
+      'pip install -U "fi-instrumentation-otel>=1.5.0" traceAI-langchain traceAI-anthropic',
+    );
+    expect(setup).toHaveTextContent("fi-instrument python agents/support.py");
+  });
 });

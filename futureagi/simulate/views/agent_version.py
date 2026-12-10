@@ -46,6 +46,7 @@ from simulate.utils.eval_summary import (
     _get_completed_call_executions_for_agent_version,
     _get_eval_config_for_agent_version,
 )
+from simulate.utils.recording_visibility import recordings_kept_context
 from tfc.routers import primary_required
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
@@ -53,6 +54,7 @@ from tfc.utils.api_serializers import (
     ApiErrorWithDetailsResponseSerializer,
     EmptyRequestSerializer,
 )
+from tfc.utils.base_viewset import limit_without_workspace
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
@@ -104,7 +106,8 @@ class AgentVersionListView(APIView):
         Get all versions of a specific agent definition.
         """
         try:
-            agent = AgentDefinition.objects.get(
+            agents = limit_without_workspace(AgentDefinition.objects.all(), request)
+            agent = agents.get(
                 id=agent_id,
                 organization=getattr(request, "organization", None)
                 or request.user.organization,
@@ -116,12 +119,18 @@ class AgentVersionListView(APIView):
             paginator = ExtendedPageNumberPagination()
             result_page = paginator.paginate_queryset(versions, request)
 
+            page_number = getattr(getattr(paginator, "page", None), "number", None)
+            latest_version_id = (
+                result_page[0].id
+                if page_number == 1 and result_page
+                else versions.values_list("id", flat=True).first()
+            )
             serializer = AgentVersionListResponseSerializer(
                 result_page,
                 many=True,
                 context={
                     **version_list_context(result_page or []),
-                    "latest_version_id": versions.values_list("id", flat=True).first(),
+                    "latest_version_id": latest_version_id,
                 },
             )
             return paginator.get_paginated_response(serializer.data)
@@ -314,7 +323,8 @@ class AgentVersionDetailView(APIView):
         Get details of a specific agent version.
         """
         try:
-            agent = AgentDefinition.objects.get(
+            agents = limit_without_workspace(AgentDefinition.objects.all(), request)
+            agent = agents.get(
                 id=agent_id,
                 organization=getattr(request, "organization", None)
                 or request.user.organization,
@@ -477,7 +487,8 @@ class AgentVersionEvalSummaryView(APIView):
         Get the eval summary of an agent version.
         """
         try:
-            version = AgentVersion.objects.get(
+            candidates = limit_without_workspace(AgentVersion.objects.all(), request)
+            version = candidates.get(
                 id=version_id,
                 agent_definition__id=agent_id,
                 organization=getattr(request, "organization", None)
@@ -524,7 +535,8 @@ class AgentVersionCallExecutionView(APIView):
         Get the call executions of an agent version.
         """
         try:
-            version = AgentVersion.objects.get(
+            candidates = limit_without_workspace(AgentVersion.objects.all(), request)
+            version = candidates.get(
                 id=version_id,
                 agent_definition__id=agent_id,
                 organization=getattr(request, "organization", None)
@@ -542,7 +554,13 @@ class AgentVersionCallExecutionView(APIView):
             if "page_size" in request.query_params:
                 paginator.page_size_query_param = "page_size"
             result_page = paginator.paginate_queryset(call_executions, request)
-            serializer = CallExecutionSerializer(result_page, many=True)
+            # Whether each row's run keeps recordings, asked for the page at
+            # once rather than once per row.
+            serializer = CallExecutionSerializer(
+                result_page,
+                many=True,
+                context=recordings_kept_context(result_page or []),
+            )
 
             return paginator.get_paginated_response(serializer.data)
 

@@ -6,8 +6,10 @@ servers, so the agent can call them just like built-in tools.
 
 from __future__ import annotations
 
+import hashlib
 import logging
-from typing import Any, ClassVar, Optional, Type
+import re
+from typing import Optional
 
 from pydantic import BaseModel as PydanticBaseModel
 from pydantic import create_model
@@ -16,8 +18,32 @@ from ai_tools.base import BaseTool, ToolContext, ToolResult
 
 logger = logging.getLogger(__name__)
 
+# Model providers only accept function names matching ^[A-Za-z0-9_-]{1,64}$.
+_MAX_TOOL_NAME_LENGTH = 64
+_VALID_TOOL_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
+_INVALID_TOOL_NAME_CHARS = re.compile(r"[^A-Za-z0-9_-]")
 
-def _build_pydantic_model(name: str, json_schema: dict) -> Type[PydanticBaseModel]:
+
+def _model_tool_name(connector_name: str, tool_name: str) -> str:
+    """Return the name the model sees for a connector tool.
+
+    Names that providers already accept keep their existing form. Any other
+    name has each disallowed character replaced with ``_``, is shortened, and
+    ends with a hash of the original connector and tool names, so the alias is
+    stable and differs for different original names.
+    """
+    name = (
+        f"mcp_{connector_name}_{tool_name}".replace("-", "_").replace(" ", "_").lower()
+    )
+    if _VALID_TOOL_NAME.fullmatch(name):
+        return name
+    original = f"{connector_name}\x00{tool_name}".encode()
+    digest = hashlib.sha256(original).hexdigest()[:10]
+    stem = _INVALID_TOOL_NAME_CHARS.sub("_", name)
+    return f"{stem[: _MAX_TOOL_NAME_LENGTH - len(digest) - 1]}_{digest}"
+
+
+def _build_pydantic_model(name: str, json_schema: dict) -> type[PydanticBaseModel]:
     """Build a Pydantic model from a JSON Schema dict (MCP tool inputSchema)."""
     properties = json_schema.get("properties", {})
     required = set(json_schema.get("required", []))
@@ -57,6 +83,14 @@ def _json_type_to_python(spec: dict) -> type:
     return str  # default to string
 
 
+def _enabled_tool_schemas(connector):
+    # An empty selection means all currently discovered tools are enabled.
+    enabled = set(connector.enabled_tool_names or [])
+    for schema in connector.discovered_tools or []:
+        if not enabled or schema.get("name", "") in enabled:
+            yield schema
+
+
 class MCPToolWrapper(BaseTool):
     """Wraps an external MCP tool so it looks like a native BaseTool.
 
@@ -69,7 +103,7 @@ class MCPToolWrapper(BaseTool):
     name: str = ""
     description: str = ""
     category: str = "mcp_external"
-    input_model: Type[PydanticBaseModel] = PydanticBaseModel
+    input_model: type[PydanticBaseModel] = PydanticBaseModel
 
     def __init__(self, connector, tool_schema: dict):
         self._connector = connector
@@ -78,11 +112,7 @@ class MCPToolWrapper(BaseTool):
         # Set instance attributes (override class-level)
         tool_name = tool_schema.get("name", "unknown")
         # Prefix with connector name to avoid collisions with built-in tools
-        self.name = (
-            f"mcp_{connector.name}_{tool_name}".replace("-", "_")
-            .replace(" ", "_")
-            .lower()
-        )
+        self.name = _model_tool_name(connector.name, tool_name)
         self._remote_tool_name = tool_name  # original name for the MCP call
 
         self.description = (
@@ -105,6 +135,26 @@ class MCPToolWrapper(BaseTool):
         if not schema.get("properties"):
             return {"type": "object", "properties": {}}
         return schema
+
+    def _get_connector_for_call(self):
+        """Resolve against current settings, not the reply's tool snapshot."""
+        from ee.falcon_ai.models import MCPConnector
+
+        try:
+            connector = MCPConnector.objects.get(id=self._connector.id)
+        except MCPConnector.DoesNotExist:
+            return None, f"Connector '{self._connector.name}' no longer exists"
+
+        if (
+            connector.is_active
+            and connector.is_verified
+            and any(
+                schema.get("name") == self._remote_tool_name
+                for schema in _enabled_tool_schemas(connector)
+            )
+        ):
+            return connector, None
+        return None, f"Tool '{self._remote_tool_name}' is no longer available"
 
     def execute(self, params: PydanticBaseModel, context: ToolContext) -> ToolResult:
         """Execute by calling the MCP server synchronously (fallback)."""
@@ -130,7 +180,6 @@ class MCPToolWrapper(BaseTool):
         from channels.db import database_sync_to_async
 
         from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
-        from ee.falcon_ai.models import MCPConnector
 
         raw_params = (
             params.model_dump(exclude_none=True)
@@ -139,14 +188,9 @@ class MCPToolWrapper(BaseTool):
         )
         raw_params = {k: v for k, v in raw_params.items() if v is not None}
 
-        try:
-            connector = await database_sync_to_async(MCPConnector.objects.get)(
-                id=self._connector.id
-            )
-        except MCPConnector.DoesNotExist:
-            return ToolResult.error(
-                f"Connector '{self._connector.name}' no longer exists"
-            )
+        connector, error = await database_sync_to_async(self._get_connector_for_call)()
+        if error:
+            return ToolResult.error(error)
 
         proxy = MCPConnectorProxy()
         result = await proxy.execute_tool(connector, self._remote_tool_name, raw_params)
@@ -160,7 +204,6 @@ class MCPToolWrapper(BaseTool):
     def _call_mcp_sync(self, params):
         """Sync MCP call — used only as fallback from BaseTool.run()."""
         from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
-        from ee.falcon_ai.models import MCPConnector
 
         raw_params = (
             params.model_dump(exclude_none=True)
@@ -169,13 +212,9 @@ class MCPToolWrapper(BaseTool):
         )
         raw_params = {k: v for k, v in raw_params.items() if v is not None}
 
-        try:
-            connector = MCPConnector.objects.get(id=self._connector.id)
-        except MCPConnector.DoesNotExist:
-            return {
-                "content": f"Connector '{self._connector.name}' no longer exists",
-                "is_error": True,
-            }
+        connector, error = self._get_connector_for_call()
+        if error:
+            return {"content": error, "is_error": True}
 
         proxy = MCPConnectorProxy()
         return proxy.execute_tool_sync(connector, self._remote_tool_name, raw_params)
@@ -204,15 +243,8 @@ def load_mcp_tools(organization, workspace=None) -> list[MCPToolWrapper]:
 
         tools = []
         for connector in connectors:
-            discovered = connector.discovered_tools or []
-            enabled = connector.enabled_tool_names or []
-
-            for tool_schema in discovered:
+            for tool_schema in _enabled_tool_schemas(connector):
                 tool_name = tool_schema.get("name", "")
-                # If enabled list is empty, all tools are enabled
-                if enabled and tool_name not in enabled:
-                    continue
-
                 try:
                     wrapper = MCPToolWrapper(connector, tool_schema)
                     tools.append(wrapper)

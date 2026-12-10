@@ -18,7 +18,7 @@ import (
 func TestInspectedDirectCompletionPreservesOpenOrgCircuit(t *testing.T) {
 	srv, wire, _ := routeR2Server(t, routeR2Options{org: routeR2Org(routeR2Policy("enforce", "block", "pii-detection", nil))})
 	defer srv.asyncWorker.Stop()
-	key := srv.keyStore.Get("key_1")
+	key := srv.keyStore.Get("cfg_1")
 	key.KeyType = "managed"
 	key.SetBalanceMicros(10_000_000)
 	org := srv.TenantStore.Get("org-r2")
@@ -67,6 +67,87 @@ func TestInspectionAdmissionRequiresLocalOrigin(t *testing.T) {
 			}
 			if dst.Code != http.StatusServiceUnavailable || body.Error.Code != tc.code || body.Error.Message != tc.message || body.Error.Type != models.ErrTypeServer {
 				t.Fatalf("status=%d body=%s", dst.Code, dst.Body.String())
+			}
+		})
+	}
+}
+
+func TestInspectedUpstreamRejection(t *testing.T) {
+	const message = "The provider is rate limiting requests. Retry after a short wait."
+	bodyRejection := models.UpstreamRejection(429)
+	bodyRejection.UpstreamStatus = http.StatusOK
+	for _, tc := range []struct {
+		name, wantCode, wantType, wantMessage, wantHeader string
+		err                                               *models.APIError
+	}{
+		{"HTTP rejection", "provider_429", models.ErrTypeRateLimit, message, "429", models.UpstreamRejection(429)},
+		{"failed HTTP 200 body", "provider_429", models.ErrTypeRateLimit, message, "200", bodyRejection},
+		{"no upstream status", "provider_502", models.ErrTypeUpstream, "The provider could not complete the request.", "", models.UpstreamRejection(0)},
+		{"unmarked connection error", "request_failed", models.ErrTypeServer, "Request failed before inspected content could be released", "", &models.APIError{Status: 502, Code: "provider_502"}},
+		{"unmarked provider code", "request_failed", models.ErrTypeServer, "Request failed before inspected content could be released", "", &models.APIError{Status: 429, UpstreamStatus: 429, Code: "provider_429"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			marker := "provider diagnostic text"
+			tc.err.Type, tc.err.Message, tc.err.Param, tc.err.RetryAfter = marker, marker, &marker, marker
+			state := models.NewInspectionState(textInspection("responses.create"))
+			state.BindPrincipal("org", "key")
+			state.Require(models.InspectionOutput)
+			dst := httptest.NewRecorder()
+			guard, w := newInspectionWriter(dst, state)
+			models.WriteError(w, tc.err)
+			guard.finish()
+
+			var body models.ErrorResponse
+			if err := json.Unmarshal(dst.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			if dst.Code != tc.err.Status || body.Error.Code != tc.wantCode || body.Error.Type != tc.wantType || body.Error.Message != tc.wantMessage || body.Error.Param != nil {
+				t.Errorf("status=%d body=%s", dst.Code, dst.Body.String())
+			}
+			if dst.Header().Get("x-agentcc-upstream-status") != tc.wantHeader || dst.Header().Get("Retry-After") != "" {
+				t.Errorf("unexpected refusal headers: %v", dst.Header())
+			}
+		})
+	}
+}
+
+func TestInspectedResponsesPreserveProviderRejection(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"HTTP rejection", http.StatusTooManyRequests, responsesRateLimitDiagnostic},
+		{"failed HTTP 200 body", http.StatusOK, `{"object":"response","status":"failed","error":` + responsesRateLimitDiagnostic + `}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPost || r.URL.Path != "/v1/responses" {
+					fmt.Fprint(w, `{"data":[]}`)
+					return
+				}
+				calls.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				fmt.Fprint(w, tc.body)
+			}))
+			defer up.Close()
+			policy := runtimePolicy("runtime-post", "enforce", "block", true, nil)
+			srv, _ := runtimePolicyServer(t, up.URL, routeR2Org(policy), nil)
+			defer srv.asyncWorker.Stop()
+			rt := guardedRoute{"responses", "/v1/responses", `{"model":"gpt-5.5","stream":%v,"input":%q}`}
+			control := runtimePolicySend(srv, rt, true, "a")
+			if control.Code != http.StatusForbidden || errorOf(t, control).Code != "stream_guardrail_unsupported" || calls.Load() != 0 {
+				t.Fatalf("output inspection should refuse streaming before dispatch: %d %s", control.Code, control.Body.String())
+			}
+
+			w := runtimePolicySend(srv, rt, false, "a")
+			detail := errorOf(t, w)
+			want := models.UpstreamRejection(http.StatusTooManyRequests)
+			if calls.Load() != 1 || w.Code != want.Status || detail.Code != want.Code || detail.Type != want.Type || detail.Message != want.Message ||
+				strings.Contains(w.Body.String(), responsesDiagnosticMarker) || w.Header().Get("x-agentcc-upstream-status") != fmt.Sprint(tc.status) {
+				t.Fatalf("upstream calls=%d status=%d upstream status=%q body=%s", calls.Load(), w.Code, w.Header().Get("x-agentcc-upstream-status"), w.Body.String())
 			}
 		})
 	}

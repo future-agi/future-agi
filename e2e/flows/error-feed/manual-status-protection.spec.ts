@@ -42,8 +42,7 @@ test('ESC-E2E-003: Preserve user-selected statuses and F6 attachment protection'
   const context = await scopeActors.openContext(browser, scopeActors.ownerA);
   const page = await context.newPage();
   await page.goto('/dashboard/error-feed', { waitUntil: 'domcontentloaded' });
-  // The project group header also shows the project name but has no checkbox.
-  const row = page.getByRole('row').filter({ hasText: bulkProject.name }).filter({ has: page.getByRole('checkbox') });
+  const row = page.getByRole('row').filter({ hasText: bulkProject.name });
   await expect(row).toBeVisible({ timeout: UI_READY });
   await row.getByRole('checkbox').check();
   await page.getByRole('button', { name: 'Bulk actions' }).click();

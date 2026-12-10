@@ -3,12 +3,17 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -16,6 +21,7 @@ import (
 	agentcca2a "github.com/futureagi/agentcc-gateway/internal/a2a"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
+	"github.com/futureagi/agentcc-gateway/internal/metrics"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
@@ -415,10 +421,20 @@ func startMockAnthropicNative(t *testing.T) *httptest.Server {
 	}))
 }
 
+// routingFixtureConfig is the base config for routing-only fixtures. They
+// state that request authentication is off instead of inheriting it from
+// config.DefaultConfig, so a change to that default cannot change what they
+// exercise. Authentication tests below turn it on and install their own keys.
+func routingFixtureConfig() *config.Config {
+	cfg := config.DefaultConfig()
+	cfg.Auth.Enabled = false
+	return cfg
+}
+
 func createTestServer(t *testing.T, mockURL string) *Server {
 	t.Helper()
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Providers["openai"] = config.ProviderConfig{
 		BaseURL:   mockURL,
 		APIFormat: "openai",
@@ -436,11 +452,248 @@ func createTestServer(t *testing.T, mockURL string) *Server {
 	return srv
 }
 
+func testAdminBearerCheck(token string) adminBearerCheck {
+	s := &Server{cfg: &config.Config{Admin: config.AdminConfig{Token: token}}}
+	return s.matchAdminBearer
+}
+
+func TestAdminBearerComparesBothCandidates(t *testing.T) {
+	for _, tc := range []struct {
+		name, current, previous, header string
+		allowed                         bool
+	}{
+		{"current match", "new", "old", "Bearer new", true},
+		{"previous match", "new", "old", "Bearer old", true},
+		{"no match", "new", "old", "Bearer other", false},
+		{"empty configuration", "", "", "Bearer ", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var candidates []string
+			compare := func(bearer, candidate []byte) int {
+				if string(bearer) != tc.header {
+					t.Error("comparison must use the request header")
+				}
+				candidates = append(candidates, string(candidate))
+				return subtle.ConstantTimeCompare(bearer, candidate)
+			}
+			admin := config.AdminConfig{Token: tc.current, PreviousToken: tc.previous}
+			configured, allowed := compareAdminBearer(tc.header, admin, compare)
+			if configured != (tc.current != "") || allowed != tc.allowed {
+				t.Error("unexpected authorization decision")
+			}
+			if !slices.Equal(candidates, []string{"Bearer " + tc.current, "Bearer " + tc.previous}) {
+				t.Error("expected one comparison with each configured slot")
+			}
+		})
+	}
+}
+
+func TestAdminRoutesDuringTokenRotation(t *testing.T) {
+	mock := startMockOpenAI(t)
+	defer mock.Close()
+	cfg := routingFixtureConfig()
+	cfg.Cluster.Enabled = true
+	cfg.Providers["openai"] = config.ProviderConfig{
+		APIFormat: "openai",
+		BaseURL:   mock.URL,
+		Rotation:  config.RotationConfig{Enabled: true},
+	}
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatalf("creating registry: %v", err)
+	}
+	s := New(cfg, "", registry, pipeline.NewEngine(), nil, nil, nil, metrics.NewRegistry(), testModelDBPtr(), tenant.NewStore(), nil)
+	defer s.Shutdown(context.Background())
+
+	for _, tc := range []struct {
+		name, current, previous, header string
+		allowed                         bool
+	}{
+		{"current during overlap", "new", "old", "Bearer new", true},
+		{"previous during overlap", "new", "old", "Bearer old", true},
+		{"wrong bearer", "new", "old", "Bearer other", false},
+		{"no bearer prefix", "new", "old", "old", false},
+		{"current after rotation", "new", "", "Bearer new", true},
+		{"previous after rotation", "new", "", "Bearer old", false},
+		{"empty bearer", "new", "", "Bearer ", false},
+		{"missing header", "new", "", "", false},
+		{"only previous configured", "", "old", "Bearer old", false},
+		{"empty current and bearer", "", "old", "Bearer ", false},
+		{"no tokens or header", "", "", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			next := *cfg
+			next.Admin = config.AdminConfig{Token: tc.current, PreviousToken: tc.previous}
+			if err := s.applyReload(s.cfg, &next); err != nil {
+				t.Fatalf("applying token configuration: %v", err)
+			}
+			for _, route := range []struct {
+				path    string
+				noToken int
+			}{
+				{"/-/config", http.StatusUnauthorized},
+				{"/-/metrics", http.StatusUnauthorized},
+				{"/-/keys", http.StatusForbidden},
+				{"/-/orgs/configs", http.StatusForbidden},
+				{"/-/admin/providers/openai/rotation", http.StatusForbidden},
+				{"/-/cluster/nodes", http.StatusForbidden},
+			} {
+				req := httptest.NewRequest(http.MethodGet, route.path, nil)
+				if tc.header != "" {
+					req.Header.Set("Authorization", tc.header)
+				}
+				w := httptest.NewRecorder()
+				s.httpServer.Handler.ServeHTTP(w, req)
+				want := http.StatusUnauthorized
+				if tc.allowed {
+					want = http.StatusOK
+				} else if tc.current == "" {
+					want = route.noToken
+				}
+				if w.Code != want {
+					t.Errorf("%s status = %d, want %d", route.path, w.Code, want)
+				}
+			}
+		})
+	}
+}
+
+func TestAdminRouteHonorsRetirementAcrossOverlappingReloads(t *testing.T) {
+	for _, key := range []string{"AGENTCC_ADMIN_TOKEN", "AGENTCC_ADMIN_TOKEN_PREVIOUS"} {
+		t.Setenv(key, "")
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "gateway.yaml")
+	const currentOnly = "auth:\n  enabled: false\nadmin:\n  token: current\n"
+	if err := os.WriteFile(path, []byte(currentOnly+"  previous_token: retiring\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New(cfg, path, registry, pipeline.NewEngine(), nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+	defer s.Shutdown(context.Background())
+	request := func(method, route, token string) *http.Request {
+		r := httptest.NewRequest(method, route, nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		return r
+	}
+	serve := func(r *http.Request) int {
+		w := httptest.NewRecorder()
+		s.httpServer.Handler.ServeHTTP(w, r)
+		return w.Code
+	}
+	checkKeys := func(token string, want int) {
+		t.Helper()
+		if got := serve(request(http.MethodGet, "/-/keys", token)); got != want {
+			t.Fatalf("keys status = %d, want %d", got, want)
+		}
+	}
+	checkKeys("retiring", http.StatusOK)
+
+	older := httptest.NewRecorder()
+	s.reloadConfig(older, request(http.MethodPost, "/-/reload", "current"), func(path string) (*config.Config, error) {
+		overlap, err := config.Load(path)
+		if err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(path, []byte(currentOnly), 0o600); err != nil {
+			return nil, err
+		}
+		// Finish retirement while the older reload still holds its file snapshot.
+		retired := make(chan int, 1)
+		go func() { retired <- serve(request(http.MethodPost, "/-/reload", "current")) }()
+		select {
+		case got := <-retired:
+			if got != http.StatusOK {
+				t.Fatalf("retirement status = %d, want 200", got)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("timed out waiting for retirement")
+		}
+		checkKeys("retiring", http.StatusUnauthorized)
+		return overlap, nil
+	})
+	if older.Code != http.StatusConflict {
+		t.Errorf("superseded reload status = %d, want 409", older.Code)
+	}
+	checkKeys("retiring", http.StatusUnauthorized)
+	checkKeys("current", http.StatusOK)
+}
+
+func TestReloadRequiresRestartWhenSyncTokenChanges(t *testing.T) {
+	t.Setenv("AGENTCC_ADMIN_TOKEN", "")
+	if err := os.Unsetenv("AGENTCC_ADMIN_TOKEN"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AGENTCC_ADMIN_TOKEN_PREVIOUS", "")
+	t.Setenv("AGENTCC_CONTROL_PLANE_URL", "http://backend.example.test")
+
+	for _, tc := range []struct {
+		name, syncToken string
+		wantStatus      int
+	}{
+		{"inherited token", "", http.StatusBadRequest},
+		{"separate token", "sync-test-token", http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("AGENTCC_CONTROL_PLANE_TOKEN", tc.syncToken)
+			path := filepath.Join(t.TempDir(), "gateway.yaml")
+			if err := os.WriteFile(path, []byte("admin:\n  token: first-test-token\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := config.Load(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			registry, err := providers.NewRegistry(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := New(cfg, path, registry, pipeline.NewEngine(), nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+			defer s.Shutdown(context.Background())
+
+			const next = "admin:\n  token: next-test-token\nrouting:\n  model_timeouts:\n    test-model: 3s\n"
+			if err := os.WriteFile(path, []byte(next), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodPost, "/-/reload", nil)
+			req.Header.Set("Authorization", "Bearer first-test-token")
+			w := httptest.NewRecorder()
+			s.reloadHandler(w, req)
+			if w.Code != tc.wantStatus {
+				t.Fatalf("reload status = %d, want %d", w.Code, tc.wantStatus)
+			}
+			if tc.wantStatus == http.StatusBadRequest && !strings.Contains(w.Body.String(), "restart") {
+				t.Error("reload response must tell the operator to restart")
+			}
+			wantApplied := tc.wantStatus == http.StatusOK
+			_, acceptsFirst := s.matchAdminBearer("Bearer first-test-token")
+			_, acceptsNext := s.matchAdminBearer("Bearer next-test-token")
+			if acceptsFirst != !wantApplied || acceptsNext != wantApplied {
+				t.Error("only a successful reload may replace the inbound token")
+			}
+			timeouts := s.handlers.modelTimeouts.Load()
+			hasNewTimeout := timeouts != nil && (*timeouts)["test-model"] == 3*time.Second
+			if hasNewTimeout != wantApplied {
+				t.Error("only a successful reload may apply the new model timeout")
+			}
+		})
+	}
+}
+
 func TestAdminKeyRoutesAvailableWhenRequestAuthDisabled(t *testing.T) {
 	mock := startMockOpenAI(t)
 	defer mock.Close()
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Admin.Token = "admin-secret"
 	cfg.Auth.Enabled = false
 	cfg.Providers["openai"] = config.ProviderConfig{
@@ -471,7 +724,7 @@ func TestAdminKeyRoutesAvailableWhenRequestAuthDisabled(t *testing.T) {
 func createAnthropicAuthTestServer(t *testing.T, mockURL string) *Server {
 	t.Helper()
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{{
 		Name:    "test-service",
@@ -503,7 +756,7 @@ func createAnthropicAuthTestServer(t *testing.T, mockURL string) *Server {
 func createOrgScopedAnthropicTestServer(t *testing.T, mockURL string) *Server {
 	t.Helper()
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{{
 		Name:    "org-user",
@@ -549,7 +802,7 @@ func createOrgScopedAnthropicTestServer(t *testing.T, mockURL string) *Server {
 func createTestServerWithPlugins(t *testing.T, mockURL string, plugins ...pipeline.Plugin) *Server {
 	t.Helper()
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Providers["openai"] = config.ProviderConfig{
 		BaseURL:   mockURL,
 		APIFormat: "openai",
@@ -570,7 +823,7 @@ func createTestServerWithPlugins(t *testing.T, mockURL string, plugins ...pipeli
 func createAuthRequiredTestServerWithPlugins(t *testing.T, mockURL string, plugins ...pipeline.Plugin) *Server {
 	t.Helper()
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{{
 		Name:    "test-service",
@@ -598,7 +851,7 @@ func createAuthRequiredTestServerWithPlugins(t *testing.T, mockURL string, plugi
 func createAuthRequiredTestServer(t *testing.T, mockURL string) *Server {
 	t.Helper()
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{{
 		Name:    "test-service",
@@ -628,7 +881,7 @@ func createAuthRequiredTestServer(t *testing.T, mockURL string) *Server {
 func createAuthRequiredA2ATestServer(t *testing.T, mockURL string) *Server {
 	t.Helper()
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{{
 		Name:    "test-service",
@@ -662,7 +915,7 @@ func createAuthRequiredA2ATestServer(t *testing.T, mockURL string) *Server {
 func createByokAuthTestServer(t *testing.T, mockURL string) *Server {
 	t.Helper()
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{{
 		Name:    "byok-user",
@@ -690,7 +943,7 @@ func createByokAuthTestServer(t *testing.T, mockURL string) *Server {
 func createOrgScopedModelsTestServer(t *testing.T, mockURL string) *Server {
 	t.Helper()
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{
 		{
@@ -755,7 +1008,7 @@ func createOrgScopedModelsTestServer(t *testing.T, mockURL string) *Server {
 func createByokA2ATestServer(t *testing.T, mockURL string) *Server {
 	t.Helper()
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{{
 		Name:    "byok-user",
@@ -1750,6 +2003,457 @@ func TestCreateEmbedding_InternalKeySkipsOrgProviderOverride(t *testing.T) {
 	}
 }
 
+// embeddingLabelObserver runs after the cost plugin and copies what each
+// request was recorded with; rc is released when the handler returns.
+type embeddingLabelObserver struct {
+	mu   sync.Mutex
+	seen []embeddingLabel
+}
+
+type embeddingLabel struct {
+	model, resolvedModel, provider string
+	metadata                       map[string]string
+}
+
+func (o *embeddingLabelObserver) Name() string  { return "embedding_label_observer" }
+func (o *embeddingLabelObserver) Priority() int { return 501 }
+func (o *embeddingLabelObserver) ProcessRequest(context.Context, *models.RequestContext) pipeline.PluginResult {
+	return pipeline.ResultContinue()
+}
+func (o *embeddingLabelObserver) ProcessResponse(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
+	metadata := make(map[string]string, len(rc.Metadata))
+	for k, v := range rc.Metadata {
+		metadata[k] = v
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.seen = append(o.seen, embeddingLabel{model: rc.Model, resolvedModel: rc.ResolvedModel, provider: rc.Provider, metadata: metadata})
+	return pipeline.ResultContinue()
+}
+
+// shutdownOnCleanup stops srv when the test ends. New starts the async
+// workers whether or not the server ever listens.
+func shutdownOnCleanup(t *testing.T, srv *Server) {
+	t.Helper()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(ctx)
+	})
+}
+
+// An embedding alias with no price, sent upstream as a model the catalogue
+// states is free, is labelled catalogue from the name it was sent as, on each
+// route that changes that name: a routing target's model_override, a
+// conditional route's and a model fallback. Nothing is priced: no cost, no
+// x-agentcc-cost or x-agentcc-model-used header, and ResolvedModel stays
+// empty, so the request log records the alias. The org's own provider and
+// model map send the alias itself, so those requests stay unpriced.
+func TestCreateEmbedding_RoutedAliasLabelledFromServedModel(t *testing.T) {
+	const alias, servedModel = "team-embed-alias", "doubao-embedding"
+	const internalKey, byokKey = "sk-agentcc-embed-internal", "sk-agentcc-embed-byok"
+	targetRoute := func(cfg *config.Config) {
+		cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{alias: {{Provider: "embedder", ModelOverride: servedModel}}}
+	}
+	conditionalRoute := func(cfg *config.Config) {
+		cfg.Routing.ConditionalRoutes = []config.ConditionalRouteConfig{{
+			Name:      "embed-alias",
+			Condition: config.ConditionConfig{Field: "model", Op: "$eq", Value: alias},
+			Action:    config.RouteActionConfig{Provider: "embedder", ModelOverride: servedModel},
+		}}
+	}
+	fallbackRoute := func(cfg *config.Config) {
+		cfg.Routing.ModelFallbacks = map[string][]string{alias: {servedModel}}
+	}
+	orgModelMap := &tenant.OrgConfig{ModelMap: map[string]string{alias: "embedder"}}
+	orgProvider := &tenant.OrgConfig{Providers: map[string]*tenant.ProviderConfig{
+		"embedder": {Enabled: true, APIKey: "org-embed-key", Models: []string{alias}},
+	}}
+	for _, tc := range []struct {
+		name   string
+		key    string
+		org    *tenant.OrgConfig
+		route  func(cfg *config.Config)
+		marker string // metadata the route under test sets
+		sent   string
+		source string
+	}{
+		{"routing target model_override", internalKey, nil, targetRoute, "", servedModel, costplugin.CostSourceCatalogue},
+		{"conditional route model_override", internalKey, nil, conditionalRoute, "routing_rule", servedModel, costplugin.CostSourceCatalogue},
+		{"model fallback", internalKey, nil, fallbackRoute, "fallback_model", servedModel, costplugin.CostSourceCatalogue},
+		{"org model map", internalKey, orgModelMap, nil, "model_map_matched", alias, costplugin.CostSourceUnpriced},
+		{"org provider", byokKey, orgProvider, nil, "org_provider", alias, costplugin.CostSourceUnpriced},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sent atomic.Value
+			mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				// The provider's async connectivity check hits this mock too.
+				if !strings.HasSuffix(r.URL.Path, "/embeddings") {
+					_, _ = io.WriteString(w, `{"object":"list","data":[]}`)
+					return
+				}
+				var req models.EmbeddingRequest
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				sent.Store(req.Model)
+				_ = json.NewEncoder(w).Encode(models.EmbeddingResponse{
+					Object: "list",
+					Data: []models.EmbeddingData{{
+						Object:    "embedding",
+						Index:     0,
+						Embedding: json.RawMessage(`[0.1,0.2,0.3]`),
+					}},
+					Model: req.Model,
+					Usage: &models.EmbeddingUsage{PromptTokens: 3, TotalTokens: 3},
+				})
+			}))
+			defer mock.Close()
+
+			cfg := config.DefaultConfig()
+			cfg.Auth.Enabled = true
+			cfg.Auth.Keys = []config.AuthKeyConfig{
+				{Name: "embed-internal", Key: internalKey, Owner: "test-org", KeyType: "internal", Metadata: map[string]string{"org_id": "org-embed"}},
+				{Name: "embed-byok", Key: byokKey, Owner: "user", KeyType: "byok", Metadata: map[string]string{"org_id": "org-embed"}},
+			}
+			cfg.Providers["embedder"] = config.ProviderConfig{BaseURL: mock.URL, APIKey: "platform-embed-key", APIFormat: "openai", Models: []string{servedModel}}
+			// A second provider, so the alias has no only-provider default.
+			cfg.Providers["other"] = config.ProviderConfig{BaseURL: mock.URL, APIKey: "platform-other-key", APIFormat: "openai", Models: []string{"other-model"}}
+			if tc.route != nil {
+				tc.route(cfg)
+			}
+			registry, err := providers.NewRegistry(cfg)
+			if err != nil {
+				t.Fatalf("creating registry: %v", err)
+			}
+			tenantStore := tenant.NewStore()
+			if tc.org != nil {
+				tenantStore.Set("org-embed", tc.org)
+			}
+			db := testModelDBPtr()
+			if !db.Load().StatedFree(servedModel, "embedder", "") || db.Load().StatedFree(alias, "embedder", "") {
+				t.Fatalf("fixture: %s must be stated free and %s unknown", servedModel, alias)
+			}
+			observer := &embeddingLabelObserver{}
+			cost := costplugin.New(true, db.Load, tenantStore, nil)
+			srv := New(cfg, "", registry, pipeline.NewEngine(cost, observer), nil, nil, nil, nil, db, tenantStore, nil)
+			shutdownOnCleanup(t, srv)
+			cost.SetPriceTables(srv.ServedPriceTableName)
+			srv.ready.Store(true)
+
+			req := httptest.NewRequest("POST", "/v1/embeddings", bytes.NewBufferString(fmt.Sprintf(`{"model":%q,"input":"hello"}`, alias)))
+			req.Header.Set("Authorization", "Bearer "+tc.key)
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			srv.httpServer.Handler.ServeHTTP(w, req)
+
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d, want %d; body=%s", w.Code, http.StatusOK, w.Body.String())
+			}
+			if got, _ := sent.Load().(string); got != tc.sent {
+				t.Fatalf("upstream model = %q, want %q", got, tc.sent)
+			}
+			if got := w.Header().Get("x-agentcc-provider"); got != "embedder" {
+				t.Fatalf("x-agentcc-provider = %q, want embedder", got)
+			}
+			for _, header := range []string{"x-agentcc-cost", "x-agentcc-model-used"} {
+				if got := w.Header().Values(header); len(got) != 0 {
+					t.Fatalf("%s = %q, want no header", header, got)
+				}
+			}
+
+			observer.mu.Lock()
+			defer observer.mu.Unlock()
+			if len(observer.seen) != 1 {
+				t.Fatalf("post plugins ran %d times, want 1", len(observer.seen))
+			}
+			got := observer.seen[0]
+			if tc.marker != "" && got.metadata[tc.marker] == "" {
+				t.Fatalf("metadata %q not set; the request did not take the route under test: %v", tc.marker, got.metadata)
+			}
+			if got.metadata["cost_source"] != tc.source {
+				t.Fatalf("cost_source = %q, want %q", got.metadata["cost_source"], tc.source)
+			}
+			if amount, ok := got.metadata["cost"]; ok {
+				t.Fatalf("cost = %q, want none", amount)
+			}
+			if _, ok := got.metadata[costplugin.MetadataCatalogue]; ok {
+				t.Fatalf("%s set, want none", costplugin.MetadataCatalogue)
+			}
+			if got.resolvedModel != "" || got.model != alias || got.provider != "embedder" {
+				t.Fatalf("ResolvedModel=%q Model=%q Provider=%q; want \"\", %q, embedder", got.resolvedModel, got.model, got.provider, alias)
+			}
+		})
+	}
+}
+
+func TestCreateEmbedding_CohereRouteLabelledFromModelSent(t *testing.T) {
+	const bare = "doubao-embedding"
+	base := embeddingRouteCase{
+		format: "cohere", provider: "embedder", target: "cohere/" + bare,
+		wire: bare, freeKey: bare, source: "catalogue",
+	}
+	t.Run("bare declaration", func(t *testing.T) {
+		checkEmbeddingRouteLabel(t, base)
+	})
+	t.Run("org prices configured target", func(t *testing.T) {
+		tc := base
+		tc.orgPricesTarget, tc.source = true, "unpriced"
+		checkEmbeddingRouteLabel(t, tc)
+	})
+	t.Run("qualified declaration on renamed provider", func(t *testing.T) {
+		zero := 0.0
+		tc := base
+		tc.target, tc.wire = "cohere/team-embed", "team-embed"
+		tc.freeKey = tc.target
+		tc.overrides = map[string]modeldb.ModelOverride{tc.target: {Pricing: &modeldb.PricingOverride{InputPerToken: &zero, OutputPerToken: &zero}}}
+		checkEmbeddingRouteLabel(t, tc)
+	})
+	t.Run("catalogue prices configured target", func(t *testing.T) {
+		rate := 1e-7
+		tc := base
+		tc.provider, tc.target, tc.source = "cohere", "partner/"+bare, "unpriced"
+		tc.overrides = map[string]modeldb.ModelOverride{tc.target: {Pricing: &modeldb.PricingOverride{InputPerToken: &rate}}}
+		checkEmbeddingRouteLabel(t, tc)
+	})
+}
+
+func TestCreateEmbedding_AzureRouteLabelledFromDeployment(t *testing.T) {
+	zero := 0.0
+	const deployment = "team-embed"
+	overrides := map[string]modeldb.ModelOverride{deployment: {Pricing: &modeldb.PricingOverride{InputPerToken: &zero, OutputPerToken: &zero}}}
+	checkEmbeddingRouteLabel(t, embeddingRouteCase{
+		format: "azure", provider: "embedder", target: "azure/" + deployment,
+		wire: deployment, freeKey: deployment, source: "catalogue", overrides: overrides,
+	})
+}
+
+type embeddingRouteCase struct {
+	format, provider, target, wire, freeKey, source string
+	overrides                                       map[string]modeldb.ModelOverride
+	orgPricesTarget                                 bool
+}
+
+func checkEmbeddingRouteLabel(t *testing.T, tc embeddingRouteCase) {
+	t.Helper()
+	const alias, internalKey = "team-embed-alias", "sk-agentcc-embed-internal"
+	var sent atomic.Value
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if tc.format == "azure" && strings.HasSuffix(r.URL.Path, "/embeddings") {
+			sent.Store(r.URL.Path)
+			_, _ = io.WriteString(w, `{"object":"list","data":[],"usage":{"prompt_tokens":3,"total_tokens":3}}`)
+			return
+		}
+		if r.URL.Path != "/v2/embed" {
+			_, _ = io.WriteString(w, `{"object":"list","data":[]}`)
+			return
+		}
+		var req struct {
+			Model string `json:"model"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		sent.Store(req.Model)
+		_, _ = io.WriteString(w, `{"id":"embed-1","embeddings":{"float":[[0.1,0.2,0.3]]},"texts":["hello"],"meta":{"billed_units":{"input_tokens":3}}}`)
+	}))
+	defer mock.Close()
+
+	cfg := config.DefaultConfig()
+	cfg.Auth.Enabled = true
+	cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "embed-internal", Key: internalKey, Owner: "test-org", KeyType: "internal", Metadata: map[string]string{"org_id": "org-embed"}}}
+	cfg.Providers[tc.provider] = config.ProviderConfig{BaseURL: mock.URL, APIKey: "platform-embed-key", APIFormat: tc.format, Models: []string{tc.wire}}
+	// A second provider, so the alias has no only-provider default.
+	cfg.Providers["other"] = config.ProviderConfig{BaseURL: mock.URL, APIKey: "platform-other-key", APIFormat: "openai", Models: []string{"other-model"}}
+	cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{alias: {{Provider: tc.provider, ModelOverride: tc.target}}}
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatalf("creating registry: %v", err)
+	}
+	tenantStore := tenant.NewStore()
+	if tc.orgPricesTarget {
+		tenantStore.Set("org-embed", &tenant.OrgConfig{CostTracking: &tenant.CostTrackingConfig{
+			Enabled: true, CustomPricing: map[string]*tenant.CustomPricing{tc.target: {InputPerMTok: 1}},
+		}})
+	}
+	db := new(atomic.Pointer[modeldb.ModelDB])
+	db.Store(modeldb.New(modeldb.BundledModels, tc.overrides))
+	for _, key := range []string{alias, tc.target, tc.wire} {
+		if db.Load().StatedFree(key, "", "") != (key == tc.freeKey) {
+			t.Fatalf("fixture: only %q should have an exact free declaration, checked %q", tc.freeKey, key)
+		}
+	}
+	observer := &embeddingLabelObserver{}
+	cost := costplugin.New(true, db.Load, tenantStore, nil)
+	srv := New(cfg, "", registry, pipeline.NewEngine(cost, observer), nil, nil, nil, nil, db, tenantStore, nil)
+	shutdownOnCleanup(t, srv)
+	cost.SetPriceTables(srv.ServedPriceTableName)
+	srv.ready.Store(true)
+
+	req := httptest.NewRequest("POST", "/v1/embeddings", bytes.NewBufferString(fmt.Sprintf(`{"model":%q,"input":"hello"}`, alias)))
+	req.Header.Set("Authorization", "Bearer "+internalKey)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	srv.httpServer.Handler.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d; body=%s", w.Code, http.StatusOK, w.Body.String())
+	}
+	wantSent := tc.wire
+	if tc.format == "azure" {
+		wantSent = "/openai/deployments/" + tc.wire + "/embeddings"
+	}
+	if got, _ := sent.Load().(string); got != wantSent {
+		t.Fatalf("upstream target = %q, want %q", got, wantSent)
+	}
+	for _, header := range []string{"x-agentcc-cost", "x-agentcc-model-used"} {
+		if got := w.Header().Values(header); len(got) != 0 {
+			t.Fatalf("%s = %q, want no header", header, got)
+		}
+	}
+	observer.mu.Lock()
+	defer observer.mu.Unlock()
+	if len(observer.seen) != 1 {
+		t.Fatalf("post plugins ran %d times, want 1", len(observer.seen))
+	}
+	got := observer.seen[0]
+	if got.metadata["cost_source"] != tc.source {
+		t.Fatalf("cost_source = %q, want %q", got.metadata["cost_source"], tc.source)
+	}
+	if amount, ok := got.metadata["cost"]; ok {
+		t.Fatalf("cost = %q, want none", amount)
+	}
+	if got.resolvedModel != "" || got.model != alias || got.provider != tc.provider {
+		t.Fatalf("ResolvedModel=%q Model=%q Provider=%q; want \"\", %q, %q", got.resolvedModel, got.model, got.provider, alias, tc.provider)
+	}
+}
+
+// An embedding is costed from the price table of the instance that served it,
+// even when the org's provider cache is evicted before costing and a lookup by
+// provider ID would reach the operator's instance. A model fallback sends the
+// unpriced alias to the org's provider as a model declared free only under
+// "gemini/": the Gemini table would label it catalogue, and the serving
+// instance's table leaves it unpriced.
+//
+// An org's own base_url cannot reach a loopback test server, so the org's
+// instance here is layered on the operator's OpenAI-format config and states
+// the same table. Swapping the operator's instance for a Gemini one while the
+// request is served gives the two different tables, as an org's own
+// OpenAI-compatible upstream and an operator Gemini provider sharing its ID
+// would have.
+func TestCreateEmbedding_PriceTableSurvivesOrgCacheEviction(t *testing.T) {
+	const alias, model, internalKey = "team-embed-alias", "team-free-embed", "sk-agentcc-embed-internal"
+	var onDispatch atomic.Value // func(), run while the upstream answers
+	var sent, auth atomic.Value
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		// The providers' async connectivity checks hit this mock too.
+		if !strings.HasSuffix(r.URL.Path, "/embeddings") {
+			_, _ = io.WriteString(w, `{"object":"list","data":[]}`)
+			return
+		}
+		var req models.EmbeddingRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		sent.Store(req.Model)
+		auth.Store(r.Header.Get("Authorization"))
+		if f, ok := onDispatch.Load().(func()); ok {
+			f()
+		}
+		_, _ = fmt.Fprintf(w, `{"object":"list","data":[{"object":"embedding","index":0,"embedding":[0.1,0.2,0.3]}],"model":%q,"usage":{"prompt_tokens":3,"total_tokens":3}}`, req.Model)
+	}))
+	defer mock.Close()
+
+	cfg := config.DefaultConfig()
+	cfg.Auth.Enabled = true
+	cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "embed-internal", Key: internalKey, Owner: "test-org", KeyType: "internal", Metadata: map[string]string{"org_id": "org-embed"}}}
+	cfg.Providers["embedder"] = config.ProviderConfig{BaseURL: mock.URL, APIKey: "platform-embed-key", APIFormat: "openai", Models: []string{"other-embed"}}
+	// A second provider, so the alias has no only-provider default.
+	cfg.Providers["other"] = config.ProviderConfig{BaseURL: mock.URL, APIKey: "platform-other-key", APIFormat: "openai", Models: []string{"other-model"}}
+	cfg.Routing.ModelFallbacks = map[string][]string{alias: {model}}
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatalf("creating registry: %v", err)
+	}
+	geminiCfg := config.DefaultConfig()
+	geminiCfg.Providers["embedder"] = config.ProviderConfig{BaseURL: mock.URL, APIKey: "platform-gemini-key", APIFormat: "gemini"}
+	geminiRegistry, err := providers.NewRegistry(geminiCfg)
+	if err != nil {
+		t.Fatalf("creating gemini registry: %v", err)
+	}
+	geminiEmbedder, ok := geminiRegistry.GetProvider("embedder")
+	if !ok || providers.PriceTableName(geminiEmbedder) != "gemini" {
+		t.Fatal("fixture: the replacement instance must state the gemini table")
+	}
+
+	tenantStore := tenant.NewStore()
+	tenantStore.Set("org-embed", &tenant.OrgConfig{Providers: map[string]*tenant.ProviderConfig{
+		"embedder": {Enabled: true, APIKey: "org-embed-key", Models: []string{model}},
+	}})
+	zero := 0.0
+	db := modeldb.New(modeldb.BundledModels, map[string]modeldb.ModelOverride{
+		"gemini/" + model: {Pricing: &modeldb.PricingOverride{InputPerToken: &zero, OutputPerToken: &zero}},
+	})
+	if !db.StatedFree(model, "embedder", "gemini") || db.StatedFree(model, "embedder", "") || db.StatedFree(alias, "embedder", "gemini") {
+		t.Fatalf("fixture: %s must be stated free in the gemini table only, and %s nowhere", model, alias)
+	}
+	var dbPtr atomic.Pointer[modeldb.ModelDB]
+	dbPtr.Store(db)
+	observer := &embeddingLabelObserver{}
+	cost := costplugin.New(true, dbPtr.Load, tenantStore, nil)
+	srv := New(cfg, "", registry, pipeline.NewEngine(cost, observer), nil, nil, nil, nil, &dbPtr, tenantStore, nil)
+	shutdownOnCleanup(t, srv)
+	cost.SetPriceTables(srv.ServedPriceTableName)
+	srv.ready.Store(true)
+	onDispatch.Store(func() {
+		srv.handlers.orgProviderCache.Evict("org-embed")
+		registry.RegisterProvider("embedder", geminiEmbedder, nil)
+	})
+
+	req := httptest.NewRequest("POST", "/v1/embeddings", bytes.NewBufferString(fmt.Sprintf(`{"model":%q,"input":"hello"}`, alias)))
+	req.Header.Set("Authorization", "Bearer "+internalKey)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	srv.httpServer.Handler.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d; body=%s", w.Code, http.StatusOK, w.Body.String())
+	}
+	if got, _ := sent.Load().(string); got != model {
+		t.Fatalf("upstream model = %q, want %q", got, model)
+	}
+	if got, _ := auth.Load().(string); got != "Bearer org-embed-key" {
+		t.Fatalf("upstream authorization = %q; the org's instance did not serve", got)
+	}
+	if got := srv.handlers.orgProviderCache.Get("org-embed", "embedder"); got != nil {
+		t.Fatal("fixture: the org's instance must be evicted before costing")
+	}
+	if got := srv.ServedPriceTableName(&models.RequestContext{Provider: "embedder", Metadata: map[string]string{"org_id": "org-embed", "org_provider_model_match": model}}); got != "gemini" {
+		t.Fatalf("fixture: a lookup by provider ID after the eviction reads %q, want gemini", got)
+	}
+	observer.mu.Lock()
+	defer observer.mu.Unlock()
+	if len(observer.seen) != 1 {
+		t.Fatalf("post plugins ran %d times, want 1", len(observer.seen))
+	}
+	got := observer.seen[0]
+	if got.metadata["org_provider_model_match"] == "" || got.metadata["fallback_model"] != model {
+		t.Fatalf("the request did not take the org's provider by model fallback: %v", got.metadata)
+	}
+	if got.metadata["cost_source"] != costplugin.CostSourceUnpriced {
+		t.Fatalf("cost_source = %q, want %q from the serving instance's table", got.metadata["cost_source"], costplugin.CostSourceUnpriced)
+	}
+	if amount, ok := got.metadata["cost"]; ok {
+		t.Fatalf("cost = %q, want none", amount)
+	}
+}
+
 func TestCreateResponse_AllowsOrgScopedModel(t *testing.T) {
 	mock := startMockOpenAI(t)
 	defer mock.Close()
@@ -1773,6 +2477,125 @@ func TestCreateResponse_AllowsOrgScopedModel(t *testing.T) {
 	}
 	if resp["object"] != "response" {
 		t.Fatalf("object = %v, want response", resp["object"])
+	}
+}
+
+func TestResponsesUpstreamErrorMapping(t *testing.T) {
+	const marker = responsesDiagnosticMarker
+	for _, tc := range []struct {
+		name        string
+		status      int
+		body        string
+		stream      bool
+		wantStatus  int
+		wantType    string
+		wantCode    string
+		wantMessage string
+	}{
+		{"HTTP rejection", 503, `{"error":{"type":"rate_limit_error","message":"` + marker + `"}}`, false,
+			503, models.ErrTypeUpstream, "provider_503", "The provider could not complete the request."},
+		{"failed response", 200, `{"id":"resp_failure","status":"failed","error":{"code":"rate_limit_exceeded","message":"` + marker + `"}}`, false,
+			429, models.ErrTypeRateLimit, "provider_429", "The provider is rate limiting requests. Retry after a short wait."},
+		{"failed without detail", 200, `{"id":"resp_failure","status":"failed","message":"` + marker + `"}`, false,
+			502, models.ErrTypeUpstream, "provider_502", "The provider could not complete the request."},
+		{"error envelope", 200, `{"id":"resp_failure","error":{"code":403,"message":"` + marker + `"}}`, false,
+			403, models.ErrTypePermission, "provider_403", "The provider refused permission for this request."},
+		{"repeated error field", 200, `{"id":"resp_failure","object":"response","error":{"message":"` + marker + `"},"error":null}`, false,
+			502, models.ErrTypeUpstream, "provider_502", "The provider could not complete the request."},
+		{"repeated object tag", 200, `{"id":"resp_failure","object":"` + marker + `","object":"response"}`, false,
+			502, models.ErrTypeUpstream, "provider_502", "The provider could not complete the request."},
+		{"repeated output array", 200, `{"id":"resp_failure","output":"` + marker + `","output":[]}`, false,
+			502, models.ErrTypeUpstream, "provider_502", "The provider could not complete the request."},
+		{"conflicting error classes", 200, `{"type":"permission_error","code":"rate_limit_exceeded","message":"` + marker + `"}`, false,
+			502, models.ErrTypeUpstream, "provider_502", "The provider could not complete the request."},
+		{"flat rate limit", 200, responsesRateLimitDiagnostic, false,
+			429, models.ErrTypeRateLimit, "provider_429", "The provider is rate limiting requests. Retry after a short wait."},
+		{"stream JSON flat rate limit", 200, responsesRateLimitDiagnostic, true,
+			429, models.ErrTypeRateLimit, "provider_429", "The provider is rate limiting requests. Retry after a short wait."},
+		{"failed envelope", 200, responsesFailedEnvelope, false,
+			403, models.ErrTypePermission, "provider_403", "The provider refused permission for this request."},
+		{"stream JSON failed envelope", 200, responsesFailedEnvelope, true,
+			403, models.ErrTypePermission, "provider_403", "The provider refused permission for this request."},
+		{"error object with output", 200, responsesTaggedDiagnostic, false,
+			502, models.ErrTypeUpstream, "provider_502", "The provider could not complete the request."},
+		{"non-response object with output", 200, `{"object":"other","output":[],"message":"` + marker + `"}`, false,
+			502, models.ErrTypeUpstream, "provider_502", "The provider could not complete the request."},
+		{"diagnostic with a response object tag", 200, `{"id":"resp_failure","object":"response","code":429,"message":"` + marker + `"}`, false,
+			502, models.ErrTypeUpstream, "provider_502", "The provider could not complete the request."},
+		{"diagnostic with a response output array", 200, `{"id":"resp_failure","output":[],"code":429,"message":"` + marker + `"}`, false,
+			502, models.ErrTypeUpstream, "provider_502", "The provider could not complete the request."},
+		{"stream startup", 401, marker, true,
+			401, models.ErrTypeAuthentication, "provider_401", "The provider did not accept the credentials configured for it."},
+		{"stream JSON error", 200, "\r\n " + `{"error":{"code":"rate_limit_exceeded","message":"` + marker + `"}}`, true,
+			429, models.ErrTypeRateLimit, "provider_429", "The provider is rate limiting requests. Retry after a short wait."},
+		{"stream JSON without failure fields", 200, `{"code":429,"message":"` + marker + `"}`, true,
+			502, models.ErrTypeUpstream, "provider_502", "The provider could not complete the request."},
+		{"stream text", 200, marker, true,
+			502, models.ErrTypeUpstream, "provider_502", "The provider could not complete the request."},
+		{"standalone diagnostic field", 200, "provider: " + marker + "\r\n\r\n", true,
+			502, models.ErrTypeUpstream, "provider_502", "The provider could not complete the request."},
+		{"stream oversized JSON", 200, `{"error":{"code":429,"message":"` + marker + `"}}` + strings.Repeat(" ", maxResponsesStartupBody), true,
+			502, models.ErrTypeUpstream, "provider_502", "The provider could not complete the request."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/v1/responses" {
+					io.WriteString(w, `{"data":[]}`)
+					return
+				}
+				if json.Valid([]byte(tc.body)) {
+					w.Header().Set("Content-Type", "application/json")
+				}
+				w.WriteHeader(tc.status)
+				io.WriteString(w, tc.body)
+			}))
+			t.Cleanup(mock.Close)
+			capture := &capturePlugin{}
+			srv := createAuthRequiredTestServerWithPlugins(t, mock.URL, capture)
+			shutdownOnCleanup(t, srv)
+			body := fmt.Sprintf(`{"model":"gpt-4o","input":"hi","stream":%t}`, tc.stream)
+			req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(body))
+			req.Header.Set("Authorization", "Bearer sk-test-key-001")
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			srv.httpServer.Handler.ServeHTTP(w, req)
+
+			var got models.ErrorResponse
+			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+				t.Fatalf("decoding error: %v", err)
+			}
+			if w.Code != tc.wantStatus || got.Error.Type != tc.wantType || got.Error.Code != tc.wantCode || got.Error.Message != tc.wantMessage {
+				t.Errorf("got %d %+v, want %d %s %s %q", w.Code, got.Error, tc.wantStatus, tc.wantType, tc.wantCode, tc.wantMessage)
+			}
+			if got := w.Header().Get("x-agentcc-upstream-status"); got != fmt.Sprint(tc.status) {
+				t.Errorf("upstream status = %q, want %d", got, tc.status)
+			}
+			if strings.Contains(w.Body.String(), marker) {
+				t.Error("client body contains the provider diagnostic")
+			}
+			if capture.runs.Load() != 1 || int(capture.status.Load()) != tc.wantStatus {
+				t.Errorf("post-plugins ran %d times with status %d, want once with %d", capture.runs.Load(), capture.status.Load(), tc.wantStatus)
+			}
+			if tc.body == responsesFailedEnvelope {
+				if usage := capture.usage.Load(); usage == nil || usage.PromptTokens != 11 || usage.CompletionTokens != 7 || usage.TotalTokens != 18 {
+					t.Errorf("recorded usage = %+v, want 11 input, 7 output and 18 total tokens", usage)
+				}
+			}
+			if srv.handlers.responsesStore.Get("resp_failure", "") != nil {
+				t.Error("found a failed response in the response store")
+			}
+		})
+	}
+}
+
+func TestResponsesOutputItemFieldsStayOpaque(t *testing.T) {
+	const output = `[{"object":"one","object":"two","output":null,"output":[]}]`
+	var payload responsesPayload
+	if err := json.Unmarshal([]byte(`{"output":`+output+`}`), &payload); err != nil {
+		t.Fatalf("decoding response with provider output: %v", err)
+	}
+	if string(payload.Output.value) != output {
+		t.Errorf("output = %s, want %s", payload.Output.value, output)
 	}
 }
 
@@ -1827,6 +2650,53 @@ func TestCreateResponse_PreservesResolvedModelWhenProviderOmitsModel(t *testing.
 	}
 }
 
+func TestCreateResponse_NonStreamObjectTag(t *testing.T) {
+	const marker = "synthetic provider text"
+	output := `"output":[{"id":"msg_1","type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","text":"` + marker + `"}]}]`
+	rejected := models.UpstreamRejection(http.StatusOK)
+	for _, tc := range []struct {
+		name     string
+		upstream string
+		accepted bool
+	}{
+		{"tag absent with output array", `{"id":"resp_1","status":"completed",` + output + `}`, true},
+		{"response tag with output array", `{"id":"resp_1","object":"response","status":"completed",` + output + `}`, true},
+		{"different tag with output array", `{"id":"resp_1","object":"chat.completion","status":"completed",` + output + `}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				io.WriteString(w, tc.upstream)
+			}))
+			defer mock.Close()
+
+			srv := createAuthRequiredTestServer(t, mock.URL)
+			req := httptest.NewRequest("POST", "/v1/responses", bytes.NewBufferString(`{"model":"gpt-4o","input":"hi"}`))
+			req.Header.Set("Authorization", "Bearer sk-test-key-001")
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			srv.httpServer.Handler.ServeHTTP(w, req)
+
+			if tc.accepted {
+				if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), marker) {
+					t.Fatalf("want the provider result relayed with 200, got %d %q", w.Code, w.Body.String())
+				}
+				return
+			}
+			var got models.ErrorResponse
+			if w.Code != rejected.Status || json.Unmarshal(w.Body.Bytes(), &got) != nil {
+				t.Fatalf("want HTTP %d with a JSON error, got %d %q", rejected.Status, w.Code, w.Body.String())
+			}
+			if got.Error.Code != rejected.Code || got.Error.Message != rejected.Message {
+				t.Errorf("error = %s %q, want %s %q", got.Error.Code, got.Error.Message, rejected.Code, rejected.Message)
+			}
+			if strings.Contains(w.Body.String(), marker) {
+				t.Errorf("client body carries provider text: %q", w.Body.String())
+			}
+		})
+	}
+}
+
 func TestCreateResponse_ComputesCostFromResponsesUsage(t *testing.T) {
 	mock := startMockOpenAI(t)
 	defer mock.Close()
@@ -1861,7 +2731,7 @@ func TestAnthropicStreamReturnsWhenAllProviderChannelsClose(t *testing.T) {
 	}))
 	defer mock.Close()
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{{
 		Name:    "test-service",
@@ -2067,7 +2937,7 @@ func TestUnknownModel(t *testing.T) {
 	defer mock.Close()
 
 	// Create config with explicit model map (no default provider).
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Providers["openai"] = config.ProviderConfig{
 		BaseURL:   mock.URL,
 		APIFormat: "openai",
@@ -2305,7 +3175,7 @@ func TestChatCompletion_TimeoutMetadataHeader(t *testing.T) {
 	mock := startMockOpenAI(t)
 	defer mock.Close()
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Providers["openai"] = config.ProviderConfig{
 		BaseURL:   mock.URL,
 		APIFormat: "openai",
@@ -2391,7 +3261,7 @@ func TestChatCompletionSendsTargetModelOverrideUpstream(t *testing.T) {
 			}))
 			defer mock.Close()
 
-			cfg := config.DefaultConfig()
+			cfg := routingFixtureConfig()
 			providerModels := []string{upstreamModel}
 			if tc.listAlias {
 				providerModels = append(providerModels, alias)
@@ -2467,7 +3337,7 @@ func TestChatCompletionFallbackChainIsKeyedByTheRequestedAlias(t *testing.T) {
 			}))
 			defer fallback.Close()
 
-			cfg := config.DefaultConfig()
+			cfg := routingFixtureConfig()
 			cfg.Providers["primary"] = config.ProviderConfig{BaseURL: primary.URL, APIFormat: "openai", Models: []string{upstreamModel}}
 			cfg.Providers["spare"] = config.ProviderConfig{BaseURL: fallback.URL, APIFormat: "openai", Models: []string{fallbackModel}}
 
@@ -2522,7 +3392,7 @@ func TestChatCompletionSingleTargetAliasWithNoHealthyProviderRefuses(t *testing.
 	}))
 	defer mock.Close()
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Providers["only"] = config.ProviderConfig{BaseURL: mock.URL, APIFormat: "openai", Models: []string{upstreamModel}}
 	cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{
 		alias: {{Provider: "only", ModelOverride: upstreamModel}},

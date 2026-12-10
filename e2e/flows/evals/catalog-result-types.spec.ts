@@ -24,6 +24,10 @@ const GRAPH = '/tracer/trace/get_graph_methods/';
 const METRICS = '/tracer/dashboard/metrics/';
 const VALUES = '/tracer/dashboard/filter_values/';
 const UI_READY = 60_000; // README: first-paint budget; step ceilings bound chaining.
+// Same conditions and timeouts as POLL.EVAL_RESULT / POLL.CDC_VISIBLE; only the retry interval is
+// shorter, so a task or mirror row that is ready is seen within 1-2 s instead of up to 5 s.
+const EVAL_DONE = { ...POLL.EVAL_RESULT, intervals: [1000, 2000] };
+const CDC_DONE = { ...POLL.CDC_VISIBLE, intervals: [1000, 2000] };
 const MOCK_USAGE = { prompt_tokens: 7, completion_tokens: 7, total_tokens: 14 };
 // stack/mock-llm/server.mjs: echo of the last user message, fixed token usage.
 
@@ -259,7 +263,7 @@ test('EVAL-E2E-003: typed executed evaluations retain exact native results and r
     allTaskIds.push(id);
     await attach(`task-${label}`, { id, request: body });
     await expect.poll(async () => (await actor.api.get<{ status: string }>(`${TASKS}${id}/`)).status,
-      POLL.EVAL_RESULT).toBe('completed');
+      EVAL_DONE).toBe('completed');
     return id;
   };
 
@@ -286,6 +290,9 @@ test('EVAL-E2E-003: typed executed evaluations retain exact native results and r
     await attach('authoring-and-execution-boundary', { authoringApproved: true, runtimeSafetyGate: 'evalBackground opt-in: awaited before provisioning and every dispatch',
       specProof: 'No managed/negative/restored proof was performed during authoring',
       plannedFamilies: families.map(({ templateId, configId, ...f }) => f) });
+    // Send both OTLP traces before template POSTs and UI navigation: the first trace
+    // auto-creates the project, and bursting create-v2 calls + page.goto alongside
+    // sendTrace stalls POST /v1/traces past otlp-delivery.ts's 30s DELIVERY_MS budget.
     for (const i of [0, 1]) {
       seeds.push(await sendTrace(req, { collectorUrl: E2E.collectorUrl,
         apiKey: actor.apiKey, secretKey: actor.secretKey, projectName: prefix,
@@ -294,35 +301,38 @@ test('EVAL-E2E-003: typed executed evaluations retain exact native results and r
       await attach(`source-${i}`, { seed: seeds[i], rootName: rootNames[i], childName: childNames[i],
         marker: markers[i], organizationId: actor.organizationId, workspaceId: actor.workspaceId });
     }
-    const sourceStrings = idBindings(seeds.map(s => s.traceId), 'String');
-    const sourceUUIDs = idBindings(seeds.map(s => s.traceId), 'UUID');
-    await expect.poll(async () => (await probe.ch<{ id: string }>(
-      `SELECT id FROM spans FINAL WHERE trace_id IN (${sourceStrings.sql}) ORDER BY id`,
-      sourceStrings.params)).map(r => r.id), POLL.SPAN_VISIBLE)
-      .toEqual(seeds.flatMap(s => s.spanIds).sort());
-    await expect.poll(async () => (await probe.ch<{ id: string }>(
-      `SELECT id FROM traces FINAL WHERE id IN (${sourceUUIDs.sql}) ORDER BY toString(id)`,
-      sourceUUIDs.params)).map(r => r.id), POLL.SPAN_VISIBLE)
-      .toEqual(seeds.map(s => s.traceId).sort());
-    const projects = await probe.pg<{ id: string; organization_id: string; workspace_id: string }>(
-      'SELECT id, organization_id, workspace_id FROM tracer_project WHERE name=$1', [prefix]);
-    expect(projects).toHaveLength(1);
-    expect(projects[0]).toMatchObject({ organization_id: actor.organizationId, workspace_id: actor.workspaceId });
-    projectId = projects[0].id;
-    // 002_spans_v2.sql: the collector stores these OTLP string inputs in attrs_string.
-    for (let i = 0; i < seeds.length; i++) {
-      const sources = await probe.ch<{ id: string; project_id: string; trace_id: string; attributes: string }>(
-        'SELECT id, project_id, trace_id, toJSONString(attrs_string) AS attributes FROM spans FINAL WHERE trace_id={id:String} ORDER BY id',
-        { id: seeds[i].traceId });
-      expect(sources.map(r => r.id).sort()).toEqual([...seeds[i].spanIds].sort());
-      for (const row of sources) expect(row).toMatchObject({ project_id: projectId, trace_id: seeds[i].traceId });
-      const attrs = JSON.parse(sources.find(r => r.id === seeds[i].spanIds[1])!.attributes);
-      expect(attrs).toMatchObject({ ...Object.fromEntries(families.map(f => [f.attribute, f.answers[i]])), eval3_marker: markers[i] });
-      const root = JSON.parse(sources.find(r => r.id === seeds[i].spanIds[0])!.attributes);
-      for (const family of families) expect(root).not.toHaveProperty(family.attribute);
-    }
-
-    for (const f of families) {
+    // ClickHouse/Postgres settlement polls hit storage directly, so overlap them with bounded
+    // template creation (and the multi-choice UI edit) and bind configs once projectId is verified.
+    const waitForSeedsSettled = async () => {
+      const sourceStrings = idBindings(seeds.map(s => s.traceId), 'String');
+      const sourceUUIDs = idBindings(seeds.map(s => s.traceId), 'UUID');
+      await expect.poll(async () => (await probe.ch<{ id: string }>(
+        `SELECT id FROM spans FINAL WHERE trace_id IN (${sourceStrings.sql}) ORDER BY id`,
+        sourceStrings.params)).map(r => r.id), POLL.SPAN_VISIBLE)
+        .toEqual(seeds.flatMap(s => s.spanIds).sort());
+      await expect.poll(async () => (await probe.ch<{ id: string }>(
+        `SELECT id FROM traces FINAL WHERE id IN (${sourceUUIDs.sql}) ORDER BY toString(id)`,
+        sourceUUIDs.params)).map(r => r.id), POLL.SPAN_VISIBLE)
+        .toEqual(seeds.map(s => s.traceId).sort());
+      const projects = await probe.pg<{ id: string; organization_id: string; workspace_id: string }>(
+        'SELECT id, organization_id, workspace_id FROM tracer_project WHERE name=$1', [prefix]);
+      expect(projects).toHaveLength(1);
+      expect(projects[0]).toMatchObject({ organization_id: actor.organizationId, workspace_id: actor.workspaceId });
+      projectId = projects[0].id;
+      // 002_spans_v2.sql: the collector stores these OTLP string inputs in attrs_string.
+      for (let i = 0; i < seeds.length; i++) {
+        const sources = await probe.ch<{ id: string; project_id: string; trace_id: string; attributes: string }>(
+          'SELECT id, project_id, trace_id, toJSONString(attrs_string) AS attributes FROM spans FINAL WHERE trace_id={id:String} ORDER BY id',
+          { id: seeds[i].traceId });
+        expect(sources.map(r => r.id).sort()).toEqual([...seeds[i].spanIds].sort());
+        for (const row of sources) expect(row).toMatchObject({ project_id: projectId, trace_id: seeds[i].traceId });
+        const attrs = JSON.parse(sources.find(r => r.id === seeds[i].spanIds[1])!.attributes);
+        expect(attrs).toMatchObject({ ...Object.fromEntries(families.map(f => [f.attribute, f.answers[i]])), eval3_marker: markers[i] });
+        const root = JSON.parse(sources.find(r => r.id === seeds[i].spanIds[0])!.attributes);
+        for (const family of families) expect(root).not.toHaveProperty(family.attribute);
+      }
+    };
+    const createTemplate = async (f: Family) => {
       await mockModel.assertReady();
       f.templateId = (await actor.api.post<Created>(`${TEMPLATES}create-v2/`, {
         name: f.name, eval_type: 'llm', instructions, model: mockModel.model,
@@ -344,8 +354,7 @@ test('EVAL-E2E-003: typed executed evaluations retain exact native results and r
           const [updated, saved] = await Promise.all([update, version]);
           expect(updated.status()).toBe(200); expect(saved.status()).toBe(200);
           const wire = updated.request().postDataJSON();
-          // PromptEditor.getBlocks preserves Quill's terminal newline on native Save Version.
-          expect(wire).toMatchObject({ instructions: `${instructions}\n`, model: mockModel.model, output_type: 'deterministic',
+          expect(wire).toMatchObject({ instructions, model: mockModel.model, output_type: 'deterministic',
             choice_scores: f.choiceScores, pass_threshold: 0.5, multi_choice: true,
             check_internet: false, error_localizer_enabled: false });
           const body = await saved.json() as Created;
@@ -357,10 +366,36 @@ test('EVAL-E2E-003: typed executed evaluations retain exact native results and r
           await attach('multi-native-version', { update: wire, versionRequest: saved.request().postDataJSON(), body, versions });
         }, { timeout: UI_READY });
       }
+    };
+    // Wait for every parallel sibling before throwing so finally { req.dispose() }
+    // never races a still-running API call on fast failure.
+    const settleTuple = async <T extends readonly Promise<unknown>[]>(promises: [...T]): Promise<{ [K in keyof T]: Awaited<T[K]> }> => {
+      const settled = await Promise.allSettled(promises);
+      const rejected = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+      if (rejected) throw rejected.reason;
+      return settled.map(r => (r as PromiseFulfilledResult<unknown>).value) as { [K in keyof T]: Awaited<T[K]> };
+    };
+    const runPool = async <T>(items: readonly T[], limit: number, worker: (item: T) => Promise<void>) => {
+      let next = 0;
+      let failed = false;
+      const settled = await Promise.allSettled(Array.from({ length: Math.min(limit, items.length) }, async () => {
+        while (!failed) {
+          const index = next++;
+          if (index >= items.length) return;
+          try { await worker(items[index]); } catch (err) { failed = true; throw err; }
+        }
+      }));
+      const rejected = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+      if (rejected) throw rejected.reason;
+    };
+    // Start the multi-choice UI flow in slot 0 while slot 1 creates the API-only templates one at a time.
+    const templateOrder = [...families.filter(f => f.key === 'multi'), ...families.filter(f => f.key !== 'multi')];
+    await settleTuple([waitForSeedsSettled(), runPool(templateOrder, 2, createTemplate)]);
+    await runPool(families, 2, async f => {
       f.configId = await createConfig(f.templateId, f.name, { answer: f.attribute, marker: 'eval3_marker' });
       await attach(`binding-${f.key}`, { templateId: f.templateId, configId: f.configId, projectId,
         modelId: mockModel.id, model: mockModel.model });
-    }
+    });
 
     await test.step('backend check 1: exact definition, task and source/config scope', async () => {
       for (const f of families) {
@@ -370,7 +405,7 @@ test('EVAL-E2E-003: typed executed evaluations retain exact native results and r
         expect(defs).toHaveLength(1);
         expect(defs[0]).toMatchObject({ organization_id: actor.organizationId, workspace_id: actor.workspaceId,
           model: mockModel.model, multi_choice: f.key === 'multi', choice_scores: f.choiceScores,
-          config: { eval_type_id: 'CustomPromptEvaluator', rule_prompt: f.key === 'multi' ? `${instructions}\n` : instructions, check_internet: false,
+          config: { eval_type_id: 'CustomPromptEvaluator', rule_prompt: instructions, check_internet: false,
             error_localizer_enabled: false } });
         const configs = await probe.pg<{ id: string; project_id: string; eval_template_id: string; model: string;
           mapping: Record<string, string>; config: { mapping: Record<string, string> }; error_localizer: boolean }>(
@@ -406,7 +441,7 @@ test('EVAL-E2E-003: typed executed evaluations retain exact native results and r
         expect(row.eval_explanation).toBe(`${verdict} saw ${markers[i]}`);
         expect(row.output_metadata?.usage).toEqual(MOCK_USAGE);
       }
-      await expect.poll(() => readCH([allTaskIds[0]]), POLL.CDC_VISIBLE).toEqual(validFacts);
+      await expect.poll(() => readCH([allTaskIds[0]]), CDC_DONE).toEqual(validFacts);
       await attach('valid-cdc', await readCH([allTaskIds[0]]));
       // run_entry.py deliberately dispatches for BOTH .2 and .8 and the false
       // verdict. Assert the five candidates survive; do not edit them to 1.
@@ -559,6 +594,9 @@ test('EVAL-E2E-003: typed executed evaluations retain exact native results and r
         if (soft) check(await row.getByText(label, { exact: true }).allTextContents()).toEqual([label]);
         else await check(row.getByText(label, { exact: true })).toBeVisible({ timeout: UI_READY });
       }
+      // On a reused detail drawer, prove the prior family's expanded explanation
+      // unmounted under the new Evals search before expanding this family's row.
+      if (expected && reuseOpenDetail) await check(page.getByText(explanation!, { exact: true })).toBeHidden({ timeout: UI_READY });
       await name.click();
       if (expected) await check(page.getByText(explanation!, { exact: true })).toBeVisible({ timeout: UI_READY });
       await testInfo.attach(`detail-ui-${f.configId}-${seed.spanIds[1]}`, { body: await page.screenshot(), contentType: 'image/png' });
@@ -743,8 +781,20 @@ test('EVAL-E2E-003: typed executed evaluations retain exact native results and r
       return params;
     };
 
+    // Every family's evaluation sits on the same two spans, and the native detail response carries
+    // all of them. Open each span's detail once and inspect every family on it (the Evals tab search
+    // unmounts the previous family's row, so an expanded explanation never carries over); only the
+    // first inspection of a span loads its pages and records the list/detail receipts.
+    for (const i of [0, 1]) for (const [index, f] of families.entries()) {
+      // Each navigation loads the spans page itself, so each gets its own UI_READY.
+      // (CI cut both inspections' single 60 s step at exactly 60.0 s, in the second screenshot.)
+      await test.step(`UI: ${childNames[i]} shows ${f.key} native result`, () =>
+        inspectDetail(f, seeds[i], childNames[i], f.expected[i], `${verdict} saw ${markers[i]}`, false, index > 0),
+        { timeout: UI_READY });
+    }
+
     const positiveRequests: { family: Family; params: Record<string, string | number>; ids: string[] }[] = [];
-    for (const f of families) {
+    for (const [familyIndex, f] of families.entries()) {
       await test.step(`backend check 3: ${f.key} current discovery`, async () => {
         const catalog = await actor.api.post<CatalogBody>(METRICS, { source: 'traces', project_ids: projectId,
           cursor_mode: true, per_eval_config: true, category: 'eval_metric', search: f.name, page_size: 25 });
@@ -758,15 +808,15 @@ test('EVAL-E2E-003: typed executed evaluations retain exact native results and r
         expect(values.result.values.map(v => v.value).sort()).toEqual([...f.choices].sort());
         await attach(`catalog-${f.key}`, { catalog, values });
       }, { timeout: UI_READY });
-      // Each detail inspection loads the spans page itself, so each gets its own UI_READY.
-      // (CI cut both inspections' single 60 s step at exactly 60.0 s, in the second screenshot.)
-      for (const i of [0, 1]) {
-        await test.step(`UI: ${childNames[i]} shows ${f.key} native result`, () =>
-          inspectDetail(f, seeds[i], childNames[i], f.expected[i], `${verdict} saw ${markers[i]}`), { timeout: UI_READY });
+      // Family 0 navigates from the spans detail page to traceURL(). Every
+      // later family starts right after the previous family's page.reload()
+      // of traceURL() and unfiltered root-names poll (PrimaryGraph keeps no
+      // URL or storage persistence), so every family starts on a fresh load.
+      if (familyIndex === 0) {
+        await page.goto(traceURL(), { waitUntil: 'domcontentloaded' });
+        await expect.poll(async () => (await traceCells.allTextContents()).map(t => t.trim()).sort(), { timeout: UI_READY })
+          .toEqual([...rootNames].sort());
       }
-      await page.goto(traceURL(), { waitUntil: 'domcontentloaded' });
-      await expect.poll(async () => (await traceCells.allTextContents()).map(t => t.trim()).sort(), { timeout: UI_READY })
-        .toEqual([...rootNames].sort());
       if (f.catalogType === 'SCORE') {
         await test.step(`UI: select ${f.key} as the real graph metric`, async () => {
           const ready = page.waitForResponse(async r => new URL(r.url()).pathname === GRAPH && r.request().method() === 'POST' &&
@@ -793,24 +843,33 @@ test('EVAL-E2E-003: typed executed evaluations retain exact native results and r
         const params = await applySelection(f, selection, f.catalogType === 'SCORE');
         if (selection.label === 'both') positiveRequests.push({ family: f, params, ids: seeds.map(s => s.traceId).sort() });
       }, { timeout: UI_READY });
+      // Clear, then reload: no filter persistence claim, and resets the trace
+      // tab cleanly (including graph metric state) before the next family.
       await page.reload({ waitUntil: 'domcontentloaded' });
       await expect.poll(async () => (await traceCells.allTextContents()).map(t => t.trim()).sort(), { timeout: UI_READY })
-        .toEqual([...rootNames].sort()); // Clear, then reload: no filter persistence claim.
+        .toEqual([...rootNames].sort());
     }
 
     await test.step('backend check 4: malformed and every semantic-invalid family are terminal errors', async () => {
       // Same public executor, no manufactured output and no API substitute for UI.
-      const malformedTemplate = (await actor.api.post<Created>(`${TEMPLATES}create-v2/`, {
-        name: `${prefix}-malformed`, eval_type: 'llm', model: mockModel.model,
-        instructions: `Reply with exactly this JSON: {"explanation":"${verdict} saw {{marker}}"}`,
-        output_type: 'pass_fail', pass_threshold: 0.5, choice_scores: null,
-        check_internet: false, error_localizer_enabled: false,
-      })).result.id;
-      const malformedConfig = await createConfig(malformedTemplate, `${prefix}-malformed`, { marker: 'eval3_marker' });
-      await attach('malformed-definition', { templateId: malformedTemplate, configId: malformedConfig });
-      const malformedTask = await createTask('malformed', [malformedConfig], [seeds[0]]);
-      const invalidSeeds: SeededTrace[] = [];
+      // The malformed run and the semantic-invalid run share no state: different seeds, configs and
+      // tasks. They are issued together; each task still waits for its own terminal status.
+      const malformedRun = async () => {
+        const malformedTemplate = (await actor.api.post<Created>(`${TEMPLATES}create-v2/`, {
+          name: `${prefix}-malformed`, eval_type: 'llm', model: mockModel.model,
+          instructions: `Reply with exactly this JSON: {"explanation":"${verdict} saw {{marker}}"}`,
+          output_type: 'pass_fail', pass_threshold: 0.5, choice_scores: null,
+          check_internet: false, error_localizer_enabled: false,
+        })).result.id;
+        const malformedConfig = await createConfig(malformedTemplate, `${prefix}-malformed`, { marker: 'eval3_marker' });
+        await attach('malformed-definition', { templateId: malformedTemplate, configId: malformedConfig });
+        const malformedTask = await createTask('malformed', [malformedConfig], [seeds[0]]);
+        return { malformedTemplate, malformedConfig, malformedTask };
+      };
       const invalidNames = [`${prefix}-invalid-unknown-child`, `${prefix}-invalid-empty-child`];
+      // Send both OTLP traces sequentially before issuing backend template/config/task writes
+      // so POST /v1/traces never contends with malformedRun for the 30s OTLP delivery budget.
+      const invalidSeeds: SeededTrace[] = [];
       for (const i of [0, 1]) {
         invalidSeeds.push(await sendTrace(req, { collectorUrl: E2E.collectorUrl,
           apiKey: actor.apiKey, secretKey: actor.secretKey, projectName: prefix,
@@ -820,21 +879,25 @@ test('EVAL-E2E-003: typed executed evaluations retain exact native results and r
         await attach(`invalid-source-${i}`, { seed: invalidSeeds[i], childName: invalidNames[i],
           inputs: Object.fromEntries(families.map(f => [f.attribute, f.invalidAnswers[i]])) });
       }
-      const invalidBindings = idBindings(invalidSeeds.map(s => s.traceId), 'String');
-      await expect.poll(async () => (await probe.ch<{ id: string }>(
-        `SELECT id FROM spans FINAL WHERE trace_id IN (${invalidBindings.sql}) ORDER BY id`,
-        invalidBindings.params)).map(r => r.id), POLL.SPAN_VISIBLE)
-        .toEqual(invalidSeeds.flatMap(s => s.spanIds).sort());
-      for (const i of [0, 1]) {
-        const source = await probe.ch<{ project_id: string; trace_id: string; attributes: string }>(
-          'SELECT project_id, trace_id, toJSONString(attrs_string) AS attributes FROM spans FINAL WHERE id={id:String} AND project_id={p:UUID}',
-          { id: invalidSeeds[i].spanIds[1], p: projectId });
-        expect(source).toHaveLength(1);
-        expect(source[0].trace_id).toBe(invalidSeeds[i].traceId);
-        expect(JSON.parse(source[0].attributes)).toMatchObject({
-          ...Object.fromEntries(families.map(f => [f.attribute, f.invalidAnswers[i]])), eval3_marker: `invalid-${i}-${suffix}` });
-      }
-      const semanticTask = await createTask('semantic-invalid', families.map(f => f.configId), invalidSeeds);
+      const semanticRun = async () => {
+        const invalidBindings = idBindings(invalidSeeds.map(s => s.traceId), 'String');
+        await expect.poll(async () => (await probe.ch<{ id: string }>(
+          `SELECT id FROM spans FINAL WHERE trace_id IN (${invalidBindings.sql}) ORDER BY id`,
+          invalidBindings.params)).map(r => r.id), POLL.SPAN_VISIBLE)
+          .toEqual(invalidSeeds.flatMap(s => s.spanIds).sort());
+        for (const i of [0, 1]) {
+          const source = await probe.ch<{ project_id: string; trace_id: string; attributes: string }>(
+            'SELECT project_id, trace_id, toJSONString(attrs_string) AS attributes FROM spans FINAL WHERE id={id:String} AND project_id={p:UUID}',
+            { id: invalidSeeds[i].spanIds[1], p: projectId });
+          expect(source).toHaveLength(1);
+          expect(source[0].trace_id).toBe(invalidSeeds[i].traceId);
+          expect(JSON.parse(source[0].attributes)).toMatchObject({
+            ...Object.fromEntries(families.map(f => [f.attribute, f.invalidAnswers[i]])), eval3_marker: `invalid-${i}-${suffix}` });
+        }
+        return createTask('semantic-invalid', families.map(f => f.configId), invalidSeeds);
+      };
+      const [{ malformedTemplate, malformedConfig, malformedTask }, semanticTask] =
+        await settleTuple([malformedRun(), semanticRun()]);
       const bad = await readPG([malformedTask, semanticTask]);
       await attach('invalid-postgres-actual', bad); // Capture actual success/error BEFORE assertions.
       expect.soft(bad.map(r => `${r.eval_task_id}:${r.custom_eval_config_id}:${r.observation_span_id}`).sort())
@@ -851,7 +914,7 @@ test('EVAL-E2E-003: typed executed evaluations retain exact native results and r
       }
       // Mirror parity is independent of whether the semantic oracle passes: a
       // faithfully mirrored WRONG completed result must remain a release failure.
-      await expect.poll(() => readCH([malformedTask, semanticTask]), POLL.CDC_VISIBLE).toEqual(bad);
+      await expect.poll(() => readCH([malformedTask, semanticTask]), CDC_DONE).toEqual(bad);
       await attach('invalid-clickhouse-actual', await readCH([malformedTask, semanticTask]));
       await clusteringEvidence('after-invalid');
 

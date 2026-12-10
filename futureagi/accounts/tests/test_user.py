@@ -333,8 +333,14 @@ class TestUserInfoSimulateRestriction:
         )
         response = auth_client.get("/accounts/user-info/")
         assert response.status_code == status.HTTP_200_OK
-        assert response.json().get("requires_org_setup") is True
-        assert response.json()["restrict_simulate_to_environments"] is False
+        data = response.json()
+        assert data["requires_org_setup"] is True
+        assert data["restrict_simulate_to_environments"] is False
+        assert data["organization"] is None
+        assert data["organization_role"] is None
+        assert data["default_workspace_id"] is None
+        assert not data["get_started_completed"]
+        assert data["email"] == user.email
 
 
 @pytest.mark.integration
