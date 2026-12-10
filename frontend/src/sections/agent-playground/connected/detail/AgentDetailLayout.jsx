@@ -107,11 +107,6 @@ export default function AgentDetailLayout() {
           <AgentDetailHeader
             agent={agent}
             onBack={back}
-            onOpenEnvironments={() =>
-              navigate(
-                `${agentDetailPath(agentId, "environments")}${tabSearch}`,
-              )
-            }
             action={
               versionId ? (
                 <AgentVersionSelect
