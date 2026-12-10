@@ -1544,7 +1544,14 @@ def _boot(session_id) -> None:
         timeout=(10.0, BUILT_SERVE_SECONDS if built else 120.0),
     )
     # A fresh sandbox serves once, so its 409 "already serving" is never ours to accept.
-    served_body = served.json()
+    served_body: dict = {}
+    if served.status_code == 200:
+        try:
+            parsed = served.json()
+        except ValueError:
+            parsed = {}
+        if isinstance(parsed, dict):
+            served_body = parsed
     if served.status_code != 200 or served_body.get("environment") != name:
         from simulate.services.hosted_harness_diagnostics import (
             _redact,
@@ -1569,7 +1576,7 @@ def _boot(session_id) -> None:
             "sandbox_serve_failed", "the sandbox could not serve this lock", 503
         )
     if built_lock is not None:
-        unserved = served.json().get("unserved") or {}
+        unserved = served_body.get("unserved") or {}
         rl_built.remember_unserved(built_lock, unserved)
         if unserved:
             logger.info(

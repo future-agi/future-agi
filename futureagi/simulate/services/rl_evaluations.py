@@ -664,6 +664,7 @@ def start_hosted_auto_evaluation(run: HostedHarnessJob) -> RlEvaluation | None:
             locked_version=lock,
             target_key=target_key,
             api_key=api_key,
+            auto_started=True,
             policy_base_url=base_url,
             policy_model="",
             policy_secret=secret_name,

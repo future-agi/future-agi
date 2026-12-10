@@ -313,6 +313,7 @@ def test_terminal_hosted_run_starts_auto_evaluation_and_key_survives_sweep(
         organization=run.organization, idempotency_key=f"rl-auto-eval:{run.id}"
     )
     assert eval_row.mode == RlEvaluation.Mode.HOSTED_AGENT
+    assert eval_row.auto_started is True
     assert eval_row.checkpoint_id == f"run-{str(run.id)[:8]}"
     assert eval_row.policy_secret == secret_name
     assert str(eval_row.api_key_id) == run.payload["metadata"]["rl_api_key_id"]
@@ -462,3 +463,97 @@ def test_credits_lookup_helper_for_sessions_executions_and_oss(
     monkeypatch.setattr(rl_credits, "is_oss", lambda: True)
     oss_by_session = rl_credits.session_credits([session])
     assert oss_by_session[session.id] is None
+
+
+def test_boot_non_json_502_logs_refusal_and_raises_sandbox_serve_failed(
+    trainer, lock, provider, monkeypatch
+):
+    from structlog.testing import capture_logs
+
+    class _NonJsonResponse:
+        status_code = 502
+        text = "<html>502 Bad Gateway</html>"
+
+        def json(self):
+            raise ValueError("Expecting value: line 1 column 1 (char 0)")
+
+    monkeypatch.setattr(rl_sessions.requests, "post", lambda url, **kw: _NonJsonResponse())
+    with capture_logs() as logs:
+        sid = _open(trainer)
+        _create(trainer, sid, {"split": "train", "index": 0})
+        response = _call(trainer, "post", "/create", sid, {"split": "train", "index": 0})
+
+    assert response.status_code == 410
+    assert response.json()["error"] == "sandbox_serve_failed"
+    session = RlSession.no_workspace_objects.get(id=sid)
+    assert session.state == RlSession.State.FAILED
+    assert session.failure["code"] == "sandbox_serve_failed"
+    (refused,) = [entry for entry in logs if entry["event"] == "rl_serve_refused"]
+    assert refused["status"] == 502
+    assert "502 Bad Gateway" in refused["detail"]
+
+
+def test_hosted_execution_event_ids_avoids_multi_trial_double_count(
+    organization, lock, monkeypatch
+):
+    from ee.usage.models.usage import UsageEventLog
+
+    now = timezone.now()
+    job = lock.environment
+    scenario = HostedHarnessScenario.no_workspace_objects.filter(job=job).first()
+    trial_2_key = f"{scenario.scenario_key}__trial_2"
+    attempt = HostedHarnessAttempt.no_workspace_objects.create(
+        job=job,
+        attempt_number=100,
+        expires_at=now,
+        usage_report={
+            "records": [
+                {"id": "rec-t1", "scenario_key": scenario.scenario_key, "amount": 2},
+                {"id": "rec-t2", "scenario_key": trial_2_key, "amount": 5},
+            ]
+        },
+    )
+    UsageEventLog.objects.create(
+        event_id=uuid.uuid5(attempt.id, "rec-t1"),
+        organization=organization,
+        event_type="text_call",
+        dimension="ai_credits",
+        amount_raw=Decimal("2.000000"),
+        amount_display=Decimal("2.000000"),
+        period="2026-12",
+        timestamp=now,
+    )
+    UsageEventLog.objects.create(
+        event_id=uuid.uuid5(attempt.id, "rec-t2"),
+        organization=organization,
+        event_type="text_call",
+        dimension="ai_credits",
+        amount_raw=Decimal("5.000000"),
+        amount_display=Decimal("5.000000"),
+        period="2026-12",
+        timestamp=now,
+    )
+    trial_1 = SimpleNamespace(
+        id=uuid.uuid4(),
+        job_id=job.id,
+        source_scenario=scenario,
+        execution_key=scenario.scenario_key,
+    )
+    trial_2 = SimpleNamespace(
+        id=uuid.uuid4(),
+        job_id=job.id,
+        source_scenario=scenario,
+        execution_key=trial_2_key,
+    )
+    legacy = SimpleNamespace(
+        id=uuid.uuid4(),
+        job_id=job.id,
+        source_scenario=scenario,
+        execution_key="",
+    )
+
+    monkeypatch.setattr(rl_credits, "is_oss", lambda: False)
+    by_exec = rl_credits.hosted_execution_credits([trial_1, trial_2, legacy])
+    assert by_exec[trial_1.id] == Decimal("2.000000")
+    assert by_exec[trial_2.id] == Decimal("5.000000")
+    assert by_exec[legacy.id] == Decimal("2.000000")
