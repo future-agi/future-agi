@@ -68,10 +68,13 @@ REFUSED = [
     pytest.param([{"name": "a", "color": None}], id="color-null"),
     pytest.param([f"t{n}" for n in range(MAX_TAGS + 1)], id="too-many"),
     pytest.param(["a\x00b"], id="nul-in-name"),
-    pytest.param(["‍‍"], id="joiners-only-name"),
+    pytest.param(["\u200d\u200d"], id="joiners-only-name"),
+    pytest.param([chr(0x200D) + " " + chr(0x200C)], id="joiners-and-spaces-only"),
+    pytest.param(["a" + chr(0xE0067)], id="tag-character-outside-a-flag"),
+    pytest.param([chr(0x1F3F4) + chr(0xE0067) + chr(0xE0062)], id="unclosed-flag"),
     pytest.param([{"name": "a\x07b"}], id="control-in-object-name"),
-    pytest.param(["a​b"], id="zero-width-in-name"),
-    pytest.param([{"name": "a‮b"}], id="bidi-override-in-object-name"),
+    pytest.param(["a\u200bb"], id="zero-width-in-name"),
+    pytest.param([{"name": "a\u202eb"}], id="bidi-override-in-object-name"),
 ]
 
 
@@ -507,10 +510,30 @@ def test_a_lone_surrogate_in_a_tag_name_is_refused(tags):
 
 
 def test_an_emoji_sequence_joined_by_zero_width_joiners_is_a_tag_name():
-    family = "\U0001f468‍\U0001f469‍\U0001f467"
+    family = "\U0001f468\u200d\U0001f469\u200d\U0001f467"
     assert normalize_tag_items([family, {"name": f"team {family}"}]) == [
         family,
         {"name": f"team {family}"},
+    ]
+
+
+def test_a_zero_width_non_joiner_in_persian_spelling_is_a_tag_name():
+    # "mi-khaham": the non-joiner keeps the prefix "mi" apart from the verb.
+    persian = "".join(
+        map(chr, (0x0645, 0x06CC, 0x200C, 0x062E, 0x0648, 0x0627, 0x0647, 0x0645))
+    )
+    assert normalize_tag_items([persian]) == [persian]
+
+
+def test_a_subdivision_flag_is_a_tag_name():
+    # Black flag, the tag characters "gbeng", then the cancel tag.
+    england = (
+        chr(0x1F3F4) + "".join(chr(0xE0000 + ord(c)) for c in "gbeng") + chr(0xE007F)
+    )
+    pirate = chr(0x1F3F4) + chr(0x200D) + chr(0x2620) + chr(0xFE0F)
+    assert normalize_tag_items([england, f"{pirate} crew"]) == [
+        england,
+        f"{pirate} crew",
     ]
 
 

@@ -74,8 +74,14 @@ TAG_PALETTE: tuple[str, ...] = (
 _HEX_COLOR = re.compile(r"#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})")
 # Unicode categories a tag name may not contain: control, format, surrogate.
 _REFUSED_CATEGORIES = frozenset({"Cc", "Cf", "Cs"})
-# The zero width joiner (a format character) is kept: emoji sequences use it.
-_ALLOWED_FORMAT_CHARS = frozenset({"‍"})
+# The zero width joiner and non-joiner are format characters that emoji
+# sequences and Persian or Indic spelling need, so they are kept.
+_JOINERS = frozenset({chr(0x200D), chr(0x200C)})
+# Emoji tag characters spell a subdivision flag after a black flag and are
+# kept only there, up to the cancel tag that closes the sequence.
+_BLACK_FLAG = chr(0x1F3F4)
+_TAG_CHARS = range(0xE0020, 0xE007F)
+_CANCEL_TAG = chr(0xE007F)
 
 # Column order of the INSERT; must match schema 041.
 SAVED_TAGS_COLUMNS: tuple[str, ...] = (
@@ -99,23 +105,46 @@ class InvalidTagsError(ValueError):
     """A tag list the tag endpoints refuse; the message says why."""
 
 
+def _has_hidden_char(name: str) -> bool:
+    """Whether ``name`` holds a control, format or lone surrogate character
+    other than a joiner, or a tag character outside a closed flag sequence."""
+    after_flag = False  # just after a black flag, or inside its tag characters
+    open_tags = False  # tag characters seen and not yet closed by a cancel tag
+    for char in name:
+        if char == _BLACK_FLAG and not open_tags:
+            after_flag = True
+            continue
+        if ord(char) in _TAG_CHARS:
+            if not after_flag:
+                return True
+            open_tags = True
+            continue
+        if char == _CANCEL_TAG:
+            if not open_tags:
+                return True
+            after_flag = open_tags = False
+            continue
+        if open_tags:
+            return True
+        after_flag = False
+        if char not in _JOINERS and unicodedata.category(char) in _REFUSED_CATEGORIES:
+            return True
+    return open_tags
+
+
 def _tag_name(value: Any) -> str:
     """``value`` stripped, when it is a usable tag name."""
     if not isinstance(value, str):
         raise InvalidTagsError("a tag name must be a string")
     name = value.strip()
-    # A name of zero width joiners alone shows nothing, so it is empty too.
-    if not name.replace("‍", ""):
+    # Joiners and whitespace alone show nothing, so such a name is empty too.
+    if all(char in _JOINERS or char.isspace() for char in name):
         raise InvalidTagsError("a tag name must not be empty")
     if len(name) > MAX_TAG_NAME:
         raise InvalidTagsError(f"a tag name can be at most {MAX_TAG_NAME} characters")
     # Control, format (zero-width, bidi) and lone surrogate characters are
     # refused: Postgres cannot store a NUL, and the others hide or reorder text.
-    if any(
-        char not in _ALLOWED_FORMAT_CHARS
-        and unicodedata.category(char) in _REFUSED_CATEGORIES
-        for char in name
-    ):
+    if _has_hidden_char(name):
         raise InvalidTagsError(
             "a tag name must not contain control or invisible characters"
         )
