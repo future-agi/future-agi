@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -127,9 +128,15 @@ func TestFileUploadHonoursNetworkRules(t *testing.T) {
 				t.Fatalf("policy refusal is %d; want 403", want.Code)
 			}
 			w := httptest.NewRecorder()
-			h.UploadFile(w, newUpload("192.0.2.11:1234"))
+			refusedUpload := newUpload("192.0.2.11:1234")
+			body := &countedReads{r: refusedUpload.Body}
+			refusedUpload.Body = io.NopCloser(body)
+			h.UploadFile(w, refusedUpload)
 			if w.Code != want.Code || w.Body.String() != want.Body.String() {
 				t.Errorf("refused upload got %d %s; want %d %s", w.Code, w.Body.String(), want.Code, want.Body.String())
+			}
+			if body.reads != 0 {
+				t.Errorf("refused upload read its body %d times; want 0", body.reads)
 			}
 			if h.fileStore.Count() != 0 {
 				t.Error("refused upload stored a file")
@@ -145,4 +152,15 @@ func TestFileUploadHonoursNetworkRules(t *testing.T) {
 			}
 		})
 	}
+}
+
+// countedReads records how many times a request body is read.
+type countedReads struct {
+	r     io.Reader
+	reads int
+}
+
+func (c *countedReads) Read(p []byte) (int, error) {
+	c.reads++
+	return c.r.Read(p)
 }
