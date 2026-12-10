@@ -14,6 +14,7 @@ from django.db import connections
 
 from accounts.models import Workspace
 from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.user import User
 from ai_tools.base import ToolContext
 from conftest import WorkspaceAwareAPIClient
 from ee.falcon_ai import mcp_proxy, outbound
@@ -293,10 +294,13 @@ class ScriptedMCPServer(StatefulMCPServer):
         super().__init__()
         self.statuses = []
         self.on_call = None
+        self.on_method = {}
 
     def handle(self, request):
         body = json.loads(request.content or b"{}")
         session_id = request.headers.get("mcp-session-id")
+        if body.get("method") in self.on_method:
+            _in_thread(self.on_method[body["method"]])
         if (
             body.get("method") == "tools/call"
             and session_id in self.sessions
@@ -385,13 +389,24 @@ def _close_workspace(user, workspace, connector):
     Workspace.no_workspace_objects.filter(id=workspace.id).update(is_active=False)
 
 
+def _deactivate_user(user, workspace, connector):
+    User.objects.filter(pk=user.pk).update(is_active=False)
+
+
 CHANGES = [
     _deactivate_connector,
     _disable_tool,
     _leave_organization,
     _close_workspace,
+    _deactivate_user,
 ]
-CHANGE_IDS = ["inactive", "tool-disabled", "left-organization", "workspace-closed"]
+CHANGE_IDS = [
+    "inactive",
+    "tool-disabled",
+    "left-organization",
+    "workspace-closed",
+    "user-inactive",
+]
 
 
 @pytest.mark.django_db(transaction=True)
@@ -440,6 +455,37 @@ class TestEveryOutboundAttemptIsChecked:
         assert result.is_error
         assert "no longer available" in result.content
         assert [c[1] for c in scripted_server.calls] == ["tools/call"]
+
+    @pytest.mark.parametrize(
+        "step,sent",
+        [
+            ("initialize", ["tools/call", "initialize"]),
+            (
+                "notifications/initialized",
+                ["tools/call", "initialize", "notifications/initialized"],
+            ),
+        ],
+        ids=["during-initialize", "during-notification"],
+    )
+    @pytest.mark.parametrize(
+        "change", [_disable_tool, _leave_organization], ids=["tool-disabled", "left"]
+    )
+    def test_new_session_requests_are_each_checked(
+        self, user, workspace, scripted_server, use_async, change, step, sent
+    ):
+        org = user.organization
+        with restored_workspace_context(
+            workspace=workspace, organization=org, user=user
+        ):
+            connector, tool, params, context = _notes_tool(user, workspace)
+            execute = self._execute(tool, use_async)
+            scripted_server.on_method[step] = lambda: change(user, workspace, connector)
+
+            result = execute(params, context)
+
+        assert result.is_error
+        assert "no longer available" in result.content
+        assert [c[1] for c in scripted_server.calls] == sent
 
     def test_retry_after_losing_the_turn_workspace_is_not_sent(
         self, user, workspace, scripted_server, use_async

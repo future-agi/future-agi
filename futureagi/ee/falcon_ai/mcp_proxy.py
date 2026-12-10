@@ -131,13 +131,13 @@ class MCPConnectorProxy:
                 body = await outbound.aread_body(response)
         return self._parse_body(content_type, body)
 
-    def _initialize_session(self, url, headers, timeout=None):
+    def _initialize_session(self, url, headers, timeout=None, before_send=None):
         """Perform MCP initialize handshake and return the Mcp-Session-Id.
 
         MCP streamable HTTP requires: initialize → initialized notification → ready.
         Returns session_id string or None if server doesn't use sessions.
         Only the status and headers of both replies are used; neither body
-        is read.
+        is read. ``before_send`` runs again before the notification.
         """
         timeout = timeout or self.TIMEOUT
         init_payload = {
@@ -157,6 +157,8 @@ class MCPConnectorProxy:
                 response.raise_for_status()
                 session_id = response.headers.get("mcp-session-id")
 
+            if before_send:
+                before_send()
             # Send initialized notification (no id = notification)
             notif_payload = {
                 "jsonrpc": "2.0",
@@ -170,7 +172,9 @@ class MCPConnectorProxy:
 
         return session_id
 
-    async def _async_initialize_session(self, url, headers, timeout=None):
+    async def _async_initialize_session(
+        self, url, headers, timeout=None, before_send=None
+    ):
         """Async version of _initialize_session; neither body is read."""
         timeout = timeout or self.TIMEOUT
         init_payload = {
@@ -190,6 +194,8 @@ class MCPConnectorProxy:
                 response.raise_for_status()
                 session_id = response.headers.get("mcp-session-id")
 
+            if before_send:
+                await before_send()
             notif_payload = {
                 "jsonrpc": "2.0",
                 "method": "notifications/initialized",
@@ -321,10 +327,14 @@ class MCPConnectorProxy:
                     try:
                         if before_send:
                             before_send()
-                        session_id = self._initialize_session(url, headers, timeout)
+                        session_id = self._initialize_session(
+                            url, headers, timeout, before_send
+                        )
                         sess_headers = {**headers}
                         if session_id:
                             sess_headers["Mcp-Session-Id"] = session_id
+                        if before_send:
+                            before_send()
                         data = self._post_jsonrpc(url, payload, sess_headers, timeout)
                         logger.debug(
                             "mcp_endpoint_success", url=url, connector=connector.name
@@ -386,11 +396,13 @@ class MCPConnectorProxy:
                         if before_send:
                             await before_send()
                         session_id = await self._async_initialize_session(
-                            url, headers, timeout
+                            url, headers, timeout, before_send
                         )
                         sess_headers = {**headers}
                         if session_id:
                             sess_headers["Mcp-Session-Id"] = session_id
+                        if before_send:
+                            await before_send()
                         data = await self._async_post_jsonrpc(
                             url, payload, sess_headers, timeout
                         )
