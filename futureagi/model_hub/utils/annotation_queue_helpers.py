@@ -1735,6 +1735,9 @@ def _queue_item_project_source(item) -> str | None:
 # The wall the recording evidence reads of one request that serves queue items
 # share, whatever the number of traces the items name.
 SOURCE_RECORDING_EVIDENCE_WALL_MS = 30_000
+# The shorter wall of a list page: a preview with no verdict in time is served
+# with no URL at all, rather than holding the page.
+SOURCE_RECORDING_LIST_WALL_MS = 5_000
 
 
 class SourceRecordingsUnavailable(RuntimeError):
@@ -1744,13 +1747,16 @@ class SourceRecordingsUnavailable(RuntimeError):
 
 def _with_marks(attributes, marks):
     """``attributes`` with the origin mark and run references of ``marks``
-    (``recording_resource_marks``) added, at the depth they are held."""
+    (``recording_resource_marks``) added, at the depth they are held. A value
+    the span holds itself is kept; the evidence read of its trace reads the
+    resource's own value as well."""
     merged = dict(attributes) if isinstance(attributes, dict) else {}
     for key, value in marks.items():
         current = merged.get(key)
         if isinstance(value, dict) and isinstance(current, dict):
-            value = _with_marks(current, value)
-        merged[key] = value
+            merged[key] = _with_marks(current, value)
+        elif key not in merged:
+            merged[key] = value
     return merged
 
 
@@ -1771,23 +1777,38 @@ class SourceRecordingGate:
     with no URL at all, for a caller that must not stop half way.
     """
 
-    def __init__(self, *, unavailable="raise"):
+    def __init__(
+        self, *, unavailable="raise", wall_ms=SOURCE_RECORDING_EVIDENCE_WALL_MS
+    ):
         self._withhold_when_unavailable = unavailable == "withhold"
+        self._wall_ms = wall_ms
         self._memo: dict = {}
         self._organizations: dict = {}
         self._evidence: dict = {}
         self._trace_rows: dict = {}
         self._deadline = None
-        # The items this gate served without recordings, for their previews.
+        # The items this gate served without recordings, and those it decided
+        # to serve as they are, for their previews.
         self._withheld_items: set = set()
+        self._kept_items: set = set()
 
     def preview(self, item, preview):
-        """``preview``, the grid payload of ``item``, as served: with no URL
-        at all where the content of the item was served without recordings
-        (:meth:`serve`), as it is otherwise."""
+        """``preview``, the grid payload of ``item``, as served: as it is only
+        where :meth:`serve` decided to serve the item's span or trace content
+        as it is, and with no URL at all otherwise, so a span or trace item
+        whose content could not be decided (an error before or in
+        :meth:`serve`) never passes its preview through. Any other source type
+        is served as it is."""
         from simulate.utils.recording_visibility import without_urls
 
-        if item.id not in self._withheld_items:
+        gated_types = (
+            QueueItemSourceType.OBSERVATION_SPAN.value,
+            QueueItemSourceType.TRACE.value,
+        )
+        if item.source_type in gated_types:
+            if item.id in self._kept_items:
+                return preview
+        elif item.id not in self._withheld_items:
             return preview
         served = without_urls(preview)
         return served if isinstance(served, dict) else {}
@@ -1851,7 +1872,7 @@ class SourceRecordingGate:
         from tracer.services.clickhouse.read_budget import ReadDeadline
 
         if self._deadline is None:
-            self._deadline = ReadDeadline.start(SOURCE_RECORDING_EVIDENCE_WALL_MS)
+            self._deadline = ReadDeadline.start(self._wall_ms)
         return self._deadline
 
     def prime(self, items, ch_cache):
@@ -1878,6 +1899,7 @@ class SourceRecordingGate:
         )
 
         wanted: dict = {}
+        row_keys: set = set()
         try:
             for item in items or ():
                 if item.source_type == QueueItemSourceType.OBSERVATION_SPAN.value:
@@ -1892,11 +1914,14 @@ class SourceRecordingGate:
                 gated = self._with_resource_marks(content)[0]
                 trace_id, project_id = gated.get("trace_id"), gated.get("project_id")
                 key = (str(project_id), str(trace_id))
+                if trace_id and project_id:
+                    row_keys.add(key)
                 if not trace_id or not project_id or key in self._evidence:
                     continue
                 pairs = [(gated.get("span_attributes"), gated.get("metadata"))]
                 if spans_may_link_a_call(self._organization(item), pairs, self._memo):
                     wanted[key] = trace_evidence_key(project_id, trace_id)
+            self._prime_trace_rows(row_keys)
             if not wanted:
                 return
             evidence = read_trace_evidence(
@@ -1916,6 +1941,43 @@ class SourceRecordingGate:
                 self._evidence[key] = TraceSpanEvidence(
                     elements=tuple(evidence.elements[evidence_key])
                 )
+
+    def _prime_trace_rows(self, keys):
+        """The metadata of the Postgres trace row of every ``(project_id,
+        trace_id)`` in ``keys``, read in one query, as ``trace_row_metadata``
+        reads each: ``None`` where the trace has no row in that project, where
+        an id is not a UUID, and where the table is gone. A lookup that fails
+        raises ``RecordingLookupUnavailable``."""
+        import uuid
+
+        from django.db.utils import ProgrammingError
+
+        from tracer.models.trace import Trace
+        from tracer.services.simulation_recordings import recording_lookups
+
+        wanted: dict = {}
+        for key in keys:
+            if key in self._trace_rows:
+                continue
+            try:
+                wanted[key] = (uuid.UUID(key[0]), uuid.UUID(key[1]))
+            except (TypeError, ValueError):
+                self._trace_rows[key] = None
+        if not wanted:
+            return
+        found: dict = {}
+        rows = Trace.no_workspace_objects.filter(
+            id__in={trace for _, trace in wanted.values()},
+            project_id__in={project for project, _ in wanted.values()},
+        ).values_list("project_id", "id", "metadata")
+        with recording_lookups():
+            try:
+                for project_id, trace_id, metadata in rows:
+                    found[(str(project_id), str(trace_id))] = metadata
+            except ProgrammingError:
+                found = {}
+        for key, (project_key, trace_key) in wanted.items():
+            self._trace_rows[key] = found.get((str(project_key), str(trace_key)))
 
     @staticmethod
     def _with_resource_marks(content):
@@ -2020,6 +2082,7 @@ class SourceRecordingGate:
             withheld = without_urls(without_span_recordings(content, EVERY_URL_KEYS))
             return withheld if isinstance(withheld, dict) else {}
         if served is gated:
+            self._kept_items.add(item.id)
             return content
         self._withheld_items.add(item.id)
         if marks:

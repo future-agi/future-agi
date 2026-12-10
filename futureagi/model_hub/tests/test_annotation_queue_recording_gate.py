@@ -514,3 +514,32 @@ def test_a_span_naming_no_call_of_the_organization_is_served_with_no_url(
     # The link cannot be checked, so no URL is served, recording or not.
     assert "://" not in _text(content)
     assert content["span_attributes"]["docs.note"].strip() != ""
+
+
+@pytest.mark.parametrize(
+    "source_type",
+    [QueueItemSourceType.OBSERVATION_SPAN.value, QueueItemSourceType.TRACE.value],
+)
+def test_a_span_or_trace_preview_passes_only_after_its_content_was_kept(source_type):
+    # An item whose content the gate never decided (an error before or in
+    # ``serve``) never passes its preview through: it is served with no URL.
+    gate = SourceRecordingGate()
+    item = type("Item", (), {"id": uuid.uuid4(), "source_type": source_type})()
+    preview = {"input_preview": f"see {RECORDING_URL}", "name": "call"}
+
+    undecided = gate.preview(item, dict(preview))
+
+    assert "://" not in json.dumps(undecided)
+    assert undecided["name"] == "call"
+
+
+def test_a_preview_of_another_source_type_is_served_as_it_is():
+    gate = SourceRecordingGate()
+    item = type(
+        "Item",
+        (),
+        {"id": uuid.uuid4(), "source_type": QueueItemSourceType.DATASET_ROW.value},
+    )()
+    preview = {"input_preview": f"see {RECORDING_URL}"}
+
+    assert gate.preview(item, dict(preview)) == preview

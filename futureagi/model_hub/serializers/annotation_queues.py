@@ -33,6 +33,7 @@ from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.serializers.scores import ScoreSerializer
 from model_hub.utils.annotation_queue_helpers import (
     FIELD_MAPPING,
+    SOURCE_RECORDING_LIST_WALL_MS,
     CollectorSourceCache,
     SourceRecordingGate,
     get_fk_field_name,
@@ -46,7 +47,7 @@ from tracer.serializers.filters import StrictInputSerializer, skill_filter_list_
 _RECORDING_GATED_SOURCE_TYPES = frozenset(
     {QueueItemSourceType.OBSERVATION_SPAN.value, QueueItemSourceType.TRACE.value}
 )
-_ROLE_LIST_SCHEMA =serializers.ListField(child=serializers.CharField())
+_ROLE_LIST_SCHEMA = serializers.ListField(child=serializers.CharField())
 _COUNT_SCHEMA = serializers.IntegerField()
 
 
@@ -525,7 +526,9 @@ class QueueItemListSerializer(serializers.ListSerializer):
         ]
         ch_cache = CollectorSourceCache.for_items(needed)
         self.context["ch_source_cache"] = ch_cache
-        gate = SourceRecordingGate(unavailable="withhold")
+        gate = SourceRecordingGate(
+            unavailable="withhold", wall_ms=SOURCE_RECORDING_LIST_WALL_MS
+        )
         gate.prime(tracer_items, ch_cache)
         self.context["preview_recording_gate"] = gate
         return super().to_representation(items)
@@ -615,7 +618,9 @@ class QueueItemSerializer(serializers.ModelSerializer):
         # recordings. The page's gate is shared; a single item gets its own.
         gate = self.context.get("preview_recording_gate")
         if gate is None:
-            gate = SourceRecordingGate(unavailable="withhold")
+            gate = SourceRecordingGate(
+                unavailable="withhold", wall_ms=SOURCE_RECORDING_LIST_WALL_MS
+            )
             self.context["preview_recording_gate"] = gate
         return gate.listed_preview(obj, preview, ch_cache=ch_cache)
 
