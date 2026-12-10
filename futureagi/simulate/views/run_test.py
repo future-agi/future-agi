@@ -6326,13 +6326,15 @@ class RunTestExecutionsView(APIView):
                     )
                 else:
                     duration = test_execution.duration_seconds or 0
-                total_calls = test_execution._total_calls or 0
-                completed_calls = test_execution._completed_calls or 0
-                pending_calls = test_execution._pending_calls or 0
-                failed_calls = test_execution._failed_calls or 0
-                queued_calls = test_execution._queued_calls or 0
-                connected_calls = test_execution._connected_calls or 0
-                avg_response_time_ms = test_execution._avg_response_time_ms
+                total_calls = getattr(test_execution, "_total_calls", None) or 0
+                completed_calls = getattr(test_execution, "_completed_calls", None) or 0
+                pending_calls = getattr(test_execution, "_pending_calls", None) or 0
+                failed_calls = getattr(test_execution, "_failed_calls", None) or 0
+                queued_calls = getattr(test_execution, "_queued_calls", None) or 0
+                connected_calls = getattr(test_execution, "_connected_calls", None) or 0
+                avg_response_time_ms = getattr(
+                    test_execution, "_avg_response_time_ms", None
+                )
 
                 # Calculate derived metrics
                 success_rate = (
