@@ -13,11 +13,15 @@ from tracer.models.dashboard import Dashboard, DashboardWidget
 from tracer.services.clickhouse.v2.query_builders.dashboard import (
     DashboardQueryBuilderV2,
 )
+from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE
 from tracer.views.dashboard import (
     DashboardReadQuerySerializer,
     DashboardViewSet,
     DashboardWidgetViewSet,
+    ReservedDashboardQueryError,
     _canonicalize_persisted_dashboard_query_filters_for_read,
+    _read_public_dashboard_query,
+    _refuse_reserved_dashboard_query,
 )
 
 
@@ -653,7 +657,7 @@ def test_dashboard_query_refuses_skill_file_evidence_keys_before_any_read(
         patch(
             "tracer.views.dashboard.read_or_schedule_exact_snapshot",
             side_effect=_cold_dashboard_cache_miss,
-        ),
+        ) as exact_snapshot,
         patch("tracer.views.dashboard.probe_candidate_estimates") as probe,
         patch("tracer.views.dashboard._fetch_exact_dashboard_rows") as fetch_rows,
     ):
@@ -664,16 +668,208 @@ def test_dashboard_query_refuses_skill_file_evidence_keys_before_any_read(
         )
 
     assert response.status_code == 400
-    # The request passed validation and reached the builder, which refused the
-    # key while preparing the statement: nothing was estimated or read.
-    assert any(
-        call.args[0].get("require_versioned_snapshot") is True
-        for call in v2_builder.call_args_list
-    )
+    assert RESERVED_KEY_MESSAGE in json.dumps(response.json())
+    # The key is refused before the snapshot probe and before any builder is
+    # constructed: nothing was looked up, estimated or read.
+    exact_snapshot.assert_not_called()
+    v2_builder.assert_not_called()
     probe.assert_not_called()
     fetch_rows.assert_not_called()
     v2_client.execute_read_with_progress.assert_not_called()
     v2_client.execute_read.assert_not_called()
+
+
+SKILL_EVIDENCE_LABEL = "/Users/a/private/skills/SKILL.md"
+SKILL_EVIDENCE_NEIGHBOUR_KEY = "fi.skill.files_read_count"
+
+
+def _dashboard_query_naming_key(project_id, shape, key):
+    """A dashboard query that groups, filters or measures on attribute ``key``."""
+
+    query = _trace_query(project_id)
+    attribute_filter = {
+        "column_id": key,
+        "source": "traces",
+        "filter_config": {
+            "col_type": "SPAN_ATTRIBUTE",
+            "filter_type": "text",
+            "filter_op": "starts_with",
+            "filter_value": "/Users/a",
+        },
+    }
+    if shape == "breakdown":
+        query["breakdowns"] = [
+            {
+                "name": key,
+                "type": "custom_attribute",
+                "attribute_type": "string",
+                "source": "traces",
+            }
+        ]
+    elif shape == "filter":
+        query["filters"] = [attribute_filter]
+    elif shape == "metric_filter":
+        query["metrics"][0]["filters"] = [attribute_filter]
+    else:
+        query["metrics"] = [
+            {
+                "id": "attribute",
+                "name": key,
+                "type": "custom_attribute",
+                "attribute_key": key,
+                "attribute_type": "number",
+                "aggregation": "avg",
+            }
+        ]
+    return query
+
+
+def _completed_dashboard_snapshot(label):
+    return {
+        "metrics": [
+            {
+                "id": "latency",
+                "series": [
+                    {
+                        "time": "2026-08-01T00:00:00+00:00",
+                        "value": 123.0,
+                        "label": label,
+                    }
+                ],
+                "query_complete": True,
+                "query_status": "complete",
+                "query_sampled": False,
+            }
+        ],
+        "query_complete": True,
+        "query_status": "complete",
+        "query_sampled": False,
+        "query_exact": False,
+        "query_provenance": "exact_snapshot",
+        "query_cached": True,
+    }
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "shape", ("breakdown", "filter", "metric_filter", "metric_attribute_key")
+)
+def test_warm_snapshot_for_skill_evidence_key_is_refused_not_served(
+    shape,
+    auth_client,
+    observe_project,
+):
+    # A snapshot computed before the keys were refused still holds the stored
+    # evidence values as series labels. It must not be answered, and nothing
+    # may be read from or scheduled on the cache for the request.
+    warm = _completed_dashboard_snapshot(SKILL_EVIDENCE_LABEL)
+    with (
+        patch(
+            "tracer.views.dashboard.read_or_schedule_exact_snapshot",
+            return_value=warm,
+        ) as snapshot_read,
+        patch("tracer.views.dashboard.DashboardQueryBuilderV2") as v2_builder,
+    ):
+        response = auth_client.post(
+            "/tracer/dashboard/query/",
+            _dashboard_query_naming_key(observe_project.id, shape, SKILL_EVIDENCE_KEY),
+            format="json",
+        )
+
+    assert response.status_code == 400
+    payload = json.dumps(response.json())
+    assert RESERVED_KEY_MESSAGE in payload
+    assert SKILL_EVIDENCE_LABEL not in payload
+    snapshot_read.assert_not_called()
+    v2_builder.assert_not_called()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("shape", ("breakdown", "filter"))
+def test_warm_snapshot_for_neighbour_of_skill_evidence_key_is_still_served(
+    shape,
+    auth_client,
+    observe_project,
+):
+    warm = _completed_dashboard_snapshot("neighbour")
+    with patch(
+        "tracer.views.dashboard.read_or_schedule_exact_snapshot",
+        return_value=warm,
+    ) as snapshot_read:
+        response = auth_client.post(
+            "/tracer/dashboard/query/",
+            _dashboard_query_naming_key(
+                observe_project.id, shape, SKILL_EVIDENCE_NEIGHBOUR_KEY
+            ),
+            format="json",
+        )
+
+    assert response.status_code == 200
+    assert response.json()["result"]["query_status"] == "complete"
+    snapshot_read.assert_called_once()
+
+
+@pytest.mark.parametrize("try_rollup", (True, False))
+def test_public_dashboard_read_refuses_skill_evidence_key_before_any_snapshot(
+    try_rollup,
+):
+    query_config = {
+        "metrics": [],
+        "filters": [],
+        "breakdowns": [{"name": SKILL_EVIDENCE_KEY, "type": "custom_attribute"}],
+    }
+    with (
+        patch(
+            "tracer.views.dashboard.read_or_schedule_exact_snapshot"
+        ) as snapshot_read,
+        pytest.raises(ReservedDashboardQueryError) as refused,
+    ):
+        _read_public_dashboard_query(
+            query_config,
+            cache_identity={"workspace_id": "w", "query_config": query_config},
+            refresh=True,
+            try_rollup=try_rollup,
+        )
+
+    assert str(refused.value) == RESERVED_KEY_MESSAGE
+    snapshot_read.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "query_config",
+    [
+        {"breakdowns": [{"name": "fi.skill.files_read.path"}]},
+        {"breakdowns": [{"name": "x", "attribute_key": "fi.skill.files_read.name"}]},
+        {"breakdowns": [{"name": "fi"}]},
+        {"breakdowns": [{"name": "fi.skill"}]},
+        {"filters": [{"column_id": "fi.skill.files_read.name"}]},
+        {"filters": [{"columnId": "fi.skill.files_read.name"}]},
+        {"filters": [{"metric_name": "fi.skill.files_read.name"}]},
+        {"metrics": [{"attribute_key": "fi.skill.files_read.sha256"}]},
+        {"metrics": [{"filters": [{"column_id": "fi.skill.files_read.name"}]}]},
+        {"metrics": [{"filters": [{"metric_name": "fi.skill.files_read.name"}]}]},
+    ],
+)
+def test_dashboard_query_refusal_covers_every_key_position_and_filter_shape(
+    query_config,
+):
+    with pytest.raises(ReservedDashboardQueryError):
+        _refuse_reserved_dashboard_query(query_config)
+
+
+@pytest.mark.parametrize(
+    "query_config",
+    [
+        {},
+        {"breakdowns": [{"name": SKILL_EVIDENCE_NEIGHBOUR_KEY}]},
+        {"breakdowns": [{"name": "fi.skills.files_read.name"}]},
+        {"filters": [{"column_id": "fi.skill.load.name"}]},
+        {"metrics": [{"attribute_key": "fi.skill.files_reader"}]},
+        {"metrics": [{"filters": [{"column_id": "latency"}]}]},
+    ],
+)
+def test_dashboard_query_refusal_leaves_neighbouring_keys_alone(query_config):
+    _refuse_reserved_dashboard_query(query_config)
 
 
 @pytest.mark.django_db

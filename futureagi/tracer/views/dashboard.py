@@ -1,4 +1,5 @@
 import json
+from collections.abc import Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from copy import deepcopy
 from dataclasses import dataclass, replace
@@ -10,6 +11,7 @@ from numbers import Real
 from threading import BoundedSemaphore, Lock, Thread
 from time import monotonic
 from types import SimpleNamespace
+from typing import Any
 from uuid import UUID
 
 import structlog
@@ -184,7 +186,7 @@ from tracer.utils.property_registry import (
     names_a_stored_definition,
     parse_property_registry_id,
 )
-from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE
+from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE, reserved_value_key
 from tracer.utils.workspace_scope import (
     project_queryset_for_request,
     project_workspace_scope_q,
@@ -295,6 +297,57 @@ def _dashboard_api_read_unavailable(exc: Exception) -> bool:
 
 class DashboardQueryScopeError(ValueError):
     """A requested dashboard scope is outside the current workspace."""
+
+
+class ReservedDashboardQueryError(ValueError):
+    """A dashboard query names a skill file-read evidence key."""
+
+
+def _dashboard_query_attribute_keys(query_config: Any) -> Iterator[Any]:
+    """Yield every attribute key a dashboard query groups, filters or measures.
+
+    Reads both the public filter shape (``column_id``) and the flattened
+    internal one (``metric_name``), so a persisted, validated or normalized
+    config is judged by the same keys.
+    """
+
+    if not isinstance(query_config, dict):
+        return
+    breakdowns = query_config.get("breakdowns")
+    for breakdown in breakdowns if isinstance(breakdowns, list) else ():
+        if isinstance(breakdown, dict):
+            yield breakdown.get("name")
+            yield breakdown.get("attribute_key")
+    filters: list[Any] = []
+    top_level_filters = query_config.get("filters")
+    if isinstance(top_level_filters, list):
+        filters.extend(top_level_filters)
+    metrics = query_config.get("metrics")
+    for metric in metrics if isinstance(metrics, list) else ():
+        if not isinstance(metric, dict):
+            continue
+        yield metric.get("attribute_key")
+        metric_filters = metric.get("filters")
+        if isinstance(metric_filters, list):
+            filters.extend(metric_filters)
+    for filter_item in filters:
+        if isinstance(filter_item, dict):
+            yield filter_item.get("column_id")
+            yield filter_item.get("columnId")
+            yield filter_item.get("metric_name")
+
+
+def _refuse_reserved_dashboard_query(query_config: Any) -> None:
+    """Refuse a query on the evidence namespace before any snapshot is read.
+
+    A snapshot computed for such a query before the keys were refused still
+    holds evidence values as series labels, so the refusal cannot wait for the
+    query builders: it runs ahead of every snapshot read and refresh schedule.
+    """
+
+    keys = _dashboard_query_attribute_keys(query_config)
+    if any(reserved_value_key(key) for key in keys):
+        raise ReservedDashboardQueryError(RESERVED_KEY_MESSAGE)
 
 
 class DashboardBoundedReadError(RuntimeError):
@@ -1974,8 +2027,13 @@ def _read_public_dashboard_query(
     deadline=None,
     try_rollup=True,
 ):
-    """Serve cached data or dispatch one deduplicated heavy refresh."""
+    """Serve cached data or dispatch one deduplicated heavy refresh.
 
+    Raises ``ReservedDashboardQueryError`` before any snapshot read or schedule
+    when the query names a skill file-read evidence key.
+    """
+
+    _refuse_reserved_dashboard_query(query_config)
     if deadline is None:
         deadline = ReadDeadline.start(_DASHBOARD_INTERACTIVE_TIMEOUT_MS)
     if not try_rollup:
@@ -2745,6 +2803,8 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
             )
         except DashboardActionUnavailable:
             raise
+        except ReservedDashboardQueryError:
+            return self._gm.bad_request(RESERVED_KEY_MESSAGE)
         except Exception as exc:
             if _dashboard_api_read_unavailable(exc):
                 logger.warning(
@@ -6430,6 +6490,14 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                 frozen_annotation_label_ids_by_project
             )
         query_config["allow_sampled"] = False
+
+        # Ahead of every snapshot read and refresh schedule, on the legacy and
+        # v2 builder routes alike: a snapshot cached before these keys were
+        # refused must not be served back for them.
+        try:
+            _refuse_reserved_dashboard_query(query_config)
+        except ReservedDashboardQueryError:
+            return self._gm.bad_request(RESERVED_KEY_MESSAGE)
 
         if all(
             metric.get("source") == "derived_metrics"
