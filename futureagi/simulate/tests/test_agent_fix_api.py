@@ -9,12 +9,13 @@ from contextlib import ExitStack, contextmanager, nullcontext
 from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from urllib.parse import quote
 from uuid import uuid4, uuid5
 
 import httpx
 import pytest
+from asgiref.sync import sync_to_async
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
@@ -771,6 +772,7 @@ class TestEngineCalls:
         assert body["committed_usd"] == 0.0
 
 
+@pytest.mark.django_db(transaction=True)
 class TestEngineModelCalls:
     """The engine's model calls go through its fix: the platform's key, the fix's budget."""
 
@@ -787,8 +789,11 @@ class TestEngineModelCalls:
             json={"choices": [{"message": {"content": "diagnosis"}}]},
             headers={"x-agentcc-cost": "0.0123", "x-agentcc-request-id": "req-1"},
         )
-        with patch(
-            "simulate.services.agent_fix_models.httpx.post", return_value=reply
+        with patch.object(
+            httpx.AsyncClient,
+            "post",
+            new_callable=AsyncMock,
+            return_value=reply,
         ) as post:
             yield post
 
@@ -821,8 +826,10 @@ class TestEngineModelCalls:
         fix_run = _armed(_fix_run(source_run))
         observed = []
 
-        def reply(url, *, content, **kwargs):
-            observed.append((committed_usd(fix_run), json.loads(content)))
+        async def reply(url, *, content, **kwargs):
+            observed.append(
+                (await sync_to_async(committed_usd)(fix_run), json.loads(content))
+            )
             return httpx.Response(200, json={})
 
         gateway.side_effect = reply
@@ -849,30 +856,37 @@ class TestEngineModelCalls:
         forwarded = json.loads(call.kwargs["content"])
         assert forwarded["messages"][0]["content"] == "thanks \ud83d"
 
-    def test_overlapping_funded_calls_release_only_their_own_hold(
-        self, api_client, source_run, gateway
+    async def test_overlapping_funded_calls_release_only_their_own_hold(
+        self, async_client, source_run, gateway
     ):
         from simulate.selectors.agent_fix import committed_usd
 
-        fix_run = _armed(_fix_run(source_run))
+        fix_run = await sync_to_async(_armed)(await sync_to_async(_fix_run)(source_run))
         observed = []
 
-        def reply(url, **kwargs):
-            observed.append(committed_usd(fix_run))
+        async def _post(max_tokens):
+            return await async_client.post(
+                f"{ENGINE}/{fix_run.id}/v1/chat/completions",
+                data=json.dumps(
+                    {"model": ENGINE_MODEL, "messages": [], "max_tokens": max_tokens}
+                ),
+                content_type="application/json",
+                headers={"Authorization": f"Bearer {TOKEN}", "Accept": "*/*"},
+            )
+
+        async def reply(url, **kwargs):
+            observed.append(await sync_to_async(committed_usd)(fix_run))
             if len(observed) == 1:
-                assert (
-                    self._complete(api_client, fix_run, max_tokens=32).status_code
-                    == 200
-                )
-                observed.append(committed_usd(fix_run))
+                assert (await _post(32)).status_code == 200
+                observed.append(await sync_to_async(committed_usd)(fix_run))
             return httpx.Response(200, json={})
 
         gateway.side_effect = reply
-        assert self._complete(api_client, fix_run, max_tokens=64).status_code == 200
+        assert (await _post(64)).status_code == 200
         first, both, after_second = observed
         assert 0 < first < both <= Decimal(str(fix_run.request["budget_usd"]))
         assert first == after_second
-        assert committed_usd(fix_run) == 0
+        assert await sync_to_async(committed_usd)(fix_run) == 0
 
     def test_settlement_caps_a_changed_gateway_price_at_the_authorized_amount(
         self, api_client, source_run, gateway, billed
@@ -882,8 +896,8 @@ class TestEngineModelCalls:
         fix_run = _armed(_fix_run(source_run))
         holds = []
 
-        def reply(*args, **kwargs):
-            holds.append(committed_usd(fix_run))
+        async def reply(*args, **kwargs):
+            holds.append(await sync_to_async(committed_usd)(fix_run))
             return httpx.Response(200, json={}, headers={"x-agentcc-cost": "100"})
 
         gateway.side_effect = reply
@@ -904,7 +918,7 @@ class TestEngineModelCalls:
 
         fix_run = _armed(_fix_run(source_run))
 
-        def reply(*args, **kwargs):
+        def _mutate_hold():
             fix_run.refresh_from_db()
             notes = fix_run.engine_notes
             [receipt] = notes["model_holds"]
@@ -917,6 +931,9 @@ class TestEngineModelCalls:
             fix_run.save(update_fields=["engine_notes"])
             if not lost:
                 assert committed_usd(fix_run) == 0
+
+        async def reply(*args, **kwargs):
+            await sync_to_async(_mutate_hold)()
             return httpx.Response(200, json={}, headers={"x-agentcc-cost": "0.01"})
 
         gateway.side_effect = reply
@@ -944,7 +961,7 @@ class TestEngineModelCalls:
         )
         fix_run.save(update_fields=["engine_notes"])
 
-        def reply(*args, **kwargs):
+        def _assert_and_defer():
             fix_run.refresh_from_db()
             [new] = fix_run.engine_notes["model_holds"]
             assert old != new
@@ -953,6 +970,9 @@ class TestEngineModelCalls:
             fix_run.refresh_from_db()
             assert new in fix_run.engine_notes["model_holds"]
             assert 0 < committed_usd(fix_run) == held
+
+        async def reply(*args, **kwargs):
+            await sync_to_async(_assert_and_defer)()
             return httpx.Response(200, json={})
 
         gateway.side_effect = reply
