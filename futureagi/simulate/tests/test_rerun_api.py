@@ -3953,7 +3953,7 @@ def test_call_rerun_eval_only_on_running_keeps_status_running_and_refuses_overla
 
 
 def test_cancel_during_dispatch_and_superseded_claim_cancel_w1_and_restore_r1_slots(
-    auth_client, test_execution, call_execution, call_execution_2
+    auth_client, test_execution, call_execution
 ):
     url = f"/simulate/test-executions/{test_execution.id}/rerun-calls/"
     body_a = {
@@ -3973,26 +3973,53 @@ def test_cancel_during_dispatch_and_superseded_claim_cancel_w1_and_restore_r1_sl
                 status=TestExecution.ExecutionStatus.CANCELLED
             )
             r2_responses.append(auth_client.post(url, body_a, format="json"))
-        return {"workflow_id": "wf-cancelled-during-rpc", "merged": False}
+        return {
+            "workflow_id": "wf-cancelled-during-rpc",
+            "rerun_id": "1001",
+            "merged": False,
+        }
 
     with (
         patch(
             "simulate.temporal.client.rerun_call_executions",
             side_effect=cancel_and_overlap_during_dispatch,
         ),
+        patch(
+            "simulate.temporal.client.terminate_eval_only_rerun_workflow",
+            return_value=True,
+        ) as mock_terminate,
         patch("simulate.temporal.client.cancel_workflow") as mock_cancel,
     ):
         r1 = auth_client.post(url, body_a, format="json")
 
     assert r1.status_code == status.HTTP_200_OK
+    r1_data = r1.json()
+    assert r1_data["dispatch_error"] == "cancelled before dispatch was recorded"
+    assert "can be retried" in r1_data["message"]
+    assert r1_data["successful_reruns"] == []
+    assert [f["call_execution_id"] for f in r1_data["failed_reruns"]] == [
+        str(call_execution.id)
+    ]
     assert len(r2_responses) == 1
     assert r2_responses[0].status_code == status.HTTP_409_CONFLICT
     test_execution.refresh_from_db()
     assert test_execution.status == TestExecution.ExecutionStatus.CANCELLED
     assert "eval_only_rerun_claim" not in (test_execution.execution_metadata or {})
     assert "active_rerun_workflow_id" not in (test_execution.execution_metadata or {})
-    mock_cancel.assert_called_once_with(
-        "wf-cancelled-during-rpc", cancel_signal="cancel"
+    mock_terminate.assert_called_once_with(
+        "wf-cancelled-during-rpc",
+        call_execution_ids=[str(call_execution.id)],
+        rerun_id="1001",
+        reason="cancelled before dispatch was recorded",
+    )
+    mock_cancel.assert_not_called()
+    call_execution.refresh_from_db()
+    assert call_execution.eval_outputs == {"eval1": {"score": 0.9}}
+    assert call_execution.call_metadata["eval_started"] is True
+    assert call_execution.call_metadata["eval_completed"] is True
+    assert (
+        call_execution.call_metadata["rerun_dispatch_failed"]
+        == "cancelled before dispatch was recorded"
     )
 
     # (b) Claim erased/superseded before Tx2: cancel W1 and restore Call A from R1 snapshot.
@@ -4001,32 +4028,45 @@ def test_cancel_during_dispatch_and_superseded_claim_cancel_w1_and_restore_r1_sl
     test_execution.save(update_fields=["status", "execution_metadata"])
     call_execution.eval_outputs = {"eval1": {"score": 0.9}}
     call_execution.save(update_fields=["eval_outputs"])
-    call_execution_2.eval_outputs = {"eval1": {"score": 0.7}}
-    call_execution_2.save(update_fields=["eval_outputs"])
 
     def supersede_claim_during_dispatch(**_kwargs):
         TestExecution.objects.filter(id=test_execution.id).update(
             status=TestExecution.ExecutionStatus.RUNNING,
             execution_metadata={"active_rerun_workflow_id": "wf-new-owner"},
         )
-        return {"workflow_id": "wf-superseded-1", "merged": False}
+        return {"workflow_id": "wf-superseded-1", "rerun_id": "1002", "merged": False}
 
     with (
         patch(
             "simulate.temporal.client.rerun_call_executions",
             side_effect=supersede_claim_during_dispatch,
         ),
-        patch("simulate.temporal.client.cancel_workflow") as mock_cancel_b,
+        patch(
+            "simulate.temporal.client.terminate_eval_only_rerun_workflow",
+            return_value=True,
+        ) as mock_terminate_b,
     ):
         r1_superseded = auth_client.post(url, body_a, format="json")
 
     assert r1_superseded.status_code == status.HTTP_200_OK
+    r1_sup_data = r1_superseded.json()
+    assert r1_sup_data["dispatch_error"] == "superseded before dispatch was recorded"
+    assert "can be retried" in r1_sup_data["message"]
+    assert r1_sup_data["successful_reruns"] == []
+    assert [f["call_execution_id"] for f in r1_sup_data["failed_reruns"]] == [
+        str(call_execution.id)
+    ]
     test_execution.refresh_from_db()
     assert test_execution.status == TestExecution.ExecutionStatus.RUNNING
     assert test_execution.execution_metadata == {
         "active_rerun_workflow_id": "wf-new-owner"
     }
-    mock_cancel_b.assert_called_once_with("wf-superseded-1", cancel_signal="cancel")
+    mock_terminate_b.assert_called_once_with(
+        "wf-superseded-1",
+        call_execution_ids=[str(call_execution.id)],
+        rerun_id="1002",
+        reason="superseded before dispatch was recorded",
+    )
     call_execution.refresh_from_db()
     assert call_execution.eval_outputs == {"eval1": {"score": 0.9}}
     assert (
@@ -4063,10 +4103,12 @@ def test_cancel_during_dispatch_and_superseded_claim_cancel_w1_and_restore_r1_sl
     call_execution.refresh_from_db()
     assert call_execution.eval_outputs == {"eval1": {"score": 0.9}}
 
-    # (c) Error inside cancel_workflow is logged and never returns 500.
+    # (c) Error inside terminate_eval_only_rerun_workflow is logged and never returns 500.
     test_execution.status = TestExecution.ExecutionStatus.COMPLETED
     test_execution.execution_metadata = {}
     test_execution.save(update_fields=["status", "execution_metadata"])
+    call_execution.eval_outputs = {"eval1": {"score": 0.9}}
+    call_execution.save(update_fields=["eval_outputs"])
 
     def cancel_during_rpc_with_cancel_error(**_kwargs):
         TestExecution.objects.filter(id=test_execution.id).update(
@@ -4080,12 +4122,15 @@ def test_cancel_during_dispatch_and_superseded_claim_cancel_w1_and_restore_r1_sl
             side_effect=cancel_during_rpc_with_cancel_error,
         ),
         patch(
-            "simulate.temporal.client.cancel_workflow",
+            "simulate.temporal.client.terminate_eval_only_rerun_workflow",
             side_effect=RuntimeError("temporal unavailable"),
         ),
     ):
         r1_c = auth_client.post(url, body_a, format="json")
     assert r1_c.status_code == status.HTTP_200_OK
+    assert r1_c.json()["dispatch_error"] == "cancelled before dispatch was recorded"
+    call_execution.refresh_from_db()
+    assert call_execution.eval_outputs == {"eval1": {"score": 0.9}}
 
 
 @pytest.mark.parametrize("driver", ["psycopg3", "psycopg2"])
@@ -4391,3 +4436,482 @@ def test_failed_and_cancelled_runs_remain_eval_only_rerunnable(
     assert response.status_code == status.HTTP_200_OK
     test_execution.refresh_from_db()
     assert test_execution.status == TestExecution.ExecutionStatus.EVALUATING
+
+
+@pytest.mark.parametrize("route", ["chosen-calls", "whole-runs"])
+@pytest.mark.parametrize("outcome", ["superseded", "cancelled"])
+def test_superseded_or_cancelled_eval_only_dispatch_reports_error_and_restores_slots(
+    route, outcome, auth_client, run_test, test_execution, call_execution
+):
+    # Pre-load a stale copy before R1's Tx1 to exercise a real metadata save erasing the claim.
+    stale_run = TestExecution.objects.get(id=test_execution.id)
+    url, body = _eval_only_rerun_of(route, run_test, test_execution, call_execution)
+
+    def mutate_during_dispatch(**_kwargs):
+        if outcome == "superseded":
+            stale_meta = dict(stale_run.execution_metadata or {})
+            stale_meta["column_order"] = ["eval1", "tool_eval_1"]
+            stale_run.execution_metadata = stale_meta
+            stale_run.save(update_fields=["execution_metadata"])
+            return {"workflow_id": "wf-superseded-real-meta", "merged": False}
+        TestExecution.objects.filter(id=test_execution.id).update(
+            status=TestExecution.ExecutionStatus.CANCELLED
+        )
+        return {"workflow_id": "wf-cancelled-real", "merged": False}
+
+    expected_error = (
+        "superseded before dispatch was recorded"
+        if outcome == "superseded"
+        else "cancelled before dispatch was recorded"
+    )
+    expected_wf = (
+        "wf-superseded-real-meta" if outcome == "superseded" else "wf-cancelled-real"
+    )
+
+    with (
+        patch(
+            "simulate.temporal.client.rerun_call_executions",
+            side_effect=mutate_during_dispatch,
+        ),
+        patch(
+            "simulate.temporal.client.terminate_eval_only_rerun_workflow",
+            return_value=True,
+        ) as mock_terminate,
+    ):
+        response = auth_client.post(url, body, format="json")
+
+    assert response.status_code == status.HTTP_200_OK
+    data = response.json()
+    assert "can be retried" in data["message"]
+    assert "initiated successfully" not in data["message"]
+
+    if route == "chosen-calls":
+        assert data["dispatch_error"] == expected_error
+        assert data["successful_reruns"] == []
+        assert data["success_count"] == 0
+        assert data["failure_count"] == 1
+        assert data["failed_reruns"] == [
+            {
+                "call_execution_id": str(call_execution.id),
+                "error": f"Async dispatch failed: {expected_error}",
+            }
+        ]
+    else:
+        assert data["overall_success_count"] == 0
+        assert data["overall_failure_count"] == 1
+        assert len(data["results"]) == 1
+        entry = data["results"][0]
+        assert entry["dispatch_error"] == expected_error
+        assert entry["successful_reruns"] == []
+        assert entry["success_count"] == 0
+        assert entry["failure_count"] == 1
+        assert entry["failed_reruns"] == [
+            {
+                "call_execution_id": str(call_execution.id),
+                "error": f"Async dispatch failed: {expected_error}",
+            }
+        ]
+
+    mock_terminate.assert_called_once_with(
+        expected_wf,
+        call_execution_ids=[str(call_execution.id)],
+        rerun_id=None,
+        reason=expected_error,
+    )
+    call_execution.refresh_from_db()
+    assert call_execution.eval_outputs == {"eval1": {"score": 0.9}}
+    assert call_execution.call_metadata["eval_started"] is True
+    assert call_execution.call_metadata["eval_completed"] is True
+    assert call_execution.call_metadata["rerun_dispatch_failed"] == expected_error
+    test_execution.refresh_from_db()
+    assert "active_rerun_workflow_id" not in (test_execution.execution_metadata or {})
+    if outcome == "superseded":
+        assert test_execution.execution_metadata["column_order"] == [
+            "eval1",
+            "tool_eval_1",
+        ]
+
+
+def test_put_back_skips_calls_restaged_by_later_eval_only_rerun_1_3_vs_2_4(
+    auth_client, run_test, test_execution, scenario
+):
+    eval_template = EvalTemplate.objects.create(
+        name="overlap guard eval",
+        config={"required_keys": ["conversation"], "output": "Pass/Fail"},
+        owner="system",
+    )
+    SimulateEvalConfig.objects.create(
+        name="overlap guard config",
+        eval_template=eval_template,
+        run_test=run_test,
+        config={},
+        mapping={"output": "transcript"},
+    )
+
+    def _make_call(idx: int, score_a: float, score_b: float) -> CallExecution:
+        return CallExecution.objects.create(
+            test_execution=test_execution,
+            scenario=scenario,
+            phone_number="+1234567890",
+            status=CallExecution.CallStatus.COMPLETED,
+            service_provider_call_id=f"vapi-overlap-{idx}",
+            eval_outputs={
+                "eval1": {"score": score_a},
+                "eval2": {"score": score_b},
+            },
+            call_metadata={"eval_started": True, "eval_completed": True},
+        )
+
+    call_1 = _make_call(1, 0.1, 0.11)
+    call_2 = _make_call(2, 0.2, 0.22)
+    call_3 = _make_call(3, 0.3, 0.33)
+    call_4 = _make_call(4, 0.4, 0.44)
+    fresh_w2_verdict = {"score": 0.99, "output": "fresh from W2"}
+
+    url = f"/simulate/test-executions/{test_execution.id}/rerun-calls/"
+    calls_seen = 0
+
+    def r2_takes_over_2_to_4_during_r1_dispatch(**_kwargs):
+        nonlocal calls_seen
+        calls_seen += 1
+        if calls_seen == 1:
+            # Erase R1's claim so R2 is admitted on calls 2-4, and simulate W2 writing F2 on call 2.
+            TestExecution.objects.filter(id=test_execution.id).update(
+                status=TestExecution.ExecutionStatus.COMPLETED,
+                execution_metadata={},
+            )
+            r2_resp = auth_client.post(
+                url,
+                {
+                    "rerun_type": "eval_only",
+                    "call_execution_ids": [
+                        str(call_2.id),
+                        str(call_3.id),
+                        str(call_4.id),
+                    ],
+                },
+                format="json",
+            )
+            assert r2_resp.status_code == status.HTTP_200_OK
+            CallExecution.objects.filter(id=call_2.id).update(
+                eval_outputs={"eval1": fresh_w2_verdict}
+            )
+            # Call 1's own child moved to ANALYZING before W1 was cancelled; it must still be put back.
+            CallExecution.objects.filter(id=call_1.id).update(
+                status=CallExecution.CallStatus.ANALYZING
+            )
+            return {"workflow_id": "wf-r1-1-3", "merged": False}
+        return {"workflow_id": "wf-r2-2-4", "merged": False}
+
+    with (
+        patch(
+            "simulate.temporal.client.rerun_call_executions",
+            side_effect=r2_takes_over_2_to_4_during_r1_dispatch,
+        ),
+        patch(
+            "simulate.temporal.client.terminate_eval_only_rerun_workflow",
+            return_value=True,
+        ) as mock_terminate,
+    ):
+        r1 = auth_client.post(
+            url,
+            {
+                "rerun_type": "eval_only",
+                "call_execution_ids": [
+                    str(call_1.id),
+                    str(call_2.id),
+                    str(call_3.id),
+                ],
+            },
+            format="json",
+        )
+
+    assert r1.status_code == status.HTTP_200_OK
+    assert r1.json()["dispatch_error"] == "superseded before dispatch was recorded"
+    mock_terminate.assert_called_once()
+    assert mock_terminate.call_args.args == ("wf-r1-1-3",)
+    assert set(mock_terminate.call_args.kwargs["call_execution_ids"]) == {
+        str(call_1.id),
+        str(call_2.id),
+        str(call_3.id),
+    }
+    assert (
+        mock_terminate.call_args.kwargs["reason"]
+        == "superseded before dispatch was recorded"
+    )
+
+    for call in (call_1, call_2, call_3, call_4):
+        call.refresh_from_db()
+
+    # Call 1 was only owned by R1 -> restored from R1's snapshot (including status out of ANALYZING).
+    assert call_1.status == CallExecution.CallStatus.COMPLETED
+    assert call_1.eval_outputs == {"eval1": {"score": 0.1}, "eval2": {"score": 0.11}}
+    assert call_1.call_metadata["eval_started"] is True
+    assert call_1.call_metadata["eval_completed"] is True
+    assert (
+        call_1.call_metadata["rerun_dispatch_failed"]
+        == "superseded before dispatch was recorded"
+    )
+
+    # Calls 2 and 3 were re-staged by R2 -> R1 skips them and leaves their slots and flags alone.
+    assert call_2.eval_outputs == {"eval1": fresh_w2_verdict}
+    assert call_2.call_metadata["eval_started"] is False
+    assert call_2.call_metadata["eval_completed"] is False
+    assert "rerun_dispatch_failed" not in call_2.call_metadata
+
+    assert call_3.eval_outputs == {}
+    assert call_3.call_metadata["eval_started"] is False
+    assert call_3.call_metadata["eval_completed"] is False
+    assert "rerun_dispatch_failed" not in call_3.call_metadata
+
+    # Call 4 was never in R1 -> untouched.
+    assert call_4.eval_outputs == {}
+    assert call_4.call_metadata["eval_started"] is False
+    assert call_4.call_metadata["eval_completed"] is False
+    assert "rerun_dispatch_failed" not in call_4.call_metadata
+
+    # Once W2 finishes calls 2-4, the run is settleable (not stranded in EVALUATING by call 1).
+    for call in (call_2, call_3, call_4):
+        CallExecution.objects.filter(id=call.id).update(
+            status=CallExecution.CallStatus.COMPLETED,
+            call_metadata={"eval_started": True, "eval_completed": True},
+        )
+    from simulate.services.scoring_status import settleable_run_ids
+
+    assert test_execution.id in list(settleable_run_ids())
+
+
+@pytest.mark.parametrize(
+    "call_phase_status",
+    [
+        CallExecution.CallStatus.PENDING,
+        CallExecution.CallStatus.REGISTERED,
+        CallExecution.CallStatus.ONGOING,
+    ],
+)
+def test_put_back_skips_calls_reset_to_call_phase_by_concurrent_call_and_eval(
+    call_phase_status, auth_client, test_execution, call_execution, call_execution_2
+):
+    url = f"/simulate/test-executions/{test_execution.id}/rerun-calls/"
+
+    def concurrent_call_and_eval_resets_call_2(**_kwargs):
+        # Concurrent call_and_eval resets call_execution_2 to a call phase and clears its verdicts.
+        CallExecution.objects.filter(id=call_execution_2.id).update(
+            status=call_phase_status,
+            eval_outputs={},
+            call_metadata={"eval_started": False, "eval_completed": False},
+        )
+        TestExecution.objects.filter(id=test_execution.id).update(
+            status=TestExecution.ExecutionStatus.RUNNING,
+            execution_metadata={"active_rerun_workflow_id": "wf-call-and-eval"},
+        )
+        return {"workflow_id": "wf-r1-vs-cae", "merged": False}
+
+    with (
+        patch(
+            "simulate.temporal.client.rerun_call_executions",
+            side_effect=concurrent_call_and_eval_resets_call_2,
+        ),
+        patch(
+            "simulate.temporal.client.terminate_eval_only_rerun_workflow",
+            return_value=True,
+        ),
+    ):
+        response = auth_client.post(
+            url,
+            {
+                "rerun_type": "eval_only",
+                "call_execution_ids": [
+                    str(call_execution.id),
+                    str(call_execution_2.id),
+                ],
+            },
+            format="json",
+        )
+
+    assert response.status_code == status.HTTP_200_OK
+    assert (
+        response.json()["dispatch_error"] == "superseded before dispatch was recorded"
+    )
+    call_execution.refresh_from_db()
+    call_execution_2.refresh_from_db()
+
+    # Call 1 stayed COMPLETED -> restored.
+    assert call_execution.eval_outputs == {"eval1": {"score": 0.9}}
+    assert call_execution.call_metadata["eval_completed"] is True
+    assert (
+        call_execution.call_metadata["rerun_dispatch_failed"]
+        == "superseded before dispatch was recorded"
+    )
+
+    # Call 2 is back in a call phase -> skipped completely, leaving empty verdicts and flags alone.
+    assert call_execution_2.status == call_phase_status
+    assert call_execution_2.eval_outputs == {}
+    assert call_execution_2.call_metadata["eval_started"] is False
+    assert call_execution_2.call_metadata["eval_completed"] is False
+    assert "rerun_dispatch_failed" not in call_execution_2.call_metadata
+
+
+def test_terminate_eval_only_rerun_workflow_stops_parent_then_initiated_children():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from temporalio.service import RPCError, RPCStatusCode
+
+    from simulate.temporal.client import terminate_eval_only_rerun_workflow
+    from simulate.temporal.constants import RERUN_CALL_EXECUTION_WORKFLOW_ID_PREFIX
+
+    # Case 1: Parent terminated first, then only children present in frozen history are terminated.
+    events_log: list[tuple[str, str]] = []
+    child_event = SimpleNamespace(
+        HasField=lambda field: (
+            field == "start_child_workflow_execution_initiated_event_attributes"
+        ),
+        start_child_workflow_execution_initiated_event_attributes=SimpleNamespace(
+            workflow_id=f"{RERUN_CALL_EXECUTION_WORKFLOW_ID_PREFIX}-call-1-9001"
+        ),
+    )
+    other_event = SimpleNamespace(HasField=lambda _field: False)
+
+    def _make_handle(wf_id: str):
+        handle = AsyncMock()
+
+        async def _terminate(*, reason=None):
+            events_log.append(("terminate", wf_id))
+
+        async def _fetch_history():
+            events_log.append(("fetch_history", wf_id))
+            return SimpleNamespace(events=[other_event, child_event])
+
+        handle.terminate.side_effect = _terminate
+        handle.fetch_history.side_effect = _fetch_history
+        return handle
+
+    fake_client = MagicMock()
+    fake_client.get_workflow_handle.side_effect = _make_handle
+
+    with patch(
+        "tfc.temporal.common.client.get_client",
+        new=AsyncMock(return_value=fake_client),
+    ):
+        ok = terminate_eval_only_rerun_workflow(
+            "rerun-coord-eval-run1-9001",
+            call_execution_ids=["call-1", "call-2"],
+            rerun_id="9001",
+            reason="cancelled before dispatch was recorded",
+        )
+
+    assert ok is True
+    assert events_log == [
+        ("terminate", "rerun-coord-eval-run1-9001"),
+        ("fetch_history", "rerun-coord-eval-run1-9001"),
+        ("terminate", f"{RERUN_CALL_EXECUTION_WORKFLOW_ID_PREFIX}-call-1-9001"),
+    ]
+
+    # Case 2: No initiated children in history -> zero child terminate RPCs.
+    events_log.clear()
+
+    def _make_empty_history_handle(wf_id: str):
+        handle = AsyncMock()
+
+        async def _terminate(*, reason=None):
+            events_log.append(("terminate", wf_id))
+
+        async def _fetch_history():
+            events_log.append(("fetch_history", wf_id))
+            return SimpleNamespace(events=[other_event])
+
+        handle.terminate.side_effect = _terminate
+        handle.fetch_history.side_effect = _fetch_history
+        return handle
+
+    fake_client.get_workflow_handle.side_effect = _make_empty_history_handle
+    with patch(
+        "tfc.temporal.common.client.get_client",
+        new=AsyncMock(return_value=fake_client),
+    ):
+        ok_empty = terminate_eval_only_rerun_workflow(
+            "rerun-coord-eval-run1-9002",
+            call_execution_ids=["call-1", "call-2"],
+            rerun_id="9002",
+        )
+    assert ok_empty is True
+    assert events_log == [
+        ("terminate", "rerun-coord-eval-run1-9002"),
+        ("fetch_history", "rerun-coord-eval-run1-9002"),
+    ]
+
+    # Case 3: History fetch error falls back to terminating deterministic child IDs (NOT_FOUND ok).
+    events_log.clear()
+
+    def _make_fallback_handle(wf_id: str):
+        handle = AsyncMock()
+
+        async def _terminate(*, reason=None):
+            events_log.append(("terminate", wf_id))
+            if wf_id.endswith("-call-2-9003"):
+                raise RPCError("not found", RPCStatusCode.NOT_FOUND, b"")
+
+        async def _fetch_history():
+            raise RPCError("unavailable", RPCStatusCode.UNAVAILABLE, b"")
+
+        handle.terminate.side_effect = _terminate
+        handle.fetch_history.side_effect = _fetch_history
+        return handle
+
+    fake_client.get_workflow_handle.side_effect = _make_fallback_handle
+    with patch(
+        "tfc.temporal.common.client.get_client",
+        new=AsyncMock(return_value=fake_client),
+    ):
+        ok_fallback = terminate_eval_only_rerun_workflow(
+            "rerun-coord-eval-run1-9003",
+            call_execution_ids=["call-1", "call-2"],
+            rerun_id="9003",
+        )
+    assert ok_fallback is True
+    assert events_log[0] == ("terminate", "rerun-coord-eval-run1-9003")
+    assert set(events_log[1:]) == {
+        ("terminate", f"{RERUN_CALL_EXECUTION_WORKFLOW_ID_PREFIX}-call-1-9003"),
+        ("terminate", f"{RERUN_CALL_EXECUTION_WORKFLOW_ID_PREFIX}-call-2-9003"),
+    }
+
+
+@pytest.mark.parametrize(
+    ("snapshot_status", "expected_status"),
+    [
+        (CallExecution.CallStatus.COMPLETED, CallExecution.CallStatus.COMPLETED),
+        (CallExecution.CallStatus.FAILED, CallExecution.CallStatus.FAILED),
+        (CallExecution.CallStatus.CANCELLED, CallExecution.CallStatus.CANCELLED),
+        (CallExecution.CallStatus.ANALYZING, CallExecution.CallStatus.COMPLETED),
+        (None, CallExecution.CallStatus.COMPLETED),
+    ],
+)
+def test_put_back_restores_analyzing_call_status_from_snapshot_or_defaults_completed(
+    snapshot_status, expected_status, call_execution
+):
+    from simulate.services.call_rerun import restore_eval_only_rerun_state
+
+    snapshot = CallExecutionSnapshot.objects.create(
+        call_execution=call_execution,
+        rerun_type=CallExecutionSnapshot.RerunType.EVAL_ONLY,
+        status=snapshot_status,
+        eval_outputs={"eval1": {"score": 0.9}},
+    )
+    CallExecution.objects.filter(id=call_execution.id).update(
+        status=CallExecution.CallStatus.ANALYZING,
+        eval_outputs={},
+        call_metadata={"eval_started": False, "eval_completed": False},
+    )
+
+    restore_eval_only_rerun_state(
+        [str(call_execution.id)],
+        "cancelled before dispatch was recorded",
+        snapshot_ids={str(call_execution.id): snapshot.id},
+    )
+
+    call_execution.refresh_from_db()
+    assert call_execution.status == expected_status
+    assert call_execution.eval_outputs == {"eval1": {"score": 0.9}}
+    assert call_execution.call_metadata["eval_started"] is True
+    assert call_execution.call_metadata["eval_completed"] is True

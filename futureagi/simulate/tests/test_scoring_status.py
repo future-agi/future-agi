@@ -3617,13 +3617,20 @@ def test_finalize_rerun_execution_retries_when_claim_active_before_tx2_then_fina
     with (
         patch(
             "temporalio.activity.info",
-            return_value=SimpleNamespace(workflow_id="rerun-coord-w1", attempt=1),
+            return_value=SimpleNamespace(workflow_id="rerun-coord-eval-w1", attempt=1),
         ),
+        patch("simulate.temporal.activities.rerun.logger.error") as mock_log_error,
+        patch(
+            "simulate.temporal.activities.rerun.logger.exception"
+        ) as mock_log_exception,
         pytest.raises(RuntimeError, match="eval_only_rerun_claim_in_flight"),
     ):
         asyncio.run(
             finalize_rerun_execution(FinalizeRerunInput(test_execution_id=str(run.id)))
         )
+
+    mock_log_error.assert_not_called()
+    mock_log_exception.assert_not_called()
 
     run.refresh_from_db()
     assert run.status == Status.EVALUATING
@@ -3726,6 +3733,138 @@ def test_finalize_rerun_execution_clears_active_workflow_id_on_running_run_allow
     cancelled_run.refresh_from_db()
     assert cancelled_run.status == Status.CANCELLED
     assert "active_rerun_workflow_id" not in (cancelled_run.execution_metadata or {})
+
+
+@pytest.mark.django_db(transaction=True)
+def test_two_coexisting_call_and_eval_coordinators_do_not_strand_run_in_running(
+    run_test, dispatch, monkeypatch
+):
+    import asyncio
+
+    from simulate.temporal.activities.rerun import finalize_rerun_execution
+    from simulate.temporal.types.rerun import FinalizeRerunInput
+
+    monkeypatch.setenv("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
+    Status = TestExecution.ExecutionStatus
+
+    # Two call_and_eval coordinators coexist; only W_b is stored in execution_metadata.
+    run = _run(
+        run_test,
+        Status.RUNNING,
+        picked_up_by_executor=True,
+        execution_metadata={"active_rerun_workflow_id": "rerun-coord-run1-2000"},
+    )
+    _call(run, status=CallExecution.CallStatus.COMPLETED, metadata=dict(CLOSED))
+    call_a = _call(run, status=CallExecution.CallStatus.ONGOING)
+
+    # W_b finishes first while W_a's call is still ONGOING: keeps RUNNING and clears the marker.
+    with patch(
+        "temporalio.activity.info",
+        return_value=SimpleNamespace(workflow_id="rerun-coord-run1-2000", attempt=1),
+    ):
+        asyncio.run(
+            finalize_rerun_execution(FinalizeRerunInput(test_execution_id=str(run.id)))
+        )
+
+    run.refresh_from_db()
+    assert run.status == Status.RUNNING
+    assert "active_rerun_workflow_id" not in (run.execution_metadata or {})
+
+    # W_a's call completes, then W_a finalizes with no marker and no claim: must settle to COMPLETED.
+    CallExecution.objects.filter(id=call_a.id).update(
+        status=CallExecution.CallStatus.COMPLETED,
+        call_metadata=dict(CLOSED),
+    )
+    with patch(
+        "temporalio.activity.info",
+        return_value=SimpleNamespace(workflow_id="rerun-coord-run1-1000", attempt=1),
+    ):
+        asyncio.run(
+            finalize_rerun_execution(FinalizeRerunInput(test_execution_id=str(run.id)))
+        )
+
+    run.refresh_from_db()
+    assert run.status == Status.COMPLETED
+    assert run.picked_up_by_executor is False
+    assert (run.completed_calls, run.failed_calls) == (2, 0)
+    assert run.completed_at is not None
+
+    # An unowned eval-only workflow with no marker and no claim must still skip.
+    eval_only_run = _run(
+        run_test,
+        Status.EVALUATING,
+        picked_up_by_executor=True,
+        execution_metadata={},
+    )
+    _call(eval_only_run, metadata=dict(CLOSED))
+    with patch(
+        "temporalio.activity.info",
+        return_value=SimpleNamespace(
+            workflow_id="rerun-coord-eval-run2-1000", attempt=1
+        ),
+    ):
+        asyncio.run(
+            finalize_rerun_execution(
+                FinalizeRerunInput(test_execution_id=str(eval_only_run.id))
+            )
+        )
+
+    eval_only_run.refresh_from_db()
+    assert eval_only_run.status == Status.EVALUATING
+    assert eval_only_run.picked_up_by_executor is True
+
+    # Already-cancelled run with no marker is still protected by SETTLE_FROM_STATUSES.
+    cancelled_run = _run(
+        run_test,
+        Status.CANCELLED,
+        picked_up_by_executor=False,
+        execution_metadata={},
+    )
+    _call(cancelled_run, metadata=dict(CLOSED))
+    with patch(
+        "temporalio.activity.info",
+        return_value=SimpleNamespace(workflow_id="rerun-coord-run3-1000", attempt=1),
+    ):
+        asyncio.run(
+            finalize_rerun_execution(
+                FinalizeRerunInput(test_execution_id=str(cancelled_run.id))
+            )
+        )
+
+    cancelled_run.refresh_from_db()
+    assert cancelled_run.status == Status.CANCELLED
+
+    # Live eval-only claim still prevents a call_and_eval coordinator with no marker from finalizing.
+    claimed_run = _run(
+        run_test,
+        Status.EVALUATING,
+        picked_up_by_executor=True,
+        execution_metadata={
+            "eval_only_rerun_claim": {
+                "token": "live-tok",
+                "claimed_at": timezone.now().isoformat(),
+            }
+        },
+    )
+    _call(claimed_run, metadata=dict(CLOSED))
+    from simulate.temporal.retry_policies import DB_RETRY_POLICY
+
+    with patch(
+        "temporalio.activity.info",
+        return_value=SimpleNamespace(
+            workflow_id="rerun-coord-run4-1000",
+            attempt=DB_RETRY_POLICY.maximum_attempts,
+        ),
+    ):
+        asyncio.run(
+            finalize_rerun_execution(
+                FinalizeRerunInput(test_execution_id=str(claimed_run.id))
+            )
+        )
+
+    claimed_run.refresh_from_db()
+    assert claimed_run.status == Status.EVALUATING
+    assert claimed_run.picked_up_by_executor is True
 
 
 # --- the tool loop, the tool-only close and a late verdict --------------------

@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from functools import wraps
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlencode
 
 import structlog
@@ -7551,6 +7551,12 @@ def _is_deadlock(error: BaseException) -> bool:
     return False
 
 
+_EVAL_ONLY_DISPATCH_OUTCOME_ERRORS: dict[str, str] = {
+    "cancelled": "cancelled before dispatch was recorded",
+    "superseded": "superseded before dispatch was recorded",
+}
+
+
 @dataclass(frozen=True)
 class _PreparedEvalOnlyExecution:
     test_execution_id: Any
@@ -7559,6 +7565,15 @@ class _PreparedEvalOnlyExecution:
     call_execution_ids: list[str]
     failed_reruns: list[dict[str, str]]
     snapshot_ids_by_call: dict[str, Any]
+    stamped_at: Any = None
+
+
+@dataclass(frozen=True)
+class _EvalOnlyDispatchSummary:
+    successful_reruns: list[str]
+    failed_reruns: list[dict[str, str]]
+    dispatch_error: str | None
+    total_processed: int
 
 
 class _EvalOnlyRerunAlreadyRunning(Exception):
@@ -7650,6 +7665,7 @@ def _prepare_eval_only_rerun_for_execution(
                         call_execution_ids=[],
                         failed_reruns=failed_reruns,
                         snapshot_ids_by_call={},
+                        stamped_at=stamped_at,
                     )
 
                 claim_token = str(uuid.uuid4())
@@ -7674,6 +7690,7 @@ def _prepare_eval_only_rerun_for_execution(
                     call_execution_ids=successful_ids,
                     failed_reruns=failed_reruns,
                     snapshot_ids_by_call=snapshot_ids_by_call,
+                    stamped_at=stamped_at,
                 )
         except OperationalError as exc:
             if not _is_deadlock(exc):
@@ -7692,11 +7709,10 @@ def _complete_eval_only_rerun_dispatch(
     *,
     call_execution_ids: list[str],
     snapshot_ids: Mapping[str, Any],
-) -> None:
+    stamped_at: Any = None,
+) -> Literal["recorded", "cancelled", "superseded"]:
     workflow_id = rerun_result.get("workflow_id")
-    merged = bool(rerun_result.get("merged"))
-    should_cancel = False
-    should_restore = False
+    outcome: Literal["recorded", "cancelled", "superseded"]
 
     with transaction.atomic():
         locked_execution = (
@@ -7704,32 +7720,31 @@ def _complete_eval_only_rerun_dispatch(
             .filter(id=test_execution_id)
             .first()
         )
-        if locked_execution is None:
-            should_cancel = bool(workflow_id and not merged)
-            should_restore = True
-        else:
-            exec_meta = (
-                dict(locked_execution.execution_metadata)
-                if isinstance(locked_execution.execution_metadata, dict)
-                else {}
-            )
-            claim = exec_meta.get(EVAL_ONLY_CLAIM_KEY)
-            token_matches = (
-                isinstance(claim, Mapping) and claim.get("token") == claim_token
-            )
+        exec_meta = (
+            dict(locked_execution.execution_metadata)
+            if locked_execution is not None
+            and isinstance(locked_execution.execution_metadata, dict)
+            else {}
+        )
+        claim = exec_meta.get(EVAL_ONLY_CLAIM_KEY)
+        token_matches = (
+            locked_execution is not None
+            and isinstance(claim, Mapping)
+            and claim.get("token") == claim_token
+        )
 
-            if token_matches and locked_execution.status in (
+        if token_matches and locked_execution is not None:
+            if locked_execution.status in (
                 TestExecution.ExecutionStatus.CANCELLING,
                 TestExecution.ExecutionStatus.CANCELLED,
             ):
                 exec_meta.pop(EVAL_ONLY_CLAIM_KEY, None)
                 locked_execution.execution_metadata = exec_meta
                 locked_execution.save(update_fields=["execution_metadata"])
-                should_cancel = bool(workflow_id and not merged)
-                should_restore = False
-            elif token_matches:
+                outcome = "cancelled"
+            else:
                 exec_meta.pop(EVAL_ONLY_CLAIM_KEY, None)
-                if workflow_id and not merged:
+                if workflow_id:
                     exec_meta["active_rerun_workflow_id"] = workflow_id
                 locked_execution.execution_metadata = exec_meta
                 update_fields = ["execution_metadata"]
@@ -7738,31 +7753,46 @@ def _complete_eval_only_rerun_dispatch(
                     locked_execution.picked_up_by_executor = True
                     update_fields.extend(["status", "picked_up_by_executor"])
                 locked_execution.save(update_fields=update_fields)
-                should_cancel = False
-                should_restore = False
-            else:
-                should_cancel = bool(workflow_id and not merged)
-                should_restore = True
+                outcome = "recorded"
+        else:
+            outcome = "superseded"
 
-    if should_cancel and workflow_id:
-        from simulate.temporal.client import cancel_workflow
+    if outcome != "recorded":
+        restore_reason = _EVAL_ONLY_DISPATCH_OUTCOME_ERRORS[outcome]
+        if workflow_id:
+            from simulate.temporal.client import terminate_eval_only_rerun_workflow
 
-        try:
-            cancel_workflow(workflow_id, cancel_signal="cancel")
-        except Exception as exc:
-            logger.warning(
-                "eval_only_rerun_cancel_orphan_workflow_failed",
-                test_execution_id=str(test_execution_id),
-                workflow_id=workflow_id,
-                error=str(exc),
-            )
+            try:
+                stopped = terminate_eval_only_rerun_workflow(
+                    workflow_id,
+                    call_execution_ids=call_execution_ids,
+                    rerun_id=rerun_result.get("rerun_id"),
+                    reason=restore_reason,
+                )
+                if not stopped:
+                    logger.warning(
+                        "eval_only_rerun_terminate_orphan_workflow_incomplete",
+                        test_execution_id=str(test_execution_id),
+                        workflow_id=workflow_id,
+                        outcome=outcome,
+                    )
+            except Exception as exc:
+                logger.warning(
+                    "eval_only_rerun_terminate_orphan_workflow_failed",
+                    test_execution_id=str(test_execution_id),
+                    workflow_id=workflow_id,
+                    outcome=outcome,
+                    error=str(exc),
+                )
 
-    if should_restore:
         restore_eval_only_rerun_state(
             call_execution_ids,
-            "superseded before dispatch was recorded",
+            restore_reason,
             snapshot_ids=snapshot_ids,
+            stamped_at=stamped_at,
         )
+
+    return outcome
 
 
 def _rollback_eval_only_rerun_dispatch(
@@ -7773,11 +7803,13 @@ def _rollback_eval_only_rerun_dispatch(
     dispatch_error_message: str,
     *,
     snapshot_ids: Mapping[str, Any],
+    stamped_at: Any = None,
 ) -> None:
     restore_eval_only_rerun_state(
         call_execution_ids,
         dispatch_error_message,
         snapshot_ids=snapshot_ids,
+        stamped_at=stamped_at,
     )
     with transaction.atomic():
         locked_execution = (
@@ -7808,6 +7840,108 @@ def _rollback_eval_only_rerun_dispatch(
             locked_execution.picked_up_by_executor = False
             update_fields.extend(["status", "picked_up_by_executor"])
         locked_execution.save(update_fields=update_fields)
+
+
+def _dispatch_eval_only_rerun_for_execution(
+    test_execution: TestExecution,
+    *,
+    org_id: Any,
+    prepared: _PreparedEvalOnlyExecution,
+    dispatch_failed_event: str,
+) -> _EvalOnlyDispatchSummary:
+    successful_reruns = prepared.call_execution_ids
+    failed_reruns = prepared.failed_reruns
+    dispatch_error_message: str | None = None
+
+    if successful_reruns:
+        from simulate.temporal.client import rerun_call_executions
+
+        workspace_id = test_execution.run_test.workspace_id
+        workspace_id_str = str(workspace_id) if workspace_id else ""
+        try:
+            rerun_result = rerun_call_executions(
+                test_execution_id=str(test_execution.id),
+                call_execution_ids=successful_reruns,
+                org_id=str(org_id),
+                workspace_id=workspace_id_str,
+                eval_only=True,
+                active_workflow_id=None,
+            )
+        except Exception as dispatch_error:
+            dispatch_error_message = str(dispatch_error)
+            logger.exception(
+                dispatch_failed_event,
+                test_execution_id=str(test_execution.id),
+                call_execution_count=len(successful_reruns),
+                rerun_type="eval_only",
+                error=dispatch_error_message,
+            )
+            _rollback_eval_only_rerun_dispatch(
+                test_execution.id,
+                prepared.claim_token,
+                prepared.pre_rerun_status,
+                successful_reruns,
+                dispatch_error_message,
+                snapshot_ids=prepared.snapshot_ids_by_call,
+                stamped_at=prepared.stamped_at,
+            )
+        else:
+            outcome = _complete_eval_only_rerun_dispatch(
+                test_execution.id,
+                prepared.claim_token,
+                rerun_result,
+                call_execution_ids=successful_reruns,
+                snapshot_ids=prepared.snapshot_ids_by_call,
+                stamped_at=prepared.stamped_at,
+            )
+            if outcome == "recorded":
+                logger.info(
+                    f"Launched RerunCoordinatorWorkflow (eval_only) "
+                    f"{rerun_result.get('workflow_id')} for test execution "
+                    f"{test_execution.id} ({len(successful_reruns)} calls)"
+                )
+            else:
+                dispatch_error_message = _EVAL_ONLY_DISPATCH_OUTCOME_ERRORS[outcome]
+                logger.warning(
+                    "eval_only_rerun_dispatch_not_recorded",
+                    test_execution_id=str(test_execution.id),
+                    workflow_id=rerun_result.get("workflow_id"),
+                    outcome=outcome,
+                )
+
+    response_successful_reruns = successful_reruns
+    response_failed_reruns = failed_reruns
+    if dispatch_error_message:
+        response_successful_reruns = []
+        response_failed_reruns = [
+            *failed_reruns,
+            *[
+                {
+                    "call_execution_id": call_execution_id,
+                    "error": f"Async dispatch failed: {dispatch_error_message}",
+                }
+                for call_execution_id in successful_reruns
+            ],
+        ]
+
+    return _EvalOnlyDispatchSummary(
+        successful_reruns=response_successful_reruns,
+        failed_reruns=response_failed_reruns,
+        dispatch_error=dispatch_error_message,
+        total_processed=len(successful_reruns) + len(failed_reruns),
+    )
+
+
+def _skipped_execution_result(test_execution_id: Any, reason: str) -> dict[str, Any]:
+    return {
+        "test_execution_id": str(test_execution_id),
+        "success_count": 0,
+        "failure_count": 0,
+        "successful_reruns": [],
+        "failed_reruns": [],
+        "skipped": True,
+        "reason": reason,
+    }
 
 
 class CallExecutionRerunView(APIView):
@@ -7969,85 +8103,26 @@ class CallExecutionRerunView(APIView):
                         "No call executions found that can be rerun."
                     )
 
-                successful_reruns = prepared.call_execution_ids
-                failed_reruns = prepared.failed_reruns
-                dispatch_error_message = None
-
-                if successful_reruns:
-                    from simulate.temporal.client import rerun_call_executions
-
-                    workspace_id = test_execution.run_test.workspace_id
-                    workspace_id_str = str(workspace_id) if workspace_id else ""
-                    try:
-                        rerun_result = rerun_call_executions(
-                            test_execution_id=str(test_execution.id),
-                            call_execution_ids=successful_reruns,
-                            org_id=str(user_organization.id),
-                            workspace_id=workspace_id_str,
-                            eval_only=True,
-                            active_workflow_id=None,
-                        )
-                    except Exception as dispatch_error:
-                        dispatch_error_message = str(dispatch_error)
-                        rerun_result = {"merged": False, "workflow_id": None}
-                        logger.exception(
-                            "call_execution_rerun_dispatch_failed",
-                            test_execution_id=str(test_execution.id),
-                            call_execution_count=len(successful_reruns),
-                            rerun_type=rerun_type,
-                            error=dispatch_error_message,
-                        )
-                        _rollback_eval_only_rerun_dispatch(
-                            test_execution.id,
-                            prepared.claim_token,
-                            prepared.pre_rerun_status,
-                            successful_reruns,
-                            dispatch_error_message,
-                            snapshot_ids=prepared.snapshot_ids_by_call,
-                        )
-                    else:
-                        _complete_eval_only_rerun_dispatch(
-                            test_execution.id,
-                            prepared.claim_token,
-                            rerun_result,
-                            call_execution_ids=successful_reruns,
-                            snapshot_ids=prepared.snapshot_ids_by_call,
-                        )
-                        merged_info = " (merged)" if rerun_result.get("merged") else ""
-                        logger.info(
-                            f"Launched RerunCoordinatorWorkflow (eval_only){merged_info} {rerun_result.get('workflow_id')} "
-                            f"for test execution {test_execution.id}"
-                        )
-
-                response_successful_reruns = successful_reruns
-                response_failed_reruns = failed_reruns
-                if dispatch_error_message:
-                    response_successful_reruns = []
-                    response_failed_reruns = [
-                        *failed_reruns,
-                        *[
-                            {
-                                "call_execution_id": call_execution_id,
-                                "error": f"Async dispatch failed: {dispatch_error_message}",
-                            }
-                            for call_execution_id in successful_reruns
-                        ],
-                    ]
-
+                summary = _dispatch_eval_only_rerun_for_execution(
+                    test_execution,
+                    org_id=user_organization.id,
+                    prepared=prepared,
+                    dispatch_failed_event="call_execution_rerun_dispatch_failed",
+                )
                 response_data = {
                     "message": (
                         f"Bulk call execution rerun prepared; async dispatch failed and can be retried ({rerun_type})"
-                        if dispatch_error_message
+                        if summary.dispatch_error
                         else f"Bulk call execution rerun prepared and initiated successfully ({rerun_type})"
                     ),
                     "test_execution_id": str(test_execution_id),
                     "rerun_type": rerun_type,
-                    "total_processed": len(successful_reruns) + len(failed_reruns),
-                    "successful_reruns": response_successful_reruns,
-                    "failed_reruns": response_failed_reruns,
-                    "success_count": len(response_successful_reruns),
-                    "failure_count": len(response_failed_reruns),
-                    "dispatch_error": dispatch_error_message,
+                    "total_processed": summary.total_processed,
+                    "successful_reruns": summary.successful_reruns,
+                    "failed_reruns": summary.failed_reruns,
+                    "success_count": len(summary.successful_reruns),
+                    "failure_count": len(summary.failed_reruns),
+                    "dispatch_error": summary.dispatch_error,
                 }
                 return Response(
                     RerunCallsResponseSerializer(response_data).data,
@@ -8729,140 +8804,55 @@ class TestExecutionRerunView(APIView):
                     except _EvalOnlyRerunAlreadyRunning:
                         any_evaluating_conflict = True
                         results.append(
-                            {
-                                "test_execution_id": str(test_execution.id),
-                                "success_count": 0,
-                                "failure_count": 0,
-                                "successful_reruns": [],
-                                "failed_reruns": [],
-                                "skipped": True,
-                                "reason": _EVAL_ONLY_ALREADY_RUNNING_MESSAGE,
-                            }
+                            _skipped_execution_result(
+                                test_execution.id, _EVAL_ONLY_ALREADY_RUNNING_MESSAGE
+                            )
                         )
                         continue
                     except _EvalOnlyRerunInvalidStatus as exc:
                         results.append(
-                            {
-                                "test_execution_id": str(test_execution.id),
-                                "success_count": 0,
-                                "failure_count": 0,
-                                "successful_reruns": [],
-                                "failed_reruns": [],
-                                "skipped": True,
-                                "reason": (
-                                    f"Test execution is in '{exc.execution_status}' status"
-                                ),
-                            }
+                            _skipped_execution_result(
+                                test_execution.id,
+                                f"Test execution is in '{exc.execution_status}' status",
+                            )
                         )
                         continue
                     except Http404:
                         results.append(
-                            {
-                                "test_execution_id": str(test_execution.id),
-                                "success_count": 0,
-                                "failure_count": 0,
-                                "successful_reruns": [],
-                                "failed_reruns": [],
-                                "skipped": True,
-                                "reason": "Test execution not found",
-                            }
+                            _skipped_execution_result(
+                                test_execution.id, "Test execution not found"
+                            )
                         )
                         continue
 
                     if prepared is None:
                         results.append(
-                            {
-                                "test_execution_id": str(test_execution.id),
-                                "success_count": 0,
-                                "failure_count": 0,
-                                "successful_reruns": [],
-                                "failed_reruns": [],
-                                "skipped": True,
-                                "reason": "No call executions found",
-                            }
+                            _skipped_execution_result(
+                                test_execution.id, "No call executions found"
+                            )
                         )
                         continue
 
-                    successful_reruns = prepared.call_execution_ids
-                    failed_reruns = prepared.failed_reruns
-                    dispatch_error_message = None
-
-                    if successful_reruns:
+                    if prepared.call_execution_ids:
                         attempted_dispatch_count += 1
-                        workspace_id = test_execution.run_test.workspace_id
-                        workspace_id_str = str(workspace_id) if workspace_id else ""
-                        try:
-                            rerun_result = rerun_call_executions(
-                                test_execution_id=str(test_execution.id),
-                                call_execution_ids=successful_reruns,
-                                org_id=str(user_organization.id),
-                                workspace_id=workspace_id_str,
-                                eval_only=True,
-                                active_workflow_id=None,
-                            )
-                        except Exception as dispatch_error:
-                            dispatch_error_message = str(dispatch_error)
-                            dispatch_error_count += 1
-                            rerun_result = {"merged": False, "workflow_id": None}
-                            logger.exception(
-                                "test_execution_rerun_dispatch_failed",
-                                test_execution_id=str(test_execution.id),
-                                call_execution_count=len(successful_reruns),
-                                rerun_type=rerun_type,
-                                error=dispatch_error_message,
-                            )
-                            _rollback_eval_only_rerun_dispatch(
-                                test_execution.id,
-                                prepared.claim_token,
-                                prepared.pre_rerun_status,
-                                successful_reruns,
-                                dispatch_error_message,
-                                snapshot_ids=prepared.snapshot_ids_by_call,
-                            )
-                        else:
-                            _complete_eval_only_rerun_dispatch(
-                                test_execution.id,
-                                prepared.claim_token,
-                                rerun_result,
-                                call_execution_ids=successful_reruns,
-                                snapshot_ids=prepared.snapshot_ids_by_call,
-                            )
-                            merged_info = (
-                                " (merged)" if rerun_result.get("merged") else ""
-                            )
-                            logger.info(
-                                f"Launched RerunCoordinatorWorkflow{merged_info} "
-                                f"{rerun_result.get('workflow_id')} for test execution "
-                                f"{test_execution.id} ({len(successful_reruns)} calls)"
-                            )
-
-                    response_successful_reruns = successful_reruns
-                    response_failed_reruns = failed_reruns
-                    if dispatch_error_message:
-                        response_successful_reruns = []
-                        response_failed_reruns = [
-                            *failed_reruns,
-                            *[
-                                {
-                                    "call_execution_id": call_execution_id,
-                                    "error": (
-                                        f"Async dispatch failed: {dispatch_error_message}"
-                                    ),
-                                }
-                                for call_execution_id in successful_reruns
-                            ],
-                        ]
-
-                    overall_success_count += len(response_successful_reruns)
-                    overall_failure_count += len(response_failed_reruns)
+                    summary = _dispatch_eval_only_rerun_for_execution(
+                        test_execution,
+                        org_id=user_organization.id,
+                        prepared=prepared,
+                        dispatch_failed_event="test_execution_rerun_dispatch_failed",
+                    )
+                    if summary.dispatch_error:
+                        dispatch_error_count += 1
+                    overall_success_count += len(summary.successful_reruns)
+                    overall_failure_count += len(summary.failed_reruns)
                     results.append(
                         {
                             "test_execution_id": str(test_execution.id),
-                            "success_count": len(response_successful_reruns),
-                            "failure_count": len(response_failed_reruns),
-                            "successful_reruns": response_successful_reruns,
-                            "failed_reruns": response_failed_reruns,
-                            "dispatch_error": dispatch_error_message,
+                            "success_count": len(summary.successful_reruns),
+                            "failure_count": len(summary.failed_reruns),
+                            "successful_reruns": summary.successful_reruns,
+                            "failed_reruns": summary.failed_reruns,
+                            "dispatch_error": summary.dispatch_error,
                         }
                     )
                     continue

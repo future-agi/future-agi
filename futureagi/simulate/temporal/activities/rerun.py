@@ -15,6 +15,7 @@ from django.db import close_old_connections, transaction
 from temporalio import activity
 
 from simulate.services.call_rerun import has_active_eval_only_claim
+from simulate.temporal.constants import RERUN_COORDINATOR_WORKFLOW_ID_PREFIX
 from simulate.temporal.retry_policies import DB_RETRY_POLICY
 from simulate.temporal.types.rerun import (
     CancelRerunCallsInput,
@@ -23,6 +24,12 @@ from simulate.temporal.types.rerun import (
 from tfc.logging.temporal import get_logger
 
 logger = get_logger(__name__)
+
+EVAL_ONLY_RERUN_WORKFLOW_ID_PREFIX = f"{RERUN_COORDINATOR_WORKFLOW_ID_PREFIX}-eval-"
+
+
+class _EvalOnlyRerunClaimInFlight(RuntimeError):
+    """Retryable signal that the dispatch's post-RPC claim commit has not landed yet."""
 
 
 def _current_activity_context() -> tuple[str | None, int | None]:
@@ -181,7 +188,9 @@ async def finalize_rerun_execution(input: FinalizeRerunInput) -> None:
                                 attempt is not None
                                 and attempt < DB_RETRY_POLICY.maximum_attempts
                             ):
-                                raise RuntimeError("eval_only_rerun_claim_in_flight")
+                                raise _EvalOnlyRerunClaimInFlight(
+                                    "eval_only_rerun_claim_in_flight"
+                                )
                             logger.info(
                                 "finalize_rerun_execution_skipped_claim_active",
                                 test_execution_id=input.test_execution_id,
@@ -189,12 +198,13 @@ async def finalize_rerun_execution(input: FinalizeRerunInput) -> None:
                                 attempt=attempt,
                             )
                             return False
-                        logger.info(
-                            "finalize_rerun_execution_skipped_no_active_owner",
-                            test_execution_id=input.test_execution_id,
-                            workflow_id=current_wf_id,
-                        )
-                        return False
+                        if current_wf_id.startswith(EVAL_ONLY_RERUN_WORKFLOW_ID_PREFIX):
+                            logger.info(
+                                "finalize_rerun_execution_skipped_no_active_owner",
+                                test_execution_id=input.test_execution_id,
+                                workflow_id=current_wf_id,
+                            )
+                            return False
                 elif claim_active:
                     logger.info(
                         "finalize_rerun_execution_skipped_claim_active",
@@ -245,6 +255,15 @@ async def finalize_rerun_execution(input: FinalizeRerunInput) -> None:
             analyzing=analyzing_count,
             status=final_status,
         )
+
+    except _EvalOnlyRerunClaimInFlight:
+        logger.info(
+            "finalize_rerun_execution_waiting_for_claim",
+            test_execution_id=input.test_execution_id,
+            workflow_id=current_wf_id,
+            attempt=attempt,
+        )
+        raise
 
     except Exception as e:
         logger.error(

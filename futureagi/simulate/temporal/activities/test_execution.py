@@ -20,6 +20,7 @@ from temporalio import activity
 
 from simulate.services.agent_definition import resolve_api_key_for_version
 from simulate.services.call_rerun import has_active_eval_only_claim
+from simulate.temporal.activities.rerun import _current_activity_context
 from simulate.temporal.constants import RERUN_COORDINATOR_WORKFLOW_ID_PREFIX
 from simulate.temporal.types.activities import (
     CancelPendingCallsInput,
@@ -626,23 +627,7 @@ async def finalize_test_execution(input: FinalizeInput) -> None:
         from tfc.logging.temporal import get_logger
 
         rerun_logger = get_logger(__name__)
-        raw_wf_id = None
-        try:
-            raw_wf_id = getattr(activity.info(), "workflow_id", None)
-        except RuntimeError:
-            raw_wf_id = None
-        current_wf_id = raw_wf_id if isinstance(raw_wf_id, str) and raw_wf_id else None
-
-        # Handle both string and enum values for status comparison
-        status_value = (
-            input.status.value if hasattr(input.status, "value") else input.status
-        )
-        is_completed = status_value in [
-            TestExecution.ExecutionStatus.COMPLETED,
-            TestExecution.ExecutionStatus.COMPLETED.value,
-            "COMPLETED",
-            "completed",
-        ]
+        current_wf_id, _ = _current_activity_context()
 
         if current_wf_id and current_wf_id.startswith(
             RERUN_COORDINATOR_WORKFLOW_ID_PREFIX
@@ -674,44 +659,23 @@ async def finalize_test_execution(input: FinalizeInput) -> None:
                     if not owned:
                         return False, active_wf, claim_active
 
-                    if is_completed:
-                        from simulate.services.scoring_status import (
-                            SETTLE_FROM_STATUSES,
-                            summary_status_once_graded,
-                        )
-
-                        moved = TestExecution.objects.filter(
-                            id=locked.id, status__in=SETTLE_FROM_STATUSES
-                        ).update(
-                            status=input.status,
-                            completed_calls=input.completed_calls,
-                            failed_calls=input.failed_calls,
-                            completed_at=now,
-                            picked_up_by_executor=False,
-                            eval_explanation_summary_status=summary_status_once_graded(),
-                        )
-                        if not moved:
-                            TestExecution.objects.filter(id=locked.id).update(
-                                picked_up_by_executor=False
-                            )
-                    else:
-                        update_fields = [
-                            "status",
-                            "completed_calls",
-                            "failed_calls",
-                            "completed_at",
-                            "picked_up_by_executor",
-                        ]
-                        locked.status = input.status
-                        locked.completed_calls = input.completed_calls
-                        locked.failed_calls = input.failed_calls
-                        locked.completed_at = now
-                        locked.picked_up_by_executor = False
-                        if active_wf == current_wf_id:
-                            metadata.pop("active_rerun_workflow_id", None)
-                            locked.execution_metadata = metadata
-                            update_fields.append("execution_metadata")
-                        locked.save(update_fields=update_fields)
+                    update_fields = [
+                        "status",
+                        "completed_calls",
+                        "failed_calls",
+                        "completed_at",
+                        "picked_up_by_executor",
+                    ]
+                    locked.status = input.status
+                    locked.completed_calls = input.completed_calls
+                    locked.failed_calls = input.failed_calls
+                    locked.completed_at = now
+                    locked.picked_up_by_executor = False
+                    if active_wf == current_wf_id:
+                        metadata.pop("active_rerun_workflow_id", None)
+                        locked.execution_metadata = metadata
+                        update_fields.append("execution_metadata")
+                    locked.save(update_fields=update_fields)
                     return True, active_wf, claim_active
 
             owned, active_wf, claim_active = await sync_to_async(
@@ -727,6 +691,17 @@ async def finalize_test_execution(input: FinalizeInput) -> None:
                 )
                 return
         else:
+            # Handle both string and enum values for status comparison
+            status_value = (
+                input.status.value if hasattr(input.status, "value") else input.status
+            )
+            is_completed = status_value in [
+                TestExecution.ExecutionStatus.COMPLETED,
+                TestExecution.ExecutionStatus.COMPLETED.value,
+                "COMPLETED",
+                "completed",
+            ]
+
             test_execution = await TestExecution.objects.aget(
                 id=input.test_execution_id
             )

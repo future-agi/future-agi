@@ -12,7 +12,11 @@ from simulate.models import CallExecution
 from simulate.models.test_execution import CallExecutionSnapshot
 from simulate.selectors.call_transcripts import with_speakers
 from simulate.services.eval_result_store import ClearedVerdicts, Replacement
-from simulate.services.harness_run_evals import parse_stamp, stamp_eval_queued
+from simulate.services.harness_run_evals import (
+    EVAL_QUEUED_KEY,
+    parse_stamp,
+    stamp_eval_queued,
+)
 from simulate.services.harness_worker_states import (
     ATTEMPT_END_KEY,
     ATTEMPTS_KEY,
@@ -207,6 +211,7 @@ EVAL_FIELDS = (
     "provider_call_data",
     "overall_score",
     "tool_outputs",
+    "status",
 )
 
 
@@ -234,8 +239,19 @@ def reread_under_lock(call_executions) -> None:
 
 EVAL_ONLY_CLAIM_KEY = "eval_only_rerun_claim"
 EVAL_ONLY_CLAIM_TTL_SECONDS = 300
+EVAL_ONLY_STAGED_AT_KEY = "eval_only_staged_at"
 _EVAL_ONLY_CLAIM_SKEW_SECONDS = 60
 _STAGE_BATCH_SIZE = 500
+_CALL_PHASE_STATUSES = (
+    CallExecution.CallStatus.PENDING,
+    CallExecution.CallStatus.REGISTERED,
+    CallExecution.CallStatus.ONGOING,
+)
+_TERMINAL_CALL_STATUSES = (
+    CallExecution.CallStatus.COMPLETED,
+    CallExecution.CallStatus.FAILED,
+    CallExecution.CallStatus.CANCELLED,
+)
 
 
 def has_active_eval_only_claim(
@@ -256,10 +272,24 @@ def has_active_eval_only_claim(
     if claimed_at is None:
         return False
     current = now if now is not None else timezone.now()
-    if timezone.is_naive(current):
-        current = timezone.make_aware(current, timezone.get_default_timezone())
     age_seconds = (current - claimed_at).total_seconds()
     return -_EVAL_ONLY_CLAIM_SKEW_SECONDS <= age_seconds < EVAL_ONLY_CLAIM_TTL_SECONDS
+
+
+def _has_newer_eval_stamp(metadata: Mapping[str, Any], stamped_at: Any) -> bool:
+    if stamped_at is None:
+        return False
+    staged_at = parse_stamp(metadata.get(EVAL_ONLY_STAGED_AT_KEY))
+    if staged_at is not None and staged_at > stamped_at:
+        return True
+    stamps = metadata.get(EVAL_QUEUED_KEY)
+    if not isinstance(stamps, Mapping):
+        return False
+    for raw_stamp in stamps.values():
+        parsed = parse_stamp(raw_stamp)
+        if parsed is not None and parsed > stamped_at:
+            return True
+    return False
 
 
 def stage_eval_only_calls_locked(
@@ -297,6 +327,7 @@ def stage_eval_only_calls_locked(
             metadata = copy.deepcopy(call_execution.call_metadata or {})
             metadata["eval_started"] = False
             metadata["eval_completed"] = False
+            metadata[EVAL_ONLY_STAGED_AT_KEY] = stamped_at.isoformat()
             stamp_eval_queued(metadata, rerun_eval_ids, now=stamped_at)
             cleared.add(call_execution, slots=cleared_slots)
         except DatabaseError:
@@ -340,12 +371,13 @@ def restore_eval_only_rerun_state(
     dispatch_error_message,
     *,
     snapshot_ids: Mapping[str, Any],
+    stamped_at: Any = None,
 ) -> None:
-    """Put calls back from this request's eval-only snapshots after dispatch fails or is superseded.
+    """Put calls back from this request's eval-only snapshots after dispatch fails or is aborted.
 
     A slot gets its old row back only while it is as the rerun left it, empty: anything in it now was written since
-    (a verdict of a job the dispatch started after all, another request's placeholder) and stays. A job still
-    running saves its own copy of the call's verdicts and writes over what is restored here.
+    (a verdict of a job the dispatch started after all, another request's placeholder) and stays. A call re-staged
+    by a newer request or reset back into a call phase is skipped completely so its slots and flags are left alone.
 
     The rows the rerun kept of the verdicts it replaced stay, even for the
     calls put back: the job may have reached Temporal before the error came
@@ -358,6 +390,13 @@ def restore_eval_only_rerun_state(
             .order_by("id")
         )
         for call_execution in calls:
+            metadata = call_execution.call_metadata
+            metadata = dict(metadata) if isinstance(metadata, dict) else {}
+            if call_execution.status in _CALL_PHASE_STATUSES or _has_newer_eval_stamp(
+                metadata, stamped_at
+            ):
+                continue
+
             snap_id = snapshot_ids.get(str(call_execution.id))
             snapshot = (
                 CallExecutionSnapshot.objects.filter(
@@ -375,15 +414,24 @@ def restore_eval_only_rerun_state(
                         outputs[key] = row
             call_execution.eval_outputs = outputs
 
-            metadata = call_execution.call_metadata
-            metadata = dict(metadata) if isinstance(metadata, dict) else {}
             # A placeholder's writer set both flags with it; a call with a pending slot is not complete.
             if not any(is_pending_placeholder(row) for row in outputs.values()):
                 metadata["eval_started"] = bool(outputs)
                 metadata["eval_completed"] = bool(outputs)
             metadata["rerun_dispatch_failed"] = dispatch_error_message
             call_execution.call_metadata = metadata
-            call_execution.save(update_fields=["eval_outputs", "call_metadata"])
+            update_fields = ["eval_outputs", "call_metadata"]
+            if call_execution.status == CallExecution.CallStatus.ANALYZING:
+                # A terminated eval-only child leaves ANALYZING behind without cleanup.
+                snap_status = snapshot.status if snapshot is not None else None
+                call_execution.status = (
+                    snap_status
+                    if snap_status is not None
+                    and snap_status in _TERMINAL_CALL_STATUSES
+                    else CallExecution.CallStatus.COMPLETED
+                )
+                update_fields.append("status")
+            call_execution.save(update_fields=update_fields)
 
 
 def eval_snapshot(call_execution: CallExecution) -> CallExecutionSnapshot:
@@ -391,6 +439,7 @@ def eval_snapshot(call_execution: CallExecution) -> CallExecutionSnapshot:
     return CallExecutionSnapshot(
         call_execution=call_execution,
         rerun_type=CallExecutionSnapshot.RerunType.EVAL_ONLY,
+        status=call_execution.status,
         eval_outputs=call_execution.eval_outputs,
         provider_call_data=call_execution.provider_call_data,
         overall_score=call_execution.overall_score,
