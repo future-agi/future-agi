@@ -66,15 +66,17 @@ class TestOAuthTokenRoundTrip:
             user_id="user-123",
             org_id="org-456",
             client_id="client-abc",
+            scope=["datasets"],
         )
         assert isinstance(token, str)
 
         payload = decrypt_oauth_token(token)
         assert payload is not None
-        assert payload["type"] == "mcp_refresh"
+        assert payload["type"] == "mcp_refresh_scoped"
         assert payload["user_id"] == "user-123"
         assert payload["org_id"] == "org-456"
         assert payload["client_id"] == "client-abc"
+        assert payload["scope"] == ["datasets"]
 
 
 class TestExpiredToken:
@@ -105,12 +107,13 @@ class TestExpiredToken:
                 user_id="u1",
                 org_id="o1",
                 client_id="c1",
+                scope=[],
             )
 
         # Refresh tokens have no expiry check
         payload = decrypt_oauth_token(token)
         assert payload is not None
-        assert payload["type"] == "mcp_refresh"
+        assert payload["type"] == "mcp_refresh_scoped"
 
 
 class TestInvalidToken:
@@ -160,6 +163,12 @@ class TestClientSecretHashing:
     def test_verify_rejects_malformed_stored_hash(self):
         assert not verify_client_secret("same", "")
         assert not verify_client_secret("same", "not-a-valid-hash")
+
+    def test_verify_rejects_non_ascii_stored_hash_of_legacy_length(self):
+        # A 64-character value that is not a hex digest must be rejected, not
+        # raise: hmac.compare_digest() refuses non-ASCII str, which would turn
+        # the token endpoint's bad-client answer (401) into a 500.
+        assert not verify_client_secret("same", "\u00e9" * 64)
 
 
 @pytest.mark.django_db

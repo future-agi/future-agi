@@ -12,14 +12,20 @@ from rest_framework.response import Response
 
 from accounts.authentication import viewer_denied
 from simulate.serializers.harness_image_world import (
+    HarnessImageWorldBuildRequestSerializer,
     HarnessImageWorldInspectRequestSerializer,
     HarnessImageWorldListResponseSerializer,
     HarnessImageWorldPublishRequestSerializer,
     HarnessImageWorldResponseSerializer,
     HarnessImageWorldReviewRequestSerializer,
 )
+from simulate.serializers.harness_job import HarnessJobReadSerializer
 from simulate.services import harness_image_worlds
-from simulate.services.harness_provider import request_organization, request_workspace
+from simulate.services.harness_provider import (
+    HostedHarnessProvider,
+    request_organization,
+    request_workspace,
+)
 from simulate.services.hosted_harness import HostedHarnessError
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
@@ -97,14 +103,23 @@ class HarnessImageWorldViewSet(viewsets.ViewSet):
         if organization is None:
             return _no_organization()
         data = request.validated_data
+        inspect_kwargs = {
+            "image_ref": data["image_ref"],
+            "runtime": data["runtime"],
+            "name": data.get("name"),
+            "registry_auth": data.get("registry_auth"),
+        }
+        if data.get("openapi_spec") is not None:
+            inspect_kwargs["openapi_spec"] = data["openapi_spec"]
+        if data.get("mcp_tools") is not None:
+            inspect_kwargs["mcp_tools"] = data["mcp_tools"]
+        if data.get("schema_sql") is not None:
+            inspect_kwargs["schema_sql"] = data["schema_sql"]
         inspection = harness_image_worlds.inspect_image_world(
             organization,
             request_workspace(request),
             request.user,
-            image_ref=data["image_ref"],
-            runtime=data["runtime"],
-            name=data.get("name"),
-            registry_auth=data.get("registry_auth"),
+            **inspect_kwargs,
         )
         return Response(
             HarnessImageWorldResponseSerializer(inspection).data,
@@ -155,6 +170,30 @@ class HarnessImageWorldViewSet(viewsets.ViewSet):
             personal_data_actions=data.get("personal_data_actions"),
         )
         return Response(HarnessImageWorldResponseSerializer(updated).data)
+
+    @viewer_denied("build a container image world")
+    @validated_request(
+        request_serializer=HarnessImageWorldBuildRequestSerializer,
+        responses={
+            202: HarnessJobReadSerializer,
+            400: ApiTextErrorResponseSerializer,
+            404: ApiTextErrorResponseSerializer,
+            409: ApiTextErrorResponseSerializer,
+            422: ApiTextErrorResponseSerializer,
+            502: ApiTextErrorResponseSerializer,
+            503: ApiTextErrorResponseSerializer,
+        },
+        reject_unknown_fields=True,
+    )
+    @action(detail=True, methods=["post"])
+    def build(self, request, pk=None):
+        organization = request_organization(request)
+        if organization is None:
+            return _no_organization()
+        inspection = harness_image_worlds.get_inspection_for_scope(
+            organization, request_workspace(request), pk
+        )
+        return HostedHarnessProvider().create_image_world_design(request, inspection)
 
     @viewer_denied("prove a container image world")
     @validated_request(

@@ -152,7 +152,8 @@ class VoiceServiceBlueprint(ABC):
         digits_only = "".join(filter(str.isdigit, phone_number))
 
         if len(digits_only) == 10:
-            return f"+1{digits_only}"
+            prefix = "+" if phone_number.lstrip().startswith("+") else "+1"
+            return f"{prefix}{digits_only}"
         elif len(digits_only) == 11 and digits_only.startswith("1"):
             return f"+{digits_only}"
         elif phone_number.startswith("+"):

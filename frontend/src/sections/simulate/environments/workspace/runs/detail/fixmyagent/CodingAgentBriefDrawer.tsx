@@ -4,13 +4,23 @@ import { useQuery } from "@tanstack/react-query";
 import Iconify from "src/components/iconify";
 import ContentSkeleton from "src/components/content-skeleton";
 import ErrorState from "src/components/error-state";
+import { RouterLink } from "src/routes/components";
+import { paths } from "src/routes/paths";
 import {
   codingAgentPrompt,
   getCodingAgentBrief,
+  isActiveEpochBlocker,
+  isBriefCopyable,
 } from "src/api/simulate-environments/codingAgent";
+import {
+  FIX_LIVE_STATES,
+  fixRunsKey,
+  listFixRuns,
+} from "src/api/simulate-environments/fixRuns";
 
 import SideDrawer from "../../../../components/SideDrawer";
 import {
+  copyFeedback,
   copyPrompt,
   readFailure,
   setupUrl,
@@ -21,6 +31,13 @@ import {
   attemptsLine,
   codingAgentBriefKey,
 } from "./codingAgentBrief";
+
+const LIVE_STATES = [...FIX_LIVE_STATES];
+
+const activeEpochBriefNote = (code: string) =>
+  code === "issue_epoch_measuring"
+    ? "An Epoch is starting in this environment. You can copy this brief and start fixing in your coding agent now without affecting it. Submitting your fix as a candidate becomes available after that Epoch finishes."
+    : "An Epoch is running in this environment. You can copy this brief and start fixing in your coding agent now without affecting the running Epoch. Submitting your fix as a candidate becomes available after that Epoch finishes.";
 
 interface BriefBodyProps {
   sourceRunId: string;
@@ -41,11 +58,28 @@ function BriefBody({ sourceRunId }: BriefBodyProps) {
   const { copied, flash } = useCopiedFlash();
 
   const blocked = data?.blocked ?? null;
+  const copyable = isBriefCopyable(data);
+  const activeEpoch = copyable && isActiveEpochBlocker(blocked);
+  const envId = data?.environment?.id ?? "";
+  const activeFixesQuery = useQuery({
+    queryKey: fixRunsKey(envId, 0, 1, LIVE_STATES),
+    queryFn: () =>
+      listFixRuns(envId, { page: 1, limit: 1, states: LIVE_STATES }),
+    enabled:
+      activeEpoch && blocked?.code === "fix_run_active" && Boolean(envId),
+    meta: { errorHandled: true },
+  });
+  const runningFixId = activeFixesQuery.data?.results?.[0]?.id ?? "";
+  const runningEpochHref =
+    envId && runningFixId
+      ? paths.dashboard.simulate.environments.improvement(envId, runningFixId)
+      : null;
+
   // What is shown is exactly what is copied.
-  const prompt = data && !blocked ? codingAgentPrompt(data, setupUrl()) : null;
+  const prompt = copyable && data ? codingAgentPrompt(data, setupUrl()) : null;
 
   const copy = async () => {
-    if (prompt && (await copyPrompt(prompt))) flash();
+    if (prompt && (await copyPrompt(prompt, copyFeedback(blocked)))) flash();
   };
 
   return (
@@ -119,10 +153,46 @@ function BriefBody({ sourceRunId }: BriefBodyProps) {
         )}
         {blocked && (
           <Alert
-            severity="warning"
-            icon={<Iconify icon="solar:danger-triangle-linear" width={16} />}
+            severity={activeEpoch ? "info" : "warning"}
+            icon={
+              <Iconify
+                icon={
+                  activeEpoch
+                    ? "solar:info-circle-linear"
+                    : "solar:danger-triangle-linear"
+                }
+                width={16}
+              />
+            }
+            data-testid={
+              activeEpoch
+                ? "coding-agent-active-epoch-alert"
+                : "coding-agent-blocked-alert"
+            }
+            sx={{ mb: prompt ? 1.5 : 0, flexShrink: 0 }}
           >
-            <Typography sx={{ typography: "s2" }}>{blocked.message}</Typography>
+            <Stack spacing={1} alignItems="flex-start">
+              <Typography sx={{ typography: "s2" }}>
+                {activeEpoch
+                  ? activeEpochBriefNote(blocked.code)
+                  : blocked.message}
+              </Typography>
+              {activeEpoch && runningEpochHref && (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="inherit"
+                  component={RouterLink}
+                  href={runningEpochHref}
+                  endIcon={
+                    <Iconify icon="solar:arrow-right-linear" width={14} />
+                  }
+                  data-testid="open-running-epoch-link"
+                >
+                  Open running epoch
+                </Button>
+              )}
+            </Stack>
           </Alert>
         )}
         {prompt && (

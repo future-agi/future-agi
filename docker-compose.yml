@@ -35,6 +35,8 @@ services:
       # Local-only defaults, as in docker-compose.distributed.yml. On a fresh install
       # ./bin/install generates real values for the secrets into .env.
       SECRET_KEY: ${SECRET_KEY:-local-dev-only-not-for-production-replace-me}
+      ID_TOKEN_SECRET: ${ID_TOKEN_SECRET:-}
+      FI_REQUIRE_ID_TOKEN_SECRET: ${FI_REQUIRE_ID_TOKEN_SECRET:-false}
       # 'local' keeps settings.py's local fallbacks (e.g. a throwaway
       # INTEGRATION_ENCRYPTION_KEY); DEBUG stays off for users.
       ENV_TYPE: ${ENV_TYPE:-local}
@@ -270,9 +272,10 @@ services:
       ALK_HOSTED_OBSERVABILITY_EXPORT_SNAPSHOTS: ${ALK_HOSTED_OBSERVABILITY_EXPORT_SNAPSHOTS:-}
       ALK_HOSTED_OBSERVABILITY_MEASURE_SNAPSHOTS: ${ALK_HOSTED_OBSERVABILITY_MEASURE_SNAPSHOTS:-}
       ALK_HOSTED_EGRESS_UNRESTRICTED: ${ALK_HOSTED_EGRESS_UNRESTRICTED:-false}
-      ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS: ${ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS:-3600}
+      # Empty lets the settings derive these from ALK_E2B_MAX_TTL_SECONDS when it is set.
+      ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS: ${ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS:-}
       ALK_HOSTED_AUTHORING_TIMEOUT: ${ALK_HOSTED_AUTHORING_TIMEOUT:-}
-      ALK_HOSTED_SANDBOX_TTL_SECONDS: ${ALK_HOSTED_SANDBOX_TTL_SECONDS:-7200}
+      ALK_HOSTED_SANDBOX_TTL_SECONDS: ${ALK_HOSTED_SANDBOX_TTL_SECONDS:-}
       # Long-running guests can remain healthy during a transient provider control-plane outage.
       ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS: ${ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS:-180}
       ALK_HOSTED_CHAT_TTL_SECONDS: ${ALK_HOSTED_CHAT_TTL_SECONDS:-1800}
@@ -299,6 +302,7 @@ services:
       ALK_E2B_TEMPLATE_MEMORY_MB: ${ALK_E2B_TEMPLATE_MEMORY_MB:-8192}
       ALK_E2B_TEMPLATE_DISK_GB: ${ALK_E2B_TEMPLATE_DISK_GB:-10}
       ALK_E2B_MAX_TTL_SECONDS: ${ALK_E2B_MAX_TTL_SECONDS:-0}
+      AGENT_FIX_E2B_TEMPLATE_REFERENCE: ${AGENT_FIX_E2B_TEMPLATE_REFERENCE:-}
       # Platform-owned phone dialer; never supplied by a customer harness job.
       # As on Distributed's backend service: the API hands these to phone runs.
       LIVEKIT_URL: ${LIVEKIT_URL:-}

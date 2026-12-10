@@ -5,6 +5,7 @@ from django.db import transaction
 from django.db.models import Max
 from django.http import Http404
 from django.utils import timezone
+from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
@@ -19,8 +20,18 @@ from agentcc.serializers.guardrail_policy import (
 from agentcc.serializers.org_config import (
     AgentccOrgConfigSerializer,
     AgentccOrgConfigWriteSerializer,
+    MissingEvalId,
+    futureagi_checks,
+    prepare_guardrail_eval_ids,
+    prepare_inline_policy_eval_ids,
 )
 from agentcc.services.config_push import GATEWAY_SYNC_WARNING, validate_org_config
+from agentcc.services.guardrail_sync import (
+    ActiveVersionConflictError,
+    lock_active_org_config,
+    org_config_versions,
+    push_active_org_config,
+)
 from agentcc.services.outbound_settings import (
     Lookups,
     alerting_settings_error,
@@ -89,29 +100,17 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
 
                 check_ee_feature(EEFeature.DATA_MASKING, org_id=str(org.id))
 
-            # Route guardrail credentials through AgentccGuardrailPolicy for encryption
             guardrails = data.get("guardrails", {})
             raw_checks = guardrails.get("checks")
             raw_rules = guardrails.get("rules")
-
-            # Determine the checks list — frontend may send as dict or rules array
-            checks_list = None
-            source_format = None
-            if raw_checks and isinstance(raw_checks, dict):
-                source_format = "checks_dict"
-                checks_list = [
-                    {"name": name, **copy.deepcopy(cd)}
-                    for name, cd in raw_checks.items()
-                ]
-            elif raw_rules and isinstance(raw_rules, list):
-                source_format = "rules_list"
-                checks_list = copy.deepcopy(raw_rules)
+            checks_map = raw_checks if isinstance(raw_checks, dict) else {}
 
             with transaction.atomic():
-                if checks_list:
-                    # Upsert a UI guardrails policy for this org
+                policy = None
+                if checks_map or (isinstance(raw_rules, list) and raw_rules):
+                    # Keep the same lock order as policy saves: policy, then config.
                     policy, _ = (
-                        AgentccGuardrailPolicy.no_workspace_objects.get_or_create(
+                        AgentccGuardrailPolicy.no_workspace_objects.select_for_update().get_or_create(
                             organization=org,
                             name="__ui_guardrails__",
                             deleted=False,
@@ -121,6 +120,25 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                                 "is_active": True,
                             },
                         )
+                    )
+                versions = org_config_versions(org)
+                active = lock_active_org_config(org)
+                previous = active.guardrails if active else {}
+                prepare_guardrail_eval_ids(
+                    futureagi_checks(previous),
+                    futureagi_checks(guardrails, attaching_policy=policy is not None),
+                )
+                prepare_inline_policy_eval_ids(previous, guardrails)
+
+                if policy is not None:
+                    # The checks map key is the name the gateway and validation use.
+                    checks_list = (
+                        [
+                            {**copy.deepcopy(cd), "name": name}
+                            for name, cd in checks_map.items()
+                        ]
+                        if checks_map
+                        else copy.deepcopy(raw_rules)
                     )
                     policy_serializer = AgentccGuardrailPolicySerializer(
                         policy,
@@ -135,7 +153,7 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     policy_serializer.save()
                     policy_id = str(policy.id)
 
-                    if source_format == "checks_dict":
+                    if checks_map:
                         sanitized = {}
                         for check in policy.checks:
                             check_copy = dict(check)
@@ -150,24 +168,12 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                             sanitized_rules.append({**check, "_policy": policy_id})
                         data["guardrails"] = {**guardrails, "rules": sanitized_rules}
 
-                # Lock active config to prevent concurrent version creation
-                AgentccOrgConfig.no_workspace_objects.select_for_update().filter(
-                    organization=org, is_active=True, deleted=False
-                ).first()
-
                 # Compute next version number
-                max_version = (
-                    AgentccOrgConfig.no_workspace_objects.filter(
-                        organization=org, deleted=False
-                    ).aggregate(Max("version"))["version__max"]
-                    or 0
-                )
+                max_version = versions.aggregate(Max("version"))["version__max"] or 0
                 next_version = max_version + 1
 
                 # Deactivate any currently active config for this org
-                AgentccOrgConfig.no_workspace_objects.filter(
-                    organization=org, is_active=True, deleted=False
-                ).update(is_active=False)
+                versions.filter(is_active=True).update(is_active=False)
 
                 # Create the new version
                 config = AgentccOrgConfig.no_workspace_objects.create(
@@ -198,8 +204,18 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 # become active. Raising here rolls the whole save back.
                 validate_org_config(config)
 
-            # Push to gateway
-            synced = self._push_config_to_gateway(org.id, config)
+            try:
+                synced, pushed = push_active_org_config(
+                    org, self._push_config_to_gateway
+                )
+            except ActiveVersionConflictError:
+                # The save is committed. A newer version replaced it before
+                # delivery, and that version's own save delivers it.
+                synced = False
+            else:
+                # A newer version delivered in this save's place is reported as
+                # not synced; that version's own save reports its delivery.
+                synced = synced and pushed == config.version
 
             data = AgentccOrgConfigSerializer(config).data
             data["gateway_synced"] = synced
@@ -208,6 +224,13 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             return self._gm.success_response(data)
         except FeatureUnavailable:
             raise
+        except MissingEvalId as e:
+            return self._gm.bad_request(e.detail)
+        except ActiveVersionConflictError:
+            return self._gm.custom_error_response(
+                status.HTTP_409_CONFLICT,
+                "The active config version changed during the save. Please retry.",
+            )
         except Exception as e:
             logger.exception("org_config_create_error", error=str(e))
             return self._gm.bad_request(str(e))

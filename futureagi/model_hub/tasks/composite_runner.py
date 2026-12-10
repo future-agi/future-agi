@@ -31,6 +31,7 @@ import logging
 from typing import Any
 
 from django.db import transaction
+from django.db.models import prefetch_related_objects
 
 from model_hub.models.choices import (
     CellStatus,
@@ -112,13 +113,27 @@ class CompositeEvaluationRunner:
         )
         self.workspace = self.dataset.workspace if self.dataset else None
 
+        from evaluations.engine.version_switch import build_from_version_enabled
+
+        # Avoid joining the version table on unpinned composites when the switch is off.
+        build_from_version = build_from_version_enabled()
+        child_related = (
+            ("child", "pinned_version") if build_from_version else ("child",)
+        )
         self.children = list(
             CompositeEvalChild.objects.filter(parent=self.template, deleted=False)
-            .select_related("child", "pinned_version")
+            .select_related(*child_related)
             .order_by("order")
         )
         if not self.children:
             raise ValueError(f"Composite template {self.template.id} has no children.")
+
+        if not build_from_version:
+            pinned_links = [
+                link for link in self.children if link.pinned_version_id is not None
+            ]
+            if pinned_links:
+                prefetch_related_objects(pinned_links, "pinned_version")
 
     # ------------------------------------------------------------------
     # Column plumbing
@@ -423,6 +438,12 @@ class CompositeEvaluationRunner:
 
         return parent_row
 
+    def _set_metric_status(self, status: str) -> None:
+        # Use update() to bypass UserEvalMetric.save() -> full_clean() FK checks on the version table.
+        if self.user_eval_metric is not None:
+            self.user_eval_metric.status = status
+        UserEvalMetric.objects.filter(id=self.user_eval_metric_id).update(status=status)
+
     # ------------------------------------------------------------------
     # Entry point
     # ------------------------------------------------------------------
@@ -440,8 +461,7 @@ class CompositeEvaluationRunner:
             row_ids,
         )
         try:
-            self.user_eval_metric.status = StatusType.RUNNING.value
-            self.user_eval_metric.save(update_fields=["status"])
+            self._set_metric_status(StatusType.RUNNING.value)
 
             column = self._get_or_create_column()
 
@@ -492,13 +512,11 @@ class CompositeEvaluationRunner:
                 column.status = StatusType.COMPLETED.value
                 column.save(update_fields=["status"])
 
-            self.user_eval_metric.status = StatusType.COMPLETED.value
-            self.user_eval_metric.save(update_fields=["status"])
+            self._set_metric_status(StatusType.COMPLETED.value)
         except Exception as e:
             logger.exception("CompositeEvaluationRunner.run_prompt failed")
             try:
-                self.user_eval_metric.status = StatusType.ERROR.value
-                self.user_eval_metric.save(update_fields=["status"])
+                self._set_metric_status(StatusType.ERROR.value)
             except Exception:
                 logger.exception("Failed to mark user_eval_metric as ERROR")
             # Flip any still-running composite cells (+ paired reason cells)

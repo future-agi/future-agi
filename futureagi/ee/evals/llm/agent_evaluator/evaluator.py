@@ -200,6 +200,21 @@ _AUTO_CONTEXT_PATTERN = re.compile(
     r"\{\{\s*(row|span|trace|session|call)((?:\.[A-Za-z_][\w]*)*)\s*\}\}"
 )
 
+# Run parameters the engine adds next to the mapped inputs; never named as a
+# mapped input in the missing-input message.
+_NON_INPUT_KWARGS = frozenset(
+    {
+        "few_shots",
+        "required_keys",
+        "optional_keys",
+        "criteria",
+        "eval_name",
+        "param_modalities",
+        "config_params_desc",
+        *_AUTO_CONTEXT_KWARGS.values(),
+    }
+)
+
 # Maximum chars of context that get injected into the eval prompt. Larger
 # values let huge transcripts/raw_logs flow in fully, at the cost of higher
 # TPM/cost per eval. Tuned for the 200K-window judge models. See TH-4905.
@@ -558,6 +573,11 @@ class AgentEvaluator:
     Evaluation engine that uses Falcon AI's AgentLoop for multi-turn,
     tool-augmented evaluation.
     """
+
+    # Set by a caller whose inputs are read as text (the ask over saved calls): the
+    # text whose size it checked is the text that is sent, so no input is taken for
+    # media or sent as media. Off for every other caller.
+    read_inputs_as_text: bool = False
 
     @staticmethod
     def detect_eval_media(
@@ -1085,9 +1105,20 @@ class AgentEvaluator:
                 if k not in kwargs or kwargs.get(k) in (None, "", [], {})
             ]
             if missing:
+                # Name what the mapping did supply (keys only, never values),
+                # so a mapping saved against other variable names reads as a
+                # configuration fix rather than a failed run.
+                mapped = sorted(
+                    k
+                    for k in kwargs
+                    if k not in _NON_INPUT_KWARGS
+                    and kwargs.get(k) not in (None, "", [], {})
+                )
                 raise ValueError(
                     f"Missing required input(s) for eval: {', '.join(missing)}. "
-                    f"Required keys: {truly_required}. Optional keys: {list(optional_keys)}."
+                    f"Required keys: {truly_required}. Optional keys: {list(optional_keys)}. "
+                    f"Mapped inputs: {mapped}. Map each missing key to a field "
+                    "in this evaluator's variable mapping."
                 )
 
         # Extract few_shots before rendering (not in required_keys, so _render_prompt won't process them)
@@ -1407,9 +1438,15 @@ class AgentEvaluator:
         )
 
         _input_dict = {key: kwargs.get(key, "") for key in required_keys}
-        _detected_urls, _url_media_types, _url_to_key = (
-            AgentEvaluator.detect_eval_media(_input_dict, raise_on_unfetchable=True)
-        )
+        _detected_urls: list[str]
+        _url_media_types: dict[str, str]
+        _url_to_key: dict[str, str]
+        if self.read_inputs_as_text:
+            _detected_urls, _url_media_types, _url_to_key = [], {}, {}
+        else:
+            _detected_urls, _url_media_types, _url_to_key = (
+                AgentEvaluator.detect_eval_media(_input_dict, raise_on_unfetchable=True)
+            )
         for u in _detected_urls:
             if u not in image_urls:
                 image_urls.append(u)
@@ -1968,7 +2005,9 @@ class AgentEvaluator:
         for key in required_keys:
             if key in kwargs and kwargs[key] not in (None, "", [], {}):
                 value = kwargs[key]
-                placeholder = _media_placeholder(value)
+                placeholder = (
+                    None if self.read_inputs_as_text else _media_placeholder(value)
+                )
                 if placeholder is not None:
                     template_context[key] = placeholder
                     data_display[key] = placeholder
@@ -2340,8 +2379,12 @@ class AgentEvaluator:
         #
         # Media is always downloaded and base64-inlined (remote URL
         # fetchers are unreliable against private S3/Vapi buckets).
-        file_images = _build_openai_media_blocks(
-            image_urls, url_media_types, url_to_key, strict_audio=True
+        file_images = (
+            []
+            if self.read_inputs_as_text
+            else _build_openai_media_blocks(
+                image_urls, url_media_types, url_to_key, strict_audio=True
+            )
         )
         # Kept separate from file_images so GT lands before the case prompt.
         gt_blocks = getattr(self, "_ground_truth_blocks", None) or []
