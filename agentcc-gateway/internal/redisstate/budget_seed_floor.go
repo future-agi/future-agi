@@ -19,7 +19,8 @@ func (s *BudgetStore) SeedSpendFloorAt(org, level, key, period string, at time.T
 // (notably video settlement), nor lowers a live counter or removes receipts.
 // Updating the total, model floors and TTL is atomic with reservations.
 func (s *BudgetStore) SeedSpendFloor(org, level, key, period string, total float64, models map[string]float64) bool {
-	if s.client == nil || !s.client.Available() {
+	// Do admits the recovery probe; checking Available here would claim it twice.
+	if s.client == nil {
 		return false
 	}
 	valid := func(n float64) bool {

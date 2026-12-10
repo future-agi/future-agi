@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -147,6 +148,7 @@ func runPeriodicSync(ctx context.Context, interval time.Duration, baseURL, admin
 				orgs.failed(ctx, "periodic sync failed", err)
 			} else {
 				orgs.succeeded()
+				loaded.notify()
 				slog.Debug("periodic sync completed", "orgs", store.Count())
 			}
 			if keyStore != nil {
@@ -154,6 +156,7 @@ func runPeriodicSync(ctx context.Context, interval time.Duration, baseURL, admin
 					keys.failed(ctx, "periodic key sync failed", err)
 				} else {
 					keys.succeeded()
+					loaded.notify()
 				}
 			}
 			cancel()
@@ -166,6 +169,20 @@ func runPeriodicSync(ctx context.Context, interval time.Duration, baseURL, admin
 // counts as loaded for the periodic sync too.
 type syncLoaded struct {
 	orgs, keys atomic.Bool
+	onComplete func()
+	once       sync.Once
+	done       chan struct{}
+}
+
+func (s *syncLoaded) notify() {
+	if s.done != nil && s.orgs.Load() && s.keys.Load() {
+		s.once.Do(func() {
+			if s.onComplete != nil {
+				s.onComplete()
+			}
+			close(s.done)
+		})
+	}
 }
 
 // periodicFailures tracks one half of the periodic sync: whether it has

@@ -614,21 +614,25 @@ func main() {
 	// Control plane sync: the startup sync retries until the backend answers
 	// (it can take minutes on a first boot), next to the periodic re-sync if
 	// an interval is set. Do NOT add another ticker.
-	spendDone := make(chan struct{})
-	if cfg.ControlPlane.URL != "" {
-		go tenant.RunControlPlaneSync(syncCtxBg, cfg.ControlPlane.SyncOnStartup, cfg.ControlPlane.SyncInterval,
-			cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken, tenantStore, keyStore, srv.StartupSyncComplete)
-		go func() {
-			defer close(spendDone)
+	var syncDone <-chan struct{}
+	if cp := cfg.ControlPlane; cp.URL != "" {
+		configsLoaded := make(chan struct{})
+		if !cp.SyncOnStartup {
+			close(configsLoaded)
+		}
+		syncConfigs := func() {
+			tenant.RunControlPlaneSync(syncCtxBg, cp.SyncOnStartup, cp.SyncInterval, cp.URL, cp.AdminToken, tenantStore, keyStore, func() {
+				srv.StartupSyncComplete()
+				close(configsLoaded)
+			})
+		}
+		loadSnapshots := func() bool {
 			fetch := func(ctx context.Context, period string) (*tenant.SpendSummary, error) {
-				return tenant.SyncSpendFromControlPlane(ctx, cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken, period)
+				return tenant.SyncSpendFromControlPlane(ctx, cp.URL, cp.AdminToken, period)
 			}
-			if runSpendSeed(syncCtxBg, cfg.Budgets, tracker, startupRestore.Restore, fetch) {
-				srv.SpendSeedComplete()
-			}
-		}()
-	} else {
-		close(spendDone)
+			return runSpendSeed(syncCtxBg, cfg.Budgets, tracker, startupRestore.Restore, fetch)
+		}
+		syncDone = startSyncWorkers(syncCtxBg, startupRestore, configsLoaded, syncConfigs, loadSnapshots, srv.SpendSeedComplete)
 	}
 
 	// Handle shutdown signals.
@@ -661,12 +665,7 @@ func main() {
 			otelPlugin.Close()
 		}
 		if redisClient != nil {
-			// Give an in-flight restore the remaining shutdown time for its shared writes.
-			select {
-			case <-spendDone:
-			case <-shutdownCtx.Done():
-			}
-			redisClient.Close()
+			closeRedisAfterSync(shutdownCtx, syncDone, redisClient.Close)
 		}
 		if shutdownErr != nil {
 			os.Exit(1)

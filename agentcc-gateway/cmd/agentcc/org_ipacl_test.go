@@ -175,7 +175,7 @@ func TestOrgIPACLUpdateAppliesToNextRequest(t *testing.T) {
 			t.Run(pluginsName+" via "+via, func(t *testing.T) {
 				// The admin API cases load the settings once at startup: a
 				// periodic sync would put the control plane's copy back.
-				g := startOrgIPACLGateway(t, extra, `{"org-local":`+remoteOnly+`}`, "{}", via != "admin API")
+				g := startOrgIPACLGateway(t, extra, `{"org-local":`+remoteOnly+`}`, "{}", via != "admin API", nil)
 				update := func(cfgJSON string) {
 					if via == "admin API" {
 						setOrgIPACL(t, g.url, "org-local", cfgJSON)
@@ -238,7 +238,7 @@ func (g *orgIPACLGateway) syncOrgs(t *testing.T, orgsJSON string) {
 // as the control plane's org settings, loaded at startup and, with
 // periodicSync, again every 100ms. spendJSON holds prior spend by org.
 // It returns once the settings were fetched.
-func startOrgIPACLGateway(t *testing.T, extraYAML, orgsJSON, spendJSON string, periodicSync bool) *orgIPACLGateway {
+func startOrgIPACLGateway(t *testing.T, extraYAML, orgsJSON, spendJSON string, periodicSync bool, releaseSpend <-chan struct{}) *orgIPACLGateway {
 	t.Helper()
 	g := &orgIPACLGateway{}
 	g.orgs.Store(orgsJSON)
@@ -267,6 +267,13 @@ func startOrgIPACLGateway(t *testing.T, extraYAML, orgsJSON, spendJSON string, p
 			// The gateway restores only a summary of the current window.
 			select {
 			case <-orgsLoaded:
+				if releaseSpend != nil {
+					select {
+					case <-releaseSpend:
+					case <-r.Context().Done():
+						return
+					}
+				}
 				start := budgetpkg.PeriodStart("monthly", time.Now().UTC()).Format(time.RFC3339)
 				fmt.Fprint(w, `{"status":true,"result":{"period":"monthly",`+
 					`"period_start":"`+start+`","orgs":`+spendJSON+`}}`)

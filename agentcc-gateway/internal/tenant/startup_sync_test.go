@@ -423,6 +423,34 @@ func TestRunControlPlaneSync_PeriodicSyncKeepsTheLoadedHalfFresh(t *testing.T) {
 	}
 }
 
+func TestPeriodicLoadCompletesReadinessDuringStartupBackoff(t *testing.T) {
+	logs := recordLogs(t)
+	shortenStartupSync(t, time.Hour, time.Hour, time.Hour, time.Hour)
+	cp := newFakeControlPlane(t, func() bool { return false })
+	cp.orgsBroken.Store(true)
+	store, keys := NewStore(), auth.NewKeyStore(config.AuthConfig{})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	var completions atomic.Int32
+	go func() {
+		defer close(done)
+		RunControlPlaneSync(ctx, true, 10*time.Millisecond, cp.URL, "token", store, keys, func() { completions.Add(1) })
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	waitFor(t, "startup backoff", func() bool {
+		return logs.count(slog.LevelInfo, "control plane not ready yet, retrying startup sync") == 1
+	})
+	if completions.Load() != 0 {
+		t.Fatal("config sync completed before the org store loaded")
+	}
+	cp.orgsBroken.Store(false)
+	waitFor(t, "periodic load to release readiness", func() bool { return completions.Load() == 1 })
+	assertSynced(t, store, keys)
+}
+
 // Until a half first loads, the periodic re-sync logs its failures at INFO (a
 // starting control plane is expected to fail); after that they are WARN.
 func TestRunControlPlaneSync_PeriodicSyncIsQuietUntilItLoads(t *testing.T) {

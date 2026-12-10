@@ -202,7 +202,7 @@ func TestSpendSeedRefreshesOnlyGlobalSpendWhenRestoreCrossesMidnight(t *testing.
 
 func TestSpendSeedCompletesOnlyWithCurrentOrgBalances(t *testing.T) {
 	const current = `"period":"total","period_start":"0001-01-01T00:00:00Z"`
-	const completed = `"msg":"spend sync completed"`
+	const completed = `"msg":"spend snapshots loaded"`
 	for _, tc := range []struct{ name, fields, outcome string }{
 		{"missing orgs", current, "missing_orgs"},
 		{"null orgs", current + `,"orgs":null`, "missing_orgs"},
