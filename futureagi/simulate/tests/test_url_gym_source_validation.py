@@ -770,7 +770,7 @@ def test_website_source_provider_preflight_and_sandbox_flattening_do_not_raise_4
         "acquire",
         side_effect=AssertionError("HostedSourceAcquirer must not be called for website"),
     ):
-        assert _preflight_source_connectors(None, payload) == ([], [], 0, [], [])
+        assert _preflight_source_connectors(None, payload) == ([], [], 0, [], [], [])
 
     checks = _preflight_checks("website", None, 0, [], [], [])
     source_check = next(item for item in checks if item["id"] == "source")
