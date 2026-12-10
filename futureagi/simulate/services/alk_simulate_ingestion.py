@@ -15,11 +15,11 @@ import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import timedelta
-from io import BytesIO
 from itertools import pairwise
-from typing import Any
+from typing import Any, BinaryIO, cast
 
 import structlog
+from django.core.files.base import File
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
@@ -322,6 +322,7 @@ def sealed_retry_outcome(call_execution: CallExecution) -> IngestionResult:
 
 
 _ALK_RECORDING_PREFIX = "alk-sim/recordings"
+_RECORDING_CHUNK_BYTES = 1024 * 1024
 _CONTENT_TYPE_BY_EXT = {
     "wav": "audio/wav",
     "mp3": "audio/mpeg",
@@ -339,7 +340,7 @@ class RecordingUploadResult:
 
 def store_alk_recording(
     call_execution: CallExecution,
-    audio_bytes: bytes,
+    recording: File,
     *,
     filename: str | None = None,
     expected_sha256: str | None = None,
@@ -366,10 +367,17 @@ def store_alk_recording(
         raise ALKSimulateInvalidCallTypeError(
             "Recording uploads are only valid for VOICE call executions"
         )
-    if not audio_bytes:
+    size = recording.size
+    if not size:
         raise ALKSimulateIngestionError("recording upload was empty")
 
-    digest = hashlib.sha256(audio_bytes).hexdigest()
+    hasher = hashlib.sha256()
+    try:
+        for chunk in recording.chunks(_RECORDING_CHUNK_BYTES):
+            hasher.update(chunk)
+    except OSError as exc:
+        raise ALKSimulateIngestionError("failed to read uploaded recording") from exc
+    digest = hasher.hexdigest()
     expected = (expected_sha256 or "").removeprefix("sha256:").lower()
     if expected and digest != expected:
         raise ALKSimulateIngestionError("recording sha256 did not match uploaded bytes")
@@ -410,11 +418,12 @@ def store_alk_recording(
             f"{_ALK_RECORDING_PREFIX}/{call_execution.id}/{kind}/{digest}.{ext}"
         )
         client = get_storage_client()
+        recording.seek(0)
         client.put_object(
             bucket_name=UPLOAD_BUCKET_NAME,
             object_name=object_key,
-            data=BytesIO(audio_bytes),
-            length=len(audio_bytes),
+            data=cast(BinaryIO, recording),
+            length=size,
             content_type=content_type,
         )
         recording_url = get_object_url(UPLOAD_BUCKET_NAME, object_key)
