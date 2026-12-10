@@ -1542,7 +1542,7 @@ class TestUserApi:
     def test_launch_options_say_what_would_refuse_the_launch(
         self, auth_client, environment, source_run
     ):
-        _fix_run(source_run)
+        active = _fix_run(source_run)
 
         options = auth_client.get(
             f"{BASE}/launch-options/",
@@ -1555,6 +1555,8 @@ class TestUserApi:
             409,
             "fix_run_active",
         )
+        assert launched.json()["fix_run_id"] == str(active.id)
+        assert launched.json()["environment_id"] == str(environment.id)
 
     @pytest.mark.parametrize(
         ("agent", "code"),
