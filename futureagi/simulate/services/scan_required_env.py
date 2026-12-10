@@ -21,7 +21,7 @@ from __future__ import annotations
 import ast
 import re
 import tarfile
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from typing import Any
@@ -30,9 +30,9 @@ from simulate.credential_validation import RUNNER_RESERVED_ENVIRONMENT
 from simulate.serializers.harness_job import CONNECTOR_ALIASES
 from simulate.services.harness_credential_probes import PROVIDER_PROBES
 from simulate.services.hosted_harness_gateway import (
-    _code_only,
-    _source_texts,
-    detect_source_credentials,
+    code_only,
+    source_credentials_from_texts,
+    source_texts,
 )
 
 _ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -334,6 +334,20 @@ _JS_SDK_SIGNALS: tuple[
 class _FolderSignals:
     direct_names: frozenset[str]
     sdk_specs: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...]
+    # Every env name the code reads in any way; None when the archive was unreadable.
+    read_names: frozenset[str] | None = None
+
+
+_EXAMPLE_DIRS = frozenset({"examples", "example", "samples", "sample", "demo", "demos"})
+_PYTHON_ANY_ENV_READ_RE = re.compile(
+    r"""\b(?:environ\s*\[|environ\.get\s*\(|getenv\s*\()\s*["']([A-Za-z_][A-Za-z0-9_]*)["']"""
+)
+
+
+def is_user_env_name(name: str) -> bool:
+    """Whether ``name`` is a value the user supplies: not the runner's own, not a
+    credential file alias."""
+    return _is_user_env_name(name)
 
 
 def _is_user_env_name(name: str, *, allow_file_name: bool = False) -> bool:
@@ -773,7 +787,7 @@ def _condition_guarded_subscripts(
 
 
 def _python_strict_fallback(text: str) -> set[str]:
-    code = _code_only("source.py", text)
+    code = code_only("source.py", text)
     return {
         match.group(1)
         for match in _PYTHON_STRICT_ENV_FALLBACK_RE.finditer(code)
@@ -1053,7 +1067,7 @@ def _script_sdk_signals(
 def _compose_strict_env_reads(name: str, text: str) -> set[str]:
     if name.lower() not in _COMPOSE_FILENAMES:
         return set()
-    code = _code_only(name, text)
+    code = code_only(name, text)
     return {
         match.group(1)
         for match in _COMPOSE_REQUIRED_RE.finditer(code)
@@ -1071,6 +1085,17 @@ def _is_test_member_path(member_name: str) -> bool:
         and filename.endswith(".py")
         or filename.endswith(_TEST_FILE_SUFFIXES)
     )
+
+
+def _python_env_read_names(text: str) -> set[str]:
+    return set(_PYTHON_ANY_ENV_READ_RE.findall(code_only("source.py", text)))
+
+
+def _script_env_read_names(code: str) -> set[str]:
+    return {
+        next((group for group in match.groups() if group), "")
+        for match in _JS_PROCESS_ENV_RE.finditer(code)
+    } - {""}
 
 
 def _python_signals(
@@ -1091,29 +1116,47 @@ def _python_signals(
     return strict | sdk_direct, specs
 
 
-def _collect_source_signals(
-    archive: bytes, subfolder: str | None
-) -> tuple[set[str], list[tuple[tuple[str, ...], tuple[str, ...]]]]:
+def _signals_from_texts(
+    texts: Iterable[tuple[str, str]],
+) -> tuple[set[str], list[tuple[tuple[str, ...], tuple[str, ...]]], set[str]]:
     direct: set[str] = set()
     specs: list[tuple[tuple[str, ...], tuple[str, ...]]] = []
-    try:
-        for name, text in _source_texts(archive, subfolder, skip=_is_test_member_path):
-            lower = name.lower()
-            if lower.endswith(".py"):
-                py_direct, py_specs = _python_signals(text)
-                direct.update(py_direct)
-                specs.extend(py_specs)
-            elif lower.endswith(_SCRIPT_SUFFIXES):
-                code = _code_only(name, text)
-                direct.update(_script_strict_env_reads(code))
-                specs.extend(_script_sdk_signals(code))
-            elif lower in _COMPOSE_FILENAMES:
-                direct.update(_compose_strict_env_reads(name, text))
-    except (tarfile.TarError, OSError, EOFError):
-        pass
-    return {name for name in direct if _is_user_env_name(name)}, list(
-        dict.fromkeys(specs)
+    read: set[str] = set()
+    for name, text in texts:
+        lower = name.lower()
+        if lower.endswith(".py"):
+            py_direct, py_specs = _python_signals(text)
+            direct.update(py_direct)
+            specs.extend(py_specs)
+            read.update(_python_env_read_names(text))
+        elif lower.endswith(_SCRIPT_SUFFIXES):
+            code = code_only(name, text)
+            direct.update(_script_strict_env_reads(code))
+            specs.extend(_script_sdk_signals(code))
+            read.update(_script_env_read_names(code))
+        elif lower in _COMPOSE_FILENAMES:
+            direct.update(_compose_strict_env_reads(name, text))
+    return (
+        {name for name in direct if _is_user_env_name(name)},
+        list(dict.fromkeys(specs)),
+        read,
     )
+
+
+def _read_source_texts(
+    archive: bytes,
+    subfolder: str | None,
+    skip: Callable[[str], bool] | None = None,
+) -> list[tuple[str, str]] | None:
+    """The agent's runtime files, read once; None when the archive is unreadable."""
+
+    def skipped(member: str) -> bool:
+        return _is_test_member_path(member) or (skip is not None and skip(member))
+
+    try:
+        return list(source_texts(archive, subfolder, skip=skipped))
+    except (tarfile.TarError, OSError, EOFError):
+        return None
 
 
 def _add_sdk_names(
@@ -1129,12 +1172,19 @@ def _add_sdk_names(
                 required.add(name)
 
 
-def _scan_folder_signals(archive: bytes, subfolder: str | None) -> _FolderSignals:
+def _scan_folder_signals(
+    archive: bytes,
+    subfolder: str | None,
+    skip: Callable[[str], bool] | None = None,
+) -> _FolderSignals:
     if not archive:
         return _FolderSignals(direct_names=frozenset(), sdk_specs=())
+    texts = _read_source_texts(archive, subfolder, skip)
+    if texts is None:
+        return _FolderSignals(direct_names=frozenset(), sdk_specs=())
 
-    detected_connectors, _required_files, _scanned = detect_source_credentials(
-        archive, subfolder=subfolder
+    detected_connectors, _required_files, _scanned = source_credentials_from_texts(
+        texts
     )
     direct = {
         alias
@@ -1142,11 +1192,50 @@ def _scan_folder_signals(archive: bytes, subfolder: str | None) -> _FolderSignal
         for alias in CONNECTOR_ALIASES.get(connector, ())
         if _is_user_env_name(alias)
     }
-    source_direct, specs = _collect_source_signals(archive, subfolder)
+    source_direct, specs, read = _signals_from_texts(texts)
     return _FolderSignals(
         direct_names=frozenset(direct | source_direct),
         sdk_specs=tuple(specs),
+        read_names=frozenset(read),
     )
+
+
+def _agent_scope_skip(
+    subfolder: str, entry: str, others: Sequence[tuple[str, str]]
+) -> Callable[[str], bool]:
+    """Skip files that belong to another scanned agent: its folder (unless that folder
+    holds this agent too), its entry file, and example or demo trees this agent is not
+    in."""
+
+    def norm(path: str) -> str:
+        return path.removeprefix("./").removeprefix("source/").strip("/")
+
+    own = norm(subfolder)
+    own_entry = norm(entry)
+    own_in_examples = any(part in _EXAMPLE_DIRS for part in own.split("/"))
+    foreign_folders: set[str] = set()
+    foreign_entries: set[str] = set()
+    for other_folder, other_entry in others:
+        folder = norm(other_folder)
+        if folder and folder != own and not own.startswith(f"{folder}/"):
+            foreign_folders.add(folder)
+        candidate = norm(other_entry)
+        if candidate and candidate != own_entry:
+            foreign_entries.add(candidate)
+            if folder and not candidate.startswith(f"{folder}/"):
+                foreign_entries.add(f"{folder}/{candidate}")
+
+    def skip(member: str) -> bool:
+        path = norm(member)
+        if path in foreign_entries:
+            return True
+        if any(path.startswith(f"{folder}/") for folder in foreign_folders):
+            return True
+        if own_in_examples:
+            return False
+        return any(part in _EXAMPLE_DIRS for part in path.split("/")[:-1])
+
+    return skip
 
 
 def detect_preflight_required_env_names(
@@ -1160,7 +1249,10 @@ def detect_preflight_required_env_names(
     ``BaseSettings``, SDK constructors, and model routers)."""
     if not archive:
         return []
-    required, specs = _collect_source_signals(archive, subfolder)
+    texts = _read_source_texts(archive, subfolder)
+    if texts is None:
+        return []
+    required, specs, _read = _signals_from_texts(texts)
     _add_sdk_names(required, specs, {str(name) for name in existing_names if name})
     return sorted(required)[:_MAX_ENV_NAMES]
 
@@ -1169,10 +1261,15 @@ def _resolve_required_names(
     signals: _FolderSignals, existing_names: AbstractSet[str]
 ) -> list[str]:
     required: set[str] = set(signals.direct_names)
+    # A provider key listed only in .env.example is not required; the code has to read
+    # it (nullably counts: a fallback chain) or use its SDK. An unreadable archive keeps
+    # the listed provider keys, there being nothing better to go on.
     known_in_existing = {
         name
         for name in existing_names
-        if name in LLM_PROVIDER_CREDENTIAL_NAMES and _is_user_env_name(name)
+        if name in LLM_PROVIDER_CREDENTIAL_NAMES
+        and _is_user_env_name(name)
+        and (signals.read_names is None or name in signals.read_names)
     }
     for group in _CREDENTIAL_ALIAS_GROUPS:
         present = [name for name in group if name in known_in_existing]
@@ -1204,11 +1301,15 @@ def enrich_scan_agents_required_env(
 ) -> list[dict[str, Any]]:
     """Attach ``required_env_names`` to each scanned agent and ensure every
     required name also appears in ``env_names`` (within the serializer cap)."""
-    by_folder: dict[str, _FolderSignals] = {}
+    by_scope: dict[tuple[str, str], _FolderSignals] = {}
     enriched: list[dict[str, Any]] = []
+    scopes = [
+        (str(agent.get("subfolder") or ""), str(agent.get("entry") or ""))
+        for agent in agents
+    ]
 
-    for agent in agents:
-        subfolder = str(agent.get("subfolder") or "")
+    for index, agent in enumerate(agents):
+        subfolder, entry = scopes[index]
         existing_list = [str(n) for n in (agent.get("env_names") or []) if n]
         existing_set = set(existing_list)
         preset_required = {
@@ -1217,10 +1318,13 @@ def enrich_scan_agents_required_env(
             if _is_user_env_name(str(n))
         }
 
-        signals = by_folder.get(subfolder)
+        signals = by_scope.get((subfolder, entry))
         if signals is None:
-            signals = _scan_folder_signals(archive, subfolder or None)
-            by_folder[subfolder] = signals
+            others = [scope for i, scope in enumerate(scopes) if i != index]
+            signals = _scan_folder_signals(
+                archive, subfolder or None, _agent_scope_skip(subfolder, entry, others)
+            )
+            by_scope[(subfolder, entry)] = signals
 
         required_set = preset_required | set(
             _resolve_required_names(signals, existing_set)

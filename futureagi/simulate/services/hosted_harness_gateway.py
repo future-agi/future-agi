@@ -2126,24 +2126,47 @@ def _source_texts(
                 return
 
 
+def source_texts(
+    archive: bytes,
+    subfolder: str | None,
+    *,
+    skip: Callable[[str], bool] | None = None,
+) -> Iterator[tuple[str, str]]:
+    """The runtime source files a scan reads, as (file name, text)."""
+    return _source_texts(archive, subfolder, skip=skip)
+
+
+def code_only(name: str, text: str) -> str:
+    """``text`` without its comments and docstrings, by file type."""
+    return _code_only(name, text)
+
+
+def source_credentials_from_texts(
+    texts: Iterable[tuple[str, str]],
+) -> tuple[list[str], list[str], int]:
+    """Voice connectors and required credential-file aliases read from ``texts``, and
+    how many files were read."""
+    found: set[str] = set()
+    required_files: set[str] = set()
+    scanned = 0
+    for name, text in texts:
+        scanned += 1
+        found |= _connectors_in(name, text)
+        code = _code_only(name, text)
+        if any(signature.search(code) for signature in _VERTEX_ADC_SIGNATURES):
+            required_files.add(TARGET_GOOGLE_ADC_ALIAS)
+    return sorted(found), sorted(required_files), scanned
+
+
 def detect_source_credentials(
     archive: bytes, *, subfolder: str | None = None
 ) -> tuple[list[str], list[str], int]:
     """Return voice connectors, required credential-file aliases, and files read,
     from the agent's folder and the files directly above it when ``subfolder`` is set."""
-    found: set[str] = set()
-    required_files: set[str] = set()
-    scanned = 0
     try:
-        for name, text in _source_texts(archive, subfolder):
-            scanned += 1
-            found |= _connectors_in(name, text)
-            code = _code_only(name, text)
-            if any(signature.search(code) for signature in _VERTEX_ADC_SIGNATURES):
-                required_files.add(TARGET_GOOGLE_ADC_ALIAS)
+        return source_credentials_from_texts(_source_texts(archive, subfolder))
     except (tarfile.TarError, OSError, EOFError):
-        return [], [], scanned
-    return sorted(found), sorted(required_files), scanned
+        return [], [], 0
 
 
 _API_KEY = r"([A-Z][A-Z0-9_]*_API_KEY)"
