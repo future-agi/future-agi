@@ -23,6 +23,7 @@ from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any, cast
 
 import structlog
@@ -294,7 +295,17 @@ def _require_caps(organization, target_key: str) -> None:
 
 
 def start_evaluation(
-    request, body: Mapping[str, Any], *, idempotency_key: str | None
+    body: Mapping[str, Any],
+    *,
+    organization,
+    workspace,
+    api_key,
+    started_by=None,
+    training_run=None,
+    auto_started: bool = False,
+    idempotency_key: str | None = None,
+    env_name: str | None = None,
+    request=None,
 ) -> tuple[RlEvaluation, bool]:
     """Start a blind test evaluation, or return the one this request repeats. ``body`` is the
     request serializer's validated data. Returns (evaluation, created)."""
@@ -307,7 +318,7 @@ def start_evaluation(
             422,
         )
     policy = body["policy"]
-    base_url, api_key = rl_runs._policy(policy)
+    base_url, policy_api_key = rl_runs._policy(policy)
     model = str(policy.get("model") or "").strip()
     if mode == POLICY_ONLY and not model:
         raise _refuse(
@@ -324,11 +335,23 @@ def start_evaluation(
             "agent_prompt_not_used",
             "agent_prompt is for policy_only; a hosted agent uses its own prompt.",
         )
-    env_name = body.get("env_name") or request.headers.get("X-Deployment")
+    resolved_env_name = env_name or body.get("env_name")
+    if resolved_env_name is None and request is not None:
+        resolved_env_name = request.headers.get("X-Deployment")
+    target_request = (
+        request
+        if request is not None
+        else SimpleNamespace(
+            organization=organization,
+            org_api_key=api_key,
+            user=started_by,
+            headers={},
+        )
+    )
     if mode == HOSTED_AGENT:
-        target = _hosted_target(request, env_name)
+        target = _hosted_target(target_request, resolved_env_name)
     else:
-        target = _policy_target(request, env_name)
+        target = _policy_target(target_request, resolved_env_name)
     if not target.test_keys:
         raise _refuse(
             "evaluation_no_test_tasks",
@@ -354,8 +377,10 @@ def start_evaluation(
 
     from simulate.services.harness_agent_versions import advisory_xact_lock
 
-    digest = _digest(body, target.target_key, getattr(target.workspace, "id", None))
-    key = getattr(request, "org_api_key", None)
+    effective_workspace = (
+        target.workspace if target.workspace is not None else workspace
+    )
+    digest = _digest(body, target.target_key, getattr(effective_workspace, "id", None))
     with transaction.atomic():
         # One lock per organization covers idempotency, dedupe and both caps.
         advisory_xact_lock(f"rl-test-eval-org:{target.organization.id}")
@@ -376,7 +401,7 @@ def start_evaluation(
         # (target_key, checkpoint_id) prevents double-exposing the test split across modes.
         existing = (
             rl_sessions.rl_scope(
-                request,
+                target_request,
                 evaluations.filter(
                     target_key=target.target_key,
                     checkpoint_id=body["checkpoint_id"],
@@ -393,11 +418,11 @@ def start_evaluation(
         secret = HostedHarnessSecret.no_workspace_objects.create(
             organization=target.organization,
             name=f"{rl_runs._POLICY_SECRET_PREFIX}{uuid.uuid4()}",
-            encrypted_value=api_key,
+            encrypted_value=policy_api_key,
         )
         evaluation = RlEvaluation.no_workspace_objects.create(
             organization=target.organization,
-            workspace=target.workspace,
+            workspace=effective_workspace,
             mode=mode,
             checkpoint_id=body["checkpoint_id"],
             env_name=target.env_name,
@@ -405,7 +430,10 @@ def start_evaluation(
             environment_release=target.environment_release,
             suite_release=target.suite_release,
             target_key=target.target_key,
-            api_key=key,
+            api_key=api_key,
+            started_by=started_by,
+            training_run=training_run,
+            auto_started=auto_started,
             policy_base_url=base_url,
             policy_model=model,
             policy_secret=secret.name,

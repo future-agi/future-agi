@@ -56,6 +56,7 @@ from simulate.views.rl_front_door import (
     SessionView,
     SplitsView,
     TasksView,
+    TrainingRunFinishView,
 )
 from simulate.views.run_test import (
     AddEvalConfigView,
@@ -421,6 +422,11 @@ urlpatterns = [
         _RL + r"evaluations/(?P<evaluation_id>[^/]+)/?$",
         RlEvaluationView.as_view(),
         name="rl-evaluation",
+    ),
+    re_path(
+        _RL + r"training_runs/finish/?$",
+        TrainingRunFinishView.as_view(),
+        name="rl-training-run-finish",
     ),
     re_path(
         _RL + r"runs/(?P<run_id>[^/]+)/episodes/?$",
