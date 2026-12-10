@@ -5,11 +5,12 @@ import { POLL } from '../../lib/state-probe';
 
 // Coverage this flow does not claim, and what covers it instead:
 // - Live sandbox execution of reference parity trajectories, mismatch fix
-//   resets, locked release sealing, and the lock refusal while a parity job is
+//   resets, and the lock refusal while a parity job is
 //   running (parity_check_in_progress; on Distributed the job never stays
 //   queued long enough for this flow to see it, and Standalone covers queued):
 //   futureagi/simulate/tests/test_public_benchmarks.py
 //   and frontend/src/sections/simulate/environments/benchmarks/__tests__/ImportBenchmarkFlow.test.jsx.
+// - Sealing a matched release on Distributed: SIM-E2E-097 in public-benchmark-lock.spec.ts.
 // - Locked benchmark workspace chrome, official score card, and upstream update
 //   banner: frontend/src/sections/simulate/environments/benchmarks/__tests__/BenchmarkWorkspaceAndRun.test.jsx.
 //
@@ -18,9 +19,10 @@ import { POLL } from '../../lib/state-probe';
 // - Distributed (default): worker-reading serves the simulation_runner queue
 //   against mock-daytona (e2e/stack/docker-compose.e2e.yml:186-215). The
 //   parity workflow starts on that queue (futureagi/simulate/temporal/client.py:653,
-//   futureagi/simulate/temporal/constants.py:36). mock-daytona serves only sandbox create/get/delete/proxy-url
-//   and toolbox files/bulk-upload, process/execute and files/bulk-download;
-//   every other route is a 404 (e2e/stack/mock-daytona/server.mjs:100-136). The
+//   futureagi/simulate/temporal/constants.py:36). mock-daytona serves process/session only for
+//   uploaded-bundle jobs and for bfcl-v3-simple@bfcl-v3.0 with
+//   [bfcl-simple-1, bfcl-simple-kf] (e2e/stack/mock-daytona/server.mjs:94-122,
+//   235-240). For this Retail import, the
 //   launch calls process.create_session (futureagi/simulate/services/
 //   hosted_harness_gateway.py:3802), which 404s, so the job fails with
 //   sandbox_launch_failed / "sandbox failed before the guest entrypoint
@@ -61,7 +63,7 @@ const IMPORT_BUTTON = 'Import benchmark';
 const DIALOG_TITLE = 'Import public benchmark';
 const SUBSET_WARNING =
   `${RETAIL_PRESET_LABEL} — scores are for this subset, not the full benchmark`;
-const PARITY_QUEUED_E2B = 'Queued for E2B sandbox…';
+const PARITY_QUEUED_E2B = 'Waiting for a sandbox…';
 
 // Distributed parity outcome, pinned from
 // futureagi/simulate/services/hosted_harness_gateway.py:4035-4041 (see header).
@@ -130,7 +132,7 @@ test(
       browserChecks: [
         'the catalog lists τ-bench · Retail, τ-bench · Airline, and τ²-bench, and Continue stays disabled until a benchmark is selected',
         'switching to Subset of tasks displays the explicit warning that scores are for this subset, not the full benchmark',
-        'Distributed: Step 3 shows "sandbox failed before the guest entrypoint started" with an enabled Retry check button and Continue to lock disabled, and Close dismisses the dialog',
+        'Distributed: Step 3 shows "sandbox failed before the guest entrypoint started" with an enabled Retry check button and Lock release disabled, and Close dismisses the dialog',
         'Standalone: Step 3 renders the queued E2B status indicator with Checking… disabled while Close remains enabled and dismisses the dialog',
       ],
       backendChecks: [
@@ -396,9 +398,8 @@ test(
       return;
     }
 
-    // Distributed: worker-reading launches the parity job on mock-daytona, which
-    // has no process/session route (server.mjs:136 answers 404), so the launch
-    // fails as sandbox_launch_failed (hosted_harness_gateway.py:4035-4041).
+    // Distributed: the Retail job does not match the BFCL fixture, so process/session
+    // returns 404 (server.mjs:255) and the launch fails as sandbox_launch_failed.
     const settled = await test.step('api: parity check settles as a sandbox launch failure', async () => {
       const seen: { body?: BenchmarkImportResponse } = {};
       await expect
@@ -438,7 +439,7 @@ test(
         failureAlert.getByRole('button', { name: 'Retry check', exact: true }),
       ).toBeEnabled({ timeout: UI_READY });
       await expect(
-        dialog.getByRole('button', { name: 'Continue to lock', exact: true }),
+        dialog.getByRole('button', { name: 'Lock release', exact: true }),
       ).toBeDisabled({ timeout: UI_READY });
 
       const closeBtn = dialog.getByRole('button', {

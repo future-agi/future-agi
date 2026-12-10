@@ -703,3 +703,23 @@ def test_lenient_audio_blocks_keep_junk_and_skip_empty_payloads():
     urls = ["data:audio/wav;base64,anVuaw==", "data:audio/wav;base64,"]
     blocks = _build_openai_media_blocks(urls, dict.fromkeys(urls, "audio"))
     assert [b["type"] for b in blocks] == ["input_audio"]
+
+
+def test_a_missing_required_input_names_what_the_mapping_supplied(evaluator):
+    """A mapping saved under another variable name ('transcript' for a
+    template that requires 'conversation') fails before any model call, and
+    the message says which keys were mapped, never their values."""
+    with pytest.raises(ValueError) as caught:
+        evaluator._evaluate(
+            False,
+            transcript="private call text",
+            few_shots=[],
+            required_keys=["conversation"],
+        )
+
+    message = str(caught.value)
+    assert message.startswith("Missing required input(s) for eval: conversation.")
+    assert "Mapped inputs: ['transcript']." in message
+    assert "variable mapping" in message
+    assert "private call text" not in message
+    assert "few_shots" not in message

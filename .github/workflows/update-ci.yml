@@ -23,7 +23,8 @@ name: Update CI
 on:
   # Pull requests start this workflow on dev's path list, the push list without
   # api_contracts/host-update/** (a push to dev still covers that path). The
-  # `changes` job then selects jobs with UPDATE_CI_PATHS in .github/scripts/ci_scope.py.
+  # `changes` job then selects the ordinary jobs with UPDATE_CI_PR_PATHS in
+  # .github/scripts/ci_scope.py: only the files those jobs read.
   # A draft's runs skip the unit, e2e and backup jobs (their own draft
   # condition) and the Real rehearsals (the changes job's decision, unless the
   # update-rehearsal label is set); ready_for_review starts the full run.
@@ -135,11 +136,8 @@ on:
       - "futureagi/scripts/property_catalog_oss/**"
       - "futureagi/tracer/services/clickhouse/v2/observed_catalog/**"
       - ".gitattributes"
-  # No path filter. With the repository variable MERGE_GROUP_SCOPE set to "on",
-  # the changes job runs the ordinary jobs only when the group lands an
-  # UPDATE_CI_PATHS file or anything under .github/ (ci_scope.py), and runs
-  # them all when it cannot tell. Any other value runs them all.
-  merge_group:
+  # No merge_group trigger: Update CI is not a required check, so a merge group
+  # run gates nothing. The pull request and the push to dev run the same jobs.
   workflow_dispatch:
     inputs:
       upgrade_source:
@@ -168,16 +166,15 @@ concurrency:
 
 jobs:
   # The complete diff selects ordinary jobs; Real rehearsals have a separate
-  # label/tooling/boot-input decision and never gate a merge group.
+  # label/tooling/boot-input decision.
   changes:
     if: ${{ !((github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) || (github.event.action == 'labeled' && github.event.label.name != 'update-rehearsal')) }}
     name: Update-relevant changes
     runs-on: ubuntu-24.04
     # Pull requests spend this on the checkout, the planner and the proof check
-    # below (bounded to 4 minutes on its own). Merge groups spend it on a
-    # full-history checkout, the landed-base step (bounded to 3 minutes) and
-    # the planner. Neither budget has been measured against run history yet.
-    # A timeout fails this job, and every ordinary job then runs.
+    # below (bounded to 4 minutes on its own). This budget has not been
+    # measured against run history yet. A timeout fails this job, and every
+    # ordinary job then runs.
     timeout-minutes: 10
     permissions:
       # Other runs, their jobs and artifacts, for the proof check.
@@ -201,44 +198,11 @@ jobs:
           sparse-checkout: |
             .github/scripts
             scripts
-      - name: Resolve the landed base of a merge group
-        # merge_group.base_sha is the entry ahead in the queue, which has not
-        # landed, and a passing group lands it too. With MERGE_GROUP_SCOPE on,
-        # the planner selects the ordinary jobs from what the group lands since
-        # this base (the same resolution as api-contracts.yml). Any failure or
-        # timeout here leaves the base empty, and the planner then runs every
-        # ordinary job.
-        id: landed
-        if: github.event_name == 'merge_group'
-        continue-on-error: true
-        timeout-minutes: 3
-        uses: actions/github-script@v7
-        with:
-          retries: 3
-          result-encoding: string
-          script: |
-            const { head_sha, base_ref } = context.payload.merge_group;
-            const branchPrefix = 'refs/heads/';
-            if (!base_ref?.startsWith(branchPrefix) || base_ref === branchPrefix) {
-              throw new Error(`Invalid merge group target ref: ${base_ref}`);
-            }
-            const branch = base_ref.slice(branchPrefix.length);
-            const { data: comparison } = await github.request('GET /repos/{owner}/{repo}/compare/{basehead}', {
-              ...context.repo, basehead: `${branch}...${head_sha}`,
-            });
-            const landedBase = comparison.merge_base_commit?.sha;
-            if (!landedBase) throw new Error('Cannot resolve landed base for merge group');
-            if (landedBase === head_sha) throw new Error('Empty merge group: head already landed on target branch');
-            return landedBase;
       - name: Plan from the event base and complete candidate diff
         id: filter
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
-          # Read for merge groups only; empty there runs every ordinary job.
-          LANDED_BASE_SHA: ${{ steps.landed.outputs.result }}
-          # The planner reads the landed base only when this is exactly "on".
-          MERGE_GROUP_SCOPE: ${{ vars.MERGE_GROUP_SCOPE }}
           CI_SCOPE_MODE: ${{ vars.CI_SCOPE_MODE }}
           STANDALONE_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'e2e-standalone') }}
         # Bootstrap is workflow policy; never execute a candidate loader.
@@ -355,13 +319,14 @@ jobs:
           PROVEN: ${{ steps.proven.outputs.proven == 'true' }}
           PROVEN_RUN: ${{ steps.proven.outputs.proven_run }}
           DRAFT: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
+          # A batch-train rollup, as admin-pr-approval.yml knows one: the train
+          # App authored it, on a branch only that App may write.
+          ROLLUP: ${{ github.event_name == 'pull_request' && github.event.pull_request.user.type == 'Bot' && github.event.pull_request.user.login == 'futureagi-devflow-train[bot]' && startsWith(github.head_ref, 'chore/devflow-train-') }}
         run: |
           # The candidate does not decide whether its own Real rehearsals run.
           if [[ $(git ls-tree "$POLICY" -- scripts/update-rehearsal-decision.sh) ]]; then
             git show "$POLICY:scripts/update-rehearsal-decision.sh" > "$RUNNER_TEMP/rehearse.sh"
             bash "$RUNNER_TEMP/rehearse.sh" >> "$GITHUB_OUTPUT"
-          elif [[ $EVENT_NAME == merge_group ]]; then
-            printf 'upgrade=false\nabc=false\n' >> "$GITHUB_OUTPUT"
           else
             printf 'upgrade=true\nabc=true\n' >> "$GITHUB_OUTPUT"
           fi
@@ -441,7 +406,9 @@ jobs:
         with:
           # Daemon-free historical-input regressions read tag deployment/chart
           # data through git archive; they never execute that historical code.
+          # Blobless: full history and tags, old file contents fetched on read.
           fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -587,7 +554,7 @@ jobs:
   automatic-upgrade:
     name: Real automatic latest-stable to PR and cold restore (${{ matrix.scenario }})
     needs: changes
-    if: ${{ !cancelled() && !((github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) || (github.event.action == 'labeled' && github.event.label.name != 'update-rehearsal')) && (needs.changes.outputs.upgrade == 'true' || (needs.changes.result != 'success' && github.event_name != 'merge_group' && github.event_name != 'pull_request' && (github.event_name != 'push' || github.ref == 'refs/heads/dev'))) }}
+    if: ${{ !cancelled() && !((github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) || (github.event.action == 'labeled' && github.event.label.name != 'update-rehearsal')) && (needs.changes.outputs.upgrade == 'true' || (needs.changes.result != 'success' && github.event_name != 'pull_request' && (github.event_name != 'push' || github.ref == 'refs/heads/dev'))) }}
     # One leg per scenario, each on its own runner. Each leg builds the PR
     # images, makes its own test keys and qualifies on its own; nothing is
     # shared between legs (no artifact, cache or needs).
@@ -969,7 +936,7 @@ jobs:
   automatic-a-b-c:
     name: Real one-opt-in v1.53.0 to v1.54.0 to v1.55.0
     needs: changes
-    if: ${{ !cancelled() && !((github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) || (github.event.action == 'labeled' && github.event.label.name != 'update-rehearsal')) && (needs.changes.outputs.abc == 'true' || (needs.changes.result != 'success' && github.event_name != 'merge_group' && github.event_name != 'pull_request' && (github.event_name != 'push' || github.ref == 'refs/heads/dev'))) }}
+    if: ${{ !cancelled() && !((github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) || (github.event.action == 'labeled' && github.event.label.name != 'update-rehearsal')) && (needs.changes.outputs.abc == 'true' || (needs.changes.result != 'success' && github.event_name != 'pull_request' && (github.event_name != 'push' || github.ref == 'refs/heads/dev'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 355
     permissions:

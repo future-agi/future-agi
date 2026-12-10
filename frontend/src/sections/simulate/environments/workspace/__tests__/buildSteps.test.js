@@ -44,6 +44,20 @@ describe("stepOfStage", () => {
 });
 
 describe("stoppedStep", () => {
+  it("shows the field-specific reason when reading the job failed", () => {
+    const failure = {
+      code: "reading_job_invalid",
+      stage: "understanding_agent",
+      person_message: "Check the LiveKit agent name and prompt (agent: value_error).",
+    };
+    const status = { stage: "failed", failure };
+    // With an approved design the stop lands on the environment step, where
+    // only the field-specific branch shows the person message.
+    expect(
+      stopSentence(status, stoppedStep(status, { designApproved: true })),
+    ).toBe(failure.person_message);
+  });
+
   it("names the stage a failure records", () => {
     const step = stoppedStep({
       stage: "failed",
@@ -73,6 +87,19 @@ describe("buildStartTime", () => {
         { events, approvedAt },
       ),
     ).toBe(attempt);
+  });
+
+  it("times a later attempt from its own start, and not while it queues", () => {
+    const retry = { attempt: 2, attempt_started_at: attempt };
+    expect(
+      buildStartTime(
+        { ...retry, stage: "generating_environment" },
+        { events, approvedAt },
+      ),
+    ).toBe(attempt);
+    expect(
+      buildStartTime({ ...retry, stage: "queued" }, { events, approvedAt }),
+    ).toBeNull();
   });
 
   it("ignores the attempt while queued, when it can still be the last one", () => {

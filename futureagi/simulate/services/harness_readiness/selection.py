@@ -39,6 +39,7 @@ from simulate.services.harness_readiness.catalogue import (
 )
 from simulate.services.harness_readiness.evidence import (
     Evidence,
+    contract_of,
     pair_bundle,
     read_evidence,
 )
@@ -69,9 +70,13 @@ from simulate.services.harness_scenario_needs import (
     case_needs,
 )
 from simulate.services.harness_starting_records import scenario_token
+from simulate.services.harness_tool_reach import door_reach
 from simulate.services.harness_versioning import validation
 from simulate.services.harness_versioning.read import version_refs
-from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness import (
+    WORKER_ONLY_UNGRADABLE_MESSAGE,
+    HostedHarnessError,
+)
 
 Bucket = Literal["eligible", "blocked", "stale", "untested"]
 BUCKETS: tuple[Bucket, ...] = ("eligible", "blocked", "stale", "untested")
@@ -858,7 +863,11 @@ def _place_all(
                 {
                     "key": one.key,
                     "code": "scenario_ungradable",
-                    "reason": UNGRADABLE_REASON,
+                    "reason": (
+                        WORKER_ONLY_UNGRADABLE_MESSAGE
+                        if one.worker_only
+                        else UNGRADABLE_REASON
+                    ),
                 }
             )
         else:
@@ -884,8 +893,9 @@ def _place_all(
     # A certificate made before the check recorded it, or one that did not run it, reports nothing.
     judge_failed = evidence.checks.get("judge_reachable") == "failed"
     by_id = {row["id"]: row for row in rows}
-    voice = _voice(pairing)
-    reach = _door_reach(pairing)
+    contract = contract_of(pairing)
+    voice = _voice(pairing, contract=contract)
+    reach = _door_reach(pairing, contract=contract)
     many = len(kept) > 1 or trials > 1
     holds = case_holds(pairing, evidence)
     bypassed = frozenset(bypassed_workers(workers))
@@ -950,41 +960,13 @@ def _dropped_tokens(bundle: HarnessAssembledBundle | None) -> frozenset[str]:
     )
 
 
-def _door_reach(pairing: Pairing) -> dict[str, bool]:
+def _door_reach(
+    pairing: Pairing, *, contract: Mapping[str, Any] | None = None
+) -> dict[str, bool]:
     """Whether the world's door stands in front of each contract tool, by tool name and by the world action a fault
-    names: a tools-service tool is behind the tool proxy, a Python agent's module-level callable or method behind
-    the door in its own process; anything else runs where no door stands. Empty when the contract names no
-    entrypoints (nothing to tell, nothing held back). A tool the build found out of the door's reach says so
-    (`door_unreached`). The same rule as the actors' `harness_actors.door_reach`."""
-    contract = (pairing.environment_version.documents or {}).get("contract")
-    contract = contract if isinstance(contract, Mapping) else {}
-    raw_runtime = contract.get("runtime")
-    runtime: Mapping = raw_runtime if isinstance(raw_runtime, Mapping) else {}
-    python = str(runtime.get("language") or "python").strip().lower() in (
-        "",
-        "python",
-        "py",
-    )
-    reach: dict[str, bool] = {}
-    for entry in contract.get("tool_entrypoints") or []:
-        if not isinstance(entry, Mapping) or not entry.get("tool"):
-            continue
-        mode = str(entry.get("mode") or "")
-        route = str(entry.get("endpoint") or "").strip("/")
-        reachable = bool(
-            (mode == "service" and route)
-            or (
-                python
-                and mode in ("import", "construct")
-                and entry.get("module")
-                and entry.get("callable")
-                and not entry.get("door_unreached")
-            )
-        )
-        reach[str(entry["tool"])] = reachable
-        if route:
-            reach[route.replace("/", ".")] = reachable
-    return reach
+    names."""
+    resolved = contract_of(pairing) if contract is None else contract
+    return door_reach(resolved, include_routes=True)
 
 
 def _needs_a_missing_door(case: CaseNeeds, reach: Mapping[str, bool]) -> bool:
@@ -997,9 +979,9 @@ def _needs_a_missing_door(case: CaseNeeds, reach: Mapping[str, bool]) -> bool:
     return any(reach.get(action) is False for action in case.door if action != ACTING)
 
 
-def _voice(pairing: Pairing) -> bool:
-    contract = (pairing.environment_version.documents or {}).get("contract")
-    modality = contract.get("modality") if isinstance(contract, Mapping) else None
+def _voice(pairing: Pairing, *, contract: Mapping[str, Any] | None = None) -> bool:
+    resolved = contract_of(pairing) if contract is None else contract
+    modality = resolved.get("modality") if isinstance(resolved, Mapping) else None
     return str(modality or "").lower() == "voice"
 
 
