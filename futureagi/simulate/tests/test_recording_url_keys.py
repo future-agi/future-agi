@@ -97,3 +97,29 @@ def test_a_recording_held_as_a_key_is_withheld_in_recording_only_mode():
     served = withhold_span_payload(dict(payload))
     assert served["recording_files"] is None
     assert served["status"] == "ended"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # A number longer than the reader takes.
+        '{"https\\u003a//x.test/a":1,"n":' + "9" * 5000 + "}",
+        # Nesting deeper than the reader takes.
+        '{"a":' * 50000 + '"https\\u003a//x.test/a"' + "}" * 50000,
+    ],
+    ids=["long-number", "deep-nesting"],
+)
+def test_without_urls_serves_unreadable_json_text_with_an_escape_empty(text):
+    served = without_urls(text)
+
+    assert "x.test" not in served
+    assert served == ""
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["{not json at all", "a path like C:\\temp\\file, no URL", "plain words"],
+    ids=["unreadable-no-escape", "escape-not-json", "plain"],
+)
+def test_without_urls_keeps_text_holding_no_url(text):
+    assert without_urls(text) == text

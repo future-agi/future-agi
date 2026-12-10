@@ -1205,7 +1205,10 @@ def _text_without_urls(text: str, depth: int) -> str:
     try:
         parsed = json.loads(raw)
     except (ValueError, RecursionError):
-        return _blank_url_text(text)
+        # Text that looks like JSON but cannot be read (a number too long to
+        # read, or nesting too deep) may spell a URL with JSON escapes that
+        # only reading would decode: served empty where it holds any escape.
+        return "" if "\\" in raw else _blank_url_text(text)
     scrubbed, changed = _container_without_urls(parsed, depth + 1)
     # A duplicate key can discard a URL that was present in the source text,
     # spelt plainly or with JSON escapes, so such text is written back.
