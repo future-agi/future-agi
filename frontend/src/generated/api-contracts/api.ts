@@ -115686,7 +115686,14 @@ export const getTracerObservationSpanUpdateTagsUrl = () => {
 };
 
 /**
- * Update tags for an observation span.
+ * ``tags`` is a list of strings or ``{name, color}`` objects, checked by
+``normalize_tag_items`` (the trace tags endpoint applies the same rule)
+and stored as validated.
+
+The saved-tags table is written for any span that exists, with or
+without a Postgres row, and is written first so a failed write leaves
+Postgres untouched. A Postgres row is kept in step.
+ * @summary Update tags for a span of one of the caller's projects.
  */
 export const tracerObservationSpanUpdateTags = async (
   observationSpanApi: NonReadonly<ObservationSpanApi>,
@@ -122462,7 +122469,10 @@ export const getTracerTraceUpdateTagsUrl = (id: string) => {
 };
 
 /**
- * Update tags for a trace.
+ * The saved-tags table is written for any trace that exists, with or
+without a Postgres row, and is written first so a failed write leaves
+Postgres untouched. A Postgres row is kept in step.
+ * @summary Update tags for a trace of one of the caller's projects.
  */
 export const tracerTraceUpdateTags = async (
   id: string,

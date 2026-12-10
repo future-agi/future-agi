@@ -51,6 +51,7 @@ from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.base_viewset import BaseModelViewSetMixin
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.serializer_fields import StringOrObjectField
 from tracer.models.custom_eval_config import CustomEvalConfig, EvalOutputType
 from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.project import Project, ProjectSourceChoices
@@ -161,6 +162,15 @@ from tracer.services.clickhouse.v2.query_builders.agent_graph import (
     AgentGraphQueryBuilderV2,
 )
 from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+from tracer.services.clickhouse.v2.saved_tags_writer import (
+    ENTITY_TRACE,
+    MAX_TAGS,
+    InvalidTagsError,
+    SavedTagsError,
+    normalize_tag_items,
+    trace_project_in_scope,
+    write_saved_tags,
+)
 from tracer.services.clickhouse.v2.span_reader import merge_span_attributes
 from tracer.services.clickhouse.v2.span_selectors import (
     bound_observe_list_value,
@@ -656,8 +666,37 @@ class TraceNavigationReadUnavailable(RuntimeError):
         super().__init__(code)
 
 
+class TagItemsField(serializers.ListField):
+    """Tag items, each a name string or a {name, color} object.
+
+    drf-yasg drops a child's swagger_schema_fields, so the array schema is set
+    here; the generated contract then accepts both item shapes, as the API does.
+    """
+
+    child = StringOrObjectField()
+
+    class Meta:
+        swagger_schema_fields = {
+            "type": "array",
+            "maxItems": MAX_TAGS,
+            "items": {
+                "type": "object",
+                "x-string-or-object": True,
+                "description": "A tag name, or a {name, color} object.",
+            },
+        }
+
+
 class TraceTagsUpdateSerializer(serializers.Serializer):
-    tags = serializers.ListField(child=serializers.CharField(), allow_empty=True)
+    # Each tag is a string or a {name, color} object, checked by
+    # normalize_tag_items, the rule the span tags endpoint applies too.
+    tags = TagItemsField(allow_empty=True)
+
+    def validate_tags(self, value: list[Any]) -> list[str | dict[str, str]]:
+        try:
+            return normalize_tag_items(value)
+        except InvalidTagsError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
 
 
 def _sanitize_nonfinite_floats(value):
@@ -1170,6 +1209,21 @@ def _build_agent_graph_pg(project_id, filters, builder):
 
 def _get_request_organization(request):
     return getattr(request, "organization", None)
+
+
+def _collector_trace_project(request, trace_id: Any) -> Project | None:
+    """The caller's project that holds ``trace_id`` in ClickHouse, for a trace
+    with no Postgres row; ``None`` when no project the caller can write holds it
+    or the id is not a UUID."""
+    try:
+        parsed = UUID(str(trace_id))
+    except ValueError:
+        return None
+    projects = _project_queryset_for_request(request)
+    project_id = trace_project_in_scope(
+        str(parsed), projects.values_list("id", flat=True)
+    )
+    return projects.filter(id=project_id).first() if project_id else None
 
 
 def _has_voice_conversation_roots(
@@ -2851,16 +2905,46 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
     @validated_request(request_serializer=TraceTagsUpdateSerializer)
     @action(detail=True, methods=["patch"], url_path="tags")
     def update_tags(self, request, *args, **kwargs):
-        """Update tags for a trace."""
+        """Update tags for a trace of one of the caller's projects.
+
+        The saved-tags table is written for any trace that exists, with or
+        without a Postgres row, and is written first so a failed write leaves
+        Postgres untouched. A Postgres row is kept in step.
+        """
         try:
             trace_id = kwargs.get("pk")
-            trace = self.get_queryset().using("default").get(id=trace_id)
             tags = request.validated_data["tags"]
-            trace.tags = tags
-            trace.save(update_fields=["tags", "updated_at"])
-            return self._gm.success_response({"id": str(trace.id), "tags": trace.tags})
-        except Trace.DoesNotExist:
-            return self._gm.bad_request("Trace not found")
+            trace = (
+                self.get_queryset()
+                .using("default")
+                .select_related("project")
+                .filter(id=trace_id)
+                .first()
+            )
+            project = (
+                trace.project
+                if trace is not None
+                else _collector_trace_project(request, trace_id)
+            )
+            if project is None:
+                return self._gm.bad_request("Trace not found")
+            entity_id = str(trace.id) if trace is not None else str(UUID(str(trace_id)))
+            write_saved_tags(
+                project_id=project.id,
+                entity_type=ENTITY_TRACE,
+                entity_id=entity_id,
+                tags=tags,
+                organization_id=project.organization_id,
+                workspace_id=project.workspace_id,
+                updated_by=getattr(request.user, "id", None),
+            )
+            if trace is not None:
+                trace.tags = tags
+                trace.save(update_fields=["tags", "updated_at"])
+            return self._gm.success_response({"id": entity_id, "tags": tags})
+        except SavedTagsError:
+            logger.exception("Error saving trace tags")
+            return self._gm.internal_server_error_response("Error updating tags")
         except Exception as e:
             logger.exception(f"Error updating trace tags: {e}")
             return self._gm.bad_request("Error updating tags")

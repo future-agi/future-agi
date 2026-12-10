@@ -1971,6 +1971,18 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "_touched_survivor_map_subquery": _SURVIVOR_MAP,
         "latest_physical_span_rows_sql": _SESSION_OR_USER,
     },
+    "tracer.services.clickhouse.v2.saved_tags_writer": {
+        "span_project_in_scope": filed(
+            PROJECT_SET,
+            why=(
+                "tenancy lookup of the span tags endpoint for a span with no "
+                "Postgres row: the project, among the project ids the view took "
+                "from Project.no_workspace_objects in the caller's organization "
+                "and workspace, that holds the span id it is given; an empty set "
+                "reads nothing"
+            ),
+        ),
+    },
     "tracer.services.clickhouse.v2.span_reader": {
         "CHSpanReader._roots_resolved": filed(
             BY_ID_ALONE,
