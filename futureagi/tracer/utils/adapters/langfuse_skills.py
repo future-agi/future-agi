@@ -87,7 +87,7 @@ def normalize_langfuse_skills(attributes: dict) -> dict:
             status = "invalid"
         if status != "retained":
             del kept[NATIVE_AVAILABILITY]
-    result = {"fi.external.langfuse.skills_status": status}
+    result: dict = {"fi.external.langfuse.skills_status": status}
     if kept:
         result[LANGFUSE_SKILLS] = kept
     return result
