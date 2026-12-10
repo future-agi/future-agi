@@ -4,6 +4,7 @@ from datetime import timedelta
 from uuid import UUID, uuid4
 
 import pytest
+from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.utils import timezone
 
@@ -14,6 +15,7 @@ from model_hub.services.skills_hub.authoring_foundation import (
     save_owned_draft,
     start_selected_draft,
 )
+from model_hub.services.skills_hub.drafts import save_draft
 from model_hub.services.skills_hub.errors import SkillsHubError
 from model_hub.services.skills_hub.r3.draft_recovery import (
     CHECKPOINTS_FULL_MESSAGE,
@@ -300,6 +302,19 @@ def owned_save(principal, skill, files, note=""):
     )
 
 
+def legacy_save(principal, skill, files, note=""):
+    """The older draft save route, which takes the same deletion checkpoint."""
+    draft = skill.drafts.get(user_id=principal.user_id)
+    return save_draft(
+        skill=skill,
+        user=get_user_model().objects.get(pk=principal.user_id),
+        files=files,
+        note=note,
+        base_version=draft.base_version,
+        revision=draft.revision,
+    )
+
+
 def stored(rows):
     return {
         row.pk: (row.payload, row.expires_at)
@@ -537,7 +552,7 @@ def test_thirty_day_expiry_is_unchanged(principal, hub_skill):
     assert purge_expired_checkpoints() == 1
 
 
-def explicit_deletion_then_save(principal, skill, draft):
+def explicit_deletion_then_save(principal, skill, draft, save=None):
     """The editor's deleteFile path: explicit checkpoint, then the owned save."""
     checkpoint = checkpoint_draft(
         principal=principal,
@@ -549,6 +564,8 @@ def explicit_deletion_then_save(principal, skill, draft):
         suspend=False,
         idempotency_key=uuid4(),
     )
+    if save is not None:
+        return checkpoint, save(principal, skill, draft.files[:1])
     saved = save_owned_draft(
         principal=principal,
         resource_id=skill.pk,
@@ -561,12 +578,13 @@ def explicit_deletion_then_save(principal, skill, draft):
     return checkpoint, saved
 
 
+@pytest.mark.parametrize("save", [owned_save, legacy_save], ids=["owned", "legacy"])
 def test_explicit_deletion_checkpoint_is_not_duplicated_by_the_save(
-    principal, hub_skill, make_skill_files
+    save, principal, hub_skill, make_skill_files
 ):
     filled = fill_checkpoints(principal, hub_skill, ["deletion"] * 19)
     draft = draft_with_extra_file(principal, hub_skill, make_skill_files)
-    checkpoint, _ = explicit_deletion_then_save(principal, hub_skill, draft)
+    checkpoint, _ = explicit_deletion_then_save(principal, hub_skill, draft, save)
     assert not HubSkillDraftCheckpoint.objects.filter(payload__isnull=True).exists()
     assert live_checkpoints().count() == 20
     created = HubSkillDraftCheckpoint.objects.exclude(
@@ -575,8 +593,9 @@ def test_explicit_deletion_checkpoint_is_not_duplicated_by_the_save(
     assert str(created.pk) == checkpoint["checkpoint"]["id"]
 
 
+@pytest.mark.parametrize("save", [owned_save, legacy_save], ids=["owned", "legacy"])
 def test_reused_checkpoint_keeps_the_full_recovery_window(
-    principal, hub_skill, make_skill_files
+    save, principal, hub_skill, make_skill_files
 ):
     draft = draft_with_extra_file(principal, hub_skill, make_skill_files)
     explicit = take_checkpoint(principal, hub_skill, reason="deletion")
@@ -585,7 +604,7 @@ def test_reused_checkpoint_keeps_the_full_recovery_window(
         expires_at=timezone.now() + timedelta(days=1)
     )
     started = timezone.now()
-    owned_save(principal, hub_skill, draft.files[:1])
+    save(principal, hub_skill, draft.files[:1])
     finished = timezone.now()
     reused = HubSkillDraftCheckpoint.objects.get()
     assert reused.pk == explicit.pk
