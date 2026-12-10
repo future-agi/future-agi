@@ -1761,14 +1761,15 @@ def _with_marks(attributes, marks):
 
 
 class _ServedScore:
-    """A score as an export serves it beside a gated item: its value and notes
-    as given (:meth:`SourceRecordingGate.served_scores`), every other field
-    read from the score itself."""
+    """A score as an export serves it beside a gated item: its value, notes
+    and earlier values as given (:meth:`SourceRecordingGate.served_scores`),
+    every other field read from the score itself."""
 
-    def __init__(self, score, value, notes):
+    def __init__(self, score, value, notes, value_history):
         self._score = score
         self.value = value
         self.notes = notes
+        self.value_history = value_history
 
     def __getattr__(self, name):
         return getattr(self._score, name)
@@ -1879,8 +1880,17 @@ class SourceRecordingGate:
             return scores
         served = []
         for score in scores:
-            text = self.served_text(item, {"value": score.value, "notes": score.notes})
-            served.append(_ServedScore(score, text["value"], text["notes"]))
+            text = self.served_text(
+                item,
+                {
+                    "value": score.value,
+                    "notes": score.notes,
+                    "value_history": getattr(score, "value_history", None),
+                },
+            )
+            served.append(
+                _ServedScore(score, text["value"], text["notes"], text["value_history"])
+            )
         return served
 
     def listed_preview(self, item, preview, ch_cache=None):
