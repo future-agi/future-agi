@@ -588,7 +588,7 @@ async def _replay(history: WorkflowHistory) -> None:
 
 
 _CURRENT_HISTORIES: dict[str, dict[str, Any]] = {
-    "M24-verified-read-with-enrichment": {
+    "verified-read-with-enrichment": {
         "main": _answer(success=True, **SPOKEN),
         "prepare": {"enable_tool_evaluation": True, "client_uses_own_provider": True},
         "status": "completed",
@@ -610,7 +610,7 @@ _CURRENT_HISTORIES: dict[str, dict[str, Any]] = {
             "signal_call_completed",
         ],
     },
-    "M25-read-failed-storage-path": {
+    "read-failed-storage-path": {
         "main": _unavailable,
         "status": "failed",
         "markers": ADMITTED
@@ -628,7 +628,7 @@ _CURRENT_HISTORIES: dict[str, dict[str, Any]] = {
             "signal_call_completed",
         ],
     },
-    "M26-read-timeout-generic-failure": {
+    "read-timeout-generic-failure": {
         "main": _hangs,
         "memo": {"short_read": True},
         "status": "failed",
@@ -641,7 +641,7 @@ _CURRENT_HISTORIES: dict[str, dict[str, Any]] = {
             "signal_call_completed",
         ],
     },
-    "M27-zero-monitor-no-transcript": {
+    "zero-monitor-no-transcript": {
         "main": _answer(success=True, message_count=0),
         "monitor": {"duration_seconds": 0},
         "status": "completed",
@@ -655,7 +655,7 @@ _CURRENT_HISTORIES: dict[str, dict[str, Any]] = {
             "signal_call_completed",
         ],
     },
-    "M50-monitoring-failed": {
+    "monitoring-failed": {
         "main": _answer(success=True, **SPOKEN),
         "monitor": {"success": False, "error": "Monitoring timeout after 14400s"},
         "status": "failed",
@@ -690,7 +690,7 @@ async def test_current_history_replays_without_a_new_marker(
     _assert_markers(history, scenario["markers"])
     scheduled = _scheduled(history)
     if scenario["after_read"] is None:
-        # M50: monitoring failed; no deduct, the failure cleanup read only.
+        # Monitoring failed: no deduct, the failure cleanup read only.
         assert "deduct_call_cost" not in scheduled
         assert scheduled.count("fetch_and_persist_call_result") == 1
     else:
@@ -710,7 +710,7 @@ def _scheduled_attributes(history: WorkflowHistory, name: str) -> list[Any]:
 @pytest.mark.integration
 @pytest.mark.requires_ee
 @pytest.mark.asyncio
-async def test_m30_recorded_inputs_and_options_do_not_affect_replay(
+async def test_recorded_inputs_and_options_do_not_affect_replay(
     temporal_test_server_options: dict[str, str],
 ) -> None:
     async with await WorkflowEnvironment.start_time_skipping(
@@ -783,7 +783,7 @@ TOOL_EVAL = {
         ),
     ],
 )
-async def test_m28_new_histories_replay(
+async def test_new_histories_replay(
     temporal_test_server_options: dict[str, str],
     main: Answer,
     status: str,
@@ -822,7 +822,7 @@ async def test_m28_new_histories_replay(
     [(VERIFIED, "completed"), (_answer(success=True, **SPOKEN), "failed")],
     ids=["verified", "unverified"],
 )
-async def test_m29_run_in_flight_takes_the_new_path_after_its_read(
+async def test_run_in_flight_takes_the_new_path_after_its_read(
     temporal_test_server_options: dict[str, str], main: Answer, status: str
 ) -> None:
     reading = asyncio.Event()
@@ -907,7 +907,7 @@ async def test_m29_run_in_flight_takes_the_new_path_after_its_read(
 @pytest.mark.integration
 @pytest.mark.requires_ee
 @pytest.mark.asyncio
-async def test_m49_refused_poll_bills_then_fails_without_a_read(
+async def test_refused_poll_bills_then_fails_without_a_read(
     temporal_test_server_options: dict[str, str],
 ) -> None:
     async with await WorkflowEnvironment.start_time_skipping(
@@ -935,7 +935,7 @@ async def test_m49_refused_poll_bills_then_fails_without_a_read(
     monitor = scheduled.index("monitor_call_until_complete")
     assert scheduled[monitor + 1] == "deduct_call_cost"
     assert scheduled.count("deduct_call_cost") == 1
-    # The only read is the failure cleanup (one guarded GET that P1 refuses, then
+    # The only read is the failure cleanup (one guarded GET the guard refuses, then
     # a status-only write; see TestVapiCleanupRead); nothing is evaluated.
     (read,) = _scheduled_attributes(history, "fetch_and_persist_call_result")
     cleanup = json.loads(read.input.payloads[0].data)
@@ -974,7 +974,7 @@ class _OlderUpdateCallStatusInput:
 @pytest.mark.integration
 @pytest.mark.requires_ee
 @pytest.mark.asyncio
-async def test_m12_older_workers_result_is_unverified(
+async def test_older_workers_result_is_unverified(
     temporal_test_server_options: dict[str, str],
 ) -> None:
     @activity.defn(name="fetch_and_persist_call_result")
@@ -1010,7 +1010,7 @@ async def test_m12_older_workers_result_is_unverified(
 @pytest.mark.integration
 @pytest.mark.requires_ee
 @pytest.mark.asyncio
-async def test_m22_older_status_write_never_sees_the_duration(
+async def test_older_status_write_never_sees_the_duration(
     temporal_test_server_options: dict[str, str],
 ) -> None:
     received: list[dict[str, Any]] = []
@@ -1055,7 +1055,7 @@ async def test_m22_older_status_write_never_sees_the_duration(
 @pytest.mark.integration
 @pytest.mark.requires_ee
 @pytest.mark.asyncio
-async def test_m14_enrichment_not_registered_is_retried_then_skipped(
+async def test_enrichment_not_registered_is_retried_then_skipped(
     temporal_test_server_options: dict[str, str],
 ) -> None:
     async with await WorkflowEnvironment.start_time_skipping(

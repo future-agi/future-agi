@@ -2833,12 +2833,12 @@ def _raw_response(status: int, content: bytes) -> Response:
 
 
 _PERMANENT_ANSWERS: dict[str, Callable[[], Response]] = {
-    "M5-unauthorized": lambda: _vapi_response(401),
-    "M5-M42-not-found": lambda: _vapi_response(404),
-    "M6-other-call-id": lambda: _vapi_response(200, _vapi_call("other-call")),
-    "M6-missing-call-id": lambda: _vapi_response(200, {"status": "ended"}),
-    "M6-malformed-json": lambda: _raw_response(200, b"{"),
-    "M7-redirect": lambda: _vapi_response(
+    "unauthorized": lambda: _vapi_response(401),
+    "not-found": lambda: _vapi_response(404),
+    "other-call-id": lambda: _vapi_response(200, _vapi_call("other-call")),
+    "missing-call-id": lambda: _vapi_response(200, {"status": "ended"}),
+    "malformed-json": lambda: _raw_response(200, b"{"),
+    "redirect": lambda: _vapi_response(
         302, location="https://elsewhere.example/call/other-call"
     ),
 }
@@ -2899,7 +2899,7 @@ class TestVapiResultRead:
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
-    async def test_m8_success_body_mentioning_a_limit_is_stored(
+    async def test_success_body_mentioning_a_limit_is_stored(
         self, call_execution: CallExecution
     ) -> None:
         activity = _ee_voice_large().fetch_and_persist_call_result
@@ -2927,7 +2927,7 @@ class TestVapiResultRead:
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
-    async def test_m3_read_past_its_budget_is_retryable_and_writes_nothing(
+    async def test_read_past_its_budget_is_retryable_and_writes_nothing(
         self, call_execution: CallExecution
     ) -> None:
         from ee.voice.exceptions import (
@@ -2960,7 +2960,7 @@ class TestVapiResultRead:
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
-    async def test_m3_attempt_without_time_to_write_makes_no_read(
+    async def test_attempt_without_time_to_write_makes_no_read(
         self, call_execution: CallExecution
     ) -> None:
         from ee.voice.exceptions import VapiCallDataFetchError
@@ -2988,18 +2988,18 @@ class TestVapiResultRead:
                 {"schedule_to_close": None, "scheduled_ago": 400},
                 "started_time",
                 90,
-                id="N2-no-schedule-to-close",
+                id="no-schedule-to-close",
             ),
             pytest.param(
                 {"attempt": 8, "scheduled_ago": 315},
                 "scheduled_time",
                 360,
-                id="N2-later-attempt",
+                id="later-attempt",
             ),
             pytest.param({}, "started_time", 90, id="attempt-bound-first"),
         ],
     )
-    def test_m48_write_deadline_is_the_earlier_of_attempt_and_window(
+    def test_write_deadline_is_the_earlier_of_attempt_and_window(
         self, env_kwargs: dict[str, Any], anchor: str, seconds: int
     ) -> None:
         voice_large = _ee_voice_large()
@@ -3013,7 +3013,7 @@ class TestVapiResultRead:
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
-    async def test_m48_attempt_late_in_the_window_writes_nothing(
+    async def test_attempt_late_in_the_window_writes_nothing(
         self, call_execution: CallExecution
     ) -> None:
         from ee.voice.exceptions import VapiCallDataFetchError
@@ -3053,7 +3053,7 @@ class TestVapiResultRead:
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
-    async def test_m48_margin_reached_during_the_rehost_saves_nothing_further(
+    async def test_margin_reached_during_the_rehost_saves_nothing_further(
         self, call_execution: CallExecution
     ) -> None:
         from ee.voice.exceptions import VapiCallDataFetchError
@@ -3114,7 +3114,7 @@ class _AttemptTimingWorkflow:
 
 @pytest.mark.integration
 @pytest.mark.asyncio
-async def test_a5_a6_attempt_timing_reported_by_the_sdk(
+async def test_attempt_timing_reported_by_the_sdk(
     temporal_test_server_options: dict[str, str],
 ) -> None:
     """started_time is this attempt's start; scheduled_time is the first schedule."""
@@ -3156,11 +3156,11 @@ async def test_a5_a6_attempt_timing_reported_by_the_sdk(
 
     (first, second) = _TIMING_PROBES
     assert (first[0], second[0]) == (1, 2)
-    # A6: the first attempt's schedule and the whole window, on every attempt.
+    # The first attempt's schedule and the whole window, on every attempt.
     assert second[1] == first[1]
     assert first[4] == second[4] == timedelta(seconds=360)
     assert second[2] > first[2]
-    # A5: each attempt reports its own start.
+    # Each attempt reports its own start.
     assert second[3] > first[3]
     assert second[3] >= second[2]
 
@@ -3204,8 +3204,8 @@ class TestVapiResultReadRetries:
     @pytest.mark.parametrize(
         ("failures", "case"),
         [
-            pytest.param([_vapi_response(503)], "M4", id="M4-503-then-200"),
-            pytest.param([_vapi_response(429)] * 4, "M40", id="M40-429-for-60s"),
+            pytest.param([_vapi_response(503)], "503", id="503-then-200"),
+            pytest.param([_vapi_response(429)] * 4, "429", id="429-for-60s"),
         ],
     )
     async def test_transient_answers_are_ridden_out_and_stored_once(
@@ -3244,7 +3244,7 @@ class TestVapiResultReadRetries:
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
-    async def test_m9_rate_limit_for_the_whole_window_ends_unavailable(
+    async def test_rate_limit_for_the_whole_window_ends_unavailable(
         self,
         call_execution: CallExecution,
         temporal_test_server_options: dict[str, str],
@@ -3270,7 +3270,7 @@ class TestVapiResultReadRetries:
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
-    async def test_m41_cleanup_rides_out_rate_limiting_then_stores_the_call(
+    async def test_cleanup_rides_out_rate_limiting_then_stores_the_call(
         self,
         call_execution: CallExecution,
         temporal_test_server_options: dict[str, str],
@@ -3336,7 +3336,7 @@ class TestVapiCleanupRead:
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
-    async def test_m19_cleanup_retries_a_timeout_then_stores_the_call(
+    async def test_cleanup_retries_a_timeout_then_stores_the_call(
         self, call_execution: CallExecution
     ) -> None:
         from ee.voice.exceptions import VapiCallDataFetchError
@@ -3376,7 +3376,7 @@ class TestVapiCleanupRead:
             pytest.param(ReadTimeout(), 6, 150, id="last-attempt"),
         ],
     )
-    async def test_m20_cleanup_of_another_calls_payload_is_status_only(
+    async def test_cleanup_of_another_calls_payload_is_status_only(
         self,
         call_execution: CallExecution,
         answer: Response | Exception,
@@ -3427,7 +3427,7 @@ class TestVapiCleanupRead:
             pytest.param(50, 9999, None, RESULT_READ_RETRY_POLICY, True, id="no-cap"),
         ],
     )
-    def test_m20_last_cleanup_attempt_rule(
+    def test_last_cleanup_attempt_rule(
         self,
         attempt: int,
         seconds_in: float,
@@ -3449,12 +3449,12 @@ class TestVapiCleanupRead:
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        "case", ["M7-redirect", "M5-M42-not-found", "M6-other-call-id"]
+        "case", ["redirect", "not-found", "other-call-id"]
     )
-    async def test_m49_cleanup_after_a_refused_poll_is_one_get_then_status_only(
+    async def test_cleanup_after_a_refused_poll_is_one_get_then_status_only(
         self, call_execution: CallExecution, case: str
     ) -> None:
-        """The failure cleanup reads the refused call once; P1 refuses it again."""
+        """The failure cleanup reads the refused call once; the guard refuses it again."""
         activity = _ee_voice_large().fetch_and_persist_call_result
         # The monitor stored the duration its polls verified before the refusal.
         call_execution.duration_seconds = 40
@@ -3492,7 +3492,7 @@ class TestVapiCleanupRead:
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
-    async def test_m21_cleanup_of_the_initiated_call_extracts_artifacts(
+    async def test_cleanup_of_the_initiated_call_extracts_artifacts(
         self, call_execution: CallExecution
     ) -> None:
         from ee.usage.schemas.event_types import BillingEventType
@@ -3525,7 +3525,7 @@ class TestVapiCleanupRead:
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
-    async def test_m44_one_storage_event_across_retry_and_cleanup(
+    async def test_one_storage_event_across_retry_and_cleanup(
         self, call_execution: CallExecution
     ) -> None:
         from ee.voice.exceptions import VapiCallDataFetchError
@@ -3568,7 +3568,7 @@ class TestVapiCleanupRead:
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
-    async def test_m47_transcripts_are_stored_once_per_run(
+    async def test_transcripts_are_stored_once_per_run(
         self, call_execution: CallExecution
     ) -> None:
         from simulate.models.test_execution import CallTranscript
@@ -3592,7 +3592,7 @@ class TestVapiCleanupRead:
         ):
             with pytest.raises(asyncio.CancelledError):
                 await _result_read_env().run(activity, _read_input(call_execution))
-            # M37: the verified payload and its transcripts stay after the hang.
+            # The verified payload and its transcripts stay after the hang.
             assert len(await _transcript_rows(call_execution)) == 2
             await _result_read_env(attempt=2, scheduled_ago=95).run(
                 activity, _read_input(call_execution)
@@ -3661,7 +3661,7 @@ class TestVerifiedClientCallData:
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
-    async def test_m11_sip_outbound_reads_the_initiated_call_with_the_customer_key(
+    async def test_sip_outbound_reads_the_initiated_call_with_the_customer_key(
         self, call_execution: CallExecution
     ) -> None:
         from ee.voice.services.vapi_service import VapiService
@@ -3700,9 +3700,9 @@ class TestVerifiedClientCallData:
     @pytest.mark.parametrize(
         ("stored_id", "carried"),
         [("other-call", False), ("sip-call", True)],
-        ids=["M16-stored-other-call", "stored-initiated-call"],
+        ids=["stored-other-call", "stored-initiated-call"],
     )
-    async def test_m16_recording_carries_over_only_from_the_initiated_call(
+    async def test_recording_carries_over_only_from_the_initiated_call(
         self, call_execution: CallExecution, stored_id: str, carried: bool
     ) -> None:
         from ee.voice.temporal.activities.voice_xl import (
@@ -3735,7 +3735,7 @@ class TestVerifiedClientCallData:
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
-    async def test_m15_discovery_needs_the_initiated_call_as_anchor(
+    async def test_discovery_needs_the_initiated_call_as_anchor(
         self, call_execution: CallExecution
     ) -> None:
         from ee.voice.services.vapi_service import VapiService
@@ -3769,9 +3769,9 @@ class TestVerifiedClientCallData:
     @pytest.mark.parametrize(
         "primary_recording",
         [None, {"combined": "s3://primary.wav"}],
-        ids=["M39-primary-without-artifacts", "M10-primary-recording-carried"],
+        ids=["primary-without-artifacts", "primary-recording-carried"],
     )
-    async def test_m39_discovered_leg_writes_customer_fields_only(
+    async def test_discovered_leg_writes_customer_fields_only(
         self,
         call_execution: CallExecution,
         primary_recording: dict[str, str] | None,
@@ -3832,7 +3832,7 @@ class TestVerifiedClientCallData:
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
     @pytest.mark.parametrize("status", [302, 429], ids=["redirect", "rate-limit"])
-    async def test_m17_enrichment_read_makes_one_get_and_writes_nothing(
+    async def test_enrichment_read_makes_one_get_and_writes_nothing(
         self, call_execution: CallExecution, status: int
     ) -> None:
         from ee.voice.exceptions import VapiCallDataFetchError
@@ -3871,7 +3871,7 @@ class TestVerifiedClientCallData:
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
-    async def test_m33_null_artifact_handling_is_unchanged(
+    async def test_null_artifact_handling_is_unchanged(
         self, call_execution: CallExecution
     ) -> None:
         from ee.voice.semantics import FAGICallData
@@ -3945,9 +3945,9 @@ class TestVerifiedDerivations:
     @pytest.mark.parametrize(
         ("stored_id", "written"),
         [("other-call", False), ("vapi-call", True)],
-        ids=["M18-stored-other-call", "M18-control"],
+        ids=["stored-other-call", "control"],
     )
-    async def test_m18_metrics_come_only_from_the_initiated_calls_payload(
+    async def test_metrics_come_only_from_the_initiated_calls_payload(
         self, call_execution: CallExecution, stored_id: str, written: bool
     ) -> None:
         from simulate.temporal.types.activities import (
@@ -3972,7 +3972,7 @@ class TestVerifiedDerivations:
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
-    async def test_m23_deduct_retry_reuses_its_event_id(
+    async def test_deduct_retry_reuses_its_event_id(
         self, call_execution: CallExecution
     ) -> None:
         from simulate.temporal.types.activities import DeductCostInput
@@ -4004,7 +4004,7 @@ class TestVerifiedDerivations:
             ),
         ],
     )
-    async def test_m34_every_by_id_read_refuses_another_call(
+    async def test_every_by_id_read_refuses_another_call(
         self, call_execution: CallExecution, answer: Callable[[], Response]
     ) -> None:
         from temporalio.testing import ActivityEnvironment
@@ -4079,7 +4079,7 @@ class TestVerifiedDerivations:
             ),
         ],
     )
-    async def test_m49_permanent_poll_refusal_ends_monitoring(
+    async def test_permanent_poll_refusal_ends_monitoring(
         self,
         call_execution: CallExecution,
         answers: list[Callable[[], Response]],
@@ -4115,7 +4115,7 @@ class TestVerifiedDerivations:
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
-    async def test_m38_analyzing_write_replaces_an_earlier_runs_duration(
+    async def test_analyzing_write_replaces_an_earlier_runs_duration(
         self, call_execution: CallExecution
     ) -> None:
         from temporalio.testing import ActivityEnvironment
@@ -4201,7 +4201,7 @@ class _StoredObjects:
 class TestRecordingIdentityPerRun:
     """The rehost object and its usage event belong to one provider call."""
 
-    def test_n1_only_the_vapi_simulate_key_carries_the_call_id(self) -> None:
+    def test_only_the_vapi_simulate_key_carries_the_call_id(self) -> None:
         from simulate.temporal.utils.async_storage import (
             _rehost_object_key_base,
             convert_audio_url_to_s3_sync,
@@ -4236,7 +4236,7 @@ class TestRecordingIdentityPerRun:
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
-    async def test_n1_vapi_simulate_caller_keys_by_the_initiated_call(
+    async def test_vapi_simulate_caller_keys_by_the_initiated_call(
         self, call_execution: CallExecution
     ) -> None:
         from ee.voice.services.vapi_service import VapiService
@@ -4255,7 +4255,7 @@ class TestRecordingIdentityPerRun:
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
-    async def test_m45_rerun_stores_and_meters_its_own_recording(
+    async def test_rerun_stores_and_meters_its_own_recording(
         self, call_execution: CallExecution
     ) -> None:
         from simulate.services.call_rerun import clear_call_for_rerun
@@ -4298,7 +4298,7 @@ class TestRecordingIdentityPerRun:
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
-    async def test_m46_old_worker_attempt_then_verified_attempt(
+    async def test_old_worker_attempt_then_verified_attempt(
         self, call_execution: CallExecution
     ) -> None:
         from simulate.models.test_execution import CallTranscript
@@ -4681,11 +4681,11 @@ class TestCallResultTrustWorkflow:
     @pytest.mark.parametrize(
         "cause",
         [
-            pytest.param("hung-read", id="M1-hung-read"),
-            pytest.param("START_TO_CLOSE", id="M36-start-to-close"),
-            pytest.param("HEARTBEAT", id="M36-heartbeat"),
-            pytest.param("SCHEDULE_TO_CLOSE", id="M43-schedule-to-close"),
-            pytest.param("permanent", id="M42-not-found"),
+            pytest.param("hung-read", id="hung-read"),
+            pytest.param("START_TO_CLOSE", id="start-to-close"),
+            pytest.param("HEARTBEAT", id="heartbeat"),
+            pytest.param("SCHEDULE_TO_CLOSE", id="schedule-to-close"),
+            pytest.param("permanent", id="not-found"),
             pytest.param("failed-result", id="result-not-stored"),
         ],
     )
@@ -4729,7 +4729,7 @@ class TestCallResultTrustWorkflow:
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
-    async def test_m2_livekit_monitored_sip_outbound_reads_with_the_customer_key(
+    async def test_livekit_monitored_sip_outbound_reads_with_the_customer_key(
         self, call_execution: CallExecution
     ) -> None:
         from temporalio.exceptions import ApplicationError
@@ -4765,7 +4765,7 @@ class TestCallResultTrustWorkflow:
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
-    async def test_m37_timeout_after_a_verified_store_keeps_that_payload(
+    async def test_timeout_after_a_verified_store_keeps_that_payload(
         self, call_execution: CallExecution
     ) -> None:
         from simulate.models.test_execution import CallTranscript
@@ -4801,9 +4801,9 @@ class TestCallResultTrustWorkflow:
     @pytest.mark.parametrize(
         "verified_id",
         [None, "other-call"],
-        ids=["M12-M13-no-verified-id", "verified-another-call"],
+        ids=["no-verified-id","verified-another-call"],
     )
-    async def test_m13_unverified_result_derives_nothing(
+    async def test_unverified_result_derives_nothing(
         self, call_execution: CallExecution, verified_id: str | None
     ) -> None:
         mod = _ee_call_execution_workflow()
@@ -4844,7 +4844,7 @@ class TestCallResultTrustWorkflow:
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
-    async def test_m10_metrics_finish_before_the_customer_leg_is_read(
+    async def test_metrics_finish_before_the_customer_leg_is_read(
         self, call_execution: CallExecution
     ) -> None:
         mod = _ee_call_execution_workflow()
@@ -4898,7 +4898,7 @@ class TestCallResultTrustWorkflow:
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
-    async def test_m11_verified_sip_outbound_reads_the_leg_by_its_id(
+    async def test_verified_sip_outbound_reads_the_leg_by_its_id(
         self, call_execution: CallExecution
     ) -> None:
         reads: list[Any] = []
@@ -4953,7 +4953,7 @@ class TestCallResultTrustWorkflow:
             ),
         ],
     )
-    async def test_m31_non_vapi_result_keeps_its_current_handling(
+    async def test_non_vapi_result_keeps_its_current_handling(
         self,
         call_execution: CallExecution,
         prepare: dict[str, Any],
@@ -4991,7 +4991,7 @@ class TestCallResultTrustWorkflow:
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
-    async def test_m35_cancellation_during_the_read_keeps_its_current_handling(
+    async def test_cancellation_during_the_read_keeps_its_current_handling(
         self, call_execution: CallExecution
     ) -> None:
         mod = _ee_call_execution_workflow()
@@ -5017,9 +5017,9 @@ class TestCallResultTrustWorkflow:
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        "monitor_duration", [0, None], ids=["M32-zero-monitor", "M32-untimed-poll"]
+        "monitor_duration", [0, None], ids=["zero-monitor", "untimed-poll"]
     )
-    async def test_m32_billing_uses_the_monitored_duration_only(
+    async def test_billing_uses_the_monitored_duration_only(
         self, call_execution: CallExecution, monitor_duration: int | None
     ) -> None:
         with patch("ee.usage.services.emitter.emit") as emit:
@@ -5033,7 +5033,7 @@ class TestCallResultTrustWorkflow:
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
-    async def test_m38_rerun_with_zero_monitor_bills_nothing(
+    async def test_rerun_with_zero_monitor_bills_nothing(
         self, call_execution: CallExecution
     ) -> None:
         from temporalio.exceptions import ApplicationError
