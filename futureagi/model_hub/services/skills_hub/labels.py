@@ -26,6 +26,7 @@ from model_hub.services.skills_hub.v11.evidence import (
 from model_hub.services.skills_hub.v11.governance import (
     advance_release_revision_locked,
     authorize_label_change_locked,
+    authorize_label_set_locked,
     principal_for_actor,
 )
 
@@ -233,7 +234,15 @@ def remove_label(
     current = skill.labels.select_related("version").filter(name=name).first()
     if current is None:
         raise SkillsHubError("label_not_found", "Label not found.", status=404)
+    _remove_label_locked(skill=skill, actor=actor, current=current, note=note)
+
+
+def _remove_label_locked(
+    *, skill: HubSkill, actor: Actor, current: HubSkillLabel, note: str = ""
+) -> None:
+    """Private mutation seam: caller holds the skill lock and has authorized the removal."""
     previous = current.version.number
+    name = current.name
     current.delete()
     HubSkillLabelEvent.objects.create(
         skill=skill,
@@ -247,6 +256,120 @@ def remove_label(
     )
     skill.updated_by = actor.user
     skill.save(update_fields=["updated_by", "updated_at"])
+
+
+def _validated_label_set(names: object) -> list[str]:
+    if not isinstance(names, list):
+        raise SkillsHubError("invalid_label", "Send the labels as a list.", status=400)
+    for name in names:
+        _validate_name(name)
+    if len(names) > MAX_LABELS or len(set(names)) != len(names):
+        raise SkillsHubError(
+            "invalid_label", "Use up to 20 unique label names.", status=400
+        )
+    return sorted(names)
+
+
+@transaction.atomic
+def replace_version_labels(
+    *,
+    skill: HubSkill,
+    actor: Actor,
+    version_number: int,
+    labels: list[str],
+    expected_release_revision: object = MISSING,
+    expected_digest: str | None = None,
+    note: str = "",
+) -> dict:
+    """Make the labels on one version exactly ``labels``, all or nothing.
+
+    Unlisted labels on the version are removed, listed labels on other versions
+    move here. Protected labels are never added, moved or removed by this call;
+    restating one that is already on the version is a no-op.
+    """
+    names = _validated_label_set(labels)
+    if len(note) > 500:
+        raise SkillsHubError(
+            "payload_too_large",
+            "Label notes can have up to 500 characters.",
+            status=413,
+        )
+    skill = scoped_skill(skill, lock=True)
+    authorize_label_set_locked(
+        principal=principal_for_actor(skill=skill, actor=actor),
+        skill=skill,
+        expected_release_revision=expected_release_revision,
+    )
+    version = skill.versions.filter(number=version_number).first()
+    if version is None:
+        raise SkillsHubError("version_not_found", "Version not found.", status=404)
+    if expected_digest is not None and expected_digest != version.digest:
+        raise SkillsHubError(
+            "candidate_changed", "The reviewed content changed.", status=409
+        )
+    pointers = {row.name: row for row in skill.labels.select_related("version")}
+    removed = sorted(
+        name
+        for name, row in pointers.items()
+        if row.version_id == version.pk and name not in names
+    )
+    moved_names = [
+        name
+        for name in names
+        if name in pointers and pointers[name].version_id != version.pk
+    ]
+    moved = [
+        {"label": name, "from_version": pointers[name].version.number}
+        for name in moved_names
+    ]
+    added = [name for name in names if name not in pointers]
+    unchanged = [
+        name
+        for name in names
+        if name in pointers and pointers[name].version_id == version.pk
+    ]
+    protected = sorted(
+        {*removed, *moved_names, *added} & set(skill.protected_label_names)
+    )
+    if protected:
+        raise SkillsHubError(
+            "protected_labels_not_settable",
+            "Protected labels cannot be changed here. Use a release request to "
+            "change them, or list only the protected labels already on this version.",
+            status=403,
+            detail={
+                "protected_labels": protected,
+                "release_revision": skill.release_revision,
+            },
+        )
+    cleaned_note = (note or "").strip()
+    # Removals first: they free capacity under the label limit for the adds.
+    for name in removed:
+        _remove_label_locked(
+            skill=skill, actor=actor, current=pointers[name], note=cleaned_note
+        )
+    for name in sorted(moved_names + added):
+        _set_label_locked(
+            skill=skill,
+            actor=actor,
+            name=name,
+            version_number=version_number,
+            note=cleaned_note,
+        )
+    return {
+        "version": {
+            "number": version.number,
+            "id": version.pk,
+            "digest": version.digest,
+        },
+        "labels": names,
+        "added": added,
+        "moved": moved,
+        "removed": removed,
+        "unchanged": unchanged,
+        "release_revision": skill.release_revision,
+        "changed": bool(removed or moved or added),
+    }
 
 
 def label_history(

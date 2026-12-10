@@ -1,5 +1,5 @@
 version: 1
-expected_tool_count: 249
+expected_tool_count: 250
 
 # Pagination is an MCP-only page-size ceiling, so an oversized page is rejected
 # before the REST view queries and serializes it. The generator keeps a stricter
@@ -1393,6 +1393,11 @@ tools:
     group: skills
     description: Move a skill label to a published version. Read list_skills first and send expected_release_revision plus expected_version for compare-and-swap; null requires that the label does not exist. Both preconditions and current admin access are mandatory for protected labels, even on a no-op. Optional expected_digest and evidence_run_id bind the reviewed target and shared evidence. Moving production changes what unpinned consumers load. latest is virtual and cannot be assigned.
     operation: {method: PUT, path: "/model-hub/skills/{skill_id}/labels/{label}/"}
+    access: write
+  - name: replace_skill_version_labels
+    group: skills
+    description: Make the labels on one skill version exactly the list you send, in one atomic call. Read list_skills for release_revision and protected_label_names, and list_skill_versions for the version's current labels. Send the COMPLETE desired list in labels (an empty list is valid). Any unprotected label on the version that is not listed is removed, and a listed label that points at another version is moved here. Protected labels (production by default) are never added, moved or removed by this tool; restate a protected label already on the version to keep it, and use a release request to change one. Omitting a protected label that is on the version is refused. expected_release_revision is required on every call and a stale value returns release_conflict. Optional expected_digest binds the version content. Either every change is applied or none is, and the response lists added, moved, removed and unchanged labels. latest is virtual and cannot be assigned.
+    operation: {method: PUT, path: "/model-hub/skills/{skill_id}/versions/{number}/labels/"}
     access: write
   - name: update_skill_tags
     group: skills
