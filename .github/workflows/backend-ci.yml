@@ -959,9 +959,9 @@ jobs:
         # the product's bubblewrap/prlimit confinement is unchanged. Runner
         # images without bubblewrap get it first.
         run: |
-          if ! command -v bwrap >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends bubblewrap
+          if [ ! -x /usr/bin/bwrap ]; then
+            sudo apt-get -o Acquire::Retries=3 update
+            sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends bubblewrap
           fi
           sudo tee /etc/apparmor.d/bwrap-attachment-sandbox >/dev/null <<'PROFILE'
           abi <abi/4.0>,
