@@ -2789,9 +2789,15 @@ class AgentEvaluator:
         return result
 
     def _build_tool_context(self):
-        """Build a ToolContext from stored org/workspace IDs."""
+        """Build a ToolContext from the eval's recorded org, user and workspace.
+
+        The tools run as the recorded user in the recorded workspace only. When
+        any of the three is missing or does not resolve, the context carries no
+        organization, so the tools reach no project data.
+        """
         from accounts.models import User
         from accounts.models.organization import Organization
+        from accounts.models.workspace import Workspace
         from ai_tools.base import ToolContext
 
         org = None
@@ -2806,12 +2812,10 @@ class AgentEvaluator:
 
         if self.workspace_id and org:
             try:
-                from accounts.models.workspace import Workspace
-
                 workspace = Workspace.objects.get(
                     id=self.workspace_id, organization=org
                 )
-            except Exception:
+            except Workspace.DoesNotExist:
                 pass
 
         if self.user_id:
@@ -2819,9 +2823,9 @@ class AgentEvaluator:
                 user = User.objects.get(id=self.user_id)
             except User.DoesNotExist:
                 pass
-        elif org:
-            # Fallback to first user in org
-            user = User.objects.filter(organization=org).first()
+
+        if org is None or user is None or workspace is None:
+            return ToolContext(user=None, organization=None, workspace=None)
 
         return ToolContext(user=user, organization=org, workspace=workspace)
 
