@@ -421,6 +421,27 @@ def test_provider_egress_includes_scoped_claude_gateway():
             },
             {"gateway.example.com"},
         ),
+        (
+            {
+                "GEMINI_API_KEY": "k",
+                "GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com",
+            },
+            {"gateway.example.com"},
+        ),
+        (
+            {
+                "GOOGLE_API_KEY": "k",
+                "GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com",
+            },
+            {"gateway.example.com"},
+        ),
+        (
+            {
+                "GEMINI_API_KEY": "k",
+                "GOOGLE_GEMINI_BASE_URL": "http://metadata.example.com",
+            },
+            {"generativelanguage.googleapis.com"},
+        ),
         # A private base is never opened in egress: the provider's own host stays, as without a base.
         (
             {
@@ -621,6 +642,12 @@ def test_an_agent_s_own_base_url_never_opens_a_refused_host(base):
         # another provider is selected.
         {"AGENTCC_BASE_URL": "https://gateway.example.com"},
         {"OPENAI_BASE_URL": "https://gateway.example.com/v1"},
+        {"GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com"},
+        {
+            "GEMINI_API_KEY": "k",
+            "GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com",
+            "SIMULATOR_LLM_PROVIDER": "openai",
+        },
         {
             "OPENAI_API_KEY": "k",
             "OPENAI_BASE_URL": "https://gateway.example.com/v1",

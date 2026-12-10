@@ -30,6 +30,10 @@ services:
       CODE_EXECUTOR_URL: http://code-executor-nsjail:8060
       REQUESTS_CA_BUNDLE: /run/google-fixture-tls/ca.pem
       BASE_URL: http://localhost:${BACKEND_PORT:-8100}
+      # Runtime UI feature flags written to /srv/frontend/config.js by
+      # deploy/standalone/bin/start so every E2E leg shares one frontend image.
+      VITE_INSIGHTS_HUB: ${VITE_INSIGHTS_HUB:-}
+      VITE_SKILL_TRACES: ${VITE_SKILL_TRACES:-}
       DJANGO_SETTINGS_MODULE: tfc.settings.e2e
       # Literal values: a value exported in the caller's shell would otherwise
       # replace the env file's loopback telemetry address.
