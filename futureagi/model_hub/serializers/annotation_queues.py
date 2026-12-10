@@ -287,7 +287,16 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
         annotator_ids = attrs.get("annotator_ids") or []
         if annotator_ids:
             requested = {str(annotator_id) for annotator_id in annotator_ids}
-            if workspace or organization:
+            if getattr(self.instance, "organization_id", None):
+                # On update the queue's own workspace decides, not the
+                # workspace the request happens to be made from.
+                visible = {
+                    str(user_id)
+                    for user_id in annotation_queue_scope_users(self.instance)
+                    .filter(id__in=annotator_ids)
+                    .values_list("id", flat=True)
+                }
+            elif workspace or organization:
                 # Same scope rule as the other queue paths: an active
                 # organization member with a workspace row or global
                 # workspace access.
