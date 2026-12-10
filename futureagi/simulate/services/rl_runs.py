@@ -645,14 +645,7 @@ def _transcript(call, *, include_tool_calls: bool = False) -> list[dict[str, Any
     return out
 
 
-def episodes(
-    run: HostedHarnessJob,
-    *,
-    finished: bool | None = None,
-    limit: int | None = 100,
-    offset: int = 0,
-    include_tool_calls: bool = False,
-) -> list[dict[str, Any]]:
+def _episodes_queryset(run: HostedHarnessJob, *, finished: bool | None):
     from django.db.models import Q
 
     from simulate.models import HostedHarnessReceipt
@@ -683,6 +676,17 @@ def episodes(
                 executions = executions.filter(
                     Q(receipt__isnull=True) | Q(receipt__id__in=platform_failed_ids)
                 )
+    return executions
+
+
+def _episodes_slice(
+    run: HostedHarnessJob,
+    executions,
+    *,
+    limit: int | None,
+    offset: int,
+    include_tool_calls: bool,
+) -> list[dict[str, Any]]:
     effective_limit = 100 if limit is None else max(1, limit)
     effective_offset = max(0, offset)
     page = executions.prefetch_related(
@@ -705,6 +709,51 @@ def episodes(
         _episode(run, execution, include_tool_calls=include_tool_calls)
         for execution in page
     ]
+
+
+def episodes_page(
+    run: HostedHarnessJob,
+    *,
+    finished: bool | None = None,
+    limit: int | None = 100,
+    offset: int = 0,
+    include_tool_calls: bool = False,
+) -> dict[str, Any]:
+    executions = _episodes_queryset(run, finished=finished)
+    total = executions.count()
+    effective_offset = max(0, offset)
+    rows = _episodes_slice(
+        run,
+        executions,
+        limit=limit,
+        offset=effective_offset,
+        include_tool_calls=include_tool_calls,
+    )
+    has_more = effective_offset + len(rows) < total
+    return {
+        "episodes": rows,
+        "total": total,
+        "has_more": has_more,
+        "next_offset": effective_offset + len(rows) if has_more else None,
+    }
+
+
+def episodes(
+    run: HostedHarnessJob,
+    *,
+    finished: bool | None = None,
+    limit: int | None = 100,
+    offset: int = 0,
+    include_tool_calls: bool = False,
+) -> list[dict[str, Any]]:
+    executions = _episodes_queryset(run, finished=finished)
+    return _episodes_slice(
+        run,
+        executions,
+        limit=limit,
+        offset=offset,
+        include_tool_calls=include_tool_calls,
+    )
 
 
 # --- the attempts list and stopping runs -----------------------------------------------------

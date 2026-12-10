@@ -132,5 +132,8 @@ class RlRunEpisodesQuerySerializer(serializers.Serializer):
 
 
 class RlRunEpisodesSerializer(RlRunSerializer):
-    # The run with its episodes listed, where the run alone carries their count.
+    # The run with its episodes listed, plus pagination metadata for the slice.
     episodes = RlEpisodeSerializer(many=True)  # type: ignore[assignment]
+    total = serializers.IntegerField()
+    has_more = serializers.BooleanField()
+    next_offset = serializers.IntegerField(allow_null=True)

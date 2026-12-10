@@ -2880,3 +2880,63 @@ def test_episodes_pagination_filters_and_slices_in_sql_with_default_limit(
     page = rl_runs.episodes(run, finished=True, limit=2, offset=1)
     assert len(page) == 2
     assert len(built_calls) == 2
+
+    page_meta = rl_runs.episodes_page(run, finished=True, limit=2, offset=1)
+    assert len(page_meta["episodes"]) == 2
+    assert page_meta["total"] == 5
+    assert page_meta["has_more"] is True
+    assert page_meta["next_offset"] == 3
+
+
+def test_episodes_endpoint_returns_pagination_metadata_and_pages_past_default_limit(
+    trainer, finished
+):
+    from simulate.models import CallExecution
+
+    run, _ = finished
+    first_page = trainer.get(f"{BASE}/runs/{run.id}/episodes?limit=2&offset=0").json()
+    assert len(first_page["episodes"]) == 2
+    assert first_page["total"] == 6
+    assert first_page["has_more"] is True
+    assert first_page["next_offset"] == 2
+
+    last_page = trainer.get(f"{BASE}/runs/{run.id}/episodes?limit=2&offset=4").json()
+    assert len(last_page["episodes"]) == 2
+    assert last_page["total"] == 6
+    assert last_page["has_more"] is False
+    assert last_page["next_offset"] is None
+
+    first_exec = run.scenario_executions.order_by("trial_index").first()
+    assert first_exec is not None
+    template_call = CallExecution.objects.get(id=first_exec.call_execution_id)
+    for idx in range(7, 111):
+        template_call.pk = None
+        template_call.id = uuid.uuid4()
+        template_call.save()
+        first_exec.__class__.no_workspace_objects.create(
+            job=run,
+            source_scenario=first_exec.source_scenario,
+            execution_key=f"{first_exec.source_scenario.scenario_key}-t{idx}",
+            trial_index=idx,
+            call_execution=template_call,
+        )
+
+    default_page = trainer.get(f"{BASE}/runs/{run.id}/episodes").json()
+    assert len(default_page["episodes"]) == 100
+    assert default_page["total"] == 110
+    assert default_page["has_more"] is True
+    assert default_page["next_offset"] == 100
+
+    tail_page = trainer.get(
+        f"{BASE}/runs/{run.id}/episodes?offset={default_page['next_offset']}"
+    ).json()
+    assert len(tail_page["episodes"]) == 10
+    assert tail_page["total"] == 110
+    assert tail_page["has_more"] is False
+    assert tail_page["next_offset"] is None
+
+    full_page = trainer.get(f"{BASE}/runs/{run.id}/episodes?limit=500&offset=0").json()
+    assert len(full_page["episodes"]) == 110
+    assert full_page["total"] == 110
+    assert full_page["has_more"] is False
+    assert full_page["next_offset"] is None

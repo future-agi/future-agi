@@ -332,16 +332,17 @@ class RunEpisodesView(_TrainerView):
     def get(self, request, run_id):
         run = rl_runs.run_of(request, run_id)
         query = request.validated_query_data
+        page = rl_runs.episodes_page(
+            run,
+            finished=query.get("finished"),
+            limit=query.get("limit"),
+            offset=query.get("offset", 0),
+            include_tool_calls=query.get("include_tool_calls", False),
+        )
         return Response(
             {
                 **rl_runs.run_view(run),
-                "episodes": rl_runs.episodes(
-                    run,
-                    finished=query.get("finished"),
-                    limit=query.get("limit"),
-                    offset=query.get("offset", 0),
-                    include_tool_calls=query.get("include_tool_calls", False),
-                ),
+                **page,
             }
         )
 
