@@ -18708,6 +18708,39 @@
           "policy": {
             "$ref": "#/definitions/RlPolicy"
           },
+          "training_run": {
+            "anyOf": [
+              {
+                "title": "Training run",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "round": {
+            "anyOf": [
+              {
+                "title": "Round",
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "checkpoint": {
+            "anyOf": [
+              {
+                "title": "Checkpoint",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "idempotency_key": {
             "type": "string",
             "minLength": 1,
@@ -18761,7 +18794,10 @@
             "trials",
             "lock_id",
             "release_digest",
-            "policy"
+            "policy",
+            "training_run",
+            "round",
+            "checkpoint"
           ],
           "headers": {
             "idempotency_key": "Idempotency-Key"
