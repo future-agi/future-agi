@@ -12,7 +12,7 @@ from uuid import uuid4
 import pytest
 from django.conf import settings
 from django.core.cache import caches
-from django.db import connections
+from django.db import InterfaceError, OperationalError, connections
 from django.test import override_settings
 from pydantic import ValidationError
 from redis import exceptions as redis_errors
@@ -384,7 +384,15 @@ class TestOrgConfigBulk:
         )
 
     @pytest.mark.parametrize(
-        "error", [RuntimeError("synthetic"), TimeoutError(), ConnectionError()]
+        "error",
+        [
+            OperationalError("synthetic"),
+            InterfaceError("synthetic"),
+            TimeoutError(),
+            ConnectionError(),
+            redis_errors.ConnectionError("synthetic"),
+            redis_errors.TimeoutError("synthetic"),
+        ],
     )
     def test_a_transient_error_fails_the_sync_and_marks_no_org_unbuilt(
         self, admin_client, organization, error, db
@@ -410,6 +418,44 @@ class TestOrgConfigBulk:
         assert "unbuilt_org_ids" not in response.json()
         push_logger.warning.assert_not_called()
         assert org_left_out_of_last_bulk(organization.id) is False
+
+    @pytest.mark.parametrize("error_class", [AttributeError, KeyError])
+    def test_an_error_in_one_orgs_build_names_only_that_org_unbuilt(
+        self, admin_client, organization, error_class, db
+    ):
+        # A bug in one org's data is not a reason to fail the sync for all.
+        # The log names the org and the error class, never the error text.
+        _make_active_config(organization)
+        org_b = Organization.objects.create(name="Bulk Sync Healthy Org")
+        _make_active_config(org_b)
+        text = "synthetic-text-0042"
+
+        def _payload(org_id, cfg):
+            if org_id == str(organization.id):
+                raise error_class(text)
+            return {"routing": {}}
+
+        with (
+            patch("agentcc.views.org_config_bulk._build_payload", side_effect=_payload),
+            patch.object(bulk, "logger") as logger,
+            patch(PUSH_LOGGER) as push_logger,
+        ):
+            response = admin_client.get("/agentcc/org-configs/bulk/")
+
+        assert response.status_code == status.HTTP_200_OK
+        body = response.json()
+        assert body["result"] == {str(org_b.id): {"routing": {}}}
+        assert body["unbuilt_org_ids"] == [str(organization.id)]
+        assert text not in response.content.decode()
+        assert text not in str(logger.mock_calls)
+        assert text not in str(push_logger.mock_calls)
+        push_logger.warning.assert_called_once_with(
+            "org_config_unbuilt",
+            org_id=str(organization.id),
+            version=1,
+            reason="build_error",
+            error_type=error_class.__name__,
+        )
 
     def test_a_number_the_gateway_cannot_decode_leaves_the_org_out(
         self, admin_client, organization, db

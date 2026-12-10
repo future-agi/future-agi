@@ -3,8 +3,10 @@ from uuid import UUID
 
 import structlog
 from django.core.cache import caches
+from django.db import DatabaseError, InterfaceError
 from django_redis.cache import RedisCache
 from drf_yasg.utils import swagger_auto_schema
+from redis import exceptions as redis_errors
 from rest_framework.renderers import JSONRenderer
 from rest_framework.views import APIView
 
@@ -17,7 +19,6 @@ from agentcc.serializers.contracts import (
 )
 from agentcc.services.config_push import (
     BULK_RESULT_MAX_BYTES,
-    UNBUILDABLE_ERRORS,
     OrgPayloadUnbuildable,
     _build_payload,
     error_log_fields,
@@ -32,6 +33,17 @@ from tfc.utils.general_methods import GeneralMethods
 logger = structlog.get_logger(__name__)
 
 _WARNING_TTL = 3600
+
+# Errors that fail the whole sync (503) because they say nothing about one
+# org's config. Any other error while building an org leaves only that org out.
+TRANSIENT_ERRORS = (
+    DatabaseError,
+    InterfaceError,
+    TimeoutError,
+    ConnectionError,
+    redis_errors.ConnectionError,
+    redis_errors.TimeoutError,
+)
 
 
 class _Unbuilt(NamedTuple):
@@ -108,8 +120,9 @@ class OrgConfigBulkView(APIView):
     """
     Bulk endpoint for gateway startup sync.
     Returns all active org configs keyed by org ID, plus the ids of orgs whose
-    payload cannot be built, or has no room in the response budget. A
-    transient error fails the request (503) instead.
+    payload cannot be built (any error but a transient one), or has no room in
+    the response budget. A transient error (database, timeout, connection)
+    fails the request (503) instead.
     Authenticated by admin token (not user JWT).
     """
 
@@ -150,11 +163,15 @@ class OrgConfigBulkView(APIView):
                     # over the per-org size limit, fails this org only, not
                     # the response for every org.
                     size = len(rendered_org_payload(payload)) + len(org_id) + 4
-                except UNBUILDABLE_ERRORS as e:
-                    # Only a config that cannot be built is unbuilt. Any other
-                    # error (database, network, timeout) is not a property of
-                    # the config: it fails the sync, which the gateway keeps
-                    # every org's last config through, and the next one retries.
+                except TRANSIENT_ERRORS:
+                    # A database, network or timeout error is not a property
+                    # of the config: the whole sync fails (503), which the
+                    # gateway keeps every org's last config through, and the
+                    # next sync retries.
+                    raise
+                except Exception as e:  # noqa: BLE001 - one org must not fail all
+                    # Any other error is this org's config: the org is named
+                    # unbuilt and the sync goes on for the others.
                     unbuilt.append(_Unbuilt.from_error(org_id, cfg.pk, cfg.version, e))
                     continue
                 built.append((size, org_id, cfg.pk, cfg.version, payload))
@@ -195,7 +212,8 @@ class OrgConfigBulkView(APIView):
             response.data["unbuilt_org_ids"] = skipped
             return response
         except Exception as e:
-            logger.warning("org_config_bulk_error", **error_log_fields(e))
+            # The sync failed: no org list is returned, the gateway retries.
+            logger.warning("org_config_bulk_sync_failed", **error_log_fields(e))
             return self._gm.custom_error_response(
                 503, f"Org configs could not be listed ({type(e).__name__})."
             )
