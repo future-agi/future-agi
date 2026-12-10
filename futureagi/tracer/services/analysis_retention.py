@@ -391,7 +391,10 @@ def retire_instant_tasks_for_spans(
         copied |= Q(row_id__in=span_ids, trace_id__in=(str(trace_id), trace_id.hex))
 
     task_ids = (
-        InstantEvalRow.objects.filter(copied, task__project_id=project.pk, unit="spans")
+        # A join bypasses EvalTask's manager, so skip retired tasks explicitly.
+        InstantEvalRow.objects.filter(
+            copied, task__project_id=project.pk, task__deleted=False, unit="spans"
+        )
         .order_by("task_id")
         .values_list("task_id", flat=True)
         .distinct()
