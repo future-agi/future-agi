@@ -132,8 +132,8 @@ def test_real_old_new_offset_count_and_hydration_hash_parity(list_facts, page_nu
             b = sorted(b, key=lambda row: ids.index(str(row["session_id"])))
             # The recorded old builder has no resource-mark flag; the new one
             # adds one list column the old rows do not have. Compare the rest.
-            # The value of the flag on the current-facts path is not pinned
-            # here: that path gets its own source for it.
+            # The current-facts path serves no source for the flag yet (it is a
+            # literal 0 there), so its value is not pinned here.
             for row in b:
                 row.pop("session_resource_mark_list", None)
             assert a == b

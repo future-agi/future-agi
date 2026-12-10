@@ -26,7 +26,11 @@ from tracer.services.clickhouse.v2.query_builders.voice_call_list import (
     VoiceCallListQueryBuilderV2,
 )
 from tracer.services.clickhouse.v2.span_selectors import merge_content_rows
-from tracer.services.simulation_recordings import recording_resource_path_sql
+from tracer.services.simulation_recordings import (
+    _KEY_FILTER,
+    recording_resource_path_sql,
+    resource_mark_statement,
+)
 from tracer.views import trace as trace_view
 
 PROJECT_ID = "00000000-0000-4000-8000-000000000001"
@@ -72,6 +76,21 @@ def test_content_read_returns_the_resource_mark_flag_last(builder_cls, content_i
     # The resource attributes themselves are never selected.
     assert "toJSONString(resource_attrs)" not in query
     assert "AS resource_attrs" not in query
+
+
+@pytest.mark.unit
+def test_resource_mark_probe_reads_one_flag_over_the_listed_keys_only():
+    statement = resource_mark_statement()
+
+    # One flag per trace, from the shared resource-path test, over every stored
+    # version of it.
+    assert f"max({recording_resource_path_sql()}) AS ev_resource_mark" in statement
+    # The statement ends with the key filter of the other probes: the listed
+    # project and trace ids, then the exact pairs, grouped by trace.
+    assert statement.endswith(_KEY_FILTER)
+    # The resource attributes themselves are never selected.
+    assert "toJSONString(resource_attrs)" not in statement
+    assert "AS resource_attrs" not in statement
 
 
 @pytest.mark.unit
