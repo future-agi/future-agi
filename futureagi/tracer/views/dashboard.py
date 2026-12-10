@@ -552,15 +552,18 @@ def _next_filter_value_project_batch(
     """Resolve one bounded next batch without materializing a workspace scope."""
 
     if scope.mode == "workspace":
-        projects = project_queryset_for_request(request).order_by("id")
-        if scope.batch_end_project_id:
-            projects = projects.filter(id__gt=scope.batch_end_project_id)
-        rows = _run_filter_value_pg_read(
-            deadline,
-            lambda: list(
+
+        def read_workspace_batch():
+            # Building the scope can read membership, so it runs inside the
+            # deadline-checked read together with the page itself.
+            projects = project_queryset_for_request(request).order_by("id")
+            if scope.batch_end_project_id:
+                projects = projects.filter(id__gt=scope.batch_end_project_id)
+            return list(
                 projects.values_list("id", flat=True)[: ATTRIBUTE_READ_MAX_PROJECTS + 1]
-            ),
-        )
+            )
+
+        rows = _run_filter_value_pg_read(deadline, read_workspace_batch)
         project_ids = tuple(
             str(project_id) for project_id in rows[:ATTRIBUTE_READ_MAX_PROJECTS]
         )

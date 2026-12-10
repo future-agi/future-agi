@@ -713,3 +713,53 @@ def test_system_filter_value_cursor_deadline_maps_to_sanitized_503(monkeypatch):
 
     assert response.status_code == 503
     assert response.data["code"] == "service_unavailable"
+
+
+def test_expired_deadline_without_workspace_or_projects_reads_no_membership(
+    monkeypatch,
+):
+    from tracer.utils import workspace_scope
+
+    request_deadline = Mock()
+    request_deadline.remaining_ms.side_effect = ReadDeadlineExceeded(
+        "shared filter-value deadline"
+    )
+    monkeypatch.setattr(
+        dashboard_view,
+        "ReadDeadline",
+        SimpleNamespace(start=lambda _total_ms: request_deadline),
+    )
+    every_workspace = Mock(return_value=False)
+    monkeypatch.setattr(workspace_scope, "reads_every_workspace", every_workspace)
+    organization = SimpleNamespace(pk="00000000-0000-4000-8000-000000000001")
+    user = SimpleNamespace(
+        is_authenticated=True,
+        organization=organization,
+        get_membership=Mock(return_value=None),
+        get_membership_level=Mock(return_value=None),
+        has_global_workspace_access=Mock(return_value=False),
+    )
+    request = SimpleNamespace(
+        validated_query_data={
+            "metric_name": "ended_reason",
+            "metric_type": "system_metric",
+            "source": "traces",
+            "project_ids": [],
+            "search": "customer",
+            "page_size": 20,
+        },
+        user=user,
+        organization=organization,
+        workspace=None,
+    )
+
+    response = dashboard_view.DashboardViewSet.filter_values.__wrapped__(
+        dashboard_view.DashboardViewSet(), request
+    )
+
+    assert response.status_code == 503
+    assert response.data["code"] == "service_unavailable"
+    every_workspace.assert_not_called()
+    user.get_membership.assert_not_called()
+    user.get_membership_level.assert_not_called()
+    user.has_global_workspace_access.assert_not_called()
