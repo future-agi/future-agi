@@ -74,6 +74,22 @@ def _hash_unknown_account_password(password):
     make_password(password)
 
 
+def _password_unchanged(user, verified_hash):
+    """Lock the account row, as a password reset does, and say whether it still
+    holds the password hash that was just verified.
+
+    Call inside a transaction: the row stays locked until it ends, so a reset
+    either committed before this read and is seen here, or waits for the end.
+    """
+    current = (
+        User.objects.select_for_update(no_key=True)
+        .filter(pk=user.pk)
+        .values_list("password", flat=True)
+        .first()
+    )
+    return current == verified_hash
+
+
 def _local_host_request(request):
     """A request to a local install (Host contains "localhost").
 
@@ -87,6 +103,36 @@ def _local_host_request(request):
 
 class CustomTokenObtainPairView(TokenObtainPairView):
     _gm = GeneralMethods()
+
+    def _invalid_credentials(self, email, failed_attempts):
+        """Count one more failed attempt for ``email`` and answer it the same
+        way whatever the cause: invalid credentials, or a block at the limit."""
+        failed_attempts += 1
+        timeout = settings.FAILED_ATTEMPTS_TIMEOUT
+        cache.set(f"login_attempts_{email}", failed_attempts, timeout)
+        if failed_attempts >= settings.MAX_LOGIN_ATTEMPTS:
+            block_data = {
+                "blocked": True,
+                "expiry": timezone.now().timestamp() + timeout,
+            }
+            cache.set(f"user_blocked_{email}", block_data, timeout)
+            return self._gm.bad_request(
+                {
+                    "error": (
+                        "Too many failed login attempts. Account blocked for 1 hour."
+                    ),
+                    "error_code": "LOGIN_TOO_MANY_ATTEMPTS",
+                    "blocked": True,
+                    "block_time": timeout,
+                }
+            )
+        return self._gm.bad_request(
+            {
+                "error": "Invalid credentials",
+                "error_code": "LOGIN_INVALID_CREDENTIALS",
+                "remaining_attempts": settings.MAX_LOGIN_ATTEMPTS - failed_attempts,
+            }
+        )
 
     @validated_request(
         request_serializer=LoginRequestSerializer,
@@ -152,66 +198,15 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                 account_id = str(user.id)
             except User.DoesNotExist:
                 _hash_unknown_account_password(validated_data["password"])
-                failed_attempts += 1
-                cache.set(
-                    attempts_key, failed_attempts, settings.FAILED_ATTEMPTS_TIMEOUT
-                )
-                if failed_attempts >= settings.MAX_LOGIN_ATTEMPTS:
-                    block_key = f"user_blocked_{email}"
-                    block_data = {
-                        "blocked": True,
-                        "expiry": datetime.now().timestamp()
-                        + settings.FAILED_ATTEMPTS_TIMEOUT,
-                    }
-                    cache.set(block_key, block_data, settings.FAILED_ATTEMPTS_TIMEOUT)
-                    return self._gm.bad_request(
-                        {
-                            "error": "Too many failed login attempts. Account blocked for 1 hour.",
-                            "error_code": "LOGIN_TOO_MANY_ATTEMPTS",
-                            "blocked": True,
-                            "block_time": settings.FAILED_ATTEMPTS_TIMEOUT,
-                        }
-                    )
-                remaining_attempts = settings.MAX_LOGIN_ATTEMPTS - failed_attempts
-                return self._gm.bad_request(
-                    {
-                        "error": "Invalid credentials",
-                        "error_code": "LOGIN_INVALID_CREDENTIALS",
-                        "remaining_attempts": remaining_attempts,
-                    }
-                )
+                return self._invalid_credentials(email, failed_attempts)
 
             # --- Password check (must come before any token issuance) ---
             password_entered = validated_data["password"]
+            # The hash this check verifies; it is checked again under the
+            # account lock before anything is issued.
+            verified_hash = user.password
             if password_entered and not check_password(password_entered, user.password):
-                failed_attempts += 1
-                cache.set(
-                    attempts_key, failed_attempts, settings.FAILED_ATTEMPTS_TIMEOUT
-                )
-                if failed_attempts >= settings.MAX_LOGIN_ATTEMPTS:
-                    block_key = f"user_blocked_{email}"
-                    block_data = {
-                        "blocked": True,
-                        "expiry": datetime.now().timestamp()
-                        + settings.FAILED_ATTEMPTS_TIMEOUT,
-                    }
-                    cache.set(block_key, block_data, settings.FAILED_ATTEMPTS_TIMEOUT)
-                    return self._gm.bad_request(
-                        {
-                            "error": "Too many failed login attempts. Account blocked for 1 hour.",
-                            "error_code": "LOGIN_TOO_MANY_ATTEMPTS",
-                            "blocked": True,
-                            "block_time": settings.FAILED_ATTEMPTS_TIMEOUT,
-                        }
-                    )
-                remaining_attempts = settings.MAX_LOGIN_ATTEMPTS - failed_attempts
-                return self._gm.bad_request(
-                    {
-                        "error": "Invalid credentials",
-                        "error_code": "LOGIN_INVALID_CREDENTIALS",
-                        "remaining_attempts": remaining_attempts,
-                    }
-                )
+                return self._invalid_credentials(email, failed_attempts)
 
             # The account state is reported, and settings saved, only after the
             # password has been verified, so every account answers a wrong
@@ -231,44 +226,54 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             except Exception:
                 logger.exception("login_config_save_failed", user_id=account_id)
 
-            # --- 2FA check ---
-            if user.has_2fa_enabled:
-                methods = []
-                try:
-                    if user.totp_device.confirmed:
+            # A password reset that commits after the check above must not
+            # leave this sign-in with a challenge or tokens. The account row
+            # stays locked, as a reset locks it, from the recheck until they
+            # exist: either the reset committed first and this sign-in is
+            # refused here, or the reset waits and then ends the challenge or
+            # tokens made below.
+            with transaction.atomic():
+                if not _password_unchanged(user, verified_hash):
+                    return self._invalid_credentials(email, failed_attempts)
+
+                # --- 2FA check ---
+                if user.has_2fa_enabled:
+                    methods = []
+                    totp_device = getattr(user, "totp_device", None)
+                    if totp_device is not None and totp_device.confirmed:
                         methods.append("totp")
-                except Exception:
-                    pass
-                if user.webauthn_credentials.exists():
-                    methods.append("passkey")
-                methods.append("recovery")
+                    if user.webauthn_credentials.exists():
+                        methods.append("passkey")
+                    methods.append("recovery")
 
-                from accounts.services.two_factor_challenge import create_challenge
+                    from accounts.services.two_factor_challenge import create_challenge
 
-                challenge_id = create_challenge(user, methods)
+                    challenge_id = create_challenge(user, methods)
 
-                # Clear login attempts on successful credential validation
-                cache.delete(block_key)
-                cache.delete(attempts_key)
+                    # Clear login attempts on successful credential validation
+                    cache.delete(block_key)
+                    cache.delete(attempts_key)
 
-                return Response(
-                    {
-                        "requires_two_factor": True,
-                        "challenge_token": challenge_id,
-                        "methods": methods,
-                    },
-                    status=status.HTTP_200_OK,
-                )
+                    return Response(
+                        {
+                            "requires_two_factor": True,
+                            "challenge_token": challenge_id,
+                            "methods": methods,
+                        },
+                        status=status.HTTP_200_OK,
+                    )
+
+                from accounts.services.token_service import issue_tokens
+
+                # Signing in is the accept: issuing accepts pending invites
+                # first, so a user whose only membership is a pending invite
+                # gets into it at the membership check below.
+                tokens = issue_tokens(user)
 
             # --- Org membership check (after credentials verified) ---
             from accounts.models.organization_membership import (
                 OrganizationMembership as _OrgMembership,
             )
-            from accounts.services.token_service import accept_pending_invites
-
-            # Signing in is the accept. Run it before the membership check so
-            # a user whose only membership is a pending invite gets into it.
-            accept_pending_invites(user)
 
             _first_active_membership = (
                 _OrgMembership.no_workspace_objects.filter(user=user, is_active=True)
@@ -277,51 +282,14 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                 .first()
             )
 
-            # Deactivate all previous refresh tokens for this user
-            AuthToken.objects.filter(
-                user=user, auth_type=AuthTokenType.REFRESH.value, is_active=True
-            ).update(is_active=False)
-
-            # Create new refresh token
-            refresh_token = AuthToken.objects.create(
-                user=user,
-                auth_type=AuthTokenType.REFRESH.value,
-                last_used_at=timezone.now(),
-                is_active=True,
-            )
-            refresh_token_encrypted = generate_encrypted_message(
-                {"user_id": str(user.id), "id": str(refresh_token.id)}
-            )
-            cache.set(
-                f"refresh_token_{str(refresh_token.id)}",
-                {"token": refresh_token_encrypted, "user": user},
-                timeout=7 * 24 * 60 * 60,  # 7 days in seconds
-            )
-
-            # Create new access token
-            access_token = AuthToken.objects.create(
-                user=user,
-                auth_type=AuthTokenType.ACCESS.value,
-                last_used_at=timezone.now(),
-                is_active=True,
-            )
-            access_token_encrypted = generate_encrypted_message(
-                {"user_id": str(user.id), "id": str(access_token.id)}
-            )
-            cache.set(
-                f"access_token_{str(access_token.id)}",
-                {"token": access_token_encrypted, "user": user},
-                timeout=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
-            )
-
             # If user has no active org membership, signal frontend for org setup
             if not _first_active_membership:
                 cache.delete(block_key)
                 cache.delete(attempts_key)
                 return Response(
                     {
-                        "access": access_token_encrypted,
-                        "refresh": refresh_token_encrypted,
+                        "access": tokens["access"],
+                        "refresh": tokens["refresh"],
                         "requires_org_setup": True,
                         "message": "You are not part of any organization.",
                     },
@@ -348,8 +316,8 @@ class CustomTokenObtainPairView(TokenObtainPairView):
 
             response = Response(
                 {
-                    "access": access_token_encrypted,
-                    "refresh": refresh_token_encrypted,
+                    "access": tokens["access"],
+                    "refresh": tokens["refresh"],
                 },
                 status=status.HTTP_200_OK,
             )
