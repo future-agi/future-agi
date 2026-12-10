@@ -11,7 +11,7 @@ follow the same rule through ``sockets.membership``.
 from __future__ import annotations
 
 import time
-from collections.abc import AsyncIterator, Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from functools import partial
 from typing import Any, cast
 
@@ -114,70 +114,6 @@ def _rechecked(
         close = getattr(source, "close", None)
         if close is not None:
             close()
-
-
-async def arecheck_access(
-    chunks: AsyncIterator[Any],
-    still_allowed: Callable[[], bool],
-    *,
-    ended: Any = None,
-) -> AsyncIterator[Any]:
-    """``recheck_access`` for an async body.
-
-    The check is synchronous (it reads the database), so it runs through
-    ``sync_to_async`` on the request's worker thread. When it returns False the stream sends
-    ``ended`` (if one is given) and stops, and ``chunks`` is closed.
-    """
-    interval = float(
-        getattr(settings, "STREAM_ACCESS_RECHECK_SECONDS", DEFAULT_RECHECK_SECONDS)
-    )
-    check = sync_to_async(still_allowed)
-    checked_at = time.monotonic()
-    source = aiter(chunks)
-    try:
-        while True:
-            if time.monotonic() - checked_at >= interval:
-                if not await check():
-                    logger.info("stream_access_ended")
-                    if ended is not None:
-                        yield ended
-                    return
-                checked_at = time.monotonic()
-            try:
-                chunk = await anext(source)
-            except StopAsyncIteration:
-                return
-            # A slow read may have outlasted the access: check again before
-            # the chunk goes out.
-            if time.monotonic() - checked_at >= interval:
-                if not await check():
-                    logger.info("stream_access_ended")
-                    if ended is not None:
-                        yield ended
-                    return
-                checked_at = time.monotonic()
-            yield chunk
-    finally:
-        close = getattr(source, "aclose", None)
-        if close is not None:
-            await close()
-
-
-def astream_while_member(
-    chunks: AsyncIterator[Any], request: Any, organization: Any, *, ended: Any = None
-) -> AsyncIterator[Any]:
-    """``arecheck_access`` with the request's membership as the check."""
-    organization_id = getattr(organization, "pk", organization)
-    return arecheck_access(
-        chunks,
-        partial(
-            request_access_is_current,
-            request,
-            organization_id,
-            every_workspace=_reads_every_workspace_at_start(request),
-        ),
-        ended=ended,
-    )
 
 
 def _reads_every_workspace_at_start(request: Any) -> bool:

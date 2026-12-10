@@ -3,13 +3,11 @@
 The clock is a stand-in; memberships are real rows.
 """
 
-import asyncio
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 from django.db import OperationalError
-from django.http import StreamingHttpResponse
 
 from accounts import stream_access
 from accounts.models.organization import Organization
@@ -19,8 +17,6 @@ from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.stream_access import (
     DEFAULT_RECHECK_SECONDS,
     IncrementalStreamingHttpResponse,
-    arecheck_access,
-    astream_while_member,
     recheck_access,
     request_access_is_current,
     stream_while_member,
@@ -148,37 +144,6 @@ def test_a_check_that_cannot_run_leaves_nothing_more_to_read(clock):
     assert source.closed
 
 
-def test_an_async_check_that_cannot_run_leaves_nothing_more_to_read(clock):
-    async def collect():
-        reads = []
-        closed = []
-
-        async def source():
-            try:
-                for chunk in ["a", "b", "c"]:
-                    reads.append(chunk)
-                    yield chunk
-            finally:
-                closed.append(True)
-
-        def still_allowed():
-            raise OperationalError("synthetic database outage")
-
-        chunks = arecheck_access(source(), still_allowed, ended="# incomplete\n")
-        first = await anext(chunks)
-        clock.advance(DEFAULT_RECHECK_SECONDS)
-        with pytest.raises(OperationalError):
-            await anext(chunks)
-        rest = [chunk async for chunk in chunks]
-        return first, rest, reads, closed
-
-    first, rest, reads, closed = asyncio.run(collect())
-    assert first == "a"
-    assert rest == []
-    assert reads == ["a"]
-    assert closed == [True]
-
-
 def test_closing_the_stream_closes_its_source(clock):
     source = Source(["a", "b"])
     chunks = recheck_access(source, lambda: True)
@@ -233,35 +198,6 @@ def test_a_slow_read_is_sent_while_access_holds(clock):
     chunks = recheck_access(source, recorded(clock, checks, {"value": True}))
     assert list(chunks) == ["a", "b"]
     assert checks == [1010.0]
-
-
-def test_an_async_chunk_read_after_access_ended_is_not_sent(clock):
-    async def collect(ended):
-        reads = []
-        closed = []
-
-        async def source():
-            try:
-                for chunk in ["a", "b", "c"]:
-                    if reads:
-                        clock.advance(DEFAULT_RECHECK_SECONDS)
-                    reads.append(chunk)
-                    yield chunk
-            finally:
-                closed.append(True)
-
-        sent = [
-            chunk
-            async for chunk in arecheck_access(source(), lambda: False, ended=ended)
-        ]
-        return sent, reads, closed
-
-    sent, reads, closed = asyncio.run(collect("# incomplete\n"))
-    assert sent == ["a", "# incomplete\n"]
-    assert reads == ["a", "b"]
-    assert closed == [True]
-    sent, _, _ = asyncio.run(collect(None))
-    assert sent == ["a"]
 
 
 @pytest.fixture
@@ -413,58 +349,6 @@ def test_an_asgi_response_sends_nothing_after_the_member_is_removed(
 
     assert asgi_bodies(response, remove_member) == [b"header\n"]
     assert source.reads == 1
-    assert source.closed
-
-
-class AsyncSource:
-    """Async chunks that count their reads and record whether they were closed."""
-
-    def __init__(self, chunks):
-        self.chunks = list(chunks)
-        self.reads = 0
-        self.closed = False
-
-    async def __aiter__(self):
-        try:
-            for chunk in self.chunks:
-                self.reads += 1
-                yield chunk
-        finally:
-            self.closed = True
-
-
-def _remove_member(c):
-    def remove_member():
-        OrganizationMembership.no_workspace_objects.filter(pk=c.org_member.pk).update(
-            is_active=False
-        )
-
-    return remove_member
-
-
-def test_an_async_stream_ends_with_its_line_after_the_member_is_removed(
-    member_case, settings
-):
-    settings.STREAM_ACCESS_RECHECK_SECONDS = 0
-    c = member_case
-    source = AsyncSource([b"header\n", b"row 1\n", b"row 2\n"])
-    response = StreamingHttpResponse(
-        astream_while_member(source, c.request, c.org, ended=b"# ended\n")
-    )
-    bodies = asgi_bodies(response, _remove_member(c))
-    assert bodies == [b"header\n", b"# ended\n"]
-    assert source.reads == 1
-    assert source.closed
-
-
-def test_an_async_stream_sends_every_chunk_while_the_member_stays(
-    member_case, settings
-):
-    settings.STREAM_ACCESS_RECHECK_SECONDS = 0
-    c = member_case
-    source = AsyncSource([b"header\n", b"row 1\n"])
-    response = StreamingHttpResponse(astream_while_member(source, c.request, c.org))
-    assert asgi_bodies(response, lambda: None) == [b"header\n", b"row 1\n"]
     assert source.closed
 
 
