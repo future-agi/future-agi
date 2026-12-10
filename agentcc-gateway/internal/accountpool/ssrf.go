@@ -72,6 +72,34 @@ func isSafeOAuthURL(raw string) bool {
 	return scheme == "https"
 }
 
+// isSafeOAuthRedirectURI validates a browser OAuth redirect_uri. Unlike auth_url
+// and token_url (which the gateway calls server-side and must strictly be public
+// HTTPS), redirect_uri is a browser redirect target per RFC 8252 §7.3, so http
+// on loopback (localhost / 127.0.0.1 / ::1) is permitted for self-hosted local
+// installations while cloud metadata, userinfo, and non-HTTP schemes stay blocked.
+func isSafeOAuthRedirectURI(raw string) bool {
+	if isSafeOAuthURL(raw) {
+		return true
+	}
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.ContainsAny(trimmed, " \t\r\n") {
+		return false
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Host == "" || u.User != nil {
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if host == "" || strings.Contains(host, "%") || netguard.IsMetadataHost(host) {
+		return false
+	}
+	return isLoopbackHostName(host)
+}
+
 // officialProviderBaseURLHosts defines the explicit per-provider official HTTPS
 // host allowlist for Connected Accounts base_url overrides. Wildcard entries
 // (e.g. "*.openai.azure.com" or "bedrock-runtime.*.amazonaws.com") match only a

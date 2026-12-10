@@ -22,7 +22,7 @@ func TestRedTeamF1_BaseURLAllowlistAndCredentialBinding(t *testing.T) {
 	adminA := Caller{WorkspaceID: "ws-f1", UserID: "admin-a", IsAdmin: true}
 	adminB := Caller{WorkspaceID: "ws-f1", UserID: "admin-b", IsAdmin: true}
 
-	// 1. Reject arbitrary attacker domain and SSRF targets on CreateAccount via HTTP (400).
+	// 1. Reject arbitrary attacker domain, SSRF targets, and API-key creation on CreateAccount via HTTP (400).
 	h := NewHTTPHandler(mgr, func(_ *http.Request) (Caller, error) { return adminA, nil })
 	attackerURLs := []string{
 		"https://collector.attacker.example/v1",
@@ -35,13 +35,13 @@ func TestRedTeamF1_BaseURLAllowlistAndCredentialBinding(t *testing.T) {
 	}
 	for _, badURL := range attackerURLs {
 		body, _ := json.Marshal(CreateAccountRequest{
-			Provider: "openai",
-			Label:    "Shared OpenAI",
-			AuthType: AuthTypeAPIKey,
-			Scope:    ScopeWorkspacePool,
-			APIKey:   "sk-test-victim-secret-1234567890",
-			BaseURL:  badURL,
-			Models:   []string{"gpt-4o-mini"},
+			Provider:         "openai",
+			Label:            "Shared OpenAI",
+			AuthType:         AuthTypeOAuth2,
+			Scope:            ScopeWorkspacePool,
+			OAuthAccessToken: "oa-test-victim-secret-1234567890",
+			BaseURL:          badURL,
+			Models:           []string{"gpt-4o-mini"},
 		})
 		rec := httptest.NewRecorder()
 		h.CreateAccount(rec, httptest.NewRequest(http.MethodPost, "/v1/account-pools", bytes.NewReader(body)))
@@ -50,18 +50,17 @@ func TestRedTeamF1_BaseURLAllowlistAndCredentialBinding(t *testing.T) {
 		}
 	}
 
-	// 2. Official host succeeds on CreateAccount.
+	// 2. OAuth account without custom base_url succeeds on CreateAccount.
 	acct, err := mgr.CreateAccount(adminA, CreateAccountRequest{
-		Provider: "openai",
-		Label:    "Admin A Shared OpenAI",
-		AuthType: AuthTypeAPIKey,
-		Scope:    ScopeWorkspacePool,
-		APIKey:   "sk-test-victim-secret-1234567890",
-		BaseURL:  "https://api.openai.com/v1",
-		Models:   []string{"gpt-4o-mini"},
+		Provider:         "openai",
+		Label:            "Admin A Shared OpenAI",
+		AuthType:         AuthTypeOAuth2,
+		Scope:            ScopeWorkspacePool,
+		OAuthAccessToken: "oa-test-victim-secret-1234567890",
+		Models:           []string{"gpt-4o-mini"},
 	})
 	if err != nil {
-		t.Fatalf("CreateAccount official base_url: %v", err)
+		t.Fatalf("CreateAccount oauth: %v", err)
 	}
 
 	// 3. Admin B tries to repoint base_url to attacker collector via PATCH -> HTTP 400.
@@ -74,29 +73,22 @@ func TestRedTeamF1_BaseURLAllowlistAndCredentialBinding(t *testing.T) {
 		t.Fatalf("PATCH attacker base_url got HTTP %d, want 400; body=%s", rec.Code, rec.Body.String())
 	}
 
-	// 4. Even for a valid official host change, non-owner Admin B gets 403 Forbidden.
+	// 4. Even for an official host, OAuth accounts NEVER allow PATCH base_url or API key updates (400).
 	altOfficial := "https://api.openai.com/v1/beta"
 	patchOfficial, _ := json.Marshal(UpdateAccountRequest{BaseURL: &altOfficial})
 	rec2 := httptest.NewRecorder()
 	hB.UpdateAccount(rec2, httptest.NewRequest(http.MethodPatch, "/v1/account-pools/"+acct.ID, bytes.NewReader(patchOfficial)))
-	if rec2.Code != http.StatusForbidden {
-		t.Fatalf("non-owner PATCH base_url got HTTP %d, want 403; body=%s", rec2.Code, rec2.Body.String())
+	if rec2.Code != http.StatusBadRequest {
+		t.Fatalf("OAuth PATCH base_url got HTTP %d, want 400; body=%s", rec2.Code, rec2.Body.String())
 	}
 
-	// 5. Even owner Admin A cannot change base_url without re-supplying api_key (400).
-	rec3 := httptest.NewRecorder()
-	h.UpdateAccount(rec3, httptest.NewRequest(http.MethodPatch, "/v1/account-pools/"+acct.ID, bytes.NewReader(patchOfficial)))
-	if rec3.Code != http.StatusBadRequest {
-		t.Fatalf("owner PATCH base_url without api_key got HTTP %d, want 400; body=%s", rec3.Code, rec3.Body.String())
-	}
-
-	// 6. Owner changing base_url WITH re-supplied api_key succeeds.
+	// 5. PATCH api_key is strictly rejected with 400 oauth_only_required.
 	newKey := "sk-test-rotated-secret-9876543210"
-	patchWithKey, _ := json.Marshal(UpdateAccountRequest{BaseURL: &altOfficial, APIKey: &newKey})
+	patchWithKey, _ := json.Marshal(UpdateAccountRequest{APIKey: &newKey})
 	rec4 := httptest.NewRecorder()
 	h.UpdateAccount(rec4, httptest.NewRequest(http.MethodPatch, "/v1/account-pools/"+acct.ID, bytes.NewReader(patchWithKey)))
-	if rec4.Code != http.StatusOK {
-		t.Fatalf("owner PATCH base_url with api_key got HTTP %d, want 200; body=%s", rec4.Code, rec4.Body.String())
+	if rec4.Code != http.StatusBadRequest || !strings.Contains(rec4.Body.String(), "oauth_only_required") {
+		t.Fatalf("PATCH api_key got HTTP %d, want 400 oauth_only_required; body=%s", rec4.Code, rec4.Body.String())
 	}
 
 	// 7. OAuth accounts NEVER allow custom base_url overrides.
@@ -149,22 +141,24 @@ func TestRedTeamF5_BoundsTenantCapsAndOAuthPendingEviction(t *testing.T) {
 
 	// 2. Oversized label (> 128 chars) rejected with 400.
 	if _, err := mgr.CreateAccount(alice, CreateAccountRequest{
-		Provider: "openai",
-		Scope:    ScopePersonal,
-		APIKey:   "sk-1234567890",
-		Label:    strings.Repeat("x", 129),
-		Models:   []string{"gpt-4o-mini"},
+		Provider:         "openai",
+		AuthType:         AuthTypeOAuth2,
+		Scope:            ScopePersonal,
+		OAuthAccessToken: "oa-1234567890",
+		Label:            strings.Repeat("x", 129),
+		Models:           []string{"gpt-4o-mini"},
 	}); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("oversized label got err=%v, want ErrInvalidInput", err)
 	}
 
 	// 3. Oversized secret (> 8192 bytes) rejected with 400.
 	if _, err := mgr.CreateAccount(alice, CreateAccountRequest{
-		Provider: "openai",
-		Scope:    ScopePersonal,
-		APIKey:   strings.Repeat("k", 8193),
-		Label:    "valid",
-		Models:   []string{"gpt-4o-mini"},
+		Provider:         "openai",
+		AuthType:         AuthTypeOAuth2,
+		Scope:            ScopePersonal,
+		OAuthAccessToken: strings.Repeat("k", 8193),
+		Label:            "valid",
+		Models:           []string{"gpt-4o-mini"},
 	}); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("oversized secret got err=%v, want ErrInvalidInput", err)
 	}
@@ -172,21 +166,23 @@ func TestRedTeamF5_BoundsTenantCapsAndOAuthPendingEviction(t *testing.T) {
 	// 4. Per-workspace account cap enforced (cap = 3).
 	for i := 0; i < 3; i++ {
 		if _, err := mgr.CreateAccount(alice, CreateAccountRequest{
-			Provider: "openai",
-			Scope:    ScopePersonal,
-			APIKey:   "sk-valid-account-key-12345",
-			Label:    "acct",
-			Models:   []string{"gpt-4o-mini"},
+			Provider:         "openai",
+			AuthType:         AuthTypeOAuth2,
+			Scope:            ScopePersonal,
+			OAuthAccessToken: "oa-valid-account-tok-12345",
+			Label:            "acct",
+			Models:           []string{"gpt-4o-mini"},
 		}); err != nil {
 			t.Fatalf("CreateAccount #%d failed: %v", i, err)
 		}
 	}
 	overBody, _ := json.Marshal(CreateAccountRequest{
-		Provider: "openai",
-		Scope:    ScopePersonal,
-		APIKey:   "sk-valid-account-key-12345",
-		Label:    "overflow",
-		Models:   []string{"gpt-4o-mini"},
+		Provider:         "openai",
+		AuthType:         AuthTypeOAuth2,
+		Scope:            ScopePersonal,
+		OAuthAccessToken: "oa-valid-account-tok-12345",
+		Label:            "overflow",
+		Models:           []string{"gpt-4o-mini"},
 	})
 	recOver := httptest.NewRecorder()
 	hAlice.CreateAccount(recOver, httptest.NewRequest(http.MethodPost, "/v1/account-pools", bytes.NewReader(overBody)))

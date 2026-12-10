@@ -76,18 +76,6 @@ type stickyEntry struct {
 	expiresAt time.Time
 }
 
-type storedOAuthClientConfig struct {
-	Provider        string
-	ClientID        string
-	HasClientSecret bool
-	Ciphertext      string // AES-256-GCM encrypted CredentialMaterial holding ClientSecret
-	RedirectURI     string
-	AuthURL         string
-	TokenURL        string
-	Scopes          []string
-	UpdatedAt       time.Time
-}
-
 // Manager orchestrates the Vault, Store, OAuthManager, QuotaTracker, and Pool Router.
 type Manager struct {
 	vault   *Vault
@@ -104,18 +92,21 @@ type Manager struct {
 	maxAccountsPerWorkspace int
 	maxAccountsGlobal       int
 
-	mu                  sync.RWMutex
-	wsSelections        map[string]int64
-	wsFailovers         map[string]int64
-	defaultStrategy     map[string]Strategy // workspaceID -> default strategy
-	policies            map[string]PoolPolicy
-	sticky              map[string]stickyEntry // ws|user|scopeKey|prefixHash -> stickyEntry
-	oauthClientConfigs    map[string]map[string]storedOAuthClientConfig // ws -> providerID -> config
-	wsLastModelsRefreshAt map[string]time.Time                          // ws -> last actual model refresh timestamp
-	refreshClient         *http.Client
-	onAccountChanged    func(workspaceID, accountID string)
-	stopOnce            sync.Once
-	stopCh              chan struct{}
+	mu                           sync.RWMutex
+	wsSelections                 map[string]int64
+	wsFailovers                  map[string]int64
+	defaultStrategy              map[string]Strategy // workspaceID -> default strategy
+	policies                     map[string]PoolPolicy
+	sticky                       map[string]stickyEntry                         // ws|user|scopeKey|prefixHash -> stickyEntry
+	oauthClientConfigs           map[string]map[string]StoredOAuthClientConfig  // ws -> providerID -> config
+	wsLastModelsRefreshAt        map[string]time.Time                           // ws -> last live-verified model refresh timestamp
+	wsLastModelsRefreshAttemptAt map[string]time.Time                           // ws -> last model refresh attempt timestamp
+	wsLastModelsRefreshError     map[string]string                              // ws -> last model refresh failure reason
+	refreshClient                *http.Client
+	providerBaseOverrides        map[string]string // test-only override for provider /models base URL
+	onAccountChanged             func(workspaceID, accountID string)
+	stopOnce                     sync.Once
+	stopCh                       chan struct{}
 }
 
 // NewManager constructs an account pool Manager.
@@ -137,26 +128,53 @@ func NewManager(vault *Vault, store Store, oauth *OAuthManager, quota *QuotaTrac
 	if oauth == nil {
 		oauth = NewOAuthManager(nil)
 	}
+	if ps, ok := store.(PendingOAuthStore); ok {
+		oauth.SetPendingStore(vault, ps)
+	}
 	if quota == nil {
 		quota = NewQuotaTracker()
 	}
+	policies := make(map[string]PoolPolicy)
+	defaultStrategy := make(map[string]Strategy)
+	if ps, ok := store.(PolicyStore); ok {
+		for ws, pol := range ps.ListPolicies() {
+			policies[ws] = pol
+			if pol.Strategy != "" {
+				defaultStrategy[ws] = pol.Strategy
+			}
+		}
+	}
+	oauthCfgs := make(map[string]map[string]StoredOAuthClientConfig)
+	if fs, ok := store.(*FileStore); ok {
+		fs.mu.RLock()
+		for ws, provMap := range fs.oauthClientConfigs {
+			cp := make(map[string]StoredOAuthClientConfig, len(provMap))
+			for prov, cfg := range provMap {
+				cp[prov] = cloneOAuthClientConfig(cfg)
+			}
+			oauthCfgs[ws] = cp
+		}
+		fs.mu.RUnlock()
+	}
 	return &Manager{
-		vault:                   vault,
-		store:                   store,
-		oauth:                   oauth,
-		quota:                   quota,
-		now:                     time.Now,
-		maxAccountsPerWorkspace: DefaultMaxAccountsPerWorkspace,
-		maxAccountsGlobal:       DefaultMaxAccountsGlobal,
-		wsSelections:            make(map[string]int64),
-		wsFailovers:             make(map[string]int64),
-		defaultStrategy:         make(map[string]Strategy),
-		policies:                make(map[string]PoolPolicy),
-		sticky:                  make(map[string]stickyEntry),
-		oauthClientConfigs:      make(map[string]map[string]storedOAuthClientConfig),
-		wsLastModelsRefreshAt:   make(map[string]time.Time),
-		refreshClient:           newSSRFSafeHTTPClient(3 * time.Second),
-		stopCh:                  make(chan struct{}),
+		vault:                        vault,
+		store:                        store,
+		oauth:                        oauth,
+		quota:                        quota,
+		now:                          time.Now,
+		maxAccountsPerWorkspace:      DefaultMaxAccountsPerWorkspace,
+		maxAccountsGlobal:            DefaultMaxAccountsGlobal,
+		wsSelections:                 make(map[string]int64),
+		wsFailovers:                  make(map[string]int64),
+		defaultStrategy:              defaultStrategy,
+		policies:                     policies,
+		sticky:                       make(map[string]stickyEntry),
+		oauthClientConfigs:           oauthCfgs,
+		wsLastModelsRefreshAt:        make(map[string]time.Time),
+		wsLastModelsRefreshAttemptAt: make(map[string]time.Time),
+		wsLastModelsRefreshError:     make(map[string]string),
+		refreshClient:                newSSRFSafeHTTPClient(5 * time.Second),
+		stopCh:                       make(chan struct{}),
 	}, nil
 }
 
@@ -227,6 +245,11 @@ func (m *Manager) notifyAccountChanged(workspaceID, accountID string) {
 
 // GetPolicy returns the workspace's active balancing & managed prompt-cache policy.
 func (m *Manager) GetPolicy(workspaceID string) PoolPolicy {
+	if ps, ok := m.store.(PolicyStore); ok {
+		if p, found := ps.GetPolicy(workspaceID); found {
+			return p
+		}
+	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	if p, ok := m.policies[workspaceID]; ok {
@@ -249,7 +272,16 @@ func (m *Manager) UpdatePolicy(caller Caller, req UpdatePolicyRequest) (PoolPoli
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	p, ok := m.policies[caller.WorkspaceID]
+	var (
+		p  PoolPolicy
+		ok bool
+	)
+	if ps, isPS := m.store.(PolicyStore); isPS {
+		p, ok = ps.GetPolicy(caller.WorkspaceID)
+	}
+	if !ok {
+		p, ok = m.policies[caller.WorkspaceID]
+	}
 	if !ok {
 		p = DefaultPoolPolicy()
 		if st := m.defaultStrategy[caller.WorkspaceID]; st != "" {
@@ -262,7 +294,6 @@ func (m *Manager) UpdatePolicy(caller Caller, req UpdatePolicyRequest) (PoolPoli
 			return PoolPolicy{}, fmt.Errorf("%w: invalid strategy", ErrInvalidInput)
 		}
 		p.Strategy = st
-		m.defaultStrategy[caller.WorkspaceID] = st
 	}
 	if req.ManagedPromptCaching != nil {
 		p.ManagedPromptCaching = *req.ManagedPromptCaching
@@ -283,6 +314,14 @@ func (m *Manager) UpdatePolicy(caller Caller, req UpdatePolicyRequest) (PoolPoli
 	if req.FallbackToBYOK != nil {
 		p.FallbackToBYOK = *req.FallbackToBYOK
 	}
+	if ps, isPS := m.store.(PolicyStore); isPS {
+		if err := ps.PutPolicy(caller.WorkspaceID, p); err != nil {
+			return PoolPolicy{}, err
+		}
+	}
+	if p.Strategy != "" {
+		m.defaultStrategy[caller.WorkspaceID] = p.Strategy
+	}
 	m.policies[caller.WorkspaceID] = p
 	return p, nil
 }
@@ -295,7 +334,7 @@ func (m *Manager) HasMatchingAccount(caller Caller, model string) bool {
 		return false
 	}
 	for _, a := range m.store.List(caller.WorkspaceID) {
-		if a == nil || a.Paused || !CanAccess(caller, a) {
+		if a == nil || a.Paused || !IsOAuthAuthType(a.AuthType) || !CanAccess(caller, a) {
 			continue
 		}
 		if accountSupportsModel(a, wantModel) {
@@ -403,8 +442,14 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 	if err := validateOAuthScopes(req.OAuthScopes); err != nil {
 		return nil, err
 	}
+	if strings.TrimSpace(req.APIKey) != "" {
+		return nil, fmt.Errorf("%w: API keys must be configured on Gateway Providers; Connected Accounts accepts OAuth credentials only", ErrOAuthOnly)
+	}
 	authType, err := NormalizeAuthType(req.AuthType)
 	if err != nil {
+		if errors.Is(err, ErrOAuthOnly) {
+			return nil, err
+		}
 		return nil, fmt.Errorf("%w: invalid auth_type", ErrInvalidInput)
 	}
 	scope, err := NormalizeScope(req.Scope)
@@ -451,7 +496,6 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 	}
 
 	mat := CredentialMaterial{
-		APIKey:       strings.TrimSpace(req.APIKey),
 		AccessToken:  accessToken,
 		RefreshToken: refreshToken,
 		ExpiresAt:    req.TokenExpiresAt,
@@ -467,9 +511,9 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 		}
 	}
 	if mat.ActiveSecret() == "" {
-		return nil, fmt.Errorf("%w: api_key or oauth_access_token is required", ErrInvalidInput)
+		return nil, fmt.Errorf("%w: oauth_access_token is required", ErrInvalidInput)
 	}
-	if len(mat.APIKey) > maxSecretLength || len(mat.AccessToken) > maxSecretLength || len(mat.RefreshToken) > maxSecretLength {
+	if len(mat.AccessToken) > maxSecretLength || len(mat.RefreshToken) > maxSecretLength {
 		return nil, fmt.Errorf("%w: credential exceeds maximum allowed length (%d)", ErrInvalidInput, maxSecretLength)
 	}
 	baseURL := strings.TrimSpace(req.BaseURL)
@@ -477,16 +521,12 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 		return nil, fmt.Errorf("%w: base_url exceeds maximum length (%d)", ErrInvalidInput, maxBaseURLLength)
 	}
 	if baseURL != "" {
-		if IsOAuthAuthType(authType) {
-			return nil, fmt.Errorf("%w: base_url override is not allowed for OAuth accounts", ErrInvalidInput)
-		}
-		if !IsAllowedProviderBaseURL(provider, authType, oauthProv, baseURL) {
-			return nil, fmt.Errorf("%w: base_url must use https and an allowed official host for provider %s", ErrInvalidInput, provider)
-		}
+		return nil, fmt.Errorf("%w: base_url override is not allowed for OAuth accounts", ErrInvalidInput)
 	}
 
 	var modelsList []string
-	if len(req.Models) > 0 {
+	explicitModels := len(req.Models) > 0
+	if explicitModels {
 		modelsList, err = validateModels(req.Models)
 		if err != nil {
 			return nil, err
@@ -509,20 +549,22 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 
 	now := m.now()
 	acct := &Account{
-		ID:             id,
-		WorkspaceID:    caller.WorkspaceID,
-		OwnerUserID:    caller.UserID,
-		Provider:       provider,
-		Label:          label,
-		AuthType:       authType,
-		Scope:          scope,
-		Models:         modelsList,
-		Priority:       req.Priority,
-		Weight:         weight,
-		DailyTokenCap:  req.DailyTokenCap,
-		MonthlyUSDCap:  req.MonthlyUSDCap,
-		Strategy:       strategy,
-		KeyFingerprint: MaskSecret(mat.ActiveSecret()),
+		ID:               id,
+		WorkspaceID:      caller.WorkspaceID,
+		OwnerUserID:      caller.UserID,
+		Provider:         provider,
+		Label:            label,
+		AuthType:         authType,
+		Scope:            scope,
+		Models:           modelsList,
+		ExplicitModels:   explicitModels,
+		ModelsVerified:   false,
+		Priority:         req.Priority,
+		Weight:           weight,
+		DailyTokenCap:    req.DailyTokenCap,
+		MonthlyUSDCap:    req.MonthlyUSDCap,
+		Strategy:         strategy,
+		KeyFingerprint:   MaskSecret(mat.ActiveSecret()),
 		BaseURL:          baseURL,
 		OAuthProvider:    oauthProv,
 		OAuthScopes:      append([]string(nil), req.OAuthScopes...),
@@ -531,8 +573,8 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 		PlanType:         mat.PlanType,
 		Email:            mat.Email,
 		Ciphertext:       ciphertext,
-		CreatedAt:      now,
-		UpdatedAt:      now,
+		CreatedAt:        now,
+		UpdatedAt:        now,
 	}
 	if err := m.putAccountWithLimits(acct); err != nil {
 		return nil, err
@@ -547,7 +589,8 @@ func (m *Manager) CreateAccountFromOAuth(pending *oauthPendingState, mat Credent
 		return nil, ErrInvalidInput
 	}
 	modelsList := sanitizeModels(pending.Models)
-	if len(modelsList) == 0 {
+	explicitModels := len(modelsList) > 0
+	if !explicitModels {
 		modelsList = DefaultModelsForProvider(pending.Provider)
 	}
 	if len(modelsList) == 0 {
@@ -569,19 +612,21 @@ func (m *Manager) CreateAccountFromOAuth(pending *oauthPendingState, mat Credent
 	}
 	now := m.now()
 	acct := &Account{
-		ID:             id,
-		WorkspaceID:    pending.WorkspaceID,
-		OwnerUserID:    pending.OwnerUserID,
-		Provider:       pending.TargetProv,
-		Label:          pending.Label,
-		AuthType:       AuthTypeOAuth2,
-		Scope:          pending.Scope,
-		Models:         modelsList,
-		Priority:       priority,
-		Weight:         weight,
-		DailyTokenCap:  pending.DailyTokenCap,
-		MonthlyUSDCap:  pending.MonthlyUSDCap,
-		Strategy:       pending.Strategy,
+		ID:               id,
+		WorkspaceID:      pending.WorkspaceID,
+		OwnerUserID:      pending.OwnerUserID,
+		Provider:         pending.TargetProv,
+		Label:            pending.Label,
+		AuthType:         AuthTypeOAuth2,
+		Scope:            pending.Scope,
+		Models:           modelsList,
+		ExplicitModels:   explicitModels,
+		ModelsVerified:   false,
+		Priority:         priority,
+		Weight:           weight,
+		DailyTokenCap:    pending.DailyTokenCap,
+		MonthlyUSDCap:    pending.MonthlyUSDCap,
+		Strategy:         pending.Strategy,
 		KeyFingerprint:   MaskSecret(mat.ActiveSecret()),
 		OAuthProvider:    pending.Provider,
 		OAuthScopes:      append([]string(nil), pending.Scopes...),
@@ -590,8 +635,8 @@ func (m *Manager) CreateAccountFromOAuth(pending *oauthPendingState, mat Credent
 		PlanType:         mat.PlanType,
 		Email:            mat.Email,
 		Ciphertext:       ciphertext,
-		CreatedAt:      now,
-		UpdatedAt:      now,
+		CreatedAt:        now,
+		UpdatedAt:        now,
 	}
 	if err := m.putAccountWithLimits(acct); err != nil {
 		return nil, err
@@ -600,7 +645,7 @@ func (m *Manager) CreateAccountFromOAuth(pending *oauthPendingState, mat Credent
 	return m.toView(acct), nil
 }
 
-// ListAccounts returns all accounts accessible to caller (their personal accounts + workspace_pool accounts).
+// ListAccounts returns all OAuth accounts accessible to caller (their personal accounts + workspace_pool accounts).
 func (m *Manager) ListAccounts(caller Caller) ([]AccountView, error) {
 	if !caller.Valid() {
 		return nil, ErrUnauthenticated
@@ -608,7 +653,7 @@ func (m *Manager) ListAccounts(caller Caller) ([]AccountView, error) {
 	raw := m.store.List(caller.WorkspaceID)
 	views := make([]AccountView, 0, len(raw))
 	for _, a := range raw {
-		if !CanAccess(caller, a) {
+		if !IsOAuthAuthType(a.AuthType) || !CanAccess(caller, a) {
 			continue
 		}
 		views = append(views, *m.toViewForCaller(caller, a))
@@ -674,6 +719,7 @@ func (m *Manager) UpdateAccount(caller Caller, id string, req UpdateAccountReque
 				return err
 			}
 			acct.Models = validated
+			acct.ExplicitModels = true
 		}
 		if req.Priority != nil {
 			if *req.Priority < 0 {
@@ -741,28 +787,7 @@ func (m *Manager) UpdateAccount(caller Caller, id string, req UpdateAccountReque
 			}
 		}
 		if req.APIKey != nil {
-			newKey := strings.TrimSpace(*req.APIKey)
-			if newKey == "" {
-				return fmt.Errorf("%w: api_key cannot be empty", ErrInvalidInput)
-			}
-			if len(newKey) > maxSecretLength {
-				return fmt.Errorf("%w: api_key exceeds maximum length (%d)", ErrInvalidInput, maxSecretLength)
-			}
-			var mat CredentialMaterial
-			if acct.Ciphertext != "" {
-				dec, decErr := m.vault.Decrypt(acct.WorkspaceID, acct.ID, acct.Ciphertext)
-				if decErr != nil {
-					return decErr
-				}
-				mat = dec
-			}
-			mat.APIKey = newKey
-			ct, encErr := m.vault.Encrypt(acct.WorkspaceID, acct.ID, mat)
-			if encErr != nil {
-				return encErr
-			}
-			acct.Ciphertext = ct
-			acct.KeyFingerprint = MaskSecret(newKey)
+			return fmt.Errorf("%w: API keys are not supported on Connected Accounts; manage API keys on Gateway Providers", ErrOAuthOnly)
 		}
 		acct.UpdatedAt = m.now()
 		return nil
@@ -989,8 +1014,8 @@ func (m *Manager) SaveOAuthClientConfig(caller Caller, req OAuthClientConfigRequ
 	if len(redirectURI) > maxBaseURLLength {
 		return nil, fmt.Errorf("%w: redirect_uri exceeds maximum length (%d)", ErrInvalidInput, maxBaseURLLength)
 	}
-	if redirectURI != "" && !isSafeOAuthURL(redirectURI) {
-		return nil, fmt.Errorf("%w: redirect_uri must use https and a public host", ErrInvalidInput)
+	if redirectURI != "" && !isSafeOAuthRedirectURI(redirectURI) {
+		return nil, fmt.Errorf("%w: redirect_uri must use https and a public host (or localhost)", ErrInvalidInput)
 	}
 	authURL := strings.TrimSpace(req.AuthURL)
 	tokenURL := strings.TrimSpace(req.TokenURL)
@@ -1027,7 +1052,7 @@ func (m *Manager) SaveOAuthClientConfig(caller Caller, req OAuthClientConfigRequ
 		}
 	}
 	now := m.now()
-	cfg := storedOAuthClientConfig{
+	cfg := StoredOAuthClientConfig{
 		Provider:        provKey,
 		ClientID:        clientID,
 		HasClientSecret: secret != "",
@@ -1041,18 +1066,36 @@ func (m *Manager) SaveOAuthClientConfig(caller Caller, req OAuthClientConfigRequ
 
 	m.mu.Lock()
 	if m.oauthClientConfigs[caller.WorkspaceID] == nil {
-		m.oauthClientConfigs[caller.WorkspaceID] = make(map[string]storedOAuthClientConfig)
+		m.oauthClientConfigs[caller.WorkspaceID] = make(map[string]StoredOAuthClientConfig)
 	}
-	if _, exists := m.oauthClientConfigs[caller.WorkspaceID][provKey]; !exists && len(m.oauthClientConfigs[caller.WorkspaceID]) >= maxOAuthClientConfigsPerWorkspace {
+	existing, exists := m.oauthClientConfigs[caller.WorkspaceID][provKey]
+	currentCount := len(m.oauthClientConfigs[caller.WorkspaceID])
+	if ocs, ok := m.store.(OAuthConfigStore); ok {
+		storeList := ocs.ListOAuthClientConfigs(caller.WorkspaceID)
+		if len(storeList) > currentCount {
+			currentCount = len(storeList)
+		}
+		if sc, ok2 := ocs.GetOAuthClientConfig(caller.WorkspaceID, provKey); ok2 {
+			existing = sc
+			exists = true
+		}
+	}
+	if !exists && currentCount >= maxOAuthClientConfigsPerWorkspace {
 		m.mu.Unlock()
 		return nil, fmt.Errorf("%w: workspace OAuth client config limit reached (%d)", ErrQuotaExceeded, maxOAuthClientConfigsPerWorkspace)
 	}
 	// Preserve previously saved client_secret ONLY when the caller omitted it on an update
 	// AND client_id, auth_url, and token_url are unchanged (Security P0-2).
-	if existing, exists := m.oauthClientConfigs[caller.WorkspaceID][provKey]; exists && !cfg.HasClientSecret && existing.HasClientSecret {
+	if exists && !cfg.HasClientSecret && existing.HasClientSecret {
 		if existing.ClientID == cfg.ClientID && existing.AuthURL == cfg.AuthURL && existing.TokenURL == cfg.TokenURL {
 			cfg.HasClientSecret = existing.HasClientSecret
 			cfg.Ciphertext = existing.Ciphertext
+		}
+	}
+	if ocs, ok := m.store.(OAuthConfigStore); ok {
+		if err := ocs.PutOAuthClientConfig(caller.WorkspaceID, cfg); err != nil {
+			m.mu.Unlock()
+			return nil, err
 		}
 	}
 	m.oauthClientConfigs[caller.WorkspaceID][provKey] = cfg
@@ -1076,10 +1119,21 @@ func (m *Manager) ListOAuthClientConfigs(caller Caller) ([]OAuthClientConfigView
 	if !caller.Valid() {
 		return nil, ErrUnauthenticated
 	}
+	merged := make(map[string]StoredOAuthClientConfig)
+	if ocs, ok := m.store.(OAuthConfigStore); ok {
+		for _, cfg := range ocs.ListOAuthClientConfigs(caller.WorkspaceID) {
+			merged[cfg.Provider] = cfg
+		}
+	}
 	m.mu.RLock()
-	wsMap := m.oauthClientConfigs[caller.WorkspaceID]
-	out := make([]OAuthClientConfigView, 0, len(wsMap))
-	for _, cfg := range wsMap {
+	for prov, cfg := range m.oauthClientConfigs[caller.WorkspaceID] {
+		if _, exists := merged[prov]; !exists {
+			merged[prov] = cfg
+		}
+	}
+	m.mu.RUnlock()
+	out := make([]OAuthClientConfigView, 0, len(merged))
+	for _, cfg := range merged {
 		out = append(out, OAuthClientConfigView{
 			Provider:        cfg.Provider,
 			ClientID:        cfg.ClientID,
@@ -1092,9 +1146,30 @@ func (m *Manager) ListOAuthClientConfigs(caller Caller) ([]OAuthClientConfigView
 			UpdatedAt:       cfg.UpdatedAt,
 		})
 	}
-	m.mu.RUnlock()
 	sort.Slice(out, func(i, j int) bool { return out[i].Provider < out[j].Provider })
 	return out, nil
+}
+
+func (m *Manager) getOAuthClientConfig(workspaceID, provKey string) (StoredOAuthClientConfig, bool) {
+	// For external shared stores (e.g. RedisStore), always read directly so updates from
+	// another replica take effect immediately.
+	if ocs, ok := m.store.(OAuthConfigStore); ok {
+		if _, isFile := m.store.(*FileStore); !isFile {
+			if cfg, found := ocs.GetOAuthClientConfig(workspaceID, provKey); found {
+				return cfg, true
+			}
+		}
+	}
+	m.mu.RLock()
+	cfg, hasCfg := m.oauthClientConfigs[workspaceID][provKey]
+	m.mu.RUnlock()
+	if hasCfg {
+		return cfg, true
+	}
+	if ocs, ok := m.store.(OAuthConfigStore); ok {
+		return ocs.GetOAuthClientConfig(workspaceID, provKey)
+	}
+	return StoredOAuthClientConfig{}, false
 }
 
 // StartOAuthAuthorization fills in any saved workspace OAuth app config and starts PKCE authorization.
@@ -1140,9 +1215,7 @@ func (m *Manager) StartOAuthAuthorization(caller Caller, req OAuthStartRequest) 
 		req.TokenURL = spec.TokenURL
 	}
 
-	m.mu.RLock()
-	wsCfg, hasCfg := m.oauthClientConfigs[caller.WorkspaceID][provKey]
-	m.mu.RUnlock()
+	wsCfg, hasCfg := m.getOAuthClientConfig(caller.WorkspaceID, provKey)
 	if hasCfg {
 		reqClientID := strings.TrimSpace(req.ClientID)
 		if reqClientID == "" {
@@ -1275,7 +1348,7 @@ func (m *Manager) ListPoolModels(caller Caller) ([]PoolModelSummary, error) {
 	byModel := make(map[string]*agg)
 
 	for _, a := range raw {
-		if !CanAccess(caller, a) || a.Paused {
+		if !IsOAuthAuthType(a.AuthType) || !CanAccess(caller, a) || a.Paused {
 			continue
 		}
 		snap := m.quota.Snapshot(a)
@@ -1359,6 +1432,13 @@ func (m *Manager) HealthSummary(caller Caller) (*PoolHealthSummary, error) {
 		ts := t
 		summary.LastModelsRefreshAt = &ts
 	}
+	if t, ok := m.wsLastModelsRefreshAttemptAt[caller.WorkspaceID]; ok && !t.IsZero() {
+		ts := t
+		summary.LastModelsRefreshAttemptAt = &ts
+	}
+	if errMsg := m.wsLastModelsRefreshError[caller.WorkspaceID]; errMsg != "" {
+		summary.LastModelsRefreshError = errMsg
+	}
 	stickyCounts := m.stickySessionCountsLocked(m.now())
 	m.mu.RUnlock()
 
@@ -1367,7 +1447,7 @@ func (m *Manager) HealthSummary(caller Caller) (*PoolHealthSummary, error) {
 	modelsSeen := make(map[string]bool)
 
 	for _, a := range raw {
-		if !CanAccess(caller, a) {
+		if !IsOAuthAuthType(a.AuthType) || !CanAccess(caller, a) {
 			continue
 		}
 		summary.TotalAccounts++
@@ -1415,8 +1495,133 @@ func (m *Manager) HealthSummary(caller Caller) (*PoolHealthSummary, error) {
 	return summary, nil
 }
 
-// RefreshModels discovers live models from connected providers (with short timeout)
-// and merges them with the up-to-date 2026 16-provider official catalog.
+type accountRefreshOutcome struct {
+	account        *Account
+	liveSynced     bool
+	staticFallback bool
+	failed         bool
+	discovered     []string
+	errMsg         string
+}
+
+func (m *Manager) refreshSingleAccount(ctx context.Context, a *Account) accountRefreshOutcome {
+	out := accountRefreshOutcome{account: a}
+	if a == nil || a.Paused || !IsOAuthAuthType(a.AuthType) {
+		return out
+	}
+	mat, err := m.vault.Decrypt(a.WorkspaceID, a.ID, a.Ciphertext)
+	if err != nil || mat.ActiveSecret() == "" {
+		out.failed = true
+		out.errMsg = "failed to decrypt account credentials"
+		m.recordAccountSyncFailure(a.WorkspaceID, a.ID, out.errMsg)
+		return out
+	}
+	// Refresh expiring OAuth tokens before probing upstream /models so valid refreshable
+	// accounts do not spuriously fail with 401.
+	if mat.RefreshToken != "" && mat.ExpiresAt != nil && !m.now().Add(defaultRefreshBuffer).Before(*mat.ExpiresAt) {
+		acctID := a.ID
+		wsID := a.WorkspaceID
+		if refreshed, rErr := m.oauth.EnsureFreshTokenLatest(ctx, acctID, func() (CredentialMaterial, error) {
+			latest, ok := m.store.Get(acctID)
+			if !ok || latest.WorkspaceID != wsID {
+				return CredentialMaterial{}, ErrNotFound
+			}
+			return m.vault.Decrypt(latest.WorkspaceID, latest.ID, latest.Ciphertext)
+		}, func(updated CredentialMaterial) error {
+			ct, encErr := m.vault.Encrypt(wsID, acctID, updated)
+			if encErr != nil {
+				return encErr
+			}
+			_, updErr := m.store.Update(acctID, func(cur *Account) error {
+				if cur.WorkspaceID != wsID {
+					return ErrNotFound
+				}
+				cur.Ciphertext = ct
+				cur.KeyFingerprint = MaskSecret(updated.ActiveSecret())
+				cur.TokenExpiresAt = updated.ExpiresAt
+				cur.UpdatedAt = m.now()
+				return nil
+			})
+			return updErr
+		}); rErr == nil {
+			mat = refreshed
+		}
+	}
+
+	discoveredRaw, isStaticFallback, fetchErr := m.fetchLiveProviderModels(ctx, a, mat.ActiveSecret())
+	discovered := sanitizeModels(discoveredRaw)
+	if isStaticFallback {
+		out.staticFallback = true
+		out.discovered = discovered
+		_, _ = m.store.Update(a.ID, func(cur *Account) error {
+			if cur.WorkspaceID != a.WorkspaceID || cur.Paused {
+				return ErrNotFound
+			}
+			if !cur.ExplicitModels && len(cur.Models) == 0 && len(discovered) > 0 {
+				cur.Models = discovered
+			}
+			cur.ModelsVerified = false
+			cur.LastModelsSyncError = ""
+			return nil
+		})
+		return out
+	}
+	if fetchErr != nil || len(discovered) == 0 {
+		errMsg := "upstream /models returned no models"
+		if fetchErr != nil {
+			errMsg = fetchErr.Error()
+		}
+		out.failed = true
+		out.errMsg = errMsg
+		m.recordAccountSyncFailure(a.WorkspaceID, a.ID, errMsg)
+		return out
+	}
+
+	now := m.now()
+	_, updErr := m.store.Update(a.ID, func(cur *Account) error {
+		if cur.WorkspaceID != a.WorkspaceID || cur.Paused {
+			return ErrNotFound
+		}
+		var nextModels []string
+		if cur.ExplicitModels {
+			nextModels = sanitizeModels(append(append([]string(nil), cur.Models...), discovered...))
+		} else {
+			// Replace stale/unverified default catalog entries with the live provider response.
+			nextModels = discovered
+		}
+		if len(nextModels) > maxModelsPerAccount {
+			nextModels = nextModels[:maxModelsPerAccount]
+		}
+		cur.Models = nextModels
+		cur.ModelsVerified = true
+		ts := now
+		cur.LastModelsSyncAt = &ts
+		cur.LastModelsSyncError = ""
+		cur.UpdatedAt = now
+		return nil
+	})
+	if updErr != nil {
+		out.failed = true
+		out.errMsg = "failed to persist discovered models"
+		return out
+	}
+	out.liveSynced = true
+	out.discovered = discovered
+	return out
+}
+
+func (m *Manager) recordAccountSyncFailure(workspaceID, accountID, errMsg string) {
+	_, _ = m.store.Update(accountID, func(cur *Account) error {
+		if cur.WorkspaceID != workspaceID {
+			return ErrNotFound
+		}
+		cur.LastModelsSyncError = errMsg
+		return nil
+	})
+}
+
+// RefreshModels discovers live models from connected providers (with bounded concurrency)
+// and reports honest sync counts, fallback counts, and sanitized upstream errors.
 func (m *Manager) RefreshModels(ctx context.Context, caller Caller) (*ModelsRefreshResult, error) {
 	if !caller.Valid() {
 		return nil, ErrUnauthenticated
@@ -1428,45 +1633,88 @@ func (m *Manager) RefreshModels(ctx context.Context, caller Caller) (*ModelsRefr
 	}
 
 	raw := m.store.List(caller.WorkspaceID)
-	liveSynced := 0
+	targets := make([]*Account, 0, len(raw))
+	connectedProviders := make(map[string]bool)
 	for _, a := range raw {
+		if a == nil || !IsOAuthAuthType(a.AuthType) || !CanAccess(caller, a) || a.Paused {
+			continue
+		}
+		connectedProviders[strings.ToLower(strings.TrimSpace(a.Provider))] = true
 		// Only refresh and persist models for accounts the caller is authorized to mutate (P1-4).
-		if !CanMutate(caller, a) || a.Paused {
-			continue
+		if CanMutate(caller, a) {
+			targets = append(targets, a)
 		}
-		mat, err := m.vault.Decrypt(a.WorkspaceID, a.ID, a.Ciphertext)
-		if err != nil || mat.ActiveSecret() == "" {
-			continue
+	}
+
+	outcomes := make([]accountRefreshOutcome, len(targets))
+	if len(targets) > 0 {
+		sem := make(chan struct{}, 4)
+		var wg sync.WaitGroup
+		for i, acct := range targets {
+			wg.Add(1)
+			go func(idx int, a *Account) {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				outcomes[idx] = m.refreshSingleAccount(ctx, a)
+			}(i, acct)
 		}
-		discovered := sanitizeModels(m.fetchLiveProviderModels(ctx, a, mat.ActiveSecret()))
-		if len(discovered) > 0 {
+		wg.Wait()
+	}
+
+	liveSynced := 0
+	liveFailed := 0
+	liveModelsSeen := make(map[string]bool)
+	staticModelsSeen := make(map[string]bool)
+	refreshErrors := make([]AccountRefreshError, 0)
+
+	for _, o := range outcomes {
+		if o.liveSynced {
 			liveSynced++
-			// Use atomic Update so concurrent deletions, pauses, scope changes, or key rotations
-			// are never overwritten by a stale snapshot from before the outbound fetch.
-			_, _ = m.store.Update(a.ID, func(cur *Account) error {
-				if cur.WorkspaceID != caller.WorkspaceID || cur.Paused {
-					return ErrNotFound
-				}
-				merged := sanitizeModels(append(append([]string(nil), cur.Models...), discovered...))
-				if len(merged) > maxModelsPerAccount {
-					merged = merged[:maxModelsPerAccount]
-				}
-				cur.Models = merged
-				cur.UpdatedAt = m.now()
-				return nil
-			})
-			if entry, ok := byProvider[strings.ToLower(a.Provider)]; ok {
-				entry.Models = sanitizeModels(append(entry.Models, discovered...))
+			for _, mid := range o.discovered {
+				liveModelsSeen[strings.ToLower(o.account.Provider)+"/"+mid] = true
 			}
+			if entry, ok := byProvider[strings.ToLower(o.account.Provider)]; ok {
+				entry.Models = sanitizeModels(append(entry.Models, o.discovered...))
+			}
+		} else if o.staticFallback {
+			for _, mid := range o.discovered {
+				staticModelsSeen[strings.ToLower(o.account.Provider)+"/"+mid] = true
+			}
+		} else if o.failed {
+			liveFailed++
+			refreshErrors = append(refreshErrors, AccountRefreshError{
+				AccountID: o.account.ID,
+				Provider:  o.account.Provider,
+				Label:     o.account.Label,
+				Error:     o.errMsg,
+			})
 		}
 	}
 
 	now := m.now()
+	var lastRefreshedPtr *time.Time
 	m.mu.Lock()
 	if m.wsLastModelsRefreshAt == nil {
 		m.wsLastModelsRefreshAt = make(map[string]time.Time)
 	}
-	m.wsLastModelsRefreshAt[caller.WorkspaceID] = now
+	if m.wsLastModelsRefreshAttemptAt == nil {
+		m.wsLastModelsRefreshAttemptAt = make(map[string]time.Time)
+	}
+	if m.wsLastModelsRefreshError == nil {
+		m.wsLastModelsRefreshError = make(map[string]string)
+	}
+	m.wsLastModelsRefreshAttemptAt[caller.WorkspaceID] = now
+	if liveSynced > 0 {
+		m.wsLastModelsRefreshAt[caller.WorkspaceID] = now
+		m.wsLastModelsRefreshError[caller.WorkspaceID] = ""
+	} else if liveFailed > 0 {
+		m.wsLastModelsRefreshError[caller.WorkspaceID] = refreshErrors[0].Error
+	}
+	if prev, ok := m.wsLastModelsRefreshAt[caller.WorkspaceID]; ok && !prev.IsZero() {
+		ts := prev
+		lastRefreshedPtr = &ts
+	}
 	m.mu.Unlock()
 
 	pooledModels, _ := m.ListPoolModels(caller)
@@ -1478,20 +1726,26 @@ func (m *Manager) RefreshModels(ctx context.Context, caller Caller) (*ModelsRefr
 	}
 
 	return &ModelsRefreshResult{
-		LastRefreshedAt:   now,
-		ModelCount:        len(pooledModels),
-		CatalogModelCount: len(catalogModels),
-		ProviderCount:     len(catalog),
-		LiveSynced:        liveSynced,
-		Providers:         catalog,
-		Models:            pooledModels,
+		LastRefreshedAt:        lastRefreshedPtr,
+		LastAttemptAt:          now,
+		ModelCount:             len(pooledModels),
+		LiveModelCount:         len(liveModelsSeen),
+		StaticFallbackCount:    len(staticModelsSeen),
+		CatalogModelCount:      len(catalogModels),
+		ProviderCount:          len(catalog),
+		ConnectedProviderCount: len(connectedProviders),
+		LiveSynced:             liveSynced,
+		LiveFailed:             liveFailed,
+		Errors:                 refreshErrors,
+		Providers:              catalog,
+		Models:                 pooledModels,
 	}, nil
 }
 
 // StartModelRefreshTicker periodically refreshes connected account models and
 // sweeps expired OAuth pending states in the background (default 30m model tick,
 // 1m pending state sweep). Timestamps are recorded per workspace only when at
-// least one connected account in that workspace is actually refreshed.
+// least one connected account in that workspace is actually live-synced.
 func (m *Manager) StartModelRefreshTicker(ctx context.Context, interval time.Duration) {
 	if interval <= 0 {
 		interval = 30 * time.Minute
@@ -1520,72 +1774,99 @@ func (m *Manager) StartModelRefreshTicker(ctx context.Context, interval time.Dur
 }
 
 // refreshAllLiveAccounts queries live /models endpoints for active connected
-// accounts and stamps wsLastModelsRefreshAt only for workspaces that synced.
+// OAuth accounts and stamps wsLastModelsRefreshAt only for workspaces with a
+// genuine live upstream sync.
 func (m *Manager) refreshAllLiveAccounts(ctx context.Context) {
 	if m == nil || m.store == nil || m.vault == nil {
 		return
 	}
 	accounts := m.store.List("")
-	syncedWorkspaces := make(map[string]bool)
+	targets := make([]*Account, 0, len(accounts))
 	for _, a := range accounts {
-		if a == nil || a.Paused {
+		if a == nil || a.Paused || !IsOAuthAuthType(a.AuthType) {
 			continue
 		}
-		mat, err := m.vault.Decrypt(a.WorkspaceID, a.ID, a.Ciphertext)
-		if err != nil || mat.ActiveSecret() == "" {
+		targets = append(targets, a)
+	}
+	if len(targets) == 0 {
+		return
+	}
+
+	outcomes := make([]accountRefreshOutcome, len(targets))
+	sem := make(chan struct{}, 4)
+	var wg sync.WaitGroup
+	for i, acct := range targets {
+		wg.Add(1)
+		go func(idx int, a *Account) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			outcomes[idx] = m.refreshSingleAccount(ctx, a)
+		}(i, acct)
+	}
+	wg.Wait()
+
+	now := m.now()
+	syncedWorkspaces := make(map[string]bool)
+	attemptedWorkspaces := make(map[string]bool)
+	failedWorkspaceErr := make(map[string]string)
+	for _, o := range outcomes {
+		if o.account == nil {
 			continue
 		}
-		discovered := sanitizeModels(m.fetchLiveProviderModels(ctx, a, mat.ActiveSecret()))
-		if len(discovered) == 0 {
-			continue
-		}
-		_, err = m.store.Update(a.ID, func(cur *Account) error {
-			if cur.WorkspaceID != a.WorkspaceID || cur.Paused {
-				return ErrNotFound
-			}
-			merged := sanitizeModels(append(append([]string(nil), cur.Models...), discovered...))
-			if len(merged) > maxModelsPerAccount {
-				merged = merged[:maxModelsPerAccount]
-			}
-			cur.Models = merged
-			cur.UpdatedAt = m.now()
-			return nil
-		})
-		if err == nil {
-			syncedWorkspaces[a.WorkspaceID] = true
+		ws := o.account.WorkspaceID
+		attemptedWorkspaces[ws] = true
+		if o.liveSynced {
+			syncedWorkspaces[ws] = true
+		} else if o.failed && failedWorkspaceErr[ws] == "" {
+			failedWorkspaceErr[ws] = o.errMsg
 		}
 	}
-	if len(syncedWorkspaces) > 0 {
-		now := m.now()
-		m.mu.Lock()
-		if m.wsLastModelsRefreshAt == nil {
-			m.wsLastModelsRefreshAt = make(map[string]time.Time)
-		}
-		for ws := range syncedWorkspaces {
-			m.wsLastModelsRefreshAt[ws] = now
-		}
-		m.mu.Unlock()
+
+	m.mu.Lock()
+	if m.wsLastModelsRefreshAt == nil {
+		m.wsLastModelsRefreshAt = make(map[string]time.Time)
 	}
+	if m.wsLastModelsRefreshAttemptAt == nil {
+		m.wsLastModelsRefreshAttemptAt = make(map[string]time.Time)
+	}
+	if m.wsLastModelsRefreshError == nil {
+		m.wsLastModelsRefreshError = make(map[string]string)
+	}
+	for ws := range attemptedWorkspaces {
+		m.wsLastModelsRefreshAttemptAt[ws] = now
+	}
+	for ws := range syncedWorkspaces {
+		m.wsLastModelsRefreshAt[ws] = now
+		m.wsLastModelsRefreshError[ws] = ""
+	}
+	for ws, errMsg := range failedWorkspaceErr {
+		if !syncedWorkspaces[ws] {
+			m.wsLastModelsRefreshError[ws] = errMsg
+		}
+	}
+	m.mu.Unlock()
 }
 
-func (m *Manager) fetchLiveProviderModels(ctx context.Context, acct *Account, secret string) []string {
+func (m *Manager) fetchLiveProviderModels(ctx context.Context, acct *Account, secret string) ([]string, bool, error) {
 	if acct == nil || secret == "" {
-		return nil
+		return nil, false, errors.New("missing account credentials")
 	}
 	if IsCodexOAuthAccount(acct, CredentialMaterial{}) {
-		return DefaultCodexModels()
+		// ChatGPT/Codex OAuth tokens do not expose api.openai.com/v1/models;
+		// report static fallback honestly rather than counting as live-synced.
+		return DefaultCodexModels(), true, nil
 	}
 	if m.refreshClient == nil {
-		return nil
+		return nil, false, errors.New("model refresh HTTP client unavailable")
 	}
 	prov := strings.ToLower(strings.TrimSpace(acct.Provider))
 	base := ""
-	if !IsOAuthAuthType(acct.AuthType) {
-		base = strings.TrimRight(strings.TrimSpace(acct.BaseURL), "/")
-		if base != "" && !IsAllowedProviderBaseURL(acct.Provider, acct.AuthType, acct.OAuthProvider, base) {
-			return nil
-		}
+	m.mu.RLock()
+	if m.providerBaseOverrides != nil {
+		base = strings.TrimRight(strings.TrimSpace(m.providerBaseOverrides[prov]), "/")
 	}
+	m.mu.RUnlock()
 	if base == "" {
 		for _, p := range OfficialProviderCatalog() {
 			if p.ID == prov {
@@ -1594,37 +1875,41 @@ func (m *Manager) fetchLiveProviderModels(ctx context.Context, acct *Account, se
 			}
 		}
 	}
-	if base == "" || !isSafeOAuthURL(base) {
-		return nil
+	if base == "" {
+		return nil, false, fmt.Errorf("provider %s has no configured /models endpoint", prov)
+	}
+	if !isSafeOAuthURL(base) {
+		return nil, false, errors.New("provider /models endpoint rejected by SSRF guard")
 	}
 	endpoint := base + "/models"
-	reqCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+	reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return nil
+		return nil, false, errors.New("failed to construct /models request")
 	}
 	req.Header.Set("Accept", "application/json")
 	if prov == "anthropic" {
-		req.Header.Set("x-api-key", secret)
+		req.Header.Set("Authorization", "Bearer "+secret)
 		req.Header.Set("anthropic-version", "2023-06-01")
-	} else if prov == "google" || prov == "gemini" {
-		// Send Gemini credentials in header, never in URL query string (P1-4).
-		req.Header.Set("x-goog-api-key", secret)
+		req.Header.Set("anthropic-beta", "oauth-2025-04-20")
 	} else {
 		req.Header.Set("Authorization", "Bearer "+secret)
 	}
 	resp, err := m.refreshClient.Do(req)
 	if err != nil {
-		return nil
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(reqCtx.Err(), context.DeadlineExceeded) {
+			return nil, false, errors.New("upstream /models request timed out")
+		}
+		return nil, false, errors.New("upstream /models request failed")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil
+		return nil, false, fmt.Errorf("upstream /models returned HTTP %d", resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
 	if err != nil {
-		return nil
+		return nil, false, errors.New("failed to read upstream /models response")
 	}
 	var payload struct {
 		Data []struct {
@@ -1636,7 +1921,7 @@ func (m *Manager) fetchLiveProviderModels(ctx context.Context, acct *Account, se
 		} `json:"models"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
-		return nil
+		return nil, false, errors.New("upstream /models returned invalid JSON")
 	}
 	out := make([]string, 0, len(payload.Data)+len(payload.Models))
 	for _, d := range payload.Data {
@@ -1653,10 +1938,14 @@ func (m *Manager) fetchLiveProviderModels(ctx context.Context, acct *Account, se
 			out = append(out, id)
 		}
 	}
-	if len(out) > 64 {
-		out = out[:64]
+	out = sanitizeModels(out)
+	if len(out) == 0 {
+		return nil, false, errors.New("upstream /models returned no valid model IDs")
 	}
-	return out
+	if len(out) > maxModelsPerAccount {
+		out = out[:maxModelsPerAccount]
+	}
+	return out, false, nil
 }
 
 type scoredCandidate struct {
@@ -1671,7 +1960,7 @@ func (m *Manager) eligibleCandidates(caller Caller, req SelectRequest) []scoredC
 
 	out := make([]scoredCandidate, 0, len(raw))
 	for _, a := range raw {
-		if !CanAccess(caller, a) {
+		if !IsOAuthAuthType(a.AuthType) || !CanAccess(caller, a) {
 			continue
 		}
 		if a.Paused {
@@ -1948,32 +2237,36 @@ func (m *Manager) toView(a *Account) *AccountView {
 	m.mu.RUnlock()
 	snap.StickySessions = counts[a.ID]
 	return &AccountView{
-		ID:             a.ID,
-		WorkspaceID:    a.WorkspaceID,
-		OwnerUserID:    a.OwnerUserID,
-		Provider:       a.Provider,
-		Label:          a.Label,
-		AuthType:       a.AuthType,
-		Scope:          a.Scope,
-		Models:         append([]string(nil), a.Models...),
-		Priority:       a.Priority,
-		Weight:         a.Weight,
-		DailyTokenCap:  a.DailyTokenCap,
-		MonthlyUSDCap:  a.MonthlyUSDCap,
-		Strategy:       a.Strategy,
-		Paused:         a.Paused,
-		Status:         m.accountStatus(a),
-		KeyFingerprint: a.KeyFingerprint,
-		BaseURL:          a.BaseURL,
-		OAuthProvider:    a.OAuthProvider,
-		OAuthScopes:      append([]string(nil), a.OAuthScopes...),
-		TokenExpiresAt:   a.TokenExpiresAt,
-		ChatGPTAccountID: a.ChatGPTAccountID,
-		PlanType:         a.PlanType,
-		Email:            a.Email,
-		Quota:            snap,
-		CreatedAt:      a.CreatedAt,
-		UpdatedAt:      a.UpdatedAt,
+		ID:                  a.ID,
+		WorkspaceID:         a.WorkspaceID,
+		OwnerUserID:         a.OwnerUserID,
+		Provider:            a.Provider,
+		Label:               a.Label,
+		AuthType:            a.AuthType,
+		Scope:               a.Scope,
+		Models:              append([]string(nil), a.Models...),
+		ExplicitModels:      a.ExplicitModels,
+		ModelsVerified:      a.ModelsVerified,
+		LastModelsSyncAt:    a.LastModelsSyncAt,
+		LastModelsSyncError: a.LastModelsSyncError,
+		Priority:            a.Priority,
+		Weight:              a.Weight,
+		DailyTokenCap:       a.DailyTokenCap,
+		MonthlyUSDCap:       a.MonthlyUSDCap,
+		Strategy:            a.Strategy,
+		Paused:              a.Paused,
+		Status:              m.accountStatus(a),
+		KeyFingerprint:      a.KeyFingerprint,
+		BaseURL:             a.BaseURL,
+		OAuthProvider:       a.OAuthProvider,
+		OAuthScopes:         append([]string(nil), a.OAuthScopes...),
+		TokenExpiresAt:      a.TokenExpiresAt,
+		ChatGPTAccountID:    a.ChatGPTAccountID,
+		PlanType:            a.PlanType,
+		Email:               a.Email,
+		Quota:               snap,
+		CreatedAt:           a.CreatedAt,
+		UpdatedAt:           a.UpdatedAt,
 	}
 }
 

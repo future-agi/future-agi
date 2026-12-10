@@ -225,6 +225,7 @@ export default function CheckField({
         />
       );
     case "multiline-list":
+    case "line-list":
     case "topic-list":
       return (
         <TextField

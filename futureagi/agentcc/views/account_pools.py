@@ -41,8 +41,65 @@ OAUTH_RETURN_PATH = "/dashboard/gateway/accounts"
 _LIST_QUERY_PARAMS = ("scope", "provider", "status")
 _CALLBACK_QUERY_PARAMS = ("state", "code", "error")
 _PASSTHROUGH_ERROR_STATUSES = frozenset({400, 403, 404, 409, 429, 502, 503, 504})
+_ALLOWED_OAUTH_AUTH_TYPES = frozenset({"oauth", "oauth2", "oidc"})
 _TEST_RUN_TIMEOUT = 20.0
 _DEFAULT_TIMEOUT = 15.0
+
+
+def _is_oauth_auth_type(raw_auth_type) -> bool:
+    return str(raw_auth_type or "").strip().lower() in _ALLOWED_OAUTH_AUTH_TYPES
+
+
+def _enrich_and_filter_accounts_response(resp, *, user_id: str, role: str) -> None:
+    """Filter out legacy non-OAuth accounts and enrich owner email for authorized viewers."""
+    if resp.status_code != status.HTTP_200_OK or not isinstance(resp.data, dict):
+        return
+    raw_accounts = resp.data.get("accounts")
+    if not isinstance(raw_accounts, list):
+        raw_accounts = resp.data.get("data")
+    if not isinstance(raw_accounts, list):
+        return
+
+    filtered = [
+        dict(acct)
+        for acct in raw_accounts
+        if isinstance(acct, dict) and _is_oauth_auth_type(acct.get("auth_type"))
+    ]
+
+    # Enrich missing owner email ONLY for workspace admins or the account's own user
+    # (strictly preserving Red-Team F7 privacy for other non-admin workspace members).
+    owner_ids_needed = {
+        str(acct.get("owner_user_id") or "").strip()
+        for acct in filtered
+        if not str(acct.get("email") or "").strip()
+        and str(acct.get("owner_user_id") or "").strip()
+        and (role == "admin" or str(acct.get("owner_user_id") or "").strip() == user_id)
+    }
+    owner_emails: dict[str, str] = {}
+    if owner_ids_needed:
+        try:
+            from accounts.models import User  # noqa: PLC0415
+
+            for pk, email in User.objects.filter(pk__in=owner_ids_needed).values_list(
+                "pk", "email"
+            ):
+                if email:
+                    owner_emails[str(pk)] = str(email).strip()
+        except Exception:
+            owner_emails = {}
+
+    for acct in filtered:
+        if not str(acct.get("email") or "").strip():
+            owner_pk = str(acct.get("owner_user_id") or "").strip()
+            if owner_pk and owner_pk in owner_emails and (
+                role == "admin" or owner_pk == user_id
+            ):
+                acct["email"] = owner_emails[owner_pk]
+
+    if "accounts" in resp.data:
+        resp.data["accounts"] = filtered
+    if "data" in resp.data:
+        resp.data["data"] = filtered
 
 
 def _pool_error(http_status, code, message, extra=None):
@@ -319,6 +376,7 @@ class AccountPoolsCollectionView(_AccountPoolsBaseView):
                 role=role,
                 params=None,
             )
+        _enrich_and_filter_accounts_response(resp, user_id=user_id, role=role)
         return resp
 
     def post(self, request):
@@ -327,16 +385,23 @@ class AccountPoolsCollectionView(_AccountPoolsBaseView):
             return err_resp
         org_id, user_id, role = caller
         body = _json_body(request)
+        if str(body.get("api_key") or "").strip() or not _is_oauth_auth_type(
+            body.get("auth_type")
+        ):
+            return _pool_error(
+                status.HTTP_400_BAD_REQUEST,
+                "oauth_only_required",
+                "Connected Accounts only supports OAuth subscriptions; manage API keys on Gateway Providers.",
+            )
         if "base_url" in body and body.get("base_url") is not None:
             raw_base = str(body.get("base_url") or "").strip()
             if raw_base:
                 base_err = _validate_account_pool_base_url(raw_base)
-                if base_err:
-                    return _pool_error(
-                        status.HTTP_400_BAD_REQUEST,
-                        "invalid_request",
-                        base_err,
-                    )
+                return _pool_error(
+                    status.HTTP_400_BAD_REQUEST,
+                    "invalid_request",
+                    base_err or "base_url override is not allowed for OAuth accounts.",
+                )
         resp = _forward_to_gateway(
             "POST",
             "/-/account-pools",
@@ -373,10 +438,9 @@ class AccountPoolsDetailView(_AccountPoolsBaseView):
         org_id, user_id, role = caller
         body = _json_body(request)
 
-        # Defense-in-depth (RT-01): changing base_url can redirect stored
-        # credentials to an attacker-controlled host. Enforce HTTPS + public
-        # host, owner-only mutation, and mandatory api_key re-supply in Django
-        # before forwarding to the gateway.
+        # Defense-in-depth (RT-01 + OAuth-only): Connected Accounts never accepts
+        # API keys or custom base_url overrides. Preserve owner-only 403 before
+        # returning 400 on base_url repoint attempts.
         if "base_url" in body and body.get("base_url") is not None:
             new_base = str(body.get("base_url") or "").strip()
             if new_base:
@@ -405,26 +469,18 @@ class AccountPoolsDetailView(_AccountPoolsBaseView):
                         "forbidden",
                         "Only the account owner may change base_url.",
                     )
-                if not str(body.get("api_key") or "").strip():
-                    logger.warning(
-                        "account_pool_base_url_without_key_denied",
-                        org_id=org_id,
-                        account_id=account_id,
-                        actor_user_id=user_id,
-                    )
-                    return _pool_error(
-                        status.HTTP_400_BAD_REQUEST,
-                        "invalid_request",
-                        "Changing base_url requires re-supplying api_key in the same request.",
-                    )
-                logger.info(
-                    "account_pool_base_url_changed",
-                    org_id=org_id,
-                    account_id=account_id,
-                    actor_user_id=user_id,
-                    old_host=(urlparse(stored_base).hostname if stored_base else ""),
-                    new_host=(urlparse(new_base).hostname if new_base else ""),
+                return _pool_error(
+                    status.HTTP_400_BAD_REQUEST,
+                    "invalid_request",
+                    "base_url override is not allowed for OAuth accounts.",
                 )
+
+        if "api_key" in body and body.get("api_key") is not None:
+            return _pool_error(
+                status.HTTP_400_BAD_REQUEST,
+                "oauth_only_required",
+                "API keys are not supported on Connected Accounts; manage API keys on Gateway Providers.",
+            )
 
         resp = _forward_to_gateway(
             "PATCH",
@@ -486,7 +542,32 @@ class AccountPoolsPolicyView(_AccountPoolsBaseView):
     """GET/POST /agentcc/account-pools/policy"""
 
     def get(self, request):
-        return self._proxy(request, "GET", "/-/account-pools/policy")
+        caller, err_resp = _verified_caller_context(request)
+        if err_resp is not None:
+            return err_resp
+        org_id, user_id, role = caller
+        resp = _forward_to_gateway(
+            "GET",
+            "/-/account-pools/policy",
+            org_id=org_id,
+            user_id=user_id,
+            role=role,
+        )
+        if (
+            resp.status_code == status.HTTP_200_OK
+            and isinstance(resp.data, dict)
+            and account_pool_persistence.maybe_rehydrate_on_read(
+                org_id, gateway_body={"policy": resp.data}
+            )
+        ):
+            resp = _forward_to_gateway(
+                "GET",
+                "/-/account-pools/policy",
+                org_id=org_id,
+                user_id=user_id,
+                role=role,
+            )
+        return resp
 
     def post(self, request):
         caller, err_resp = _verified_caller_context(request)
@@ -634,12 +715,23 @@ class AccountPoolOAuthExchangeView(_AccountPoolsBaseView):
     """
 
     def post(self, request):
-        return self._proxy(
-            request,
+        caller, err_resp = _verified_caller_context(request)
+        if err_resp is not None:
+            return err_resp
+        org_id, user_id, role = caller
+        resp = _forward_to_gateway(
             "POST",
             "/-/account-pools/oauth/exchange",
+            org_id=org_id,
+            user_id=user_id,
+            role=role,
             json_body=_json_body(request),
         )
+        if 200 <= resp.status_code < 300:
+            account_pool_persistence.record_account_created(
+                org_id, user_id, {}, resp.data
+            )
+        return resp
 
 
 def _resolve_oauth_cookie_caller(request, state_param):
@@ -727,6 +819,10 @@ class AccountPoolsOAuthCallbackView(APIView):
             role=role,
             params=params or None,
         )
+        if 200 <= resp.status_code < 300:
+            account_pool_persistence.record_account_created(
+                org_id, user_id, {}, resp.data
+            )
 
         if is_browser_redirect:
             outcome = "connected" if resp.status_code == status.HTTP_200_OK else "error"

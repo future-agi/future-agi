@@ -479,7 +479,7 @@ def org_guardrail_policies(org_id, policy_ids):
     )
 
 
-def _inject_guardrail_credentials(checks, org_id):
+def _inject_guardrail_credentials(checks, org_id, *, policies=None):
     """
     Decrypt and inject real credentials into guardrail checks, replacing
     "__encrypted__" sentinel values with actual secrets from the
@@ -502,11 +502,24 @@ def _inject_guardrail_credentials(checks, org_id):
         return
 
     policy_ids = {pid for _, check in items if (pid := guardrail_policy_id(check))}
-    policies = list(
-        org_guardrail_policies(org_id, policy_ids).only("id", "encrypted_check_configs")
-    )
+    if policies is not None:
+        org_key = str(org_id) if org_id is not None else None
+        matched_policies = [
+            policy
+            for policy in policies
+            if org_key is not None
+            and str(getattr(policy, "id", "")) in policy_ids
+            and str(getattr(policy, "organization_id", "")) == org_key
+            and not getattr(policy, "deleted", False)
+        ]
+    else:
+        matched_policies = list(
+            org_guardrail_policies(org_id, policy_ids).only(
+                "id", "encrypted_check_configs"
+            )
+        )
     decrypted_map = {}  # {policy_id: {check_name: {key: value}}}
-    for policy in policies:
+    for policy in matched_policies:
         if policy.encrypted_check_configs:
             try:
                 decrypted_map[str(policy.id)] = CredentialManager.decrypt(
@@ -517,7 +530,7 @@ def _inject_guardrail_credentials(checks, org_id):
                     "guardrail_credential_decrypt_failed",
                     policy_id=str(policy.id),
                 )
-    for pid in sorted(policy_ids - {str(policy.id) for policy in policies}):
+    for pid in sorted(policy_ids - {str(policy.id) for policy in matched_policies}):
         logger.warning("guardrail_policy_not_in_org", policy_id=pid)
     not_ids = {
         guardrail_policy_ref(check)
@@ -2221,6 +2234,34 @@ def _transport_key_configs(org_id, payload, key_policies):
     return _serialize_org_payload(org_id, payload)
 
 
+def _privacy_payload(org_id, privacy):
+    """Return org privacy config augmented with gateway_log_storage_mode when set."""
+    result = dict(privacy) if isinstance(privacy, dict) else None
+    try:
+        from ee.usage.models.retention_policy import (
+            GatewayLogStorageModeChoices,
+            OrganizationRetentionPolicy,
+            RetentionDataTypeChoices,
+        )
+
+        mode = (
+            OrganizationRetentionPolicy.objects.filter(
+                organization_id=org_id,
+                data_type=RetentionDataTypeChoices.GATEWAY_LOGS,
+                deleted=False,
+            )
+            .values_list("gateway_log_storage_mode", flat=True)
+            .first()
+        )
+        if mode in GatewayLogStorageModeChoices.values:
+            if result is None:
+                result = {}
+            result["gateway_log_storage_mode"] = mode
+    except Exception:
+        pass
+    return result
+
+
 def _build_payload(
     org_id,
     config,
@@ -2268,7 +2309,7 @@ def _build_payload(
         "cost_tracking": config.cost_tracking,
         "ip_acl": config.ip_acl,
         "alerting": _normalize_alerting(config.alerting),
-        "privacy": config.privacy,
+        "privacy": _privacy_payload(org_id, config.privacy),
         "tool_policy": config.tool_policy,
         "mcp": _mcp_payload(
             org_id,

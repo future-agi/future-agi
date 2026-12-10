@@ -25,11 +25,18 @@ from integrations.services.credentials import CredentialManager
 logger = structlog.get_logger(__name__)
 
 _SECRET_ACCOUNT_FIELDS = (
-    "api_key",
     "access_token",
     "refresh_token",
     "oauth_access_token",
     "oauth_refresh_token",
+)
+_OAUTH_AUTH_TYPES = frozenset({"oauth", "oauth2", "oidc"})
+_POLICY_KEYS = (
+    "strategy",
+    "managed_prompt_caching",
+    "soft_balance_cap_pct",
+    "sticky_affinity_ttl_sec",
+    "fallback_to_byok",
 )
 
 
@@ -153,7 +160,7 @@ def record_account_created(
         "owner_user_id": str(view.get("owner_user_id") or owner_user_id or "").strip(),
         "provider": provider,
         "label": str(view.get("label") or req_body.get("label") or "").strip(),
-        "auth_type": str(view.get("auth_type") or req_body.get("auth_type") or "api_key").strip(),
+        "auth_type": str(view.get("auth_type") or req_body.get("auth_type") or "oauth2").strip(),
         "scope": str(view.get("scope") or req_body.get("scope") or "personal").strip(),
         "encrypted_credentials": enc_creds,
         "base_url": str(view.get("base_url") or req_body.get("base_url") or "").strip(),
@@ -257,17 +264,23 @@ def record_policy_updated(org_id: str, req_body: dict[str, Any], resp_body: Any)
     """Persist workspace account-pool routing policy in Postgres."""
     if not org_id or not isinstance(req_body, dict):
         return
-    policy_data = (
-        resp_body.get("policy")
-        if isinstance(resp_body, dict) and isinstance(resp_body.get("policy"), dict)
-        else req_body
-    )
-    if not isinstance(policy_data, dict):
+    if isinstance(resp_body, dict) and isinstance(resp_body.get("policy"), dict):
+        policy_data = resp_body["policy"]
+    elif isinstance(resp_body, dict) and any(k in resp_body for k in _POLICY_KEYS):
+        policy_data = {k: resp_body[k] for k in _POLICY_KEYS if k in resp_body}
+    else:
+        policy_data = {k: req_body[k] for k in _POLICY_KEYS if k in req_body} or dict(req_body)
+    if not isinstance(policy_data, dict) or not policy_data:
         return
     try:
+        existing = AgentccAccountPoolPolicy.no_workspace_objects.filter(
+            organization_id=org_id, deleted=False
+        ).first()
+        merged = dict(existing.policy_config) if existing and isinstance(existing.policy_config, dict) else {}
+        merged.update(policy_data)
         AgentccAccountPoolPolicy.no_workspace_objects.update_or_create(
             organization_id=org_id,
-            defaults={"policy_config": dict(policy_data), "deleted": False, "deleted_at": None},
+            defaults={"policy_config": merged, "deleted": False, "deleted_at": None},
         )
     except (DatabaseError, ValidationError, ValueError):
         logger.debug("account_pool_policy_persist_skipped", org_id=org_id)
@@ -299,18 +312,43 @@ def lookup_account_owner_and_base_url(
         return None
 
 
-def _persisted_counts(org_id: str) -> tuple[int, int]:
-    """Return ``(oauth_config_count, replayable_account_count)`` for ``org_id``."""
+def _persisted_counts(org_id: str) -> tuple[int, int, dict[str, Any] | None]:
+    """Return ``(oauth_config_count, replayable_oauth_account_count, persisted_policy)``."""
     try:
         oauth_count = AgentccAccountPoolOAuthConfig.no_workspace_objects.filter(
             organization_id=org_id, deleted=False
         ).count()
-        acct_count = AgentccAccountPoolRecord.no_workspace_objects.filter(
+        acct_count = (
+            AgentccAccountPoolRecord.no_workspace_objects.filter(
+                organization_id=org_id,
+                deleted=False,
+                auth_type__in=tuple(_OAUTH_AUTH_TYPES),
+            )
+            .exclude(encrypted_credentials=b"")
+            .count()
+        )
+        policy_row = AgentccAccountPoolPolicy.no_workspace_objects.filter(
             organization_id=org_id, deleted=False
-        ).exclude(encrypted_credentials=b"").count()
-        return oauth_count, acct_count
+        ).first()
+        policy_cfg = (
+            dict(policy_row.policy_config)
+            if policy_row is not None and isinstance(policy_row.policy_config, dict) and policy_row.policy_config
+            else None
+        )
+        return oauth_count, acct_count, policy_cfg
     except (DatabaseError, ValidationError, ValueError):
-        return 0, 0
+        return 0, 0, None
+
+
+def _policy_differs(persisted: dict[str, Any] | None, live: dict[str, Any] | None) -> bool:
+    if not persisted or not isinstance(live, dict):
+        return False
+    for key, expected in persisted.items():
+        if key not in _POLICY_KEYS:
+            continue
+        if live.get(key) != expected:
+            return True
+    return False
 
 
 def rehydrate_org_account_pools(
@@ -319,12 +357,13 @@ def rehydrate_org_account_pools(
     client=None,
     live_accounts: list[dict[str, Any]] | None = None,
     live_oauth_configs: list[dict[str, Any]] | None = None,
+    live_policy: dict[str, Any] | None = None,
 ) -> dict[str, int]:
     """Replay any persisted Connected Account state missing from the Go gateway.
 
     Safe and idempotent: when nothing is persisted in Postgres, performs zero
     gateway calls. When the gateway restarted with an empty/ephemeral store,
-    re-creates missing OAuth client configs, routing policy, and API-key
+    re-creates missing OAuth client configs, routing policy, and OAuth
     accounts, updating ``gateway_account_id`` mappings in Postgres.
     """
     result = {"oauth_configs_restored": 0, "accounts_restored": 0, "policy_restored": 0}
@@ -348,7 +387,12 @@ def rehydrate_org_account_pools(
     except (DatabaseError, ValidationError, ValueError):
         return result
 
-    replayable_accts = [r for r in acct_rows if r.encrypted_credentials]
+    replayable_accts = [
+        r
+        for r in acct_rows
+        if r.encrypted_credentials
+        and str(r.auth_type or "").strip().lower() in _OAUTH_AUTH_TYPES
+    ]
     if not oauth_rows and not replayable_accts and policy_row is None:
         return result
 
@@ -442,9 +486,9 @@ def rehydrate_org_account_pools(
             payload = {
                 "provider": rec.provider,
                 "label": rec.label,
-                "auth_type": rec.auth_type or "api_key",
+                "auth_type": rec.auth_type or "oauth2",
                 "scope": rec.scope or "personal",
-                **creds,
+                **{k: v for k, v in creds.items() if k != "api_key"},
             }
             if rec.base_url:
                 payload["base_url"] = rec.base_url
@@ -498,11 +542,15 @@ def rehydrate_org_account_pools(
                     provider=rec.provider,
                 )
 
-    # 3. Restore workspace pool policy when restarting or missing
+    # 3. Restore workspace pool policy when restarting, missing, or drifted from Postgres
     if policy_row is not None and isinstance(policy_row.policy_config, dict) and policy_row.policy_config:
-        if result["oauth_configs_restored"] > 0 or result["accounts_restored"] > 0 or (
-            live_accounts is not None and len(live_accounts) == 0
-        ):
+        should_restore_policy = (
+            result["oauth_configs_restored"] > 0
+            or result["accounts_restored"] > 0
+            or _policy_differs(policy_row.policy_config, live_policy)
+            or (live_accounts is not None and len(live_accounts) == 0)
+        )
+        if should_restore_policy:
             try:
                 st, _ = client.account_pools_request(
                     "POST",
@@ -524,11 +572,11 @@ def maybe_rehydrate_on_read(
     gateway_body: Any,
     client=None,
 ) -> bool:
-    """Trigger rehydration if gateway returned fewer items than Postgres holds."""
+    """Trigger rehydration if gateway state is missing or drifted from Postgres."""
     if not org_id or not isinstance(gateway_body, dict):
         return False
-    persisted_oauth, persisted_accts = _persisted_counts(org_id)
-    if persisted_oauth == 0 and persisted_accts == 0:
+    persisted_oauth, persisted_accts, persisted_policy = _persisted_counts(org_id)
+    if persisted_oauth == 0 and persisted_accts == 0 and not persisted_policy:
         return False
 
     live_oauth = gateway_body.get("oauth_client_configs")
@@ -541,6 +589,14 @@ def maybe_rehydrate_on_read(
         live_accts = gateway_body.get("data")
     live_accts_list = live_accts if isinstance(live_accts, list) else None
 
+    live_policy = gateway_body.get("policy")
+    if not isinstance(live_policy, dict):
+        live_policy = (
+            gateway_body
+            if any(k in gateway_body for k in _POLICY_KEYS)
+            else None
+        )
+
     needs_oauth = (
         persisted_oauth > 0
         and live_oauth_list is not None
@@ -551,7 +607,8 @@ def maybe_rehydrate_on_read(
         and live_accts_list is not None
         and len(live_accts_list) < persisted_accts
     )
-    if not (needs_oauth or needs_accts):
+    needs_policy = _policy_differs(persisted_policy, live_policy)
+    if not (needs_oauth or needs_accts or needs_policy):
         return False
 
     restored = rehydrate_org_account_pools(
@@ -559,6 +616,7 @@ def maybe_rehydrate_on_read(
         client=client,
         live_accounts=live_accts_list,
         live_oauth_configs=live_oauth_list,
+        live_policy=live_policy,
     )
     return (
         restored["oauth_configs_restored"] > 0

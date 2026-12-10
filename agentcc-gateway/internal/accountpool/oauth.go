@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -322,6 +323,8 @@ type OAuthManager struct {
 	mu                     sync.Mutex
 	providers              map[string]OAuthProviderSpec
 	pending                map[string]*oauthPendingState
+	vault                  *Vault
+	pendingStore           PendingOAuthStore
 	httpClient             *http.Client
 	stateTTL               time.Duration
 	maxPendingPerUser      int
@@ -349,6 +352,15 @@ func NewOAuthManager(httpClient *http.Client) *OAuthManager {
 	}
 }
 
+// SetPendingStore attaches a durable encrypted PendingOAuthStore (FileStore or RedisStore)
+// so OAuth PKCE states survive restarts and can be exchanged on any gateway replica.
+func (m *OAuthManager) SetPendingStore(v *Vault, s PendingOAuthStore) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.vault = v
+	m.pendingStore = s
+}
+
 // SetPendingLimits configures the per-user, per-workspace, and global caps on
 // active OAuth pending states. Non-positive values keep the existing limit.
 func (m *OAuthManager) SetPendingLimits(perUser, perWorkspace, global int) {
@@ -369,19 +381,30 @@ func (m *OAuthManager) SetPendingLimits(perUser, perWorkspace, global int) {
 func (m *OAuthManager) SweepExpired() int {
 	now := m.now()
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	before := len(m.pending)
 	m.evictExpiredLocked(now)
-	return before - len(m.pending)
+	evicted := before - len(m.pending)
+	ps := m.pendingStore
+	m.mu.Unlock()
+	if ps != nil {
+		evicted += ps.SweepExpiredPending(now)
+	}
+	return evicted
 }
 
 // PendingCount returns the current number of non-expired pending OAuth states.
 func (m *OAuthManager) PendingCount() int {
 	now := m.now()
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	m.evictExpiredLocked(now)
-	return len(m.pending)
+	local := len(m.pending)
+	ps := m.pendingStore
+	m.mu.Unlock()
+	if ps != nil {
+		global, _, _ := ps.CountPending("", "", now)
+		return local + global
+	}
+	return local
 }
 
 // SpecFor returns the registered OAuthProviderSpec for raw provider ID if known.
@@ -507,11 +530,11 @@ func (m *OAuthManager) StartAuthorization(caller Caller, req OAuthStartRequest) 
 		}
 		if redirectURI == OpenAICodexDefaultRedirectURI && isOfficialCodexPublic {
 			needsManualCallback = true
-		} else if redirectURI != "" && !isSafeOAuthURL(redirectURI) {
-			return nil, fmt.Errorf("%w: redirect_uri must use https and a public host", ErrInvalidInput)
+		} else if redirectURI != "" && !isSafeOAuthRedirectURI(redirectURI) {
+			return nil, fmt.Errorf("%w: redirect_uri must use https and a public host (or localhost)", ErrInvalidInput)
 		}
-	} else if redirectURI != "" && !isSafeOAuthURL(redirectURI) {
-		return nil, fmt.Errorf("%w: redirect_uri must use https and a public host", ErrInvalidInput)
+	} else if redirectURI != "" && !isSafeOAuthRedirectURI(redirectURI) {
+		return nil, fmt.Errorf("%w: redirect_uri must use https and a public host (or localhost)", ErrInvalidInput)
 	}
 
 	if clientID == "" && provKey != "openrouter-oauth" {
@@ -631,10 +654,9 @@ func (m *OAuthManager) StartAuthorization(caller Caller, req OAuthStartRequest) 
 
 	m.mu.Lock()
 	m.evictExpiredLocked(now)
-	if m.maxPendingGlobal > 0 && len(m.pending) >= m.maxPendingGlobal {
-		m.mu.Unlock()
-		return nil, fmt.Errorf("%w: global pending OAuth state limit reached (%d)", ErrQuotaExceeded, m.maxPendingGlobal)
-	}
+	ps := m.pendingStore
+	v := m.vault
+	globalCount := len(m.pending)
 	wsCount := 0
 	userCount := 0
 	for _, st := range m.pending {
@@ -645,6 +667,16 @@ func (m *OAuthManager) StartAuthorization(caller Caller, req OAuthStartRequest) 
 			}
 		}
 	}
+	if ps != nil {
+		g, w, uCount := ps.CountPending(caller.WorkspaceID, caller.UserID, now)
+		globalCount += g
+		wsCount += w
+		userCount += uCount
+	}
+	if m.maxPendingGlobal > 0 && globalCount >= m.maxPendingGlobal {
+		m.mu.Unlock()
+		return nil, fmt.Errorf("%w: global pending OAuth state limit reached (%d)", ErrQuotaExceeded, m.maxPendingGlobal)
+	}
 	if m.maxPendingPerWorkspace > 0 && wsCount >= m.maxPendingPerWorkspace {
 		m.mu.Unlock()
 		return nil, fmt.Errorf("%w: workspace pending OAuth state limit reached (%d)", ErrQuotaExceeded, m.maxPendingPerWorkspace)
@@ -653,7 +685,31 @@ func (m *OAuthManager) StartAuthorization(caller Caller, req OAuthStartRequest) 
 		m.mu.Unlock()
 		return nil, fmt.Errorf("%w: user pending OAuth state limit reached (%d)", ErrQuotaExceeded, m.maxPendingPerUser)
 	}
-	m.pending[state] = pending
+	if ps != nil && v != nil {
+		raw, err := json.Marshal(pending)
+		if err != nil {
+			m.mu.Unlock()
+			return nil, fmt.Errorf("marshaling pending oauth state: %w", err)
+		}
+		ct, err := v.EncryptRaw(caller.WorkspaceID, "oauth-pending:"+state, raw)
+		ZeroBytes(raw)
+		if err != nil {
+			m.mu.Unlock()
+			return nil, err
+		}
+		if err := ps.PutPending(StoredPendingOAuth{
+			State:       state,
+			WorkspaceID: caller.WorkspaceID,
+			OwnerUserID: caller.UserID,
+			Ciphertext:  ct,
+			ExpiresAt:   expiresAt,
+		}); err != nil {
+			m.mu.Unlock()
+			return nil, err
+		}
+	} else {
+		m.pending[state] = pending
+	}
 	m.mu.Unlock()
 
 	flow := strings.TrimSpace(req.Flow)
@@ -730,7 +786,36 @@ func (m *OAuthManager) ConsumeAndExchange(ctx context.Context, caller Caller, st
 		}
 		delete(m.pending, state)
 	}
+	ps := m.pendingStore
+	v := m.vault
 	m.mu.Unlock()
+
+	if !ok && ps != nil && v != nil {
+		stored, found, err := ps.ConsumePendingOwned(state, caller.WorkspaceID, caller.UserID, now)
+		if err != nil {
+			if errors.Is(err, ErrForbidden) {
+				return nil, CredentialMaterial{}, ErrForbidden
+			}
+			return nil, CredentialMaterial{}, err
+		}
+		if found {
+			raw, decErr := v.DecryptRaw(stored.WorkspaceID, "oauth-pending:"+state, stored.Ciphertext)
+			if decErr != nil {
+				return nil, CredentialMaterial{}, ErrInvalidOAuthState
+			}
+			var decoded oauthPendingState
+			unmErr := json.Unmarshal(raw, &decoded)
+			ZeroBytes(raw)
+			if unmErr != nil {
+				return nil, CredentialMaterial{}, ErrInvalidOAuthState
+			}
+			if decoded.WorkspaceID != caller.WorkspaceID || (decoded.OwnerUserID != "" && decoded.OwnerUserID != caller.UserID) {
+				return nil, CredentialMaterial{}, ErrForbidden
+			}
+			pending = &decoded
+			ok = true
+		}
+	}
 
 	if !ok || now.After(pending.ExpiresAt) {
 		return nil, CredentialMaterial{}, ErrInvalidOAuthState

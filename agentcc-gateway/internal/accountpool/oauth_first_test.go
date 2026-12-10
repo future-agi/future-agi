@@ -42,19 +42,34 @@ func TestOAuthFirstAPIFallbackRouting(t *testing.T) {
 		t.Fatalf("expected auth_type=oauth, got %q", oauthAcct.AuthType)
 	}
 
-	apiAcct, err := mgr.CreateAccount(caller, CreateAccountRequest{
+	// Connected Accounts is OAuth-only: attempting to create an api_key account MUST fail with ErrOAuthOnly.
+	if _, err := mgr.CreateAccount(caller, CreateAccountRequest{
 		Provider: "anthropic",
 		Label:    "Anthropic API Overflow",
 		AuthType: AuthTypeAPIKey,
 		Scope:    ScopeWorkspacePool,
 		APIKey:   "sk-ant-api-overflow-99999",
 		Models:   []string{"claude-sonnet-4-5"},
-	})
-	if err != nil {
-		t.Fatalf("CreateAccount api_key: %v", err)
+	}); err == nil || !strings.Contains(err.Error(), ErrOAuthOnly.Error()) {
+		t.Fatalf("expected ErrOAuthOnly when creating api_key pooled account, got %v", err)
 	}
 
-	// 1. Healthy OAuth account MUST be chosen over API Key under oauth_first_api_fallback.
+	secondaryOAuth, err := mgr.CreateAccount(caller, CreateAccountRequest{
+		Provider:          "anthropic",
+		Label:             "Anthropic OAuth #2",
+		AuthType:          AuthTypeOAuth2,
+		Scope:             ScopeWorkspacePool,
+		OAuthAccessToken:  "oa_tok_secret_22222",
+		OAuthRefreshToken: "oa_ref_secret_33333",
+		TokenExpiresAt:    &exp,
+		OAuthScopes:       []string{"user:inference"},
+		Models:            []string{"claude-sonnet-4-5"},
+	})
+	if err != nil {
+		t.Fatalf("CreateAccount secondary oauth: %v", err)
+	}
+
+	// 1. Healthy primary OAuth account is chosen under oauth_first_api_fallback.
 	sel, err := mgr.Select(context.Background(), caller, SelectRequest{
 		Provider: "anthropic",
 		Model:    "claude-sonnet-4-5",
@@ -63,11 +78,11 @@ func TestOAuthFirstAPIFallbackRouting(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Select #1: %v", err)
 	}
-	if sel.Account.ID != oauthAcct.ID {
-		t.Fatalf("expected OAuth account %s, got %s (%s)", oauthAcct.ID, sel.Account.ID, sel.Account.AuthType)
+	if sel.Account.ID != oauthAcct.ID && sel.Account.ID != secondaryOAuth.ID {
+		t.Fatalf("expected OAuth account, got %s (%s)", sel.Account.ID, sel.Account.AuthType)
 	}
 
-	// 2. When OAuth account exceeds soft-cap (>=80% utilization -> headroom <=20%), overflow to API Key.
+	// 2. When primary OAuth account exceeds soft-cap (>=80% utilization -> headroom <=20%), rotate to secondary OAuth.
 	hdr := http.Header{}
 	hdr.Set("x-ratelimit-limit-requests", "100")
 	hdr.Set("x-ratelimit-remaining-requests", "10") // 90% utilized, 10% headroom <= 20%
@@ -81,22 +96,20 @@ func TestOAuthFirstAPIFallbackRouting(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Select #2: %v", err)
 	}
-	if sel2.Account.ID != apiAcct.ID {
-		t.Fatalf("expected overflow to API Key account %s, got %s", apiAcct.ID, sel2.Account.ID)
+	if sel2.Account.ID != secondaryOAuth.ID {
+		t.Fatalf("expected rotation to secondary OAuth account %s, got %s", secondaryOAuth.ID, sel2.Account.ID)
 	}
 
-	// 3. When OAuth account is cooling down (429), overflow to API Key.
+	// 3. When both OAuth accounts are cooling down (429), Select returns ErrNoEligibleAccount
+	//    so the gateway falls back to Gateway Providers BYOK (when FallbackToBYOK=true).
 	mgr.Quota().SetCooldown(oauthAcct.ID, 30*time.Second, "rate_limited")
-	sel3, err := mgr.Select(context.Background(), caller, SelectRequest{
+	mgr.Quota().SetCooldown(secondaryOAuth.ID, 30*time.Second, "rate_limited")
+	if _, err := mgr.Select(context.Background(), caller, SelectRequest{
 		Provider: "anthropic",
 		Model:    "claude-sonnet-4-5",
 		Strategy: StrategyOAuthFirstAPIFallback,
-	})
-	if err != nil {
-		t.Fatalf("Select #3: %v", err)
-	}
-	if sel3.Account.ID != apiAcct.ID {
-		t.Fatalf("expected 429 overflow to API Key account %s, got %s", apiAcct.ID, sel3.Account.ID)
+	}); err != ErrNoEligibleAccount {
+		t.Fatalf("expected ErrNoEligibleAccount when all OAuth accounts cooling, got %v", err)
 	}
 }
 

@@ -149,7 +149,16 @@ def gateway_transport():
 def test_all_account_pool_routes_proxy_with_verified_headers(
     gateway_transport, method, path, expected_gw_path
 ):
-    body = {"provider": "openai"} if method in ("POST", "PATCH") else None
+    if method == "POST" and path.rstrip("/") == "/agentcc/account-pools":
+        body = {
+            "provider": "openai",
+            "auth_type": "oauth2",
+            "oauth_access_token": "oa-test-token-123",
+        }
+    elif method in ("POST", "PATCH"):
+        body = {"provider": "openai"}
+    else:
+        body = None
     req = _make_request(
         method,
         path,
@@ -313,3 +322,118 @@ def test_oauth_exchange_and_return_path(gateway_transport):
     assert resp["Cache-Control"] == "no-store"
     assert resp.data["provider"] == "openai-codex"
     assert resp.data["account"]["chatgpt_account_id"] == "acct_123"
+
+
+def test_account_pools_rejects_api_key_creation_and_patch(gateway_transport):
+    """C1091: Connected Accounts enforces OAuth-only on POST and PATCH."""
+    for payload in (
+        {"provider": "openai", "auth_type": "api_key", "api_key": "sk-nope-123"},
+        {"provider": "openai", "oauth_access_token": "oa-missing-auth-type"},
+        {"provider": "openai", "auth_type": "oauth2", "api_key": "sk-sneaky-123", "oauth_access_token": "oa-123"},
+    ):
+        resp = _dispatch(
+            _make_request("POST", "/agentcc/account-pools", payload, user_level=Level.ADMIN)
+        )
+        assert resp.status_code == 400
+        assert resp.data["error"]["code"] == "oauth_only_required"
+
+    patch_resp = _dispatch(
+        _make_request(
+            "PATCH",
+            "/agentcc/account-pools/pool_123",
+            {"api_key": "sk-bad-rotate"},
+            user_level=Level.ADMIN,
+        )
+    )
+    assert patch_resp.status_code == 400
+    assert patch_resp.data["error"]["code"] == "oauth_only_required"
+    gateway_transport.assert_not_called()
+
+
+def test_policy_only_org_rehydrates_on_get_policy_and_list(gateway_transport):
+    """C0674: Policy-only orgs (0 accounts) still rehydrate saved policy after gateway restart."""
+    from agentcc.services import account_pool_persistence
+
+    saved_policy = SimpleNamespace(
+        policy_config={"strategy": "round_robin", "fallback_to_byok": False}
+    )
+    responses = [
+        # First GET sees default policy (fallback_to_byok=True) after gateway restart
+        httpx.Response(
+            200,
+            json={"strategy": "cache_sticky_balanced", "fallback_to_byok": True},
+        ),
+        # Rehydration POSTs persisted policy
+        httpx.Response(
+            200,
+            json={"strategy": "round_robin", "fallback_to_byok": False},
+        ),
+        # Follow-up GET sees restored policy
+        httpx.Response(
+            200,
+            json={"strategy": "round_robin", "fallback_to_byok": False},
+        ),
+    ]
+    gateway_transport.side_effect = responses
+
+    from unittest.mock import MagicMock
+
+    empty_qs = MagicMock()
+    empty_qs.count.return_value = 0
+    empty_qs.__iter__.return_value = iter([])
+    empty_qs.exclude.return_value = empty_qs
+
+    with (
+        patch.object(
+            account_pool_persistence.AgentccAccountPoolOAuthConfig, "no_workspace_objects"
+        ) as oauth_mgr,
+        patch.object(
+            account_pool_persistence.AgentccAccountPoolRecord, "no_workspace_objects"
+        ) as acct_mgr,
+        patch.object(
+            account_pool_persistence.AgentccAccountPoolPolicy, "no_workspace_objects"
+        ) as pol_mgr,
+    ):
+        oauth_mgr.filter.return_value = empty_qs
+        acct_mgr.filter.return_value = empty_qs
+        pol_mgr.filter.return_value.first.return_value = saved_policy
+
+        resp = _dispatch(
+            _make_request("GET", "/agentcc/account-pools/policy", user_level=Level.ADMIN)
+        )
+
+    assert resp.status_code == 200
+    assert resp.data["fallback_to_byok"] is False
+    assert resp.data["strategy"] == "round_robin"
+    assert gateway_transport.call_count == 3
+
+
+def test_oauth_exchange_records_account_in_postgres(gateway_transport):
+    """C0674: OAuth exchange persists account metadata in Postgres."""
+    gateway_transport.return_value = httpx.Response(
+        200,
+        json={
+            "provider": "anthropic-oauth",
+            "state": "st-1",
+            "account": {
+                "id": "pool_oauth_99",
+                "provider": "anthropic",
+                "auth_type": "oauth2",
+                "oauth_provider": "anthropic-oauth",
+            },
+        },
+    )
+    with patch(
+        "agentcc.services.account_pool_persistence.record_account_created"
+    ) as record_mock:
+        resp = _dispatch(
+            _make_request(
+                "POST",
+                "/agentcc/account-pools/oauth/exchange",
+                {"state": "st-1", "code": "code-1"},
+                user_level=Level.ADMIN,
+            )
+        )
+    assert resp.status_code == 200
+    record_mock.assert_called_once()
+

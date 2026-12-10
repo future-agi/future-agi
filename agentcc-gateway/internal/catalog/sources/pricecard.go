@@ -59,6 +59,10 @@ type PriceCardItem struct {
 	Prices              *CardPrices `json:"prices,omitempty"`
 	SupportedParameters []string    `json:"supported_parameters,omitempty"`
 	Modalities          *Modalities `json:"modalities,omitempty"`
+	// PriceCertified, when explicitly false, marks a row whose native ID or
+	// rates have not been certified yet so it stays excluded from managed
+	// endpoints even when the card itself is fresh.
+	PriceCertified *bool `json:"price_certified,omitempty"`
 }
 
 // CardPrices are a card model's prices in USD per token (prompt, completion,
@@ -193,10 +197,31 @@ func LoadPriceCard(path, providerID string) (*PriceCard, error) {
 // Stale reports whether the card is too old to bill by at now.
 func (c *PriceCard) Stale(now time.Time) bool { return now.Sub(c.asOf) > StaleAfter }
 
+// DaysUntilStale returns whole days remaining until the card becomes stale at
+// now (negative when already stale).
+func (c *PriceCard) DaysUntilStale(now time.Time) int {
+	rem := c.asOf.Add(StaleAfter).Sub(now)
+	if rem < 0 {
+		return int(rem/(24*time.Hour)) - 1
+	}
+	return int(rem / (24 * time.Hour))
+}
+
+// NearStale reports whether the card is within lead of becoming stale (or
+// already stale) at now, supporting pre-expiry monitoring alerts.
+func (c *PriceCard) NearStale(now time.Time, lead time.Duration) bool {
+	if lead < 0 {
+		lead = 0
+	}
+	return now.Sub(c.asOf) > StaleAfter-lead
+}
+
 // Snapshot is the card as providerID's catalog at now. A model with prices
 // that bill a call is priced and has one endpoint on the card's upstream,
-// unless the card is stale: its models then keep their prices for display,
-// marked stale_price, with no endpoint. Any other model is listed unpriced.
+// unless the card is stale or the row is explicitly marked price_certified:
+// false. Stale models keep their prices for display, marked stale_price, with
+// no endpoint; uncertified rows keep their prices for inspection, marked
+// unpriced, with no endpoint. Any other model is listed unpriced.
 // The fetch time is now, the time the card was read; its own age is the
 // as_of date.
 func (c *PriceCard) Snapshot(providerID string, now time.Time) *catalog.Snapshot {
@@ -219,6 +244,10 @@ func (c *PriceCard) Snapshot(providerID string, now time.Time) *catalog.Snapshot
 			continue
 		}
 		m.Prices = item.Prices.catalogPrices()
+		if item.PriceCertified != nil && !*item.PriceCertified {
+			m.Unpriced = true
+			continue
+		}
 		if stale {
 			m.StalePrice = true
 			continue

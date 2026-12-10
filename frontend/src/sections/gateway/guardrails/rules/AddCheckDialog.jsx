@@ -322,8 +322,14 @@ function CheckCatalogCard({ entry, onSelect }) {
               fontSize: 11,
               fontWeight: 600,
               lineHeight: 1.4,
-              color: isDark ? "primary.light" : "primary.main",
-              bgcolor: alpha(theme.palette.primary.main, isDark ? 0.18 : 0.1),
+              color: isDark ? "common.white" : "primary.main",
+              border: "1px solid",
+              borderColor: isDark
+                ? alpha(theme.palette.common.white, 0.24)
+                : alpha(theme.palette.primary.main, 0.24),
+              bgcolor: isDark
+                ? alpha(theme.palette.common.white, 0.14)
+                : alpha(theme.palette.primary.main, 0.1),
             }}
           >
             First-party
@@ -1304,11 +1310,14 @@ export default function AddCheckDialog({
                           borderRadius: 99,
                           fontSize: 10.5,
                           fontWeight: 600,
-                          color: isDark ? "primary.light" : "primary.main",
-                          bgcolor: alpha(
-                            theme.palette.primary.main,
-                            isDark ? 0.18 : 0.1,
-                          ),
+                          color: isDark ? "common.white" : "primary.main",
+                          border: "1px solid",
+                          borderColor: isDark
+                            ? alpha(theme.palette.common.white, 0.24)
+                            : alpha(theme.palette.primary.main, 0.24),
+                          bgcolor: isDark
+                            ? alpha(theme.palette.common.white, 0.14)
+                            : alpha(theme.palette.primary.main, 0.1),
                         }}
                       >
                         {group.badge}

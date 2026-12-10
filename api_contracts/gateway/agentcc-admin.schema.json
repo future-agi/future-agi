@@ -1114,6 +1114,11 @@
           "type": "boolean",
           "default": false,
           "description": "Full-content capture exports tool inputs and outputs to your organization's collector and masks known credential formats. Other sensitive content may still be exported. Off by default; only an organization Owner or Admin can enable it. Enabling and disabling are audited. Node body capture, full content mode and retention must also permit export."
+        },
+        "gateway_log_storage_mode": {
+          "type": "string",
+          "enum": ["off", "raw_050", "observe_100"],
+          "description": "Gateway log persistence mode from the organization's retention policy: off (ZDR passthrough, zero request logs emitted or stored), raw_050 ($0.50/GB), or observe_100 ($1.00/GB)."
         }
       }
     },

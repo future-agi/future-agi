@@ -641,6 +641,10 @@ class PrivacyConfig(GatewayAdminContractModel):
     retention: PrivacyRetentionConfig | None = None
     content_mode: ContentMode | None = Field(None, validation_alias=AliasChoices('content_mode', 'contentMode'))
     trace_content: bool | None = Field(None, validation_alias=AliasChoices('trace_content', 'traceContent'))
+    gateway_log_storage_mode: Literal["off", "raw_050", "observe_100"] | None = Field(
+        None,
+        validation_alias=AliasChoices('gateway_log_storage_mode', 'gatewayLogStorageMode'),
+    )
 
 
 class PrivacyRetentionConfig(GatewayAdminContractModel):

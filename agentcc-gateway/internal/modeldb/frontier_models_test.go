@@ -9,24 +9,29 @@ func TestFrontierCatalogCompletenessAndPricing(t *testing.T) {
 	db := New(BundledModels, nil)
 
 	required := []string{
-		// OpenAI
+		// OpenAI (Dec-2026 flagships + legacy)
+		"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6-sol",
 		"gpt-5", "gpt-5-mini", "gpt-5-nano",
 		"gpt-4.1", "gpt-4.1-mini", "gpt-4.1-nano",
 		"gpt-4o", "gpt-4o-mini",
 		"o3", "o3-mini", "o4-mini",
-		// Anthropic
+		// Anthropic (Dec-2026 flagships + previous gen)
+		"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5",
+		"claude-fable-5-2", "claude-mythos-5-2",
 		"claude-opus-4-5", "claude-sonnet-4-5", "claude-haiku-4-5",
 		"claude-3-7-sonnet", "claude-3-5-sonnet", "claude-3-5-haiku",
-		// Google
+		// Google (Dec-2026 flagships + previous gen)
+		"gemini-4-carbon", "gemini-4-argon", "gemini-4-neon", "gemini-4-hydrogen",
 		"gemini-3-pro", "gemini-3-flash",
 		"gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite",
 		// DeepSeek
 		"deepseek-v4.1-flash-1017", "deepseek-v3", "deepseek-chat", "deepseek-reasoner",
 		// xAI
-		"grok-4", "grok-3", "grok-3-mini",
+		"grok-4.7", "grok-4", "grok-3", "grok-3-mini",
 		// Meta / Open Weights & Specialized
 		"llama-4-maverick", "llama-4-scout", "llama-3.3-70b",
-		"mistral-large", "codestral",
+		"mistral-large-4-0", "mistral-large", "codestral",
+		"qwen4-max", "glm-5.4", "minimax-m4", "muse-ember",
 		"qwen3-235b", "qwen3-coder",
 		"command-a", "sonar-pro", "sonar-reasoning-pro",
 	}
@@ -58,17 +63,79 @@ func TestFrontierCatalogCompletenessAndPricing(t *testing.T) {
 		}
 	}
 
-	// Verify DeepSeek v4.1 Flash exact pricing and reasoning flag.
+	// Verify DeepSeek v4.1 Flash audited Dec-2026 pricing, 1M context, and vision/reasoning flags.
 	ds, ok := db.Get("deepseek-v4.1-flash-1017")
 	if !ok {
 		t.Fatal("deepseek-v4.1-flash-1017 missing")
 	}
-	if !ds.Capabilities.Reasoning || !ds.Capabilities.FunctionCalling {
+	if !ds.Capabilities.Reasoning || !ds.Capabilities.FunctionCalling || !ds.Capabilities.Vision {
 		t.Errorf("deepseek-v4.1-flash-1017 capabilities mismatch: %+v", ds.Capabilities)
 	}
+	if ds.MaxInputTokens != 1048576 {
+		t.Errorf("deepseek-v4.1-flash-1017 max_input_tokens = %d, want 1048576", ds.MaxInputTokens)
+	}
 	gotCost := ds.Pricing.Calculate(1_000_000, 1_000_000, CostOptions{})
-	if math.Abs(gotCost-0.70) > 1e-6 {
-		t.Errorf("deepseek-v4.1-flash-1017 1M/1M cost = %v, want 0.70", gotCost)
+	if math.Abs(gotCost-1.50) > 1e-6 {
+		t.Errorf("deepseek-v4.1-flash-1017 1M/1M cost = %v, want 1.50", gotCost)
+	}
+
+	// Verify audited price & context/capability corrections on litellm.json entries.
+	priceChecks := []struct {
+		id              string
+		inPerM, outPerM float64
+		minCtx          int
+	}{
+		{"gpt-6.2-sol", 2.00, 10.00, 1050000},
+		{"gpt-6.2-astra", 8.00, 40.00, 1050000},
+		{"gpt-5.6-sol", 5.00, 30.00, 922000},
+		{"claude-opus-5-5", 4.00, 20.00, 1000000},
+		{"claude-opus-5.5", 4.00, 20.00, 1000000},
+		{"claude-fable-5-2", 8.00, 40.00, 1000000},
+		{"gemini/gemini-4-argon", 4.00, 20.00, 1048576},
+		{"gemini/gemini-4-neon", 3.00, 15.00, 1048576},
+		{"gemini/gemini-4-hydrogen", 1.50, 7.50, 1048576},
+		{"gemini/gemini-4-carbon", 4.00, 20.00, 1048576},
+		{"dashscope/qwen3.8-flash", 0.113, 0.382, 991808},
+		{"dashscope/qwen4-max", 1.425, 4.275, 1000000},
+		{"mistral/mistral-large-4-0", 0.70, 2.10, 1048576},
+		{"zai/glm-5.4", 1.40, 4.40, 1048576},
+		{"minimax/minimax-m4", 0.80, 3.10, 1000000},
+		{"meta/muse-ember", 0.10, 0.50, 1048576},
+	}
+	for _, pc := range priceChecks {
+		m, ok := db.Get(pc.id)
+		if !ok {
+			t.Errorf("expected model %q to exist in ModelDB", pc.id)
+			continue
+		}
+		if math.Abs(m.Pricing.InputPerMTok()-pc.inPerM) > 1e-4 || math.Abs(m.Pricing.OutputPerMTok()-pc.outPerM) > 1e-4 {
+			t.Errorf("%s pricing = %.4f/%.4f, want %.4f/%.4f", pc.id, m.Pricing.InputPerMTok(), m.Pricing.OutputPerMTok(), pc.inPerM, pc.outPerM)
+		}
+		if m.MaxInputTokens < pc.minCtx {
+			t.Errorf("%s max_input_tokens = %d, want >= %d", pc.id, m.MaxInputTokens, pc.minCtx)
+		}
+	}
+
+	// Verify context & capability fixes on Gemini image/omni models.
+	if m, ok := db.Get("gemini/gemini-omni-1.1-flash"); !ok || m.MaxInputTokens != 131072 {
+		t.Errorf("gemini/gemini-omni-1.1-flash max_input_tokens = %v (ok=%v), want 131072", m, ok)
+	}
+	if m, ok := db.Get("gemini/gemini-nano-banana-2.1"); !ok || m.MaxInputTokens != 65536 || !m.Capabilities.FunctionCalling {
+		t.Errorf("gemini/gemini-nano-banana-2.1 = %+v (ok=%v), want 65536 + FunctionCalling", m, ok)
+	}
+	if m, ok := db.Get("gemini/gemini-3-pro-image"); !ok || m.MaxInputTokens != 131072 || !m.Capabilities.FunctionCalling {
+		t.Errorf("gemini/gemini-3-pro-image = %+v (ok=%v), want 131072 + FunctionCalling", m, ok)
+	}
+
+	// Verify deprecated legacy entries carry deprecation_date in FrontierCatalog.
+	catByID := map[string]*ModelInfo{}
+	for _, item := range FrontierCatalog() {
+		catByID[item.ID] = item
+	}
+	for _, depID := range []string{"gemini-2.5-pro", "gemini-2.5-flash", "gpt-5", "o3"} {
+		if catByID[depID] == nil || catByID[depID].DeprecationDate == "" {
+			t.Errorf("FrontierCatalog[%q] missing deprecation_date", depID)
+		}
 	}
 
 	// Verify provider-qualified fallback aliases resolve cleanly.

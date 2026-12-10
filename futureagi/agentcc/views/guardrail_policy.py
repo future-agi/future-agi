@@ -91,7 +91,10 @@ class AgentccGuardrailPolicyViewSet(
         return {
             "request": request,
             "organization": org,
-            "outbound_lookups": Lookups.for_request(request, org),
+            "outbound_lookups": Lookups(
+                organization=org,
+                account=getattr(request, "user", None),
+            ),
         }
 
     @swagger_auto_schema(responses={201: AgentccGuardrailPolicyReadSerializer})

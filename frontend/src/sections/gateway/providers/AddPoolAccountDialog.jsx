@@ -241,7 +241,11 @@ export default function AddPoolAccountDialog({
           // Non-standard URL handled below.
         }
       }
-      if (missingClientId && !isCodexProvider) {
+      if (
+        missingClientId &&
+        !isCodexProvider &&
+        selectedProviderMeta.id !== "openrouter"
+      ) {
         setOauthSession(null);
         setShowClientConfig(true);
         setErrorMsg(
@@ -265,11 +269,17 @@ export default function AddPoolAccountDialog({
         { variant: "success" },
       );
     } catch (err) {
-      setShowCliConnect(true);
+      const errCode =
+        err?.response?.data?.error?.code || err?.error?.code || "";
+      if (errCode === "oauth_client_not_configured") {
+        setShowClientConfig(true);
+      } else {
+        setShowCliConnect(true);
+      }
       setErrorMsg(
         extractPoolError(
           err,
-          "Workspace OAuth client is not configured yet — connect via Terminal / CLI or add a Custom OAuth Client below.",
+          "Workspace OAuth client is not configured yet — add a Custom OAuth Client below or connect via Terminal / CLI.",
         ),
       );
     }

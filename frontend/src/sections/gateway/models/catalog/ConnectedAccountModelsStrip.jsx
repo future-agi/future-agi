@@ -30,16 +30,49 @@ export default function ConnectedAccountModelsStrip() {
   const handleRefresh = async () => {
     try {
       const res = await refreshModels.mutateAsync();
-      setLastSyncedAt(res?.last_refreshed_at || new Date().toISOString());
-      setSyncedCount(res?.model_count ?? null);
+      if (res?.last_refreshed_at) {
+        setLastSyncedAt(res.last_refreshed_at);
+      }
+      const liveSynced = res?.live_synced ?? 0;
+      const liveFailed = res?.live_failed ?? 0;
+      const staticCount = res?.static_fallback_count ?? 0;
       const count = res?.model_count ?? pooledModels.length;
+      setSyncedCount(count);
+      const activeProvCount =
+        typeof res?.connected_provider_count === "number"
+          ? res.connected_provider_count
+          : connectedProviderCount;
       const providersText =
-        typeof res?.provider_count === "number" && res.provider_count > 0
-          ? ` across ${res.provider_count} ${res.provider_count === 1 ? "provider" : "providers"}`
+        activeProvCount > 0
+          ? ` across ${activeProvCount} ${activeProvCount === 1 ? "provider" : "providers"}`
           : "";
-      enqueueSnackbar(`Model list refreshed (${count} models${providersText})`, {
-        variant: "success",
-      });
+      const firstErr = res?.errors?.[0]?.error;
+
+      if (liveSynced > 0 && liveFailed > 0) {
+        enqueueSnackbar(
+          `Refreshed ${count} models${providersText} (${liveFailed} account sync failed${firstErr ? `: ${firstErr}` : ""})`,
+          { variant: "warning" },
+        );
+      } else if (liveFailed > 0 && liveSynced === 0) {
+        enqueueSnackbar(
+          `Model sync failed for ${liveFailed} ${liveFailed === 1 ? "account" : "accounts"}${firstErr ? `: ${firstErr}` : ""}`,
+          { variant: "error" },
+        );
+      } else if (liveSynced === 0 && staticCount > 0) {
+        enqueueSnackbar(
+          `Using verified static catalog (${staticCount} models${providersText})`,
+          { variant: "info" },
+        );
+      } else if (count > 0) {
+        enqueueSnackbar(
+          `Model list refreshed (${count} models${providersText})`,
+          { variant: "success" },
+        );
+      } else {
+        enqueueSnackbar("No active connected accounts to refresh models from", {
+          variant: "info",
+        });
+      }
     } catch (err) {
       enqueueSnackbar(extractPoolError(err, "Could not refresh models"), {
         variant: "error",

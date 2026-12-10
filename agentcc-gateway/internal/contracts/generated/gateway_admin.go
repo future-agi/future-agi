@@ -608,8 +608,9 @@ type PrivacyConfig struct {
 	Mode           *string                 `json:"mode,omitempty"`
 	RedactPatterns []*RedactPatternConfig  `json:"redact_patterns,omitempty"`
 	Retention      *PrivacyRetentionConfig `json:"retention,omitempty"`
-	ContentMode    *ContentMode            `json:"content_mode,omitempty"`
-	TraceContent   *bool                   `json:"trace_content,omitempty"`
+	ContentMode           *ContentMode            `json:"content_mode,omitempty"`
+	TraceContent          *bool                   `json:"trace_content,omitempty"`
+	GatewayLogStorageMode *string                 `json:"gateway_log_storage_mode,omitempty"`
 }
 
 type PrivacyRetentionConfig struct {

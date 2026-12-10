@@ -346,15 +346,18 @@ func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWrit
 	// An output check that withheld the answer is refused like a pre-stage
 	// block, and respBody is never served.
 	if err = pipelineErr(rc, err); err != nil {
+		h.recordAccountPoolOutcome(rc, err)
 		writeGenAIErrorFromError(w, providerFailure(rc, err))
 		return
 	}
 
 	if failure := nativeProviderFailure(rc, statusCode, respBody); failure != nil {
+		h.recordAccountPoolOutcome(rc, failure)
 		h.setAgentccHeaders(w, rc)
 		writeGenAIErrorFromError(w, failure)
 		return
 	}
+	h.recordAccountPoolOutcome(rc, nil)
 
 	// A plugin answered instead of the provider — a cache hit.
 	if respBody == nil {
@@ -428,6 +431,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	// A cache hit an output check withheld is refused like a pre-stage block.
 	if err = pipelineErr(rc, err); err != nil {
 		postComplete = true
+		h.recordAccountPoolOutcome(rc, err)
 		writeGenAIErrorFromError(w, nativeStreamProviderFailure(rc, err))
 		return
 	}
@@ -462,6 +466,11 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 		postComplete = true
 		h.engine.RunPostPlugins(checksContext(ctx, held, detach), rc)
 		h.afterNativeBilling(context.WithoutCancel(ctx), rc)
+		var outcomeErr error
+		if len(rc.Errors) > 0 {
+			outcomeErr = rc.Errors[len(rc.Errors)-1]
+		}
+		h.recordAccountPoolOutcome(rc, outcomeErr)
 	}
 
 	// If upstream returned an error status, read and forward. Still finalised:
@@ -469,8 +478,12 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	// that skipped it would be missing from the log and the trace.
 	if statusCode >= 400 {
 		errBody, _ := io.ReadAll(io.LimitReader(stream, 1024*1024))
+		failure := nativeProviderFailure(rc, statusCode, errBody)
+		if failure != nil {
+			rc.AddError(failure)
+		}
 		h.setAgentccHeaders(w, rc)
-		writeGenAIErrorFromError(w, nativeProviderFailure(rc, statusCode, errBody))
+		writeGenAIErrorFromError(w, failure)
 		finalize(false)
 		return
 	}
@@ -669,14 +682,17 @@ func (h *Handlers) handleGenAINativeOnly(ctx context.Context, w http.ResponseWri
 		}
 		return callErr
 	}); err != nil {
+		h.recordAccountPoolOutcome(rc, err)
 		writeGenAIErrorFromError(w, providerFailure(rc, err))
 		return
 	}
 	if failure := nativeProviderFailure(rc, statusCode, respBody); failure != nil {
+		h.recordAccountPoolOutcome(rc, failure)
 		h.setAgentccHeaders(w, rc)
 		writeGenAIErrorFromError(w, failure)
 		return
 	}
+	h.recordAccountPoolOutcome(rc, nil)
 	if respBody == nil {
 		writeGenAIErrorFromError(w, models.ErrInternal("no response from provider"))
 		return
@@ -729,6 +745,7 @@ func (h *Handlers) handleGenAINonStreamViaCanonical(
 	// An output check that withheld the answer is refused like a pre-stage
 	// block, and canonicalResp is never served.
 	if err = pipelineErr(rc, err); err != nil {
+		h.recordAccountPoolOutcome(rc, err)
 		err = providerFailure(rc, err)
 		var apiErr *models.APIError
 		if errors.As(err, &apiErr) {
@@ -788,6 +805,7 @@ func (h *Handlers) handleGenAINonStreamViaCanonical(
 	if canonicalResp.Model != "" {
 		rc.ResolvedModel = canonicalResp.Model
 	}
+	h.recordAccountPoolOutcome(rc, nil)
 
 	respBody, marshalErr := translator.ResponseFromCanonical(canonicalResp)
 	if marshalErr != nil {
@@ -865,6 +883,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 	})
 	// A cache hit an output check withheld is refused like a pre-stage block.
 	if err = pipelineErr(rc, err); err != nil {
+		h.recordAccountPoolOutcome(rc, err)
 		writeGenAIErrorFromError(w, providerFailure(rc, err))
 		return
 	}
@@ -896,6 +915,11 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 		giveChecksTheStreamedAnswer(rc, capture)
 		held.beforeChecks(rc, capture.complete())
 		h.engine.RunPostPlugins(checksContext(ctx, held, detach), rc)
+		var outcomeErr error
+		if len(rc.Errors) > 0 {
+			outcomeErr = rc.Errors[len(rc.Errors)-1]
+		}
+		h.recordAccountPoolOutcome(rc, outcomeErr)
 	}
 
 	// Translate OpenAI chunks into Gemini SSE events.

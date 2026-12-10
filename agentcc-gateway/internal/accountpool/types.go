@@ -68,6 +68,8 @@ var (
 	ErrQuotaExceeded            = errors.New("account pool limit exceeded")
 	ErrBodyTooLarge             = errors.New("request body exceeds maximum allowed size")
 	ErrOAuthClientNotConfigured = errors.New("oauth client_id is not configured for this provider")
+	ErrOAuthOnly                = errors.New("connected accounts only supports OAuth subscriptions; manage API keys on Gateway Providers")
+	ErrDurableStoreRequired     = errors.New("durable account pool store (Redis or GATEWAY_POOL_STORE_PATH) is required in hosted/cloud mode")
 )
 
 // Caller identifies the authenticated principal invoking the account pool API or router.
@@ -131,12 +133,16 @@ type Account struct {
 	OAuthProvider    string     `json:"oauth_provider,omitempty"`
 	OAuthScopes      []string   `json:"oauth_scopes,omitempty"`
 	TokenExpiresAt   *time.Time `json:"token_expires_at,omitempty"`
-	ChatGPTAccountID string     `json:"chatgpt_account_id,omitempty"`
-	PlanType         string     `json:"plan_type,omitempty"`
-	Email            string     `json:"email,omitempty"`
-	Ciphertext       string     `json:"ciphertext"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at"`
+	ChatGPTAccountID    string     `json:"chatgpt_account_id,omitempty"`
+	PlanType            string     `json:"plan_type,omitempty"`
+	Email               string     `json:"email,omitempty"`
+	ExplicitModels      bool       `json:"explicit_models,omitempty"`
+	ModelsVerified      bool       `json:"models_verified,omitempty"`
+	LastModelsSyncAt    *time.Time `json:"last_models_sync_at,omitempty"`
+	LastModelsSyncError string     `json:"last_models_sync_error,omitempty"`
+	Ciphertext          string     `json:"ciphertext"`
+	CreatedAt           time.Time  `json:"created_at"`
+	UpdatedAt           time.Time  `json:"updated_at"`
 }
 
 // QuotaSnapshot captures live rate-limit, spend, prompt-cache, and cooldown telemetry for an account.
@@ -217,15 +223,29 @@ type ProviderCatalogEntry struct {
 	Category      string   `json:"category"`
 }
 
+// AccountRefreshError reports a sanitized upstream model-list fetch failure for one account.
+type AccountRefreshError struct {
+	AccountID string `json:"account_id"`
+	Provider  string `json:"provider"`
+	Label     string `json:"label,omitempty"`
+	Error     string `json:"error"`
+}
+
 // ModelsRefreshResult is returned by POST /v1/account-pools/models/refresh.
 type ModelsRefreshResult struct {
-	LastRefreshedAt   time.Time              `json:"last_refreshed_at"`
-	ModelCount        int                    `json:"model_count"`
-	CatalogModelCount int                    `json:"catalog_model_count,omitempty"`
-	ProviderCount     int                    `json:"provider_count"`
-	LiveSynced        int                    `json:"live_synced"`
-	Providers         []ProviderCatalogEntry `json:"providers"`
-	Models            []PoolModelSummary     `json:"models"`
+	LastRefreshedAt        *time.Time             `json:"last_refreshed_at,omitempty"`
+	LastAttemptAt          time.Time              `json:"last_attempt_at"`
+	ModelCount             int                    `json:"model_count"`
+	LiveModelCount         int                    `json:"live_model_count"`
+	StaticFallbackCount    int                    `json:"static_fallback_count"`
+	CatalogModelCount      int                    `json:"catalog_model_count,omitempty"`
+	ProviderCount          int                    `json:"provider_count"`
+	ConnectedProviderCount int                    `json:"connected_provider_count"`
+	LiveSynced             int                    `json:"live_synced"`
+	LiveFailed             int                    `json:"live_failed"`
+	Errors                 []AccountRefreshError  `json:"errors,omitempty"`
+	Providers              []ProviderCatalogEntry `json:"providers"`
+	Models                 []PoolModelSummary     `json:"models"`
 }
 
 // AccountView is the safe, public API representation of an Account (zero secrets).
@@ -250,12 +270,16 @@ type AccountView struct {
 	OAuthProvider    string        `json:"oauth_provider,omitempty"`
 	OAuthScopes      []string      `json:"oauth_scopes,omitempty"`
 	TokenExpiresAt   *time.Time    `json:"token_expires_at,omitempty"`
-	ChatGPTAccountID string        `json:"chatgpt_account_id,omitempty"`
-	PlanType         string        `json:"plan_type,omitempty"`
-	Email            string        `json:"email,omitempty"`
-	Quota            QuotaSnapshot `json:"quota"`
-	CreatedAt      time.Time     `json:"created_at"`
-	UpdatedAt      time.Time     `json:"updated_at"`
+	ChatGPTAccountID    string        `json:"chatgpt_account_id,omitempty"`
+	PlanType            string        `json:"plan_type,omitempty"`
+	Email               string        `json:"email,omitempty"`
+	ExplicitModels      bool          `json:"explicit_models,omitempty"`
+	ModelsVerified      bool          `json:"models_verified,omitempty"`
+	LastModelsSyncAt    *time.Time    `json:"last_models_sync_at,omitempty"`
+	LastModelsSyncError string        `json:"last_models_sync_error,omitempty"`
+	Quota               QuotaSnapshot `json:"quota"`
+	CreatedAt           time.Time     `json:"created_at"`
+	UpdatedAt           time.Time     `json:"updated_at"`
 }
 
 // PoolModelSummary describes a model available across caller-accessible pools.
@@ -291,9 +315,11 @@ type PoolHealthSummary struct {
 	TotalPromptTokens        int64      `json:"total_prompt_tokens"`
 	CacheHitRatePct          float64    `json:"cache_hit_rate_pct"`
 	EstimatedCacheSavingsUSD float64    `json:"estimated_cache_savings_usd"`
-	TotalStickySessions      int        `json:"total_sticky_sessions"`
-	ModelsAvailable          int        `json:"models_available"`
-	LastModelsRefreshAt      *time.Time `json:"last_models_refresh_at,omitempty"`
+	TotalStickySessions        int        `json:"total_sticky_sessions"`
+	ModelsAvailable            int        `json:"models_available"`
+	LastModelsRefreshAt        *time.Time `json:"last_models_refresh_at,omitempty"`
+	LastModelsRefreshAttemptAt *time.Time `json:"last_models_refresh_attempt_at,omitempty"`
+	LastModelsRefreshError     string     `json:"last_models_refresh_error,omitempty"`
 }
 
 // CreateAccountRequest is the payload for POST /v1/account-pools.
@@ -370,11 +396,13 @@ func NormalizeScope(s Scope) (Scope, error) {
 	}
 }
 
-// NormalizeAuthType validates and defaults auth_type.
+// NormalizeAuthType validates auth_type for Connected Accounts (OAuth-only).
+// Omitted auth_type and explicit api_key are rejected with ErrOAuthOnly so
+// BYOK API keys stay strictly on /dashboard/gateway/providers.
 func NormalizeAuthType(a AuthType) (AuthType, error) {
-	switch AuthType(strings.TrimSpace(string(a))) {
+	switch AuthType(strings.ToLower(strings.TrimSpace(string(a)))) {
 	case "", AuthTypeAPIKey:
-		return AuthTypeAPIKey, nil
+		return "", ErrOAuthOnly
 	case AuthTypeOAuth2:
 		return AuthTypeOAuth2, nil
 	case AuthTypeOAuth:
@@ -404,143 +432,147 @@ func NormalizeStrategy(s Strategy) (Strategy, error) {
 	}
 }
 
-// OfficialProviderCatalog returns the 16 official supported providers and their 2026 frontier models.
+// OfficialProviderCatalog returns the 16 supported provider entries with
+// suggested default model IDs sourced from the maintained gateway model DB.
+// Connected Accounts itself is OAuth-only; live /models discovery replaces
+// unverified defaults when an account syncs.
 func OfficialProviderCatalog() []ProviderCatalogEntry {
 	return []ProviderCatalogEntry{
 		{
 			ID:            "anthropic",
 			Name:          "Anthropic",
-			AuthModes:     []string{"oauth2", "api_key"},
+			AuthModes:     []string{"oauth2"},
 			OAuthProvider: "anthropic-oauth",
 			DefaultBase:   "https://api.anthropic.com/v1",
-			Models:        []string{"claude-opus-4-5", "claude-sonnet-4-5", "claude-sonnet-4-20250514", "claude-3-5-haiku-20241022"},
+			Models:        []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-sonnet-4-6", "claude-sonnet-4-5"},
 			Category:      "frontier",
 		},
 		{
 			ID:            "openai",
 			Name:          "OpenAI / Codex",
-			AuthModes:     []string{"oauth2", "api_key"},
+			AuthModes:     []string{"oauth2"},
 			OAuthProvider: "openai-codex",
 			DefaultBase:   "https://api.openai.com/v1",
-			Models:        []string{"gpt-5.4", "gpt-5.3-codex", "gpt-5.2-codex", "gpt-5.1-codex-max", "gpt-5.1-codex-mini", "gpt-5", "o3", "o4-mini", "gpt-4.1", "gpt-4o", "gpt-4o-mini"},
+			Models:        []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-5.3-codex", "gpt-5.2-codex", "gpt-4.1", "gpt-4o", "gpt-4o-mini"},
 			Category:      "frontier",
 		},
 		{
 			ID:            "google",
 			Name:          "Google Gemini / Vertex AI",
-			AuthModes:     []string{"oauth2", "api_key"},
+			AuthModes:     []string{"oauth2"},
 			OAuthProvider: "google-oauth",
 			DefaultBase:   "https://generativelanguage.googleapis.com/v1beta",
-			Models:        []string{"gemini-2.5-pro", "gemini-2.5-flash", "gemini-3-pro", "gemini-4-pro"},
+			Models:        []string{"gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3-flash"},
 			Category:      "frontier",
 		},
 		{
 			ID:            "github-models",
 			Name:          "GitHub Models",
-			AuthModes:     []string{"oauth2", "api_key"},
+			AuthModes:     []string{"oauth2"},
 			OAuthProvider: "github-models",
 			DefaultBase:   "https://models.inference.ai.azure.com",
-			Models:        []string{"openai/gpt-5", "openai/gpt-4.1", "openai/gpt-4o", "meta/llama-4-maverick"},
+			Models:        []string{"openai/gpt-6.2-sol", "openai/gpt-4.1", "openai/gpt-4o", "meta/llama-4-maverick"},
 			Category:      "developer",
 		},
 		{
 			ID:            "xai",
 			Name:          "xAI (Grok)",
-			AuthModes:     []string{"oauth2", "api_key"},
+			AuthModes:     []string{"oauth2"},
 			OAuthProvider: "xai-oauth",
 			DefaultBase:   "https://api.x.ai/v1",
-			Models:        []string{"grok-4", "grok-3", "grok-3-mini"},
+			Models:        []string{"grok-4.7", "grok-4.6", "grok-4.5"},
 			Category:      "frontier",
 		},
 		{
 			ID:            "kimi",
 			Name:          "Kimi / Moonshot AI",
-			AuthModes:     []string{"oauth2", "api_key"},
+			AuthModes:     []string{"oauth2"},
 			OAuthProvider: "kimi-oauth",
 			DefaultBase:   "https://api.moonshot.ai/v1",
-			Models:        []string{"kimi-k2", "kimi-k2-thinking", "moonshot-v1-128k"},
+			Models:        []string{"kimi-k3.1-pro", "moonshot-v1-128k"},
 			Category:      "frontier",
 		},
 		{
 			ID:            "devin",
 			Name:          "Devin / Cognition",
-			AuthModes:     []string{"oauth2", "api_key"},
+			AuthModes:     []string{"oauth2"},
 			OAuthProvider: "devin-oauth",
 			DefaultBase:   "https://api.devin.ai/v1",
-			Models:        []string{"devin-2.0", "cognition-code-1"},
+			Models:        []string{},
 			Category:      "developer",
 		},
 		{
 			ID:            "meta",
 			Name:          "Meta Llama",
-			AuthModes:     []string{"oauth2", "api_key"},
+			AuthModes:     []string{"oauth2"},
 			OAuthProvider: "meta-oauth",
 			DefaultBase:   "https://api.llama.com/v1",
-			Models:        []string{"llama-4-maverick", "llama-4-scout", "llama-3.3-70b-instruct"},
+			Models:        []string{"muse-ember", "muse-wonder-1.0", "llama-4-maverick", "llama-4-scout", "llama-3.3-70b-instruct"},
 			Category:      "open-weights",
 		},
 		{
 			ID:          "deepseek",
 			Name:        "DeepSeek",
-			AuthModes:   []string{"api_key"},
+			AuthModes:   []string{"oauth2"},
 			DefaultBase: "https://api.deepseek.com/v1",
-			Models:      []string{"deepseek-r1", "deepseek-v3", "deepseek-chat", "deepseek-reasoner"},
+			Models:      []string{"deepseek-v4.1-flash", "deepseek-v4-pro", "deepseek-chat", "deepseek-reasoner"},
 			Category:    "frontier",
 		},
 		{
 			ID:          "mistral",
 			Name:        "Mistral AI",
-			AuthModes:   []string{"api_key"},
+			AuthModes:   []string{"oauth2"},
 			DefaultBase: "https://api.mistral.ai/v1",
-			Models:      []string{"mistral-large-latest", "codestral-latest", "mistral-medium-latest"},
+			Models:      []string{"mistral-large-4-0", "mistral-large-latest", "codestral-latest"},
 			Category:    "frontier",
 		},
 		{
 			ID:          "groq",
 			Name:        "Groq",
-			AuthModes:   []string{"api_key"},
+			AuthModes:   []string{"oauth2"},
 			DefaultBase: "https://api.groq.com/openai/v1",
-			Models:      []string{"llama-3.3-70b-versatile", "deepseek-r1-distill-llama-70b", "qwen-qwq-32b"},
+			Models:      []string{"llama-3.3-70b-versatile", "qwen-qwq-32b"},
 			Category:    "inference",
 		},
 		{
-			ID:          "qwen",
-			Name:        "Qwen / Alibaba DashScope",
-			AuthModes:   []string{"api_key"},
-			DefaultBase: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
-			Models:      []string{"qwen3-235b-a22b", "qwen3-coder-plus", "qwen-max"},
-			Category:    "open-weights",
+			ID:            "qwen",
+			Name:          "Qwen / Alibaba DashScope",
+			AuthModes:     []string{"oauth2"},
+			OAuthProvider: "qwen-oauth",
+			DefaultBase:   "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+			Models:        []string{"qwen4-max", "qwen4-35b-a3b", "qwen3.8-flash"},
+			Category:      "open-weights",
 		},
 		{
 			ID:            "openrouter",
 			Name:          "OpenRouter",
-			AuthModes:     []string{"oauth2", "api_key"},
+			AuthModes:     []string{"oauth2"},
 			OAuthProvider: "openrouter-oauth",
 			DefaultBase:   "https://openrouter.ai/api/v1",
-			Models:        []string{"openrouter/auto", "anthropic/claude-sonnet-4.5", "openai/gpt-5"},
+			Models:        []string{"openrouter/auto", "anthropic/claude-sonnet-5.5", "openai/gpt-6.2-sol"},
 			Category:      "aggregator",
 		},
 		{
 			ID:            "azure",
 			Name:          "Azure OpenAI / Foundry",
-			AuthModes:     []string{"oauth2", "api_key"},
+			AuthModes:     []string{"oauth2"},
 			OAuthProvider: "azure-entra",
 			DefaultBase:   "https://models.inference.ai.azure.com",
-			Models:        []string{"gpt-5", "gpt-4.1", "gpt-4o", "o4-mini"},
+			Models:        []string{"gpt-6.2-sol", "gpt-4.1", "gpt-4o", "o4-mini"},
 			Category:      "cloud",
 		},
 		{
 			ID:          "bedrock",
 			Name:        "AWS Bedrock",
-			AuthModes:   []string{"api_key"},
+			AuthModes:   []string{"oauth2"},
 			DefaultBase: "https://bedrock-runtime.us-east-1.amazonaws.com",
-			Models:      []string{"anthropic.claude-sonnet-4-5-20250929-v1:0", "anthropic.claude-3-5-sonnet-20241022-v2:0", "meta.llama4-maverick-17b-instruct-v1:0"},
+			Models:      []string{"anthropic.claude-sonnet-5-5", "anthropic.claude-opus-5-5", "anthropic.claude-sonnet-4-5-20250929-v1:0"},
 			Category:    "cloud",
 		},
 		{
 			ID:            "custom",
 			Name:          "Custom OIDC / OpenAI-Compatible",
-			AuthModes:     []string{"oauth2", "api_key"},
+			AuthModes:     []string{"oauth2"},
 			OAuthProvider: "custom-oidc",
 			Models:        []string{"custom/default"},
 			Category:      "custom",
@@ -548,46 +580,48 @@ func OfficialProviderCatalog() []ProviderCatalogEntry {
 	}
 }
 
-// DefaultCodexModels returns the default models available on OpenAI Codex OAuth subscriptions.
+// DefaultCodexModels returns the static fallback model list for OpenAI Codex OAuth subscriptions
+// when live provider model discovery is unavailable.
 func DefaultCodexModels() []string {
-	return []string{"gpt-5.4", "gpt-5.3-codex", "gpt-5.2-codex", "gpt-5.1-codex-max", "gpt-5.1-codex-mini", "o3", "o4-mini"}
+	return []string{"gpt-5.3-codex", "gpt-5.2-codex", "gpt-5.1-codex-max", "gpt-5.1-codex-mini", "o4-mini"}
 }
 
-// DefaultModelsForProvider returns sensible default model IDs when a caller omits models.
+// DefaultModelsForProvider returns suggested fallback model IDs when a caller omits models.
+// These are marked unverified until a live provider /models discovery succeeds.
 func DefaultModelsForProvider(provider string) []string {
 	switch strings.ToLower(strings.TrimSpace(provider)) {
 	case "openai-codex", "codex", "chatgpt":
 		return DefaultCodexModels()
 	case "openai", "openai-oidc":
-		return []string{"gpt-5", "o3", "o4-mini", "gpt-4.1", "gpt-4o", "gpt-4o-mini"}
+		return []string{"gpt-6.2-sol", "gpt-6.1-terra", "gpt-4.1", "gpt-4o", "gpt-4o-mini"}
 	case "anthropic":
-		return []string{"claude-opus-4-5", "claude-sonnet-4-5", "claude-sonnet-4-20250514", "claude-3-5-haiku-20241022"}
+		return []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-sonnet-4-6", "claude-sonnet-4-5"}
 	case "google", "gemini", "google-oauth", "vertex":
-		return []string{"gemini-2.5-pro", "gemini-2.5-flash", "gemini-3-pro", "gemini-4-pro"}
+		return []string{"gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3-flash"}
 	case "xai", "grok":
-		return []string{"grok-4", "grok-3", "grok-3-mini"}
+		return []string{"grok-4.7", "grok-4.6", "grok-4.5"}
 	case "kimi", "moonshot":
-		return []string{"kimi-k2", "kimi-k2-thinking", "moonshot-v1-128k"}
+		return []string{"kimi-k3.1-pro", "moonshot-v1-128k"}
 	case "meta", "llama":
-		return []string{"llama-4-maverick", "llama-4-scout", "llama-3.3-70b-instruct"}
+		return []string{"muse-ember", "muse-wonder-1.0", "llama-4-maverick", "llama-4-scout", "llama-3.3-70b-instruct"}
 	case "github-models", "github":
-		return []string{"openai/gpt-5", "openai/gpt-4.1", "openai/gpt-4o", "meta/llama-4-maverick"}
+		return []string{"openai/gpt-6.2-sol", "openai/gpt-4.1", "openai/gpt-4o", "meta/llama-4-maverick"}
 	case "devin", "cognition":
-		return []string{"devin-2.0", "cognition-code-1"}
+		return nil
 	case "deepseek":
-		return []string{"deepseek-r1", "deepseek-v3", "deepseek-chat", "deepseek-reasoner"}
+		return []string{"deepseek-v4.1-flash", "deepseek-v4-pro", "deepseek-chat", "deepseek-reasoner"}
 	case "mistral":
-		return []string{"mistral-large-latest", "codestral-latest", "mistral-medium-latest"}
+		return []string{"mistral-large-4-0", "mistral-large-latest", "codestral-latest"}
 	case "groq":
-		return []string{"llama-3.3-70b-versatile", "deepseek-r1-distill-llama-70b", "qwen-qwq-32b"}
-	case "qwen", "dashscope", "alibaba":
-		return []string{"qwen3-235b-a22b", "qwen3-coder-plus", "qwen-max"}
+		return []string{"llama-3.3-70b-versatile", "qwen-qwq-32b"}
+	case "qwen", "dashscope", "alibaba", "qwen-oauth":
+		return []string{"qwen4-max", "qwen4-35b-a3b", "qwen3.8-flash"}
 	case "openrouter", "openrouter-oauth":
-		return []string{"openrouter/auto", "anthropic/claude-sonnet-4.5", "openai/gpt-5"}
+		return []string{"openrouter/auto", "anthropic/claude-sonnet-5.5", "openai/gpt-6.2-sol"}
 	case "azure", "azure-entra":
-		return []string{"gpt-5", "gpt-4.1", "gpt-4o", "o4-mini"}
+		return []string{"gpt-6.2-sol", "gpt-4.1", "gpt-4o", "o4-mini"}
 	case "bedrock", "aws":
-		return []string{"anthropic.claude-sonnet-4-5-20250929-v1:0", "anthropic.claude-3-5-sonnet-20241022-v2:0", "meta.llama4-maverick-17b-instruct-v1:0"}
+		return []string{"anthropic.claude-sonnet-5-5", "anthropic.claude-opus-5-5", "anthropic.claude-sonnet-4-5-20250929-v1:0"}
 	case "custom", "custom-oidc":
 		return []string{"custom/default"}
 	default:

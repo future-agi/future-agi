@@ -36,6 +36,20 @@ function isTokenExpired(account) {
 }
 
 function getLiveHealth(account) {
+  if (account?.paused || account?.status === "paused") {
+    return {
+      label: "Paused",
+      color: "default",
+      detail: "Account is paused and excluded from routing",
+    };
+  }
+  if (account?.status === "capped") {
+    return {
+      label: "Capped",
+      color: "warning",
+      detail: "Daily token or monthly USD cap reached",
+    };
+  }
   if (account?.status === "cooling") {
     return {
       label: "Rate-limited",
@@ -89,13 +103,21 @@ function QuotaAndCacheCell({ account }) {
         ? "warning"
         : "success";
 
+  const hasConfiguredLimit =
+    quota.rpm_limit > 0 ||
+    quota.tpm_limit > 0 ||
+    Number(account.daily_token_cap || 0) > 0 ||
+    Number(account.monthly_usd_cap || 0) > 0;
+
   const quotaDetail =
     cooldownText ||
     (quota.rpm_limit > 0
       ? `${quota.rpm_remaining}/${quota.rpm_limit} RPM`
       : quota.tpm_limit > 0
         ? `${formatCompact(quota.tpm_remaining)}/${formatCompact(quota.tpm_limit)} TPM`
-        : `${utilization}% quota used`);
+        : !hasConfiguredLimit && utilization === 0
+          ? "No limit set"
+          : `${utilization}% quota used`);
 
   return (
     <Box sx={{ minWidth: 168 }}>
@@ -143,17 +165,21 @@ export default function AccountPoolRow({
   mobile,
   busy,
   onToggleScope,
+  onTogglePause,
   onRemove,
   onViewUsage,
   onRefreshOAuth,
   onReconnect,
 }) {
   const isWorkspace = account.scope === "workspace_pool";
+  const isPaused = Boolean(account.paused || account.status === "paused");
   const scopeLabel = isWorkspace ? "Team Pool" : "Only Me";
   const health = getLiveHealth(account);
   const needsReauth = health.label === "Re-auth needed";
   const secondaryIdentity =
-    account.email || account.owner_email || account.owner_user_id || "";
+    account.email ||
+    account.owner_email ||
+    (isWorkspace ? "Team subscription" : "Personal subscription");
 
   const scopePill = (
     <Tooltip title="Click to switch between Team Pool and Only Me">
@@ -216,6 +242,17 @@ export default function AccountPoolRow({
           data-testid={`pool-refresh-oauth-btn-${account.id}`}
         >
           {needsReauth ? "Reconnect" : "Refresh"}
+        </Button>
+      )}
+      {onTogglePause && (
+        <Button
+          size="small"
+          variant="outlined"
+          disabled={busy}
+          onClick={() => onTogglePause(account)}
+          data-testid={`pool-pause-toggle-${account.id}`}
+        >
+          {isPaused ? "Resume" : "Pause"}
         </Button>
       )}
       <Button
@@ -298,6 +335,7 @@ AccountPoolRow.propTypes = {
   mobile: PropTypes.bool,
   busy: PropTypes.bool,
   onToggleScope: PropTypes.func.isRequired,
+  onTogglePause: PropTypes.func,
   onRemove: PropTypes.func.isRequired,
   onViewUsage: PropTypes.func,
   onRefreshOAuth: PropTypes.func,

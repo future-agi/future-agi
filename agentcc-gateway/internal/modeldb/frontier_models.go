@@ -5,9 +5,12 @@ import (
 	"strings"
 )
 
-// FrontierModelSpec defines a canonical Dec-2026 frontier or open-weight model
-// served by the Future AGI AI Gateway, including verified token pricing,
-// context limits, capability flags, aliases, and multi-provider fallback order.
+// FrontierModelSpec defines a canonical frontier or open-weight model catalog
+// entry with snapshot reference pricing (audited 2026-12-10 against vendor
+// price cards and OpenRouter first-party endpoints), context limits, capability
+// flags, aliases, optional deprecation date, and multi-provider fallback order.
+// Entries from the maintained litellm.json / runtime-refreshed pricing table
+// take precedence whenever already present.
 type FrontierModelSpec struct {
 	ID                string
 	Provider          string
@@ -18,16 +21,69 @@ type FrontierModelSpec struct {
 	InputPerMTok      float64
 	OutputPerMTok     float64
 	CachedInputPerM   float64
+	DeprecationDate   string
+	SourceURL         string
 	Capabilities      CapabilityFlags
 }
 
 var frontierModelSpecs = []FrontierModelSpec{
-	// OpenAI
+	// OpenAI (Dec-2026 flagships)
+	{
+		ID: "gpt-6.2-sol", Provider: "openai",
+		Aliases:           []string{"gpt-6.2-sol-pro"},
+		FallbackProviders: []string{"azure", "openrouter"},
+		MaxInputTokens:    1050000, MaxOutputTokens: 128000,
+		InputPerMTok: 2.00, OutputPerMTok: 10.00, CachedInputPerM: 0.10,
+		SourceURL: "https://openai.com/api/pricing/",
+		Capabilities: CapabilityFlags{
+			FunctionCalling: true, ParallelToolCalls: true, Vision: true, PDFInput: true,
+			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true, Reasoning: true,
+		},
+	},
+	{
+		ID: "gpt-6.2-astra", Provider: "openai",
+		Aliases:           []string{"gpt-6.2-astra-pro"},
+		FallbackProviders: []string{"azure", "openrouter"},
+		MaxInputTokens:    1050000, MaxOutputTokens: 128000,
+		InputPerMTok: 8.00, OutputPerMTok: 40.00, CachedInputPerM: 0.40,
+		SourceURL: "https://openai.com/api/pricing/",
+		Capabilities: CapabilityFlags{
+			FunctionCalling: true, ParallelToolCalls: true, Vision: true, PDFInput: true,
+			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true, Reasoning: true,
+		},
+	},
+	{
+		ID: "gpt-6.1-sol", Provider: "openai",
+		Aliases:           []string{"gpt-6.1-sol-pro"},
+		FallbackProviders: []string{"azure", "openrouter"},
+		MaxInputTokens:    1050000, MaxOutputTokens: 128000,
+		InputPerMTok: 2.00, OutputPerMTok: 10.00, CachedInputPerM: 0.20,
+		SourceURL: "https://openai.com/api/pricing/",
+		Capabilities: CapabilityFlags{
+			FunctionCalling: true, ParallelToolCalls: true, Vision: true, PDFInput: true,
+			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true, Reasoning: true,
+		},
+	},
+	{
+		ID: "gpt-6-sol", Provider: "openai",
+		Aliases:           []string{"gpt-6-sol-pro"},
+		FallbackProviders: []string{"azure", "openrouter"},
+		MaxInputTokens:    1050000, MaxOutputTokens: 128000,
+		InputPerMTok: 2.00, OutputPerMTok: 10.00, CachedInputPerM: 0.20,
+		SourceURL: "https://openai.com/api/pricing/",
+		Capabilities: CapabilityFlags{
+			FunctionCalling: true, ParallelToolCalls: true, Vision: true, PDFInput: true,
+			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true, Reasoning: true,
+		},
+	},
+	// OpenAI (legacy / retiring)
 	{
 		ID: "gpt-5", Provider: "openai",
 		FallbackProviders: []string{"azure", "openrouter"},
 		MaxInputTokens:    400000, MaxOutputTokens: 128000,
 		InputPerMTok: 1.25, OutputPerMTok: 10.00, CachedInputPerM: 0.125,
+		DeprecationDate: "2026-12-11",
+		SourceURL:       "https://platform.openai.com/docs/deprecations",
 		Capabilities: CapabilityFlags{
 			FunctionCalling: true, ParallelToolCalls: true, Vision: true, PDFInput: true,
 			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true, Reasoning: true,
@@ -38,6 +94,8 @@ var frontierModelSpecs = []FrontierModelSpec{
 		FallbackProviders: []string{"azure", "openrouter"},
 		MaxInputTokens:    400000, MaxOutputTokens: 128000,
 		InputPerMTok: 0.25, OutputPerMTok: 2.00, CachedInputPerM: 0.025,
+		DeprecationDate: "2026-12-11",
+		SourceURL:       "https://platform.openai.com/docs/deprecations",
 		Capabilities: CapabilityFlags{
 			FunctionCalling: true, ParallelToolCalls: true, Vision: true, PDFInput: true,
 			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true, Reasoning: true,
@@ -48,6 +106,8 @@ var frontierModelSpecs = []FrontierModelSpec{
 		FallbackProviders: []string{"azure", "openrouter"},
 		MaxInputTokens:    400000, MaxOutputTokens: 128000,
 		InputPerMTok: 0.05, OutputPerMTok: 0.40, CachedInputPerM: 0.005,
+		DeprecationDate: "2026-12-11",
+		SourceURL:       "https://platform.openai.com/docs/deprecations",
 		Capabilities: CapabilityFlags{
 			FunctionCalling: true, ParallelToolCalls: true, Vision: true,
 			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true, Reasoning: true,
@@ -108,6 +168,8 @@ var frontierModelSpecs = []FrontierModelSpec{
 		FallbackProviders: []string{"azure", "openrouter"},
 		MaxInputTokens:    200000, MaxOutputTokens: 100000,
 		InputPerMTok: 2.00, OutputPerMTok: 8.00, CachedInputPerM: 0.50,
+		DeprecationDate: "2026-12-11",
+		SourceURL:       "https://platform.openai.com/docs/deprecations",
 		Capabilities: CapabilityFlags{
 			FunctionCalling: true, ParallelToolCalls: true, Vision: true,
 			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true, Reasoning: true,
@@ -134,7 +196,68 @@ var frontierModelSpecs = []FrontierModelSpec{
 		},
 	},
 
-	// Anthropic
+	// Anthropic (Dec-2026 flagships)
+	{
+		ID: "claude-opus-5-5", Provider: "anthropic",
+		Aliases:           []string{"claude-opus-5.5"},
+		FallbackProviders: []string{"bedrock", "vertex", "openrouter"},
+		MaxInputTokens:    1000000, MaxOutputTokens: 128000,
+		InputPerMTok: 4.00, OutputPerMTok: 20.00, CachedInputPerM: 0.20,
+		SourceURL: "https://platform.claude.com/docs/en/about-claude/pricing#model-pricing",
+		Capabilities: CapabilityFlags{
+			FunctionCalling: true, ParallelToolCalls: true, Vision: true, PDFInput: true,
+			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true, Reasoning: true,
+		},
+	},
+	{
+		ID: "claude-sonnet-5-5", Provider: "anthropic",
+		Aliases:           []string{"claude-sonnet-5.5"},
+		FallbackProviders: []string{"bedrock", "vertex", "openrouter"},
+		MaxInputTokens:    1000000, MaxOutputTokens: 128000,
+		InputPerMTok: 2.00, OutputPerMTok: 10.00, CachedInputPerM: 0.10,
+		SourceURL: "https://platform.claude.com/docs/en/about-claude/pricing#model-pricing",
+		Capabilities: CapabilityFlags{
+			FunctionCalling: true, ParallelToolCalls: true, Vision: true, PDFInput: true,
+			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true, Reasoning: true,
+		},
+	},
+	{
+		ID: "claude-haiku-5-5", Provider: "anthropic",
+		Aliases:           []string{"claude-haiku-5.5"},
+		FallbackProviders: []string{"bedrock", "vertex", "openrouter"},
+		MaxInputTokens:    1000000, MaxOutputTokens: 128000,
+		InputPerMTok: 0.10, OutputPerMTok: 0.50, CachedInputPerM: 0.01,
+		SourceURL: "https://platform.claude.com/docs/en/about-claude/pricing#model-pricing",
+		Capabilities: CapabilityFlags{
+			FunctionCalling: true, ParallelToolCalls: true, Vision: true, PDFInput: true,
+			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true, Reasoning: true,
+		},
+	},
+	{
+		ID: "claude-fable-5-2", Provider: "anthropic",
+		Aliases:           []string{"claude-fable-5.2"},
+		FallbackProviders: []string{"bedrock", "vertex", "openrouter"},
+		MaxInputTokens:    1000000, MaxOutputTokens: 128000,
+		InputPerMTok: 8.00, OutputPerMTok: 40.00, CachedInputPerM: 0.20,
+		SourceURL: "https://platform.claude.com/docs/en/about-claude/pricing#model-pricing",
+		Capabilities: CapabilityFlags{
+			FunctionCalling: true, ParallelToolCalls: true, Vision: true, PDFInput: true,
+			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true, Reasoning: true,
+		},
+	},
+	{
+		ID: "claude-mythos-5-2", Provider: "anthropic",
+		Aliases:           []string{"claude-mythos-5.2"},
+		FallbackProviders: []string{"bedrock", "vertex", "openrouter"},
+		MaxInputTokens:    1000000, MaxOutputTokens: 128000,
+		InputPerMTok: 8.00, OutputPerMTok: 40.00, CachedInputPerM: 0.20,
+		SourceURL: "https://platform.claude.com/docs/en/about-claude/pricing#model-pricing",
+		Capabilities: CapabilityFlags{
+			FunctionCalling: true, ParallelToolCalls: true, Vision: true, PDFInput: true,
+			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true, Reasoning: true,
+		},
+	},
+	// Anthropic (previous generation)
 	{
 		ID: "claude-opus-4-5", Provider: "anthropic",
 		FallbackProviders: []string{"bedrock", "vertex", "openrouter"},
@@ -199,7 +322,52 @@ var frontierModelSpecs = []FrontierModelSpec{
 		},
 	},
 
-	// Google
+	// Google (Dec-2026 flagships)
+	{
+		ID: "gemini-4-carbon", Provider: "google",
+		FallbackProviders: []string{"vertex", "openrouter"},
+		MaxInputTokens:    1048576, MaxOutputTokens: 943718,
+		InputPerMTok: 4.00, OutputPerMTok: 20.00, CachedInputPerM: 0.20,
+		SourceURL: "https://ai.google.dev/gemini-api/docs/pricing",
+		Capabilities: CapabilityFlags{
+			FunctionCalling: true, ParallelToolCalls: true, Vision: true, AudioInput: true, PDFInput: true,
+			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true, Reasoning: true,
+		},
+	},
+	{
+		ID: "gemini-4-argon", Provider: "google",
+		FallbackProviders: []string{"vertex", "openrouter"},
+		MaxInputTokens:    1048576, MaxOutputTokens: 1048576,
+		InputPerMTok: 4.00, OutputPerMTok: 20.00, CachedInputPerM: 0.20,
+		SourceURL: "https://ai.google.dev/gemini-api/docs/pricing",
+		Capabilities: CapabilityFlags{
+			FunctionCalling: true, ParallelToolCalls: true, Vision: true, AudioInput: true, PDFInput: true,
+			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true, Reasoning: true,
+		},
+	},
+	{
+		ID: "gemini-4-neon", Provider: "google",
+		FallbackProviders: []string{"vertex", "openrouter"},
+		MaxInputTokens:    1048576, MaxOutputTokens: 943718,
+		InputPerMTok: 3.00, OutputPerMTok: 15.00, CachedInputPerM: 0.15,
+		SourceURL: "https://ai.google.dev/gemini-api/docs/pricing",
+		Capabilities: CapabilityFlags{
+			FunctionCalling: true, ParallelToolCalls: true, Vision: true, AudioInput: true, PDFInput: true,
+			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true, Reasoning: true,
+		},
+	},
+	{
+		ID: "gemini-4-hydrogen", Provider: "google",
+		FallbackProviders: []string{"vertex", "openrouter"},
+		MaxInputTokens:    1048576, MaxOutputTokens: 943718,
+		InputPerMTok: 1.50, OutputPerMTok: 7.50, CachedInputPerM: 0.075,
+		SourceURL: "https://ai.google.dev/gemini-api/docs/pricing",
+		Capabilities: CapabilityFlags{
+			FunctionCalling: true, ParallelToolCalls: true, Vision: true, AudioInput: true, PDFInput: true,
+			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true, Reasoning: true,
+		},
+	},
+	// Google (previous generation)
 	{
 		ID: "gemini-3-pro", Provider: "google",
 		FallbackProviders: []string{"vertex", "openrouter"},
@@ -225,6 +393,8 @@ var frontierModelSpecs = []FrontierModelSpec{
 		FallbackProviders: []string{"vertex", "openrouter"},
 		MaxInputTokens:    1048576, MaxOutputTokens: 65536,
 		InputPerMTok: 1.25, OutputPerMTok: 10.00, CachedInputPerM: 0.3125,
+		DeprecationDate: "2026-10-20",
+		SourceURL:       "https://ai.google.dev/gemini-api/docs/deprecations",
 		Capabilities: CapabilityFlags{
 			FunctionCalling: true, ParallelToolCalls: true, Vision: true, AudioInput: true, PDFInput: true,
 			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true, Reasoning: true,
@@ -235,6 +405,8 @@ var frontierModelSpecs = []FrontierModelSpec{
 		FallbackProviders: []string{"vertex", "openrouter"},
 		MaxInputTokens:    1048576, MaxOutputTokens: 65536,
 		InputPerMTok: 0.30, OutputPerMTok: 2.50, CachedInputPerM: 0.03,
+		DeprecationDate: "2026-10-20",
+		SourceURL:       "https://ai.google.dev/gemini-api/docs/deprecations",
 		Capabilities: CapabilityFlags{
 			FunctionCalling: true, ParallelToolCalls: true, Vision: true, AudioInput: true, PDFInput: true,
 			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true, Reasoning: true,
@@ -245,6 +417,8 @@ var frontierModelSpecs = []FrontierModelSpec{
 		FallbackProviders: []string{"vertex", "openrouter"},
 		MaxInputTokens:    1048576, MaxOutputTokens: 65536,
 		InputPerMTok: 0.10, OutputPerMTok: 0.40, CachedInputPerM: 0.01,
+		DeprecationDate: "2026-10-20",
+		SourceURL:       "https://ai.google.dev/gemini-api/docs/deprecations",
 		Capabilities: CapabilityFlags{
 			FunctionCalling: true, ParallelToolCalls: true, Vision: true, AudioInput: true, PDFInput: true,
 			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true, Reasoning: true,
@@ -256,10 +430,11 @@ var frontierModelSpecs = []FrontierModelSpec{
 		ID: "deepseek-v4.1-flash-1017", Provider: "deepseek",
 		Aliases:           []string{"deepseek-v4.1-flash"},
 		FallbackProviders: []string{"together", "fireworks", "openrouter"},
-		MaxInputTokens:    131072, MaxOutputTokens: 65536,
-		InputPerMTok: 0.14, OutputPerMTok: 0.56, CachedInputPerM: 0.014,
+		MaxInputTokens:    1048576, MaxOutputTokens: 65536,
+		InputPerMTok: 0.30, OutputPerMTok: 1.20, CachedInputPerM: 0.03,
+		SourceURL: "https://api-docs.deepseek.com/quick_start/pricing",
 		Capabilities: CapabilityFlags{
-			FunctionCalling: true, ParallelToolCalls: true,
+			FunctionCalling: true, ParallelToolCalls: true, Vision: true,
 			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true, Reasoning: true,
 		},
 	},
@@ -296,6 +471,17 @@ var frontierModelSpecs = []FrontierModelSpec{
 	},
 
 	// xAI
+	{
+		ID: "grok-4.7", Provider: "xai",
+		FallbackProviders: []string{"azure", "openrouter"},
+		MaxInputTokens:    500000, MaxOutputTokens: 131072,
+		InputPerMTok: 2.00, OutputPerMTok: 6.00, CachedInputPerM: 0.50,
+		SourceURL: "https://docs.x.ai/docs/models",
+		Capabilities: CapabilityFlags{
+			FunctionCalling: true, ParallelToolCalls: true, Vision: true,
+			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true, Reasoning: true,
+		},
+	},
 	{
 		ID: "grok-4", Provider: "xai",
 		FallbackProviders: []string{"azure", "openrouter"},
@@ -362,6 +548,17 @@ var frontierModelSpecs = []FrontierModelSpec{
 		},
 	},
 	{
+		ID: "mistral-large-4-0", Provider: "mistral",
+		FallbackProviders: []string{"bedrock", "vertex", "azure", "openrouter"},
+		MaxInputTokens:    1048576, MaxOutputTokens: 131072,
+		InputPerMTok: 0.70, OutputPerMTok: 2.10, CachedInputPerM: 0.07,
+		SourceURL: "https://mistral.ai/pricing",
+		Capabilities: CapabilityFlags{
+			FunctionCalling: true, ParallelToolCalls: true, Vision: true,
+			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true, Reasoning: true,
+		},
+	},
+	{
 		ID: "mistral-large", Provider: "mistral",
 		Aliases:           []string{"mistral-large-latest"},
 		FallbackProviders: []string{"bedrock", "vertex", "azure", "openrouter"},
@@ -381,6 +578,54 @@ var frontierModelSpecs = []FrontierModelSpec{
 		Capabilities: CapabilityFlags{
 			FunctionCalling: true, ParallelToolCalls: true,
 			Streaming: true, ResponseSchema: true, SystemMessages: true,
+		},
+	},
+	{
+		ID: "qwen4-max", Provider: "dashscope",
+		Aliases:           []string{"qwen/qwen4-max"},
+		FallbackProviders: []string{"openrouter"},
+		MaxInputTokens:    1000000, MaxOutputTokens: 131072,
+		InputPerMTok: 1.425, OutputPerMTok: 4.275, CachedInputPerM: 0.07125,
+		SourceURL: "https://www.alibabacloud.com/help/en/model-studio/models",
+		Capabilities: CapabilityFlags{
+			FunctionCalling: true, ParallelToolCalls: true, Vision: true,
+			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true, Reasoning: true,
+		},
+	},
+	{
+		ID: "glm-5.4", Provider: "zai",
+		Aliases:           []string{"z-ai/glm-5.4"},
+		FallbackProviders: []string{"openrouter"},
+		MaxInputTokens:    1048576, MaxOutputTokens: 131072,
+		InputPerMTok: 1.40, OutputPerMTok: 4.40, CachedInputPerM: 0.26,
+		SourceURL: "https://openrouter.ai/z-ai/glm-5.4",
+		Capabilities: CapabilityFlags{
+			FunctionCalling: true, ParallelToolCalls: true, Vision: true,
+			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true, Reasoning: true,
+		},
+	},
+	{
+		ID: "minimax-m4", Provider: "minimax",
+		Aliases:           []string{"minimax/minimax-m4"},
+		FallbackProviders: []string{"openrouter"},
+		MaxInputTokens:    1000000, MaxOutputTokens: 131072,
+		InputPerMTok: 0.80, OutputPerMTok: 3.10, CachedInputPerM: 0.05,
+		SourceURL: "https://www.minimax.io/platform",
+		Capabilities: CapabilityFlags{
+			FunctionCalling: true, ParallelToolCalls: true, Vision: true,
+			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true, Reasoning: true,
+		},
+	},
+	{
+		ID: "muse-ember", Provider: "meta",
+		Aliases:           []string{"meta/muse-ember"},
+		FallbackProviders: []string{"openrouter"},
+		MaxInputTokens:    1048576, MaxOutputTokens: 131072,
+		InputPerMTok: 0.10, OutputPerMTok: 0.50,
+		SourceURL: "https://openrouter.ai/meta/muse-ember",
+		Capabilities: CapabilityFlags{
+			FunctionCalling: true, ParallelToolCalls: true, Vision: true, AudioInput: true, PDFInput: true,
+			Streaming: true, ResponseSchema: true, SystemMessages: true, Reasoning: true,
 		},
 	},
 	{
@@ -445,6 +690,7 @@ func (s FrontierModelSpec) toModelInfo(id, provider string) *ModelInfo {
 		Mode:              ModeChat,
 		MaxInputTokens:    s.MaxInputTokens,
 		MaxOutputTokens:   s.MaxOutputTokens,
+		DeprecationDate:   s.DeprecationDate,
 		FallbackProviders: fallbacks,
 		Pricing: PricingInfo{
 			InputPerToken:       s.InputPerMTok / 1_000_000,
@@ -455,11 +701,11 @@ func (s FrontierModelSpec) toModelInfo(id, provider string) *ModelInfo {
 	}
 }
 
-// addFrontierModels ensures every canonical Dec-2026 frontier and open-weight
-// model (plus its provider-qualified and fallback-provider aliases) is
-// registered in bundled with verified pricing, context windows, capabilities,
-// and fallback routing order. Existing bundled pricing/limits are preserved
-// when already present so upstream table pins stay intact.
+// addFrontierModels registers reference fallback entries for canonical frontier
+// and open-weight models (plus their provider-qualified and fallback-provider
+// aliases) when absent from the maintained pricing table. Existing pricing and
+// context limits from litellm.json or runtime-refreshed pricing data are never
+// overwritten.
 func addFrontierModels(bundled map[string]*ModelInfo) {
 	for _, spec := range frontierModelSpecs {
 		upsertFrontierModel(bundled, spec.ID, spec.Provider, spec)
@@ -513,6 +759,9 @@ func upsertFrontierModel(bundled map[string]*ModelInfo, key, provider string, sp
 	if len(existing.FallbackProviders) == 0 && len(spec.FallbackProviders) > 0 {
 		existing.FallbackProviders = append([]string(nil), spec.FallbackProviders...)
 	}
+	if existing.DeprecationDate == "" && spec.DeprecationDate != "" {
+		existing.DeprecationDate = spec.DeprecationDate
+	}
 	// Backfill unstated capability flags without clearing stated flags.
 	if spec.Capabilities.FunctionCalling && !existing.Capabilities.FunctionCalling {
 		existing.Capabilities.FunctionCalling = true
@@ -538,11 +787,28 @@ func upsertFrontierModel(bundled map[string]*ModelInfo, key, provider string, sp
 }
 
 // FrontierCatalog returns a sorted copy of the canonical frontier and
-// open-weight model catalog.
+// open-weight model catalog, preferring live pricing/limits and deprecation
+// metadata from the active base table when present.
 func FrontierCatalog() []*ModelInfo {
+	base := BaseModels()
 	out := make([]*ModelInfo, 0, len(frontierModelSpecs))
 	for _, spec := range frontierModelSpecs {
-		out = append(out, spec.toModelInfo(spec.ID, spec.Provider))
+		info := spec.toModelInfo(spec.ID, spec.Provider)
+		if existing, ok := base[spec.ID]; ok && existing != nil {
+			if existing.Pricing.HasPricing() {
+				info.Pricing = existing.Pricing
+			}
+			if existing.MaxInputTokens > 0 {
+				info.MaxInputTokens = existing.MaxInputTokens
+			}
+			if existing.MaxOutputTokens > 0 {
+				info.MaxOutputTokens = existing.MaxOutputTokens
+			}
+			if existing.DeprecationDate != "" {
+				info.DeprecationDate = existing.DeprecationDate
+			}
+		}
+		out = append(out, info)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out

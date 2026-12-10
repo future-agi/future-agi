@@ -549,7 +549,7 @@ def test_rt01_admin_cannot_repoint_owners_connected_account_base_url():
             assert resp_bad.status_code == 400, f"Expected 400 for {bad_url}"
         send.assert_not_called()
 
-        # 4. Owner changing base_url to valid public HTTPS AND re-supplying api_key -> 200 forwarded
+        # 4. Connected Accounts is OAuth-only: even owner changing base_url or supplying api_key -> 400 blocked before gateway
         req_ok = _make_ap_request(
             "PATCH",
             "/agentcc/account-pools/pool_1",
@@ -559,7 +559,20 @@ def test_rt01_admin_cannot_repoint_owners_connected_account_base_url():
         )
         match = resolve(req_ok.path_info)
         resp_ok = match.func(req_ok, *match.args, **match.kwargs)
-        assert resp_ok.status_code == 200
+        assert resp_ok.status_code == 400
+        send.assert_not_called()
+
+        # 5. Valid metadata PATCH (label/paused) succeeds and forwards to gateway
+        req_meta = _make_ap_request(
+            "PATCH",
+            "/agentcc/account-pools/pool_1",
+            {"paused": True},
+            user_id="user-owner",
+            level=Level.ADMIN,
+        )
+        match = resolve(req_meta.path_info)
+        resp_meta = match.func(req_meta, *match.args, **match.kwargs)
+        assert resp_meta.status_code == 200
         send.assert_called_once()
 
 
@@ -588,21 +601,21 @@ def test_account_pool_rehydration_restores_oauth_and_accounts_after_gateway_rest
     fake_acct = SimpleNamespace(
         gateway_account_id="pool_old_1",
         owner_user_id="user-owner",
-        provider="openai",
-        label="Shared Key",
-        auth_type="api_key",
+        provider="anthropic",
+        label="Shared Claude OAuth",
+        auth_type="oauth2",
         scope="workspace_pool",
-        encrypted_credentials=cm.encrypt({"api_key": "sk-restored-after-restart"}),
+        encrypted_credentials=cm.encrypt({"oauth_access_token": "oa-restored-after-restart"}),
         base_url="",
-        models_list=["gpt-4o-mini"],
+        models_list=["claude-sonnet-5-5"],
         priority=1,
         weight=1,
         daily_token_cap=5000,
         monthly_usd_cap=10.0,
         strategy="round_robin",
         paused=False,
-        oauth_provider="",
-        oauth_scopes=[],
+        oauth_provider="anthropic-oauth",
+        oauth_scopes=["user:inference"],
         save=Mock(),
     )
     fake_policy = SimpleNamespace(policy_config={"strategy": "round_robin"})
@@ -662,7 +675,7 @@ def test_account_pool_rehydration_restores_oauth_and_accounts_after_gateway_rest
     assert any(
         m == "POST"
         and p == "/-/account-pools"
-        and b["api_key"] == "sk-restored-after-restart"
+        and b["oauth_access_token"] == "oa-restored-after-restart"
         for m, p, b in calls
     )
 

@@ -69,6 +69,7 @@ func providerFailure(rc *models.RequestContext, err error) error {
 // provider_auth_failed.
 const (
 	credentialOrg     = "org"      // the organization's own provider key
+	credentialPool    = "pool"     // a pooled OAuth Connected Account
 	credentialManaged = "managed"  // Future AGI's key (Future AGI credits)
 	credentialGateway = "platform" // the gateway's configured key
 )
@@ -81,6 +82,8 @@ func credentialOwner(rc *models.RequestContext) string {
 	switch {
 	case rc.Metadata["billing_mode"] == billingManaged:
 		return credentialManaged
+	case rc.Metadata["account_pool_id"] != "":
+		return credentialPool
 	case rc.Metadata["billing_mode"] == billingBYOK || rc.CredentialSource == "org":
 		return credentialOrg
 	}
@@ -189,6 +192,15 @@ func withErrorClass(e *models.APIError) *models.APIError {
 // carries nothing the provider wrote.
 func providerAuthMessage(name, owner string, status int) string {
 	switch owner {
+	case credentialPool:
+		yours := "Your connected OAuth account"
+		if name != "" {
+			yours = fmt.Sprintf("Your connected %q OAuth account", name)
+		}
+		if status == http.StatusUnauthorized {
+			return fmt.Sprintf("%s was rejected by the provider (HTTP %d). Re-authenticate or refresh this account on the Connected Accounts page; your gateway API key is valid.", yours, status)
+		}
+		return fmt.Sprintf("%s does not have permission for this request (HTTP %d). Check the account's plan, scopes, or permissions on the Connected Accounts page; your gateway API key is valid.", yours, status)
 	case credentialOrg:
 		yours := "Your provider"
 		if name != "" {

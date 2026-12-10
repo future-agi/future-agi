@@ -244,3 +244,41 @@ func TestServesManaged(t *testing.T) {
 		t.Error("a nil catalog serves a managed model")
 	}
 }
+
+func TestBundledAnthropicDirectCardFreshAndUncertifiedRowsExcluded(t *testing.T) {
+	card, err := LoadPriceCard("", "anthropic-direct")
+	if err != nil {
+		t.Fatalf("load bundled anthropic-direct card: %v", err)
+	}
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	if card.Stale(now) {
+		t.Fatalf("bundled anthropic-direct card is stale at %s (as_of=%s)", now.Format(time.DateOnly), card.AsOf)
+	}
+	if card.NearStale(now, 14*24*time.Hour) {
+		t.Errorf("freshly verified card should not be near-stale on %s (days_until_stale=%d)", now.Format(time.DateOnly), card.DaysUntilStale(now))
+	}
+	nearExpiry := time.Date(2027, 3, 1, 12, 0, 0, 0, time.UTC)
+	if !card.NearStale(nearExpiry, 14*24*time.Hour) {
+		t.Errorf("expected NearStale to fire 10 days before 90-day cutoff (days=%d)", card.DaysUntilStale(nearExpiry))
+	}
+
+	snap := card.Snapshot("anthropic-direct", now)
+	store := catalog.NewStore()
+	store.Put(snap)
+	cat := store.Load()
+
+	// Certified Dec-2026 rows emit endpoints and are managed-eligible.
+	for _, id := range []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2", "claude-sonnet-4-6"} {
+		m := snap.Models[id]
+		if m == nil || !m.Priced() || len(m.Endpoints) != 1 || !cat.ServesManaged("anthropic-direct", id) {
+			t.Errorf("certified row %s should emit 1 managed endpoint, got model=%+v serves=%v", id, m, cat.ServesManaged("anthropic-direct", id))
+		}
+	}
+	// Uncertified rows (price_certified: false) must NEVER emit endpoints even when card is fresh.
+	for _, id := range []string{"claude-opus-4-6-20260205", "claude-opus-4-7-20260416"} {
+		m := snap.Models[id]
+		if m == nil || !m.Unpriced || m.Priced() || len(m.Endpoints) != 0 || cat.ServesManaged("anthropic-direct", id) {
+			t.Errorf("uncertified row %s must stay excluded from managed endpoints, got model=%+v serves=%v", id, m, cat.ServesManaged("anthropic-direct", id))
+		}
+	}
+}

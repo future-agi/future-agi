@@ -17,30 +17,125 @@ const SCRIPTS = [
   "thai",
 ];
 
+const PII_ENTITIES = [
+  "email",
+  "phone",
+  "ssn",
+  "credit_card",
+  "ipv4",
+  "ipv6",
+  "dob",
+  "passport",
+  "drivers_license",
+  "iban",
+  "zip_code",
+  "aws_key",
+  "api_key",
+  "url_credentials",
+  "mac_address",
+  "ein",
+  "mrn",
+  "bitcoin",
+];
+
+const SECRET_TYPES = [
+  "aws_access_key",
+  "aws_secret_key",
+  "github_token",
+  "gitlab_token",
+  "slack_token",
+  "stripe_key",
+  "openai_key",
+  "private_key",
+  "connection_string",
+  "jwt",
+  "password_assign",
+];
+
+const PROMPT_INJECTION_CATEGORIES = [
+  "structured_role_injection",
+  "instruction_override",
+  "role_manipulation",
+  "system_prompt_extraction",
+  "delimiter_injection",
+  "encoding_bypass",
+];
+
+const CONTENT_MODERATION_CATEGORIES = [
+  "toxicity",
+  "hate_speech",
+  "violence",
+  "sexual",
+  "self_harm",
+];
+
 export const BUILT_IN_CHECKS = [
   {
     name: "pii-detection",
     label: "PII detection",
     description:
       "Finds emails, phone numbers, SSNs, card numbers, IBANs and other personal data.",
+    fields: [
+      {
+        key: "entities",
+        label: "PII entity types",
+        type: "multiselect",
+        options: PII_ENTITIES,
+        helperText: "Leave empty to detect all default PII entity types.",
+      },
+    ],
   },
   {
     name: "secret-detection",
     label: "Secret detection",
     description:
       "Finds API keys, tokens, private keys and passwords pasted into a prompt.",
+    fields: [
+      {
+        key: "types",
+        label: "Secret detector types",
+        type: "multiselect",
+        options: SECRET_TYPES,
+        helperText: "Leave empty to detect all default secret types.",
+      },
+    ],
   },
   {
     name: "prompt-injection",
     label: "Prompt injection",
     description:
       "Detects instruction overrides, jailbreaks and system-prompt extraction.",
+    fields: [
+      {
+        key: "categories",
+        label: "Injection categories",
+        type: "multiselect",
+        options: PROMPT_INJECTION_CATEGORIES,
+        helperText: "Leave empty to enable all prompt-injection categories.",
+      },
+      {
+        key: "sensitivity",
+        label: "Sensitivity",
+        type: "select",
+        options: ["low", "medium", "high"],
+        helperText: "Optional detector sensitivity (defaults to medium).",
+      },
+    ],
   },
   {
     name: "content-moderation",
     label: "Content moderation",
     description:
       "Scores the prompt for hate, violence, sexual, self-harm and other harmful content.",
+    fields: [
+      {
+        key: "categories",
+        label: "Moderation categories",
+        type: "multiselect",
+        options: CONTENT_MODERATION_CATEGORIES,
+        helperText: "Leave empty to score all default moderation categories.",
+      },
+    ],
   },
   {
     name: "keyword-blocklist",
@@ -55,6 +150,67 @@ export const BUILT_IN_CHECKS = [
         placeholder: "Enter one keyword or phrase per line",
         helperText:
           "Add one keyword or phrase per line. Commas are also supported.",
+      },
+    ],
+  },
+  {
+    name: "input-validation",
+    label: "Input validation",
+    description:
+      "Enforces Go RE2 regex deny/require patterns and character length limits on incoming messages.",
+    requiresOneOf: [
+      "deny_patterns",
+      "require_patterns",
+      "min_message_length",
+      "max_message_length",
+      "max_total_length",
+    ],
+    requiresOneOfReason:
+      "Add at least one deny/require regex pattern or positive length limit.",
+    fields: [
+      {
+        key: "deny_patterns",
+        label: "Deny regex patterns",
+        type: "line-list",
+        placeholder: "(?i)ignore previous instructions\n[a-z]{2,4}-secret",
+        helperText:
+          "One Go RE2 regex per line. Commas are kept literal inside patterns (e.g. a{2,4}).",
+      },
+      {
+        key: "require_patterns",
+        label: "Require regex patterns",
+        type: "line-list",
+        placeholder: "ticket-[0-9]+",
+        helperText:
+          "One Go RE2 regex per line. Every listed pattern must match the request.",
+      },
+      {
+        key: "min_message_length",
+        label: "Min message length (chars)",
+        type: "number",
+        min: 0,
+        step: 1,
+        placeholder: "0 (disabled)",
+        helperText: "Optional positive integer; leave empty or 0 to disable.",
+      },
+      {
+        key: "max_message_length",
+        label: "Max message length (chars)",
+        type: "number",
+        min: 0,
+        step: 1,
+        placeholder: "0 (disabled)",
+        helperText: "Optional positive integer; leave empty or 0 to disable.",
+      },
+      {
+        key: "max_total_length",
+        label: "Max total length (chars)",
+        type: "number",
+        min: 0,
+        step: 1,
+        placeholder: "0 (disabled)",
+        helperText:
+          "Optional positive integer across all messages; leave empty or 0 to disable.",
       },
     ],
   },

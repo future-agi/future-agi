@@ -11,7 +11,7 @@ import (
 // These are public USD/MTok rates expressed as integer micro-USD/MTok.
 // The JSON card keeps its existing decimal-string USD/token representation.
 // Source: https://platform.claude.com/docs/en/about-claude/pricing#model-pricing
-// Fetched 2026-11-07 UTC. Certification covers standard global inference,
+// Refreshed 2026-12-10 UTC. Certification covers standard global inference,
 // the card's context limit and 5-minute cache writes, not account eligibility.
 func TestAnthropicDirectCertifiedPrices(t *testing.T) {
 	body, err := fs.ReadFile(FS, "anthropic-direct.json")
@@ -41,10 +41,11 @@ func TestAnthropicDirectCertifiedPrices(t *testing.T) {
 	if card.Provider != "anthropic-direct" {
 		t.Fatalf("provider = %q", card.Provider)
 	}
-	// Do not freshen unverified rows or assert data/resale terms by certifying
-	// prices. The existing managed-eligibility behavior must stay unchanged.
-	if card.AsOf != "2026-09-07" || card.DataCollection != "" || card.ZDR != nil {
-		t.Fatal("price-only certification changed freshness or account terms")
+	// Refreshed as_of keeps account terms unset so managed requests under
+	// data_collection=deny still require explicit account terms, while
+	// uncertified dated rows stay excluded at the row level.
+	if card.AsOf != "2026-12-10" || card.DataCollection != "" || card.ZDR != nil {
+		t.Fatal("price-only certification changed freshness unexpectedly or asserted account terms")
 	}
 	type expected struct {
 		certified bool
@@ -65,6 +66,10 @@ func TestAnthropicDirectCertifiedPrices(t *testing.T) {
 		"claude-opus-5":            {true, 1000000, [4]int64{5000000, 25000000, 500000, 6250000}},
 		"claude-fable-5":           {true, 1000000, [4]int64{10000000, 50000000, 1000000, 12500000}},
 		"claude-fable-5-1":         {true, 1000000, [4]int64{10000000, 50000000, 250000, 12500000}},
+		"claude-haiku-5-5":         {true, 1000000, [4]int64{100000, 500000, 10000, 125000}},
+		"claude-sonnet-5-5":        {true, 1000000, [4]int64{2000000, 10000000, 100000, 2500000}},
+		"claude-opus-5-5":          {true, 1000000, [4]int64{4000000, 20000000, 200000, 5000000}},
+		"claude-fable-5-2":         {true, 1000000, [4]int64{8000000, 40000000, 200000, 10000000}},
 	}
 	if len(card.Models) != len(want) {
 		t.Fatalf("models = %d, want %d", len(card.Models), len(want))
@@ -110,7 +115,7 @@ func TestAnthropicDirectCertifiedPrices(t *testing.T) {
 				t.Fatal("certified row lacks provenance")
 			}
 			if proof.SourceURL != "https://platform.claude.com/docs/en/about-claude/pricing#model-pricing" ||
-				proof.VerifiedOn != "2026-11-07" || proof.Scope != "standard-global-5m-cache" {
+				proof.VerifiedOn != "2026-12-10" || proof.Scope != "standard-global-5m-cache" {
 				t.Fatal("certification source, date or pricing scope drifted")
 			}
 			if _, err := time.Parse(time.DateOnly, proof.VerifiedOn); err != nil {
@@ -118,7 +123,7 @@ func TestAnthropicDirectCertifiedPrices(t *testing.T) {
 			}
 		})
 	}
-	if certifiedCount != 9 {
-		t.Errorf("certified rows = %d, want 9", certifiedCount)
+	if certifiedCount != 13 {
+		t.Errorf("certified rows = %d, want 13", certifiedCount)
 	}
 }

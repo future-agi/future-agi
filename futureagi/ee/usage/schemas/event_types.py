@@ -47,6 +47,9 @@ class BillingEventType(str, Enum):  # noqa: UP042 - StrEnum changes str() of eve
     # ── Gateway ──
     GATEWAY_REQUEST = "gateway_request"
     GATEWAY_CACHE_HIT = "gateway_cache_hit"
+    # Stored gateway log bytes metered when Gateway Log Storage is ON
+    # (raw_050 @ $0.50/GB or observe_100 @ $1.00/GB). Never emitted when OFF.
+    GATEWAY_LOG_STORAGE = "gateway_log_storage"
     # USD micros billed for managed-model calls, already paid from prepaid
     # managed credits. Its own dimension: never ai_credits, which would mark
     # the spend up a second time.

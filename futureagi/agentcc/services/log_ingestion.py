@@ -377,6 +377,12 @@ MAX_ATTEMPTS = 16  # plan section 6.1
 OUTCOME_EVENT_KIND = "outcome"
 USAGE_EVENT_REQUEST_PREFIX = "agentcc:req:"
 USAGE_EVENT_CACHE_HIT_PREFIX = "agentcc:cache_hit:"
+USAGE_EVENT_LOG_STORAGE_PREFIX = "agentcc:log_storage:"
+GATEWAY_LOG_STORAGE_RATES_USD_PER_GB = {
+    "raw_050": Decimal("0.50"),
+    "observe_100": Decimal("1.00"),
+}
+BYTES_PER_GIB = Decimal(1024**3)
 # usage-event-v1: the meters' source system, and where a meter's time came from.
 USAGE_EVENT_SOURCE = "fa_gateway_ingest"
 OCCURRED_AT_SOURCE_TIME = "source_time"
@@ -713,29 +719,39 @@ def _split_records(logs):
     return entries, events, tool_calls
 
 
-def _gateway_log_storage_disabled(org) -> bool:
-    """True when the org selected Gateway Log Storage OFF ($0 ZDR passthrough)."""
+def _gateway_log_storage_mode(org) -> str | None:
+    """Return the org's active Gateway Log Storage mode ('off', 'raw_050', 'observe_100') or None."""
     try:
-        from ee.usage.models.retention import (
+        from ee.usage.models.retention_policy import (
             GatewayLogStorageModeChoices,
             OrganizationRetentionPolicy,
+            RetentionDataTypeChoices,
         )
 
         mode = (
             OrganizationRetentionPolicy.objects.filter(
                 organization=org,
+                data_type=RetentionDataTypeChoices.GATEWAY_LOGS,
                 deleted=False,
             )
             .values_list("gateway_log_storage_mode", flat=True)
             .first()
         )
-        return mode == GatewayLogStorageModeChoices.OFF
+        if mode in GatewayLogStorageModeChoices.values:
+            return mode
+        return None
     except Exception:
-        return False
+        return None
+
+
+def _gateway_log_storage_disabled(org) -> bool:
+    """True when the org selected Gateway Log Storage OFF ($0 ZDR passthrough)."""
+    return _gateway_log_storage_mode(org) == "off"
 
 
 def _ingest_org_logs(org, logs):
-    zdr_off = _gateway_log_storage_disabled(org)
+    storage_mode = _gateway_log_storage_mode(org)
+    zdr_off = storage_mode == "off"
     cutoff = _retention_cutoff(org)
     with transaction.atomic():
         _lock_org_ingestion(org)
@@ -746,7 +762,12 @@ def _ingest_org_logs(org, logs):
             new, past_retention = _split_past_retention(_new_entries(org, logs), cutoff)
             stored = _store_new_entries(org, new)
     if stored:
-        _after_ingest(org, [entry for entry, _ in stored], [row for _, row in stored])
+        _after_ingest(
+            org,
+            [entry for entry, _ in stored],
+            [row for _, row in stored],
+            storage_mode=storage_mode,
+        )
     if past_retention:
         _meter_past_retention(org, past_retention)
     return len(stored)
@@ -894,7 +915,7 @@ def _store_new_entries(org, entries):
     return stored
 
 
-def _after_ingest(org, entries, rows):
+def _after_ingest(org, entries, rows, *, storage_mode=None):
     """What newly stored rows trigger, once they are committed: email alerts,
     customer webhooks, EE metering, sessions and the API keys' last use. Each
     is best effort: the rows are already stored, so a failure here is only
@@ -910,6 +931,8 @@ def _after_ingest(org, entries, rows):
         logger.exception("webhook_dispatch_failed", org_id=str(org.id))
 
     _emit_usage_events(org, entries, rows)
+    if storage_mode in GATEWAY_LOG_STORAGE_RATES_USD_PER_GB:
+        _emit_log_storage_usage_events(org, entries, rows, storage_mode)
 
     try:
         _ensure_sessions_exist(org, entries)
@@ -1163,6 +1186,7 @@ def _ingest_outcome_events(events):
     logged by its id and the reason, never by its content.
     """
     orgs = {}
+    zdr_by_org = {}
     rows = []
     for event in events:
         row, reason = _outcome_event_row(event, orgs)
@@ -1172,6 +1196,11 @@ def _ingest_outcome_events(events):
                 reason=reason,
                 event_id=(_text(event.get("event_id")) or "")[:64],
             )
+            continue
+        org_key = str(row.organization_id)
+        if org_key not in zdr_by_org:
+            zdr_by_org[org_key] = _gateway_log_storage_disabled(row.organization)
+        if zdr_by_org[org_key]:
             continue
         rows.append(row)
     if rows:
@@ -1288,6 +1317,113 @@ def _emit_usage_events(org, entries, rows):
             )
     except Exception:
         logger.exception("gateway_usage_emit_failed", org_id=str(org.id))
+
+
+def _stored_log_payload_bytes(entry, row) -> int:
+    """UTF-8 byte size of a newly stored gateway request log record."""
+    stored_payload = {
+        "request_id": row.request_id,
+        "model": row.model,
+        "provider": row.provider,
+        "resolved_model": row.resolved_model,
+        "status_code": row.status_code,
+        "input_tokens": row.input_tokens,
+        "output_tokens": row.output_tokens,
+        "total_tokens": row.total_tokens,
+        "error_message": row.error_message,
+        "metadata": row.metadata,
+        "request_body": row.request_body,
+        "response_body": row.response_body,
+        "request_headers": row.request_headers,
+        "response_headers": row.response_headers,
+        "guardrail_results": row.guardrail_results,
+    }
+    encoded = json.dumps(stored_payload, separators=(",", ":"), default=str).encode("utf-8")
+    return max(1, len(encoded))
+
+
+def _emit_log_storage_usage_events(org, entries, rows, storage_mode: str):
+    """Meter exact stored log payload bytes when Gateway Log Storage is ON.
+
+    Applies to newly persisted gateway request logs (both managed and BYOK,
+    excluding internal Future AGI service calls). Emits one deterministic,
+    idempotent UsageEvent(event_type=GATEWAY_LOG_STORAGE, amount=total_bytes)
+    per (workspace, UTC month, storage_mode) group rated at $0.50/GB for
+    raw_050 or $1.00/GB for observe_100.
+    """
+    rate_usd_per_gb = GATEWAY_LOG_STORAGE_RATES_USD_PER_GB.get(storage_mode)
+    if rate_usd_per_gb is None or not rows:
+        return
+    try:
+        from ee.usage.deployment import DeploymentMode
+        from ee.usage.schemas.event_types import BillingEventType
+        from ee.usage.schemas.events import UsageEvent
+        from ee.usage.services.emitter import emit
+    except ImportError:
+        return
+
+    try:
+        if DeploymentMode.is_oss():
+            return
+        groups = {}
+        for entry, row in zip(entries, rows, strict=True):
+            if entry.get("request_origin") == "fa_internal_service":
+                continue
+            occurred_at, source = _row_time(entry, row)
+            gkey = (
+                str(row.workspace_id) if row.workspace_id else None,
+                occurred_at.strftime("%Y-%m"),
+            )
+            bucket = groups.get(gkey)
+            if bucket is None:
+                bucket = groups[gkey] = {
+                    "request_ids": [],
+                    "bytes": 0,
+                    "occurred_at": occurred_at,
+                    "occurred_at_source": source,
+                }
+            bucket["request_ids"].append(row.request_id)
+            bucket["bytes"] += _stored_log_payload_bytes(entry, row)
+            if occurred_at > bucket["occurred_at"]:
+                bucket["occurred_at"] = occurred_at
+                bucket["occurred_at_source"] = source
+
+        for (workspace_id, _month), bucket in groups.items():
+            total_bytes = bucket["bytes"]
+            if total_bytes <= 0:
+                continue
+            gb = Decimal(total_bytes) / BYTES_PER_GIB
+            estimated_usd = gb * rate_usd_per_gb
+            request_ids = bucket["request_ids"]
+            emit(
+                UsageEvent(
+                    event_id=_usage_event_id(
+                        f"{USAGE_EVENT_LOG_STORAGE_PREFIX}{storage_mode}:",
+                        org.id,
+                        request_ids,
+                    ),
+                    org_id=str(org.id),
+                    event_type=BillingEventType.GATEWAY_LOG_STORAGE,
+                    amount=total_bytes,
+                    timestamp=bucket["occurred_at"],
+                    properties={
+                        "source": USAGE_EVENT_SOURCE,
+                        "source_id": _request_ids_digest(request_ids),
+                        "workspace_id": workspace_id,
+                        "dimension": "gateway_logs",
+                        "unit": "bytes",
+                        "storage_mode": storage_mode,
+                        "bytes": total_bytes,
+                        "payload_bytes": total_bytes,
+                        "log_count": len(request_ids),
+                        "rate_usd_per_gb": str(rate_usd_per_gb),
+                        "estimated_usd": f"{estimated_usd:.8f}",
+                        "occurred_at_source": bucket["occurred_at_source"],
+                    },
+                )
+            )
+    except Exception:
+        logger.exception("gateway_log_storage_usage_emit_failed", org_id=str(org.id))
 
 
 class _MeterKey(NamedTuple):

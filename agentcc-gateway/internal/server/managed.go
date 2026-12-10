@@ -83,10 +83,11 @@ func ptr[T any](v T) *T { return &v }
 // errProviderNotPermitted refuses a global provider to a key that may not use it.
 var errProviderNotPermitted = models.ErrForbidden("provider is not available for this API key")
 
-// BuildModelDB is the model database: the bundled data, the managed
-// providers' catalogs, and config.yaml's overrides on top.
+// BuildModelDB is the model database: the active base pricing table (runtime-
+// refreshed or bundled), the managed providers' catalogs, and config.yaml's
+// overrides on top.
 func BuildModelDB(overrides map[string]modeldb.ModelOverride, cat *catalog.Store) *modeldb.ModelDB {
-	bundled := modeldb.BundledModels
+	bundled := modeldb.BaseModels()
 	if c := cat.Load(); c != nil {
 		bundled = modeldb.WithExtra(bundled, c.ModelInfos())
 	}

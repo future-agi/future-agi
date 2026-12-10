@@ -83,6 +83,12 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		return pipeline.ResultContinue()
 	}
 
+	// Gateway Log Storage OFF (ZDR passthrough): emit and ship zero request
+	// logs even when privacy.content_mode permits full request/response bodies.
+	if p.logStorageDisabled(rc) {
+		return pipeline.ResultContinue()
+	}
+
 	record := buildRecord(rc, p.cfg)
 	content := p.contentMode(rc)
 	// A request refused while the gateway chose its provider is logged for
@@ -166,6 +172,22 @@ func (p *Plugin) contentMode(rc *models.RequestContext) models.ContentMode {
 		}
 	}
 	return privacy.ResolveContentMode(src).ContentMode
+}
+
+// logStorageDisabled reports whether the request's organization has Gateway Log
+// Storage set to OFF (ZDR passthrough).
+func (p *Plugin) logStorageDisabled(rc *models.RequestContext) bool {
+	if p.tenantStore == nil || rc == nil {
+		return false
+	}
+	orgID := rc.Metadata["org_id"]
+	if orgID == "" {
+		orgID = rc.Metadata[tenant.MetadataKeyOrgID]
+	}
+	if orgID == "" {
+		return false
+	}
+	return p.tenantStore.Get(orgID).LogStorageDisabled()
 }
 
 // redact applies privacy redaction to the record's bodies: the org's redactor

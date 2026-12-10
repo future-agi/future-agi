@@ -21,6 +21,18 @@ export function parseMultilineList(value) {
     .filter((item) => item && !seen.has(item) && seen.add(item));
 }
 
+// Splits strictly on newlines (NEVER commas) so Go RE2 regex quantifiers like
+// `a{2,4}` stay intact when saved and reopened.
+export function parseLineList(value) {
+  if (Array.isArray(value)) return value;
+  if (typeof value !== "string") return [];
+  const seen = new Set();
+  return value
+    .split(/\r?\n/)
+    .map((item) => item.trim())
+    .filter((item) => item && !seen.has(item) && seen.add(item));
+}
+
 // "Legal: lawsuit, attorney" -> {name: "Legal", keywords: [...]}. A line
 // without a colon is a topic whose one keyword is its name.
 export function parseTopicList(value) {
@@ -113,7 +125,7 @@ export function formValuesFor(meta, check, actionOf, defaultThreshold = 0.8) {
       // Write-only: a stored credential is never put back on screen.
       fields[field.key] = "";
       storedSecrets[field.key] = isSet(value);
-    } else if (field.type === "multiline-list") {
+    } else if (field.type === "multiline-list" || field.type === "line-list") {
       fields[field.key] = Array.isArray(value)
         ? value.join("\n")
         : value ?? field.defaultValue ?? "";
@@ -171,6 +183,9 @@ export function formToConfig(
     } else if (type === "multiline-list") {
       const list = parseMultilineList(value);
       put(list, list.length > 0);
+    } else if (type === "line-list") {
+      const list = parseLineList(value);
+      put(list, list.length > 0);
     } else if (type === "topic-list") {
       const topics = parseTopicList(value);
       put(topics, topics.length > 0);
@@ -188,10 +203,26 @@ export function formToConfig(
   return config;
 }
 
+function fieldHasEffectiveValue(field, value) {
+  if (!field) return parseTopicList(value).length > 0;
+  if (field.type === "topic-list") return parseTopicList(value).length > 0;
+  if (field.type === "line-list") return parseLineList(value).length > 0;
+  if (field.type === "multiline-list")
+    return parseMultilineList(value).length > 0;
+  if (field.type === "number") {
+    if (!isSet(value)) return false;
+    const n = Number(value);
+    return Number.isFinite(n) && n > 0;
+  }
+  if (Array.isArray(value)) return value.length > 0;
+  return isSet(typeof value === "string" ? value.trim() : value);
+}
+
 /**
  * Why a check's form cannot be saved, for the checks that say so: Topic
  * Restriction with both topic lists empty, Script Detection with no
- * allowed script. null when the form names no reason.
+ * allowed script, Input Validation with no patterns or length limits.
+ * null when the form names no reason.
  */
 export function incompleteReason(meta, values) {
   const fields = values?.fields || {};
@@ -201,11 +232,15 @@ export function incompleteReason(meta, values) {
       !(Array.isArray(fields[field.key]) && fields[field.key].length > 0),
   );
   if (empty) return empty.emptyReason;
-  if (
-    meta?.requiresOneOfReason &&
-    !meta.requiresOneOf.some((key) => parseTopicList(fields[key]).length > 0)
-  ) {
-    return meta.requiresOneOfReason;
+  if (meta?.requiresOneOfReason && meta?.requiresOneOf) {
+    const byKey = new Map((meta.fields || []).map((f) => [f.key, f]));
+    if (
+      !meta.requiresOneOf.some((key) =>
+        fieldHasEffectiveValue(byKey.get(key), fields[key]),
+      )
+    ) {
+      return meta.requiresOneOfReason;
+    }
   }
   return null;
 }
@@ -224,6 +259,7 @@ export function formIsComplete(meta, values) {
     if (Array.isArray(value)) return value.length > 0;
     if (field.type === "multiline-list")
       return parseMultilineList(value).length > 0;
+    if (field.type === "line-list") return parseLineList(value).length > 0;
     return isSet(typeof value === "string" ? value.trim() : value);
   };
   if (
@@ -235,9 +271,9 @@ export function formIsComplete(meta, values) {
   const required = (meta?.fields || []).filter((field) => field.required);
   if (!required.every(filled)) return false;
   if (meta?.requiresOneOf) {
-    // Only topic lists use this today.
-    return meta.requiresOneOf.some(
-      (key) => parseTopicList(fields[key]).length > 0,
+    const byKey = new Map((meta.fields || []).map((f) => [f.key, f]));
+    return meta.requiresOneOf.some((key) =>
+      fieldHasEffectiveValue(byKey.get(key), fields[key]),
     );
   }
   return true;

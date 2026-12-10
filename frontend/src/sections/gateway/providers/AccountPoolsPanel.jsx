@@ -276,7 +276,18 @@ export default function AccountPoolsPanel({
 
   const payload = poolsQuery.data;
   const accounts = useMemo(
-    () => (Array.isArray(payload?.accounts) ? payload.accounts : []),
+    () =>
+      (Array.isArray(payload?.accounts) ? payload.accounts : []).filter(
+        (acc) => {
+          const authType = String(acc?.auth_type || "").toLowerCase();
+          return (
+            !authType ||
+            authType === "oauth" ||
+            authType === "oauth2" ||
+            authType === "oidc"
+          );
+        },
+      ),
     [payload],
   );
   const health = payload?.health;
@@ -384,6 +395,19 @@ export default function AccountPoolsPanel({
       "Subscription scope updated",
     );
 
+  const handleTogglePause = (account) => {
+    const nextPaused = !(account.paused || account.status === "paused");
+    return run(
+      account.id,
+      () =>
+        updateAccount.mutateAsync({
+          id: account.id,
+          patch: { paused: nextPaused },
+        }),
+      nextPaused ? "Subscription paused" : "Subscription resumed",
+    );
+  };
+
   const handleRemove = (account) => {
     setRemoveTarget(account);
   };
@@ -407,13 +431,43 @@ export default function AccountPoolsPanel({
       "refresh-models",
       async () => {
         const res = await refreshModels.mutateAsync();
-        const synced = res?.model_count ?? 0;
-        enqueueSnackbar(
-          synced > 0
-            ? `Synced ${synced} models from connected OAuth subscriptions`
-            : "No connected OAuth subscriptions to sync models from",
-          { variant: synced > 0 ? "success" : "info" },
-        );
+        const liveSynced = res?.live_synced ?? 0;
+        const liveFailed = res?.live_failed ?? 0;
+        const staticCount = res?.static_fallback_count ?? 0;
+        const modelCount = res?.live_model_count || res?.model_count || 0;
+        const firstErr = res?.errors?.[0]?.error;
+
+        if (liveSynced > 0 && liveFailed > 0) {
+          enqueueSnackbar(
+            `Synced ${modelCount} live models from ${liveSynced} ${liveSynced === 1 ? "account" : "accounts"}; ${liveFailed} failed${firstErr ? ` (${firstErr})` : ""}`,
+            { variant: "warning" },
+          );
+        } else if (liveSynced > 0) {
+          enqueueSnackbar(
+            `Synced ${modelCount} live models from ${liveSynced} connected OAuth ${liveSynced === 1 ? "account" : "accounts"}`,
+            { variant: "success" },
+          );
+        } else if (liveFailed > 0) {
+          enqueueSnackbar(
+            `Model sync failed for ${liveFailed} ${liveFailed === 1 ? "account" : "accounts"}${firstErr ? `: ${firstErr}` : ""}`,
+            { variant: "error" },
+          );
+        } else if (staticCount > 0) {
+          enqueueSnackbar(
+            `Using verified static model list (${staticCount} models; connected OAuth provider does not expose a live /models endpoint)`,
+            { variant: "info" },
+          );
+        } else if (modelCount > 0) {
+          enqueueSnackbar(
+            `Synced ${modelCount} models from connected OAuth subscriptions`,
+            { variant: "success" },
+          );
+        } else {
+          enqueueSnackbar(
+            "No active OAuth subscriptions to sync models from",
+            { variant: "info" },
+          );
+        }
       },
       null,
     );
@@ -688,6 +742,7 @@ export default function AccountPoolsPanel({
                         account={account}
                         busy={isBusy(account.id) || !canEdit}
                         onToggleScope={handleToggleScope}
+                        onTogglePause={handleTogglePause}
                         onRemove={handleRemove}
                         onViewUsage={onViewUsage}
                         onRefreshOAuth={handleRefreshOAuth}
@@ -714,6 +769,7 @@ export default function AccountPoolsPanel({
                             account={account}
                             busy={isBusy(account.id) || !canEdit}
                             onToggleScope={handleToggleScope}
+                            onTogglePause={handleTogglePause}
                             onRemove={handleRemove}
                             onViewUsage={onViewUsage}
                             onRefreshOAuth={handleRefreshOAuth}

@@ -55,6 +55,7 @@ export function catalogEntry(name) {
 const SCORES_ONE_ON_MATCH = {
   "topic-restriction": null,
   "language-detection": null,
+  "input-validation": null,
   "keyword-blocklist": "max_matches",
   "pii-detection": "max_entities",
   "secret-detection": "max_secrets",
@@ -95,6 +96,7 @@ export const STAGE_LABELS = {
 const hasValue = (value) => {
   if (Array.isArray(value)) return value.length > 0;
   if (typeof value === "string") return value.trim().length > 0;
+  if (typeof value === "number") return Number.isFinite(value) && value > 0;
   return value !== undefined && value !== null;
 };
 

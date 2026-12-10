@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 )
 
 // This file holds the org-config contract v2 pieces that are more than plain
@@ -403,6 +404,16 @@ func (c *OrgConfig) ContentMode() string {
 		return MostRestrictiveContentMode(mode, "metadata")
 	}
 	return MostRestrictiveContentMode(mode)
+}
+
+// LogStorageDisabled reports whether the organization selected Gateway Log
+// Storage OFF (ZDR passthrough). When true, no request log records may be
+// emitted or shipped even if privacy.content_mode allows full bodies.
+func (c *OrgConfig) LogStorageDisabled() bool {
+	if c == nil || c.Privacy == nil {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(c.Privacy.GatewayLogStorageMode), "off")
 }
 
 // RetentionSettings is privacy.retention with defaults applied. A nil TTL

@@ -51,7 +51,7 @@ func TestAccountPoolTestRunRoute(t *testing.T) {
 	// Org base URLs may never be loopback (SSRF guard), so the fake upstream
 	// is the operator's base config for openai and accounts carry no base_url.
 	orgCache := providers.NewOrgProviderCache(map[string]config.ProviderConfig{
-		"openai": {BaseURL: upstream.URL, APIFormat: "openai"},
+		"xai": {BaseURL: upstream.URL, APIFormat: "openai"},
 	}, false)
 	t.Cleanup(orgCache.EvictAll)
 	srv.handlers.orgProviderCache = orgCache
@@ -94,15 +94,15 @@ func TestAccountPoolTestRunRoute(t *testing.T) {
 	}
 
 	// No connected account serves the model yet.
-	w := do("alice", http.MethodPost, "/v1/account-pools/test", `{"model":"openai/gpt-pool-test","prompt":"ping"}`)
+	w := do("alice", http.MethodPost, "/v1/account-pools/test", `{"model":"xai/gpt-pool-test","prompt":"ping"}`)
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "no_eligible_account") {
 		t.Fatalf("no accounts = %d, want 409 no_eligible_account; body=%s", w.Code, w.Body.String())
 	}
 
-	rawKey := "sk-" + "test-fixture-pool-9f2a"
+	rawKey := "oa-" + "test-fixture-pool-9f2a"
 	create := func(user, label string) string {
-		w := do(user, http.MethodPost, "/v1/account-pools", `{"provider":"openai","label":"`+label+`","auth_type":"api_key",`+
-			`"scope":"personal","api_key":"`+rawKey+`","models":["gpt-pool-test"]}`)
+		w := do(user, http.MethodPost, "/v1/account-pools", `{"provider":"xai","label":"`+label+`","auth_type":"oauth2",`+
+			`"scope":"personal","oauth_access_token":"`+rawKey+`","models":["gpt-pool-test"]}`)
 		if w.Code != http.StatusOK {
 			t.Fatalf("create %s = %d; body=%s", label, w.Code, w.Body.String())
 		}
@@ -115,12 +115,12 @@ func TestAccountPoolTestRunRoute(t *testing.T) {
 		}
 		return created.ID
 	}
-	aliceID := create("alice", "Alice OpenAI")
-	bobID := create("bob", "Bob Personal OpenAI")
+	aliceID := create("alice", "Alice xAI")
+	bobID := create("bob", "Bob Personal xAI")
 
 	// A real completion routed through alice's connected account.
 	w = do("alice", http.MethodPost, "/v1/account-pools/test",
-		`{"model":"openai/gpt-pool-test","provider":"openai","prompt":"ping","system":"Be brief."}`)
+		`{"model":"xai/gpt-pool-test","provider":"xai","prompt":"ping","system":"Be brief."}`)
 	if w.Code != http.StatusOK {
 		t.Fatalf("test run = %d; body=%s", w.Code, w.Body.String())
 	}
@@ -147,7 +147,7 @@ func TestAccountPoolTestRunRoute(t *testing.T) {
 		t.Fatalf("decode: %v; body=%s", err, w.Body.String())
 	}
 	if out.Status != "ok" || out.Reply != "pong from pool" || out.RoutedAccount.ID != aliceID ||
-		out.CacheRead != 32 || out.Usage.TotalTokens != 43 || out.RoutedAccount.KeyFingerprint != "sk-...9f2a" {
+		out.CacheRead != 32 || out.Usage.TotalTokens != 43 || out.RoutedAccount.KeyFingerprint != "oa-...9f2a" {
 		t.Fatalf("unexpected test-run result: %+v", out)
 	}
 	if out.Strategy == "" {
@@ -159,7 +159,7 @@ func TestAccountPoolTestRunRoute(t *testing.T) {
 
 	// Pinning another user's personal account must not reach it.
 	w = do("alice", http.MethodPost, "/v1/account-pools/test",
-		`{"model":"openai/gpt-pool-test","account_id":"`+bobID+`","prompt":"ping"}`)
+		`{"model":"xai/gpt-pool-test","account_id":"`+bobID+`","prompt":"ping"}`)
 	if w.Code != http.StatusConflict || strings.Contains(w.Body.String(), "Bob Personal") {
 		t.Fatalf("pinning a foreign personal account = %d, want 409 with no account details; body=%s", w.Code, w.Body.String())
 	}
@@ -172,9 +172,9 @@ func TestAccountPoolTestRunRoute(t *testing.T) {
 	}
 
 	// A provider the gateway can't set up is reported as such, not as an
-	// unreachable provider. (The test cache only knows openai.)
-	w = do("alice", http.MethodPost, "/v1/account-pools", `{"provider":"anthropic","label":"Alice Claude","auth_type":"api_key",`+
-		`"scope":"personal","api_key":"`+rawKey+`","models":["claude-pool-test"]}`)
+	// unreachable provider. (The test cache only knows xai.)
+	w = do("alice", http.MethodPost, "/v1/account-pools", `{"provider":"anthropic","label":"Alice Claude","auth_type":"oauth2",`+
+		`"scope":"personal","oauth_access_token":"`+rawKey+`","models":["claude-pool-test"]}`)
 	if w.Code != http.StatusOK {
 		t.Fatalf("create anthropic = %d; body=%s", w.Code, w.Body.String())
 	}
@@ -187,7 +187,7 @@ func TestAccountPoolTestRunRoute(t *testing.T) {
 	// own error text (which can quote key fragments) is never echoed.
 	reject.Store(true)
 	w = do("alice", http.MethodPost, "/v1/account-pools/test",
-		`{"model":"openai/gpt-pool-test","account_id":"`+aliceID+`","prompt":"ping"}`)
+		`{"model":"xai/gpt-pool-test","account_id":"`+aliceID+`","prompt":"ping"}`)
 	if w.Code != http.StatusBadGateway {
 		t.Fatalf("upstream 401 = %d, want 502; body=%s", w.Code, w.Body.String())
 	}

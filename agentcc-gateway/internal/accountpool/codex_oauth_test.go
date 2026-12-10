@@ -225,7 +225,7 @@ func TestCodexOAuth_ExchangeCallbackAndRefresh(t *testing.T) {
 	if exResp.Account.PlanType != "pro" || exResp.Account.Email != "founder@futureagi.com" {
 		t.Fatalf("unexpected metadata: plan=%q email=%q", exResp.Account.PlanType, exResp.Account.Email)
 	}
-	if len(exResp.Account.Models) == 0 || exResp.Account.Models[0] != "gpt-5.4" {
+	if len(exResp.Account.Models) == 0 || exResp.Account.Models[0] != "gpt-5.3-codex" {
 		t.Fatalf("expected Codex default models, got %v", exResp.Account.Models)
 	}
 
@@ -366,7 +366,7 @@ func TestCodexUpstream_ChatAndStreamTranslation(t *testing.T) {
 
 	// ListModels
 	list, err := provider.ListModels(context.Background())
-	if err != nil || len(list) == 0 || list[0].ID != "gpt-5.4" {
+	if err != nil || len(list) == 0 || list[0].ID != "gpt-5.3-codex" {
 		t.Fatalf("unexpected ListModels: %v err=%v", list, err)
 	}
 }

@@ -157,12 +157,12 @@ func TestHealthTotalsAreWorkspaceScoped(t *testing.T) {
 	wsB := Caller{WorkspaceID: "ws-b", UserID: "u-b", IsAdmin: true}
 
 	if _, err := mgr.CreateAccount(wsA, CreateAccountRequest{
-		Provider: "openai",
-		Label:    "A1",
-		Scope:    ScopeWorkspacePool,
-		AuthType: AuthTypeAPIKey,
-		APIKey:   "sk-test-aaaa1234",
-		Models:   []string{"gpt-4o"},
+		Provider:         "openai",
+		Label:            "A1",
+		Scope:            ScopeWorkspacePool,
+		AuthType:         AuthTypeOAuth2,
+		OAuthAccessToken: "oa-test-aaaa1234",
+		Models:           []string{"gpt-4o"},
 	}); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}

@@ -21,6 +21,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -41,7 +42,7 @@ func hasTrustedAccountPoolAdminContext(ctx context.Context) bool {
 }
 
 // initAccountPools initializes the encrypted multi-account provider pool engine.
-func (s *Server) initAccountPools() {
+func (s *Server) initAccountPools(redisClient *redisstate.Client) {
 	storePath := strings.TrimSpace(os.Getenv("GATEWAY_POOL_STORE_PATH"))
 	if storePath == "" && s.configPath != "" {
 		if wd, err := os.Getwd(); err == nil && wd != "" {
@@ -50,18 +51,47 @@ func (s *Server) initAccountPools() {
 	}
 
 	// Never derive the vault master key from the admin token; fail closed in hosted/cloud production (P1-5).
-	requireMasterKey := s.hosted || config.IsCloudDeployment()
-	vault, err := accountpool.NewVaultFromEnvRequired(requireMasterKey)
+	requireDurable := s.hosted || config.IsCloudDeployment()
+	vault, err := accountpool.NewVaultFromEnvRequired(requireDurable)
 	if err != nil {
 		s.accountPoolInitErr = err
 		slog.Error("failed to initialize account pool vault", "hosted", s.hosted, "error", err)
 		return
 	}
-	store, err := accountpool.NewFileStore(storePath)
-	if err != nil {
-		slog.Error("failed to initialize account pool store; falling back to memory", "path", storePath, "error", err)
+
+	var store accountpool.Store
+	switch {
+	case redisClient != nil && redisClient.Redis() != nil:
+		prefix := "agentcc:"
+		if s.cfg != nil && strings.TrimSpace(s.cfg.Redis.Prefix) != "" {
+			prefix = s.cfg.Redis.Prefix
+		}
+		store, err = accountpool.NewRedisStore(redisClient.Redis(), prefix+"accountpool:")
+		if err != nil {
+			s.accountPoolInitErr = err
+			slog.Error("failed to initialize redis account pool store", "error", err)
+			return
+		}
+	case storePath != "":
+		store, err = accountpool.NewFileStore(storePath)
+		if err != nil {
+			if requireDurable {
+				s.accountPoolInitErr = errors.Join(accountpool.ErrDurableStoreRequired, err)
+				slog.Error("failed to initialize durable file account pool store", "path", storePath, "error", err)
+				return
+			}
+			slog.Error("failed to initialize account pool store; falling back to memory", "path", storePath, "error", err)
+			store, _ = accountpool.NewFileStore("")
+		}
+	default:
+		if requireDurable {
+			s.accountPoolInitErr = accountpool.ErrDurableStoreRequired
+			slog.Error("connected accounts requires Redis or GATEWAY_POOL_STORE_PATH in hosted/cloud deployments", "hosted", s.hosted)
+			return
+		}
 		store, _ = accountpool.NewFileStore("")
 	}
+
 	mgr, err := accountpool.NewManager(vault, store, nil, nil)
 	if err != nil {
 		s.accountPoolInitErr = err

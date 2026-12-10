@@ -120,6 +120,7 @@ admin POST /-/mcp/approvals/{approval_id}/decision
 admin POST /-/mcp/credentials/purge
 admin-execution POST /-/mcp/probe
 admin-execution POST /-/mcp/test
+admin POST /-/modeldb/refresh
 admin POST /-/orgs/configs/bulk
 admin POST /-/orgs/{orgId}/agents/{agentId}/triggers
 admin-execution POST /-/orgs/{orgId}/agents/{agentId}/triggers/{id}/test

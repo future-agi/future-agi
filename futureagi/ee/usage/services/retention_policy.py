@@ -879,6 +879,20 @@ def apply_retention_change(
     except Exception:
         logger.warning("retention_entitlement_cache_invalidation_failed", org_id=str(organization.pk))
 
+    # Push updated gateway_log_storage_mode to the Go gateway so ZDR OFF / paid
+    # storage changes take effect immediately without waiting for periodic sync.
+    if proposed_gw_mode is not None:
+        try:
+            from agentcc.services.config_push import push_org_config
+
+            push_org_config(str(organization.pk))
+        except Exception:
+            logger.warning(
+                "retention_gateway_config_push_failed",
+                org_id=str(organization.pk),
+                gateway_log_storage_mode=proposed_gw_mode,
+            )
+
     logger.info(
         "retention_policy_updated",
         org_id=str(organization.pk),

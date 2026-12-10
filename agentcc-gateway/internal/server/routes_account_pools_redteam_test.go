@@ -43,7 +43,7 @@ func TestRedTeamF2_AccountPoolTestLockedToHealthProbeAndRateLimited(t *testing.T
 	defer upstream.Close()
 
 	orgCache := providers.NewOrgProviderCache(map[string]config.ProviderConfig{
-		"openai": {BaseURL: upstream.URL, APIFormat: "openai"},
+		"xai": {BaseURL: upstream.URL, APIFormat: "openai"},
 	}, false)
 	t.Cleanup(orgCache.EvictAll)
 	srv.handlers.orgProviderCache = orgCache
@@ -66,9 +66,9 @@ func TestRedTeamF2_AccountPoolTestLockedToHealthProbeAndRateLimited(t *testing.T
 		return w
 	}
 
-	// Create alice's personal account.
+	// Create alice's personal OAuth account.
 	w := do(memberKey, http.MethodPost, "/v1/account-pools",
-		`{"provider":"openai","label":"Probe Acct","auth_type":"api_key","scope":"personal","api_key":"sk-probe-secret-12345","models":["gpt-probe"]}`)
+		`{"provider":"xai","label":"Probe Acct","auth_type":"oauth2","scope":"personal","oauth_access_token":"oa-probe-secret-12345","models":["gpt-probe"]}`)
 	if w.Code != http.StatusOK {
 		t.Fatalf("create account = %d; body=%s", w.Code, w.Body.String())
 	}
@@ -138,9 +138,9 @@ func TestRedTeamF3_InferenceTrafficFeedsPoolQuotaCapsAndCooldowns(t *testing.T) 
 
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		authHdr := r.Header.Get("Authorization")
-		if strings.Contains(authHdr, "sk-pool-acct1-secret") {
+		if strings.Contains(authHdr, "oa-pool-acct1-secret") {
 			acct1Calls.Add(1)
-		} else if strings.Contains(authHdr, "sk-pool-acct2-secret") {
+		} else if strings.Contains(authHdr, "oa-pool-acct2-secret") {
 			acct2Calls.Add(1)
 		}
 		if badKey, _ := force429Key.Load().(string); badKey != "" && strings.Contains(authHdr, badKey) {
@@ -158,7 +158,7 @@ func TestRedTeamF3_InferenceTrafficFeedsPoolQuotaCapsAndCooldowns(t *testing.T) 
 	defer upstream.Close()
 
 	orgCache := providers.NewOrgProviderCache(map[string]config.ProviderConfig{
-		"openai": {BaseURL: upstream.URL, APIFormat: "openai"},
+		"xai": {BaseURL: upstream.URL, APIFormat: "openai"},
 	}, false)
 	t.Cleanup(orgCache.EvictAll)
 	srv.handlers.orgProviderCache = orgCache
@@ -181,27 +181,27 @@ func TestRedTeamF3_InferenceTrafficFeedsPoolQuotaCapsAndCooldowns(t *testing.T) 
 
 	// Create primary account (priority 1, daily_token_cap 1000) and backup account (priority 2, daily_token_cap 600).
 	acct1, err := srv.accountPoolMgr.CreateAccount(adminCaller, accountpool.CreateAccountRequest{
-		Provider:      "openai",
-		Label:         "Primary",
-		AuthType:      accountpool.AuthTypeAPIKey,
-		Scope:         accountpool.ScopeWorkspacePool,
-		APIKey:        "sk-pool-acct1-secret",
-		Models:        []string{"gpt-f3-pool"},
-		Priority:      1,
-		DailyTokenCap: 1000,
+		Provider:         "xai",
+		Label:            "Primary",
+		AuthType:         accountpool.AuthTypeOAuth2,
+		Scope:            accountpool.ScopeWorkspacePool,
+		OAuthAccessToken: "oa-pool-acct1-secret",
+		Models:           []string{"gpt-f3-pool"},
+		Priority:         1,
+		DailyTokenCap:    1000,
 	})
 	if err != nil {
 		t.Fatalf("CreateAccount acct1: %v", err)
 	}
 	acct2, err := srv.accountPoolMgr.CreateAccount(adminCaller, accountpool.CreateAccountRequest{
-		Provider:      "openai",
-		Label:         "Backup",
-		AuthType:      accountpool.AuthTypeAPIKey,
-		Scope:         accountpool.ScopeWorkspacePool,
-		APIKey:        "sk-pool-acct2-secret",
-		Models:        []string{"gpt-f3-pool"},
-		Priority:      2,
-		DailyTokenCap: 600,
+		Provider:         "xai",
+		Label:            "Backup",
+		AuthType:         accountpool.AuthTypeOAuth2,
+		Scope:            accountpool.ScopeWorkspacePool,
+		OAuthAccessToken: "oa-pool-acct2-secret",
+		Models:           []string{"gpt-f3-pool"},
+		Priority:         2,
+		DailyTokenCap:    600,
 	})
 	if err != nil {
 		t.Fatalf("CreateAccount acct2: %v", err)
@@ -220,7 +220,7 @@ func TestRedTeamF3_InferenceTrafficFeedsPoolQuotaCapsAndCooldowns(t *testing.T) 
 	// 1. Simulate upstream 429 on acct1 -> MUST put acct1 into cooldown, record
 	//    the failover in HealthSummary, AND automatically fail over in-request to
 	//    acct2 (returning 200 and consuming 600 tokens, capping acct2)!
-	force429Key.Store("sk-pool-acct1-secret")
+	force429Key.Store("oa-pool-acct1-secret")
 	w1 := callChat()
 	if w1.Code != http.StatusOK {
 		t.Fatalf("expected automatic in-request 429 failover from acct1 to acct2 (200), got %d; body=%s", w1.Code, w1.Body.String())

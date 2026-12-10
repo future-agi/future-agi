@@ -100,6 +100,7 @@ type Server struct {
 	accountPoolHandler     *accountpool.HTTPHandler
 	accountPoolInitErr     error
 	accountPoolTestLimiter *poolTestRateLimiter
+	modelDBHTTPClient      *http.Client
 
 	// orgSectionsEnforced is GET /-/config's org_sections_enforced,
 	// set by SetOrgSectionsEnforced; nil leaves the field out.
@@ -403,7 +404,7 @@ func New(cfg *config.Config, configPath string, registry *providers.Registry, en
 	// the chunks go past, and only if something is going to record it.
 	handlers.SetCaptureStreamContent(cfg.Logging.RequestLogging.IncludeBodies || (cfg.OTel.Enabled && cfg.OTel.IncludeBodies))
 	handlers.reserveDefaultOutputTokens = cfg.Managed.ReserveDefaultOutputTokens
-	s.initAccountPools()
+	s.initAccountPools(redisClient)
 	if s.accountPoolMgr != nil {
 		handlers.SetAccountPoolManager(s.accountPoolMgr, s.resolveAccountPoolCaller)
 	}
@@ -722,6 +723,7 @@ func New(cfg *config.Config, configPath string, registry *providers.Registry, en
 
 	// Admin endpoints (core).
 	router.Handle("POST", "/-/reload", s.reloadHandler)
+	router.Handle("POST", "/-/modeldb/refresh", s.modelDBRefreshHandler)
 	router.Handle("GET", "/-/config", s.configHandler)
 	router.Handle("GET", "/-/health/providers", s.providerHealthHandler)
 	router.Handle("GET", "/-/health/providers/{org_id}", s.orgProviderHealthHandler)

@@ -74,16 +74,19 @@ export const GUARDRAIL_CHECKS = [
     name: "pii-detection",
     label: "PII detection",
     icon: "solar:shield-user-linear",
+    ...builtInSettings("pii-detection"),
   },
   {
     name: "content-moderation",
     label: "Content moderation",
     icon: "solar:shield-check-linear",
+    ...builtInSettings("content-moderation"),
   },
   {
     name: "prompt-injection",
     label: "Prompt injection",
     icon: "solar:shield-warning-linear",
+    ...builtInSettings("prompt-injection"),
   },
   {
     name: "keyword-blocklist",
@@ -103,9 +106,16 @@ export const GUARDRAIL_CHECKS = [
     ],
   },
   {
+    name: "input-validation",
+    label: "Input validation",
+    icon: "solar:document-text-linear",
+    ...builtInSettings("input-validation"),
+  },
+  {
     name: "secret-detection",
     label: "Secret detection",
     icon: "solar:shield-keyhole-linear",
+    ...builtInSettings("secret-detection"),
   },
   {
     name: "topic-restriction",

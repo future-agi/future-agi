@@ -433,8 +433,12 @@ func writeMappedError(w http.ResponseWriter, err error) {
 		writePoolError(w, http.StatusRequestEntityTooLarge, "request_too_large", err.Error())
 	case errors.Is(err, ErrQuotaExceeded):
 		writePoolError(w, http.StatusTooManyRequests, "limit_exceeded", err.Error())
+	case errors.Is(err, ErrOAuthOnly):
+		writePoolError(w, http.StatusBadRequest, "oauth_only_required", err.Error())
 	case errors.Is(err, ErrOAuthClientNotConfigured):
 		writePoolError(w, http.StatusBadRequest, "oauth_client_not_configured", err.Error())
+	case errors.Is(err, ErrDurableStoreRequired):
+		writePoolError(w, http.StatusServiceUnavailable, "durable_store_required", err.Error())
 	case errors.Is(err, ErrInvalidInput), errors.Is(err, ErrUnsupportedProvider), errors.Is(err, ErrInvalidOAuthState):
 		writePoolError(w, http.StatusBadRequest, "invalid_request", err.Error())
 	case errors.Is(err, ErrOAuthExchangeFailed):

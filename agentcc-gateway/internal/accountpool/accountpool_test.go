@@ -97,14 +97,14 @@ func TestFileStorePersistenceAndNoPlaintextOnDisk(t *testing.T) {
 	}
 
 	caller := Caller{WorkspaceID: "ws-1", UserID: "alice", IsAdmin: true}
-	rawSecret := "sk-" + "test-fixture-value-9f2a"
+	rawSecret := "oa-" + "test-fixture-value-9f2a"
 	view, err := mgr.CreateAccount(caller, CreateAccountRequest{
-		Provider: "openai",
-		Label:    "OpenAI Primary",
-		AuthType: AuthTypeAPIKey,
-		Scope:    ScopeWorkspacePool,
-		APIKey:   rawSecret,
-		Models:   []string{"gpt-4o"},
+		Provider:         "openai",
+		Label:            "OpenAI Primary",
+		AuthType:         AuthTypeOAuth2,
+		Scope:            ScopeWorkspacePool,
+		OAuthAccessToken: rawSecret,
+		Models:           []string{"gpt-4o"},
 	})
 	if err != nil {
 		t.Fatalf("CreateAccount: %v", err)
@@ -135,8 +135,8 @@ func TestFileStorePersistenceAndNoPlaintextOnDisk(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Select after reload: %v", err)
 	}
-	if sel.Credentials.APIKey != rawSecret {
-		t.Fatalf("reloaded decrypted key mismatch")
+	if sel.Credentials.AccessToken != rawSecret {
+		t.Fatalf("reloaded decrypted token mismatch")
 	}
 }
 
@@ -152,22 +152,24 @@ func TestPersonalVsWorkspaceRBACIsolation(t *testing.T) {
 	mallory := Caller{WorkspaceID: "ws-evil", UserID: "alice", IsAdmin: true}
 
 	personalAcct, err := mgr.CreateAccount(alice, CreateAccountRequest{
-		Provider: "anthropic",
-		Label:    "Alice Personal Claude",
-		Scope:    ScopePersonal,
-		APIKey:   "sk-ant-alice-personal-1111",
-		Models:   []string{"claude-sonnet-4-20250514"},
+		Provider:         "anthropic",
+		Label:            "Alice Personal Claude",
+		AuthType:         AuthTypeOAuth2,
+		Scope:            ScopePersonal,
+		OAuthAccessToken: "oa-ant-alice-personal-1111",
+		Models:           []string{"claude-sonnet-4-20250514"},
 	})
 	if err != nil {
 		t.Fatalf("create personal: %v", err)
 	}
 
 	wsAcct, err := mgr.CreateAccount(admin, CreateAccountRequest{
-		Provider: "openai",
-		Label:    "Acme Shared OpenAI",
-		Scope:    ScopeWorkspacePool,
-		APIKey:   "sk-openai-shared-2222",
-		Models:   []string{"gpt-4o"},
+		Provider:         "openai",
+		Label:            "Acme Shared OpenAI",
+		AuthType:         AuthTypeOAuth2,
+		Scope:            ScopeWorkspacePool,
+		OAuthAccessToken: "oa-openai-shared-2222",
+		Models:           []string{"gpt-4o"},
 	})
 	if err != nil {
 		t.Fatalf("create workspace pool: %v", err)
@@ -295,25 +297,27 @@ func TestConcurrent100Goroutine429Failover(t *testing.T) {
 	caller := Caller{WorkspaceID: "ws-load", UserID: "ops", IsAdmin: true}
 
 	badAcct, err := mgr.CreateAccount(caller, CreateAccountRequest{
-		Provider: "openai",
-		Label:    "Rate-Limited Primary",
-		Scope:    ScopeWorkspacePool,
-		APIKey:   "sk-primary-429-aaaa",
-		Models:   []string{"gpt-4o"},
-		Priority: 1,
-		Strategy: StrategyPriorityFallback,
+		Provider:         "openai",
+		Label:            "Rate-Limited Primary",
+		AuthType:         AuthTypeOAuth2,
+		Scope:            ScopeWorkspacePool,
+		OAuthAccessToken: "oa-primary-429-aaaa",
+		Models:           []string{"gpt-4o"},
+		Priority:         1,
+		Strategy:         StrategyPriorityFallback,
 	})
 	if err != nil {
 		t.Fatalf("create badAcct: %v", err)
 	}
 	goodAcct, err := mgr.CreateAccount(caller, CreateAccountRequest{
-		Provider: "openai",
-		Label:    "Healthy Secondary",
-		Scope:    ScopeWorkspacePool,
-		APIKey:   "sk-secondary-ok-bbbb",
-		Models:   []string{"gpt-4o"},
-		Priority: 2,
-		Strategy: StrategyPriorityFallback,
+		Provider:         "openai",
+		Label:            "Healthy Secondary",
+		AuthType:         AuthTypeOAuth2,
+		Scope:            ScopeWorkspacePool,
+		OAuthAccessToken: "oa-secondary-ok-bbbb",
+		Models:           []string{"gpt-4o"},
+		Priority:         2,
+		Strategy:         StrategyPriorityFallback,
 	})
 	if err != nil {
 		t.Fatalf("create goodAcct: %v", err)
@@ -377,10 +381,10 @@ func TestRoutingStrategiesAndPrefixSticky(t *testing.T) {
 	caller := Caller{WorkspaceID: "ws-strat", UserID: "dev", IsAdmin: true}
 
 	a1, _ := mgr.CreateAccount(caller, CreateAccountRequest{
-		Provider: "openai", Label: "A1", Scope: ScopeWorkspacePool, APIKey: "sk-a1-1111111111", Models: []string{"gpt-4o"}, Priority: 2,
+		Provider: "openai", Label: "A1", AuthType: AuthTypeOAuth2, Scope: ScopeWorkspacePool, OAuthAccessToken: "oa-a1-1111111111", Models: []string{"gpt-4o"}, Priority: 2,
 	})
 	a2, _ := mgr.CreateAccount(caller, CreateAccountRequest{
-		Provider: "openai", Label: "A2", Scope: ScopeWorkspacePool, APIKey: "sk-a2-2222222222", Models: []string{"gpt-4o"}, Priority: 1,
+		Provider: "openai", Label: "A2", AuthType: AuthTypeOAuth2, Scope: ScopeWorkspacePool, OAuthAccessToken: "oa-a2-2222222222", Models: []string{"gpt-4o"}, Priority: 1,
 	})
 
 	// Least utilized picks higher headroom
@@ -566,12 +570,12 @@ func TestCacheStickyBalancedAffinitySoftCapAnd429Migration(t *testing.T) {
 	caller := Caller{WorkspaceID: "ws-cache", UserID: "alice", IsAdmin: true}
 
 	a1, _ := mgr.CreateAccount(caller, CreateAccountRequest{
-		Provider: "anthropic", Label: "Claude Pool #1", Scope: ScopeWorkspacePool,
-		APIKey: "test-fixture-ant-1111", Models: []string{"claude-sonnet-4-5"},
+		Provider: "anthropic", Label: "Claude Pool #1", AuthType: AuthTypeOAuth2, Scope: ScopeWorkspacePool,
+		OAuthAccessToken: "test-fixture-ant-1111", Models: []string{"claude-sonnet-4-5"},
 	})
 	a2, _ := mgr.CreateAccount(caller, CreateAccountRequest{
-		Provider: "anthropic", Label: "Claude Pool #2", Scope: ScopeWorkspacePool,
-		APIKey: "test-fixture-ant-2222", Models: []string{"claude-sonnet-4-5"},
+		Provider: "anthropic", Label: "Claude Pool #2", AuthType: AuthTypeOAuth2, Scope: ScopeWorkspacePool,
+		OAuthAccessToken: "test-fixture-ant-2222", Models: []string{"claude-sonnet-4-5"},
 	})
 
 	fp1 := ComputePrefixFingerprint("You are a helpful coding assistant.", []string{"read_file", "edit_file"}, []string{"Inspect router.go"})
@@ -664,19 +668,24 @@ func TestPromptCacheTelemetryAnd16ProvidersCatalog(t *testing.T) {
 	caller := Caller{WorkspaceID: "ws-16", UserID: "alice"}
 	adminCaller := Caller{WorkspaceID: "ws-16", UserID: "alice", IsAdmin: true}
 
-	// Verify all 16 official providers
+	// Verify all 16 official providers exist, advertise OAuth-only modes, and carry no retired/unverified placeholders.
 	catalog := OfficialProviderCatalog()
 	if len(catalog) != 16 {
 		t.Fatalf("expected 16 official providers, got %d", len(catalog))
 	}
 	for _, p := range catalog {
-		if len(p.Models) == 0 || len(DefaultModelsForProvider(p.ID)) == 0 {
+		for _, mode := range p.AuthModes {
+			if mode == string(AuthTypeAPIKey) {
+				t.Fatalf("provider %s must not advertise api_key in Connected Accounts catalog", p.ID)
+			}
+		}
+		if p.ID != "devin" && (len(p.Models) == 0 || len(DefaultModelsForProvider(p.ID)) == 0) {
 			t.Fatalf("provider %s missing default models", p.ID)
 		}
 	}
 
 	acct, err := mgr.CreateAccount(adminCaller, CreateAccountRequest{
-		Provider: "xai", Label: "xAI Grok Prod", Scope: ScopeWorkspacePool, APIKey: "test-fixture-xai-1234",
+		Provider: "xai", Label: "xAI Grok Prod", AuthType: AuthTypeOAuth2, Scope: ScopeWorkspacePool, OAuthAccessToken: "test-fixture-xai-1234",
 	})
 	if err != nil {
 		t.Fatalf("CreateAccount xai: %v", err)
@@ -712,14 +721,15 @@ func TestPromptCacheTelemetryAnd16ProvidersCatalog(t *testing.T) {
 		t.Fatalf("UpdatePolicy mismatch: %+v (err=%v)", pol, err)
 	}
 
-	// Verify RefreshModels returns all 16 providers + live timestamp and counts only actual pooled models
+	// Verify RefreshModels returns all 16 catalog providers, connected_provider_count=1,
+	// attempt timestamp, and counts only actual pooled models (never faking LastRefreshedAt without live sync).
 	refreshed, err := mgr.RefreshModels(context.Background(), caller)
-	if err != nil || refreshed.ProviderCount != 16 || refreshed.ModelCount != len(refreshed.Models) || refreshed.CatalogModelCount < 16 || refreshed.LastRefreshedAt.IsZero() {
+	if err != nil || refreshed.ProviderCount != 16 || refreshed.ConnectedProviderCount != 1 || refreshed.ModelCount != len(refreshed.Models) || refreshed.CatalogModelCount < 16 || refreshed.LastAttemptAt.IsZero() {
 		t.Fatalf("RefreshModels mismatch: %+v (err=%v)", refreshed, err)
 	}
-	// Workspace with no connected accounts must report 0 pooled models (not static catalog count)
+	// Workspace with no connected accounts must report 0 pooled models and 0 connected providers.
 	emptyRefreshed, err := mgr.RefreshModels(context.Background(), Caller{WorkspaceID: "ws-empty", UserID: "u-empty", IsAdmin: true})
-	if err != nil || emptyRefreshed.ModelCount != 0 {
-		t.Fatalf("empty workspace RefreshModels should report 0 models, got %+v (err=%v)", emptyRefreshed, err)
+	if err != nil || emptyRefreshed.ModelCount != 0 || emptyRefreshed.ConnectedProviderCount != 0 || emptyRefreshed.LastRefreshedAt != nil {
+		t.Fatalf("empty workspace RefreshModels should report 0 models and nil LastRefreshedAt, got %+v (err=%v)", emptyRefreshed, err)
 	}
 }

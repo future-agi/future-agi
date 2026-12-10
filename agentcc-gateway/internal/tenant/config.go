@@ -782,6 +782,11 @@ type PrivacyConfig struct {
 	// Retention and ContentMode are read through Retention and ContentMode.
 	Retention   *PrivacyRetentionConfig `json:"retention,omitempty"`
 	ContentMode string                  `json:"content_mode,omitempty"` // "full" (default), "metadata" or "none"
+
+	// GatewayLogStorageMode reflects the org's Gateway Log Storage retention
+	// mode ("off", "raw_050", "observe_100"). When "off" (ZDR passthrough), the
+	// logging plugin emits and ships zero request logs regardless of ContentMode.
+	GatewayLogStorageMode string `json:"gateway_log_storage_mode,omitempty"`
 }
 
 // PrivacyRetentionConfig sets retention TTLs. A nil TTL keeps rows indefinitely.

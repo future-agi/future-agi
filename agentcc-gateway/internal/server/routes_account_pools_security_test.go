@@ -54,8 +54,8 @@ func TestSecurity_AccountPoolSpoofedUserAndRoleHeadersIgnoredForCustomerKey(t *t
 
 	// Alice creates one personal account; non-admin Alice MUST be refused creating workspace_pool (P0-3).
 	w := send(aliceKey, http.MethodPost, "/v1/account-pools", `{
-		"provider":"openai","label":"Alice Secret Personal","auth_type":"api_key",
-		"scope":"personal","api_key":"test-fixture-alice-personal-1111","models":["gpt-4o-alice"]
+		"provider":"xai","label":"Alice Secret Personal","auth_type":"oauth2",
+		"scope":"personal","oauth_access_token":"test-fixture-alice-personal-1111","models":["gpt-4o-alice"]
 	}`, nil)
 	if w.Code != http.StatusOK {
 		t.Fatalf("alice create personal = %d; body=%s", w.Code, w.Body.String())
@@ -66,8 +66,8 @@ func TestSecurity_AccountPoolSpoofedUserAndRoleHeadersIgnoredForCustomerKey(t *t
 	_ = json.Unmarshal(w.Body.Bytes(), &alicePersonal)
 
 	w = send(aliceKey, http.MethodPost, "/v1/account-pools", `{
-		"provider":"openai","label":"Unauthorized Shared Pool","auth_type":"api_key",
-		"scope":"workspace_pool","api_key":"test-fixture-shared-pool-unauth","models":["gpt-4o-shared"]
+		"provider":"xai","label":"Unauthorized Shared Pool","auth_type":"oauth2",
+		"scope":"workspace_pool","oauth_access_token":"test-fixture-shared-pool-unauth","models":["gpt-4o-shared"]
 	}`, nil)
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("non-admin alice create workspace_pool = %d, want 403; body=%s", w.Code, w.Body.String())
@@ -75,8 +75,8 @@ func TestSecurity_AccountPoolSpoofedUserAndRoleHeadersIgnoredForCustomerKey(t *t
 
 	// Admin Carol creates the org's workspace_pool account.
 	w = send(carolAdminKey, http.MethodPost, "/v1/account-pools", `{
-		"provider":"openai","label":"Org Shared Pool","auth_type":"api_key",
-		"scope":"workspace_pool","api_key":"test-fixture-shared-pool-2222","models":["gpt-4o-shared"]
+		"provider":"xai","label":"Org Shared Pool","auth_type":"oauth2",
+		"scope":"workspace_pool","oauth_access_token":"test-fixture-shared-pool-2222","models":["gpt-4o-shared"]
 	}`, nil)
 	if w.Code != http.StatusOK {
 		t.Fatalf("carol admin create workspace_pool = %d; body=%s", w.Code, w.Body.String())
@@ -210,8 +210,8 @@ func TestSecurity_TrustedConfigInternalServiceKeyCanForwardHeaders(t *testing.T)
 
 	// Proxy creates personal account for alice, then queries for bob -> bob must NOT see alice's personal account.
 	reqCreate := httptest.NewRequest(http.MethodPost, "/v1/account-pools", bytes.NewBufferString(`{
-		"provider":"openai","label":"Alice Proxy Acct","auth_type":"api_key",
-		"scope":"personal","api_key":"test-fixture-proxy-1111","models":["gpt-4o"]
+		"provider":"xai","label":"Alice Proxy Acct","auth_type":"oauth2",
+		"scope":"personal","oauth_access_token":"test-fixture-proxy-1111","models":["gpt-4o"]
 	}`))
 	reqCreate.Header.Set("Authorization", "Bearer internal-proxy-key-value")
 	reqCreate.Header.Set("X-Account-Pool-User-Id", "alice")
@@ -251,8 +251,8 @@ func TestSecurity_ResolveAccountPoolProviderIgnoresSpoofedMetadataUserID(t *test
 
 	// Alice creates a personal account via HTTP.
 	req := httptest.NewRequest(http.MethodPost, "/v1/account-pools", bytes.NewBufferString(`{
-		"provider":"openai","label":"Alice Only","auth_type":"api_key",
-		"scope":"personal","api_key":"test-fixture-alice-only-1234","models":["gpt-alice-only"]
+		"provider":"xai","label":"Alice Only","auth_type":"oauth2",
+		"scope":"personal","oauth_access_token":"test-fixture-alice-only-1234","models":["gpt-alice-only"]
 	}`))
 	req.Header.Set("Authorization", "Bearer "+aliceKey)
 	w := httptest.NewRecorder()
@@ -278,7 +278,7 @@ func TestSecurity_ResolveAccountPoolProviderIgnoresSpoofedMetadataUserID(t *test
 	}
 
 	orgCache := providers.NewOrgProviderCache(map[string]config.ProviderConfig{
-		"openai": {BaseURL: "https://api.openai.com/v1", APIFormat: "openai"},
+		"xai": {BaseURL: "https://api.x.ai/v1", APIFormat: "openai"},
 	}, false)
 	t.Cleanup(orgCache.EvictAll)
 	srv.handlers.orgProviderCache = orgCache
@@ -382,7 +382,7 @@ func TestSecurityP04_AdminProxyRouteAndWorkspaceIsolation(t *testing.T) {
 
 	// Member (role=member) cannot create workspace_pool.
 	w = sendProxy(http.MethodPost, "/-/account-pools",
-		`{"provider":"openai","label":"Shared A","scope":"workspace_pool","api_key":"test-fixture-shared-aaaa","models":["gpt-4o"]}`,
+		`{"provider":"xai","label":"Shared A","auth_type":"oauth2","scope":"workspace_pool","oauth_access_token":"test-fixture-shared-aaaa","models":["gpt-4o"]}`,
 		"org-A", "u-member", "member")
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("member proxy create workspace_pool = %d, want 403; body=%s", w.Code, w.Body.String())
@@ -390,7 +390,7 @@ func TestSecurityP04_AdminProxyRouteAndWorkspaceIsolation(t *testing.T) {
 
 	// Admin creates workspace_pool in org-A.
 	w = sendProxy(http.MethodPost, "/-/account-pools",
-		`{"provider":"openai","label":"Shared A","scope":"workspace_pool","api_key":"test-fixture-shared-aaaa","models":["gpt-4o"]}`,
+		`{"provider":"xai","label":"Shared A","auth_type":"oauth2","scope":"workspace_pool","oauth_access_token":"test-fixture-shared-aaaa","models":["gpt-4o"]}`,
 		"org-A", "u-admin", "admin")
 	if w.Code != http.StatusOK {
 		t.Fatalf("admin proxy create workspace_pool = %d; body=%s", w.Code, w.Body.String())
@@ -415,7 +415,7 @@ func TestSecurityP04_AdminProxyRouteAndWorkspaceIsolation(t *testing.T) {
 	bridgeSrv.ready.Store(true)
 
 	reqA := httptest.NewRequest(http.MethodPost, "/v1/account-pools", bytes.NewBufferString(
-		`{"provider":"openai","label":"WS-A Pool","scope":"workspace_pool","api_key":"test-fixture-wsa-1111","models":["gpt-4o"]}`))
+		`{"provider":"xai","label":"WS-A Pool","auth_type":"oauth2","scope":"workspace_pool","oauth_access_token":"test-fixture-wsa-1111","models":["gpt-4o"]}`))
 	reqA.Header.Set("Authorization", "Bearer bridge-shared-key")
 	reqA.Header.Set("X-Gateway-Admin-Token", routeTestAdminToken)
 	reqA.Header.Set("X-Workspace-Id", "ws-A")
@@ -443,7 +443,7 @@ func TestSecurityP04_AdminProxyRouteAndWorkspaceIsolation(t *testing.T) {
 func TestSecurityP12_OrgProviderCacheEvictedOnAccountKeyRotationAndDelete(t *testing.T) {
 	srv := newKeyAuthRouteServer(t)
 	orgCache := providers.NewOrgProviderCache(map[string]config.ProviderConfig{
-		"openai": {BaseURL: "https://api.openai.com/v1", APIFormat: "openai"},
+		"xai": {BaseURL: "https://api.x.ai/v1", APIFormat: "openai"},
 	}, false)
 	t.Cleanup(orgCache.EvictAll)
 	srv.OrgProviderCache = orgCache
@@ -454,7 +454,7 @@ func TestSecurityP12_OrgProviderCacheEvictedOnAccountKeyRotationAndDelete(t *tes
 		"user_id": "alice",
 	})
 	reqCreate := httptest.NewRequest(http.MethodPost, "/v1/account-pools", bytes.NewBufferString(
-		`{"provider":"openai","label":"Alice Evict","scope":"personal","api_key":"test-fixture-old-key-1111","models":["gpt-evict"]}`))
+		`{"provider":"xai","label":"Alice Evict","auth_type":"oauth2","scope":"personal","oauth_access_token":"test-fixture-old-tok-1111","models":["gpt-evict"]}`))
 	reqCreate.Header.Set("Authorization", "Bearer "+aliceKey)
 	w := httptest.NewRecorder()
 	srv.httpServer.Handler.ServeHTTP(w, reqCreate)
@@ -479,31 +479,30 @@ func TestSecurityP12_OrgProviderCacheEvictedOnAccountKeyRotationAndDelete(t *tes
 	if !ok || p1 == nil {
 		t.Fatalf("initial resolveAccountPoolProvider failed")
 	}
-	cacheOrg := poolProviderCacheOrg("org-evict", created.ID, "test-fixture-old-key-1111")
-	if orgCache.Get(cacheOrg, "openai") == nil {
+	cacheOrg := poolProviderCacheOrg("org-evict", created.ID, "test-fixture-old-tok-1111")
+	if orgCache.Get(cacheOrg, "xai") == nil {
 		t.Fatalf("expected cached provider under %q", cacheOrg)
 	}
 
-	// Rotate API key via PATCH -> cached provider MUST be evicted immediately!
+	// Update account via PATCH -> cached provider MUST be evicted immediately!
 	reqPatch := httptest.NewRequest(http.MethodPatch, "/v1/account-pools/"+created.ID,
-		bytes.NewBufferString(`{"api_key":"test-fixture-new-key-2222"}`))
+		bytes.NewBufferString(`{"label":"Alice Evict Updated"}`))
 	reqPatch.Header.Set("Authorization", "Bearer "+aliceKey)
 	w = httptest.NewRecorder()
 	srv.httpServer.Handler.ServeHTTP(w, reqPatch)
 	if w.Code != http.StatusOK {
-		t.Fatalf("PATCH key rotation = %d; body=%s", w.Code, w.Body.String())
+		t.Fatalf("PATCH update = %d; body=%s", w.Code, w.Body.String())
 	}
-	if orgCache.Get(cacheOrg, "openai") != nil || orgCache.Count() != 0 {
-		t.Fatalf("P1-2: orgProviderCache was NOT evicted on API key rotation! count=%d", orgCache.Count())
+	if orgCache.Get(cacheOrg, "xai") != nil || orgCache.Count() != 0 {
+		t.Fatalf("P1-2: orgProviderCache was NOT evicted on account update! count=%d", orgCache.Count())
 	}
 
 	// Re-populate cache, then DELETE account -> cached provider MUST be evicted immediately!
 	if p2, _, ok := srv.handlers.resolveAccountPoolProvider(aliceCtx, &models.RequestContext{}, "org-evict", "gpt-evict"); !ok || p2 == nil {
-		t.Fatalf("re-resolve after rotation failed")
+		t.Fatalf("re-resolve after update failed")
 	}
-	cacheOrgNew := poolProviderCacheOrg("org-evict", created.ID, "test-fixture-new-key-2222")
-	if orgCache.Get(cacheOrgNew, "openai") == nil {
-		t.Fatalf("expected re-cached provider under %q", cacheOrgNew)
+	if orgCache.Get(cacheOrg, "xai") == nil {
+		t.Fatalf("expected re-cached provider under %q", cacheOrg)
 	}
 	reqDel := httptest.NewRequest(http.MethodDelete, "/v1/account-pools/"+created.ID, nil)
 	reqDel.Header.Set("Authorization", "Bearer "+aliceKey)
@@ -512,8 +511,55 @@ func TestSecurityP12_OrgProviderCacheEvictedOnAccountKeyRotationAndDelete(t *tes
 	if w.Code != http.StatusOK {
 		t.Fatalf("DELETE = %d; body=%s", w.Code, w.Body.String())
 	}
-	if orgCache.Get(cacheOrgNew, "openai") != nil || orgCache.Count() != 0 {
+	if orgCache.Get(cacheOrg, "xai") != nil || orgCache.Count() != 0 {
 		t.Fatalf("P1-2: orgProviderCache was NOT evicted on account deletion! count=%d", orgCache.Count())
+	}
+}
+
+func TestW22_CloudProductionRequiresDurableAccountPoolStore(t *testing.T) {
+	t.Setenv("CLOUD_DEPLOYMENT", "US")
+	t.Setenv("GATEWAY_POOL_MASTER_KEY", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+	t.Setenv("GATEWAY_POOL_STORE_PATH", "")
+
+	cfg := config.DefaultConfig()
+	cfg.Auth.Enabled = true
+	cfg.Admin.Token = routeTestAdminToken
+	reg, _ := providers.NewRegistry(cfg)
+	srv := New(cfg, "", reg, pipeline.NewEngine(), nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+	srv.ready.Store(true)
+
+	// Without Redis or GATEWAY_POOL_STORE_PATH in cloud prod, server MUST fail closed (never memory-only!).
+	if err := srv.Start(); err == nil || !strings.Contains(err.Error(), "durable account pool store") {
+		t.Fatalf("Start() in cloud prod without Redis/FileStore got err=%v, want durable account pool store failure", err)
+	}
+}
+
+func TestW22_ProviderAuthFailurePointsPooledOAuthToConnectedAccounts(t *testing.T) {
+	rc := &models.RequestContext{
+		Provider:         "anthropic",
+		CredentialSource: "org",
+		Metadata: map[string]string{
+			"billing_mode":    billingBYOK,
+			"account_pool_id": "pool_oauth_123",
+		},
+	}
+	err401 := providerFailure(rc, &models.APIError{
+		Status:         http.StatusUnauthorized,
+		ProviderStatus: http.StatusUnauthorized,
+		Type:           models.ErrTypeUpstream,
+		Message:        "invalid_token",
+	})
+	if err401 == nil || !strings.Contains(err401.Error(), "Connected Accounts") || strings.Contains(err401.Error(), "Gateway Providers") {
+		t.Fatalf("401 pooled error message misdirected user: %v", err401)
+	}
+	err403 := providerFailure(rc, &models.APIError{
+		Status:         http.StatusForbidden,
+		ProviderStatus: http.StatusForbidden,
+		Type:           models.ErrTypeUpstream,
+		Message:        "forbidden",
+	})
+	if err403 == nil || !strings.Contains(err403.Error(), "Connected Accounts") || strings.Contains(err403.Error(), "Gateway Providers") {
+		t.Fatalf("403 pooled error message misdirected user: %v", err403)
 	}
 }
 

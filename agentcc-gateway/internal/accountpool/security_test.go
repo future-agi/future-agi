@@ -206,11 +206,12 @@ func TestSecurity_SSRFBlockedForOAuthAndBaseURL(t *testing.T) {
 			t.Errorf("StartOAuthAuthorization custom-oidc token_url=%q: got err=%v, want ErrInvalidInput", bad, err)
 		}
 		if _, err := mgr.CreateAccount(admin, CreateAccountRequest{
-			Provider: "openai",
-			Label:    "SSRF test",
-			Scope:    ScopePersonal,
-			APIKey:   "test-fixture-key-1234",
-			BaseURL:  bad,
+			Provider:         "openai",
+			Label:            "SSRF test",
+			AuthType:         AuthTypeOAuth2,
+			Scope:            ScopePersonal,
+			OAuthAccessToken: "test-fixture-token-1234",
+			BaseURL:          bad,
 		}); !errors.Is(err, ErrInvalidInput) {
 			t.Errorf("CreateAccount base_url=%q: got err=%v, want ErrInvalidInput", bad, err)
 		}
@@ -218,11 +219,11 @@ func TestSecurity_SSRFBlockedForOAuthAndBaseURL(t *testing.T) {
 
 	// Verify UpdateAccount also rejects SSRF BaseURL.
 	acct, err := mgr.CreateAccount(admin, CreateAccountRequest{
-		Provider: "openai",
-		Label:    "Valid OpenAI",
-		Scope:    ScopePersonal,
-		APIKey:   "test-fixture-key-5678",
-		BaseURL:  "https://api.openai.com/v1",
+		Provider:         "openai",
+		Label:            "Valid OpenAI",
+		AuthType:         AuthTypeOAuth2,
+		Scope:            ScopePersonal,
+		OAuthAccessToken: "test-fixture-token-5678",
 	})
 	if err != nil {
 		t.Fatalf("CreateAccount valid: %v", err)
@@ -236,14 +237,16 @@ func TestSecurity_SSRFBlockedForOAuthAndBaseURL(t *testing.T) {
 
 	// Verify fetchLiveProviderModels refuses loopback/private/metadata URLs and never dials them.
 	for _, bad := range []string{localSrv.URL, "http://127.0.0.1:1", "https://169.254.169.254", "https://10.0.0.1"} {
-		if models := mgr.fetchLiveProviderModels(context.Background(), &Account{
+		mgr.providerBaseOverrides = map[string]string{"anthropic": bad}
+		if models, _, _ := mgr.fetchLiveProviderModels(context.Background(), &Account{
 			ID:       "pool_ssrf",
-			Provider: "openai",
-			BaseURL:  bad,
+			Provider: "anthropic",
+			AuthType: AuthTypeOAuth2,
 		}, "test-fixture-secret"); len(models) != 0 {
 			t.Errorf("fetchLiveProviderModels(%q) returned %v, want nil", bad, models)
 		}
 	}
+	mgr.providerBaseOverrides = nil
 
 	// Verify SSRF-safe HTTP client dialer itself blocks loopback directly even if URL check were bypassed.
 	client := newSSRFSafeHTTPClient(2 * time.Second)
@@ -312,10 +315,11 @@ func TestSecurity_OAuthRedirect307NotFollowed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
-	models := mgr.fetchLiveProviderModels(context.Background(), &Account{
+	mgr.providerBaseOverrides = map[string]string{"anthropic": redirectingSrv.URL}
+	models, _, _ := mgr.fetchLiveProviderModels(context.Background(), &Account{
 		ID:       "acct-redir",
-		Provider: "openai",
-		BaseURL:  redirectingSrv.URL,
+		Provider: "anthropic",
+		AuthType: AuthTypeOAuth2,
 	}, "test-fixture-secret")
 	if len(models) != 0 {
 		t.Fatalf("fetchLiveProviderModels followed 307 redirect and got models: %v", models)
@@ -577,19 +581,21 @@ func TestSecurityP03_And_P11_WorkspacePoolRBACPriorityModelsAndStrategy(t *testi
 
 	// 1. Non-admin CANNOT create workspace_pool account (explicit or defaulted).
 	if _, err := mgr.CreateAccount(member, CreateAccountRequest{
-		Provider: "openai",
-		Label:    "Hijack Pool",
-		Scope:    ScopeWorkspacePool,
-		APIKey:   "test-fixture-hijack-1111",
-		Models:   []string{"gpt-4o"},
+		Provider:         "openai",
+		Label:            "Hijack Pool",
+		AuthType:         AuthTypeOAuth2,
+		Scope:            ScopeWorkspacePool,
+		OAuthAccessToken: "test-fixture-hijack-1111",
+		Models:           []string{"gpt-4o"},
 	}); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("non-admin create workspace_pool: got %v, want ErrForbidden", err)
 	}
 	if _, err := mgr.CreateAccount(member, CreateAccountRequest{
-		Provider: "openai",
-		Label:    "Default Scope Hijack",
-		APIKey:   "test-fixture-hijack-1111",
-		Models:   []string{"gpt-4o"},
+		Provider:         "openai",
+		Label:            "Default Scope Hijack",
+		AuthType:         AuthTypeOAuth2,
+		OAuthAccessToken: "test-fixture-hijack-1111",
+		Models:           []string{"gpt-4o"},
 	}); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("non-admin create empty scope: got %v, want ErrForbidden", err)
 	}
@@ -605,12 +611,13 @@ func TestSecurityP03_And_P11_WorkspacePoolRBACPriorityModelsAndStrategy(t *testi
 
 	// 3. Negative priority rejected on CreateAccount and UpdateAccount.
 	if _, err := mgr.CreateAccount(member, CreateAccountRequest{
-		Provider: "openai",
-		Label:    "Neg Priority",
-		Scope:    ScopePersonal,
-		APIKey:   "test-fixture-neg-1111",
-		Models:   []string{"gpt-4o"},
-		Priority: -9999,
+		Provider:         "openai",
+		Label:            "Neg Priority",
+		AuthType:         AuthTypeOAuth2,
+		Scope:            ScopePersonal,
+		OAuthAccessToken: "test-fixture-neg-1111",
+		Models:           []string{"gpt-4o"},
+		Priority:         -9999,
 	}); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("negative priority create: got %v, want ErrInvalidInput", err)
 	}
@@ -624,11 +631,12 @@ func TestSecurityP03_And_P11_WorkspacePoolRBACPriorityModelsAndStrategy(t *testi
 		{""},
 	} {
 		if _, err := mgr.CreateAccount(admin, CreateAccountRequest{
-			Provider: "openai",
-			Label:    "Bad Models",
-			Scope:    ScopeWorkspacePool,
-			APIKey:   "test-fixture-badm-1111",
-			Models:   badModels,
+			Provider:         "openai",
+			Label:            "Bad Models",
+			AuthType:         AuthTypeOAuth2,
+			Scope:            ScopeWorkspacePool,
+			OAuthAccessToken: "test-fixture-badm-1111",
+			Models:           badModels,
 		}); !errors.Is(err, ErrInvalidInput) {
 			t.Fatalf("CreateAccount bad models %v: got %v, want ErrInvalidInput", badModels, err)
 		}
@@ -637,12 +645,13 @@ func TestSecurityP03_And_P11_WorkspacePoolRBACPriorityModelsAndStrategy(t *testi
 	// 5. Non-admin CAN create & manage their own personal account, CANNOT promote it to workspace_pool,
 	//    CANNOT set negative priority, and CANNOT mutate workspace defaultStrategy (P1-1).
 	personal, err := mgr.CreateAccount(member, CreateAccountRequest{
-		Provider: "openai",
-		Label:    "Bob Personal",
-		Scope:    ScopePersonal,
-		APIKey:   "test-fixture-bob-1111",
-		Models:   []string{"gpt-4o"},
-		Priority: 10,
+		Provider:         "openai",
+		Label:            "Bob Personal",
+		AuthType:         AuthTypeOAuth2,
+		Scope:            ScopePersonal,
+		OAuthAccessToken: "test-fixture-bob-1111",
+		Models:           []string{"gpt-4o"},
+		Priority:         10,
 	})
 	if err != nil {
 		t.Fatalf("member create personal: %v", err)
@@ -672,11 +681,12 @@ func TestSecurityP03_And_P11_WorkspacePoolRBACPriorityModelsAndStrategy(t *testi
 
 	// 6. Demoted admin CANNOT mutate workspace_pool account they previously created.
 	wsAcct, err := mgr.CreateAccount(admin, CreateAccountRequest{
-		Provider: "openai",
-		Label:    "Admin Shared",
-		Scope:    ScopeWorkspacePool,
-		APIKey:   "test-fixture-admin-2222",
-		Models:   []string{"gpt-4o"},
+		Provider:         "openai",
+		Label:            "Admin Shared",
+		AuthType:         AuthTypeOAuth2,
+		Scope:            ScopeWorkspacePool,
+		OAuthAccessToken: "test-fixture-admin-2222",
+		Models:           []string{"gpt-4o"},
 	})
 	if err != nil {
 		t.Fatalf("admin create workspace_pool: %v", err)
@@ -696,14 +706,14 @@ func TestSecurityP14_RefreshModelsRBACAndGeminiHeader(t *testing.T) {
 	t.Cleanup(func() { allowInsecureLoopbackForTest.Store(false) })
 
 	var sawQueryKey atomic.Bool
-	var sawHeaderKey atomic.Value
+	var sawAuthHeader atomic.Value
 	var hits atomic.Int32
 	mockGemini := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
 		if r.URL.Query().Get("key") != "" {
 			sawQueryKey.Store(true)
 		}
-		sawHeaderKey.Store(r.Header.Get("x-goog-api-key"))
+		sawAuthHeader.Store(r.Header.Get("Authorization"))
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"models":[{"name":"models/gemini-2.5-pro"},{"name":"models/*"}]}`))
 	}))
@@ -714,16 +724,17 @@ func TestSecurityP14_RefreshModelsRBACAndGeminiHeader(t *testing.T) {
 		t.Fatalf("NewManager: %v", err)
 	}
 	mgr.refreshClient = mockGemini.Client()
+	mgr.providerBaseOverrides = map[string]string{"google": mockGemini.URL}
 	admin := Caller{WorkspaceID: "ws-ref", UserID: "admin", IsAdmin: true}
 	member := Caller{WorkspaceID: "ws-ref", UserID: "bob", IsAdmin: false}
 
 	wsAcct, err := mgr.CreateAccount(admin, CreateAccountRequest{
-		Provider: "google",
-		Label:    "Shared Gemini",
-		Scope:    ScopeWorkspacePool,
-		APIKey:   "test-fixture-gemini-secret",
-		BaseURL:  mockGemini.URL,
-		Models:   []string{"gemini-2.5-flash"},
+		Provider:         "google",
+		Label:            "Shared Gemini",
+		AuthType:         AuthTypeOAuth2,
+		Scope:            ScopeWorkspacePool,
+		OAuthAccessToken: "test-fixture-gemini-secret",
+		Models:           []string{"gemini-2.5-flash"},
 	})
 	if err != nil {
 		t.Fatalf("CreateAccount: %v", err)
@@ -737,7 +748,7 @@ func TestSecurityP14_RefreshModelsRBACAndGeminiHeader(t *testing.T) {
 		t.Fatalf("P1-4: non-admin RefreshModels probed workspace_pool account (%d hits)", hits.Load())
 	}
 
-	// Admin RefreshModels probes using x-goog-api-key header (NEVER ?key=) and filters "*".
+	// Admin RefreshModels probes using Authorization Bearer header (NEVER ?key=) and filters "*".
 	if _, err := mgr.RefreshModels(context.Background(), admin); err != nil {
 		t.Fatalf("admin RefreshModels: %v", err)
 	}
@@ -745,10 +756,10 @@ func TestSecurityP14_RefreshModelsRBACAndGeminiHeader(t *testing.T) {
 		t.Fatalf("expected 1 probe from admin RefreshModels, got %d", hits.Load())
 	}
 	if sawQueryKey.Load() {
-		t.Fatalf("P1-4: Gemini API key leaked in URL query string ?key=")
+		t.Fatalf("P1-4: Gemini OAuth credential leaked in URL query string ?key=")
 	}
-	if got, _ := sawHeaderKey.Load().(string); got != "test-fixture-gemini-secret" {
-		t.Fatalf("expected x-goog-api-key header, got %q", got)
+	if got, _ := sawAuthHeader.Load().(string); got != "Bearer test-fixture-gemini-secret" {
+		t.Fatalf("expected Authorization Bearer header, got %q", got)
 	}
 	view, _ := mgr.GetAccount(admin, wsAcct.ID)
 	for _, m := range view.Models {

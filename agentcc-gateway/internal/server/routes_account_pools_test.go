@@ -47,15 +47,18 @@ func TestAccountPoolRoutesAuthAndLifecycle(t *testing.T) {
 		return w
 	}
 
-	// 2. POST /v1/account-pools
-	rawKey := "sk-" + "test-fixture-pool-9f2a"
+	// 2. POST /v1/account-pools (OAuth-only; api_key must be rejected with 400)
+	if badW := doAuth(http.MethodPost, "/v1/account-pools", `{"provider":"openai","auth_type":"api_key","scope":"personal","api_key":"sk-bad-1234"}`); badW.Code != http.StatusBadRequest || !strings.Contains(badW.Body.String(), "oauth_only_required") {
+		t.Fatalf("POST api_key = %d, want 400 oauth_only_required; body=%s", badW.Code, badW.Body.String())
+	}
+	rawToken := "oa-" + "test-fixture-pool-9f2a"
 	w := doAuth(http.MethodPost, "/v1/account-pools", `{
-		"provider":"openai",
-		"label":"Test Pooled OpenAI",
-		"auth_type":"api_key",
+		"provider":"xai",
+		"label":"Test Pooled xAI",
+		"auth_type":"oauth2",
 		"scope":"personal",
-		"api_key":"`+rawKey+`",
-		"models":["gpt-4o-pooled-test"],
+		"oauth_access_token":"`+rawToken+`",
+		"models":["grok-pooled-test"],
 		"priority":1,
 		"weight":2,
 		"daily_token_cap":500000,
@@ -65,8 +68,8 @@ func TestAccountPoolRoutesAuthAndLifecycle(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("POST /v1/account-pools = %d; body=%s", w.Code, w.Body.String())
 	}
-	if strings.Contains(w.Body.String(), rawKey) {
-		t.Fatalf("POST response leaked plaintext api_key")
+	if strings.Contains(w.Body.String(), rawToken) {
+		t.Fatalf("POST response leaked plaintext oauth_access_token")
 	}
 	var created struct {
 		ID             string `json:"id"`
@@ -76,8 +79,8 @@ func TestAccountPoolRoutesAuthAndLifecycle(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil || created.ID == "" {
 		t.Fatalf("invalid create response: %s", w.Body.String())
 	}
-	if created.KeyFingerprint != "sk-...9f2a" {
-		t.Fatalf("fingerprint = %q, want sk-...9f2a", created.KeyFingerprint)
+	if created.KeyFingerprint != "oa-...9f2a" {
+		t.Fatalf("fingerprint = %q, want oa-...9f2a", created.KeyFingerprint)
 	}
 
 	// 3. GET /v1/account-pools
@@ -93,18 +96,18 @@ func TestAccountPoolRoutesAuthAndLifecycle(t *testing.T) {
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("non-admin promote PATCH /v1/account-pools/{id} = %d, want 403; body=%s", w.Code, w.Body.String())
 	}
-	w = doAuth(http.MethodPatch, "/v1/account-pools/"+created.ID, `{"label":"Test Pooled OpenAI Updated","strategy":"round_robin"}`)
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"Test Pooled OpenAI Updated"`) {
+	w = doAuth(http.MethodPatch, "/v1/account-pools/"+created.ID, `{"label":"Test Pooled xAI Updated","strategy":"round_robin"}`)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"Test Pooled xAI Updated"`) {
 		t.Fatalf("PATCH /v1/account-pools/{id} = %d; body=%s", w.Code, w.Body.String())
 	}
 
 	// 5. GET /v1/account-pools/models and GET /v1/models both expose pooled model
 	w = doAuth(http.MethodGet, "/v1/account-pools/models", "")
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "gpt-4o-pooled-test") {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "grok-pooled-test") {
 		t.Fatalf("GET /v1/account-pools/models = %d; body=%s", w.Code, w.Body.String())
 	}
 	w = doAuth(http.MethodGet, "/v1/models", "")
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "gpt-4o-pooled-test") {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "grok-pooled-test") {
 		t.Fatalf("GET /v1/models did not include pooled model: %d; body=%s", w.Code, w.Body.String())
 	}
 

@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 )
@@ -224,6 +225,59 @@ func (v *Vault) Decrypt(workspaceID, accountID, encoded string) (CredentialMater
 	return mat, nil
 }
 
+// EncryptRaw seals arbitrary sensitive plaintext bytes with AES-256-GCM bound to workspaceID and objectID via AAD.
+func (v *Vault) EncryptRaw(workspaceID, objectID string, plaintext []byte) (string, error) {
+	if workspaceID == "" || objectID == "" {
+		return "", fmt.Errorf("%w: workspace_id and object_id required for encryption", ErrInvalidInput)
+	}
+	kek := v.deriveWorkspaceKey(workspaceID)
+	defer ZeroBytes(kek[:])
+
+	block, err := aes.NewCipher(kek[:])
+	if err != nil {
+		return "", fmt.Errorf("initializing aes cipher: %w", err)
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", fmt.Errorf("initializing gcm: %w", err)
+	}
+	nonce := make([]byte, gcmNonceSize)
+	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
+		return "", fmt.Errorf("generating nonce: %w", err)
+	}
+	sealed := gcm.Seal(nonce, nonce, plaintext, aadFor(workspaceID, objectID))
+	return vaultVersionPrefix + base64.StdEncoding.EncodeToString(sealed), nil
+}
+
+// DecryptRaw opens a Vault-sealed AES-256-GCM payload verifying workspaceID and objectID AAD.
+func (v *Vault) DecryptRaw(workspaceID, objectID, encoded string) ([]byte, error) {
+	if workspaceID == "" || objectID == "" || !strings.HasPrefix(encoded, vaultVersionPrefix) {
+		return nil, ErrVaultTampered
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(encoded, vaultVersionPrefix))
+	if err != nil || len(raw) < gcmNonceSize+16 {
+		return nil, ErrVaultTampered
+	}
+	kek := v.deriveWorkspaceKey(workspaceID)
+	defer ZeroBytes(kek[:])
+
+	block, err := aes.NewCipher(kek[:])
+	if err != nil {
+		return nil, ErrVaultTampered
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, ErrVaultTampered
+	}
+	nonce := raw[:gcmNonceSize]
+	ciphertext := raw[gcmNonceSize:]
+	plaintext, err := gcm.Open(nil, nonce, ciphertext, aadFor(workspaceID, objectID))
+	if err != nil {
+		return nil, ErrVaultTampered
+	}
+	return plaintext, nil
+}
+
 // MaskSecret returns a safe non-reversible masked fingerprint (e.g. "sk-...9f2a").
 // It never exposes full secrets, even for short keys.
 func MaskSecret(secret string) string {
@@ -252,6 +306,30 @@ func ZeroBytes(b []byte) {
 	}
 }
 
+// StoredOAuthClientConfig is the persisted form of a workspace OAuth app registration.
+// ClientSecret is NEVER stored in plaintext; it lives only in Vault-encrypted Ciphertext.
+type StoredOAuthClientConfig struct {
+	Provider        string    `json:"provider"`
+	ClientID        string    `json:"client_id"`
+	HasClientSecret bool      `json:"has_client_secret"`
+	Ciphertext      string    `json:"ciphertext,omitempty"`
+	RedirectURI     string    `json:"redirect_uri,omitempty"`
+	AuthURL         string    `json:"auth_url,omitempty"`
+	TokenURL        string    `json:"token_url,omitempty"`
+	Scopes          []string  `json:"scopes,omitempty"`
+	UpdatedAt       time.Time `json:"updated_at"`
+}
+
+// StoredPendingOAuth is the persisted envelope for a pending OAuth2 PKCE state.
+// Sensitive fields (CodeVerifier, ClientSecret) are sealed inside Ciphertext by Vault.
+type StoredPendingOAuth struct {
+	State       string    `json:"state"`
+	WorkspaceID string    `json:"workspace_id"`
+	OwnerUserID string    `json:"owner_user_id"`
+	Ciphertext  string    `json:"ciphertext"`
+	ExpiresAt   time.Time `json:"expires_at"`
+}
+
 // Store persists encrypted Account records.
 type Store interface {
 	List(workspaceID string) []*Account
@@ -261,24 +339,59 @@ type Store interface {
 	Delete(id string) bool
 }
 
+// PolicyStore persists workspace PoolPolicy settings across restarts and replicas.
+type PolicyStore interface {
+	GetPolicy(workspaceID string) (PoolPolicy, bool)
+	PutPolicy(workspaceID string, policy PoolPolicy) error
+	ListPolicies() map[string]PoolPolicy
+}
+
+// OAuthConfigStore persists workspace OAuth client app configs across restarts and replicas.
+type OAuthConfigStore interface {
+	GetOAuthClientConfig(workspaceID, provider string) (StoredOAuthClientConfig, bool)
+	PutOAuthClientConfig(workspaceID string, cfg StoredOAuthClientConfig) error
+	ListOAuthClientConfigs(workspaceID string) []StoredOAuthClientConfig
+}
+
+// PendingOAuthStore persists owner-bound, single-use, TTL-scoped pending OAuth PKCE states.
+type PendingOAuthStore interface {
+	PutPending(entry StoredPendingOAuth) error
+	// ConsumePendingOwned atomically verifies workspaceID and ownerUserID, deletes the entry,
+	// and returns it. Returns (entry, true, nil) on match; returns ErrForbidden without
+	// deleting if another caller tries to consume someone else's state; returns (zero, false, nil)
+	// if missing or expired.
+	ConsumePendingOwned(state, workspaceID, ownerUserID string, now time.Time) (StoredPendingOAuth, bool, error)
+	CountPending(workspaceID, ownerUserID string, now time.Time) (global, ws, user int)
+	SweepExpiredPending(now time.Time) int
+}
+
 // FileStore is a thread-safe, JSON-atomic persistent store backed by disk (or in-memory when path == "").
 type FileStore struct {
-	mu       sync.RWMutex
-	path     string
-	accounts map[string]*Account
+	mu                 sync.RWMutex
+	path               string
+	accounts           map[string]*Account
+	policies           map[string]PoolPolicy
+	oauthClientConfigs map[string]map[string]StoredOAuthClientConfig
+	pendingOAuth       map[string]StoredPendingOAuth
 }
 
 type persistedState struct {
-	Version  int        `json:"version"`
-	Accounts []*Account `json:"accounts"`
+	Version            int                                           `json:"version"`
+	Accounts           []*Account                                    `json:"accounts"`
+	Policies           map[string]PoolPolicy                         `json:"policies,omitempty"`
+	OAuthClientConfigs map[string]map[string]StoredOAuthClientConfig `json:"oauth_client_configs,omitempty"`
+	PendingOAuth       map[string]StoredPendingOAuth                 `json:"pending_oauth,omitempty"`
 }
 
 // NewFileStore opens or initializes an atomic JSON store at path.
 // If path is empty, operates as an in-memory store.
 func NewFileStore(path string) (*FileStore, error) {
 	fs := &FileStore{
-		path:     strings.TrimSpace(path),
-		accounts: make(map[string]*Account),
+		path:               strings.TrimSpace(path),
+		accounts:           make(map[string]*Account),
+		policies:           make(map[string]PoolPolicy),
+		oauthClientConfigs: make(map[string]map[string]StoredOAuthClientConfig),
+		pendingOAuth:       make(map[string]StoredPendingOAuth),
 	}
 	if fs.path != "" {
 		if err := fs.load(); err != nil {
@@ -286,6 +399,11 @@ func NewFileStore(path string) (*FileStore, error) {
 		}
 	}
 	return fs, nil
+}
+
+// IsDurable reports whether FileStore persists to a file path on disk.
+func (s *FileStore) IsDurable() bool {
+	return s != nil && s.path != ""
 }
 
 func (s *FileStore) load() error {
@@ -308,6 +426,31 @@ func (s *FileStore) load() error {
 			s.accounts[a.ID] = cloneAccount(a)
 		}
 	}
+	for ws, pol := range st.Policies {
+		if ws != "" {
+			s.policies[ws] = pol
+		}
+	}
+	for ws, byProv := range st.OAuthClientConfigs {
+		if ws == "" || len(byProv) == 0 {
+			continue
+		}
+		cp := make(map[string]StoredOAuthClientConfig, len(byProv))
+		for prov, cfg := range byProv {
+			if prov != "" {
+				cp[prov] = cloneOAuthClientConfig(cfg)
+			}
+		}
+		if len(cp) > 0 {
+			s.oauthClientConfigs[ws] = cp
+		}
+	}
+	now := time.Now()
+	for state, entry := range st.PendingOAuth {
+		if state != "" && now.Before(entry.ExpiresAt) {
+			s.pendingOAuth[state] = entry
+		}
+	}
 	return nil
 }
 
@@ -325,9 +468,44 @@ func (s *FileStore) persistLocked() error {
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
 
+	var policies map[string]PoolPolicy
+	if len(s.policies) > 0 {
+		policies = make(map[string]PoolPolicy, len(s.policies))
+		for ws, pol := range s.policies {
+			policies[ws] = pol
+		}
+	}
+	var oauthCfgs map[string]map[string]StoredOAuthClientConfig
+	if len(s.oauthClientConfigs) > 0 {
+		oauthCfgs = make(map[string]map[string]StoredOAuthClientConfig, len(s.oauthClientConfigs))
+		for ws, byProv := range s.oauthClientConfigs {
+			if len(byProv) == 0 {
+				continue
+			}
+			cp := make(map[string]StoredOAuthClientConfig, len(byProv))
+			for prov, cfg := range byProv {
+				cp[prov] = cloneOAuthClientConfig(cfg)
+			}
+			oauthCfgs[ws] = cp
+		}
+	}
+	var pending map[string]StoredPendingOAuth
+	now := time.Now()
+	for state, entry := range s.pendingOAuth {
+		if now.Before(entry.ExpiresAt) {
+			if pending == nil {
+				pending = make(map[string]StoredPendingOAuth)
+			}
+			pending[state] = entry
+		}
+	}
+
 	payload, err := json.MarshalIndent(persistedState{
-		Version:  1,
-		Accounts: list,
+		Version:            2,
+		Accounts:           list,
+		Policies:           policies,
+		OAuthClientConfigs: oauthCfgs,
+		PendingOAuth:       pending,
 	}, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encoding account pool store: %w", err)
@@ -483,6 +661,185 @@ func (s *FileStore) DeleteDurable(id string) (bool, error) {
 	return true, nil
 }
 
+// GetPolicy returns a persisted workspace PoolPolicy if present.
+func (s *FileStore) GetPolicy(workspaceID string) (PoolPolicy, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	p, ok := s.policies[workspaceID]
+	return p, ok
+}
+
+// PutPolicy atomically persists a workspace PoolPolicy to disk.
+func (s *FileStore) PutPolicy(workspaceID string, policy PoolPolicy) error {
+	if workspaceID == "" {
+		return ErrInvalidInput
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	prev, existed := s.policies[workspaceID]
+	s.policies[workspaceID] = policy
+	if err := s.persistLocked(); err != nil {
+		if existed {
+			s.policies[workspaceID] = prev
+		} else {
+			delete(s.policies, workspaceID)
+		}
+		return err
+	}
+	return nil
+}
+
+// ListPolicies returns a copy of all persisted workspace policies.
+func (s *FileStore) ListPolicies() map[string]PoolPolicy {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make(map[string]PoolPolicy, len(s.policies))
+	for ws, p := range s.policies {
+		out[ws] = p
+	}
+	return out
+}
+
+// GetOAuthClientConfig returns a persisted workspace OAuth client registration if present.
+func (s *FileStore) GetOAuthClientConfig(workspaceID, provider string) (StoredOAuthClientConfig, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	byProv := s.oauthClientConfigs[workspaceID]
+	if byProv == nil {
+		return StoredOAuthClientConfig{}, false
+	}
+	cfg, ok := byProv[provider]
+	if !ok {
+		return StoredOAuthClientConfig{}, false
+	}
+	return cloneOAuthClientConfig(cfg), true
+}
+
+// PutOAuthClientConfig atomically persists a workspace OAuth client registration to disk.
+func (s *FileStore) PutOAuthClientConfig(workspaceID string, cfg StoredOAuthClientConfig) error {
+	if workspaceID == "" || cfg.Provider == "" {
+		return ErrInvalidInput
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.oauthClientConfigs[workspaceID] == nil {
+		s.oauthClientConfigs[workspaceID] = make(map[string]StoredOAuthClientConfig)
+	}
+	prev, existed := s.oauthClientConfigs[workspaceID][cfg.Provider]
+	s.oauthClientConfigs[workspaceID][cfg.Provider] = cloneOAuthClientConfig(cfg)
+	if err := s.persistLocked(); err != nil {
+		if existed {
+			s.oauthClientConfigs[workspaceID][cfg.Provider] = prev
+		} else {
+			delete(s.oauthClientConfigs[workspaceID], cfg.Provider)
+		}
+		return err
+	}
+	return nil
+}
+
+// ListOAuthClientConfigs returns all persisted OAuth client registrations for workspaceID.
+func (s *FileStore) ListOAuthClientConfigs(workspaceID string) []StoredOAuthClientConfig {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	byProv := s.oauthClientConfigs[workspaceID]
+	out := make([]StoredOAuthClientConfig, 0, len(byProv))
+	for _, cfg := range byProv {
+		out = append(out, cloneOAuthClientConfig(cfg))
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Provider < out[j].Provider })
+	return out
+}
+
+// PutPending atomically persists an encrypted pending OAuth PKCE state.
+func (s *FileStore) PutPending(entry StoredPendingOAuth) error {
+	if entry.State == "" {
+		return ErrInvalidInput
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	prev, existed := s.pendingOAuth[entry.State]
+	s.pendingOAuth[entry.State] = entry
+	if err := s.persistLocked(); err != nil {
+		if existed {
+			s.pendingOAuth[entry.State] = prev
+		} else {
+			delete(s.pendingOAuth, entry.State)
+		}
+		return err
+	}
+	return nil
+}
+
+// ConsumePendingOwned verifies workspace & owner identity, deletes state single-use, and persists.
+func (s *FileStore) ConsumePendingOwned(state, workspaceID, ownerUserID string, now time.Time) (StoredPendingOAuth, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k, v := range s.pendingOAuth {
+		if now.After(v.ExpiresAt) {
+			delete(s.pendingOAuth, k)
+		}
+	}
+	entry, ok := s.pendingOAuth[state]
+	if !ok {
+		return StoredPendingOAuth{}, false, nil
+	}
+	if entry.WorkspaceID != workspaceID || (entry.OwnerUserID != "" && entry.OwnerUserID != ownerUserID) {
+		return StoredPendingOAuth{}, false, ErrForbidden
+	}
+	delete(s.pendingOAuth, state)
+	if err := s.persistLocked(); err != nil {
+		s.pendingOAuth[state] = entry
+		return StoredPendingOAuth{}, false, err
+	}
+	return entry, true, nil
+}
+
+// CountPending returns active non-expired pending state counts (global, workspace, user).
+func (s *FileStore) CountPending(workspaceID, ownerUserID string, now time.Time) (global, ws, user int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k, v := range s.pendingOAuth {
+		if now.After(v.ExpiresAt) {
+			delete(s.pendingOAuth, k)
+			continue
+		}
+		global++
+		if v.WorkspaceID == workspaceID {
+			ws++
+			if ownerUserID != "" && v.OwnerUserID == ownerUserID {
+				user++
+			}
+		}
+	}
+	return global, ws, user
+}
+
+// SweepExpiredPending evicts expired pending OAuth states and persists if any were removed.
+func (s *FileStore) SweepExpiredPending(now time.Time) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	evicted := 0
+	for k, v := range s.pendingOAuth {
+		if now.After(v.ExpiresAt) {
+			delete(s.pendingOAuth, k)
+			evicted++
+		}
+	}
+	if evicted > 0 {
+		_ = s.persistLocked()
+	}
+	return evicted
+}
+
+func cloneOAuthClientConfig(c StoredOAuthClientConfig) StoredOAuthClientConfig {
+	cp := c
+	if c.Scopes != nil {
+		cp.Scopes = append([]string(nil), c.Scopes...)
+	}
+	return cp
+}
+
 func cloneAccount(a *Account) *Account {
 	if a == nil {
 		return nil
@@ -497,6 +854,10 @@ func cloneAccount(a *Account) *Account {
 	if a.TokenExpiresAt != nil {
 		t := *a.TokenExpiresAt
 		cp.TokenExpiresAt = &t
+	}
+	if a.LastModelsSyncAt != nil {
+		t := *a.LastModelsSyncAt
+		cp.LastModelsSyncAt = &t
 	}
 	return &cp
 }

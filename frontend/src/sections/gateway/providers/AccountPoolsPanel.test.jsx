@@ -320,4 +320,76 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
     expect(byokLink).toHaveTextContent("Providers (BYOK) →");
     expect(byokLink).toHaveAttribute("href", "/dashboard/gateway/providers");
   });
+
+  it("renders Paused/Capped status badges accurately, supports Pause/Resume toggle, hides raw UUIDs, and filters legacy api_key rows", async () => {
+    api.get.mockImplementation((url) =>
+      Promise.resolve({
+        data: url.endsWith("/models")
+          ? { models: [] }
+          : {
+              accounts: [
+                {
+                  id: "p1",
+                  provider: "anthropic",
+                  label: "Paused Claude",
+                  auth_type: "oauth2",
+                  scope: "workspace_pool",
+                  status: "paused",
+                  paused: true,
+                  owner_user_id: "019d7001-3330-7501-a1f1-raw-uuid-secret",
+                  quota: { headroom_pct: 100, utilization_pct: 0 },
+                },
+                {
+                  id: "c1",
+                  provider: "google",
+                  label: "Capped Gemini",
+                  auth_type: "oauth2",
+                  scope: "personal",
+                  status: "capped",
+                  paused: false,
+                  owner_user_id: "u-cap-raw-id",
+                  daily_token_cap: 10000,
+                  quota: { headroom_pct: 0, utilization_pct: 100 },
+                },
+                {
+                  id: "legacy-key",
+                  provider: "openai",
+                  label: "Legacy API Key Should Hide",
+                  auth_type: "api_key",
+                  scope: "workspace_pool",
+                  status: "active",
+                  quota: { headroom_pct: 100, utilization_pct: 0 },
+                },
+              ],
+              policy: { strategy: "cache_sticky_balanced", fallback_to_byok: true },
+              health: { total_accounts: 2 },
+            },
+      }),
+    );
+    api.patch.mockResolvedValue({ data: {} });
+
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <ThemeProvider theme={faTestTheme("light")}>
+          <AccountPoolsPanel canEdit />
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("Paused Claude")).toBeInTheDocument();
+    expect(screen.getByTestId("pool-health-badge-p1")).toHaveTextContent("Paused");
+    expect(screen.getByTestId("pool-health-badge-c1")).toHaveTextContent("Capped");
+    expect(screen.queryByText("Legacy API Key Should Hide")).toBeNull();
+    expect(screen.queryByText("019d7001-3330-7501-a1f1-raw-uuid-secret")).toBeNull();
+    expect(screen.getByText("No limit set")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByTestId("pool-pause-toggle-p1"));
+    expect(api.patch).toHaveBeenCalledWith(
+      "/agentcc/account-pools/p1",
+      { paused: false },
+      expect.anything(),
+    );
+  });
 });
