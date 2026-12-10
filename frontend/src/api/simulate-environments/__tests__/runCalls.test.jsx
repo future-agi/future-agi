@@ -807,6 +807,21 @@ describe("mapCallRow outcome reason", () => {
     ).toBe("actors are switched off");
     expect(mapCallRow({ id: "b" }).outcomeReason).toBeNull();
   });
+
+  it("maps check_broken to the grading domain with the backend copy and no simulator copy", () => {
+    const reason =
+      "This scenario can't be graded: missing column. Fix the scenario's sub-goals.";
+    const mapped = mapCallRow({
+      id: "broken-1",
+      failure_domain: "grading",
+      failure_code: "check_broken",
+      outcome_reason: reason,
+    });
+    expect(mapped.failureDomain).toBe("grading");
+    expect(mapped.failureCode).toBe("check_broken");
+    expect(mapped.outcomeReason).toBe(reason);
+    expect(mapped.outcomeReason.toLowerCase()).not.toContain("simulator");
+  });
 });
 
 describe("toScenarioRows", () => {

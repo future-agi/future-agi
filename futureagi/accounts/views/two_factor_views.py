@@ -4,14 +4,18 @@ import structlog
 from django.core.cache import cache
 from django.core.exceptions import ObjectDoesNotExist
 from django.utils import timezone
-from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.permissions import AllowAny, BasePermission, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
 from webauthn.helpers import base64url_to_bytes
 
 from accounts.models.user import User
-from accounts.permissions import RequiresIndependentAuth, RequiresPersonalSignIn
+from accounts.permissions import (
+    RequiresIndependentAuth,
+    RequiresPersonalSignIn,
+    RequiresUserSignIn,
+)
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     AccountsEmptyRequestSerializer,
@@ -134,6 +138,7 @@ class TOTPSetupView(APIView):
         IsAuthenticated,
         RequiresIndependentAuth,
         RequiresPersonalSignIn,
+        RequiresUserSignIn,
     ]
     throttle_classes = [TOTPRateThrottle]
     _gm = GeneralMethods()
@@ -174,6 +179,7 @@ class TOTPConfirmView(APIView):
         IsAuthenticated,
         RequiresIndependentAuth,
         RequiresPersonalSignIn,
+        RequiresUserSignIn,
     ]
     throttle_classes = [TOTPRateThrottle]
     _gm = GeneralMethods()
@@ -206,6 +212,7 @@ class TOTPDisableView(APIView):
         IsAuthenticated,
         RequiresIndependentAuth,
         RequiresPersonalSignIn,
+        RequiresUserSignIn,
     ]
     _gm = GeneralMethods()
 
@@ -441,6 +448,7 @@ class RecoveryCodesRegenerateView(APIView):
         IsAuthenticated,
         RequiresIndependentAuth,
         RequiresPersonalSignIn,
+        RequiresUserSignIn,
     ]
     _gm = GeneralMethods()
 
@@ -499,6 +507,13 @@ class OrgTwoFactorPolicyView(APIView):
 
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
+
+    def get_permissions(self):
+        permission_classes: list[type[BasePermission]] = [IsAuthenticated]
+        if self.request.method == "PUT":
+            # Changing the policy needs the admin's own sign-in.
+            permission_classes.append(RequiresUserSignIn)
+        return [permission() for permission in permission_classes]
 
     @validated_request(
         responses={
