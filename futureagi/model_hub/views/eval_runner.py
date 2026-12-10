@@ -24,6 +24,7 @@ from agentic_eval.core.utils.functions import detect_input_type, is_uuid
 from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from agentic_eval.core_evals.fi_evals.grounded.similarity import *  # noqa: F403
+from agentic_eval.core_evals.fi_utils.exceptions import EvalConfigError
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     InvalidCustomModelKeyError,
     LiteLLMModelManager,
@@ -99,13 +100,30 @@ from tfc.utils.api_contracts import validated_request
 from tfc.utils.error_codes import (
     get_error_for_api_status,
     get_error_message,
-    get_specific_error_message,
     get_usage_error_code,
 )
 from tfc.utils.functions import get_eval_stats
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.safe_traceback import sanitized_exception_traceback
 
 logger = structlog.get_logger(__name__)
+
+
+def _failed_row_reason(error):
+    """The reason a failed run records for its cells, never the judge's text.
+
+    An input-too-large refusal and the refusal to grade an error cell keep the
+    backend's own text; anything else gets the shared fixed reason.
+    """
+    # evals.py imports this module, so the helper is imported when it is used.
+    from model_hub.views.utils.evals import failed_evaluation_reason
+
+    refusal = input_too_large_refusal(error)
+    if refusal is not None:
+        return str(refusal)
+    if str(error) == get_error_message("EVALUATION_NOT_FOR_ERROR_CELL"):
+        return str(error)
+    return failed_evaluation_reason(error)
 
 
 def _log_provider_override(template_provider, credential_provider):
@@ -1713,13 +1731,20 @@ class EvaluationRunner:
             elif str(e).startswith("No input received") or str(e) == get_error_message(
                 "EVALUATION_NOT_FOR_ERROR_CELL"
             ):
-                logger.warning(f"Error in evaluation of row: {str(e)}")
+                logger.warning(
+                    "Error in evaluation of row", error_type=type(e).__name__
+                )
             else:
-                logger.exception(f"Error in evaluation of row: {str(e)}")
-                traceback.print_exc()
+                # The judge's text can quote a provider's reply: log the class
+                # and frames only.
+                logger.error(
+                    "Error in evaluation of row",
+                    error_type=type(e).__name__,
+                    exception_traceback=sanitized_exception_traceback(e),
+                )
 
             # Use the centralized error handling function
-            error_message = get_specific_error_message(e)
+            error_message = _failed_row_reason(e)
 
             response, status, value = self._handle_error(error_message)
 
@@ -2567,16 +2592,16 @@ class EvaluationRunner:
                 # Raise if mapped key has no row value.
                 if key not in required_field:
                     if not _has_valid_mapping(mapping_config, row.dataset_id):
-                        raise ValueError(
+                        raise EvalConfigError(
                             f"Invalid mapping for '{key}'. Please check your input mapping."
                         )
-                    raise ValueError(
+                    raise EvalConfigError(
                         f"No input received for '{key}'. Please check your input."
                     )
                 # Map back from key to row value via the ordered lists.
                 value = mapping[required_field.index(key)]
                 if is_empty_value(value):
-                    raise ValueError(
+                    raise EvalConfigError(
                         f"No input received for '{key}'. Please check your input."
                     )
 
@@ -3383,7 +3408,11 @@ class EvaluationRunner:
                     future.result()
                     success += 1
                 except Exception as e:
-                    logger.exception(f"Error processing row: {str(e)}")
+                    logger.error(
+                        "eval_row_future_failed",
+                        error_type=type(e).__name__,
+                        exception_traceback=sanitized_exception_traceback(e),
+                    )
                     fail += 1
                     if _cancel_requested:
                         # User stopped this eval — leave the "Evaluation
@@ -3395,7 +3424,7 @@ class EvaluationRunner:
                     # experiment completion.
                     row = future_to_row[future]
                     try:
-                        error_msg = str(e)[:500]
+                        error_msg = _failed_row_reason(e)
                         error_value = {
                             "error": error_msg,
                             "debug_info": (
@@ -3479,7 +3508,12 @@ class EvaluationRunner:
             response, status, value = self._process_eval_result(row, mappings)
             self._create_cell(dataset, column, row, response, value, status)
         except Exception as e:
-            logger.error(f"Error processing row {row.id}: {str(e)}")
+            logger.error(
+                "eval_row_processing_failed",
+                row_id=str(row.id),
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
             raise e
         finally:
             close_old_connections()
@@ -3675,8 +3709,11 @@ class EvaluationRunner:
                     f"Eval Metric Status Updated {self.user_eval_metric.id} ----------"
                 )
         except Exception as e:
-            # traceback.print_exc()
-            logger.exception("Exception in run_prompt")
+            logger.error(
+                "Exception in run_prompt",
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
             self.user_eval_metric.status = StatusType.ERROR.value
             UserEvalMetric.objects.filter(id=self.user_eval_metric_id).update(
                 status=StatusType.ERROR.value
@@ -3686,9 +3723,7 @@ class EvaluationRunner:
             # the runner crashes before per-row error handlers get a chance.
             from model_hub.utils.eval_cell_status import mark_eval_cells_stopped
 
-            mark_eval_cells_stopped(
-                self.user_eval_metric, reason=str(e)[:500] or "Evaluation failed"
-            )
+            mark_eval_cells_stopped(self.user_eval_metric, reason=_failed_row_reason(e))
             logger.info(
                 f"USER EVAL METRIC ERROR UPDATED self.user_eval_metric {self.user_eval_metric.id} ----------"
             )

@@ -18,6 +18,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from ee.usage.schemas.events import CheckResult
+from model_hub.views.utils.evals import EVALUATION_FAILED_REASON
 from sdk.tests import test_evaluations as evaluation_fixtures
 
 pytestmark = [pytest.mark.django_db, pytest.mark.requires_ee]
@@ -177,7 +178,7 @@ def test_a_grading_error_after_a_refusal_stops_with_both_earlier_entries(
     response = _post(sdk_client, eval_template, ["one", TOO_LARGE, BROKEN])
 
     assert response.status_code == 400, response.data
-    assert response.data["message"] == "Evaluation engine failed"
+    assert response.data["message"] == EVALUATION_FAILED_REASON
     assert response.data["failed_index"] == 2
     first, refused = response.data["completed_results"]
     assert first["reason"] == "graded one"
@@ -192,7 +193,7 @@ def test_a_grading_error_stops_the_batch_with_the_earlier_results(
     response = _post(sdk_client, eval_template, ["one", BROKEN, "three"])
 
     assert response.status_code == 400, response.data
-    assert response.data["message"] == "Evaluation engine failed"
+    assert response.data["message"] == EVALUATION_FAILED_REASON
     assert response.data["failed_index"] == 1
     assert [r["reason"] for r in response.data["completed_results"]] == ["graded one"]
     assert billing.charged == ["one"]

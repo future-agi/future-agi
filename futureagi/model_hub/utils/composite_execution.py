@@ -267,15 +267,23 @@ def _execute_child(
         )
 
     except Exception as e:  # noqa: BLE001
-        from tfc.ee_gates import jev_error_message
+        from evaluations.engine.refusals import input_too_large_refusal
+        from model_hub.views.utils.evals import failed_evaluation_reason
 
-        logger.warning("Child eval %s failed: %s", child_template.name, str(e))
+        # The judge's text can quote a provider's reply: record the fixed
+        # reason and log only the error class.
+        logger.warning(
+            "Child eval %s failed: %s", child_template.name, type(e).__name__
+        )
+        refusal = input_too_large_refusal(e)
         return CompositeChildResult(
             child_id=str(child_template.id),
             child_name=child_template.name,
             order=link.order,
             status="failed",
-            error=jev_error_message(e) or str(e),
+            error=(
+                str(refusal) if refusal is not None else failed_evaluation_reason(e)
+            ),
             weight=weight,
         )
 
