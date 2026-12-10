@@ -4,6 +4,8 @@ from tfc.utils.storage import (
     upload_image_to_s3,
     upload_audio_to_s3,
     download_audio_from_url,
+    names_own_storage,
+    read_own_storage_audio,
 )
 
 ALLOWED_METRICS = {"toxicity", "bias", "privacy", "prompt_injection"}
@@ -177,6 +179,7 @@ def build_mm_messages_for_protect(
     input_type: str,
     input_value: str,
     suffix_style: str = "explanation_assistant",
+    organization_id: object = None,
 ) -> List[Dict]:
     """
     Build standard chat message blocks (same shape you use in llm.py)
@@ -223,7 +226,14 @@ def build_mm_messages_for_protect(
         if isinstance(input_value, str) and input_value.startswith(
             ("http://", "https://")
         ):
-            audio_bytes = download_audio_from_url(input_value)
+            # Audio in the platform's own bucket is read by key for the
+            # caller's organization; any other URL is downloaded with checks.
+            if names_own_storage(input_value):
+                audio_bytes = read_own_storage_audio(input_value, organization_id)
+            else:
+                audio_bytes = download_audio_from_url(
+                    input_value, refuse_own_storage=True
+                )
             b64 = base64.b64encode(audio_bytes).decode("ascii")
             blocks.append(
                 {"type": "input_audio", "input_audio": {"data": b64, "format": "mp3"}}
