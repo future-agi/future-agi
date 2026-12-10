@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import PropTypes from 'prop-types';
 import { Link as RouterLink } from 'react-router-dom';
 import { Box, Button, Link, Stack, Table, TableBody, TableCell, TableHead, TableRow, Typography } from '@mui/material';
@@ -8,17 +9,19 @@ import StatusBadge from 'src/components/status-badge';
 import { paths } from 'src/routes/paths';
 import RuntimePagination, { useRuntimePagination } from './RuntimePagination';
 import { runtimeErrorKind, useSkillComparison, useSkillRuntimeSeries } from 'src/api/skills/runtime';
+import { labelRollbackAvailable } from 'src/api/skills/endpoints';
 import { stackedTableSx } from 'src/sections/skills/components/responsiveTable';
 import { buildSkillTraceLink, runtimeTabUrl } from 'src/sections/skills/utils/traces';
 import { AgentName } from './LoadedByTable';
 import ProjectMenu from './ProjectMenu';
 import { moveTiming } from './MoveStateChip';
 import { RuntimeQueryState, TraceNumber } from './RuntimeParts';
+import RollbackDialog from './RollbackDialog';
 import {
   ADOPTION, AFTER, ALL_AGENTS, BEFORE, BY_AGENT, CANT_OPEN_PROJECT, COPY_FAILED, COPY_LINK, LINK_COPIED,
-  MOVE_CARD_ERROR, MOVE_MARKER, OPEN_CONTEXT, SAME_AGENTS, SAME_AGENTS_NO_MOVED_TO_VERSION, SERIES_TITLE, VERDICT_TEXT, beforeCut, collecting, verdictText,
-  controlLine, deltaText, formatCost, formatCount, formatMs, formatPercent, lowSampleCount, metricPhrase,
-  moveTitle, notMovedText, reviewFailed, rollBackTo, sameAgentsEmpty, sameAgentsLead, soFar,
+  MOVE_CARD_ERROR, MOVE_MARKER, OPEN_CONTEXT, PARTIAL_SCOPE, SAME_AGENTS, SAME_AGENTS_NO_MOVED_TO_VERSION, SERIES_TITLE, VERDICT_TEXT, beforeCut, collecting, verdictText,
+  consequenceText, controlLine, deltaText, formatCost, formatCount, formatMs, formatPercent, lowSampleCount, metricPhrase,
+  moveTitle, notMovedText, partialVerdict, recordedForAllProjects, reviewFailed, rollBackTo, sameAgentsEmpty, sameAgentsLead, soFar,
 } from './runtimeCopy';
 
 // The move card (SKILL-TRACES §7.3, §6.6 endpoint 3, UX-05): what happened
@@ -175,6 +178,13 @@ export function MoveCardBody({ data, subjectKind = 'skill', subjectId, title, on
   const soFarText = !data.complete && data.soFar ? soFar(timing) : null;
   const showDeltas = !isCollecting;
   const worse = data.verdict === 'worse' || data.verdict === 'worse_so_far' || data.primaryAction === 'review_failed';
+  // A live read capped at its first projects proves a regression among them,
+  // but not its absence elsewhere: any other verdict names that scope.
+  const partial = Boolean(data.truncated) && !worse;
+  const verdictLabel = verdictText(data.verdict, data) || VERDICT_TEXT.watching;
+  // The recorded outcome stays on the move even if later traces change the live verdict.
+  const recorded = consequenceText(data.consequence);
+  const offerRollback = (worse || data.consequence?.outcome === 'regressed') && data.fromVersion != null;
   const metric = data.trigger?.metric ?? 'failed_requests';
   const isFailure = metric === 'failed_requests';
   // Use the link and count from the same cohort. A slower p95 or a failed
@@ -195,10 +205,12 @@ export function MoveCardBody({ data, subjectKind = 'skill', subjectId, title, on
         <Typography variant="m3" component="h3">{title || moveTitle({ label: data.label || 'production', fromVersion: data.fromVersion, toVersion: data.toVersion, windowHours: hours })}</Typography>
         {data.beforeCutAt && <Typography variant="s3" color="text.secondary">{beforeCut({ toVersion: data.fromVersion, date: new Date(data.beforeCutAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) })}</Typography>}
         <Stack direction="row" spacing={1} alignItems="center" useFlexGap sx={{ flexWrap: 'wrap' }}>
-          <StatusBadge status={data.verdict} role={worse ? 'warning' : data.verdict === 'better' ? 'success' : 'neutral'} variant="badge" label={verdictText(data.verdict, data) || VERDICT_TEXT.watching} />
+          <StatusBadge status={data.verdict} role={worse ? 'warning' : data.verdict === 'better' ? 'success' : 'neutral'} variant="badge" label={partial ? partialVerdict(verdictLabel) : verdictLabel} />
           {isCollecting && <Typography variant="s3" color="text.secondary" data-line="collecting">{collecting({ ...timing, traces: data.collecting?.tracesSoFar })}</Typography>}
           {soFarText && <Typography variant="s3" color="text.secondary" data-line="so-far">{soFarText}</Typography>}
         </Stack>
+        {partial && <Typography variant="s3" color="text.secondary" data-line="partial-scope">{PARTIAL_SCOPE}</Typography>}
+        {recorded && <Typography variant="s3" color="text.secondary" data-line="consequence">{partial && data.consequence?.outcome !== 'regressed' ? recordedForAllProjects(recorded) : recorded}</Typography>}
       </Stack>
 
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
@@ -207,7 +219,7 @@ export function MoveCardBody({ data, subjectKind = 'skill', subjectId, title, on
         ) : actionLink?.projects?.length > 0 ? (
           <ProjectMenu primary what={actionLabel} link={actionLink} kind={linkKind(metric)} options={actionLink.projects}>{actionLabel}</ProjectMenu>
         ) : null)}
-        {worse && data.fromVersion != null && (
+        {offerRollback && (
           onRollback
             ? <Button variant="outlined" onClick={() => onRollback(data.fromVersion)} sx={{ width: { xs: 1, sm: 'auto' } }}>{rollBackTo(data.fromVersion)}</Button>
             : <Button variant="outlined" component={RouterLink} to={`${detail}?tab=${subjectKind === 'agent_context' ? 'recovery' : 'versions'}`} sx={{ width: { xs: 1, sm: 'auto' } }}>{rollBackTo(data.fromVersion)}</Button>
@@ -291,10 +303,15 @@ MoveCardBody.propTypes = {
 /**
  * The production move card for a skill. `eventId` comes from the URL
  * (`?tab=runtime&move=<event_id>&window=24h`) or from the tab's latest move.
- * `onRollback(version)` opens the existing rollback flow; without it the
- * secondary action goes to the Versions tab.
+ * "Roll back to vN" opens a previewed rollback of this move once the server
+ * serves the rollback route. On an older server, `onRollback(version)` opens
+ * the Versions tab flow instead; without it the action links to that tab.
  */
 export default function ProductionMoveCard({ skillId, eventId, window: moveWindow = '24h', onRollback, projectIds = [] }) {
+  // The move the operator chose to roll back, copied when the dialog opens.
+  // A refetch that brings a newer move never retargets an open dialog.
+  const [rollbackMove, setRollbackMove] = useState(null);
+  const inlineRollback = labelRollbackAvailable();
   const paging = useRuntimePagination([skillId, eventId, moveWindow, projectIds]);
   const query = useSkillComparison(skillId, { eventId, window: moveWindow, projectIds, cursor: paging.cursor });
   const versions = query.data ? [query.data.fromVersionId, query.data.toVersionId].filter(Boolean) : [];
@@ -313,12 +330,15 @@ export default function ProductionMoveCard({ skillId, eventId, window: moveWindo
       ) : query.isError ? (
         <RuntimeQueryState query={query} errorKind={errorKind} errorTitle={MOVE_CARD_ERROR} deniedText={CANT_OPEN_PROJECT} loadingLabel="Loading this move" compact />
       ) : query.data ? (
-        <MoveCardBody data={query.data} subjectId={skillId} onRollback={onRollback}>
+        <MoveCardBody data={query.data} subjectId={skillId} onRollback={inlineRollback ? () => setRollbackMove(query.data) : onRollback}>
 
           {series.data && <MoveSeries series={series.data} movedAt={query.data.movedAt} metric={query.data.trigger?.metric || 'failed_requests'} />}
         </MoveCardBody>
       ) : null}
       <RuntimePagination paging={paging} query={query} />
+      {inlineRollback && rollbackMove?.eventId && (
+        <RollbackDialog key={rollbackMove.eventId} open onClose={() => setRollbackMove(null)} skillId={skillId} move={rollbackMove} />
+      )}
     </Section>
   );
 }

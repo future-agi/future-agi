@@ -199,6 +199,24 @@ export const mapCompare = (value) => ({
     ...(file.to_text !== undefined ? { toText: file.to_text } : {}),
   })),
 });
+// The recorded outcome of one label move; null until the evidence settled it.
+export const mapConsequence = (value) =>
+  value
+    ? {
+        outcome: value.outcome,
+        verdict: value.verdict,
+        windowHours: value.window_hours,
+        windowComplete: value.window_complete,
+        trigger: value.trigger ?? null,
+        evidence: {
+          beforeTraces: value.evidence?.before_traces ?? null,
+          afterTraces: value.evidence?.after_traces ?? null,
+          agents: value.evidence?.agents ?? null,
+          truncated: Boolean(value.evidence?.truncated),
+        },
+        evaluatedAt: value.evaluated_at,
+      }
+    : null;
 export const mapLabelEvent = (value) => ({
   eventId: value.event_id,
   label: value.label,
@@ -208,6 +226,7 @@ export const mapLabelEvent = (value) => ({
   releaseRevision: value.release_revision,
   note: value.note,
   createdAt: value.created_at,
+  consequence: mapConsequence(value.consequence),
 });
 export const mapUsage = (value) => ({
   days: value.days,

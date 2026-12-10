@@ -162,8 +162,9 @@ function DetailContent({ skill, preview }) {
       next.set("tab", value);
       return next;
     });
-  // "Roll back to vN" on the move card opens the existing flow: the Versions tab with
-  // that version in view, where the production label is moved under the usual rules.
+  // The move card rolls back in place when the server serves the rollback route.
+  // On an older server its "Roll back to vN" falls back to this: the Versions tab
+  // with that version in view, where the label is moved under the usual rules.
   // Nothing moves from here.
   const openRollback = (version) =>
     setParams((previous) => {

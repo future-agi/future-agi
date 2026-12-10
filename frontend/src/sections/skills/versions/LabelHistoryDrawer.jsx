@@ -12,7 +12,9 @@ import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 import { fDateTime, relativeTime } from "src/utils/format-time";
 import { usePreviewState } from "src/sections/skills/components/SkillsStatePreview";
 import { isSkillTracesEnabled } from "src/sections/skills/runtime/skillTracesFlag";
-import { HOW_IT_WENT } from "src/sections/skills/runtime/runtimeCopy";
+import { HOW_IT_WENT, consequenceText, rollBackTo } from "src/sections/skills/runtime/runtimeCopy";
+import RollbackDialog from "src/sections/skills/runtime/RollbackDialog";
+import { labelRollbackAvailable } from "src/api/skills/endpoints";
 import { runtimeTabUrl } from "src/sections/skills/utils/traces";
 import useLabelHistoryPage from "./useLabelHistoryPage";
 
@@ -26,6 +28,25 @@ export function howItWentHref(skillId, event) {
   return runtimeTabUrl({ id: skillId, eventId, window: "24h" });
 }
 
+/**
+ * The rows that offer a previewed rollback: a recorded regression of any
+ * watched label (production or protected, such as canary) that is still that
+ * label's newest move on the first page. The preview names the label and
+ * whether it moves now or is sent for review; the server rechecks both.
+ */
+export function rollbackRows(events, page) {
+  if (page !== 1) return new Set();
+  const newest = new Map();
+  events.forEach((event) => {
+    if (!newest.has(event.label)) newest.set(event.label, event);
+  });
+  return new Set(
+    [...newest.values()]
+      .filter((event) => event.eventId && event.fromVersion != null && event.toVersion != null && event.consequence?.outcome === "regressed")
+      .map((event) => event.eventId),
+  );
+}
+
 function HistoryEvents({ skillId, label }) {
   const filterId = useId();
   const [labelFilter, setLabelFilter] = useState(label || "");
@@ -37,6 +58,9 @@ function HistoryEvents({ skillId, label }) {
   const error = preview === "error" || (!preview && history.isError);
   const empty = preview === "empty" || !events.length;
   const runtimeLinks = isSkillTracesEnabled();
+  // The move whose rollback is open, copied when opened so a refetch never retargets it.
+  const [rollbackMove, setRollbackMove] = useState(null);
+  const rollbackable = !preview && labelRollbackAvailable() ? rollbackRows(events, page) : new Set();
 
   return (
     <>
@@ -99,10 +123,26 @@ function HistoryEvents({ skillId, label }) {
                       {event.note}
                     </Typography>
                   )}
+                  {/* Any watched label, production or protected, shows its recorded outcome here. */}
+                  {consequenceText(event.consequence) && (
+                    <Typography variant="s3" color="text.secondary" data-line="consequence">
+                      {consequenceText(event.consequence)}
+                    </Typography>
+                  )}
                   {runtimeLinks && howItWentHref(skillId, event) && (
                     <Link component={RouterLink} to={howItWentHref(skillId, event)} variant="s3" underline="hover" sx={{ alignSelf: "flex-start" }}>
                       {HOW_IT_WENT}
                     </Link>
+                  )}
+                  {rollbackable.has(event.eventId) && (
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      sx={{ alignSelf: "flex-start" }}
+                      onClick={() => setRollbackMove({ eventId: event.eventId, label: event.label, fromVersion: event.fromVersion, toVersion: event.toVersion, consequence: event.consequence })}
+                    >
+                      {rollBackTo(event.fromVersion)}
+                    </Button>
                   )}
                 </Stack>
               </Box>
@@ -141,6 +181,9 @@ function HistoryEvents({ skillId, label }) {
             Older changes
           </Button>
         </Stack>
+      )}
+      {rollbackMove && (
+        <RollbackDialog key={rollbackMove.eventId} open onClose={() => setRollbackMove(null)} skillId={skillId} move={rollbackMove} />
       )}
     </>
   );
