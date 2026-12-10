@@ -118,6 +118,7 @@ def test_no_task_appears_in_the_answer(trainer, chat_agent, started):
         "running",
         "waiting",
         "ungraded_by",
+        "per_task",
         "pass_rate",
         "pass_rate_wilson_95",
         "coverage_too_low",
@@ -572,3 +573,124 @@ def test_forget_ended_policy_keys_sweeps_terminal_evaluations(
     ).exists()
     evaluation.refresh_from_db()
     assert evaluation.policy_secret == ""
+
+
+def test_hosted_evaluation_returns_per_task_counts_for_held_out_tasks_only(
+    trainer, chat_agent, started
+):
+    from simulate.services.hosted_harness import PLATFORM_FAILURE_DOMAINS
+
+    evaluation, run = _run_of(_start(trainer, {"trials": 3}))
+    attempt = register_attempt(run.id, endpoint_base_url="https://p.example").attempt
+
+    by_task: dict[str, list] = {}
+    for execution in run.scenario_executions.select_related("source_scenario").order_by(
+        "source_scenario__scenario_key", "trial_index"
+    ):
+        by_task.setdefault(execution.source_scenario.scenario_key, []).append(execution)
+
+    task_keys = sorted(by_task)
+    assert len(task_keys) >= 3
+    train_keys = set(
+        HarnessLockedVersionMember.no_workspace_objects.filter(
+            locked_version=chat_agent, split="train"
+        ).values_list("scenario__scenario_key", flat=True)
+    )
+    assert set(task_keys).isdisjoint(train_keys)
+
+    platform_domain = next(iter(PLATFORM_FAILURE_DOMAINS))
+    # Task 0: 2 passed, 1 failed
+    _receipt(run, attempt, by_task[task_keys[0]][0], "passed", policy_calls=2)
+    _receipt(run, attempt, by_task[task_keys[0]][1], "passed", policy_calls=2)
+    _receipt(run, attempt, by_task[task_keys[0]][2], "failed", policy_calls=2)
+    # Task 1: 1 passed, 1 failed, 1 ungraded (policy_not_called)
+    _receipt(run, attempt, by_task[task_keys[1]][0], "passed", policy_calls=2)
+    _receipt(run, attempt, by_task[task_keys[1]][1], "failed", policy_calls=2)
+    _receipt(run, attempt, by_task[task_keys[1]][2], "passed", policy_calls=0)
+    # Task 2: 1 passed, 1 platform failure (excluded while live, ungraded once finished), 1 ungraded (reward_definition_mismatch)
+    _receipt(run, attempt, by_task[task_keys[2]][0], "passed", policy_calls=2)
+    _receipt(
+        run,
+        attempt,
+        by_task[task_keys[2]][1],
+        "failed",
+        policy_calls=0,
+        failure={"domain": platform_domain, "message": "sandbox died"},
+    )
+    _receipt(
+        run,
+        attempt,
+        by_task[task_keys[2]][2],
+        "passed",
+        policy_calls=2,
+        reward_definition="wrong.v0",
+    )
+
+    # While running: top-level passed/failed stay None; per_task includes finished trials ordered by task_key.
+    live_body = trainer.get(f"{BASE}/evaluations/{evaluation.id}").json()
+    assert live_body["passed"] is None
+    assert live_body["failed"] is None
+    assert live_body["graded"] == 6
+    assert live_body["ungraded"] == 2
+    assert live_body["per_task"] == [
+        {
+            "task_key": task_keys[0],
+            "trials": 3,
+            "passed": 2,
+            "failed": 1,
+            "ungraded": 0,
+        },
+        {
+            "task_key": task_keys[1],
+            "trials": 3,
+            "passed": 1,
+            "failed": 1,
+            "ungraded": 1,
+        },
+        {
+            "task_key": task_keys[2],
+            "trials": 2,
+            "passed": 1,
+            "failed": 0,
+            "ungraded": 1,
+        },
+    ]
+
+    _finish(run)
+    rl_evaluations.advance_one(evaluation.id)
+    final_body = trainer.get(f"{BASE}/evaluations/{evaluation.id}").json()
+    assert final_body["state"] == RlEvaluation.State.COMPLETED
+    assert final_body["graded"] == 6
+    assert final_body["passed"] == 4
+    assert final_body["failed"] == 2
+    assert final_body["ungraded"] == final_body["total"] - 6
+    assert [row["task_key"] for row in final_body["per_task"]] == sorted(
+        row["task_key"] for row in final_body["per_task"]
+    )
+    assert all(
+        row["trials"] == row["passed"] + row["failed"] + row["ungraded"]
+        for row in final_body["per_task"]
+    )
+    assert all(row["task_key"] not in train_keys for row in final_body["per_task"])
+    by_key = {row["task_key"]: row for row in final_body["per_task"]}
+    assert by_key[task_keys[0]] == {
+        "task_key": task_keys[0],
+        "trials": 3,
+        "passed": 2,
+        "failed": 1,
+        "ungraded": 0,
+    }
+    assert by_key[task_keys[1]] == {
+        "task_key": task_keys[1],
+        "trials": 3,
+        "passed": 1,
+        "failed": 1,
+        "ungraded": 1,
+    }
+    assert by_key[task_keys[2]] == {
+        "task_key": task_keys[2],
+        "trials": 3,
+        "passed": 1,
+        "failed": 0,
+        "ungraded": 2,
+    }

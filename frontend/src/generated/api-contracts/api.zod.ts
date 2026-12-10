@@ -103072,6 +103072,15 @@ export const SimulateApiRlV1EvaluationsCreateResponse = zod.object({
   running: zod.number(),
   waiting: zod.number(),
   ungraded_by: zod.record(zod.string(), zod.number()),
+  per_task: zod.array(
+    zod.object({
+      task_key: zod.string().min(1),
+      trials: zod.number(),
+      passed: zod.number(),
+      failed: zod.number(),
+      ungraded: zod.number(),
+    }),
+  ),
   pass_rate: zod.number(),
   pass_rate_wilson_95: zod.array(zod.number()),
   coverage_too_low: zod.boolean(),
@@ -103117,6 +103126,15 @@ export const SimulateApiRlV1EvaluationsReadResponse = zod.object({
   running: zod.number(),
   waiting: zod.number(),
   ungraded_by: zod.record(zod.string(), zod.number()),
+  per_task: zod.array(
+    zod.object({
+      task_key: zod.string().min(1),
+      trials: zod.number(),
+      passed: zod.number(),
+      failed: zod.number(),
+      ungraded: zod.number(),
+    }),
+  ),
   pass_rate: zod.number(),
   pass_rate_wilson_95: zod.array(zod.number()),
   coverage_too_low: zod.boolean(),
