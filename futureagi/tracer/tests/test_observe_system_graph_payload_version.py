@@ -516,6 +516,28 @@ def test_eval_chart_series_list_snapshot_is_served_without_a_refresh(
     assert all(item["query_status"] == "complete" for item in served)
 
 
+@pytest.mark.parametrize(
+    ("namespace", "metric_id"),
+    [
+        ("observe-agent-graph", None),
+        ("observe-all-system-graphs", None),
+        ("observe-system-graph", "cost"),
+        ("observe-user-system-graph", "avg_cost_per_user"),
+    ],
+)
+def test_only_the_eval_chart_accepts_a_list_snapshot(namespace, metric_id):
+    # A list is the eval chart's own shape; the money-carrying graphs keep
+    # treating it as a miss.
+    series = [_cached_payload("quality", name="good")]
+
+    assert graph_dispatch._snapshot_has_monetary_coverage(
+        "observe-eval-chart-series", "quality", series
+    )
+    assert not graph_dispatch._snapshot_has_monetary_coverage(
+        namespace, metric_id, series
+    )
+
+
 @pytest.mark.usefixtures("clean_cache")
 @pytest.mark.parametrize("metric_id", ["tokens", "cost"])
 @pytest.mark.parametrize(("module", "read_graph"), _SURFACES)
