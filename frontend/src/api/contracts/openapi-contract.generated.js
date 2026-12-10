@@ -68863,6 +68863,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           readOnly: true,
         },
+        variations_progress: {
+          $ref: "#/definitions/AgentFixVariationsProgress",
+        },
         candidates: {
           type: "array",
           items: {
@@ -69116,6 +69119,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           readOnly: true,
         },
+        variations_progress: {
+          $ref: "#/definitions/AgentFixVariationsProgress",
+        },
         candidates: {
           type: "array",
           items: {
@@ -69268,6 +69274,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           default: "",
           maxLength: 2000,
+        },
+        notify_me: {
+          title: "Notify me",
+          type: "boolean",
+          default: false,
         },
       },
     },
@@ -108288,6 +108299,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "running",
         "waiting",
         "ungraded_by",
+        "per_task",
         "pass_rate",
         "pass_rate_wilson_95",
         "coverage_too_low",
@@ -108379,6 +108391,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "integer",
+          },
+        },
+        per_task: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RlEvaluationPerTask",
           },
         },
         pass_rate: {
@@ -128535,6 +128553,56 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AgentFixVariationsProgress: {
+      required: [
+        "phase",
+        "target_count",
+        "submitted_count",
+        "written_count",
+        "checked_count",
+        "check_total",
+        "elapsed_seconds",
+      ],
+      type: "object",
+      properties: {
+        phase: {
+          title: "Phase",
+          type: "string",
+          enum: ["writing", "checking"],
+        },
+        target_count: {
+          title: "Target count",
+          type: "integer",
+          minimum: 0,
+        },
+        submitted_count: {
+          title: "Submitted count",
+          type: "integer",
+          minimum: 0,
+        },
+        written_count: {
+          title: "Written count",
+          type: "integer",
+          minimum: 0,
+        },
+        checked_count: {
+          title: "Checked count",
+          type: "integer",
+          minimum: 0,
+        },
+        check_total: {
+          title: "Check total",
+          type: "integer",
+          minimum: 0,
+        },
+        elapsed_seconds: {
+          title: "Elapsed seconds",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+      "x-nullable": true,
+    },
     HarnessVersionPerson: {
       required: ["id", "name"],
       type: "object",
@@ -138061,7 +138129,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     EvalTemplateSummary: {
-      required: ["name", "id", "total_cells", "output"],
+      required: ["name", "id", "output_type", "result"],
       type: "object",
       properties: {
         name: {
@@ -138074,13 +138142,34 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
         },
-        total_cells: {
-          title: "Total cells",
-          type: "integer",
+        output_type: {
+          title: "Output type",
+          type: "string",
+          minLength: 1,
         },
-        output: {
-          title: "Output",
+        result: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvalBindingSummary",
+          },
+        },
+        total_pass_rate: {
+          title: "Total pass rate",
+          type: "number",
+          "x-nullable": true,
+        },
+        total_avg: {
+          title: "Total avg",
+          type: "number",
+          "x-nullable": true,
+        },
+        total_choices_avg: {
+          title: "Total choices avg",
           type: "object",
+          additionalProperties: {
+            type: "number",
+          },
+          "x-nullable": true,
         },
       },
     },
@@ -158876,6 +158965,33 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
       default: {},
+    },
+    RlEvaluationPerTask: {
+      required: ["task_id", "trials", "passed", "failed", "ungraded"],
+      type: "object",
+      properties: {
+        task_id: {
+          title: "Task id",
+          type: "string",
+          minLength: 1,
+        },
+        trials: {
+          title: "Trials",
+          type: "integer",
+        },
+        passed: {
+          title: "Passed",
+          type: "integer",
+        },
+        failed: {
+          title: "Failed",
+          type: "integer",
+        },
+        ungraded: {
+          title: "Ungraded",
+          type: "integer",
+        },
+      },
     },
     RlEvaluationProvenance: {
       required: ["environment", "suite"],
@@ -179976,6 +180092,35 @@ export const OPENAPI_CONTRACT = Object.freeze({
         run_config: {
           title: "Run config",
           type: "object",
+        },
+      },
+    },
+    EvalBindingSummary: {
+      required: ["name", "id", "total_cells", "output"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          "x-nullable": true,
+        },
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        total_cells: {
+          title: "Total cells",
+          type: "integer",
+        },
+        output: {
+          title: "Output",
+          type: "object",
+        },
+        avg_score: {
+          title: "Avg score",
+          type: "number",
+          "x-nullable": true,
         },
       },
     },

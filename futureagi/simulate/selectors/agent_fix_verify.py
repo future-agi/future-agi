@@ -27,6 +27,7 @@ from simulate.selectors.agent_fix import (
     VERIFY_CHANGE_Q,
     active_fix_blocker,
     held_back_keys,
+    preload_variations_progress,
     queue_positions_for_runs,
     reusable_check_run_ids,
     run_number,
@@ -760,6 +761,7 @@ def preload_epoch_context(fix_runs: Sequence[AgentFixRun]) -> dict[str, Any]:
         "check_run_costs": check_run_costs,
         "source_run_links": source_run_links,
         "lineage_spent_by_run": lineage_spent_by_run,
+        "variations_progress_by_run": preload_variations_progress(fix_runs),
         "queue_positions": queue_positions_for_runs(fix_runs),
         "base_check_runs_by_run": base_check_runs_by_run,
     }
