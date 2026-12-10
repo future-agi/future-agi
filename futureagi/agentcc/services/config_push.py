@@ -105,8 +105,7 @@ ORG_PAYLOAD_MAX_BYTES = 1 << 20
 
 # What the configs in one bulk response may take together: the read limit
 # less 1 MiB for the envelope, the org ids that key the configs and the
-# unbuilt_org_ids list. An org the budget has no room for is deferred, not
-# named unbuilt: it is only left out of this response.
+# unbuilt_org_ids list. An org the budget has no room for is named unbuilt.
 BULK_RESULT_MAX_BYTES = GATEWAY_BULK_READ_LIMIT - (1 << 20)
 
 # Map org-config rule names → gateway registry names
