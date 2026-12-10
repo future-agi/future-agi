@@ -47,6 +47,7 @@ from simulate.services.hosted_harness_ingestion import (
     ingest_event_batch,
     ingest_result_receipt,
 )
+from tfc.settings.hosted_lifetimes import resolve_hosted_lifetimes
 
 _LIVEKIT_REFS = {
     "LIVEKIT_URL": {
@@ -679,6 +680,77 @@ def test_e2b_serializer_rejects_impossible_configured_lifetime(settings):
     assert "configured sandbox lifetime exceeds" in str(serializer.errors)
 
 
+def _apply_hosted_lifetimes(settings, environ):
+    lifetimes = resolve_hosted_lifetimes(environ)
+    settings.ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS = (
+        lifetimes.authoring_max_duration_seconds
+    )
+    settings.ALK_HOSTED_AUTHORING_TIMEOUT = lifetimes.authoring_timeout_seconds
+    settings.ALK_HOSTED_SANDBOX_TTL_SECONDS = lifetimes.sandbox_ttl_seconds
+    return lifetimes
+
+
+def test_e2b_default_lifetimes_fit_one_hour_provider_limit(settings):
+    settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+    settings.ALK_E2B_MAX_TTL_SECONDS = 3600
+    lifetimes = _apply_hosted_lifetimes(settings, {"ALK_E2B_MAX_TTL_SECONDS": "3600"})
+
+    assert lifetimes.authoring_max_duration_seconds == 1650
+    assert lifetimes.authoring_timeout_seconds == 1950
+    assert lifetimes.sandbox_ttl_seconds == 3600
+    assert lifetimes.authoring_timeout_seconds <= 3600
+    assert lifetimes.sandbox_ttl_seconds <= 3600
+    assert (
+        lifetimes.authoring_timeout_seconds
+        == lifetimes.authoring_max_duration_seconds + 300
+    )
+    serializer = HarnessPreflightSerializer(data=_v1_payload())
+
+    assert serializer.is_valid(), serializer.errors
+
+
+def test_e2b_explicit_lifetime_above_provider_limit_is_kept_and_refused(settings):
+    settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+    settings.ALK_E2B_MAX_TTL_SECONDS = 3600
+    lifetimes = _apply_hosted_lifetimes(
+        settings,
+        {
+            "ALK_E2B_MAX_TTL_SECONDS": "3600",
+            "ALK_HOSTED_SANDBOX_TTL_SECONDS": "7200",
+        },
+    )
+
+    assert lifetimes.sandbox_ttl_seconds == 7200
+    serializer = HarnessPreflightSerializer(data=_v1_payload())
+
+    assert not serializer.is_valid()
+    assert "configured sandbox lifetime exceeds" in str(serializer.errors)
+
+
+def test_hosted_lifetimes_without_provider_limit_are_unchanged():
+    for environ in ({}, {"ALK_E2B_MAX_TTL_SECONDS": "0"}):
+        lifetimes = resolve_hosted_lifetimes(environ)
+
+        assert lifetimes.authoring_max_duration_seconds == 10800
+        assert lifetimes.authoring_timeout_seconds == 11100
+        assert lifetimes.sandbox_ttl_seconds == 7200
+
+
+def test_hosted_lifetimes_keep_explicit_values_under_a_limit():
+    lifetimes = resolve_hosted_lifetimes(
+        {
+            "ALK_E2B_MAX_TTL_SECONDS": "3600",
+            "ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS": "3600",
+            "ALK_HOSTED_AUTHORING_TIMEOUT": "",
+            "ALK_HOSTED_SANDBOX_TTL_SECONDS": "",
+        }
+    )
+
+    assert lifetimes.authoring_max_duration_seconds == 3600
+    assert lifetimes.authoring_timeout_seconds == 3900
+    assert lifetimes.sandbox_ttl_seconds == 3600
+
+
 def test_daytona_preflight_rejects_known_egress_overflow(settings):
     settings.HOSTED_SANDBOX_PROVIDER = "daytona"
     settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = [
@@ -695,6 +767,63 @@ def test_daytona_preflight_rejects_known_egress_overflow(settings):
 
     assert response.status_code == 400
     assert response.data["error"] == "egress_domain_limit_exceeded"
+
+
+@pytest.mark.parametrize(
+    ("sites", "code"),
+    [
+        ([], "browser_sites_required"),
+        (["https://shop.example.com"], "browser_sites_invalid"),
+        (None, "browser_sites_invalid"),
+    ],
+)
+def test_preflight_refuses_a_wrong_site_list(settings, sites, code):
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+    settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+    payload = _v1_payload()
+    payload["browser"] = {"allowed_sites": sites}
+    request = SimpleNamespace(
+        validated_data=payload,
+        headers={},
+        build_absolute_uri=lambda _path: "https://harness.example.test/",
+    )
+
+    response = HostedHarnessProvider().preflight(request)
+
+    assert response.status_code == 400
+    assert response.data["error"] == code
+
+
+def test_the_sites_count_against_the_sandbox_list_at_preflight(settings):
+    from simulate.services.harness_provider import _validate_known_hosted_egress
+    from simulate.services.hosted_harness_gateway import (
+        _known_simulator_egress_inputs,
+        _resolved_egress_domains,
+    )
+
+    settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+    payload = _v1_payload()
+    payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
+    baseline = len(
+        _resolved_egress_domains(
+            payload,
+            {},
+            _known_simulator_egress_inputs(),
+            "harness.example.test",
+            browser_sites=[],
+        )
+    )
+    # A list exactly at the provider's limit of 20 without the browser.
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = [
+        f"base-{index}.example.com" for index in range(20 - baseline)
+    ]
+    _validate_known_hosted_egress(payload, "https://harness.example.test")
+
+    payload["browser"] = {"allowed_sites": ["shop.example.com"]}
+    with pytest.raises(HostedHarnessError) as caught:
+        _validate_known_hosted_egress(payload, "https://harness.example.test")
+    assert caught.value.code == "egress_domain_limit_exceeded"
 
 
 def test_daytona_preflight_requires_only_the_provider_the_source_uses(settings):
@@ -1170,6 +1299,39 @@ def test_sandbox_create_forwards_mapped_flat_payload(user):
 
 @pytest.mark.django_db
 @override_settings(HARNESS_PROVIDER="sandbox")
+@pytest.mark.parametrize(
+    "url", ["/simulate/api/harness-jobs/", "/simulate/api/harness-jobs/preflight/"]
+)
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"browser": {"allowed_sites": ["shop.example.com"]}},
+        {"metadata": {"browser_allowed_sites": ["shop.example.com"]}},
+    ],
+)
+def test_the_sandbox_provider_refuses_a_browser_environment(user, url, extra):
+    # It has none, and it sends metadata on as it came: refused, never dropped in silence.
+    client = APIClient()
+    client.force_authenticate(user=user)
+
+    with (
+        patch(
+            "simulate.services.harness_sandbox.HarnessSandboxClient.submit"
+        ) as submit,
+        patch(
+            "simulate.services.harness_sandbox.HarnessSandboxClient.preflight"
+        ) as preflight,
+    ):
+        response = client.post(url, {**_v1_payload(), **extra}, format="json")
+
+    assert response.status_code == 400, response.content
+    assert response.json()["error"] == "browser_environment_unsupported"
+    submit.assert_not_called()
+    preflight.assert_not_called()
+
+
+@pytest.mark.django_db
+@override_settings(HARNESS_PROVIDER="sandbox")
 def test_sandbox_source_upload_is_forwarded(user):
     client = APIClient()
     client.force_authenticate(user=user)
@@ -1255,6 +1417,100 @@ def test_daytona_create_starts_gateway_workflow(user, workspace):
     usage.assert_called_once()
     assert usage.call_args.args[0] == str(user.organization.id)
     assert usage.call_args.args[1]["agent"]["connector"] == "auto"
+
+
+@pytest.mark.django_db
+@override_settings(HARNESS_PROVIDER="daytona")
+def test_a_browser_environment_is_created_with_its_sites_apart_from_egress(
+    user, workspace
+):
+    client = APIClient()
+    client.force_authenticate(user=user)
+
+    class _Job:
+        id = "11111111-1111-1111-1111-111111111111"
+        state = "queued"
+        payload = {
+            "retry": {
+                "max_infrastructure_attempts": 2,
+                "initial_backoff_seconds": 1,
+                "max_backoff_seconds": 15,
+            }
+        }
+
+    payload = _v1_payload()
+    payload["browser"] = {"allowed_sites": ["shop.example.com", "docs.example.org"]}
+    with (
+        patch(
+            "simulate.services.hosted_harness.create_hosted_job",
+            return_value=(_Job(), True),
+        ) as create,
+        patch("simulate.temporal.client.start_hosted_harness_gateway_workflow"),
+        patch(
+            "simulate.services.harness_provider.serialize_job",
+            return_value={"job": {"job_id": _Job.id}},
+        ),
+        patch("simulate.services.harness_provider._validate_required_credential_files"),
+        patch("simulate.services.harness_usage.require_harness_run_usage"),
+    ):
+        response = client.post(
+            "/simulate/api/harness-jobs/",
+            payload,
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="browser-key",
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+
+    assert response.status_code == 202, response.content
+    stored = create.call_args.args[1]
+    assert stored["browser"] == {
+        "allowed_sites": ["shop.example.com", "docs.example.org"]
+    }
+    assert "shop.example.com" not in stored["security"]["allowed_egress_domains"]
+
+
+@pytest.mark.django_db
+@override_settings(HARNESS_PROVIDER="daytona")
+@pytest.mark.parametrize(
+    ("sites", "code"),
+    [
+        ([], "browser_sites_required"),
+        (
+            ["shop.example.com", "https://docs.example.org/path"],
+            "browser_sites_invalid",
+        ),
+        (["localhost"], "browser_sites_invalid"),
+        (["*.example.com"], "browser_sites_invalid"),
+        (
+            [f"site{index}.example.com" for index in range(11)],
+            "browser_sites_limit_exceeded",
+        ),
+    ],
+)
+def test_a_wrong_site_list_is_refused_at_create(user, workspace, sites, code):
+    client = APIClient()
+    client.force_authenticate(user=user)
+    payload = _v1_payload()
+    payload["browser"] = {"allowed_sites": sites}
+
+    with (
+        patch("simulate.services.hosted_harness.create_hosted_job") as create,
+        patch(
+            "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+        ) as start,
+    ):
+        response = client.post(
+            "/simulate/api/harness-jobs/",
+            payload,
+            format="json",
+            HTTP_IDEMPOTENCY_KEY=f"browser-{code}",
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+
+    assert response.status_code == 400, response.content
+    assert response.json()["error"] == code
+    create.assert_not_called()
+    start.assert_not_called()
 
 
 @pytest.mark.django_db
@@ -2617,3 +2873,21 @@ def test_sandbox_preflight_answers_every_declared_field():
     assert declared <= set(body)
     assert body["rejected"] == []
     assert body["credential_files"] == ["GOOGLE_APPLICATION_CREDENTIALS"]
+
+
+def test_hosted_lifetimes_fit_a_limit_between_the_two_defaults():
+    lifetimes = resolve_hosted_lifetimes({"ALK_E2B_MAX_TTL_SECONDS": "10000"})
+
+    assert lifetimes.authoring_max_duration_seconds == 4850
+    assert lifetimes.authoring_timeout_seconds == 5150
+    assert lifetimes.sandbox_ttl_seconds == 7200
+
+
+def test_hosted_lifetimes_keep_an_authoring_timeout_set_alone():
+    lifetimes = resolve_hosted_lifetimes(
+        {"ALK_E2B_MAX_TTL_SECONDS": "3600", "ALK_HOSTED_AUTHORING_TIMEOUT": "3000"}
+    )
+
+    assert lifetimes.authoring_max_duration_seconds == 1650
+    assert lifetimes.authoring_timeout_seconds == 3000
+    assert lifetimes.sandbox_ttl_seconds == 3600
