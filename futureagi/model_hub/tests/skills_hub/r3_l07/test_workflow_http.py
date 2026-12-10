@@ -389,6 +389,30 @@ def test_system_key_is_refused_on_the_upload_plan_routes(
     assert HubSkillIntakePlan.objects.count() == before
 
 
+def test_user_bound_mcp_key_makes_an_upload_plan_as_its_user(
+    user, organization, workspace, make_skill_files
+):
+    # A user-bound MCP key is a private principal: it acts as its user, with
+    # the same owner, workspace and write checks as the user's own key.
+    key = OrgApiKey.objects.create(
+        name="Synthetic MCP key",
+        api_key=f"test-{uuid4()}",
+        secret_key=f"test-{uuid4()}",
+        type="mcp",
+        user=user,
+        organization=organization,
+        workspace=workspace,
+    )
+    client = APIClient()
+    client.credentials(HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key)
+    plan = upload_plan(
+        client, {"one/SKILL.md": make_skill_files(name="mcp-one")[0]["content"]}
+    )
+    stored = HubSkillIntakePlan.objects.get(pk=plan["id"])
+    assert stored.owner_id == user.pk
+    assert stored.workspace_id == workspace.pk
+
+
 def zip_file(entries):
     output = io.BytesIO()
     with zipfile.ZipFile(output, "w") as archive:
