@@ -48,7 +48,12 @@ export const hasConnectDraft = (source) => readConnectDraft(source) !== null;
 export const selectionKey = (...parts) => JSON.stringify(parts);
 
 export const credentialsOf = (held, key) =>
-  held?.key === key ? held : { key, values: {}, extra: [] };
+  held?.key === key
+    ? { secretFiles: [], ...held }
+    : { key, values: {}, extra: [], secretFiles: [] };
+
+export const credentialFileRefs = (secretFiles = []) =>
+  (secretFiles || []).map((file) => file?.secret_ref).filter(Boolean);
 
 export const shownEnvValues = (credentials, envNames) => {
   const shown = new Set([...envNames, ...credentials.extra]);
@@ -57,6 +62,47 @@ export const shownEnvValues = (credentials, envNames) => {
       ([envName, value]) => value && shown.has(envName),
     ),
   );
+};
+
+export const preflightRequiredNames = (result) =>
+  (result?.credentials?.requirements || [])
+    .filter(
+      (item) => item?.required && item.kind !== "file" && item.environment_name,
+    )
+    .map((item) => item.environment_name);
+
+export const preflightMissingNames = (result) =>
+  (result?.credentials?.requirements || [])
+    .filter(
+      (item) =>
+        item?.required &&
+        item.status === "missing" &&
+        item.kind !== "file" &&
+        item.environment_name,
+    )
+    .map((item) => item.environment_name);
+
+export const preflightMissingFileNames = (result) =>
+  (result?.credentials?.requirements || [])
+    .filter(
+      (item) =>
+        item?.required &&
+        item.status === "missing" &&
+        item.kind === "file" &&
+        item.environment_name,
+    )
+    .map((item) => item.environment_name);
+
+export const preflightRejectedNames = (result) => {
+  const names = new Set((result?.rejected || []).map(String).filter(Boolean));
+  (result?.credentials?.probe || []).forEach((probe) => {
+    if (probe?.rejected || (probe && !probe.ok && !probe.retryable)) {
+      (probe.aliases || []).forEach((alias) => {
+        if (alias) names.add(String(alias));
+      });
+    }
+  });
+  return [...names];
 };
 
 export const draftHasProgress = (draft) =>

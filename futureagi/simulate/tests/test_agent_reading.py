@@ -356,3 +356,51 @@ def test_scan_body_strips_reserved_env_names_from_stored_reports(monkeypatch):
     body = views._scan_body(scan)
 
     assert body["agents"][0]["env_names"] == ["OPENAI_API_KEY"]
+    assert body["agents"][0]["required_env_names"] == []
+
+
+def test_collect_scan_preserves_sanitized_required_env_names_and_subset_invariant():
+    payload = _agent(
+        env_names=["LOG_LEVEL", "OPENAI_API_KEY", "FI_API_KEY"],
+        required_env_names=[
+            "OPENAI_API_KEY",
+            "SUPPORT_DB_URL",
+            "FI_SECRET_KEY",
+            "SIMULATOR_TOKEN",
+            "ALK_HARNESS_MODEL",
+        ],
+    )
+    result = collect_scan(_sandbox({AGENTS_FILE: payload}))
+    assert result.failure is None
+    assert result.scan is not None
+    agent = result.scan["agents"][0]
+    assert agent["required_env_names"] == ["OPENAI_API_KEY", "SUPPORT_DB_URL"]
+    assert agent["env_names"] == ["LOG_LEVEL", "OPENAI_API_KEY", "SUPPORT_DB_URL"]
+    assert set(agent["required_env_names"]).issubset(set(agent["env_names"]))
+
+
+def test_scan_body_sanitizes_required_env_names_and_merges_into_env_names(monkeypatch):
+    from simulate.views import agent_connect as views
+
+    monkeypatch.setattr(
+        views.agent_connect,
+        "existing_connected_agents",
+        lambda *_args, **_kwargs: [None],
+    )
+    scan = SimpleNamespace(
+        id="00000000-0000-0000-0000-000000000002",
+        organization_id=1,
+        workspace_id=1,
+        status="found",
+        source={"kind": "github", "repository": "acme/agent", "ref": "main"},
+        report=_agent(
+            env_names=["LOG_LEVEL", "FI_API_KEY"],
+            required_env_names=["OPENAI_API_KEY", "DATABASE_URL", "FI_SECRET_KEY"],
+        ),
+        failure=None,
+    )
+
+    body = views._scan_body(scan)
+    agent = body["agents"][0]
+    assert agent["required_env_names"] == ["OPENAI_API_KEY", "DATABASE_URL"]
+    assert agent["env_names"] == ["LOG_LEVEL", "OPENAI_API_KEY", "DATABASE_URL"]

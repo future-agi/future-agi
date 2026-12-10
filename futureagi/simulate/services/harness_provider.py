@@ -1277,6 +1277,7 @@ def _connector_credential_readiness(
     required_credential_files=(),
     source_api_keys=(),
     optional_source_api_keys=(),
+    scan_required_envs=(),
 ):
     """Readiness report the create form renders: which target aliases are still missing.
 
@@ -1286,6 +1287,7 @@ def _connector_credential_readiness(
     ``optional`` so a chat agent, or a repository the scan could not classify, is not shown a
     wall of credentials it may never need.
     """
+    from simulate.credential_validation import filter_user_environment_names
     from simulate.serializers.harness_job import (
         CONNECTOR_ALIASES,
         complete_provider_families,
@@ -1316,15 +1318,27 @@ def _connector_credential_readiness(
         for alias in probe.aliases
         if alias.endswith("_API_KEY")
     } - family_aliases
+    # Static code reads stay bounded to verifiable provider keys (avoiding noise from
+    # heuristic regexes), while LLM-classified `scan_required_envs` from the completed
+    # agent scan are always required (probeable or not). Runner-reserved names are
+    # stripped from both so preflight never asks for platform-managed keys.
+    safe_source_keys = set(filter_user_environment_names(source_api_keys))
+    safe_optional_keys = set(filter_user_environment_names(optional_source_api_keys))
+    safe_scan_required = set(filter_user_environment_names(scan_required_envs))
     api_keys = (
-        [] if remote else sorted((set(source_api_keys) & verifiable) - required_files)
+        []
+        if remote
+        else sorted(
+            ((safe_source_keys & verifiable) | (safe_scan_required - family_aliases))
+            - required_files
+        )
     )
     api_missing = [name for name in api_keys if name not in provided]
     optional_api_keys = (
         []
         if remote
         else sorted(
-            (set(optional_source_api_keys) & verifiable)
+            (safe_optional_keys & verifiable)
             - required_files
             - set(api_keys)
         )
@@ -1838,6 +1852,106 @@ def _rejected_names(probe: list[Mapping[str, Any]], *more: Iterable[str]) -> lis
     )
 
 
+def _normalize_scan_subfolder(value: Any) -> str:
+    folder = str(value or "").strip().removeprefix("./").strip("/")
+    return "" if folder == "." else folder
+
+
+def _scan_required_env_names(
+    organization, payload: Mapping[str, Any], workspace_id=None
+) -> list[str]:
+    """Return LLM-classified `required_env_names` from the latest completed AgentScan
+    matching this source and selected subfolder/entry, or `[]` when no scan matches."""
+    from django.db import DatabaseError
+
+    from simulate.credential_validation import filter_user_environment_names
+    from simulate.models.agent_scan import AgentScan
+
+    source = payload.get("source") or {}
+    kind = str(source.get("kind") or "").strip().lower()
+    if kind not in {"github", "archive"}:
+        return []
+    org_id = getattr(organization, "id", None)
+    if not org_id:
+        return []
+    try:
+        qs = AgentScan.no_workspace_objects.filter(
+            organization_id=org_id,
+            status=AgentScan.Status.FOUND,
+        )
+        if workspace_id is not None:
+            qs = qs.filter(workspace_id=workspace_id)
+        else:
+            qs = qs.filter(workspace_id__isnull=True)
+        if kind == "archive":
+            artifact_id = str(source.get("archive_artifact_id") or "").strip()
+            if not artifact_id:
+                return []
+            qs = qs.filter(
+                source__kind="archive",
+                source__archive_artifact_id=artifact_id,
+            )
+        else:
+            repository = str(source.get("repository") or "").strip()
+            if not repository:
+                return []
+            qs = qs.filter(source__kind="github", source__repository__iexact=repository)
+        scans = list(qs.order_by("-created_at")[:10])
+    except (DatabaseError, ValueError, TypeError):
+        return []
+    if not scans:
+        return []
+
+    wanted_commit = str(source.get("commit_sha") or "").strip().lower()
+    wanted_ref = str(source.get("ref") or "").strip()
+    wanted_subfolder = _normalize_scan_subfolder(source.get("subfolder"))
+    wanted_entry = _normalize_scan_subfolder(
+        (payload.get("agent") or {}).get("config", {}).get("entry")
+    )
+
+    def _scan_priority(scan: AgentScan) -> tuple[int, int]:
+        report = scan.report or {}
+        src = scan.source or {}
+        commit_match = bool(
+            wanted_commit
+            and str(report.get("commit_sha") or src.get("commit_sha") or "").lower()
+            == wanted_commit
+        )
+        ref_match = bool(wanted_ref and str(src.get("ref") or "") == wanted_ref)
+        return (0 if commit_match else 1, 0 if ref_match else 1)
+
+    for scan in sorted(scans, key=_scan_priority):
+        agents = (scan.report or {}).get("agents") or []
+        if not isinstance(agents, list) or not agents:
+            continue
+        matched = None
+        if wanted_entry:
+            matched = next(
+                (
+                    item
+                    for item in agents
+                    if isinstance(item, Mapping)
+                    and _normalize_scan_subfolder(item.get("entry")) == wanted_entry
+                ),
+                None,
+            )
+        if matched is None:
+            folder_matches = [
+                item
+                for item in agents
+                if isinstance(item, Mapping)
+                and _normalize_scan_subfolder(item.get("subfolder"))
+                == wanted_subfolder
+            ]
+            if len(folder_matches) == 1:
+                matched = folder_matches[0]
+            elif len(folder_matches) > 1 and not wanted_subfolder and kind == "archive":
+                matched = folder_matches[0]
+        if matched is not None and isinstance(matched.get("required_env_names"), list):
+            return filter_user_environment_names(matched["required_env_names"])
+    return []
+
+
 def run_preflight_checks(
     organization, secret_payload, analysis=None, workspace_id=None
 ):
@@ -1861,8 +1975,17 @@ def run_preflight_checks(
     detected, required_files, scanned, api_keys, optional_api_keys = scan_parts(
         analysis
     )
+    scan_required_envs = _scan_required_env_names(
+        organization, secret_payload, workspace_id=workspace_id
+    )
     secret_readiness = _connector_credential_readiness(
-        secret_payload, detected, scanned, required_files, api_keys, optional_api_keys
+        secret_payload,
+        detected,
+        scanned,
+        required_files,
+        api_keys,
+        optional_api_keys,
+        scan_required_envs=scan_required_envs,
     )
     secret_probe = _preflight_credential_probe(secret_payload)
     secret_readiness["report"]["probe"] = secret_probe

@@ -769,6 +769,21 @@ describe("ConnectAgentPage", () => {
       },
       expect.any(Object),
     );
+
+    // Branch selector is directly visible side-by-side without clicking Change.
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Branch" }));
+    fireEvent.click(screen.getByRole("option", { name: "feature" }));
+    expect(mockStartScan).toHaveBeenLastCalledWith(
+      {
+        kind: "github",
+        repository: "acme/support-agent",
+        ref: "feature",
+        visibility: "private",
+        installation_id: "4242",
+        repository_id: 7,
+      },
+      expect.any(Object),
+    );
   });
 
   it("takes a public repository link instead of the app", () => {

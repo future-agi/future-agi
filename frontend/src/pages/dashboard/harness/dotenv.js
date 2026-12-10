@@ -1,8 +1,10 @@
 export function parseDotEnv(text) {
+  const raw = String(text || "");
+  if (raw.includes("\u0000")) {
+    throw new Error("Choose a plain text .env file.");
+  }
   const values = {};
-  const lines = String(text || "")
-    .replace(/^\uFEFF/, "")
-    .split(/\r?\n/);
+  const lines = raw.replace(/^\uFEFF/, "").split(/\r?\n/);
   lines.forEach((original, index) => {
     let line = original.trim();
     if (!line || line.startsWith("#")) return;

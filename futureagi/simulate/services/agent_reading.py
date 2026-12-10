@@ -68,13 +68,27 @@ def collect_scan(sandbox) -> AgentScan:
         )
         raise ReadingResultInvalid("reading_file_invalid", AGENTS_FILE)
     data = dict(serializer.validated_data)
-    data["agents"] = [
-        {
-            **agent,
-            "env_names": filter_user_environment_names(agent.get("env_names") or ()),
-        }
-        for agent in data.get("agents") or ()
-    ]
+    cleaned_agents = []
+    for agent in data.get("agents") or ():
+        env_names = filter_user_environment_names(agent.get("env_names") or ())
+        required_env_names = filter_user_environment_names(
+            agent.get("required_env_names") or ()
+        )
+        if required_env_names:
+            merged_env = list(dict.fromkeys([*env_names, *required_env_names]))[:200]
+            env_set = set(merged_env)
+            required_env_names = [
+                name for name in required_env_names if name in env_set
+            ]
+            env_names = merged_env
+        cleaned_agents.append(
+            {
+                **agent,
+                "env_names": env_names,
+                "required_env_names": required_env_names,
+            }
+        )
+    data["agents"] = cleaned_agents
     return AgentScan(failure=None, scan=data)
 
 

@@ -5,7 +5,13 @@ import { Box, Link, Typography } from "@mui/material";
 import { codeSelectionError } from "src/api/simulate-environments/preflightPayload";
 import GitHubConnectFlow from "src/sections/agent-playground/connect/GitHubConnectFlow";
 import UploadConnectFlow from "src/sections/agent-playground/connect/UploadConnectFlow";
-import { shownEnvValues } from "src/sections/agent-playground/connect/connectDraft";
+import {
+  preflightMissingFileNames,
+  preflightMissingNames,
+  preflightRejectedNames,
+  preflightRequiredNames,
+  shownEnvValues,
+} from "src/sections/agent-playground/connect/connectDraft";
 import { CONNECTED_AGENTS_PATH } from "src/sections/agent-playground/agentsTabs";
 import usePanelBuild from "../../hooks/usePanelBuild";
 import { buildDraftKey, readBuildDraft, saveBuildDraft } from "../buildDraft";
@@ -18,17 +24,17 @@ import TextLink from "./shared/TextLink";
 const connectedAgentOf = (kind, picked) =>
   kind === "github" ? picked?.connectedAgentId || null : null;
 
-const draftFor = (kind, picked, form) => {
+const draftFor = (kind, picked, form, requiredNames = []) => {
   const connected = !!connectedAgentOf(kind, picked);
   const shared = {
     scannedEntry: picked.scannedEntry,
     displayName: form.name.trim(),
     envValues: connected
       ? {}
-      : shownEnvValues(
-          { values: form.values, extra: form.extra },
-          picked.envNames || [],
-        ),
+      : shownEnvValues({ values: form.values, extra: form.extra }, [
+          ...(picked.envNames || []),
+          ...requiredNames,
+        ]),
     egress: connected ? null : form.egress.trim() || null,
     secretFiles: connected ? [] : form.secretFiles,
     scenarioCount: Number(form.scenarioCount) || undefined,
@@ -90,9 +96,28 @@ export default function ConnectCodeForm({
   const [saved] = useState(() => readBuildDraft(formKey));
   const [picked, setPicked] = useState(saved?.picked || null);
   const [form, setForm] = useState(() => restoredForm(saved));
+  const [preflightRequired, setPreflightRequired] = useState([]);
+  const [preflightFeedback, setPreflightFeedback] = useState({
+    missing: [],
+    missingFiles: [],
+    rejected: [],
+  });
   const build = usePanelBuild();
   const { search } = useLocation();
   const outcome = new URLSearchParams(search).get("github") || undefined;
+
+  useEffect(() => {
+    if (!build.result) return;
+    const found = preflightRequiredNames(build.result);
+    if (found.length) {
+      setPreflightRequired((prev) => [...new Set([...prev, ...found])]);
+    }
+    setPreflightFeedback({
+      missing: preflightMissingNames(build.result),
+      missingFiles: preflightMissingFileNames(build.result),
+      rejected: preflightRejectedNames(build.result),
+    });
+  }, [build.result]);
 
   useEffect(() => {
     if (!picked || !form) {
@@ -120,6 +145,12 @@ export default function ConnectCodeForm({
         outcome={outcome}
         onComplete={(next) => {
           build.resetPreflight();
+          setPreflightRequired([]);
+          setPreflightFeedback({
+              missing: [],
+              missingFiles: [],
+              rejected: [],
+            });
           setPicked(next);
           setForm(formFor(next));
         }}
@@ -129,7 +160,47 @@ export default function ConnectCodeForm({
 
   const selectionError = codeSelectionError(picked);
   const connectedAgentId = connectedAgentOf(kind, picked);
+  const requiredNames = [
+    ...new Set([
+      ...(picked.requiredEnvNames || []),
+      ...preflightRequired,
+      ...preflightRequiredNames(build.result),
+    ]),
+  ];
+  const missingNames = [
+    ...new Set([
+      ...preflightFeedback.missing,
+      ...preflightMissingNames(build.result),
+    ]),
+  ];
+  const missingFileNames = [
+    ...new Set([
+      ...preflightFeedback.missingFiles,
+      ...preflightMissingFileNames(build.result),
+    ]),
+  ];
+  const credentialFileMissing =
+    missingFileNames.length > 0 && !(form.secretFiles?.length > 0);
+  const rejectedNames = [
+    ...new Set([
+      ...preflightFeedback.rejected,
+      ...preflightRejectedNames(build.result),
+    ]),
+  ];
   const set = (field) => (value) => {
+    if (field === "values") {
+      setPreflightFeedback((prev) => {
+        if (!prev.rejected.length) return prev;
+        const nextValues =
+          typeof value === "function" ? value(form.values) : value;
+        const remaining = prev.rejected.filter(
+          (name) => (nextValues?.[name] ?? "") === (form.values?.[name] ?? ""),
+        );
+        return remaining.length === prev.rejected.length
+          ? prev
+          : { ...prev, rejected: remaining };
+      });
+    }
     setForm((f) => ({
       ...f,
       [field]: typeof value === "function" ? value(f[field]) : value,
@@ -152,7 +223,9 @@ export default function ConnectCodeForm({
         selectionError ||
         "Name the agent, then preflight checks it and its values."
       }
-      onRun={() => build.runPreflight(draftFor(kind, picked, form))}
+      onRun={() =>
+        build.runPreflight(draftFor(kind, picked, form, requiredNames))
+      }
       onBusyChange={onBusyChange}
     >
       <Typography component="div" sx={{ ...T12, color: "text.secondary" }}>
@@ -162,6 +235,12 @@ export default function ConnectCodeForm({
         {" · "}
         <TextLink
           onClick={() => {
+            setPreflightRequired([]);
+            setPreflightFeedback({
+              missing: [],
+              missingFiles: [],
+              rejected: [],
+            });
             setPicked(null);
             setForm(null);
           }}
@@ -193,6 +272,9 @@ export default function ConnectCodeForm({
       ) : (
         <CodeEnvValues
           names={picked.envNames || []}
+          requiredNames={requiredNames}
+          missingNames={missingNames}
+          rejectedNames={rejectedNames}
           values={form.values}
           onValues={set("values")}
           extra={form.extra}
@@ -201,6 +283,7 @@ export default function ConnectCodeForm({
           onEgress={set("egress")}
           secretFiles={form.secretFiles}
           onSecretFiles={set("secretFiles")}
+          credentialFileMissing={credentialFileMissing}
         />
       )}
       <ToggleRow

@@ -87,14 +87,30 @@ def _with_connected(scan: AgentScan, agents: list) -> list:
         scan.source or {},
         agents,
     )
-    return [
-        {
-            **found,
-            "env_names": filter_user_environment_names(found.get("env_names") or ()),
-            "connected_agent_id": (connected[0].id if connected is not None else None),
-        }
-        for found, connected in zip(agents, matches, strict=True)
-    ]
+    enriched = []
+    for found, connected in zip(agents, matches, strict=True):
+        env_names = filter_user_environment_names(found.get("env_names") or ())
+        required_env_names = filter_user_environment_names(
+            found.get("required_env_names") or ()
+        )
+        if required_env_names:
+            merged_env = list(dict.fromkeys([*env_names, *required_env_names]))[:200]
+            env_set = set(merged_env)
+            required_env_names = [
+                name for name in required_env_names if name in env_set
+            ]
+            env_names = merged_env
+        enriched.append(
+            {
+                **found,
+                "env_names": env_names,
+                "required_env_names": required_env_names,
+                "connected_agent_id": (
+                    connected[0].id if connected is not None else None
+                ),
+            }
+        )
+    return enriched
 
 
 def _scan_body(scan: AgentScan) -> dict:
@@ -188,10 +204,20 @@ class AgentConnectView(_ConnectView):
         reject_unknown_fields=True,
     )
     def post(self, request, *args, **kwargs):
+        from simulate.services.harness_agent_versions import staged_credential_files
+        from simulate.services.harness_credentials import request_scope
+
         organization, workspace = self._scope(request)
         data = dict(request.validated_data)
         name = data.pop("name")
         env_values = data.pop("env_values", None)
+        staged = data.pop("files", None)
+        secret_files = None
+        if staged:
+            scope_org, scope_workspace = request_scope(request)
+            secret_files = staged_credential_files(
+                scope_org, staged, workspace=scope_workspace
+            )
         project_selection = extract_project_selection(data, request.data)
         for field_name in PRODUCTION_PROJECT_FIELD_NAMES:
             data.pop(field_name, None)
@@ -202,6 +228,7 @@ class AgentConnectView(_ConnectView):
             source=data,
             name=name,
             env_values=env_values,
+            secret_files=secret_files,
             project_selection=project_selection,
         )
         body = {

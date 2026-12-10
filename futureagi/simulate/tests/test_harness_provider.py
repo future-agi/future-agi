@@ -1851,6 +1851,89 @@ def test_a_voice_provider_key_keeps_its_own_rule(settings):
     ]
 
 
+def test_preflight_enforces_llm_scan_required_envs_and_strips_reserved():
+    from simulate.services.harness_provider import _connector_credential_readiness
+
+    payload = {
+        "source": {
+            "kind": "github",
+            "repository": "acme/agent",
+            "environment_values": {"OPENAI_API_KEY": "sk-test"},
+        },
+        "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+    }
+    readiness = _connector_credential_readiness(
+        payload,
+        scan_required_envs=[
+            "OPENAI_API_KEY",
+            "SUPPORT_DB_URL",
+            "SLACK_BOT_TOKEN",
+            "FI_API_KEY",
+            "FI_SECRET_KEY",
+            "SIMULATOR_TOKEN",
+            "ALK_HARNESS_MODEL",
+            "VAPI_API_KEY",
+        ],
+    )
+    assert readiness["missing"] == ["SLACK_BOT_TOKEN", "SUPPORT_DB_URL"]
+    by_name = {
+        item["environment_name"]: item
+        for item in readiness["report"]["requirements"]
+        if item["purpose"] == "API key the agent's code reads"
+    }
+    assert sorted(by_name) == ["OPENAI_API_KEY", "SLACK_BOT_TOKEN", "SUPPORT_DB_URL"]
+    assert by_name["OPENAI_API_KEY"]["status"] == "configured"
+    assert by_name["OPENAI_API_KEY"]["required"] is True
+    assert by_name["SUPPORT_DB_URL"]["status"] == "missing"
+    assert by_name["SLACK_BOT_TOKEN"]["status"] == "missing"
+    for forbidden in (
+        "FI_API_KEY",
+        "FI_SECRET_KEY",
+        "SIMULATOR_TOKEN",
+        "ALK_HARNESS_MODEL",
+        "VAPI_API_KEY",
+    ):
+        assert forbidden not in by_name
+
+
+def test_run_preflight_checks_uses_scan_required_env_names_from_matching_scan(
+    monkeypatch,
+):
+    from simulate.services import harness_provider
+
+    monkeypatch.setattr(
+        harness_provider,
+        "_scan_required_env_names",
+        lambda *_a, **_k: ["OPENAI_API_KEY", "SUPPORT_DB_URL"],
+    )
+    monkeypatch.setattr(
+        harness_provider,
+        "_preflight_credential_probe",
+        lambda *_a, **_k: [],
+    )
+    payload = {
+        "source": {
+            "kind": "github",
+            "repository": "acme/multi",
+            "subfolder": "agents/support",
+            "environment_values": {},
+        },
+        "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+    }
+    checks, readiness, _probe, _err, _analysis = harness_provider.run_preflight_checks(
+        SimpleNamespace(id="org-1"),
+        payload,
+        analysis=([], [], 3, [], []),
+    )
+    by_id = {check["id"]: check for check in checks}
+    assert by_id["credentials_present"]["status"] == "failed"
+    assert by_id["credentials_present"]["missing"] == [
+        "OPENAI_API_KEY",
+        "SUPPORT_DB_URL",
+    ]
+    assert readiness["missing"] == ["OPENAI_API_KEY", "SUPPORT_DB_URL"]
+
+
 @pytest.mark.django_db
 def test_source_upload_rejects_a_lone_archive(user):
     client = APIClient()

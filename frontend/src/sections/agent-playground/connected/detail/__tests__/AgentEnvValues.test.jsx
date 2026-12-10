@@ -57,12 +57,19 @@ beforeEach(() => {
 });
 
 describe("AgentEnvValues", () => {
-  it("lists the production version's names and marks the required one", () => {
-    show();
+  it("lists the production version's names and marks the required one with * instead of a lock icon", () => {
+    const { container } = show();
 
     expect(state.asked).toEqual(["agent-1", "v2"]);
     const row = screen.getByTestId(`agent-env-row-${KEY}`);
-    expect(within(row).getByLabelText("Required")).toBeInTheDocument();
+    expect(within(row).getByLabelText("Required")).toHaveTextContent("*");
+    expect(
+      container.querySelector('[data-icon*="lock"], [icon*="lock"]'),
+    ).toBeNull();
+    expect(screen.getByTestId(`agent-env-value-${KEY}`)).toHaveAttribute(
+      "type",
+      "password",
+    );
     expect(
       within(screen.getByTestId("agent-env-row-DB_URL")).queryByLabelText(
         "Required",
@@ -153,5 +160,23 @@ describe("AgentEnvValues", () => {
     expect(
       within(screen.getByTestId(`agent-env-row-${KEY}`)).queryByRole("alert"),
     ).toBeNull();
+  });
+
+  it("allows uploading .env.dev files without restricting file extensions", async () => {
+    show();
+    const input = screen.getByLabelText("Upload .env", { selector: "input" });
+    expect(input).not.toHaveAttribute("accept");
+
+    const envDev = new File(
+      ["ANTHROPIC_API_KEY=sk-ant-dev\nanthropic_key=sk-lower\n"],
+      ".env.dev",
+      { type: "" },
+    );
+    envDev.text = async () =>
+      "ANTHROPIC_API_KEY=sk-ant-dev\nanthropic_key=sk-lower\n";
+    fireEvent.change(input, { target: { files: [envDev] } });
+
+    expect(await screen.findByText("Filled 2 values.")).toBeInTheDocument();
+    expect(screen.getByTestId("agent-env-row-anthropic_key")).toBeInTheDocument();
   });
 });
