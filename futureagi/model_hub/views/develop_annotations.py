@@ -184,6 +184,13 @@ class AnnotationsLabelsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelV
         return queryset.filter(organization=org)
 
     def get_queryset(self):
+        if getattr(self, "action", None) == "restore":
+            # Same scoped archived queryset the archived list uses.
+            return self._scope_all_objects_to_request(
+                AnnotationsLabels.all_objects.select_related("project").filter(
+                    deleted=True
+                )
+            )
         query_params = self._get_validated_query_params()
         dataset_id = query_params.get("dataset")
         project_id = query_params.get("project_id")
@@ -459,12 +466,8 @@ class AnnotationsLabelsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelV
     def restore(self, request, pk=None):
         """Restore a soft-deleted (archived) annotation label."""
         try:
-            label = AnnotationsLabels.all_objects.get(
-                pk=pk,
-                deleted=True,
-                organization=get_request_organization(request),
-            )
-        except AnnotationsLabels.DoesNotExist:
+            label = self.get_object()
+        except Http404:
             return self._gm.not_found("Label not found or not archived.")
 
         label.deleted = False

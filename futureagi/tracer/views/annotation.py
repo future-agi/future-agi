@@ -25,6 +25,7 @@ from tfc.utils.api_contracts import (
     validated_request,
 )
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
+from tfc.utils.base_viewset import reads_every_workspace
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
@@ -93,6 +94,10 @@ def _annotation_label_workspace_scope_q(request):
             )
         else:
             scope &= Q(workspace=workspace)
+    elif not reads_every_workspace(request):
+        # No workspace resolved: only an organization Admin or Owner reads
+        # the organization's labels; anyone else matches nothing.
+        scope &= Q(pk__in=[])
 
     return scope
 
