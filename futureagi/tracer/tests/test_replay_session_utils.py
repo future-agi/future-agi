@@ -354,6 +354,7 @@ class TestUpdateAgentDefinition:
 class TestGetOrCreateAgentDefinition:
     """Tests for get_or_create_agent_definition function."""
 
+    @patch("tracer.utils.replay_session.environment_owned", new=lambda _id: False)
     @patch("tracer.utils.replay_session._resolve_agent_definition_for_project")
     @patch("tracer.utils.replay_session._update_agent_definition")
     def test_returns_existing_and_updates(
