@@ -248,10 +248,11 @@ describe("ContainerImageForm (World from your image)", () => {
     fireEvent.change(imageInput, {
       target: { value: "ghcr.io/acme/returns-desk:latest" },
     });
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "Pin it by digest (…@sha256:…). A tag can point at a different image tomorrow.",
-    );
-    expect(inspectBtn).toBeDisabled();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(
+      screen.getByText("We'll pin this tag to its current digest."),
+    ).toBeInTheDocument();
+    expect(inspectBtn).toBeEnabled();
 
     // Uppercase sha256 hex digest gets specific lowercase guidance
     fireEvent.change(imageInput, {
@@ -1039,5 +1040,48 @@ describe("ContainerImageForm (World from your image)", () => {
     expect(screen.getByRole("combobox", { name: "Runtime" })).toHaveTextContent(
       "MySQL database + REST API",
     );
+  });
+
+  it("forwards optional supplied OpenAPI and schema_sql and renders Supplied badges in review", async () => {
+    inspectImageWorld.mockResolvedValueOnce({
+      ...SAMPLE_WORLD,
+      artifact_sources: { tables: "supplied", tools: "supplied" },
+    });
+
+    renderDrawer();
+    openContainerImageForm();
+    fireEvent.change(screen.getByRole("textbox", { name: "Image" }), {
+      target: { value: "ghcr.io/acme/returns-desk:v1.2" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Supply OpenAPI, schema, or MCP tools (optional)",
+      }),
+    );
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Supplied OpenAPI spec" }),
+      { target: { value: "openapi: '3.0.3'\npaths: {}\n" } },
+    );
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Supplied SQL schema" }),
+      { target: { value: "CREATE TABLE items (id SERIAL PRIMARY KEY);" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Inspect image" }));
+
+    expect(await screen.findByText("2. Tables (2)")).toBeInTheDocument();
+    expect(inspectImageWorld).toHaveBeenCalledWith({
+      image_ref: "ghcr.io/acme/returns-desk:v1.2",
+      runtime: "auto",
+      name: undefined,
+      openapi_spec: "openapi: '3.0.3'\npaths: {}\n",
+      schema_sql: "CREATE TABLE items (id SERIAL PRIMARY KEY);",
+    });
+    expect(screen.getAllByText("Supplied").length).toBeGreaterThanOrEqual(2);
+    expect(
+      screen.getByText(/Supplied schema \(not found in image\)/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Supplied specification \(not found in image\)/i),
+    ).toBeInTheDocument();
   });
 });
