@@ -10532,7 +10532,9 @@
             "type": "string",
             "enum": [
               "voice",
-              "chat"
+              "chat",
+              "browser",
+              "computer"
             ]
           }
         },
@@ -10627,6 +10629,9 @@
           "security": {
             "$ref": "#/definitions/HarnessSecurity"
           },
+          "browser": {
+            "$ref": "#/definitions/HarnessBrowser"
+          },
           "retry": {
             "$ref": "#/definitions/HarnessRetry"
           },
@@ -10688,7 +10693,8 @@
                   "phone",
                   "auto",
                   "hosted_agent",
-                  "mcp_client"
+                  "mcp_client",
+                  "cua_endpoint"
                 ]
               },
               "mode": {
@@ -10771,6 +10777,23 @@
                 "type": "integer",
                 "default": 1073741824,
                 "minimum": 0
+              }
+            }
+          },
+          "HarnessBrowser": {
+            "required": [
+              "allowed_sites"
+            ],
+            "type": "object",
+            "properties": {
+              "allowed_sites": {
+                "description": "The sites the environment's browser may open, apart from the additional egress domains. List every host the site needs: its sign-in, its API, its files. Host names such as example.com, with no scheme, port, path or address. At least one, at most 10.",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 253
+                },
+                "maxItems": 100
               }
             }
           },
@@ -11211,6 +11234,7 @@
             "seed",
             "runtime",
             "security",
+            "browser",
             "retry",
             "artifacts",
             "platform_run_id",
@@ -11285,6 +11309,9 @@
           "security": {
             "$ref": "#/definitions/HarnessSecurity"
           },
+          "browser": {
+            "$ref": "#/definitions/HarnessBrowser"
+          },
           "retry": {
             "$ref": "#/definitions/HarnessRetry"
           },
@@ -11353,7 +11380,8 @@
                   "phone",
                   "auto",
                   "hosted_agent",
-                  "mcp_client"
+                  "mcp_client",
+                  "cua_endpoint"
                 ]
               },
               "mode": {
@@ -11436,6 +11464,23 @@
                 "type": "integer",
                 "default": 1073741824,
                 "minimum": 0
+              }
+            }
+          },
+          "HarnessBrowser": {
+            "required": [
+              "allowed_sites"
+            ],
+            "type": "object",
+            "properties": {
+              "allowed_sites": {
+                "description": "The sites the environment's browser may open, apart from the additional egress domains. List every host the site needs: its sign-in, its API, its files. Host names such as example.com, with no scheme, port, path or address. At least one, at most 10.",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 253
+                },
+                "maxItems": 100
               }
             }
           },
@@ -11876,6 +11921,7 @@
             "seed",
             "runtime",
             "security",
+            "browser",
             "retry",
             "artifacts",
             "platform_run_id",
@@ -18693,6 +18739,19 @@
             "maximum": 20,
             "minimum": 1
           },
+          "parallelism": {
+            "anyOf": [
+              {
+                "title": "Parallelism",
+                "type": "integer",
+                "maximum": 8,
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "policy": {
             "$ref": "#/definitions/RlPolicy"
           },
@@ -18726,6 +18785,21 @@
                 "title": "Api key",
                 "type": "string",
                 "minLength": 1
+              },
+              "url_mode": {
+                "title": "Url mode",
+                "type": "string",
+                "enum": [
+                  "header",
+                  "path"
+                ],
+                "default": "header"
+              },
+              "model": {
+                "title": "Model",
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
               }
             }
           }
@@ -18747,6 +18821,7 @@
             "env_name",
             "task_specs",
             "trials",
+            "parallelism",
             "policy"
           ],
           "headers": {
@@ -18771,6 +18846,31 @@
         "properties": {
           "run_id": {
             "type": "string"
+          },
+          "finished": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "default": 100,
+            "minimum": 1,
+            "maximum": 100
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0,
+            "minimum": 0
+          },
+          "include_tool_calls": {
+            "type": "boolean",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -18791,7 +18891,12 @@
           "path": [
             "run_id"
           ],
-          "query": [],
+          "query": [
+            "finished",
+            "limit",
+            "offset",
+            "include_tool_calls"
+          ],
           "body": []
         }
       },

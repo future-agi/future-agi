@@ -53,6 +53,7 @@ const { resetEnvironmentsStore } = await import(
 
 const PASS = {
   ready_to_submit: true,
+  parallelism_enabled: true,
   credentials: {
     scanned_files: 2,
     detected_connectors: [],
@@ -184,6 +185,8 @@ describe("the drawer sends what the Build tab sent", () => {
       pick(container);
       await waitFor(() => expect(box("Entry file")).toBeInTheDocument());
       await waitFor(() => expect(uploadHarnessSource).toHaveBeenCalled());
+      // Open until this form's preflight says parallel worlds are off.
+      expect(box("Parallel worlds")).toBeEnabled();
       change(box("Entry file"), "main.py");
       change(box("Additional egress domains"), "api.example.com");
     });
@@ -191,5 +194,4 @@ describe("the drawer sends what the Build tab sent", () => {
       withEntry(BUILD_TAB.upload.preflight, "main.py"),
     );
   });
-
 });
