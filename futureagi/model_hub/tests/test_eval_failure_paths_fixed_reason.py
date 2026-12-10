@@ -3,9 +3,10 @@
 A judge's exception text can quote a provider's reply, so none of these paths
 stores it, returns it or logs it. The judge is a fake that raises; synthetic
 data only. The dataset-row preview, the dataset evaluation runner, the
-template test endpoint, composite children, the traced composite runs and the
-tag-triggered span runner are covered here; the simulate and standalone paths
-are covered next to their existing tests.
+template test, playground and trace-run endpoints, composite children and
+dataset runs, the traced composite runs and the tag-triggered span runner are
+covered here; the simulate and standalone paths are covered next to their
+existing tests.
 """
 
 import json
@@ -459,6 +460,91 @@ def test_a_failed_template_test_logs_only_the_error_class(
     assert_no_live_exception_or_text(logs)
 
 
+def _code_template(organization, workspace, name):
+    return EvalTemplate.no_workspace_objects.create(
+        name=name,
+        organization=organization,
+        workspace=workspace,
+        owner="user",
+        eval_type="code",
+        config={
+            "code": "def evaluate(**kwargs): return True",
+            "output": "Pass/Fail",
+            "eval_type_id": "CustomCodeEval",
+            "required_keys": ["output"],
+        },
+        visible_ui=True,
+    )
+
+
+@pytest.mark.django_db
+def test_a_failed_playground_run_logs_only_the_error_class(
+    auth_client, user, workspace
+):
+    template = _code_template(user.organization, workspace, "failure-path-playground")
+    with (
+        capture_logs() as logs,
+        patch(
+            "model_hub.views.separate_evals.run_eval_func",
+            side_effect=judge_error(),
+        ) as run,
+    ):
+        response = auth_client.post(
+            "/model-hub/eval-playground/",
+            {
+                "template_id": str(template.id),
+                "model": "",
+                "mapping": {"output": "same"},
+                "config": {"params": {}},
+            },
+            format="json",
+        )
+
+    run.assert_called_once()
+    assert response.status_code == 400
+    assert response.data["message"] == EVALUATION_FAILED_REASON
+    assert MARKER not in response.content.decode()
+    [failed] = [e for e in logs if e.get("event") == "eval_playground_execution_failed"]
+    assert failed["error_type"] == "RuntimeError"
+    assert failed["exception_traceback"][0]["error_type"] == "RuntimeError"
+    assert_no_live_exception_or_text(logs)
+
+
+@pytest.mark.django_db
+def test_a_failed_trace_run_returns_a_fixed_reason_and_logs_only_the_class(
+    organization, workspace, monkeypatch
+):
+    from model_hub.views.separate_evals import TraceEvalView
+    from tracer.models.trace import Trace
+
+    template = _code_template(organization, workspace, "failure-path-trace-run")
+    trace_id = "00000000-0000-4000-8000-0000000000a1"
+    trace = SimpleNamespace(id=trace_id, input={"output": "same"}, output={})
+    monkeypatch.setattr(Trace.objects, "get", lambda **_kw: trace)
+    run = MagicMock(side_effect=judge_error())
+    monkeypatch.setattr(evals_module, "run_eval_func", run)
+    request = SimpleNamespace(
+        data={"trace_id": trace_id, "model": "turing_large"},
+        organization=organization,
+    )
+
+    with capture_logs() as logs:
+        response = TraceEvalView().post(request, template.id)
+
+    run.assert_called_once()
+    assert response.status_code == 200
+    result = response.data["result"]
+    assert result["status"] == "failed"
+    assert result["reason"] == EVALUATION_FAILED_REASON
+    assert MARKER not in repr(response.data)
+    [failed] = [
+        e for e in logs if e.get("event") == "trace_evaluation_execution_failed"
+    ]
+    assert failed["error_type"] == "RuntimeError"
+    assert failed["exception_traceback"][0]["error_type"] == "RuntimeError"
+    assert_no_live_exception_or_text(logs)
+
+
 @pytest.fixture
 def composite_child_link(organization, workspace):
     child = EvalTemplate.no_workspace_objects.create(
@@ -589,5 +675,89 @@ def test_a_failed_composite_dataset_run_marks_its_cells_with_a_fixed_reason(
             runner.run_prompt()
 
     assert stopped.call_args.kwargs["reason"] == EVALUATION_FAILED_REASON
+    assert MARKER not in caplog.text
+    assert all(record.exc_info is None for record in caplog.records)
+
+
+def _logged(caplog, message):
+    return [record for record in caplog.records if record.getMessage() == message]
+
+
+def _failing_composite_run(monkeypatch, set_status, stopped):
+    """A composite run whose column step fails, then ``set_status`` and
+    ``stopped`` run its clean-up."""
+    from model_hub.tasks import composite_runner as module
+    from model_hub.utils import eval_cell_status
+
+    monkeypatch.setattr(eval_cell_status, "mark_eval_cells_stopped", stopped)
+    runner = object.__new__(module.CompositeEvaluationRunner)
+    runner.template = SimpleNamespace(id=1)
+    runner.user_eval_metric_id = 2
+    runner.user_eval_metric = SimpleNamespace(id=2)
+    runner._set_metric_status = set_status
+    runner._get_or_create_column = MagicMock(side_effect=judge_value_error())
+    return runner
+
+
+def test_a_composite_run_whose_status_update_fails_logs_only_the_error_class(
+    monkeypatch, caplog
+):
+    stopped = MagicMock()
+    # The first call marks the run running; the second, marking it failed,
+    # raises.
+    set_status = MagicMock(side_effect=[None, judge_error()])
+    runner = _failing_composite_run(monkeypatch, set_status, stopped)
+
+    with caplog.at_level(logging.DEBUG):
+        with pytest.raises(ValueError):
+            runner.run_prompt()
+
+    assert set_status.call_count == 2
+    assert stopped.call_args.kwargs["reason"] == EVALUATION_FAILED_REASON
+    failed = "Failed to mark user_eval_metric as ERROR: RuntimeError"
+    assert len(_logged(caplog, failed)) == 1
+    assert MARKER not in caplog.text
+    assert all(record.exc_info is None for record in caplog.records)
+
+
+def test_a_composite_run_whose_cells_cannot_be_marked_logs_only_the_error_class(
+    monkeypatch, caplog
+):
+    stopped = MagicMock(side_effect=judge_error())
+    runner = _failing_composite_run(monkeypatch, MagicMock(), stopped)
+
+    with caplog.at_level(logging.DEBUG):
+        with pytest.raises(ValueError):
+            runner.run_prompt()
+
+    assert stopped.call_args.kwargs["reason"] == EVALUATION_FAILED_REASON
+    failed = "Failed to mark composite cells as ERROR: RuntimeError"
+    assert len(_logged(caplog, failed)) == 1
+    assert MARKER not in caplog.text
+    assert all(record.exc_info is None for record in caplog.records)
+
+
+def test_a_composite_row_whose_cells_cannot_be_marked_logs_only_the_error_class(
+    monkeypatch, caplog
+):
+    from model_hub.tasks import composite_runner as module
+
+    cell = MagicMock()
+    update = cell.objects.filter.return_value.update
+    update.side_effect = judge_error()
+    monkeypatch.setattr(module, "Cell", cell)
+    runner = object.__new__(module.CompositeEvaluationRunner)
+    runner.dataset = SimpleNamespace(id=1)
+    runner.user_eval_metric = SimpleNamespace(id=2, config={})
+    runner._resolve_row_mapping = MagicMock(side_effect=judge_value_error())
+
+    with caplog.at_level(logging.DEBUG):
+        runner._run_single_row(SimpleNamespace(id=3), SimpleNamespace(), None)
+
+    stored = json.loads(update.call_args.kwargs["value"])
+    assert stored["error"] == EVALUATION_FAILED_REASON
+    assert MARKER not in repr(update.call_args_list)
+    failed = "Failed to mark composite cell as ERROR: RuntimeError"
+    assert len(_logged(caplog, failed)) == 1
     assert MARKER not in caplog.text
     assert all(record.exc_info is None for record in caplog.records)

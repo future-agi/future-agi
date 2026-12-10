@@ -1635,9 +1635,9 @@ def _run_tool_evaluation_standalone(call_execution, test_execution):
             )
         return
     from model_hub.models.choices import EvalOutputType
+    from model_hub.views.utils.evals import failed_evaluation_reason
     from sdk.utils.helpers import _get_api_call_type
     from simulate.models import AgentDefinition
-    from model_hub.views.utils.evals import failed_evaluation_reason
     from tfc.constants.api_calls import APICallStatusChoices
     from tracer.models.observability_provider import ProviderChoices
 
