@@ -1114,6 +1114,63 @@ def test_trace_refresh_freezes_labels_for_null_annotation_presence(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("per_metric", [False, True], ids=["global", "metric"])
+def test_trace_refresh_with_simulation_annotation_filter_waits_for_ready_workers(
+    workspace, observe_project, sample_query_config, settings, per_metric
+):
+    from tracer.services.exact_aggregation_cache import read_or_schedule_exact_snapshot
+    from tracer.tasks.exact_aggregation import refresh_exact_aggregation_snapshot
+
+    settings.EXACT_AGGREGATION_TASK_QUEUE = "exact_aggregation"
+    settings.DASHBOARD_V1_REFRESH_WORKERS_READY = False
+    sample_query_config["project_ids"] = [str(observe_project.id)]
+    sample_query_config["time_range"] = {
+        "custom_start": "2025-01-01T00:00:00Z",
+        "custom_end": "2025-01-02T00:00:00Z",
+    }
+    selection = sample_query_config["metrics"][0] if per_metric else sample_query_config
+    selection["filters"] = [
+        {
+            "column_id": "has_annotation",
+            "source": "simulation",
+            "filter_config": {
+                "col_type": "SYSTEM_METRIC",
+                "filter_type": "boolean",
+                "filter_op": "equals",
+                "filter_value": True,
+            },
+        }
+    ]
+    view = DashboardWidgetViewSet()
+    with (
+        patch(
+            "tracer.views.dashboard.read_or_schedule_exact_snapshot",
+            wraps=read_or_schedule_exact_snapshot,
+        ),
+        patch.object(refresh_exact_aggregation_snapshot, "apply_async") as enqueue,
+        patch("tracer.views.dashboard.V2AnalyticsQueryService"),
+        patch("tracer.views.dashboard.probe_candidate_estimates", return_value={}),
+        patch("tracer.views.dashboard._fetch_exact_dashboard_rows", return_value=[]),
+    ):
+        inline = view._execute_ch_query_config(
+            sample_query_config, workspace, refresh=True
+        )
+        assert inline.status_code == 200
+        assert inline.data["result"]["query_complete"] is True
+        # No worker is dispatched while the versioned workers are not ready.
+        enqueue.assert_not_called()
+
+        settings.DASHBOARD_V1_REFRESH_WORKERS_READY = True
+        refresh = view._execute_ch_query_config(
+            sample_query_config, workspace, refresh=True
+        )
+        assert refresh.status_code == 200
+        enqueue.assert_called_once()
+        job = enqueue.call_args.kwargs["kwargs"]
+        assert job["namespace"] == "dashboard-query-source-scoped-v1"
+
+
+@pytest.mark.django_db
 def test_dashboard_refresh_preserves_ordered_attribute_selections(
     workspace, observe_project
 ):

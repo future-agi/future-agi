@@ -1092,6 +1092,18 @@ class DashboardQueryBuilder:
         )
 
     @classmethod
+    def filter_is_other_source_annotation_presence(cls, payload: dict) -> bool:
+        """A has_annotation filter scoped to a source other than traces.
+
+        A trace query leaves it out of its SQL; a worker that does not check
+        the filter's source applies it to trace rows.
+        """
+        return (
+            cls._presence_filter_name(payload) == "has_annotation"
+            and not cls._trace_presence_filter_name(payload)
+        )
+
+    @classmethod
     def _is_presence_filter(cls, payload: dict) -> bool:
         return cls._presence_filter_name(payload) in PRESENCE_SYSTEM_METRIC_FILTERS
 

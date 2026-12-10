@@ -2353,6 +2353,16 @@ def _dashboard_requires_annotation_completeness(query_config, trace_metrics) -> 
     )
 
 
+def _dashboard_has_other_source_annotation_filter(query_config, trace_metrics) -> bool:
+    filters = list(query_config.get("filters") or [])
+    for metric in trace_metrics:
+        filters.extend(metric.get("filters") or [])
+    return any(
+        DashboardQueryBuilder.filter_is_other_source_annotation_presence(item)
+        for item in filters
+    )
+
+
 def _bind_dashboard_annotation_completeness(
     query_config,
     workspace,
@@ -6510,6 +6520,12 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             for item in metric["filters"]
         ):
             # Only a worker that honors per-metric sources may publish this result.
+            namespace = SOURCE_SCOPED_DASHBOARD_NAMESPACE
+        elif trace_metrics and _dashboard_has_other_source_annotation_filter(
+            query_config, trace_metrics
+        ):
+            # A trace read leaves this filter out and freezes no labels. Only a
+            # worker that checks the filter's source may publish the result.
             namespace = SOURCE_SCOPED_DASHBOARD_NAMESPACE
         query_config = {**query_config, "metrics": execution_metrics}
 
