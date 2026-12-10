@@ -42,3 +42,18 @@ def test_binder_cookie_path_works_under_a_path_prefix(
         )
 
     assert _binder(response)["path"] == "/"
+
+
+def test_stale_binder_cookie_is_cleared_on_its_own_path(
+    api_client, idp_a, saml_tenants
+):
+    stale = "fai_saml_b_not-a-real-id"
+    api_client.cookies[stale] = "synthetic-value"
+
+    response = api_client.get(
+        "/saml2_auth/idp-login/", {"email": saml_tenants.a1.email}
+    )
+
+    cleared = response.cookies[stale]
+    assert cleared["path"] == "/"
+    assert cleared["max-age"] == 0

@@ -11,6 +11,7 @@ import structlog
 from django.conf import settings
 from django.core.cache import cache
 from django.db import transaction
+from django.db.models import Q
 from django.http import HttpResponse, HttpResponseRedirect
 from django.utils import timezone
 from django.utils.http import urlsafe_base64_encode
@@ -250,6 +251,26 @@ class OAuthDenied(Exception):
         super().__init__(reason)
         self.reason = reason
         self.message = message
+
+
+def match_sso_account(email):
+    """The stored account for a provider email, ignoring case, or None.
+
+    An empty or non-ASCII address is refused before the lookup, so case
+    folding never matches more than an ASCII case change. Only accounts that
+    are or once were active count: more than one is refused, never resolved by
+    picking one. A pending invitee row is not such an account, so it can neither
+    make the sign-in ambiguous nor hide the real account. With no live account
+    the first row at that address (a pending invitee) is returned, so it is
+    never given a second account.
+    """
+    if not email or not email.isascii():
+        raise OAuthDenied("account_ambiguous", OAUTH_ACCOUNT_AMBIGUOUS_MESSAGE)
+    rows = User.objects.filter(email__iexact=email).order_by("pk")
+    live = list(rows.filter(Q(is_active=True) | User.ever_activated_q())[:2])
+    if len(live) > 1:
+        raise OAuthDenied("account_ambiguous", OAUTH_ACCOUNT_AMBIGUOUS_MESSAGE)
+    return live[0] if live else rows.first()
 
 
 # Authorize-step error codes from RFC 6749 section 4.1.2.1, other than
@@ -500,8 +521,9 @@ class CompleteView(APIView):
                 record_failure(claimed_attempt_id, "response_invalid")
             response = _saml_denial_redirect("response_invalid")
         if cookie_name:
+            # One cookie jar entry per name: a second delete would replace
+            # this one, so clear it at the path it was set with.
             response.delete_cookie(cookie_name, path=cookie_path())
-            response.delete_cookie(cookie_name, path="/saml2_auth/")
         return response
 
 
@@ -577,7 +599,6 @@ class IDPLoginView(APIView):
             response = self._gm.bad_request(msg)
         for name in stale_cookie_names:
             response.delete_cookie(name, path=cookie_path())
-            response.delete_cookie(name, path="/saml2_auth/")
         return response
 
 
@@ -982,12 +1003,12 @@ def resolve_sso_user(user_email, name, onboarding_token, mode):
     Returns (user, next_url, new_org).
     """
     # Sign-up stores lower-case emails, so match without regard to case. Two
-    # stored accounts that differ only by case are never resolved by picking one.
-    user_email = (user_email or "").strip().lower()
-    matches = list(User.objects.filter(email__iexact=user_email)[:2])
-    if len(matches) > 1:
-        raise OAuthDenied("account_ambiguous", OAUTH_ACCOUNT_AMBIGUOUS_MESSAGE)
-    user_model = matches[0] if matches else None
+    # live accounts that differ only by case are never resolved by picking one.
+    # The non-ASCII check runs on the un-lowercased value, because lower()
+    # maps some non-ASCII characters (KELVIN SIGN) to ASCII ones.
+    user_email = (user_email or "").strip()
+    user_model = match_sso_account(user_email)
+    user_email = user_email.lower()
 
     if user_model is not None:
         if not user_model.is_active:
@@ -1443,11 +1464,12 @@ def _microsoft_email(claims, profile, domains):
         seen.add(email.lower())
         if not _microsoft_domain_proven(claims, email, source, domains):
             continue
-        matches = list(User.objects.filter(email__iexact=email).order_by("pk")[:2])
-        if len(matches) > 1:
-            # Accounts differing only by case: never pick one.
-            raise OAuthDenied("account_ambiguous", OAUTH_ACCOUNT_AMBIGUOUS_MESSAGE)
-        user = matches[0] if matches else None
+        # Case folding is ASCII only: a non-ASCII candidate is never matched
+        # or used for sign-up, and the next candidate is tried.
+        if not email.isascii():
+            continue
+        # Live accounts differing only by case: never pick one.
+        user = match_sso_account(email)
         if user is not None and user.is_active:
             return email, user
         if user is not None:
