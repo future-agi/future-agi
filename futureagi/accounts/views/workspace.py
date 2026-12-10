@@ -84,16 +84,11 @@ class WorkspaceManagementView(APIView):
                 get_error_message("USER_ORGANIZATION_CONNECTION_ERROR")
             )
 
-        # Check permissions: allow org-level OWNER/ADMIN or workspace-level ADMIN
-        org_role = resolve_org_role(user, organization)
-        has_org_permission = org_role and org_role in [
-            OrganizationRoles.OWNER,
-            OrganizationRoles.ADMIN,
-        ]
+        org_level = user.get_membership_level(organization)
+        if org_level is None:
+            return self._gm.forbidden_response(get_error_message("NOT_ORG_MEMBER"))
 
-        # For GET, workspace admins can see workspaces they're members of
-        # This is handled by filtering workspaces they have access to
-        if not has_org_permission:
+        if org_level < Level.ADMIN:
             # User can only see workspaces where they have membership
             user_workspace_ids = WorkspaceMembership.no_workspace_objects.filter(
                 user=user, is_active=True

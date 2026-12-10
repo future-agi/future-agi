@@ -1311,20 +1311,13 @@ class MemberRemoveAPIView(APIView):
                 target_membership.is_active = False
                 target_membership.save(update_fields=["is_active"])
 
-                # Soft-deactivate workspace memberships linked via org_membership FK
-                WorkspaceMembership.objects.filter(
-                    organization_membership=target_membership,
+                # Include every workspace here, even when a legacy row has no
+                # organization_membership link or the admin selected another workspace.
+                WorkspaceMembership.no_workspace_objects.filter(
+                    user_id=user_id,
+                    workspace__organization=organization,
                     is_active=True,
                 ).update(is_active=False)
-
-                # Also deactivate ws memberships not linked via org_membership FK
-                # (covers legacy rows where organization_membership was never set)
-                if target_user:
-                    WorkspaceMembership.objects.filter(
-                        user=target_user,
-                        workspace__organization=organization,
-                        is_active=True,
-                    ).update(is_active=False)
 
                 # Removal ends any invite still open for this person here, so
                 # a later invite starts fresh and brings a removed member back.
