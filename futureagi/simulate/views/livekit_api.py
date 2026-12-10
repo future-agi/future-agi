@@ -1345,7 +1345,7 @@ class LiveKitWebhookView(AsyncAPIView):
         auth_header = request.META.get("HTTP_AUTHORIZATION", "")
         logger.info(
             "livekit_webhook_debug",
-            auth_header=auth_header[:80] if auth_header else "",
+            has_auth_header=bool(auth_header),
             body_len=len(request.body) if hasattr(request, "_request") else -1,
         )
         # LiveKit server sends Authorization: <jwt> (no "Bearer " prefix)
@@ -1389,11 +1389,10 @@ class LiveKitWebhookView(AsyncAPIView):
             logger.exception(
                 "livekit_webhook_verification_failed",
                 error_type=type(exc).__name__,
-                error_msg=str(exc),
             )
             return _gm.custom_error_response(
                 status.HTTP_401_UNAUTHORIZED,
-                f"Webhook verification failed: {type(exc).__name__}: {exc}",
+                "Webhook verification failed",
                 code="not_authenticated",
             )
 

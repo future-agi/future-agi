@@ -432,6 +432,49 @@ def test_livekit_webhook_rejects_missing_authorization_before_verification():
     assert response.data["message"] == "Missing Authorization header"
 
 
+@override_settings(
+    LIVEKIT_API_KEY="test-livekit-key",
+    LIVEKIT_API_SECRET="test-livekit-secret",
+)
+def test_livekit_webhook_failure_hides_verifier_error_and_token():
+    token = "synthetic-token-abcdefghijklmnopqrstuvwxyz"
+
+    class _FailingReceiver:
+        def __init__(self, verifier):
+            pass
+
+        def receive(self, body, auth_token):
+            raise ValueError("verifier detail " + auth_token)
+
+    class _FakeApi:
+        TokenVerifier = staticmethod(lambda **kwargs: object())
+        WebhookReceiver = _FailingReceiver
+
+    factory = APIRequestFactory()
+    request = factory.post(
+        "/simulate/api/livekit/webhook/",
+        {},
+        format="json",
+        HTTP_AUTHORIZATION=token,
+    )
+
+    with (
+        patch("tfc.ee_gates.voice_sim_oss_gate_response", return_value=None),
+        patch("tfc.utils.lazy_extras.load_extra", return_value=_FakeApi),
+        patch("simulate.views.livekit_api.logger") as mock_logger,
+    ):
+        response = _dispatch_view(LiveKitWebhookView, request)
+
+    assert response.status_code == 401
+    assert response.data["message"] == "Webhook verification failed"
+    assert "verifier detail" not in str(response.data)
+    assert token not in str(response.data)
+    logged = str(mock_logger.mock_calls)
+    assert token not in logged
+    assert "verifier detail" not in logged
+    assert "synthetic-token" not in logged
+
+
 @pytest.mark.django_db
 @pytest.mark.parametrize(
     ("method", "path", "body"),
