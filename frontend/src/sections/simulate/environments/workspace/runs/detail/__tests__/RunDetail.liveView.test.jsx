@@ -63,7 +63,8 @@ vi.mock("src/api/simulate-environments/runDetail", () => ({
   }),
 }));
 
-vi.mock("src/api/simulate-environments/runCalls", () => ({
+vi.mock("src/api/simulate-environments/runCalls", async (importOriginal) => ({
+  ...(await importOriginal()),
   runSummaryKey: (executionId) => [
     "simulation-run-results-v3",
     executionId,

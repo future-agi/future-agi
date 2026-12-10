@@ -395,6 +395,17 @@ def redact_capability_url(url: str) -> str:
     return "<redacted-url>"
 
 
+def _listen_url_secrets(listen_url: str) -> tuple[str, ...]:
+    parsed = urlsplit(listen_url)
+    # Root-logger WebSocket redaction strips only query strings while
+    # capability URLs also embed secrets in their path.
+    if parsed.scheme and parsed.netloc and parsed.path not in ("", "/", "/<redacted>"):
+        path_only = f"{parsed.scheme}://{parsed.netloc}{parsed.path}"
+        if path_only != listen_url:
+            return (listen_url, path_only)
+    return (listen_url,)
+
+
 def _parse_positive_int(
     env: Mapping[str, str],
     name: str,
@@ -1792,7 +1803,7 @@ class LiveProviderLaneRunner:
             if mode not in (None, LiveListenTransportMode.VAPI_WS.value):
                 raise ListenLiveError(f"Unexpected Vapi listen mode {mode!r}")
             listen_url = validate_wss_url(listen.get("url"), field_name="listen.url")
-            observed_secrets.append(listen_url)
+            observed_secrets.extend(_listen_url_secrets(listen_url))
             redacted = redact_capability_url(listen_url)
             handshake = self._ws_probe.verify_handshake(
                 listen_url, timeout_seconds=self._config.ws_timeout_seconds

@@ -1557,6 +1557,7 @@ class TestLiveProviderLaneRunnerFailureDetection:
         with pytest.raises(ListenLeakError) as exc_info:
             runner.run_provider(target)
         assert VAPI_SECRET_LISTEN_URL not in str(exc_info.value)
+        assert VAPI_SECRET_LISTEN_URL.split("?", 1)[0] not in str(exc_info.value)
 
     @pytest.mark.parametrize(
         ("leak_url", "leak_key"),
@@ -1705,6 +1706,7 @@ class TestLiveProviderLaneRunnerFailureDetection:
         with pytest.raises(ListenLeakError) as exc_info:
             runner.run_provider(target)
         assert VAPI_SECRET_LISTEN_URL not in str(exc_info.value)
+        assert VAPI_SECRET_LISTEN_URL.split("?", 1)[0] not in str(exc_info.value)
 
     def test_default_websocket_probe_validates_scheme_success_and_redacts_errors(
         self,
