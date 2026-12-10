@@ -13,7 +13,7 @@ from ee.agenthub.deterministic_agent.prompts import (
     VALIDATION_PROMPT,
 )
 from ee.turing.client import TuringClient
-from agentic_eval.core.llm.completion_result import EmptyCompletionError
+from agentic_eval.core.llm.completion_result import EmptyCompletionError, is_blank
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.functions import detect_input_type
 from agentic_eval.core.utils.json_utils import extract_dict_from_string
@@ -268,6 +268,12 @@ class DeterministicAgent:
                     model=self.routing_model,
                     error=str(e),
                 )
+            if is_blank(result):
+                # A blank reply carries no verdict, as on the litellm path:
+                # only validation retries it, and nothing parses or repairs it.
+                if not retry_empty:
+                    raise EmptyCompletionError()
+                return ""
             logger.debug(
                 "deterministic_agent_stage_response",
                 stage=stage,

@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional
 
 import structlog
 
+from agentic_eval.core.llm.completion_result import is_blank
 from agentic_eval.core.utils.model_config import ModelConfigs
 
 logger = structlog.get_logger(__name__)
@@ -38,7 +39,7 @@ class TuringClient:
     """
 
     def __init__(self, *, is_judge: bool = False, **kwargs):
-        # A judge refuses an empty reply, so that reply records no usage.
+        # A judge refuses a blank reply, so that reply records no usage.
         self.is_judge = is_judge
         self._usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
         self._cost = {"prompt_cost": 0.0, "completion_cost": 0.0, "total_cost": 0.0}
@@ -226,7 +227,7 @@ class TuringClient:
         from ee.licensing.managed_ai import response_content
 
         content = response_content(response)
-        if content or not self.is_judge:
+        if not is_blank(content) or not self.is_judge:
             self._accumulate_response_usage(response)
 
         logger.debug(
