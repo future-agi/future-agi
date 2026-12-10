@@ -194,7 +194,12 @@ class SpeechAPIHandler(BaseModelHandler):
                 )
                 return self._fallback_to_completion_sync(start_time)
 
-            self.logger.exception(f"Speech API TTS execution failed: {str(e)}")
+            # The provider's error text can quote the credentials it rejected.
+            self.logger.error(
+                "Speech API TTS execution failed",
+                error_type=type(e).__name__,
+                status_code=getattr(e, "status_code", None),
+            )
             return self._build_handler_response(
                 response=None,
                 start_time=start_time,
@@ -275,7 +280,12 @@ class SpeechAPIHandler(BaseModelHandler):
                 )
                 return await self._fallback_to_completion_async(start_time)
 
-            self.logger.exception(f"Speech API TTS async execution failed: {str(e)}")
+            # The provider's error text can quote the credentials it rejected.
+            self.logger.error(
+                "Speech API TTS async execution failed",
+                error_type=type(e).__name__,
+                status_code=getattr(e, "status_code", None),
+            )
             return self._build_handler_response(
                 response=None,
                 start_time=start_time,
