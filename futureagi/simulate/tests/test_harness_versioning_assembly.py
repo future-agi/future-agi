@@ -5,7 +5,7 @@ import shlex
 import subprocess
 import sys
 import tarfile
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -1507,14 +1507,21 @@ class TestLaunchMiss:
         "configured, expected",
         [
             (None, ["pypi.org", "files.pythonhosted.org"]),
-            ("pkgs.example-mirror.test", ["pypi.org", "files.pythonhosted.org"]),
-            (42, ["pypi.org", "files.pythonhosted.org"]),
-            ([], ["pypi.org", "files.pythonhosted.org"]),
-            (["*.com"], ["pypi.org", "files.pythonhosted.org"]),
-            (["*"], ["pypi.org", "files.pythonhosted.org"]),
-            (["pkgs.*.test"], ["pypi.org", "files.pythonhosted.org"]),
-            (["10.0.0.5"], ["pypi.org", "files.pythonhosted.org"]),
-            (["127.0.0.1", 7, ""], ["pypi.org", "files.pythonhosted.org"]),
+            ("pkgs.example-mirror.test", []),
+            (42, []),
+            ([], []),
+            (["*.com"], []),
+            (["*"], []),
+            (["pkgs.*.test"], []),
+            (["10.0.0.5"], []),
+            (["127.0.0.1", 7, ""], []),
+            (["pypi.org,10.0.0.5"], []),
+            (["pypi.org:443"], []),
+            (["https://pypi.org"], []),
+            (["pypi.org/simple"], []),
+            (["a" * 64 + ".org"], []),
+            (["-bad.org"], []),
+            (["mirror-1.example.test"], ["mirror-1.example.test"]),
             (["Pkgs.Example-Mirror.test."], ["pkgs.example-mirror.test"]),
             (
                 ("a.example-mirror.test", "a.example-mirror.test", "b.example.test"),
@@ -1534,6 +1541,120 @@ class TestLaunchMiss:
             settings.ALK_HOSTED_PACKAGE_EGRESS_DOMAINS = configured
 
         assert gateway_module._package_install_egress_domains() == expected
+
+    def test_a_configured_override_with_no_valid_host_adds_no_package_hosts(
+        self, settings
+    ):
+        settings.ALK_HOSTED_PACKAGE_EGRESS_DOMAINS = ["10.0.0.5", "*.com"]
+        own = {"api.example.test"}
+
+        with capture_logs() as logs:
+            merged = gateway_module._with_package_install_egress(own, max_domains=1)
+
+        assert merged == own
+        (entry,) = [
+            one for one in logs if one["event"] == "package_egress_override_empty"
+        ]
+        assert entry["dropped"] == 2
+        assert "10.0.0.5" not in str(logs) and "*.com" not in str(logs)
+        assert not {"pypi.org", "files.pythonhosted.org"} & merged
+
+    def test_a_run_with_an_empty_override_launches_without_package_hosts(
+        self, user, workspace, storage, gateway, settings
+    ):
+        settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+        settings.ALK_HOSTED_PACKAGE_EGRESS_DOMAINS = ["10.0.0.5"]
+        environment = _environment(user, workspace, "asm-hit-empty-override", storage)
+        run = _run(environment)
+        # The run's own domains fit; the two default package hosts would not.
+        gateway.client.max_egress_domains = len(self._own_domains(run))
+
+        attempt = _launch(gateway, run)
+
+        assert attempt.state == HostedHarnessAttempt.State.RUNNING
+        assert not attempt.terminal_failure
+        assert not {"pypi.org", "files.pythonhosted.org"} & set(
+            gateway.client.params.allowed_domains
+        )
+
+    def _export_stubs(self, settings, monkeypatch):
+        """A live export for the run: every producer it reads, recording its calls."""
+        calls = {"hidden": [], "key": []}
+        settings.ALK_HOSTED_OBSERVABILITY_EXPORT_SNAPSHOTS = ["selected"]
+        settings.ALK_HOSTED_OBSERVABILITY_MEASURE_SNAPSHOTS = ["selected"]
+        monkeypatch.setenv("ALK_HOSTED_FI_BASE_URL", "https://collector.example.com")
+        agent = SimpleNamespace(id="agent-1", workspace="w1")
+        monkeypatch.setattr(
+            gateway_module, "_bound_agent_definition", lambda _job, _payload: agent
+        )
+        summary = ModuleType("simulate.services.agent_setup")
+        summary.launched_agent_summary = lambda _id, *, agent_version_id: (
+            SimpleNamespace(kind="source", instrumentation="none")
+        )
+        monkeypatch.setitem(sys.modules, "simulate.services.agent_setup", summary)
+
+        def ensure_simulation_project(bound):
+            calls["hidden"].append(bound.id)
+            return SimpleNamespace(workspace_id="w1", name="fi-simulation-agent-1")
+
+        monkeypatch.setattr(
+            "tracer.services.simulation_project.ensure_simulation_project",
+            ensure_simulation_project,
+        )
+        ingest = ModuleType("tracer.services.collector_ingest")
+
+        def get_or_create_export_credentials(
+            *, organization_id, workspace_id, agent_definition_id
+        ):
+            calls["key"].append(agent_definition_id)
+            return SimpleNamespace(api_key="api-key", secret_key="secret", enabled=True)
+
+        ingest.get_or_create_export_credentials = get_or_create_export_credentials
+        monkeypatch.setitem(sys.modules, "tracer.services.collector_ingest", ingest)
+        return calls
+
+    def test_a_run_that_fails_for_its_package_hosts_plans_no_export(
+        self, user, workspace, storage, gateway, settings, monkeypatch
+    ):
+        settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+        calls = self._export_stubs(settings, monkeypatch)
+        environment = _environment(user, workspace, "asm-hit-doomed", storage)
+        run = _run(environment)
+        gateway.client.max_egress_domains = len(self._own_domains(run)) + 1
+
+        attempt = _launch(gateway, run)
+
+        assert attempt.terminal_failure["code"] == "agent_install_egress"
+        assert attempt.terminal_failure["stage"] == "validating_environment"
+        assert gateway.client.params is None
+        assert calls == {"hidden": [], "key": []}
+
+    def test_an_export_past_the_cap_is_dropped_and_the_package_hosts_stay(
+        self, user, workspace, storage, gateway, settings, monkeypatch
+    ):
+        settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+        calls = self._export_stubs(settings, monkeypatch)
+        environment = _environment(user, workspace, "asm-hit-drop", storage)
+        run = _run(environment)
+        # The run's domains plus the two package hosts fill the cap; the collector
+        # host would be one more.
+        gateway.client.max_egress_domains = len(self._own_domains(run)) + 2
+
+        with capture_logs() as logs:
+            attempt = _launch(gateway, run)
+
+        assert attempt.state == HostedHarnessAttempt.State.RUNNING
+        assert not attempt.terminal_failure
+        assert run.state != HostedHarnessJob.State.FAILED
+        domains = set(gateway.client.params.allowed_domains)
+        assert {"pypi.org", "files.pythonhosted.org"} <= domains
+        assert "collector.example.com" not in domains
+        assert len(domains) == gateway.client.max_egress_domains
+        (dropped,) = [
+            one for one in logs if one["event"] == "observability_export_unavailable"
+        ]
+        assert dropped["reason"] == "egress_cap"
+        assert calls["hidden"] == ["agent-1"]
 
     def test_a_dropped_package_index_entry_is_counted_and_never_named(self, settings):
         settings.ALK_HOSTED_PACKAGE_EGRESS_DOMAINS = [
