@@ -499,6 +499,7 @@ def _launch_hosted(
             trials=evaluation.trials,
             idempotency_key=f"rl-test-eval:{evaluation.id}",
             picks=VersionPicks(
+                agent_version_id=lock.agent_version_id,
                 environment_version_id=lock.environment_version_id,
                 suite_version_id=lock.suite_version_id,
             ),

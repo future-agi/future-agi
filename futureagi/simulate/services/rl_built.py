@@ -14,6 +14,7 @@ retryable, never a verdict on the bundle.
 
 from __future__ import annotations
 
+import copy
 import gzip
 import json
 import tarfile
@@ -76,6 +77,7 @@ def sealed_pair(lock: HarnessLockedVersion) -> Any | None:
         (job.payload or {}).get("metadata") or {},
         lock.environment_version,
         lock.suite_version,
+        agent_version_id=lock.agent_version_id,
     )
 
 
@@ -177,16 +179,17 @@ def refusal(lock: HarnessLockedVersion) -> HostedHarnessError | None:
     return cua_rl_refusal(lock.environment)
 
 
-def _agent_runtime(job) -> Any | None:
-    """The facts the environment's default agent runs with."""
+def _agent_runtime(job, *, agent_version_id: Any = None) -> Any | None:
+    """The facts the target agent (defaulting to the environment's) runs with."""
     from simulate.services.harness_versioning.backfill import effective_runtime
 
-    if not job.agent_version_id:
+    target_id = agent_version_id or job.agent_version_id
+    if not target_id:
         return None
     return effective_runtime(
         job,
         HarnessAgentVersionRuntime.no_workspace_objects.filter(
-            agent_version_id=job.agent_version_id
+            agent_version_id=target_id
         ).first(),
     )
 
@@ -208,7 +211,7 @@ def staged_archives(lock: HarnessLockedVersion) -> list[tuple[str, bytes]]:
         if assembly.is_transient(exc):
             raise
         raise not_built() from exc
-    runtime = _agent_runtime(job)
+    runtime = _agent_runtime(job, agent_version_id=lock.agent_version_id)
     source, _commit = acquire_source_archive(
         job.organization_id,
         job.workspace_id,
@@ -223,22 +226,46 @@ def staged_archives(lock: HarnessLockedVersion) -> list[tuple[str, bytes]]:
 def serve_secrets(lock: HarnessLockedVersion) -> dict[str, dict[str, str]]:
     """The agent's configured secrets and environment as ``/rl/serve`` takes them, alias to
     its purpose and value: what a hosted run of the lock's environment resolves for its
-    agent, by the same resolver. Empty when the agent has none."""
+    pinned agent (falling back to the environment's default for older locks), by the same
+    resolver. Empty when the agent has none."""
+    from simulate.services.harness_agent_versions import version_credential_names
+    from simulate.services.harness_credentials import agent_version_secret_ref
     from simulate.services.hosted_harness_gateway import PlatformSecretResolver
 
     job = lock.environment
     refs = ((job.payload or {}).get("agent") or {}).get("secret_refs") or {}
+    resolve_job = job
+    if lock.agent_version_id is not None:
+        runtime = _agent_runtime(job, agent_version_id=lock.agent_version_id)
+        if runtime is not None:
+            refs = {
+                name: agent_version_secret_ref(name)
+                for name in version_credential_names(runtime)
+            }
+            resolve_job = copy.copy(job)
+            payload = dict(job.payload or {})
+            payload["agent"] = {
+                **(payload.get("agent") or {}),
+                "secret_refs": refs,
+            }
+            resolve_job.payload = payload
+    resolver = PlatformSecretResolver()
+    resolved = (
+        resolver.resolve(resolve_job, agent_version_id=lock.agent_version_id)
+        if lock.agent_version_id is not None
+        else resolver.resolve(resolve_job)
+    )
     return {
         alias: {"purpose": refs[alias]["purpose"], "value": value}
         # ALK refuses an empty value, and an agent reads an empty one as unset.
-        for alias, value in PlatformSecretResolver().resolve(job).items()
+        for alias, value in resolved.items()
         if value
     }
 
 
 def _bundle_key(lock: HarnessLockedVersion) -> str:
     """The assembly key of the agent bundle currently serving ``lock``, or ``""``."""
-    runtime = _agent_runtime(lock.environment)
+    runtime = _agent_runtime(lock.environment, agent_version_id=lock.agent_version_id)
     return (
         ""
         if runtime is None
