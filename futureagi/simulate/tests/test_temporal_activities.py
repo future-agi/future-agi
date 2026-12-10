@@ -3271,17 +3271,7 @@ class TestVapiResultReadRetries:
         call_execution: CallExecution,
         temporal_test_server_options: dict[str, str],
     ) -> None:
-        from temporalio import activity
-
         from ee.usage.schemas.event_types import BillingEventType
-
-        def attempt_clock() -> datetime:
-            # The test server skips the backoff waits, so the window is measured
-            # on the attempt's own (server) clock, as a real wait would be.
-            try:
-                return activity.info().started_time
-            except RuntimeError:
-                return datetime.now(UTC)
 
         http = _VapiHttp(
             *[_vapi_response(429)] * 4, _vapi_response(200, _vapi_call("vapi-call"))
@@ -3289,8 +3279,6 @@ class TestVapiResultReadRetries:
         with (
             patch.dict(os.environ, VAPI_TEST_ENV),
             _serve_vapi(http),
-            patch("ee.voice.temporal.activities.voice_large._utc_now", attempt_clock),
-            patch("ee.voice.services.vapi_service._utc_now", attempt_clock),
             _rehost_stub(),
             patch("ee.usage.services.emitter.emit") as emit,
         ):
@@ -3429,6 +3417,8 @@ class TestVapiCleanupRead:
             pytest.param(6, 180, 240, RESULT_READ_RETRY_POLICY, False, id="last"),
             # 120 + 60 + 45 + 15 = 240 s: still fits, ending at the deadline.
             pytest.param(6, 120, 240, RESULT_READ_RETRY_POLICY, True, id="exact"),
+            # No policy in the activity info: the result-read policy applies.
+            pytest.param(3, 0, 240, None, True, id="no-policy-info"),
             pytest.param(2, 0, None, DB_RETRY_POLICY, True, id="under-cap"),
             pytest.param(3, 0, 240, DB_RETRY_POLICY, False, id="cap-reached"),
             # Without a window the cap is the only rule; this policy has none.
@@ -3440,7 +3430,7 @@ class TestVapiCleanupRead:
         attempt: int,
         seconds_in: float,
         window: float | None,
-        policy: RetryPolicy,
+        policy: RetryPolicy | None,
         remain: bool,
     ) -> None:
         voice_large = _ee_voice_large()

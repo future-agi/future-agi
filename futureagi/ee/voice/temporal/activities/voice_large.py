@@ -42,7 +42,7 @@ from ee.voice.exceptions import (
 from ee.voice.services.types.voice import CostBreakdown, RecordingUrls
 from simulate.models.test_execution import CallExecution, TestExecution
 from simulate.semantics import CallType
-from simulate.temporal.retry_policies import DB_RETRY_POLICY
+from simulate.temporal.retry_policies import RESULT_READ_RETRY_POLICY
 from simulate.temporal.types.activities import (
     CalculateConversationMetricsInput,
     DeductCostInput,
@@ -503,7 +503,8 @@ def _cleanup_attempts_remain() -> bool:
     )
 
     info = activity.info()
-    policy = info.retry_policy or DB_RETRY_POLICY
+    # A Vapi result read always runs under the result-read policy.
+    policy = info.retry_policy or RESULT_READ_RETRY_POLICY
     if policy.maximum_attempts and info.attempt >= policy.maximum_attempts:
         return False
     window = info.schedule_to_close_timeout
