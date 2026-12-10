@@ -1487,3 +1487,145 @@ def test_runs_pinning_refuses_malformed_and_mismatched_pins(
         payload__metadata__has_key="policy_endpoint"
     ).exists()
     assert not _stored_keys().exists()
+
+
+def test_runs_pinning_targets_older_active_lock(
+    trainer, chat_agent, started, user, monkeypatch
+):
+    from simulate.models import HarnessEnvironmentVersion
+    from simulate.services.rl_sessions import Playable
+
+    monkeypatch.setattr(
+        "simulate.services.harness_versioning.assembly.bundle_ready",
+        lambda *args: True,
+    )
+
+    environment = chat_agent.environment
+    older_lock = chat_agent
+    older_record = Playable.of(older_lock).release_record
+    older_env_digest = older_record["environment"]["digest"]
+    older_suite_digest = older_record["suite"]["digest"]
+
+    old_env_version = older_lock.environment_version
+    new_env_version = HarnessEnvironmentVersion.no_workspace_objects.create(
+        job=environment,
+        organization=environment.organization,
+        workspace=environment.workspace,
+        version_number=2,
+        status="active",
+        origin="manual",
+        hash="sha256:" + "f" * 64,
+        hash_kind=HashKind.TREE_V1,
+        archive_object_key=f"{old_env_version.archive_object_key}-v2",
+        archive_sha256="f" * 64,
+        archive_size=old_env_version.archive_size,
+        parent=old_env_version,
+    )
+    environment.environment_version = new_env_version
+    environment.save(update_fields=["environment_version", "updated_at"])
+    _suite(environment, _scenarios(20))
+    lock_version(
+        environment,
+        environment_version_id=new_env_version.id,
+        suite_version_id=environment.suite_version_id,
+        user=user,
+    )
+    newer_lock = (
+        HarnessLockedVersion.no_workspace_objects.filter(environment=environment)
+        .order_by("-locked_at")
+        .first()
+    )
+    assert newer_lock is not None and newer_lock.id != older_lock.id
+    assert older_lock.unlocked_at is None
+    assert newer_lock.unlocked_at is None
+    assert newer_lock.locked_at > older_lock.locked_at
+
+    # Without a pin, the newest active lock is used.
+    unpinned = _start(trainer)
+    assert unpinned.status_code == 201
+    unpinned_run = HostedHarnessJob.no_workspace_objects.get(
+        id=unpinned.json()["run_id"]
+    )
+    assert unpinned_run.locked_version_id == newer_lock.id
+
+    # Pinning the older active lock by body lock_id or X-Lock-Id targets that older lock.
+    for body, headers in (
+        ({"lock_id": str(older_lock.id)}, {}),
+        ({}, {"HTTP_X_LOCK_ID": str(older_lock.id).upper()}),
+        (
+            {
+                "lock_id": str(older_lock.id),
+                "release_digest": f"{older_env_digest}:{older_suite_digest}",
+            },
+            {},
+        ),
+        (
+            {"release_digest": f"{older_env_digest}:{older_suite_digest}"},
+            {},
+        ),
+    ):
+        response = _start(trainer, body, **headers)
+        assert response.status_code == 201, (body, headers, response.content)
+        run = HostedHarnessJob.no_workspace_objects.get(id=response.json()["run_id"])
+        assert run.locked_version_id == older_lock.id
+        assert run.environment_version_id == older_lock.environment_version_id
+        assert run.suite_version_id == older_lock.suite_version_id
+
+    # Pinning older lock_id with newer lock's digest must still be refused with 409.
+    newer_digest = Playable.of(newer_lock).release_record["environment"]["digest"]
+    mismatch = _start(
+        trainer,
+        {"lock_id": str(older_lock.id), "release_digest": newer_digest},
+    )
+    assert mismatch.status_code == 409
+    assert mismatch.json()["error"] == "lock_mismatch"
+
+
+def test_runs_pinning_release_digest_when_scenarios_changed(
+    trainer, chat_agent, started, user, monkeypatch
+):
+    from simulate.services.rl_sessions import Playable
+
+    monkeypatch.setattr(
+        "simulate.services.harness_versioning.assembly.bundle_ready",
+        lambda *args: True,
+    )
+
+    environment = chat_agent.environment
+    older_lock = chat_agent
+    older_record = Playable.of(older_lock).release_record
+    env_digest = older_record["environment"]["digest"]
+    older_suite_digest = older_record["suite"]["digest"]
+
+    # New lock shares the same environment_version (same env_digest) with changed scenarios.
+    _suite(environment, _scenarios(22))
+    lock_version(
+        environment,
+        environment_version_id=older_lock.environment_version_id,
+        suite_version_id=environment.suite_version_id,
+        user=user,
+    )
+    newer_lock = (
+        HarnessLockedVersion.no_workspace_objects.filter(environment=environment)
+        .order_by("-locked_at")
+        .first()
+    )
+    assert newer_lock is not None and newer_lock.id != older_lock.id
+    newer_suite_digest = Playable.of(newer_lock).release_record["suite"]["digest"]
+    assert newer_suite_digest != older_suite_digest
+
+    # Pinning the full env:suite digest (or suite digest) selects the older lock.
+    for digest in (older_suite_digest, f"{env_digest}:{older_suite_digest}"):
+        response = _start(trainer, {"release_digest": digest})
+        assert response.status_code == 201, (digest, response.content)
+        run = HostedHarnessJob.no_workspace_objects.get(id=response.json()["run_id"])
+        assert run.locked_version_id == older_lock.id
+        assert run.suite_version_id == older_lock.suite_version_id
+
+    # Digest-only env_digest matches both active locks, so it resolves to the newest active lock.
+    env_only = _start(trainer, {"release_digest": env_digest})
+    assert env_only.status_code == 201
+    env_only_run = HostedHarnessJob.no_workspace_objects.get(
+        id=env_only.json()["run_id"]
+    )
+    assert env_only_run.locked_version_id == newer_lock.id
