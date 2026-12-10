@@ -208,7 +208,7 @@ def is_private_tool_search(request: HttpRequest) -> bool:
         private = isinstance(params, dict) and any(
             _is_private_search_key(key) for key in params
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 - an unreadable body counts as private
         private = True
     request._otel_private_tool_search = private  # type: ignore[attr-defined]
     return private
