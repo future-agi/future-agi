@@ -3476,6 +3476,25 @@ describe("RunDetail share button integration (LV-F14 / T18)", () => {
   });
 });
 
+describe("RunDetail header fallback when ordinal is missing", () => {
+  it("never renders Run undefined when identity.ordinal is absent", () => {
+    useRunDetail.mockReturnValue({
+      identity: {
+        ...IDENTITY,
+        ordinal: undefined,
+        runNumber: undefined,
+        letter: "R",
+        name: "Desktop Operations CUA Agent",
+      },
+      stats: STATS,
+      isLoading: false,
+    });
+    renderDetail();
+    expect(screen.queryByText(/Run undefined/i)).not.toBeInTheDocument();
+    expect(screen.getByText("Desktop Operations CUA Agent")).toBeInTheDocument();
+  });
+});
+
 describe("RunDetail — asking about ticked calls", () => {
   // C1
   it("asks about the ticked calls on the Evaluate tab", async () => {

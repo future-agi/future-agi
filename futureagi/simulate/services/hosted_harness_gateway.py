@@ -71,6 +71,7 @@ from simulate.services.agent_fix_tree_counts import (
     checkout_size_key,
     keep_size,
 )
+from simulate.services.browser_sites import browser_sites_at_pin
 from simulate.services.chat_sandbox_cleanup import stop_detached_sandbox
 from simulate.services.code_archives import (
     store_commit_archive,
@@ -102,6 +103,7 @@ from simulate.services.hosted_harness import (
     LaunchStopped,
     NothingToLaunch,
     activate_attempt_capability,
+    authored_contract_data,
     build_lost,
     current_run_receipts,
     design_ignored,
@@ -121,6 +123,7 @@ from simulate.services.hosted_harness import (
     request_cancellation,
     scope_dispatch_to_registered,
     scope_dispatch_to_rerun,
+    stage_output_data,
 )
 from simulate.services.hosted_harness_conversation import (
     _unacked_commands,
@@ -3169,6 +3172,24 @@ def _with_egress_allowed_hosts(
     return document
 
 
+def _with_browser_allowed_sites(
+    payload: Mapping[str, Any], sites: Iterable[str]
+) -> dict[str, Any]:
+    """A copy of the document naming the sites the kit's browser may open, and only those.
+
+    The key is the platform's to set: without sites it is removed, so a value sent in a request's
+    metadata never reaches the kit.
+    """
+    document = dict(payload)
+    metadata = dict(document.get("metadata") or {})
+    metadata.pop("browser_allowed_sites", None)
+    sites = list(sites)
+    if sites:
+        metadata["browser_allowed_sites"] = sites
+    document["metadata"] = metadata
+    return document
+
+
 def _with_used_scenario_keys(
     payload: Mapping[str, Any], job: HostedHarnessJob
 ) -> dict[str, Any]:
@@ -3519,6 +3540,12 @@ def _connector_egress_domains(
                 "wss://retell-ai-4ihahnq7.livekit.cloud",
             )
         _add_livekit_host(domains, _hostname_from_url(livekit_url))
+    elif connector == "cua_endpoint":
+        source = payload.get("source") or {}
+        if isinstance(source, Mapping):
+            endpoint_host = _hostname_from_url(source.get("endpoint"))
+            if endpoint_host:
+                domains.add(endpoint_host)
     return domains
 
 
@@ -3716,8 +3743,14 @@ def _resolved_egress_domains(
     target_secrets: Mapping[str, Any] | None = None,
     simulator_env: Mapping[str, Any] | None = None,
     callback_host: str | None = None,
+    *,
+    browser_sites: Iterable[str],
 ) -> set[str]:
-    """Build the authoritative minimized domain union for one managed launch."""
+    """Build the authoritative minimized domain union for one managed launch.
+
+    ``browser_sites`` is the job's sites at its pin (``browser_sites_at_pin``), empty without a
+    browser. It has no default, so a caller can't leave the browser's sites out of the union.
+    """
     target_secrets = target_secrets or {}
     simulator_env = simulator_env or {}
     security = payload.get("security") or {}
@@ -3767,6 +3800,9 @@ def _resolved_egress_domains(
         values.extend(simulator_livekit)
     values.extend(_connector_egress_domains(payload, target_secrets))
     values.extend(domain for domain in customer_domains if isinstance(domain, str))
+    # The browser's sites (always resolved via browser_sites_at_pin), so a page on one of them
+    # loads through the sandbox's own list too.
+    values.extend(browser_sites)
     if callback_host:
         values.append(callback_host)
     return _normalize_egress_domains(values)
@@ -4237,6 +4273,9 @@ class HostedHarnessGateway:
                 labels={
                     "futureagi.job": str(job.id),
                     "futureagi.authoring": "1",
+                    **_surface_launch_labels(
+                        payload, contract=authored_contract_data(job)
+                    ),
                 },
                 allowed_domains=tuple(sorted(allowed_domains)),
             )
@@ -4247,11 +4286,16 @@ class HostedHarnessGateway:
             sandbox.fs.upload_file(source_archive, "/work/source.tar.gz")
             sandbox.fs.upload_file(
                 json.dumps(
-                    _with_used_scenario_keys(
-                        _with_simulation_mark(
-                            guest_job_document(payload), simulation_mark
+                    # The build reads the sites only to refuse a browser agent without them; the
+                    # browser starts at a run, so the build's own egress list stays as it is.
+                    _with_browser_allowed_sites(
+                        _with_used_scenario_keys(
+                            _with_simulation_mark(
+                                guest_job_document(payload), simulation_mark
+                            ),
+                            job,
                         ),
-                        job,
+                        browser_sites_at_pin(payload),
                     ),
                     sort_keys=True,
                     separators=(",", ":"),
@@ -4633,6 +4677,7 @@ class HostedHarnessGateway:
             secrets_map,
             simulator_env,
             platform_host,
+            browser_sites=browser_sites_at_pin(payload),
         )
         if (
             (payload.get("source") or {}).get("kind") in _CODE_SOURCE_KINDS
@@ -4837,6 +4882,9 @@ class HostedHarnessGateway:
                 labels={
                     "futureagi.job": str(job.id),
                     "futureagi.attempt": str(attempt.id),
+                    **_surface_launch_labels(
+                        dispatch_payload, contract=authored_contract_data(job)
+                    ),
                 },
                 allowed_domains=tuple(sorted(allowed_domains)),
                 allowed_cidrs=allowed_cidrs,
@@ -5227,7 +5275,11 @@ class HostedHarnessGateway:
                 steps = list(bundle_steps)
             elif validation:
                 # A validation certifies the pair and runs nothing.
-                steps = bundle_steps
+                steps = list(bundle_steps)
+                if certify and (
+                    solvability := _solvability_step(job, dispatch_payload)
+                ):
+                    steps.append(solvability)
             else:
                 steps = [
                     SandboxCommandStep(
@@ -5252,6 +5304,13 @@ class HostedHarnessGateway:
                 if extend_command:
                     steps.append(SandboxCommandStep(extend_command))
                 steps.extend(bundle_steps)
+                if (
+                    (certify or bool(extend_command) or authoring_archive is None)
+                    and not reads_only
+                    and not proves_only
+                    and (solvability := _solvability_step(job, dispatch_payload))
+                ):
+                    steps.append(solvability)
             # Decided with the telephony above: a release run and a build that is not
             # reviewed end with the entrypoint.
             if runs_entrypoint:
@@ -6088,11 +6147,13 @@ class HostedHarnessGateway:
         source_archive, _commit_sha = HostedSourceAcquirer().acquire(job)
         simulator_env = _platform_simulator_material()
         platform_host = _hostname_from_url(endpoint_base_url)
+        browser_sites = browser_sites_at_pin(job.payload)
         allowed_domains = _resolved_egress_domains(
             job.payload,
             {},
             simulator_env,
             platform_host,
+            browser_sites=browser_sites,
         )
         if (job.payload.get("source") or {}).get("kind") in _CODE_SOURCE_KINDS:
             # The builder installs and starts the agent's own code here to check the environment
@@ -6121,6 +6182,9 @@ class HostedHarnessGateway:
             labels={
                 "futureagi.job": str(job.id),
                 "futureagi.conversation": str(conversation.id),
+                **_surface_launch_labels(
+                    job.payload, contract=authored_contract_data(job)
+                ),
             },
             allowed_domains=tuple(sorted(allowed_domains)),
         )
@@ -6150,11 +6214,14 @@ class HostedHarnessGateway:
             sandbox.fs.upload_file(source_archive, "/work/source.tar.gz")
             sandbox.fs.upload_file(workspace_archive, "/work/conversation.tar.gz")
             shared = _with_used_scenario_keys(
-                _with_egress_allowed_hosts(
-                    _with_simulation_mark(
-                        guest_job_document(job.payload), simulation_mark
+                _with_browser_allowed_sites(
+                    _with_egress_allowed_hosts(
+                        _with_simulation_mark(
+                            guest_job_document(job.payload), simulation_mark
+                        ),
+                        allowed_domains,
                     ),
-                    allowed_domains,
+                    browser_sites,
                 ),
                 job,
             )
@@ -6718,6 +6785,12 @@ class HostedHarnessGateway:
         build_yield = _json("/work/authoring/generic-harness/yield.json")
         invariants = _json("/work/authoring/source-data-invariants.json")
         certified = _json("/work/authoring/generic-harness/certification.json")
+        cua_certification = _json(
+            "/work/authoring/generic-harness/cua-certification.json"
+        )
+        procedural_coverage = _json(
+            "/work/authoring/generic-harness/procedural-coverage.json"
+        )
         _read_harness_usage(attempt, sandbox)
         metadata = (job.payload or {}).get("metadata") or {}
         if not metadata.get("simulation_only"):
@@ -6812,23 +6885,6 @@ class HostedHarnessGateway:
                 )
                 _note_freeze_failure(job, attempt_number)
                 job.refresh_from_db()
-        outputs = authoring_stage_outputs(
-            contract,
-            environment,
-            scenarios,
-            bundle if isinstance(bundle, dict) else authored_bundle,
-            sub_goals=sub_goals,
-            build_output=build_output,
-            coverage=coverage,
-            call_actors=call_actors,
-            build_yield=build_yield,
-            source_model=source_model,
-            tool_certification=tool_certification,
-        )
-        activities = _activity_events()
-        if activities:
-            outputs.append({"kind": "activity", "events": activities})
-        outputs = _postgres_json_safe(outputs)
         if isinstance(scenarios, list) and scenarios:
             from simulate.services.harness_scenarios import index_scenarios
 
@@ -6842,6 +6898,29 @@ class HostedHarnessGateway:
                 )
             except Exception:  # noqa: BLE001 - indexing must never stop a run
                 logger.exception("could not index authored scenarios job=%s", job.id)
+        if isinstance(procedural_coverage, Mapping):
+            procedural_coverage = _archive_unsolvable_scenarios(
+                job, scenarios, procedural_coverage
+            )
+        outputs = authoring_stage_outputs(
+            contract,
+            environment,
+            scenarios,
+            bundle if isinstance(bundle, dict) else authored_bundle,
+            sub_goals=sub_goals,
+            build_output=build_output,
+            coverage=coverage,
+            call_actors=call_actors,
+            build_yield=build_yield,
+            source_model=source_model,
+            tool_certification=tool_certification,
+            cua_certification=cua_certification,
+            procedural_coverage=procedural_coverage,
+        )
+        activities = _activity_events()
+        if activities:
+            outputs.append({"kind": "activity", "events": activities})
+        outputs = _postgres_json_safe(outputs)
         stage = "understanding_agent"
         if isinstance(contract, dict):
             stage = "generating_environment"
@@ -9017,8 +9096,132 @@ _SERVER_ONLY_METADATA = (
 )
 
 
+def _surface_launch_labels(
+    payload: Mapping[str, Any] | None,
+    *,
+    contract: Mapping[str, Any] | None = None,
+) -> dict[str, str]:
+    """Return sandbox labels (e.g. ``environment_needs="desktop"``) for E2B template routing."""
+    from simulate.services.browser_surface import environment_needs_for_job
+
+    needs = environment_needs_for_job(payload, contract=contract)
+    return {"environment_needs": ",".join(needs)} if needs else {}
+
+
+def _solvability_step(
+    job: HostedHarnessJob,
+    payload: Mapping[str, Any] | None,
+) -> SandboxCommandStep | None:
+    """Post-seal pass@k solvability command for non-live CUA environments.
+
+    Requires the matching ALK image providing ``fi.alk.harness.cli solvability``
+    (deploy ALK before Platform; fails loud if the CLI command is missing).
+    Controlled by ``settings.ALK_CUA_SOLVABILITY_ENABLED`` (enabled by default).
+    """
+    if not getattr(settings, "ALK_CUA_SOLVABILITY_ENABLED", True):
+        return None
+    from simulate.services.browser_surface import (
+        environment_needs_for_job,
+        has_live_sites,
+    )
+
+    contract = authored_contract_data(job)
+    if not environment_needs_for_job(payload, contract=contract):
+        return None
+    if has_live_sites(payload, contract=contract, is_payload=True):
+        return None
+    return SandboxCommandStep(
+        "python -m fi.alk.harness.cli solvability "
+        "--authoring /work/authoring --source /work/source "
+        "--k 4 --per-category 2 --model vertex_ai/gemini-3.7-flash "
+        "--budget-seconds 1800",
+        harness=True,
+    )
+
+
+def _solvability_suite_digest(
+    job: HostedHarnessJob,
+    scenarios: Any,
+    procedural_coverage: Mapping[str, Any],
+) -> str:
+    """Stable digest identifying the suite version evaluated by ``procedural_coverage``."""
+    explicit = str(procedural_coverage.get("suite_digest") or "").strip()
+    if explicit:
+        return explicit
+    suite_version_id = getattr(job, "suite_version_id", None)
+    if suite_version_id:
+        suite_version = getattr(job, "suite_version", None)
+        suite_hash = str(getattr(suite_version, "hash", "") or "").strip()
+        return suite_hash or str(suite_version_id)
+    metadata = (getattr(job, "payload", None) or {}).get("metadata") or {}
+    authoring_key = str(metadata.get("authoring_object_key") or "").strip()
+    if authoring_key:
+        return authoring_key
+    keys: list[str] = []
+    if isinstance(scenarios, list):
+        keys = sorted(
+            str(item.get("scenario_key") or item.get("name") or "").strip()
+            for item in scenarios
+            if isinstance(item, Mapping)
+        )
+    else:
+        keys = sorted(
+            str(k).strip()
+            for k in (procedural_coverage.get("excluded") or [])
+            if str(k).strip()
+        )
+    return (
+        "sha256:"
+        + hashlib.sha256(
+            json.dumps(keys, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+    )
+
+
+def _archive_unsolvable_scenarios(
+    job: HostedHarnessJob,
+    scenarios: Any,
+    procedural_coverage: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Archive 0%-solvable (impossible) scenarios once per suite digest, chunked by ``ARCHIVE_KEYS_MAX``."""
+    from simulate.services.harness_scenario_actions import (
+        ARCHIVE_KEYS_MAX,
+        archive_scenarios,
+    )
+
+    data = dict(procedural_coverage)
+    suite_digest = _solvability_suite_digest(job, scenarios, data)
+    previous = stage_output_data(job, "procedural_coverage") or {}
+    if previous.get("archived_for_digest") == suite_digest:
+        data["archived_for_digest"] = suite_digest
+        return data
+    excluded = list(
+        dict.fromkeys(
+            str(key).strip() for key in (data.get("excluded") or []) if str(key).strip()
+        )
+    )
+    if not excluded:
+        data["archived_for_digest"] = suite_digest
+        return data
+    try:
+        for idx in range(0, len(excluded), ARCHIVE_KEYS_MAX):
+            chunk = excluded[idx : idx + ARCHIVE_KEYS_MAX]
+            archive_scenarios(job, chunk, reason="unsolvable_pass_at_k", user=None)
+    except Exception:  # noqa: BLE001 - retry on next sync; never fail progress poll
+        logger.warning(
+            "could not archive unsolvable pass@k scenarios job=%s",
+            job.id,
+            exc_info=True,
+        )
+        return data
+    data["archived_for_digest"] = suite_digest
+    return data
+
+
 def guest_job_document(payload: dict[str, Any]) -> dict[str, Any]:
     """A copy of the job payload without metadata only the server reads."""
+    from simulate.services.browser_surface import effective_surface_metadata
+
     document = dict(payload)
     if (document.get("source") or {}).get("kind") == "bundle":
         # Bundle provenance stays in the platform; the guest acquires the original archive.
@@ -9028,10 +9231,19 @@ def guest_job_document(payload: dict[str, Any]) -> dict[str, Any]:
             if key != "bundle_artifact_id"
         }
         document["source"]["kind"] = "archive"
-    if isinstance(document.get("metadata"), dict):
+    has_overrides = isinstance(document.get("surface_overrides"), Mapping) and bool(
+        document["surface_overrides"]
+    )
+    document.pop("surface_overrides", None)
+    if isinstance(document.get("metadata"), dict) or has_overrides:
+        merged_metadata = (
+            effective_surface_metadata(payload)
+            if has_overrides
+            else dict(document.get("metadata") or {})
+        )
         document["metadata"] = {
             key: value
-            for key, value in document["metadata"].items()
+            for key, value in merged_metadata.items()
             if key not in _SERVER_ONLY_METADATA
         }
         from simulate.services.harness_designs import is_design
@@ -9041,7 +9253,7 @@ def guest_job_document(payload: dict[str, Any]) -> dict[str, Any]:
             and payload["metadata"].get("design_source_selection")
         ):
             design = dict(document["metadata"]["design"])
-            if payload["metadata"].get("design_source_selection"):
+            if (payload.get("metadata") or {}).get("design_source_selection"):
                 design.pop("documents", None)
             if template := design.get("template"):
                 design["template"] = {
@@ -9069,7 +9281,11 @@ def prepare_dispatch_payload(
     API keys and secret values remain exclusively in ``secrets.json`` and the stored job payload is
     never mutated.
     """
-    dispatched = guest_job_document(payload)
+    # The browser's own bound, kept even where the sandbox's egress is not enforced.
+    dispatched = _with_browser_allowed_sites(
+        guest_job_document(payload),
+        browser_sites_at_pin(payload),
+    )
     agent = dict(dispatched.get("agent") or {})
     # The secret values remain exclusively in the one-shot secrets file, but ALK's
     # bundle preflight still needs to know which environment names were resolved.
@@ -9473,6 +9689,8 @@ def authoring_stage_outputs(
     build_yield: Any = None,
     source_model: Any = None,
     tool_certification: Any = None,
+    cua_certification: Mapping[str, Any] | None = None,
+    procedural_coverage: Mapping[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Build the complete, secret-safe snapshots shown by the hosted-run UI."""
     outputs: list[dict[str, Any]] = []
@@ -9677,6 +9895,49 @@ def authoring_stage_outputs(
                 "data": _secret_safe(document),
             }
         )
+    if isinstance(cua_certification, Mapping):
+        from simulate.services.browser_surface import (
+            is_cua_certification_passed,
+            normalize_cua_certification,
+        )
+
+        normalized_cert = normalize_cua_certification(cua_certification)
+        total = normalized_cert["total_checks"] if normalized_cert is not None else 0
+        passed = normalized_cert["passed_count"] if normalized_cert is not None else 0
+        cert_status = (
+            "certified"
+            if is_cua_certification_passed(cua_certification)
+            else "uncertified"
+        )
+        outputs.append(
+            {
+                "id": "00000000-0000-0000-0000-00000000000b",
+                "kind": "cua_certification",
+                "title": "CUA certification",
+                "summary": f"{cert_status} · {passed}/{total} checks passed",
+                "data": _secret_safe(dict(cua_certification)),
+            }
+        )
+    if isinstance(procedural_coverage, Mapping):
+        kept = procedural_coverage.get("kept_count")
+        evaluated = (
+            procedural_coverage.get("total_evaluated")
+            if procedural_coverage.get("total_evaluated") is not None
+            else procedural_coverage.get("total_variants")
+        )
+        skipped = procedural_coverage.get("skipped")
+        proc_summary = (
+            f"skipped ({skipped})" if skipped else f"{kept or 0}/{evaluated or 0} kept"
+        )
+        outputs.append(
+            {
+                "id": "00000000-0000-0000-0000-00000000000c",
+                "kind": "procedural_coverage",
+                "title": "Solvability coverage",
+                "summary": proc_summary,
+                "data": _secret_safe(dict(procedural_coverage)),
+            }
+        )
     return outputs
 
 
@@ -9733,6 +9994,8 @@ def authoring_stage_outputs_from_archive(
         "yield.json",
         "source-model.json",
         "tool-certification.json",
+        "cua-certification.json",
+        "procedural-coverage.json",
         "build.json",
     }
     with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as archive:
@@ -9747,6 +10010,8 @@ def authoring_stage_outputs_from_archive(
             evidence_paths = {
                 "source-model.json": {("generic-harness", name), (name,)},
                 "tool-certification.json": {("generic-harness", name), (name,)},
+                "cua-certification.json": {("generic-harness", name), (name,)},
+                "procedural-coverage.json": {("generic-harness", name), (name,)},
                 "build.json": {("artifacts", name), (name,)},
             }
             if (
@@ -9794,6 +10059,8 @@ def authoring_stage_outputs_from_archive(
         source_model=documents.get("source-model.json"),
         tool_certification=documents.get("tool-certification.json"),
         build_output=documents.get("build.json"),
+        cua_certification=documents.get("cua-certification.json"),
+        procedural_coverage=documents.get("procedural-coverage.json"),
     )
 
 

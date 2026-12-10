@@ -1457,6 +1457,12 @@ class RunCallsV3View(APIView):
         return Response(response)
 
 
+def _visual_evidence_for_call(call: CallExecution) -> dict[str, Any] | None:
+    from simulate.services.browser_surface import build_visual_evidence
+
+    return build_visual_evidence(call)
+
+
 def build_call_execution_detail(
     call: CallExecution, request=None, workspace=None, *, every_url: bool = False
 ) -> dict[str, Any]:
@@ -1531,6 +1537,7 @@ def build_call_execution_detail(
             "scoring_status": normalized["scoring_status"],
             "csat_status": normalized["csat_status"],
             "csat_reason": normalized["csat_reason"],
+            "visual_evidence": _visual_evidence_for_call(call),
         }
     )
     if every_url or not _call_detail_recordings_kept(call, recordings_memo):
@@ -1603,6 +1610,8 @@ class CallExecutionV3DetailView(APIView):
             call_execution_id,
             CallExecution.objects.select_related(
                 "scenario",
+                "hosted_harness_execution__source_scenario",
+                "hosted_registration",
                 "test_execution__run_test",
                 "test_execution__agent_definition",
                 "test_execution__simulator_agent",
