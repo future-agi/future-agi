@@ -437,8 +437,14 @@ describe("AgentSkillsTab", () => {
       projectId: "proj-1",
       enabled: false,
     });
-    expect(screen.queryByText(/Observed/)).toBeNull();
-    expect(screen.queryByText("Support Prod")).toBeNull();
+    // The card stays and says traces are off; no runtime evidence or read status shows.
+    expect(screen.getByText("Activation · Observed")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Skill traces are off, so observed status is not shown\./),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Observed · v1")).toBeNull();
+    expect(screen.queryByText("Observed")).toBeNull();
+    expect(screen.queryByText(/Reading traces from/)).toBeNull();
     expect(screen.getByText("refund-policy")).toBeInTheDocument();
     expect(screen.getByText("Follows production · v1")).toBeInTheDocument();
     expectEditingAvailable();
