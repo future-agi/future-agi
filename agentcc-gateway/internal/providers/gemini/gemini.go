@@ -613,7 +613,11 @@ func (p *Provider) StreamGenerateContent(ctx context.Context, model string, reqB
 		defer resp.Body.Close()
 		p.releaseSemaphore()
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1024*1024))
-		return nil, resp.StatusCode, models.UpstreamRejection(resp.StatusCode)
+		if resp.StatusCode < 500 {
+			return nil, resp.StatusCode, models.UpstreamRejection(resp.StatusCode)
+		}
+		return nil, resp.StatusCode, models.ErrUpstreamProvider(resp.StatusCode,
+			fmt.Sprintf("gemini: streaming request failed with upstream status %d", resp.StatusCode))
 	}
 
 	return &semaphoreReadCloser{ReadCloser: resp.Body, release: p.releaseSemaphore}, resp.StatusCode, nil

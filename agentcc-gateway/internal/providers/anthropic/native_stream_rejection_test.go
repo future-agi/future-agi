@@ -12,8 +12,8 @@ import (
 )
 
 // A native stream the provider refuses with a 4xx reports the provider's
-// status mapped to gateway-owned fields, and carries none of the provider's
-// response body.
+// status mapped to gateway-owned fields; a 5xx reports 502. Neither carries
+// any of the provider's response body.
 func TestStreamAnthropicMessage_ProviderRejectionKeepsMappedStatus(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -25,6 +25,8 @@ func TestStreamAnthropicMessage_ProviderRejectionKeepsMappedStatus(t *testing.T)
 		{"unauthorized", http.StatusUnauthorized, models.ErrTypeAuthentication, http.StatusUnauthorized},
 		{"not found", http.StatusNotFound, models.ErrTypeNotFound, http.StatusNotFound},
 		{"rate limited", http.StatusTooManyRequests, models.ErrTypeRateLimit, http.StatusTooManyRequests},
+		{"server error", http.StatusInternalServerError, models.ErrTypeUpstream, http.StatusBadGateway},
+		{"unavailable", http.StatusServiceUnavailable, models.ErrTypeUpstream, http.StatusBadGateway},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
