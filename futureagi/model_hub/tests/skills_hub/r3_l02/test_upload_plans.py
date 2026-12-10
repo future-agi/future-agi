@@ -18,7 +18,7 @@ from model_hub.models.skills_hub_v12 import HubSkillContextOperation
 from model_hub.services.skills_hub import limits, packages
 from model_hub.services.skills_hub.errors import SkillsHubError
 from model_hub.services.skills_hub.packages import manifest_digest
-from model_hub.services.skills_hub.r3 import import_plans
+from model_hub.services.skills_hub.r3 import import_plans, upload_plans
 from model_hub.services.skills_hub.r3.import_plans import (
     MAX_ACTIVE_PLANS,
     accept_import,
@@ -29,11 +29,13 @@ from model_hub.services.skills_hub.r3.import_plans import (
     purge_expired_intake,
 )
 from model_hub.services.skills_hub.r3.upload_plans import (
+    MAX_NAME_LINE,
     preview_upload_plan,
     publish_upload_item,
     revise_upload_plan,
 )
 from model_hub.services.skills_hub.v11.types import SkillPrincipal, SkillScope
+from model_hub.services.skills_hub.v12.credentials import canonical_digest
 from model_hub.services.skills_hub.v12.imports import preview_context_import
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
@@ -203,6 +205,28 @@ def test_publish_refuses_moved_head(
     assert publish(principal, plan, rows["b"])["status"] == "created"
 
 
+def test_moved_head_is_refused_without_the_base_version_check(
+    principal, hub_skill, publish_skill, make_skill_files, monkeypatch
+):
+    publish_skill(hub_skill)
+    plan = preview(principal, {"a/SKILL.md": skill_md("help-desk", body="Reviewed")})
+    item = plan.inventory["items"][0]
+    publish_skill(hub_skill, files=make_skill_files(body="Another writer"))
+    publish_checked = upload_plans._publish_checked
+    # `force` turns off the publication's own base-version comparison, so only the
+    # plan's head compare is left to see that the head moved.
+    monkeypatch.setattr(
+        upload_plans,
+        "_publish_checked",
+        lambda **kwargs: publish_checked(**{**kwargs, "force": True}),
+    )
+    with pytest.raises(SkillsHubError) as error:
+        publish(principal, plan, item)
+    assert error.value.code == "stale_base"
+    assert hub_skill.versions.count() == 2
+    assert not HubSkillIntakeReceipt.objects.exists()
+
+
 def test_tag_edit_after_preview_is_stale(principal, hub_skill, publish_skill):
     publish_skill(hub_skill)
     plan = preview(principal, {"a/SKILL.md": skill_md("help-desk", body="Reviewed")})
@@ -216,7 +240,7 @@ def test_tag_edit_after_preview_is_stale(principal, hub_skill, publish_skill):
     assert hub_skill.versions.count() == 1
 
 
-def test_wrong_fingerprint_and_tampered_payload(principal):
+def test_wrong_fingerprint_and_wrong_digest_are_refused(principal):
     first = preview(principal, {"a/SKILL.md": skill_md("one-skill", body="First")})
     second = preview(principal, {"a/SKILL.md": skill_md("one-skill", body="Second")})
     item = second.inventory["items"][0]
@@ -226,13 +250,58 @@ def test_wrong_fingerprint_and_tampered_payload(principal):
     with pytest.raises(SkillsHubError) as error:
         publish(principal, second, item, expected_digest=NO_DIGEST)
     assert error.value.code == "candidate_changed"
-    payload = HubSkillIntakePlan.objects.get(pk=second.pk).payload
-    payload["items"][0]["files"][0]["content"] += "\nInjected after review."
-    HubSkillIntakePlan.objects.filter(pk=second.pk).update(payload=payload)
+    assert HubSkill._base_manager.count() == 0
+
+
+def tamper_retained(plan, *, restamp_digest, refingerprint):
+    """Append text to the retained SKILL.md; return the item digest and fingerprint.
+
+    ``restamp_digest`` rewrites the item digest to match the new text and
+    ``refingerprint`` recomputes the plan fingerprint over the changed payload.
+    """
+    stored = HubSkillIntakePlan.objects.get(pk=plan.pk)
+    payload = stored.payload
+    row = payload["items"][0]
+    row["files"][0]["content"] += "\nInjected after review."
+    if restamp_digest:
+        row["digest"] = manifest_digest(row["files"])
+    fingerprint = stored.fingerprint
+    if refingerprint:
+        fingerprint = canonical_digest(
+            {"kind": stored.kind, "payload": payload, "inventory": stored.inventory}
+        )
+    HubSkillIntakePlan.objects.filter(pk=plan.pk).update(
+        payload=payload, fingerprint=fingerprint
+    )
+    return row["digest"], fingerprint
+
+
+def test_rewritten_text_and_item_digest_are_refused_by_the_fingerprint(principal):
+    plan = preview(principal, {"a/SKILL.md": skill_md("one-skill", body="First")})
+    item = plan.inventory["items"][0]
+    digest, _ = tamper_retained(plan, restamp_digest=True, refingerprint=False)
+    assert digest != item["digest"]
+    # The request carries the rewritten digest and the stored fingerprint is the one
+    # reviewed, so only re-hashing the retained payload can tell.
     with pytest.raises(SkillsHubError) as error:
-        publish(principal, second, item)
+        publish(principal, plan, item, expected_digest=digest)
     assert error.value.code == "candidate_changed"
     assert HubSkill._base_manager.count() == 0
+    assert not HubSkillIntakeReceipt.objects.exists()
+
+
+def test_rewritten_text_with_a_new_fingerprint_is_refused_by_the_digest(principal):
+    plan = preview(principal, {"a/SKILL.md": skill_md("one-skill", body="First")})
+    item = plan.inventory["items"][0]
+    _, fingerprint = tamper_retained(plan, restamp_digest=False, refingerprint=True)
+    assert fingerprint != plan.fingerprint
+    # The fingerprint re-hash and the reviewed digest both pass; only the retained
+    # text no longer matching the item digest is left to refuse it.
+    with pytest.raises(SkillsHubError) as error:
+        publish(principal, plan, item, expected_fingerprint=fingerprint)
+    assert error.value.code == "candidate_changed"
+    assert HubSkill._base_manager.count() == 0
+    assert not HubSkillIntakeReceipt.objects.exists()
 
 
 def test_new_name_creates_unlabelled_existing_name_updates(
@@ -317,6 +386,31 @@ def test_labels_keep_release_rules(principal, second_principal):
     skill = HubSkill._base_manager.get(pk=result["resource_id"])
     assert result["labels_moved"] == ["production"]
     assert skill.labels.get(name="production").version.number == 1
+
+
+def test_labels_moved_lists_only_labels_that_moved(principal):
+    text = skill_md("label-skill")
+    first = preview(principal, {"a/SKILL.md": text})
+    created = publish(principal, first, first.inventory["items"][0], labels=["staging"])
+    assert created["status"] == "created" and created["labels_moved"] == ["staging"]
+    # The same bytes again: "staging" already points at the head, "canary" is new.
+    again = preview(principal, {"a/SKILL.md": text})
+    row = again.inventory["items"][0]
+    assert row["status"] == "unchanged"
+    same = publish(principal, again, row, labels=["staging", "canary"])
+    assert same["status"] == "unchanged" and same["version"] == 1
+    assert same["labels_moved"] == ["canary"]
+    # A new version moves every requested label, including one at the old head.
+    newer = preview(principal, {"a/SKILL.md": skill_md("label-skill", body="Newer")})
+    moved = publish(
+        principal, newer, newer.inventory["items"][0], labels=["staging", "canary"]
+    )
+    assert moved["version"] == 2 and moved["labels_moved"] == ["staging", "canary"]
+    skill = HubSkill._base_manager.get(pk=created["resource_id"])
+    assert {label.name: label.version.number for label in skill.labels.all()} == {
+        "staging": 2,
+        "canary": 2,
+    }
 
 
 def test_warnings_need_acknowledgement_and_a_refusal_writes_nothing(principal):
@@ -543,6 +637,75 @@ def test_rename_refuses_shapes_it_cannot_rewrite_exactly(principal, text):
         revise(principal, parent, [{"item_key": first_key(parent), "name": "new-name"}])
     assert error.value.code == "rename_unsupported" and error.value.status == 422
     assert HubSkillIntakePlan.objects.count() == before
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Two top-level names: the first line is rewritten, the last one still wins.
+        f"---\nname: first-name\ndescription: {DESCRIPTION}\nname: last-name\n---\n\nBody\n",
+        # A blank line and an indented continuation: the rewritten name line would
+        # still be continued by it, so the parsed name is not the new one.
+        f"---\nname: first\n\n  second\ndescription: {DESCRIPTION}\n---\n\nBody\n",
+    ],
+)
+def test_rename_refuses_a_rewrite_that_does_not_parse_to_the_new_name(principal, text):
+    parent = preview(principal, {"a/SKILL.md": text})
+    before = HubSkillIntakePlan.objects.count()
+    with pytest.raises(SkillsHubError) as error:
+        revise(principal, parent, [{"item_key": first_key(parent), "name": "new-name"}])
+    assert error.value.code == "rename_unsupported" and error.value.status == 422
+    assert HubSkillIntakePlan.objects.count() == before
+
+
+@pytest.mark.parametrize("change", ["key", "body"])
+def test_rename_refuses_a_rewrite_that_changes_more_than_the_name(
+    principal, monkeypatch, change
+):
+    parent = preview(principal, {"a/SKILL.md": skill_md("old-name")})
+    parse = upload_plans.parse_frontmatter
+
+    def drifting(text):
+        # Synthetic: no real input reaches these two comparisons, so the parse of
+        # the rewritten file is made to differ from the original in one place.
+        parsed, body, findings = parse(text)
+        if parsed is not None and parsed.get("name") == "new-name":
+            if change == "key":
+                parsed = {**parsed, "added": "value"}
+            else:
+                body += "Changed."
+        return parsed, body, findings
+
+    monkeypatch.setattr(upload_plans, "parse_frontmatter", drifting)
+    before = HubSkillIntakePlan.objects.count()
+    with pytest.raises(SkillsHubError) as error:
+        revise(principal, parent, [{"item_key": first_key(parent), "name": "new-name"}])
+    assert error.value.code == "rename_unsupported" and error.value.status == 422
+    assert HubSkillIntakePlan.objects.count() == before
+
+
+def test_rename_refuses_a_name_line_over_the_cap_before_matching(principal):
+    # A valid plain value, 4000 characters wide: without the cap it renames cleanly.
+    text = f"---\nname: a{' ' * 4000}x\ndescription: {DESCRIPTION}\n---\n\nBody\n"
+    parent = preview(principal, {"a/SKILL.md": text})
+    before = HubSkillIntakePlan.objects.count()
+    with pytest.raises(SkillsHubError) as error:
+        revise(principal, parent, [{"item_key": first_key(parent), "name": "new-name"}])
+    assert error.value.code == "rename_unsupported" and error.value.status == 422
+    assert HubSkillIntakePlan.objects.count() == before
+
+
+def test_rename_accepts_a_name_line_exactly_at_the_cap(principal):
+    head = "name: old-name # "
+    line = head + "c" * (MAX_NAME_LINE - len(head))
+    assert len(line) == MAX_NAME_LINE
+    text = f"---\n{line}\ndescription: {DESCRIPTION}\n---\n\nBody\n"
+    parent = preview(principal, {"a/SKILL.md": text})
+    child = revise(
+        principal, parent, [{"item_key": first_key(parent), "name": "new-name"}]
+    )
+    stored = HubSkillIntakePlan.objects.get(pk=child.pk).payload["items"][0]
+    assert stored["files"][0]["content"] == text.replace("old-name", "new-name")
 
 
 def test_revise_many_items_is_one_plan(principal):

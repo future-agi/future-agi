@@ -49,12 +49,19 @@ OPERATION = "upload.publish"
 # comes from the parse and follows the item into a revised plan.
 NAME_BLOCKERS = frozenset({"name_duplicate", "name_taken_by_context"})
 
+# The longest `name:` line a rename will touch. A longer one is refused before any
+# pattern runs on it.
+MAX_NAME_LINE = 256
+
 # A top-level `name:` line of a block mapping: head, value (plain, single or double
-# quoted, or empty) and an optional trailing comment.
+# quoted, or empty) and an optional trailing comment. Whitespace is taken once and
+# never given back (possessive quantifiers), and a plain value ends at its last
+# non-space character, so no whitespace run is matched twice and the match is linear.
 _NAME_LINE = re.compile(
-    r"^(?P<head>name[ \t]*:[ \t]*)"
-    r"(?P<value>\"(?:[^\"\\]|\\.)*\"|'(?:[^']|'')*'|[^\s#'\"|>&*!\[\]{}%@`,?-][^#]*?|)"
-    r"(?P<tail>(?:[ \t]+#.*)?[ \t]*)$"
+    r"^(?P<head>name[ \t]*+:[ \t]*+)"
+    r"(?P<value>\"(?:[^\"\\]|\\.)*+\"|'(?:[^']|'')*+'"
+    r"|[^\s#'\"|>&*!\[\]{}%@`,?-](?:[^#]*[^\s#])?|)"
+    r"(?P<tail>(?:[ \t]++#.*+)?[ \t]*+)$"
 )
 
 
@@ -265,6 +272,13 @@ def publish_upload_item(
     checks, frontmatter = _checked(
         item["files"], name=skill.name, acknowledge_warnings=acknowledge_warnings
     )
+    # Read under the skill lock, before anything is written: these labels already
+    # point at the head, so an unchanged publication leaves them where they are.
+    at_head = set(
+        skill.labels.filter(
+            name__in=labels, version__number=skill.latest_version_number
+        ).values_list("name", flat=True)
+    )
     published = _publish_checked(
         skill=skill,
         actor=intake_actor(principal),
@@ -298,7 +312,11 @@ def publish_upload_item(
         "version": version.number,
         "version_id": str(version.pk),
         "digest": version.digest,
-        "labels_moved": list(dict.fromkeys(labels)),
+        "labels_moved": [
+            name
+            for name in dict.fromkeys(labels)
+            if not (published.unchanged and name in at_head)
+        ],
     }
     operation = complete_operation(
         principal=principal,
@@ -375,7 +393,10 @@ def _rename_skill_md(text: str, new_name: str) -> str:
     else:
         line = lines[position]
         eol = line[len(line.rstrip("\r\n")) :]
-        match = _NAME_LINE.match(line[: len(line) - len(eol)])
+        name_line = line[: len(line) - len(eol)]
+        if len(name_line) > MAX_NAME_LINE:
+            raise unsupported
+        match = _NAME_LINE.match(name_line)
         follower = lines[position + 1] if position + 1 < end else ""
         if match is None or (follower.strip() and follower[:1] in " \t"):
             raise unsupported

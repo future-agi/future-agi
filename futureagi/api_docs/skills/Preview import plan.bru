@@ -21,6 +21,6 @@ body:multipart-form {
 }
 
 docs {
-  Retains the parsed skills for 15 minutes (at most 20 open reviews) and returns the plan id, its fingerprint and one item per skill.
+  Retains the parsed skills and returns the plan id, its fingerprint and one item per skill. The plan can be used for 15 minutes (at most 20 open reviews); after that it is refused with 410. The retained file text is erased by the daily clean-up, so it can stay stored for up to a day after the plan stops working.
   Needs a signed-in user or a user key with write access. Items carry the destination head they were checked against.
 }

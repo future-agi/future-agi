@@ -360,6 +360,35 @@ def test_anonymous_workflow_writes_are_denied(suffix):
     assert response.status_code in {401, 403}
 
 
+@pytest.mark.parametrize(
+    "suffix",
+    [
+        "import/plans/",
+        "import/plans/{id}/publish/",
+        "import/plans/{id}/revise/",
+    ],
+)
+def test_system_key_is_refused_on_the_upload_plan_routes(
+    suffix, user, organization, workspace
+):
+    key = OrgApiKey.objects.create(
+        name="Synthetic system key",
+        api_key=f"test-{uuid4()}",
+        secret_key=f"test-{uuid4()}",
+        type="system",
+        user=user,
+        organization=organization,
+        workspace=workspace,
+    )
+    client = APIClient()
+    client.credentials(HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key)
+    before = HubSkillIntakePlan.objects.count()
+    response = client.post(BASE + suffix.format(id=uuid4()), {}, format="json")
+    assert response.status_code == 403, response.data
+    assert response.data["code"] == "principal_not_supported"
+    assert HubSkillIntakePlan.objects.count() == before
+
+
 def zip_file(entries):
     output = io.BytesIO()
     with zipfile.ZipFile(output, "w") as archive:
