@@ -11,7 +11,7 @@ follow the same rule through ``sockets.membership``.
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator
 from functools import partial
 from typing import Any, cast
 
@@ -107,12 +107,85 @@ def _rechecked(
             close()
 
 
-def request_access_is_current(request: Any, organization_id: Any) -> bool:
+async def arecheck_access(
+    chunks: AsyncIterator[Any],
+    still_allowed: Callable[[], bool],
+    *,
+    ended: Any = None,
+) -> AsyncIterator[Any]:
+    """``recheck_access`` for an async body.
+
+    The check is synchronous (it reads the database), so it runs through
+    ``sync_to_async`` on the request's worker thread. When it returns False the stream sends
+    ``ended`` (if one is given) and stops, and ``chunks`` is closed.
+    """
+    interval = float(
+        getattr(settings, "STREAM_ACCESS_RECHECK_SECONDS", DEFAULT_RECHECK_SECONDS)
+    )
+    check = sync_to_async(still_allowed)
+    checked_at = time.monotonic()
+    source = aiter(chunks)
+    try:
+        while True:
+            if time.monotonic() - checked_at >= interval:
+                if not await check():
+                    logger.info("stream_access_ended")
+                    if ended is not None:
+                        yield ended
+                    return
+                checked_at = time.monotonic()
+            try:
+                chunk = await anext(source)
+            except StopAsyncIteration:
+                return
+            yield chunk
+    finally:
+        close = getattr(source, "aclose", None)
+        if close is not None:
+            await close()
+
+
+def astream_while_member(
+    chunks: AsyncIterator[Any], request: Any, organization: Any, *, ended: Any = None
+) -> AsyncIterator[Any]:
+    """``arecheck_access`` with the request's membership as the check."""
+    organization_id = getattr(organization, "pk", organization)
+    return arecheck_access(
+        chunks,
+        partial(
+            request_access_is_current,
+            request,
+            organization_id,
+            every_workspace=_reads_every_workspace_at_start(request),
+        ),
+        ended=ended,
+    )
+
+
+def _reads_every_workspace_at_start(request: Any) -> bool:
+    """Whether a request that resolved no workspace reads every workspace now.
+
+    Taken once when the stream starts, so each later check can ask for the
+    same access again.
+    """
+    if getattr(request, "workspace", None) is not None:
+        return False
+    from tfc.utils.base_viewset import reads_every_workspace
+
+    return reads_every_workspace(request)
+
+
+def request_access_is_current(
+    request: Any, organization_id: Any, *, every_workspace: bool = False
+) -> bool:
     """Whether the request's user still has the access it started with.
 
     Read again from the database on every call: the user is active and a
     member of ``organization_id`` (the rule open sockets apply), and, when the
-    request resolved a workspace, may still open that workspace.
+    request resolved a workspace, may still open that workspace. A stream that
+    started with no workspace and read every workspace (``every_workspace``)
+    needs that organization-wide access again: an Admin moved below Admin
+    stops reading it.
     """
     user = getattr(request, "user", None)
     user_id = getattr(user, "pk", None)
@@ -120,7 +193,11 @@ def request_access_is_current(request: Any, organization_id: Any) -> bool:
         return False
     workspace = getattr(request, "workspace", None)
     if workspace is None:
-        return True
+        if not every_workspace:
+            return True
+        from tfc.utils.base_viewset import reads_every_workspace
+
+        return reads_every_workspace(request)
     return bool(user.can_access_workspace(workspace))
 
 
@@ -135,6 +212,11 @@ def stream_while_member(
     organization_id = getattr(organization, "pk", organization)
     return recheck_access(
         chunks,
-        partial(request_access_is_current, request, organization_id),
+        partial(
+            request_access_is_current,
+            request,
+            organization_id,
+            every_workspace=_reads_every_workspace_at_start(request),
+        ),
         ended=ended,
     )

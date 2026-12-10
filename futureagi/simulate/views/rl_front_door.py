@@ -258,6 +258,7 @@ class EpisodeRelayView(_OrsView):
             request_body(request) if request.method == "POST" else b"",
             accept=request.headers.get("Accept", "*/*"),
             query=urlencode({"format": fmt}) if fmt else "",
+            request=request,
         )
 
     def get(self, request, route, env_name=None):

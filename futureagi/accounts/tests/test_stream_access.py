@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import pytest
 from django.db import OperationalError
+from django.http import StreamingHttpResponse
 
 from accounts import stream_access
 from accounts.models.organization import Organization
@@ -18,6 +19,7 @@ from accounts.stream_access import (
     DEFAULT_RECHECK_SECONDS,
     IncrementalStreamingHttpResponse,
     recheck_access,
+    astream_while_member,
     request_access_is_current,
     stream_while_member,
 )
@@ -239,6 +241,46 @@ def test_an_open_stream_ends_within_one_interval_of_the_removal(member_case, clo
     assert source.closed
 
 
+def _admin_without_a_workspace(c):
+    OrganizationMembership.no_workspace_objects.filter(pk=c.org_member.pk).update(
+        role="Admin", level=Level.ADMIN
+    )
+    c.request.workspace = None
+
+
+def test_an_org_wide_stream_ends_once_the_admin_is_moved_to_member(
+    member_case, clock
+):
+    c = member_case
+    _admin_without_a_workspace(c)
+    source = Source(["header\n", "row 1\n", "row 2\n"])
+    chunks = stream_while_member(source, c.request, c.org)
+    assert next(chunks) == "header\n"
+
+    OrganizationMembership.no_workspace_objects.filter(pk=c.org_member.pk).update(
+        role="Member", level=Level.MEMBER
+    )
+    clock.advance(DEFAULT_RECHECK_SECONDS)
+    assert list(chunks) == []
+    assert source.closed
+
+
+def test_an_org_wide_stream_continues_while_the_admin_stays(member_case, clock):
+    c = member_case
+    _admin_without_a_workspace(c)
+    source = Source(["header\n", "row 1\n"])
+    chunks = stream_while_member(source, c.request, c.org)
+    assert next(chunks) == "header\n"
+    clock.advance(DEFAULT_RECHECK_SECONDS)
+    assert list(chunks) == ["row 1\n"]
+
+
+def test_a_member_stream_without_a_workspace_keeps_the_membership_rule(member_case):
+    c = member_case
+    c.request.workspace = None
+    assert request_access_is_current(c.request, c.org.id, every_workspace=False)
+
+
 def test_an_asgi_response_sends_nothing_after_the_member_is_removed(
     member_case, settings
 ):
@@ -257,6 +299,58 @@ def test_an_asgi_response_sends_nothing_after_the_member_is_removed(
 
     assert asgi_bodies(response, remove_member) == [b"header\n"]
     assert source.reads == 1
+    assert source.closed
+
+
+class AsyncSource:
+    """Async chunks that count their reads and record whether they were closed."""
+
+    def __init__(self, chunks):
+        self.chunks = list(chunks)
+        self.reads = 0
+        self.closed = False
+
+    async def __aiter__(self):
+        try:
+            for chunk in self.chunks:
+                self.reads += 1
+                yield chunk
+        finally:
+            self.closed = True
+
+
+def _remove_member(c):
+    def remove_member():
+        OrganizationMembership.no_workspace_objects.filter(pk=c.org_member.pk).update(
+            is_active=False
+        )
+
+    return remove_member
+
+
+def test_an_async_stream_ends_with_its_line_after_the_member_is_removed(
+    member_case, settings
+):
+    settings.STREAM_ACCESS_RECHECK_SECONDS = 0
+    c = member_case
+    source = AsyncSource([b"header\n", b"row 1\n", b"row 2\n"])
+    response = StreamingHttpResponse(
+        astream_while_member(source, c.request, c.org, ended=b"# ended\n")
+    )
+    bodies = asgi_bodies(response, _remove_member(c))
+    assert bodies == [b"header\n", b"# ended\n"]
+    assert source.reads == 1
+    assert source.closed
+
+
+def test_an_async_stream_sends_every_chunk_while_the_member_stays(
+    member_case, settings
+):
+    settings.STREAM_ACCESS_RECHECK_SECONDS = 0
+    c = member_case
+    source = AsyncSource([b"header\n", b"row 1\n"])
+    response = StreamingHttpResponse(astream_while_member(source, c.request, c.org))
+    assert asgi_bodies(response, lambda: None) == [b"header\n", b"row 1\n"]
     assert source.closed
 
 

@@ -45,6 +45,7 @@ from django.db.models.functions import Least
 from django.http import HttpResponse, StreamingHttpResponse
 from django.utils import timezone
 
+from accounts.stream_access import astream_while_member
 from simulate.models import (
     HarnessEnvironmentRelease,
     HarnessLockedVersion,
@@ -1688,11 +1689,13 @@ def relay(
     *,
     accept: str = "*/*",
     query: str = "",
+    request=None,
 ) -> StreamingHttpResponse:
     """Forward a protocol call to the session's sandbox and stream its answer back as it
     comes, so a long tool call's SSE reaches the trainer chunk by chunk. A tool call's
     answer is also kept on the session's record once it has been sent. ``query`` is the
-    already-vetted query string, if any (the tools listing's ``format``)."""
+    already-vetted query string, if any (the tools listing's ``format``). With
+    ``request``, the stream ends once that request's membership has ended."""
     upstream = _upstream(
         session, method, path, body, stream=True, accept=accept, query=query
     )
@@ -1709,10 +1712,14 @@ def relay(
         def on_done(answer: bytes) -> None:
             record_call(session_id, body, answer)
 
-    response = StreamingHttpResponse(
-        _chunks(upstream, event_stream=event_stream, on_done=on_done),
-        status=upstream.status_code,
-    )
+    body_chunks = _chunks(upstream, event_stream=event_stream, on_done=on_done)
+    if request is not None:
+        # A trainer whose membership ends mid-call stops receiving the call's stream.
+        ended = b"\n\nevent: error\ndata: access_ended\n\n" if event_stream else None
+        body_chunks = astream_while_member(
+            body_chunks, request, request_organization(request), ended=ended
+        )
+    response = StreamingHttpResponse(body_chunks, status=upstream.status_code)
     for name, value in upstream.headers.items():
         if name.lower() not in RESPONSE_HEADERS_TO_SKIP:
             response[name] = value
