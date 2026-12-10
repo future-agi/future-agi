@@ -94,10 +94,7 @@ def _json_object(value):
 
 
 def nonspan_attributes(value):
-    value = _json_value(value, {})
-    if not isinstance(value, dict):
-        return {}
-    return _without_file_evidence(value)
+    return _without_file_evidence(_json_object(value))
 
 
 def stored_events(value):
@@ -113,10 +110,12 @@ def stored_events(value):
 
 
 def stored_file_attributes(value, *, ch_numbers=False):
-    """Check historical JSON (including text JSON) at each copy/read boundary."""
-    value = _json_value(value, {})
-    if not isinstance(value, dict):
-        return {}
+    """Check historical JSON (including text JSON) at each copy/read boundary.
+
+    Every level is decoded as the call-link resolver decodes a container, so a
+    call link held as quoted JSON text stays a link after the file evidence is
+    taken out."""
+    value = _json_object(value)
     if ch_numbers:
         # Numeric maps in ClickHouse represent even integer counts as Float64.
         for key in (UNMANAGED_COUNT_KEY, DROPPED_COUNT_KEY):
@@ -125,12 +124,8 @@ def stored_file_attributes(value, *, ch_numbers=False):
                 value = {**value, key: int(count)}
     result = sanitize_skill_files_read(value)
     if "eval_attributes" in result:
-        # Decoded as the call-link resolver decodes it, so a call link held as
-        # quoted JSON text stays a link after the file evidence is taken out.
         result = {
             **result,
-            "eval_attributes": stored_file_attributes(
-                _json_object(result["eval_attributes"])
-            ),
+            "eval_attributes": stored_file_attributes(result["eval_attributes"]),
         }
     return result

@@ -28,6 +28,7 @@ from tracer.utils.skill_files_read import (
     DROPPED_COUNT_KEY,
     ORDINAL_KEY,
     UNMANAGED_COUNT_KEY,
+    nonspan_attributes,
     sanitize_skill_files_read,
 )
 from tracer.utils.trace_ingestion import _convert_span_attributes, _parse_otel_request
@@ -258,6 +259,19 @@ def test_single_span_conversion_keeps_only_contract_values():
         assert attrs[UNMANAGED_COUNT_KEY] == 2
         assert ORDINAL_KEY not in attrs and "fi.skill" not in attrs
         assert PATHS[0] not in json.dumps(attrs, default=str)
+
+
+def test_doubly_encoded_rows_are_read_like_the_call_link_resolver():
+    # A row held as quoted JSON text (a String column read through
+    # toJSONString) is decoded twice at every boundary, then scrubbed.
+    old = {"fi.skill.files_read.sha256": PATHS[0], ORDINAL_KEY: [1], "kept": "value"}
+    quoted = json.dumps(json.dumps(old))
+    expected = {ORDINAL_KEY: [1], "kept": "value"}
+    obj = SimpleNamespace(span_attributes=quoted, eval_attributes=quoted)
+    assert ObservationSpanSerializer().get_span_attributes(obj) == expected
+    assert nonspan_attributes(quoted) == {"kept": "value"}
+    merged = merge_span_attributes({}, {}, {}, {"eval_attributes": quoted})
+    assert merged == {"eval_attributes": expected}
 
 
 @pytest.mark.django_db
