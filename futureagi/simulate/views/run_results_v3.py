@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import csv
 import functools
+import json
 import uuid
 from collections.abc import Iterator
 from dataclasses import asdict
 from itertools import islice
 from typing import Any, get_args
 
+import structlog
+from django.db.models import QuerySet
 from django.http import Http404, StreamingHttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -80,7 +83,10 @@ from simulate.services.harness_versioning.versions import actors_enabled
 from simulate.services.hosted_harness_ingestion import live_web_run_metrics
 from simulate.services.run_call_match import MATCH_FILTERS
 from simulate.services.run_dashboard_v3 import GOAL_OUTCOMES
-from simulate.services.run_export import rlds_jsonl_from_queryset, sft_jsonl_from_queryset
+from simulate.services.run_export import (
+    rlds_jsonl_from_queryset,
+    sft_jsonl_from_queryset,
+)
 from simulate.services.run_regrade import regrade_drift_for_execution
 from simulate.services.run_reliability_v3 import (
     ScenarioRollup,
@@ -144,6 +150,8 @@ from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.serializer_fields import JsonValueField
 from tracer.services.clickhouse.client import CHError
+
+logger = structlog.get_logger(__name__)
 
 
 class JsonObjectField(serializers.JSONField):
