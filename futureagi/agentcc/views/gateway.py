@@ -23,6 +23,11 @@ from agentcc.guardrail_settings import (
     normalize_guardrail_settings,
     normalize_saved_guardrail_settings,
 )
+from agentcc.mcp_settings import (
+    masked_mcp_settings,
+    mcp_server_with_saved_credentials,
+    mcp_with_saved_credentials,
+)
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.models.provider_credential import AgentccProviderCredential
 from agentcc.models.request_log import AgentccRequestLog
@@ -802,7 +807,15 @@ class AgentccGatewayViewSet(ViewSet):
                     # leaves turned off is not checked, so nothing stored in
                     # one blocks turning a check off or another change.
                     if isinstance(existing, dict) and isinstance(value, dict):
-                        value = _deep_merge(existing, value)
+                        # A saved MCP server credential merges in as the
+                        # placeholder a read shows, so it is kept by the same
+                        # rule as one sent back.
+                        base = existing
+                        if field == "mcp":
+                            base = masked_mcp_settings(existing)
+                        value = _deep_merge(base, value)
+                    if field == "mcp":
+                        value = mcp_with_saved_credentials(value, existing)
                     if field == "guardrails" and isinstance(value, dict):
                         # A patched value is a new write: refuse ambiguous settings.
                         value = normalize_guardrail_settings(value)
@@ -2037,7 +2050,10 @@ class AgentccGatewayViewSet(ViewSet):
             def updater(cfg):
                 mcp_cfg = cfg.mcp or {}
                 servers = mcp_cfg.get("servers", {})
-                servers[server_id] = server_config
+                # The edit dialog sends back the placeholder a read shows.
+                servers[server_id] = mcp_server_with_saved_credentials(
+                    server_id, server_config, servers.get(server_id)
+                )
                 mcp_cfg["servers"] = servers
                 cfg.mcp = mcp_cfg
 

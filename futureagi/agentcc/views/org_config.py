@@ -10,6 +10,11 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
+from agentcc.mcp_settings import (
+    MCPCredentialNotKept,
+    masked_mcp_settings,
+    mcp_with_saved_credentials,
+)
 from agentcc.models import AgentccOrgConfig
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.org_config_defaults import default_cost_tracking_config
@@ -133,6 +138,11 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 else:
                     raise _ActiveVersionConflictError
                 previous = active.guardrails if active else {}
+                # A read shows each saved MCP server credential as the
+                # placeholder; one sent back keeps the active version's value.
+                mcp = mcp_with_saved_credentials(
+                    data.get("mcp", {}), active.mcp if active else None
+                )
                 prepare_guardrail_eval_ids(
                     futureagi_checks(previous),
                     futureagi_checks(guardrails, attaching_policy=policy is not None),
@@ -200,7 +210,7 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     alerting=data.get("alerting", {}),
                     privacy=data.get("privacy", {}),
                     tool_policy=data.get("tool_policy", {}),
-                    mcp=data.get("mcp", {}),
+                    mcp=mcp,
                     a2a=data.get("a2a", {}),
                     audit=data.get("audit", {}),
                     model_database=data.get("model_database", {}),
@@ -225,6 +235,8 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             raise
         except MissingEvalId as e:
             return self._gm.bad_request(e.detail)
+        except MCPCredentialNotKept as e:
+            return self._gm.bad_request(str(e))
         except _ActiveVersionConflictError:
             return self._gm.custom_error_response(
                 status.HTTP_409_CONFLICT,
@@ -361,7 +373,10 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 "tool_policy": _json_diff(
                     other.tool_policy or {}, instance.tool_policy or {}
                 ),
-                "mcp": _json_diff(other.mcp or {}, instance.mcp or {}),
+                "mcp": _json_diff(
+                    masked_mcp_settings(other.mcp or {}),
+                    masked_mcp_settings(instance.mcp or {}),
+                ),
                 "a2a": _json_diff(other.a2a or {}, instance.a2a or {}),
                 "audit": _json_diff(other.audit or {}, instance.audit or {}),
                 "model_database": _json_diff(
