@@ -192,6 +192,7 @@ from .views.persona import PersonaDuplicateView, PersonaViewSet
 from .views.run_asks import (
     RunAskCheckView,
     RunAskDetailView,
+    RunAskEvaluationsView,
     RunAskStopView,
     RunAsksView,
 )
@@ -376,6 +377,11 @@ urlpatterns = [
         name="v3-test-execution-ask-check",
     ),
     path(
+        "v3/test-executions/<uuid:test_execution_id>/asks/evaluations/",
+        RunAskEvaluationsView.as_view(),
+        name="v3-test-execution-ask-evaluations",
+    ),
+    path(
         "v3/test-executions/<uuid:test_execution_id>/asks/<uuid:ask_id>/",
         RunAskDetailView.as_view(),
         name="v3-test-execution-ask-detail",
@@ -447,7 +453,9 @@ urlpatterns = [
     re_path(_RL + _RL_ENV + r"splits/?$", SplitsView.as_view(), name="rl-splits"),
     re_path(_RL + _RL_ENV + r"tasks/?$", TasksView.as_view(), name="rl-tasks"),
     re_path(
-        _RL + _RL_ENV + r"(?P<route>tools|task_tools|prompt|call)/?$",
+        _RL
+        + _RL_ENV
+        + r"(?P<route>tools|task_tools|prompt|call|checkpoint|trajectory)/?$",
         EpisodeRelayView.as_view(),
         name="rl-episode",
     ),
