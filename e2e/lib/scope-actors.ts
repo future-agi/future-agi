@@ -112,19 +112,18 @@ export class ScopeActors {
     return req;
   }
 
-  private async owner(label: string): Promise<ScopeActor> {
+  private async owner(label: string): Promise<{ actor: ScopeActor; owner: TestActor }> {
     const req = await this.newRequest(label);
     const owner = await this.provisionOwner(req, label);
     this.requests.delete(label);
     this.requests.set(owner.email, req);
-    this.owners.push(owner);
     const actor: ScopeActor = { userId: '', email: owner.email, tokens: owner.tokens,
       organizationId: owner.organizationId, workspaceId: owner.workspaceId, api: owner.api };
     const info = await this.send<ScopeUserInfo>(actor, 'GET', '/accounts/user-info/');
     expect(info.status).toBe(200);
     expect(info.body.organization.id).toBe(actor.organizationId);
     actor.userId = scopeId(info.body.id);
-    return actor;
+    return { actor, owner };
   }
 
   private inviteCredentials(label: string) {
@@ -177,8 +176,20 @@ export class ScopeActors {
   }
 
   async provision(): Promise<void> {
-    this.ownerA = await this.owner(`${this.prefix}-a`);
-    this.ownerB = await this.owner(`${this.prefix}-b`);
+    const settlePair = async <A, B>(pair: [Promise<A>, Promise<B>]): Promise<[A, B]> => {
+      const [first, second] = await Promise.allSettled(pair);
+      if (first.status === 'rejected') throw first.reason;
+      if (second.status === 'rejected') throw second.reason;
+      return [first.value, second.value];
+    };
+    const [firstOwner, secondOwner] = await settlePair([
+      this.owner(`${this.prefix}-a`),
+      this.owner(`${this.prefix}-b`),
+    ]);
+    // Keep deterministic [ownerA, ownerB] order for specs indexing scopeActors.owners[0|1].
+    this.owners.push(firstOwner.owner, secondOwner.owner);
+    this.ownerA = firstOwner.actor;
+    this.ownerB = secondOwner.actor;
     expect(this.ownerA.organizationId).not.toBe(this.ownerB.organizationId);
     // accounts/serializers/contracts.py:423; views/workspace.py:428.
     const created = await this.send<{ result: { workspace: ScopeWorkspace;
@@ -188,8 +199,10 @@ export class ScopeActors {
     expect(created.body.result.failed_users).toEqual([]);
     expect(created.body.result.other_org_users).toEqual([]);
     this.emptyWorkspace = created.body.result.workspace;
-    this.member = await this.invite('member', 3, [this.ownerA.workspaceId, this.emptyWorkspace.id]);
-    this.viewer = await this.invite('viewer', 1, [this.ownerA.workspaceId]);
+    [this.member, this.viewer] = await settlePair([
+      this.invite('member', 3, [this.ownerA.workspaceId, this.emptyWorkspace.id]),
+      this.invite('viewer', 1, [this.ownerA.workspaceId]),
+    ]);
   }
 
   /** Explicit JWT scope only. Never copies/rebinds an owner's organization keys. */

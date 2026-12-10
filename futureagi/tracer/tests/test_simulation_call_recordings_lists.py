@@ -122,11 +122,14 @@ class _Seeded:
         metadata=None,
         child_types=(),
         children_started=None,
+        resource_attributes=None,
+        child_resource_attributes=None,
     ):
-        """Seed a trace whose root span has ``attributes`` (and ``metadata``),
-        with one child span of each of ``children``, of the type at its
-        place in ``child_types`` (``tts`` where none is given), started with
-        the root unless ``children_started`` is given."""
+        """Seed a trace with the given attributes, metadata and resources on its root.
+
+        Add one child span for each of ``children``, with ``child_resource_attributes``
+        and the type at its place in ``child_types`` (``tts`` where none is given),
+        started with the root unless ``children_started`` is given."""
         index = len(self.trace_ids)
         started = self.start + timedelta(minutes=index)
         trace_id = str(uuid.uuid4())
@@ -134,13 +137,14 @@ class _Seeded:
         root = self._span(
             trace_id, None, observation_type, attributes, started, metadata
         )
+        root["resource_attributes"] = resource_attributes or {}
         spans = [root]
         types = list(child_types) + ["tts"] * len(children)
         child_started = started if children_started is None else children_started
-        spans.extend(
-            self._span(trace_id, root["id"], child_type, child, child_started)
-            for child, child_type in zip(children, types, strict=False)
-        )
+        for child, child_type in zip(children, types, strict=False):
+            span = self._span(trace_id, root["id"], child_type, child, child_started)
+            span["resource_attributes"] = child_resource_attributes or {}
+            spans.append(span)
         seed_ch_spans(spans)
         cache.clear()
         return trace_id

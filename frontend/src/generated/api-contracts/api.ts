@@ -589,6 +589,7 @@ import type {
   EvidenceImportDraftApi,
   EvidenceImportListItemApi,
   EvidenceImportMergeApi,
+  EvidenceImportRefusalApi,
   EvidenceImportRejectApi,
   EvidenceImportReviewApi,
   EvidenceImportRunEpochApi,
@@ -790,6 +791,8 @@ import type {
   HarnessEnvironmentRunEvaluationQueuedApi,
   HarnessEnvironmentRunEvaluationsApi,
   HarnessEnvironmentRunEvaluationsQueuedApi,
+  HarnessEnvironmentSurfaceSitesApi,
+  HarnessEnvironmentSurfaceSitesResponseApi,
   HarnessEnvironmentTagsApi,
   HarnessEnvironmentToolCallEvaluationApi,
   HarnessEventBatchApi,
@@ -1399,6 +1402,7 @@ import type {
   RlRunApi,
   RlRunEpisodesApi,
   RlRunRequestApi,
+  RlRunsApi,
   RollbackPlanRequestApi,
   RootSpansResponseApi,
   RunAnalyticsV3ResponseApi,
@@ -1604,6 +1608,8 @@ import type {
   SimulateApiPersonasSystemPersonasParams,
   SimulateApiPersonasWorkspacePersonas200,
   SimulateApiPersonasWorkspacePersonasParams,
+  SimulateApiRlV1RunsEpisodesListParams,
+  SimulateApiRlV1RunsListParams,
   SimulateApiRunTestsListParams,
   SimulateApiTestExecutionsListParams,
   SimulateEvalConfigResponseApi,
@@ -88945,20 +88951,27 @@ export type simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponse200 = {
   status: 200;
 };
 
+export type simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponse409 = {
+  data: EvidenceImportRefusalApi;
+  status: 409;
+};
+
 export type simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseDefault =
   {
     data: ManagementAPIErrorResponseApi;
-    status: Exclude<HTTPStatusCodes, 200>;
+    status: Exclude<HTTPStatusCodes, 200 | 409>;
   };
 
 export type simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseSuccess =
   simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseError =
-  simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseError = (
+  | simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponse409
+  | simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
 export type simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponse =
   | simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseSuccess
@@ -88972,7 +88985,9 @@ export const getSimulateApiHarnessEnvironmentsUnrejectEvidenceCasesUrl = (
 };
 
 /**
- * Restore rejected cases back to drafted (or blocked) so Remove is reversible.
+ * Restore rejected cases back to drafted (or blocked), all of them or none.
+When a rejection made another import's copy of any of the cases the one to
+draft, nothing is restored and the answer is 409 ``case_copy_promoted``.
  */
 export const simulateApiHarnessEnvironmentsUnrejectEvidenceCases = async (
   id: string,
@@ -90999,6 +91014,61 @@ export const simulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUpload =
       },
     );
   };
+
+export type simulateApiHarnessEnvironmentsSurfaceSitesResponse200 = {
+  data: HarnessEnvironmentSurfaceSitesResponseApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsSurfaceSitesResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessEnvironmentsSurfaceSitesResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 403>;
+};
+
+export type simulateApiHarnessEnvironmentsSurfaceSitesResponseSuccess =
+  simulateApiHarnessEnvironmentsSurfaceSitesResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsSurfaceSitesResponseError = (
+  | simulateApiHarnessEnvironmentsSurfaceSitesResponse403
+  | simulateApiHarnessEnvironmentsSurfaceSitesResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessEnvironmentsSurfaceSitesResponse =
+  | simulateApiHarnessEnvironmentsSurfaceSitesResponseSuccess
+  | simulateApiHarnessEnvironmentsSurfaceSitesResponseError;
+
+export const getSimulateApiHarnessEnvironmentsSurfaceSitesUrl = (
+  id: string,
+) => {
+  return `/simulate/api/harness-environments/${id}/surface-sites/`;
+};
+
+/**
+ * Update allowed/simulated sites and Browser/CUA surface overrides on an environment.
+ */
+export const simulateApiHarnessEnvironmentsSurfaceSites = async (
+  id: string,
+  harnessEnvironmentSurfaceSitesApi: HarnessEnvironmentSurfaceSitesApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsSurfaceSitesResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsSurfaceSitesResponse>(
+    getSimulateApiHarnessEnvironmentsSurfaceSitesUrl(id),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessEnvironmentSurfaceSitesApi),
+    },
+  );
+};
 
 export type simulateApiHarnessEnvironmentsVerifyResponse202 = {
   data: HarnessVerifyCreateResponseApi;
@@ -96842,6 +96912,67 @@ export const simulateApiRlV1EvaluationsRead = async (
   );
 };
 
+export type simulateApiRlV1RunsListResponse200 = {
+  data: RlRunsApi;
+  status: 200;
+};
+
+export type simulateApiRlV1RunsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiRlV1RunsListResponseSuccess =
+  simulateApiRlV1RunsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlV1RunsListResponseError =
+  simulateApiRlV1RunsListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlV1RunsListResponse =
+  | simulateApiRlV1RunsListResponseSuccess
+  | simulateApiRlV1RunsListResponseError;
+
+export const getSimulateApiRlV1RunsListUrl = (
+  params?: SimulateApiRlV1RunsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/rl/v1/runs/?${stringifiedParams}`
+    : `/simulate/api/rl/v1/runs/`;
+};
+
+/**
+ * List or start train-split runs whose agent calls the trainer's model; the split is not a field.
+ */
+export const simulateApiRlV1RunsList = async (
+  params?: SimulateApiRlV1RunsListParams,
+  options?: RequestInit,
+): Promise<simulateApiRlV1RunsListResponse> => {
+  return apiMutator<simulateApiRlV1RunsListResponse>(
+    getSimulateApiRlV1RunsListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type simulateApiRlV1RunsCreateResponse200 = {
   data: RlRunApi;
   status: 200;
@@ -96877,7 +97008,7 @@ export const getSimulateApiRlV1RunsCreateUrl = () => {
 };
 
 /**
- * Start a train-split run whose agent calls the trainer's model; the split is not a field.
+ * List or start train-split runs whose agent calls the trainer's model; the split is not a field.
  */
 export const simulateApiRlV1RunsCreate = async (
   rlRunRequestApi: RlRunRequestApi,
@@ -96890,6 +97021,52 @@ export const simulateApiRlV1RunsCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(rlRunRequestApi),
+    },
+  );
+};
+
+export type simulateApiRlV1RunsCancelCreateResponse200 = {
+  data: RlRunApi;
+  status: 200;
+};
+
+export type simulateApiRlV1RunsCancelCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiRlV1RunsCancelCreateResponseSuccess =
+  simulateApiRlV1RunsCancelCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlV1RunsCancelCreateResponseError =
+  simulateApiRlV1RunsCancelCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlV1RunsCancelCreateResponse =
+  | simulateApiRlV1RunsCancelCreateResponseSuccess
+  | simulateApiRlV1RunsCancelCreateResponseError;
+
+export const getSimulateApiRlV1RunsCancelCreateUrl = (runId: string) => {
+  return `/simulate/api/rl/v1/runs/${runId}/cancel/`;
+};
+
+/**
+ * Cancel a live path-B run; idempotent if already cancelling or terminal.
+ */
+export const simulateApiRlV1RunsCancelCreate = async (
+  runId: string,
+  emptyRequestApi: EmptyRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiRlV1RunsCancelCreateResponse> => {
+  return apiMutator<simulateApiRlV1RunsCancelCreateResponse>(
+    getSimulateApiRlV1RunsCancelCreateUrl(runId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(emptyRequestApi),
     },
   );
 };
@@ -96917,16 +97094,36 @@ export type simulateApiRlV1RunsEpisodesListResponse =
   | simulateApiRlV1RunsEpisodesListResponseSuccess
   | simulateApiRlV1RunsEpisodesListResponseError;
 
-export const getSimulateApiRlV1RunsEpisodesListUrl = (runId: string) => {
-  return `/simulate/api/rl/v1/runs/${runId}/episodes/`;
+export const getSimulateApiRlV1RunsEpisodesListUrl = (
+  runId: string,
+  params?: SimulateApiRlV1RunsEpisodesListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/rl/v1/runs/${runId}/episodes/?${stringifiedParams}`
+    : `/simulate/api/rl/v1/runs/${runId}/episodes/`;
 };
 
 export const simulateApiRlV1RunsEpisodesList = async (
   runId: string,
+  params?: SimulateApiRlV1RunsEpisodesListParams,
   options?: RequestInit,
 ): Promise<simulateApiRlV1RunsEpisodesListResponse> => {
   return apiMutator<simulateApiRlV1RunsEpisodesListResponse>(
-    getSimulateApiRlV1RunsEpisodesListUrl(runId),
+    getSimulateApiRlV1RunsEpisodesListUrl(runId, params),
     {
       ...options,
       method: "GET",
