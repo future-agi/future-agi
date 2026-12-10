@@ -204,17 +204,30 @@ def test_usage_keeps_only_path_size_and_sha256_of_published_skill_files(mcp_sess
 
 
 @pytest.mark.django_db
-def test_usage_filters_malformed_publish_files_and_argument_errors(mcp_session):
+def test_usage_filters_malformed_publish_files_and_argument_errors(
+    mcp_session, user, organization, workspace
+):
     from mcp_server.usage_helpers import record_usage
 
     marker = "PRIVATE-SKILL-TEXT-MARKER"
+    # The message is the one the executor itself raises for these arguments.
+    with pytest.raises(APIExecutionError) as refused:
+        executor.execute_sync(
+            registry.get("publish_skill"),
+            {"files": marker},
+            MCPRequestContext(
+                user=user, organization=organization, workspace=workspace
+            ),
+        )
+    assert refused.value.status_code == 400
+    assert marker in str(refused.value)
     record_usage(
         mcp_session,
         "publish_skill",
         "skills",
         {"files": marker},
         "error",
-        f"Invalid tool arguments: '{marker}' is not of type 'array'",
+        str(refused.value),
         10,
     )
     record_usage(
@@ -238,6 +251,99 @@ def test_usage_filters_malformed_publish_files_and_argument_errors(mcp_session):
     assert marker not in json.dumps(odd.request_params)
     # Errors the publish endpoint raises hold no file text and stay readable.
     assert odd.error_message == "Review and acknowledge the warnings before publishing."
+
+
+def _publish_schema_fields():
+    properties = registry.get("publish_skill").input_schema["properties"]
+    return set(properties) - {"files"}
+
+
+def test_publish_skill_allowlist_is_the_tools_own_non_file_fields():
+    from mcp_server.usage_helpers import _file_text_tool_keys
+
+    assert _file_text_tool_keys("publish_skill") == _publish_schema_fields()
+    assert _publish_schema_fields() == {
+        "note",
+        "labels",
+        "tags",
+        "dry_run",
+        "acknowledge_warnings",
+        "expected_digest",
+        "expected_release_revision",
+        "evidence_run_id",
+        "expected_head_version",
+        "expected_head_digest",
+    }
+
+
+@pytest.mark.django_db
+def test_usage_redacts_unknown_publish_keys_with_or_without_files(mcp_session):
+    from mcp_server.usage_helpers import record_usage
+
+    marker = "PRIVATE-SKILL-TEXT-MARKER"
+    digest = "sha256:" + "0" * 64
+    kept = {
+        "note": "first version",
+        "labels": ["prod"],
+        "tags": ["a"],
+        "dry_run": True,
+        "acknowledge_warnings": False,
+        "expected_digest": digest,
+        "expected_release_revision": 0,
+        "evidence_run_id": str(uuid.uuid4()),
+        "expected_head_version": None,
+        "expected_head_digest": digest,
+    }
+    record_usage(
+        mcp_session,
+        "publish_skill",
+        "skills",
+        {
+            **kept,
+            "files": [{"path": "SKILL.md", "content": marker}],
+            "file": marker,
+            "documents": [{"path": "SKILL.md", "content": marker}],
+        },
+        "success",
+        "",
+        10,
+    )
+    record_usage(
+        mcp_session,
+        "publish_skill",
+        "skills",
+        {"bundle": {"SKILL.md": marker}},
+        "success",
+        "",
+        10,
+    )
+    with_files, without_files = mcp_session.usage_records.order_by("called_at")
+    stored = with_files.request_params
+    for key, value in kept.items():
+        assert stored[key] == value
+    assert stored["file"] == "[Filtered]"
+    assert stored["documents"] == "[Filtered]"
+    assert stored["files"][0]["path"] == "SKILL.md"
+    assert without_files.request_params == {"bundle": "[Filtered]"}
+    for record in (with_files, without_files):
+        assert marker not in json.dumps(record.request_params)
+
+
+@pytest.mark.django_db
+def test_usage_bounds_the_stored_publish_file_path(mcp_session):
+    from mcp_server.usage_helpers import MAX_STORED_PATH_CHARS, record_usage
+
+    record_usage(
+        mcp_session,
+        "publish_skill",
+        "skills",
+        {"files": [{"path": "a" * 10_000, "content": "x"}]},
+        "success",
+        "",
+        10,
+    )
+    stored = mcp_session.usage_records.get().request_params["files"][0]["path"]
+    assert stored == "a" * MAX_STORED_PATH_CHARS
 
 
 def test_minimal_dataset_request_has_a_valid_model_type():

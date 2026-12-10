@@ -165,6 +165,8 @@ REDACTED = "[Filtered]"
 ARGUMENT_ERROR_PREFIX = "Invalid tool arguments: "
 # Tools whose ``files`` argument carries whole file texts.
 FILE_TEXT_TOOLS = frozenset({"publish_skill"})
+# A stored file path is cut to this many characters.
+MAX_STORED_PATH_CHARS = 512
 
 
 def _param_name(key: object) -> str:
@@ -251,12 +253,25 @@ def _sanitize_params(params):
     return redact_params(json.loads(json.dumps(params, cls=_UUIDEncoder)))
 
 
+def _file_text_tool_keys(tool_name: str) -> frozenset[str]:
+    """The tool's own non-file argument names, from its input schema."""
+    from mcp_server.generated_registry import registry
+
+    tool = registry.get(tool_name)
+    if tool is None:
+        return frozenset()
+    properties = tool.input_schema.get("properties") or {}
+    return frozenset(name for name in properties if name != "files")
+
+
 def _file_summary(item: object) -> object:
     """A file argument reduced to its path, size and sha256."""
     if not isinstance(item, dict):
         return REDACTED
     path = item.get("path")
-    summary: dict[str, object] = {"path": path if isinstance(path, str) else REDACTED}
+    summary: dict[str, object] = {
+        "path": path[:MAX_STORED_PATH_CHARS] if isinstance(path, str) else REDACTED
+    }
     content = item.get("content")
     if isinstance(content, str):
         data = content.encode("utf-8", "surrogatepass")
@@ -270,21 +285,28 @@ def _keep_file_digests_only(tool_name: str, params: object) -> object:
 
     The usage record is an audit log, not a copy of the skill. Text that a
     secret warning flagged would otherwise be stored verbatim. Dry runs send the
-    same files, so they are covered too.
+    same files, so they are covered too. Neither transport validates the
+    arguments before recording, so only the tool's own argument names keep
+    their values; any other key is stored with its value redacted.
     """
-    if tool_name not in FILE_TEXT_TOOLS or not isinstance(params, dict):
+    if tool_name not in FILE_TEXT_TOOLS:
         return params
-    files = params.get("files")
-    if files is None:
-        return params
-    return {
-        **params,
-        "files": (
-            [_file_summary(item) for item in files]
-            if isinstance(files, list)
-            else REDACTED
-        ),
-    }
+    if not isinstance(params, dict):
+        return params if not params else REDACTED
+    allowed = _file_text_tool_keys(tool_name)
+    kept: dict[object, object] = {}
+    for key, value in params.items():
+        if key == "files":
+            kept[key] = (
+                [_file_summary(item) for item in value]
+                if isinstance(value, list)
+                else REDACTED
+            )
+        elif key in allowed:
+            kept[key] = value
+        else:
+            kept[key] = REDACTED
+    return kept
 
 
 def record_usage(session, tool_name, tool_group, params, status, error_msg, latency_ms):

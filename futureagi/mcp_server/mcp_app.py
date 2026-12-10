@@ -458,12 +458,13 @@ async def call_generated_tool(name: str, arguments: dict):
         )
     except APIExecutionError as exc:
         is_error = True
-        error_message = str(exc)
+        # Stored text matches the stdio path: 5xx detail stays out of the record.
+        error_message = exc.public_message
         result = _error_result(str(exc), code=f"HTTP_{exc.status_code}", data=exc.data)
     except Exception as exc:
         logger.exception("mcp_generated_tool_failed", tool=name)
         is_error = True
-        error_message = str(exc)
+        error_message = "Tool execution failed"
         result = _error_result(str(exc), code="INTERNAL_ERROR")
 
     latency_ms = int((time.time() - started_at) * 1000)

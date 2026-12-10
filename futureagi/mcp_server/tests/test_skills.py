@@ -683,6 +683,14 @@ def test_first_skill_workspace_guard_turns_away_another_workspace(
     assert str(skill.workspace_id) == who["default_workspace_id"]
     assert not HubSkill.no_workspace_objects.filter(workspace=workspace).exists()
 
+    # Reads of the published skill are turned away from the other workspace too.
+    versions = required_tool(registry, "list_skill_versions")
+    listed = executor.execute_sync(versions, {"skill_id": str(skill.pk)}, own)
+    assert [row["number"] for row in listed["results"]] == [1]
+    with pytest.raises(APIExecutionError) as error:
+        executor.execute_sync(versions, {"skill_id": str(skill.pk)}, elsewhere)
+    assert error.value.status_code == 403
+
 
 @pytest.mark.django_db
 def test_set_history_label_through_executor(user, organization, workspace):

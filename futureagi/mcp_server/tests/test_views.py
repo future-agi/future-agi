@@ -227,6 +227,38 @@ class TestMCPToolCallRedaction:
         self._assert_no_values(response, record)
 
 
+class TestMCPToolCallSkillText:
+    marker = "PRIVATE-SKILL-TEXT-MARKER"
+
+    def _call(self, auth_client, params):
+        auth_client.post(
+            "/mcp/internal/tool-call/",
+            {"tool_name": "publish_skill", "params": params},
+            format="json",
+        )
+        return MCPUsageRecord.objects.get(tool_name="publish_skill").request_params
+
+    def test_unknown_key_with_file_text_is_not_stored(self, auth_client):
+        stored = self._call(
+            auth_client,
+            {
+                "files": [{"path": "SKILL.md", "content": self.marker}],
+                "dry_run": True,
+                "documents": [{"path": "SKILL.md", "content": self.marker}],
+            },
+        )
+        assert stored["documents"] == "[Filtered]"
+        assert stored["dry_run"] is True
+        assert "content" not in stored["files"][0]
+        assert self.marker not in json.dumps(stored)
+
+    def test_unknown_key_without_files_is_redacted(self, auth_client):
+        stored = self._call(
+            auth_client, {"bundle": {"SKILL.md": self.marker}, "note": "n"}
+        )
+        assert stored == {"bundle": "[Filtered]", "note": "n"}
+
+
 class TestMCPToolListView:
     def test_list_tools(self, auth_client):
         response = auth_client.get("/mcp/internal/tools/")
