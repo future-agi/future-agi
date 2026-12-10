@@ -27,10 +27,8 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from typing import Any
 
-from simulate.serializers.harness_job import (
-    CONNECTOR_ALIASES,
-    RUNNER_RESERVED_ENVIRONMENT,
-)
+from simulate.credential_validation import RUNNER_RESERVED_ENVIRONMENT
+from simulate.serializers.harness_job import CONNECTOR_ALIASES
 from simulate.services.harness_credential_probes import PROVIDER_PROBES
 from simulate.services.hosted_harness_gateway import (
     _SOURCE_SCAN_MAX_FILE_BYTES,

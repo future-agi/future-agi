@@ -30,6 +30,8 @@ from types import TracebackType
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import unquote
 
+from .ws_privacy import install_websocket_redaction, sanitize_websocket_text
+
 if TYPE_CHECKING:
     from sentry_sdk.types import Event, Hint
     from structlog.typing import EventDict, Processor
@@ -290,12 +292,14 @@ def _scrub_text(value: Any) -> str:
     decoded = probe
     for _ in range(_MAX_DECODE_ROUNDS):
         if "%" not in decoded or (step := unquote(decoded).lower()) == decoded:
-            return value
+            return sanitize_websocket_text(value)
         decoded = step
         if _has_bearer_value(decoded):
             return _REDACTED
     # Still escaped after the bounded rounds, so it was never fully inspected.
-    return value if "%" not in decoded or unquote(decoded) == decoded else _REDACTED
+    if "%" in decoded and unquote(decoded) != decoded:
+        return _REDACTED
+    return sanitize_websocket_text(value)
 
 
 def _scrub(value: Any) -> Any:
@@ -484,7 +488,7 @@ def _bounded_frame(frame: dict) -> dict:
     for key in ("filename", "abs_path", "module", "function"):
         value = frame.get(key)
         if type(value) is str and len(value) <= text_limit:
-            clean[key] = value
+            clean[key] = sanitize_websocket_text(value)
     for key in ("lineno", "colno"):
         value = frame.get(key)
         if type(value) is int and 0 <= value < 2**31:
@@ -572,7 +576,16 @@ def _scrub_frames(event: dict) -> str | None:
         kept = [item for item in items if type(item) is dict]
         container["values"] = kept
         complete &= whole and len(kept) == len(items)
+        labels = ("type", "module", "thread_id") if is_exception else ("name", "id")
         for item in reversed(kept) if is_exception else kept:
+            for key in labels:
+                label = item.get(key)
+                if type(label) is str:
+                    item[key] = (
+                        sanitize_websocket_text(label)
+                        if len(label) <= _MAX_TEXT
+                        else _REDACTED
+                    )
             inspect_stack(item)
 
     inspect_values("exception")
@@ -794,6 +807,16 @@ def _parameterized_logentry(entry: dict, log_record: object) -> dict:
     if type(formatted) is str and template == formatted:
         return {"message": _REDACTED}  # No distinct template to retain.
     message = _scrub_text(template)
+    if sanitize_websocket_text(template) != template:
+        return {"message": message}  # The remaining slots no longer match the args.
+    if (
+        type(formatted) is str
+        and len(formatted) <= _MAX_TEXT
+        and sanitize_websocket_text(formatted) != formatted
+    ):
+        # The path and query may be assembled from both the template and the
+        # arguments. Neither half alone is a reliable diagnostic.
+        return {"message": _REDACTED}
     if message == _REDACTED:
         counts = _usage_log_params(template, entry["params"])
         if counts is not None:
@@ -825,6 +848,13 @@ def _scrub_request(event: dict) -> None:
         # A profiled transaction requires a name, even without a matched route.
         event["transaction"] = "unresolved request"
         event["transaction_info"] = {"source": "url"}
+    elif name is not None and not route:
+        # A socket transaction need not have an HTTP request attached.
+        event["transaction"] = (
+            sanitize_websocket_text(name)
+            if type(name) is str and len(name) <= _MAX_TEXT
+            else _REDACTED
+        )
     if type(request) is not dict:
         event.pop("request", None)
         return
@@ -882,7 +912,19 @@ def _scrub_extra(event: dict, grpc_logger: bool) -> None:
 
 
 _REQUEST_EVENTS = ("request_started", "request_finished", "request_failed")
-_STRUCTURED_EVENTS = ("vapi_api_error", "insight_stage_failed", "model_check_failed")
+_STRUCTURED_EVENTS = (
+    "vapi_api_error",
+    "insight_stage_failed",
+    "model_check_failed",
+    # Sign-in callback failures (saml2_auth.views), titled by stage.
+    "oauth_callback_failed",
+    "oauth_token_exchange_failed",
+    "oauth_identity_rejected",
+    "oauth_profile_exchange_failed",
+    "oauth_id_token_missing",
+    "oauth_authorize_failed",
+    "oauth_marketplace_onboarding_check_failed",
+)
 _WORKER_LOG_FIELDS = "_tfc_sentry_log_fields"
 
 
@@ -1485,6 +1527,8 @@ def init_sentry(
     """
     # Process-approved client identity, not request state.
     global _feed_django_client_ref  # noqa: PLW0603
+
+    install_websocket_redaction()
 
     # Prevent double initialization
     if component in _initialized_components:

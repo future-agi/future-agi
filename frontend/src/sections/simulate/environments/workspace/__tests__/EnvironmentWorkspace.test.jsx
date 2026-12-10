@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import {
   act,
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
@@ -1075,6 +1076,22 @@ describe("EnvironmentWorkspace route shell", () => {
 
   const SOURCED_REVIEWS = {
     reading: { state: "reading", draft_digest: null, preview: {} },
+    adding: {
+      state: "accepting",
+      draft_digest: `sha256:${"b".repeat(64)}`,
+      preview: { sources: [], diagnostics: [] },
+    },
+    accepted: {
+      state: "accepted",
+      draft_digest: `sha256:${"b".repeat(64)}`,
+      preview: { sources: [], diagnostics: [] },
+    },
+    addFailed: {
+      state: "ready",
+      draft_digest: `sha256:${"b".repeat(64)}`,
+      acceptance_error: "source_acceptance_failed",
+      preview: { sources: [], diagnostics: [] },
+    },
     read: {
       state: "ready",
       draft_digest: `sha256:${"b".repeat(64)}`,
@@ -1100,7 +1117,11 @@ describe("EnvironmentWorkspace route shell", () => {
     failed: "Couldn't read",
   };
 
-  const mockSourcedBuild = (agentReading, sourceState, { pending } = {}) => {
+  const mockSourcedBuild = (
+    agentReading,
+    sourceState,
+    { pending, approved, reviewError } = {},
+  ) => {
     getHarnessJob.mockResolvedValue({
       ...BUILDING_JOB,
       job: {
@@ -1108,7 +1129,11 @@ describe("EnvironmentWorkspace route shell", () => {
         metadata: {
           ...BUILDING_JOB.job.metadata,
           design_review: {
-            status: agentReading ? "reading" : "awaiting_approval",
+            status: approved
+              ? "approved"
+              : agentReading
+                ? "reading"
+                : "awaiting_approval",
           },
           source_review: {
             id: "review-1",
@@ -1121,23 +1146,32 @@ describe("EnvironmentWorkspace route shell", () => {
         },
       },
       status: {
-        stage: agentReading ? "understanding_agent" : "awaiting_approval",
+        stage: approved
+          ? "awaiting_source_review"
+          : agentReading
+            ? "understanding_agent"
+            : "awaiting_approval",
         created_at: NOW,
       },
     });
     const fallback = axios.get.getMockImplementation();
     axios.get.mockImplementation((url) => {
-      if (url === "/simulate/api/harness-source-reviews/review-1/")
-        return pending
-          ? new Promise(() => {})
-          : Promise.resolve({
-              data: {
-                id: "review-1",
-                scope: { id: "job-build", kind: "build_job" },
-                revision: 2,
-                ...SOURCED_REVIEWS[sourceState],
-              },
-            });
+      if (url === "/simulate/api/harness-source-reviews/review-1/") {
+        if (pending) return new Promise(() => {});
+        if (reviewError) {
+          return Promise.reject(
+            Object.assign(new Error("Server error"), { statusCode: 500 }),
+          );
+        }
+        return Promise.resolve({
+          data: {
+            id: "review-1",
+            scope: { id: "job-build", kind: "build_job" },
+            revision: 2,
+            ...SOURCED_REVIEWS[sourceState],
+          },
+        });
+      }
       if (url.endsWith("/design-review/"))
         return pending
           ? new Promise(() => {})
@@ -1170,14 +1204,20 @@ describe("EnvironmentWorkspace route shell", () => {
       expect(screen.getAllByText("Reading the agent").length).toBeGreaterThan(
         0,
       );
+      // The build screen folds Sources to one line; the files show once opened.
       expect(
-        await screen.findByText(SOURCED_BADGE[sourceState]),
+        await screen.findByText(
+          `1 ${SOURCED_BADGE[sourceState].toLowerCase()}`,
+        ),
       ).toBeInTheDocument();
-      expect(screen.getByText("policy.pdf")).toBeInTheDocument();
+      expect(screen.queryByText("policy.pdf")).toBeNull();
+      const sourcesToggle = screen.getByRole("button", { name: /^Sources/ });
       expect(
-        strip.compareDocumentPosition(screen.getByText("policy.pdf")) &
+        strip.compareDocumentPosition(sourcesToggle) &
           Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
+      fireEvent.click(sourcesToggle);
+      expect(screen.getByText("policy.pdf")).toBeInTheDocument();
       expect(screen.queryByText("Review the design")).toBeNull();
       expect(
         screen.queryByRole("button", { name: "Approve and build" }),
@@ -1192,17 +1232,10 @@ describe("EnvironmentWorkspace route shell", () => {
       renderWorkspace("/dashboard/simulate/environments/job-build");
       expect(await screen.findByText("Review the design")).toBeInTheDocument();
       expect(await screen.findByText("Greet the caller.")).toBeInTheDocument();
-      if (sourceState === "read") {
-        expect((await screen.findAllByText("Sources")).length).toBeGreaterThan(
-          0,
-        );
-        expect(screen.queryByText(SOURCED_BADGE.read)).toBeNull();
-      } else {
-        expect(
-          await screen.findByText(SOURCED_BADGE[sourceState]),
-        ).toBeInTheDocument();
-        expect(screen.getByText("policy.pdf")).toBeInTheDocument();
-      }
+      expect(
+        await screen.findByText(SOURCED_BADGE[sourceState]),
+      ).toBeInTheDocument();
+      expect(screen.getByText("policy.pdf")).toBeInTheDocument();
       expect(screen.getAllByText("Awaiting approval").length).toBeGreaterThan(
         0,
       );
@@ -1212,6 +1245,42 @@ describe("EnvironmentWorkspace route shell", () => {
       expect(screen.queryByText(PIPELINE_CHECKS_COPY.heading)).toBeNull();
     },
   );
+
+  it("goes straight to the build view once the design is approved, with the sources being added", async () => {
+    mockSourcedBuild(false, "adding", { approved: true });
+    renderWorkspace("/dashboard/simulate/environments/job-build");
+    // The build screen folds Sources to one line; the file shows once opened.
+    expect(await screen.findByText("1 adding")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Sources/ }));
+    expect(screen.getByText("policy.pdf")).toBeInTheDocument();
+    expect(screen.queryByText("Review the design")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Approve and build" }),
+    ).toBeNull();
+  });
+
+  it("brings the review back with its retry when the approved sources couldn't be added", async () => {
+    mockSourcedBuild(false, "addFailed", { approved: true });
+    renderWorkspace("/dashboard/simulate/environments/job-build");
+    expect(await screen.findByText("Review the design")).toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: "Approve and build" }),
+    ).toBeInTheDocument();
+  });
+
+  it("stays on the build view while an accepted source review hands off to the build", async () => {
+    mockSourcedBuild(false, "accepted", { approved: true });
+    renderWorkspace("/dashboard/simulate/environments/job-build");
+    expect(await screen.findByText("1 added")).toBeInTheDocument();
+    expect(screen.queryByText("Review the design")).toBeNull();
+  });
+
+  it("falls back to the review page instead of sticking on adding when the source review lookup fails", async () => {
+    mockSourcedBuild(false, "adding", { approved: true, reviewError: true });
+    renderWorkspace("/dashboard/simulate/environments/job-build");
+    expect(await screen.findByText("Review the design")).toBeInTheDocument();
+    expect(screen.queryByText("Adding the sources")).toBeNull();
+  });
 
   it("shows the same loading as a build without sources while the review loads", async () => {
     mockSourcedBuild(false, "read", { pending: true });
@@ -1317,6 +1386,11 @@ describe("EnvironmentWorkspace route shell", () => {
     expect(screen.queryByText("Building")).toBeNull();
     expect(strip).toHaveTextContent(BUILD_STOPPED_COPY.sentence.ours);
     expect(strip).toHaveTextContent("Stopped at Understanding agent");
+    expect(screen.queryByText("Environment is still being built")).toBeNull();
+    expect(screen.queryByText(/The build is running\./)).toBeNull();
+    expect(
+      screen.getAllByText("Build stopped. Retry the build to continue.").length,
+    ).toBeGreaterThan(0);
   });
 
   it("keeps the build strip through the release checks", async () => {

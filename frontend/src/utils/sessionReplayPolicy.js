@@ -80,3 +80,61 @@ export const SESSION_REPLAY_URL_BLOCKLIST =
       : `${escapeRegExp(prefix)}(?:[/?#]|$)`,
     matching: "regex",
   }));
+
+// Authentication page roots, and toasts raised on pages replay must not show,
+// carry this class. It is the PostHog recorder's default text-mask class, so
+// replay masks text inside them wherever they render.
+export const AUTH_REPLAY_MASK_CLASS = "ph-mask";
+
+// Elements with this class are left out of replay altogether, text and
+// attributes both, and autocapture skips them. It is the PostHog recorder's
+// default block class (posthog-js 1.360.2 recorder: blockClass
+// 'ph-no-capture').
+export const REPLAY_BLOCK_CLASS = "ph-no-capture";
+
+// The recorder calls maskInputFn only for the input types listed here. These
+// are the types its maskAllInputs option covers, except select, so the
+// recorded option selection stays as before.
+export const REPLAY_MASK_INPUT_TYPES = {
+  color: true,
+  date: true,
+  "datetime-local": true,
+  email: true,
+  month: true,
+  number: true,
+  range: true,
+  search: true,
+  tel: true,
+  text: true,
+  time: true,
+  url: true,
+  week: true,
+  textarea: true,
+  password: true,
+};
+
+// Same test the recorder uses: the recorder marks a password field whose
+// type was switched to text so that it stays a password.
+const isPasswordInput = (element) =>
+  element?.type === "password" ||
+  Boolean(element?.hasAttribute?.("data-rr-is-password"));
+
+// Decided when the recorder serializes each input value: passwords are masked
+// everywhere, and every value on pages replay must not show (authentication
+// and shared pages) or inside an authentication page root. Other values are
+// recorded unchanged.
+export const maskReplayInput = (text, element) => {
+  const masked = "*".repeat(String(text ?? "").length);
+  try {
+    if (
+      isPasswordInput(element) ||
+      isMandatoryReplayBlockedPath(globalThis.window?.location?.pathname) ||
+      element?.closest?.(`.${AUTH_REPLAY_MASK_CLASS}`)
+    ) {
+      return masked;
+    }
+    return text;
+  } catch {
+    return masked;
+  }
+};

@@ -848,9 +848,7 @@ class TestAgentConnectRequestSerializer:
                 "_check_source",
                 side_effect=lambda _org, _ws, cleaned: cleaned,
             ),
-            patch.object(
-                agent_connect, "existing_connected_agent", return_value=None
-            ),
+            patch.object(agent_connect, "_claimed_lookup", return_value=None),
             patch(
                 "simulate.services.agent_versions.branch_head_of",
                 return_value="a" * 40,

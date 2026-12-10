@@ -46,6 +46,8 @@ import AgentPicker, { useWorldAgents } from "./AgentPicker";
 import { StartCard } from "./startBits";
 import WorldFitReport from "./WorldFitReport";
 import { useAdaptedVersion, useFit } from "./useAgentFit";
+import BuildSourceFields from "../forms/shared/BuildSourceFields";
+import useBuildSources from "../forms/shared/useBuildSources";
 import { fitVerdict, pairedRows, pairingOf } from "./worldFit";
 
 const footSx = {
@@ -612,9 +614,14 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
     fitQuery.isFetching ||
     Boolean(blocked) ||
     submitting;
+  // Fewer than half the cases measurable: Run stays the primary action; its tooltip says how few count.
+  const fewMeasurable =
+    verdict === "partial" && Boolean(fit) && measurable * 2 < fit.total;
   const runTip = none
     ? "Nothing can be measured yet. Pair a world tool, or choose another world."
-    : "";
+    : fewMeasurable
+      ? `Only ${measurable} of ${plural(fit.total, "case")} can be measured.`
+      : "";
 
   return (
     <StartCard title="Use it with your agent">
@@ -906,22 +913,37 @@ function CustomizeTab({ world }) {
   const queryClient = useQueryClient();
   const { canEdit } = useSimulationAccess();
   const [change, setChange] = useState("");
+  const sources = useBuildSources();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
-  // One key per attempt: sending the same copy again is the same job.
-  const [key, setKey] = useState(harnessIdempotencyKey);
-  const ready = canEdit && Boolean(change.trim()) && !submitting;
+  // Retry an unchanged request; edits to the text or sources start a new request.
+  const submission = useRef(null);
+  const ready =
+    canEdit &&
+    Boolean(change.trim() || sources.selection) &&
+    !sources.blocked &&
+    !submitting;
   const why =
-    canEdit && !change.trim() ? "Say what should change in the copy." : "";
+    canEdit && !change.trim() && !sources.selection
+      ? "Describe a change or attach your policies."
+      : "";
   const build = async () => {
     setSubmitting(true);
     setError(null);
     try {
-      const created = await createHarnessCustomization({
+      const payload = {
         suite_id: world.suite.id,
         name: `${world.name} copy`,
         change: change.trim(),
-        idempotency_key: key,
+        ...(sources.selection ? { source_selection: sources.selection } : {}),
+      };
+      const signature = JSON.stringify(payload);
+      if (submission.current?.signature !== signature) {
+        submission.current = { signature, key: harnessIdempotencyKey() };
+      }
+      const created = await createHarnessCustomization({
+        ...payload,
+        idempotency_key: submission.current.key,
       });
       queryClient.invalidateQueries({ queryKey: ["harness-jobs"] });
       navigate(
@@ -929,7 +951,7 @@ function CustomizeTab({ world }) {
       );
     } catch (requestError) {
       if (requestError?.error === "idempotency_conflict")
-        setKey(harnessIdempotencyKey());
+        submission.current = null;
       setError(errorMessage(requestError));
       setSubmitting(false);
     }
@@ -959,10 +981,14 @@ function CustomizeTab({ world }) {
           inputProps={{ "aria-label": "What should change", maxLength: 4000 }}
           sx={INPUT_SX}
         />
+        <BuildSourceFields
+          sources={sources}
+          disabled={submitting || !canEdit}
+        />
         <Typography sx={{ ...T12, color: "text.secondary" }}>
-          {
-            "The builder starts from this world's records, tools and rules, adds your change, and shows the design for you to approve before it builds. The copy is your organization's; use it with any agent once it's saved."
-          }
+          You approve the design before it builds, then use the copy with any
+          agent. Attached sources are reviewed first, including how personal
+          data is handled.
         </Typography>
         {error && <Alert severity="error">{error}</Alert>}
       </Stack>

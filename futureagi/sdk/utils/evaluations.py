@@ -44,6 +44,22 @@ class StandaloneEvaluationError(Exception):
         self.failed_index: int | None = None
 
 
+def _evaluation_organization(user, organization=None):
+    """The organization an evaluation reads, runs and is billed in.
+
+    The one the caller passes (the Temporal activity passes the stored
+    evaluation's), else the one authentication resolved for this request:
+    the SDK views that call in here authenticate only with
+    APIKeyAuthentication, which sets it for every request it lets through
+    outside /accounts/. The legacy ``User.organization`` FK, which can name an
+    organization the user does not work in, is left only for a caller with
+    neither, which no production path is.
+    """
+    from tfc.middleware.workspace_context import get_current_organization
+
+    return organization or get_current_organization() or user.organization
+
+
 def _log_and_deduct_cost_for_standalone_eval(
     user,
     eval_template,
@@ -53,6 +69,7 @@ def _log_and_deduct_cost_for_standalone_eval(
     kb_id=None,
     workspace=None,
     runtime_config=None,
+    organization=None,
 ):
     log_config = {
         "reference_id": str(user.id),
@@ -75,8 +92,9 @@ def _log_and_deduct_cost_for_standalone_eval(
     except ImportError:
         check_usage = None
 
+    organization = _evaluation_organization(user, organization)
     if check_usage is not None:
-        usage_check = check_usage(str(user.organization.id), api_call_type)
+        usage_check = check_usage(str(organization.id), api_call_type)
         if not usage_check.allowed:
             from ee.usage.exceptions import UsageLimitExceeded
 
@@ -90,7 +108,7 @@ def _log_and_deduct_cost_for_standalone_eval(
     api_call_log_row = None
     if log_and_deduct_cost_for_api_request is not None:
         api_call_log_row = log_and_deduct_cost_for_api_request(
-            organization=user.organization,
+            organization=organization,
             api_call_type=api_call_type,
             source="standalone_v2",
             source_id=eval_template.id,
@@ -151,7 +169,9 @@ def _run_evaluation(run_params, eval_model, eval_instance, runner):
     return response
 
 
-def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
+def _run_eval(
+    eval_template, inputs, model, user, workspace, eval_config=None, organization=None
+):
     logger.info(
         f"Standalone Eval | Start: user: {user.id}, template: {eval_template.name}"
     )
@@ -162,7 +182,7 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
     from model_hub.services.eval_template_as_of import template_as_of_version
     from tfc.constants.api_calls import APICallTypeChoices
 
-    user_org = getattr(user, "organization", None)
+    user_org = _evaluation_organization(user, organization)
     if build_from_version_enabled():
         resolved_version = eval_instance_module.resolve_version(
             eval_template, organization=user_org
@@ -240,6 +260,7 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
         kb_id=kb_id,
         workspace=workspace,
         runtime_config=_engine_runtime_config,
+        organization=user_org,
     )
 
     # --- Run eval via unified engine ---
@@ -251,7 +272,7 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
                 model=model,
                 kb_id=kb_id,
                 runtime_config=_engine_runtime_config,
-                organization_id=str(user.organization.id),
+                organization_id=str(user_org.id),
                 workspace_id=str(workspace.id) if workspace else None,
             )
         )
@@ -359,7 +380,7 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
                 and UsageEvent is not None
                 and not _emit_jev_usage(
                     evaluator,
-                    org_id=str(user.organization.id),
+                    org_id=str(user_org.id),
                     run_id=(
                         str(api_call_log_row.log_id)
                         if api_call_log_row
@@ -369,7 +390,7 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
             ):
                 emit(
                     UsageEvent(
-                        org_id=str(user.organization.id),
+                        org_id=str(user_org.id),
                         event_type=_get_billing_event_type(
                             api_call_type,
                             # The caller's model counts only while the run
@@ -401,7 +422,20 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
     return eval_result
 
 
-def _format_standalone_eval_result(eval_template, eval_result, eval_id):
+SKIPPED_STEP_KEY = "skipped_step"
+SKIPPED_STEP_NOT_STORED = "not_stored"
+SKIPPED_STEP_ERROR_LOCALIZATION_NOT_STARTED = "error_localization_not_started"
+SKIPPED_STEP_NOT_ATTACHED_TO_SPAN = "not_attached_to_span"
+SKIPPED_STEP_VALUES = (
+    SKIPPED_STEP_NOT_STORED,
+    SKIPPED_STEP_ERROR_LOCALIZATION_NOT_STARTED,
+    SKIPPED_STEP_NOT_ATTACHED_TO_SPAN,
+)
+
+
+def _format_standalone_eval_result(
+    eval_template, eval_result, eval_id, *, skipped_step=None
+):
     result = {
         "name": eval_result.get("name", eval_template.name),
         "reason": eval_result.get("reason", ""),
@@ -410,6 +444,8 @@ def _format_standalone_eval_result(eval_template, eval_result, eval_id):
         "output_type": eval_result.get("output", ""),
         "eval_id": eval_id,
     }
+    if skipped_step is not None:
+        result[SKIPPED_STEP_KEY] = skipped_step
 
     return result
 
@@ -470,9 +506,22 @@ def _create_evaluation(
         on_created(evaluation)
 
     if error_localizer_enabled:
-        error_localize = trigger_error_localization_for_standalone(evaluation)
-        evaluation.error_localizer = error_localize
-        evaluation.save()
+        try:
+            error_localize = trigger_error_localization_for_standalone(evaluation)
+            if error_localize is None:
+                logger.warning(
+                    "standalone_eval_error_localization_not_started",
+                    evaluation_id=str(evaluation.id),
+                )
+            else:
+                evaluation.error_localizer = error_localize
+                evaluation.save()
+        except Exception:
+            logger.exception(
+                "standalone_eval_error_localization_failed",
+                evaluation_id=str(evaluation.id),
+            )
+            evaluation.error_localizer = None
 
     return evaluation
 
@@ -496,25 +545,46 @@ def _run_standalone_eval(
         # The run is logged as a success and its usage emitted; the
         # Idempotency-Key claim must not be freed after this point.
         on_charged()
-    evaluation = _create_evaluation(
-        eval_template,
-        inputs,
-        user,
-        eval_config,
-        result,
-        error_localizer_enabled,
-        trace_eval,
-        custom_eval_name,
-        span_id,
-        workspace=workspace,
-        on_created=on_evaluation_created,
-    )
-    formatted_result = _format_standalone_eval_result(
-        eval_template, result, evaluation.id
-    )
-    trigger_inline_eval(evaluation)
+    skipped_step = None
+    eval_id = None
+    try:
+        evaluation = _create_evaluation(
+            eval_template,
+            inputs,
+            user,
+            eval_config,
+            result,
+            error_localizer_enabled,
+            trace_eval,
+            custom_eval_name,
+            span_id,
+            workspace=workspace,
+            on_created=on_evaluation_created,
+        )
+    except Exception:
+        logger.exception(
+            "standalone_eval_save_failed",
+            eval_template_id=str(eval_template.id),
+            user_id=str(user.id),
+        )
+        skipped_step = SKIPPED_STEP_NOT_STORED
+    else:
+        eval_id = evaluation.id
+        if error_localizer_enabled and evaluation.error_localizer is None:
+            skipped_step = SKIPPED_STEP_ERROR_LOCALIZATION_NOT_STARTED
+        try:
+            trigger_inline_eval(evaluation)
+        except Exception:
+            logger.exception(
+                "standalone_eval_inline_trigger_failed",
+                evaluation_id=str(eval_id),
+            )
+            if skipped_step is None:
+                skipped_step = SKIPPED_STEP_NOT_ATTACHED_TO_SPAN
 
-    return formatted_result
+    return _format_standalone_eval_result(
+        eval_template, result, eval_id, skipped_step=skipped_step
+    )
 
 
 NOT_GRADED = "not_graded"
@@ -576,8 +646,8 @@ def _run_batched_standalone_eval(
     }
 
     for i in range(num_items):
-        input_item = {key: inputs[key][i] for key in keys}
         try:
+            input_item = {key: inputs[key][i] for key in keys}
             result = _run_standalone_eval(
                 eval_template,
                 input_item,
@@ -604,9 +674,12 @@ def _run_batched_standalone_eval(
             # client, grading and charging the earlier items again.
             results.append(_refused_batch_entry(eval_template, refusal))
             continue
-        except EvaluationDenied as denial:
-            denial.completed_results = results
-            denial.failed_index = i
+        except Exception as failure:
+            try:
+                failure.completed_results = results  # type: ignore[attr-defined]
+                failure.failed_index = i  # type: ignore[attr-defined]
+            except (AttributeError, TypeError):
+                pass
             raise
         results.append(result)
 
@@ -623,9 +696,11 @@ def _run_protect(
         from model_hub.services.eval_template_as_of import template_as_of_version
 
         eval_template = EvalTemplate.no_workspace_objects.get(eval_id=eval_id)
+        # One organization resolves the version, runs and bills the check.
+        organization = _evaluation_organization(user)
         if build_from_version_enabled():
             resolved_version = eval_instance_module.resolve_version(
-                eval_template, organization=getattr(user, "organization", None)
+                eval_template, organization=organization
             )
             eval_template = template_as_of_version(eval_template, resolved_version)
 
@@ -645,6 +720,7 @@ def _run_protect(
             protect_inputs,
             model="protect_flash" if protect_flash else "protect",
             workspace=workspace,
+            organization=organization,
         )
 
         try:
@@ -657,7 +733,7 @@ def _run_protect(
                     # SDK v1 is also the gateway's runtime guardrail API.
                     # Preserve its verdict defaults, not evaluation errors.
                     protect_runtime=True,
-                    organization_id=str(user.organization.id),
+                    organization_id=str(organization.id),
                     workspace_id=str(workspace.id) if workspace else None,
                 )
             )
@@ -753,7 +829,7 @@ def _run_protect(
                 if emit is not None and UsageEvent is not None:
                     emit(
                         UsageEvent(
-                            org_id=str(user.organization.id),
+                            org_id=str(organization.id),
                             event_type=_get_api_call_type(
                                 "protect_flash" if protect_flash else "protect"
                             ),
