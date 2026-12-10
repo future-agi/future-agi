@@ -2779,7 +2779,10 @@ class TestUserApi:
             AgentFixRun.no_workspace_objects.filter(id=failed.id).update(
                 state=AgentFixRun.State.FAILED
             )
-            return _fix_run(source_run, retried_from=failed), baseline
+            return (
+                _fix_run(source_run, retried_from=failed, state=AgentFixRun.State.FAILED),
+                baseline,
+            )
 
         first_retry, first_base = add_retried_pair()
         with CaptureQueriesContext(connection) as q_one:
