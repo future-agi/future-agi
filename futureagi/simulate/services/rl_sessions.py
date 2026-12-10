@@ -2507,7 +2507,9 @@ def _enqueue_episode_log(session_id) -> None:
         logger.exception("rl_episode_log_enqueue_failed", session_id=str(session_id))
 
 
-def _cap_jsonl_bytes(rows: list[Any], max_bytes: int = _LOG_MAX_BYTES) -> tuple[bytes, bool]:
+def _cap_jsonl_bytes(
+    rows: list[Any], max_bytes: int = _LOG_MAX_BYTES
+) -> tuple[bytes, bool]:
     """Serialize log rows as JSONL capped at ``max_bytes``, returning ``(payload, truncated)``."""
     lines: list[bytes] = []
     total = 0
@@ -2736,7 +2738,10 @@ def record_call(session_id, request_body: bytes, stream: bytes) -> None:
             existing_bytes = sum(
                 len(str(m.get("output") or "").encode("utf-8")) for m in moves
             )
-            if existing_bytes + len(candidate.encode("utf-8")) > _MOVES_OUTPUT_BUDGET_BYTES:
+            if (
+                existing_bytes + len(candidate.encode("utf-8"))
+                > _MOVES_OUTPUT_BUDGET_BYTES
+            ):
                 stored_output = _cut(raw_output, _MOVE_TEXT_CHARS)
                 moves_truncated = True
             else:

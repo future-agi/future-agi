@@ -494,9 +494,7 @@ def forget_ended_policy_keys() -> int:
         .values_list("payload__metadata__policy_endpoint__secret", flat=True)
     )
     in_use = live_eval_secrets | live_job_secrets
-    to_delete = [
-        name for name in set(ended_jobs + ended_evals) if name not in in_use
-    ]
+    to_delete = [name for name in set(ended_jobs + ended_evals) if name not in in_use]
     if not to_delete:
         return 0
     deleted, _ = stored.filter(name__in=to_delete).delete()
