@@ -125,7 +125,7 @@ class RlEpisodeSerializer(serializers.Serializer):
 class RlRunEpisodesQuerySerializer(serializers.Serializer):
     finished = serializers.BooleanField(required=False, allow_null=True, default=None)
     limit = serializers.IntegerField(
-        required=False, min_value=1, max_value=500, allow_null=True, default=None
+        required=False, min_value=1, max_value=500, default=100
     )
     offset = serializers.IntegerField(required=False, min_value=0, default=0)
     include_tool_calls = serializers.BooleanField(required=False, default=False)

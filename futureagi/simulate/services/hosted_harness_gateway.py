@@ -3115,22 +3115,10 @@ _EXACT_MODEL_SECRET_ALIASES = frozenset(
 )
 
 
-def _target_provider_secret_aliases(payload: Mapping[str, Any]) -> frozenset[str]:
-    refs = (payload.get("agent") or {}).get("secret_refs") or {}
-    return frozenset(
-        str(alias).upper()
-        for alias, ref in refs.items()
-        if isinstance(ref, Mapping) and ref.get("purpose") == "target_provider"
-    )
-
-
-def _is_target_model_secret(
-    alias: str, *, target_provider_aliases: frozenset[str] = frozenset()
-) -> bool:
-    """True when ``alias`` is an exact model-provider credential or explicitly declared
-    with ``purpose == 'target_provider'`` that must not reach the agent on a Path B run."""
-    upper = str(alias).upper()
-    return upper in _EXACT_MODEL_SECRET_ALIASES or upper in target_provider_aliases
+def _is_target_model_secret(alias: str) -> bool:
+    """True when ``alias`` is an exact model-provider credential that must not reach
+    the agent on a Path B run."""
+    return str(alias).upper() in _EXACT_MODEL_SECRET_ALIASES
 
 
 def _model_hosts(
@@ -3290,7 +3278,6 @@ def _with_policy_endpoint(
     metadata["policy_endpoint"] = endpoint
     document["metadata"] = metadata
 
-    target_provider_aliases = _target_provider_secret_aliases(document)
     preserved_purposes = frozenset(
         {"simulator_provider", _EXPORT_SECRET_PURPOSE, POLICY_SECRET_PURPOSE}
     )
@@ -3300,9 +3287,7 @@ def _with_policy_endpoint(
             alias: ref
             for alias, ref in (refs or {}).items()
             if (isinstance(ref, Mapping) and ref.get("purpose") in preserved_purposes)
-            or not _is_target_model_secret(
-                alias, target_provider_aliases=target_provider_aliases
-            )
+            or not _is_target_model_secret(alias)
         }
 
     agent = dict(document.get("agent") or {})
@@ -4739,13 +4724,10 @@ class HostedHarnessGateway:
             if gateway_host:
                 simulator_hosts.add(gateway_host)
             needed = simulator_hosts | {policy_host, platform_host}
-            target_provider_aliases = _target_provider_secret_aliases(payload)
             model_secrets = {
                 name: value
                 for name, value in secrets_map.items()
-                if _is_target_model_secret(
-                    name, target_provider_aliases=target_provider_aliases
-                )
+                if _is_target_model_secret(name)
             }
             allowed_domains -= _provider_egress_domains(model_secrets) - needed
             if policy_host:
@@ -4756,10 +4738,7 @@ class HostedHarnessGateway:
             secrets_map = {
                 name: value
                 for name, value in secrets_map.items()
-                if name == POLICY_SECRET_ALIAS
-                or not _is_target_model_secret(
-                    name, target_provider_aliases=target_provider_aliases
-                )
+                if name == POLICY_SECRET_ALIAS or not _is_target_model_secret(name)
             }
         # Validate customer inputs independently so their existing API-level cap and
         # private-host protection remain fail-closed; the resolved cap is checked

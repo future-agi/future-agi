@@ -649,41 +649,62 @@ def episodes(
     run: HostedHarnessJob,
     *,
     finished: bool | None = None,
-    limit: int | None = None,
+    limit: int | None = 100,
     offset: int = 0,
     include_tool_calls: bool = False,
 ) -> list[dict[str, Any]]:
-    executions = (
-        run.scenario_executions.select_related(
-            "source_scenario", "receipt", "call_execution"
-        )
-        .prefetch_related(
-            Prefetch(
-                "call_execution__transcripts",
-                queryset=CallTranscript.objects.order_by("start_time_ms", "id").only(
-                    "call_execution_id", "speaker_role", "content"
-                ),
-            ),
-            Prefetch(
-                "call_execution__chat_messages",
-                queryset=ChatMessageModel.objects.order_by("created_at", "id").only(
-                    "call_execution_id", "role", "content", "tool_calls", "created_at"
-                ),
-            ),
-        )
-        .order_by("source_scenario__scenario_key", "trial_index")
+    from django.db.models import Q
+
+    from simulate.models import HostedHarnessReceipt
+    from simulate.services.hosted_harness import (
+        PLATFORM_FAILURE_DOMAINS,
+        TERMINAL_JOB_STATES,
     )
-    items = [
-        _episode(run, execution, include_tool_calls=include_tool_calls)
-        for execution in executions
-    ]
+
+    executions = run.scenario_executions.select_related(
+        "source_scenario", "receipt", "call_execution"
+    )
     if finished is not None:
-        items = [item for item in items if item["finished"] is finished]
-    if offset:
-        items = items[offset:]
-    if limit is not None:
-        items = items[:limit]
-    return items
+        platform_failed_ids = HostedHarnessReceipt.no_workspace_objects.filter(
+            job=run,
+            body__failure__domain__in=sorted(PLATFORM_FAILURE_DOMAINS),
+        ).values("id")
+        if finished is True:
+            if run.state in TERMINAL_JOB_STATES:
+                executions = executions.filter(receipt__isnull=False)
+            else:
+                executions = executions.filter(receipt__isnull=False).exclude(
+                    receipt__id__in=platform_failed_ids
+                )
+        else:
+            if run.state in TERMINAL_JOB_STATES:
+                executions = executions.filter(receipt__isnull=True)
+            else:
+                executions = executions.filter(
+                    Q(receipt__isnull=True) | Q(receipt__id__in=platform_failed_ids)
+                )
+    effective_limit = 100 if limit is None else max(1, limit)
+    effective_offset = max(0, offset)
+    page = executions.prefetch_related(
+        Prefetch(
+            "call_execution__transcripts",
+            queryset=CallTranscript.objects.order_by("start_time_ms", "id").only(
+                "call_execution_id", "speaker_role", "content"
+            ),
+        ),
+        Prefetch(
+            "call_execution__chat_messages",
+            queryset=ChatMessageModel.objects.order_by("created_at", "id").only(
+                "call_execution_id", "role", "content", "tool_calls", "created_at"
+            ),
+        ),
+    ).order_by("source_scenario__scenario_key", "trial_index")[
+        effective_offset : effective_offset + effective_limit
+    ]
+    return [
+        _episode(run, execution, include_tool_calls=include_tool_calls)
+        for execution in page
+    ]
 
 
 # --- the attempts list and stopping runs -----------------------------------------------------
@@ -780,12 +801,12 @@ def fail_fast_if_policy_not_routed(run: HostedHarnessJob) -> HostedHarnessJob | 
         )
     )
     finished_count = stats["finished_count"] or 0
+    if not finished_count or (stats["routed_count"] or 0) > 0:
+        return None
     has_trainer_unreachable = (stats["trainer_unreachable_count"] or 0) > 0
     if has_trainer_unreachable:
         reason = RL_TRAINER_UNREACHABLE_REASON
     else:
-        if not finished_count or (stats["routed_count"] or 0) > 0:
-            return None
         total_episodes = len(metadata.get("execution_manifest") or [])
         has_explicit_bypass = (stats["bypass_count"] or 0) > 0
         threshold = 1 if (has_explicit_bypass or total_episodes <= 1) else 2

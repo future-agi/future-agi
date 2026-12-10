@@ -1625,6 +1625,7 @@ def test_path_b_strips_target_model_secrets_and_simulator_hosts_from_agent_egres
         "EMBEDDING_MODEL_URL": "https://embed.example.test",
         "MODEL_VERSION": "v2",
         "API_GATEWAY_REGION": "us-east-1",
+        "CUSTOM_LLM_SECRET": "secret-custom-llm",
         "CRM_API_KEY": "secret-crm",
         "CRM_BASE_URL": "https://crm.example.test",
     }.items():
@@ -1639,7 +1640,6 @@ def test_path_b_strips_target_model_secrets_and_simulator_hosts_from_agent_egres
         "VERTEX_API_KEY",
         "AGENTCC_API_KEY",
         "LITELLM_API_KEY",
-        "CUSTOM_LLM_SECRET",
     ):
         assert stripped not in secrets
 
@@ -1668,7 +1668,8 @@ def test_path_b_strips_target_model_secrets_and_simulator_hosts_from_agent_egres
     dispatched_refs = job["agent"]["secret_refs"]
     assert rl_runs.POLICY_SECRET_ALIAS in dispatched_refs
     assert "CRM_API_KEY" in dispatched_refs
-    for stripped_ref in ("CUSTOM_LLM_SECRET", "OPENAI_API_KEY", "GOOGLE_API_KEY"):
+    assert "CUSTOM_LLM_SECRET" in dispatched_refs
+    for stripped_ref in ("OPENAI_API_KEY", "GOOGLE_API_KEY"):
         assert stripped_ref not in dispatched_refs
 
 
@@ -2717,3 +2718,165 @@ def test_setting_off_does_not_log_unisolated_when_per_user(
     assert session.state == session.State.READY
     assert second.status_code == 200
     assert not any(entry["event"] == "rl_session_unisolated" for entry in logged)
+
+
+def test_path_b_preserves_non_model_target_provider_secrets_while_stripping_model_aliases(
+    trainer, chat_agent, started, monkeypatch, settings
+):
+    """Regression: harness_credentials stores every customer secret with purpose='target_provider'.
+    Path B must strip only exact model aliases, preserving AWS_*, HF_TOKEN, CRM keys, etc."""
+    from simulate.services.hosted_harness_gateway import (
+        HostedHarnessGateway,
+        PlatformSecretResolver,
+    )
+    from simulate.tests.test_hosted_harness_gateway import _Daytona
+
+    settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway.HostedSourceAcquirer.acquire",
+        lambda self, job: (b"tar", "sha"),
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._platform_simulator_material",
+        lambda: {
+            "AGENTCC_BASE_URL": "https://gateway.example.test",
+            "AGENTCC_API_KEY": "sim-agentcc",
+        },
+    )
+
+    resp = _start(trainer, {"trials": 1})
+    assert resp.status_code == 201, resp.content
+    run = HostedHarnessJob.no_workspace_objects.get(id=resp.json()["run_id"])
+    # Production harness_credentials.store_secret_refs assigns purpose="target_provider" to ALL refs.
+    target_provider_refs = {
+        alias: {"manager": "platform-vault", "key": f"k-{alias.lower()}", "purpose": "target_provider"}
+        for alias in (
+            "AWS_ACCESS_KEY_ID",
+            "AWS_SECRET_ACCESS_KEY",
+            "HF_TOKEN",
+            "CRM_API_KEY",
+            "OPENAI_API_KEY",
+            "ANTHROPIC_API_KEY",
+            "GEMINI_API_KEY",
+            "GOOGLE_API_KEY",
+        )
+    }
+    run.payload = {
+        **(run.payload or {}),
+        "agent": {
+            **(run.payload.get("agent") or {}),
+            "secret_refs": target_provider_refs,
+        },
+    }
+    run.save(update_fields=["payload", "updated_at"])
+
+    monkeypatch.setattr(
+        PlatformSecretResolver,
+        "resolve",
+        lambda self, job: {
+            "AWS_ACCESS_KEY_ID": "akia-prod",
+            "AWS_SECRET_ACCESS_KEY": "aws-secret-prod",
+            "HF_TOKEN": "hf-prod",
+            "CRM_API_KEY": "crm-prod",
+            "OPENAI_API_KEY": "sk-openai-prod",
+            "ANTHROPIC_API_KEY": "sk-ant-prod",
+            "GEMINI_API_KEY": "gem-prod",
+            "GOOGLE_API_KEY": "goog-prod",
+        },
+    )
+
+    client = _Daytona()
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = "sha256:" + "b" * 64
+    gateway.launch(run, endpoint_base_url="https://platform.example.com")
+
+    secrets = json.loads(client.sandbox.fs.uploads["/run/futureagi/secrets.json"])
+    for kept in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "HF_TOKEN", "CRM_API_KEY"):
+        assert kept in secrets
+    for stripped in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"):
+        assert stripped not in secrets
+
+    dispatched_refs = json.loads(client.sandbox.fs.uploads["/work/job.json"])["agent"]["secret_refs"]
+    for kept in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "HF_TOKEN", "CRM_API_KEY"):
+        assert kept in dispatched_refs
+    for stripped in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"):
+        assert stripped not in dispatched_refs
+
+
+def test_fail_fast_does_not_cancel_run_when_other_episodes_routed_to_trainer(
+    trainer, chat_agent, started, monkeypatch
+):
+    from simulate.services.hosted_harness import RL_TRAINER_UNREACHABLE_REASON
+
+    monkeypatch.setattr(
+        "simulate.temporal.client.cancel_hosted_harness_gateway_workflow",
+        lambda run_id: None,
+    )
+    resp = _start(trainer, {"trials": 2})
+    assert resp.status_code == 201, resp.content
+    run = HostedHarnessJob.no_workspace_objects.get(id=resp.json()["run_id"])
+    attempt = register_attempt(
+        run.id, endpoint_base_url="https://platform.example.com"
+    ).attempt
+    executions = list(run.scenario_executions.order_by("trial_index")[:2])
+    assert len(executions) == 2
+
+    # Episode 0 routed successfully to the trainer; episode 1 hit trainer_policy_unreachable.
+    HostedHarnessReceipt.no_workspace_objects.create(
+        job=run,
+        execution=executions[0],
+        scenario=executions[0].source_scenario,
+        attempt=attempt,
+        attempt_number=1,
+        digest="sha256:" + "1" * 64,
+        status="passed",
+        body={"status": "passed", "call": {"policy_calls": 2}, "failure": None},
+    )
+    HostedHarnessReceipt.no_workspace_objects.create(
+        job=run,
+        execution=executions[1],
+        scenario=executions[1].source_scenario,
+        attempt=attempt,
+        attempt_number=1,
+        digest="sha256:" + "2" * 64,
+        status="failed",
+        body={
+            "status": "failed",
+            "call": {"policy_calls": 0, "policy_attempted_calls": 1},
+            "failure": {"domain": "trainer", "code": RL_TRAINER_UNREACHABLE_REASON},
+        },
+    )
+    assert rl_runs.fail_fast_if_policy_not_routed(run) is None
+    run.refresh_from_db()
+    assert run.cancel_requested_at is None
+
+    # When routed_count == 0 and one episode is trainer_policy_unreachable, it cancels.
+    HostedHarnessReceipt.no_workspace_objects.filter(execution=executions[0]).delete()
+    cancelled = rl_runs.fail_fast_if_policy_not_routed(run)
+    assert cancelled is not None
+    assert cancelled.cancel_reason == RL_TRAINER_UNREACHABLE_REASON
+
+
+def test_episodes_pagination_filters_and_slices_in_sql_with_default_limit(
+    trainer, finished, monkeypatch
+):
+    from simulate.serializers.rl_runs import RlRunEpisodesQuerySerializer
+
+    serializer = RlRunEpisodesQuerySerializer(data={})
+    assert serializer.is_valid(), serializer.errors
+    assert serializer.validated_data["limit"] == 100
+
+    run, _ = finished
+    built_calls: list[Any] = []
+    orig_episode = rl_runs._episode
+
+    def _counting_episode(r, execution, *, include_tool_calls=False):
+        built_calls.append(execution.id)
+        return orig_episode(r, execution, include_tool_calls=include_tool_calls)
+
+    monkeypatch.setattr(rl_runs, "_episode", _counting_episode)
+    page = rl_runs.episodes(run, finished=True, limit=2, offset=1)
+    assert len(page) == 2
+    assert len(built_calls) == 2
