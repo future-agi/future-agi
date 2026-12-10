@@ -31,16 +31,19 @@ import {
 interface ActivationObservedCardProps {
   agent: SkillsAgentSummary;
   canLinkTracingProject: boolean;
+  tracesOn: boolean;
   checking: boolean;
   readFailed: boolean;
   observed: boolean;
 }
 
-// What the linked tracing project says about skill loads for this agent. The
-// tab renders it only while skill traces are on.
+// How an attached skill gets loaded, and the tracing project that would show
+// it. Observed status comes only from a trace read while skill traces are on;
+// with them off the card reads nothing and shows no status.
 function ActivationObservedCard({
   agent,
   canLinkTracingProject,
+  tracesOn,
   checking,
   readFailed,
   observed,
@@ -62,8 +65,10 @@ function ActivationObservedCard({
           <Box component="code" sx={{ typography: "s3" }}>
             fagi skills
           </Box>
-          . Observed status reflects skill-load traces from the linked tracing
-          project over the last 7 days.
+          .{" "}
+          {tracesOn
+            ? "Observed status reflects skill-load traces from the linked tracing project over the last 7 days."
+            : "Skill traces are off, so observed status is not shown."}
         </Typography>
 
         {project ? (
@@ -74,9 +79,22 @@ function ActivationObservedCard({
             flexWrap="wrap"
             useFlexGap
           >
-            <StatusBadge status={summary.status} label={summary.label} />
+            {tracesOn && (
+              <StatusBadge status={summary.status} label={summary.label} />
+            )}
             <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-              {readFailed ? (
+              {!tracesOn ? (
+                <>
+                  Linked tracing project:{" "}
+                  <Box
+                    component="span"
+                    sx={{ color: "text.primary", fontWeight: 500 }}
+                  >
+                    {project.name}
+                  </Box>
+                  .
+                </>
+              ) : readFailed ? (
                 "Could not read traces from the linked project."
               ) : (
                 <>
@@ -95,7 +113,7 @@ function ActivationObservedCard({
         ) : (
           <Stack spacing={1.25}>
             <Stack direction="row" spacing={1} alignItems="center">
-              <StatusBadge status="unset" label="Unknown" />
+              {tracesOn && <StatusBadge status="unset" label="Unknown" />}
               <Typography sx={{ typography: "s3", color: "text.secondary" }}>
                 No tracing project linked yet.
               </Typography>
@@ -447,15 +465,16 @@ export default function AgentSkillsTab() {
           )}
       </Card>
 
-      {skillTracesOn && (
-        <ActivationObservedCard
-          agent={agent}
-          canLinkTracingProject={canLinkTracingProject}
-          checking={runtimeQuery.isPending}
-          readFailed={runtimeQuery.isError}
-          observed={runtimeRows.length > 0}
-        />
-      )}
+      {/* A disabled read still reports isPending, so status flags count only
+          while skill traces are on. */}
+      <ActivationObservedCard
+        agent={agent}
+        canLinkTracingProject={canLinkTracingProject}
+        tracesOn={skillTracesOn}
+        checking={skillTracesOn && runtimeQuery.isPending}
+        readFailed={skillTracesOn && runtimeQuery.isError}
+        observed={runtimeRows.length > 0}
+      />
 
       <RepoSkillsSection
         agentId={agent.id}

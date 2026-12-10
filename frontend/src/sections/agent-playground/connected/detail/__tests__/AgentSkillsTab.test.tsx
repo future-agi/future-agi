@@ -593,7 +593,18 @@ describe("AgentSkillsTab", () => {
   it("attaches and detaches skills through versions/change kind=skills while skill traces are off", async () => {
     setTraces(false);
     renderTab();
-    expect(screen.queryByText("Activation · Observed")).toBeNull();
+    // The card stays, reads no traces and shows no observed status.
+    expect(screen.getByText("Activation · Observed")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Skill traces are off, so observed status is not shown\./),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Checking traces…")).toBeNull();
+    expect(screen.queryByText("Observed")).toBeNull();
+    expect(screen.queryByText("Unknown")).toBeNull();
+    expect(screen.queryByText(/Reading traces from/)).toBeNull();
+    expect(mocks.runtimeAgent.mock.lastCall?.[0]).toMatchObject({
+      enabled: false,
+    });
     fireEvent.click(screen.getByRole("button", { name: "Attach skill" }));
     const dialog = await screen.findByRole("dialog");
     expect(
