@@ -26,7 +26,8 @@ class EvaluationResult(BaseModel):
         default=True,
         description=(
             "False when nothing was graded for this input: every eval was "
-            "refused before anything was sent. The score is then only a "
+            "refused before anything was sent, or the model call that makes "
+            "the output to grade failed. The score is then only a "
             "placeholder, never averaged or ranked."
         ),
     )

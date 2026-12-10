@@ -75,6 +75,22 @@ def test_failed_model_call_is_not_measured_and_never_graded(monkeypatch):
     graded.assert_not_called()
     assert "output" not in results[0].metadata
     assert results[0].metadata["not_measured"][0]["eval"] == "Relevance"
+    assert results[0].metadata["not_measured_code"] == "model_call_failed"
+
+
+def test_a_denial_from_the_model_call_is_raised_not_graded(monkeypatch):
+    from tfc.utils.evaluation_denials import EvaluationDenied
+
+    async def denied(**kwargs):
+        raise EvaluationDenied("Synthetic budget paused.", code="BUDGET_PAUSED")
+
+    evaluator, graded = _evaluator(monkeypatch, denied)
+
+    with pytest.raises(EvaluationDenied) as stopped:
+        evaluator.evaluate(_rows())
+
+    assert stopped.value.code == "BUDGET_PAUSED"
+    graded.assert_not_called()
 
 
 def test_call_failure_raises_instead_of_returning_error_text(monkeypatch):
