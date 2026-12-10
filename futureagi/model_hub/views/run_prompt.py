@@ -19,8 +19,8 @@ from django.db.models import Q
 from django.http import Http404
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
-from jinja2 import Environment, pass_environment, pass_eval_context
-from jinja2.compiler import CodeGenerator, Frame
+from jinja2 import Environment, nodes, pass_environment, pass_eval_context
+from jinja2.compiler import CodeGenerator, Frame, optimizeconst
 from jinja2.filters import (
     do_center,
     do_format,
@@ -31,7 +31,7 @@ from jinja2.filters import (
     do_wordwrap,
     make_attrgetter,
 )
-from jinja2.nodes import Concat, EvalContext
+from jinja2.nodes import EvalContext
 from jinja2.runtime import Context
 from jinja2.sandbox import SandboxedEnvironment, SandboxedFormatter
 from markupsafe import EscapeFormatter, Markup, soft_str
@@ -657,11 +657,43 @@ def _text_size(value: Any) -> int:
     return len(value) if isinstance(value, str) else len(soft_str(value))
 
 
-def _lower_bound_size(value: Any) -> int:
-    """Characters a value adds to a join, without rendering a container."""
-    if isinstance(value, str):
-        return len(value)
-    return len(value) if isinstance(value, (list, tuple, dict)) else 0
+def _measured_size(value: Any) -> int:
+    """Text size of a value, counting the items of containers recursively.
+
+    A string counts its length. A number counts its digits. A container counts
+    its leaves, each at least one, so a container of empty containers still
+    grows with its element count. Measuring stops as soon as the total passes
+    the render limit, so the measure itself stays bounded. Any other object
+    counts one; its text form is not built.
+    """
+    limit = _MAX_JINJA_RENDER_CHARS
+    total = 0
+    steps = 0
+    stack: list[tuple[Any, bool]] = [(value, True)]
+    while stack:
+        item, top = stack.pop()
+        steps += 1
+        if total > limit or steps > 2 * limit + 2:
+            return limit + 1
+        if isinstance(item, str):
+            total += len(item) if top else max(1, len(item))
+        elif isinstance(item, int):
+            total += item.bit_length() * 3 // 10 + 1
+        elif isinstance(item, (list, tuple, set, frozenset)):
+            if item:
+                stack.extend((child, False) for child in item)
+            elif not top:
+                total += 1
+        elif isinstance(item, dict):
+            if item:
+                for key, child in item.items():
+                    stack.append((key, False))
+                    stack.append((child, False))
+            elif not top:
+                total += 1
+        elif not top:
+            total += 1
+    return total
 
 
 def _check_width(width: Any) -> None:
@@ -744,15 +776,32 @@ def _bounded_join(
     total = 0
     for item in value:
         items.append(item)
-        total += _text_size(getter(item)) + separator
+        total += _measured_size(getter(item)) + separator
         _check_render_size(total)
     return do_join(eval_ctx, items, d, attribute)
 
 
 class _BoundedCodeGenerator(CodeGenerator):
-    """Compiles the "~" operator to a join whose size is checked first."""
+    """Checks the size of "~" joins and of each printed value before it is built."""
 
-    def visit_Concat(self, node: Concat, frame: Frame) -> None:
+    def _output_child_pre(
+        self,
+        node: nodes.Expr,
+        frame: Frame,
+        finalize: CodeGenerator._FinalizeInfo,
+    ) -> None:
+        if frame.eval_ctx.volatile:
+            convert = "(escape if context.eval_ctx.autoescape else str)"
+        elif frame.eval_ctx.autoescape:
+            convert = "escape"
+        else:
+            convert = "str"
+        self.write(f"environment.bounded_text({convert}, ")
+        if finalize.src is not None:
+            self.write(finalize.src)
+
+    @optimizeconst
+    def visit_Concat(self, node: nodes.Concat, frame: Frame) -> None:
         if frame.eval_ctx.volatile:
             join = "(markup_join if context.eval_ctx.volatile else str_join)"
         elif frame.eval_ctx.autoescape:
@@ -781,12 +830,28 @@ class _PromptSandbox(SandboxedEnvironment):
         self.filters["wordwrap"] = _bounded_wordwrap
         self.filters["truncate"] = _bounded_truncate
         self.filters["join"] = _bounded_join
+        # Compiled templates join every captured body (set blocks, filter
+        # blocks, macro and caller bodies) with environment.concat.
+        self.concat = self._bounded_concat
+
+    def _bounded_concat(self, parts: Iterable[str]) -> str:
+        collected: list[str] = []
+        total = 0
+        for part in parts:
+            collected.append(part)
+            total += len(part)
+            _check_render_size(total)
+        return "".join(collected)
 
     def bounded_join(
         self, join: Callable[[Iterable[Any]], Any], parts: tuple[Any, ...]
     ) -> Any:
-        _check_render_size(sum(_lower_bound_size(part) for part in parts))
+        _check_render_size(sum(_measured_size(part) for part in parts))
         return join(parts)
+
+    def bounded_text(self, convert: Callable[[Any], str], value: Any) -> str:
+        _check_render_size(_measured_size(value))
+        return convert(value)
 
     def call_binop(self, context: Context, operator: str, left: Any, right: Any) -> Any:
         if operator == "*":
@@ -794,10 +859,10 @@ class _PromptSandbox(SandboxedEnvironment):
             if isinstance(right, _SIZED_VALUE_TYPES):
                 value, count = right, left
             if isinstance(value, _SIZED_VALUE_TYPES) and isinstance(count, int):
-                _check_render_size(len(value) * count)
+                _check_render_size(_measured_size(value) * count)
         elif operator == "+":
             if all(isinstance(side, _SIZED_VALUE_TYPES) for side in (left, right)):
-                _check_render_size(len(left) + len(right))
+                _check_render_size(_measured_size(left) + _measured_size(right))
         elif operator == "%" and isinstance(left, str):
             _check_printf_widths(left, right)
         elif operator == "%" and isinstance(left, (bytes, bytearray)):

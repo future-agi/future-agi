@@ -89,14 +89,88 @@ def test_format_spec_width_must_fit(template: str) -> None:
     assert_over_limit(template)
 
 
-class Unrendered(list[object]):
-    """Reports a size above the limit and fails if anything renders it."""
-
-    def __len__(self) -> int:
-        return 9
+class Unrendered:
+    """Fails the test if anything builds its text form."""
 
     def __str__(self) -> str:
         pytest.fail("An over-limit value must be rejected before it is built.")
+
+    __repr__ = __str__
+
+
+class UnrenderedList(Unrendered, list[object]):
+    pass
+
+
+class UnrenderedTuple(Unrendered, tuple[object, ...]):
+    pass
+
+
+class UnrenderedDict(Unrendered, dict[str, object]):
+    pass
+
+
+# Each holds nine or more characters of text in few elements.
+BIG_CONTAINERS = {
+    "list": lambda: UnrenderedList(["abcde", "abcde"]),
+    "tuple": lambda: UnrenderedTuple(("abcde", "abcde")),
+    "dict": lambda: UnrenderedDict({"key": "abcdefghi"}),
+    "nested": lambda: UnrenderedList([["abcde"], ("abcde",)]),
+}
+
+
+@pytest.mark.parametrize("kind", BIG_CONTAINERS)
+@pytest.mark.parametrize(
+    "template",
+    [
+        pytest.param("{{ big }}", id="printed"),
+        pytest.param("{{ big ~ '' }}", id="concatenated"),
+        pytest.param("{{ (big ~ 'x') | length }}", id="concatenated-length"),
+    ],
+)
+def test_container_text_must_fit_before_it_is_built(kind: str, template: str) -> None:
+    with pytest.raises(run_prompt.PromptRenderLimitError):
+        run_prompt.render_template(template, {"big": BIG_CONTAINERS[kind]()})
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        pytest.param("{{ ([word] * 2) | length }}", id="list-of-text"),
+        pytest.param("{{ ([[word]] * 2) | length }}", id="nested"),
+        pytest.param("{{ ([word] + [word]) | length }}", id="added"),
+    ],
+)
+def test_container_items_count_by_their_text(template: str) -> None:
+    assert_over_limit(template)
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        pytest.param(
+            "{% set x %}{% for i in range(3) %}{{ word }}{% endfor %}{% endset %}",
+            id="set-body",
+        ),
+        pytest.param(
+            "{% filter upper %}{% for i in range(3) %}{{ word }}{% endfor %}"
+            "{% endfilter %}",
+            id="filter-body",
+        ),
+        pytest.param(
+            "{% macro wrap() %}{{ caller() }}{% endmacro %}"
+            "{% call wrap() %}{{ word }}{{ word }}{% endcall %}",
+            id="caller-body",
+        ),
+        pytest.param(
+            "{% macro wrap() %}{{ caller() }}{{ caller() }}{% endmacro %}"
+            "{% call wrap() %}{{ word }}{% endcall %}",
+            id="macro-body",
+        ),
+    ],
+)
+def test_captured_body_must_fit(template: str) -> None:
+    assert_over_limit(template)
 
 
 def test_namespace_loop_concatenation_must_fit() -> None:
@@ -105,12 +179,6 @@ def test_namespace_loop_concatenation_must_fit() -> None:
         "{% for i in range(100) %}{% set ns.x = ns.x ~ word %}{% endfor %}"
     )
     assert_over_limit(template)
-
-
-def test_concatenation_is_checked_before_it_is_joined() -> None:
-    template = "{{ (big ~ 'x') | length }}"
-    with pytest.raises(run_prompt.PromptRenderLimitError):
-        run_prompt.render_template(template, {"big": Unrendered()})
 
 
 # Each filter builds its result with one of these, so the limit has to reject
@@ -169,6 +237,17 @@ def test_filter_result_must_fit(
         ("{{ word | indent(2) }}", "abcde"),
         ("{{ 'ab cd' | wordwrap(3) }}", "ab\ncd"),
         ("{{ word | truncate(5) }}", "abcde"),
+        ("{% set x %}{{ word }}{% endset %}{{ x }}", "abcde"),
+        ("{% filter upper %}{{ word }}{% endfilter %}", "ABCDE"),
+        (
+            "{% macro wrap() %}[{{ caller() }}]{% endmacro %}"
+            "{% call wrap() %}{{ word }}{% endcall %}",
+            "[abcde]",
+        ),
+        ("{{ [1, 2] }}", "[1, 2]"),
+        ("{{ (1, 2) }}", "(1, 2)"),
+        ("{{ {'a': 1} }}", "{'a': 1}"),
+        ("{{ [] ~ 'ab' }}", "[]ab"),
         ("{{ word + 'xyz' }}", "abcdexyz"),
         ("{{ (items + [6, 7, 8]) | length }}", "8"),
         ("{{ (row + (6, 7, 8)) | length }}", "8"),
