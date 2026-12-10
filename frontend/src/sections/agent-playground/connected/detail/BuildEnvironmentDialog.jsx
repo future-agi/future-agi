@@ -495,18 +495,6 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     node?.scrollIntoView?.({ block: "nearest" });
   }, []);
   const [versionMenuOpen, setVersionMenuOpen] = useState(false);
-  // After a new version is asked for from a check, follow it once it lands:
-  // `followFrom` is the newest version when it was asked for.
-  const [followFrom, setFollowFrom] = useState(null);
-  const newestId =
-    (list.data?.pages?.[0]?.results ?? [])
-      .map(toVersion)
-      .find((v) => v.check !== "discarded")?.id ?? null;
-  useEffect(() => {
-    if (followFrom === null || !newestId || newestId === followFrom) return;
-    setVersionId(newestId);
-    setFollowFrom(null);
-  }, [followFrom, newestId]);
   const retry = useRetryVersion(agent.id);
   const { enqueueSnackbar } = useSnackbar();
   const nextVersion = newVersionAction(resolvedAgent);
@@ -544,14 +532,7 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
         });
       case FIX.NEW_VERSION:
         // The version it makes is the one to check and build next.
-        return (
-          <Box
-            component="span"
-            onClickCapture={() => setFollowFrom(newestId ?? "")}
-          >
-            <NewVersionButton agent={resolvedAgent} />
-          </Box>
-        );
+        return <NewVersionButton agent={resolvedAgent} onMade={setVersionId} />;
       case FIX.KEYS:
         return fixButton(label, {
           onClick: () => {

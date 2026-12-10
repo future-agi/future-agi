@@ -38,6 +38,14 @@ describe("checkFix", () => {
       },
       null,
     ],
+    [
+      "expired upload",
+      {
+        check: "failed",
+        checkFailure: { code: "archive_unreadable", retryable: false },
+      },
+      FIX.NEW_VERSION,
+    ],
   ])("%s", (_name, version, action) => {
     expect(checkFix(blocked, ctx(version)).action).toBe(action);
   });
@@ -51,6 +59,24 @@ describe("checkFix", () => {
       text: "v2 is still being checked. This updates on its own.",
       action: null,
     });
+  });
+
+  it("only points below when the keys form is shown", () => {
+    const failure = {
+      code: "credentials_missing",
+      retryable: false,
+      missing: ["OPENAI_API_KEY"],
+      invalid: [],
+    };
+    const text = (keysShown) =>
+      checkFix(
+        blocked,
+        ctx({ check: "failed", checkFailure: failure }, { keysShown }),
+      ).text;
+    expect(text(true)).toBe(
+      "v2 has no value for OPENAI_API_KEY. Add it below.",
+    );
+    expect(text(false)).toBe("v2 has no value for OPENAI_API_KEY.");
   });
 
   it("says who to contact for a check it doesn't know", () => {

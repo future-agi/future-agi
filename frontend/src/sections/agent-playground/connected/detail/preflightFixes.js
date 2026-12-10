@@ -34,13 +34,31 @@ const CONNECTION_TEXT = {
 };
 
 const KEY_CODES = new Set(["credentials_missing", "credentials_rejected"]);
+const UPLOAD_AGAIN = new Set([
+  "archive_artifact_missing",
+  "archive_source_not_found",
+  "archive_missing",
+  "archive_unreadable",
+  "archive_too_large",
+  "source_archive_too_large",
+]);
+const OWN_FIX = new Set([
+  "github_repository_invalid",
+  "github_ref_invalid",
+  "github_ref_not_found",
+  "github_repository_not_found",
+  "github_installation_token_failed",
+  "github_installation_token_missing",
+  "github_commit_mismatch",
+]);
 
-const keyText = (failure, label) => {
+// "below" only when the keys form is on screen.
+const keyText = (failure, label, keysShown) => {
   if (failure.code === "credentials_missing" && failure.missing.length) {
-    return `${label} has no value for ${failure.missing.join(", ")}. Add it below.`;
+    return `${label} has no value for ${failure.missing.join(", ")}.${keysShown ? " Add it below." : ""}`;
   }
   if (failure.invalid.length) {
-    return `The provider rejected ${failure.invalid.join(", ")}. Paste new values below.`;
+    return `The provider rejected ${failure.invalid.join(", ")}.${keysShown ? " Paste new values below." : ""}`;
   }
   return failureText(failure);
 };
@@ -105,7 +123,7 @@ function versionFix(check, ctx) {
   }
   if (KEY_CODES.has(failure.code)) {
     return {
-      text: keyText(failure, label),
+      text: keyText(failure, label, ctx.keysShown),
       action: FIX.KEYS,
       label: "Add credentials",
     };
@@ -113,12 +131,12 @@ function versionFix(check, ctx) {
   if (failure.code === "channel_changed") {
     return { text: failureText(failure), action: FIX.AGENTS };
   }
-  if (failure.code === "archive_artifact_missing" && newVersion) {
-    return {
-      text: "The uploaded code has expired. Upload it again.",
-      action: FIX.NEW_VERSION,
-    };
+  if (UPLOAD_AGAIN.has(failure.code) && newVersion) {
+    return { text: failureText(failure), action: FIX.NEW_VERSION };
   }
+  // These messages already say what to do outside the app.
+  if (OWN_FIX.has(failure.code))
+    return { text: failureText(failure), action: null };
   if (CONNECTION_TEXT[failure.code] && newVersion) {
     return { text: CONNECTION_TEXT[failure.code], action: FIX.NEW_VERSION };
   }
@@ -128,7 +146,7 @@ function versionFix(check, ctx) {
       action: null,
     };
   }
-  return { text: `${failureText(failure)} ${CONTACT}`, action: null };
+  return { text: `${sentence(failureText(failure))} ${CONTACT}`, action: null };
 }
 
 /**
@@ -160,12 +178,14 @@ export function checkFix(check, ctx) {
       }
       return { text: `${sentence(check.message)} ${CONTACT}`, action: null };
     case "credentials":
+      // Re-syncing the same agent makes no new version, so only a newer one
+      // fixes this; the message says what else the person can do.
       return hasOtherVersion
         ? {
             text: "This version was saved before credentials were kept with versions. Pick a newer version above.",
             action: FIX.PICK_VERSION,
           }
-        : { text: check.message, action: newVersion ? FIX.NEW_VERSION : null };
+        : { text: sentence(check.message), action: null };
     case "keys":
       return keysShown
         ? {
