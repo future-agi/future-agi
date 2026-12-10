@@ -33,6 +33,8 @@ export default function CallDrawer({
   onPickTrial,
   onOpenTrial,
   openingId = null,
+  runLive = false,
+  runCompletedAt,
 }) {
   const open = !!task;
   const voice = isVoiceCall(task, agentType);
@@ -106,6 +108,8 @@ export default function CallDrawer({
             onOpenTrial={onOpenTrial}
             openingId={openingId}
             wide={wide}
+            runLive={runLive}
+            runCompletedAt={runCompletedAt}
           />
         ) : (
           <ChatCallDrawer
@@ -123,6 +127,8 @@ export default function CallDrawer({
             onOpenTrial={onOpenTrial}
             openingId={openingId}
             wide={wide}
+            runLive={runLive}
+            runCompletedAt={runCompletedAt}
           />
         ))}
     </Drawer>
@@ -149,4 +155,6 @@ CallDrawer.propTypes = {
   onPickTrial: PropTypes.func,
   // (callExecutionId, stepKey | null) → another trial of the scenario, from the trials table.
   onOpenTrial: PropTypes.func,
+  runLive: PropTypes.bool,
+  runCompletedAt: PropTypes.string,
 };

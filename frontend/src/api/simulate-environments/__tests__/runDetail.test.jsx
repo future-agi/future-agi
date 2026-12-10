@@ -1008,6 +1008,9 @@ describe("useRunDetail", () => {
     expect(result.current.identity.status).toBe("passed");
     expect(result.current.identity.ordinal).toBe(2);
     expect(result.current.identity.name).toBe("Refund Copilot");
+    expect(result.current.identity.completedAt).toBe(
+      "2026-01-14T09:22:00.000Z",
+    );
     expect(result.current.identity.scenarioIds).toEqual([
       "scenario-a",
       "scenario-b",
@@ -2408,6 +2411,27 @@ describe("useCallTraces", () => {
     renderHook(() => useCallTraces("exec-1", null), { wrapper: makeWrapper() });
 
     expect(axios.get).not.toHaveBeenCalled();
+  });
+
+  it("does not retry a failed read even when the query client defaults to retry: 1", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: 1, retryDelay: 0 } },
+    });
+    const Wrapper = ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    Wrapper.propTypes = { children: PropTypes.node };
+    axios.get.mockRejectedValue({
+      statusCode: 503,
+      result: "Service unavailable",
+    });
+
+    const { result } = renderHook(() => useCallTraces("exec-1", "call-1"), {
+      wrapper: Wrapper,
+    });
+
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(axios.get).toHaveBeenCalledTimes(1);
   });
 });
 

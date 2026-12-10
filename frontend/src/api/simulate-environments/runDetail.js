@@ -250,6 +250,7 @@ export function useRunDetail(
       name: envName ?? null,
       agentVersion: execution.agent_version ?? null,
       startedAt: execution.started_at ?? null,
+      completedAt: execution.completed_at ?? null,
       status:
         execution.status === "cancelling"
           ? "cancelling"
@@ -987,6 +988,7 @@ export function useCallTraces(executionId, callExecutionId) {
       return response.data;
     },
     enabled: !!executionId && !!callExecutionId,
+    retry: false,
     // No meta.errorHandled, so a failed read gets the app's usual error toast. The drawer reads this on every tab
     // (the Participants trace links use it too); the Traces panel, which also shows the failure with a Retry, is on
     // one tab only.

@@ -10,8 +10,9 @@ mark, scoped to that project and to the job's own time window.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from django.utils import timezone
@@ -48,6 +49,7 @@ _COST_TEXT_SPACE = " \\t\\n\\v\\f\\r"
 READ_TIMEOUT_MS = 2000
 MAX_TRACES = 200
 TRACED_AGENT_KIND = "source"
+_UTC_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
 @dataclass(frozen=True)
@@ -215,6 +217,54 @@ def run_traces_params(
     }
 
 
+def run_trace_roots_sql() -> str:
+    return (
+        "SELECT trace_id, "
+        "root.1 AS root_name, "
+        "root.2 AS root_start_time, "
+        "root.3 AS root_status, "
+        "root.4 AS root_latency_ms "
+        "FROM ("
+        "SELECT trace_id, "
+        "argMin(tuple(latest.2, latest.1, latest.3, latest.4), "
+        "tuple(latest.1, id, observation_type, service_name)) AS root "
+        "FROM ("
+        "SELECT trace_id, id, observation_type, service_name, "
+        "argMax(tuple(start_time, name, status, latency_ms, parent_span_id, is_deleted), _version) AS latest "
+        "FROM spans "
+        "PREWHERE project_id = %(project_id)s "
+        "AND trace_id IN %(trace_ids)s "
+        "GROUP BY project_id, observation_type, service_name, toStartOfHour(start_time), trace_id, id"
+        ") "
+        "WHERE latest.6 = 0 AND latest.5 = '' "
+        "GROUP BY trace_id"
+        ")"
+    )
+
+
+def run_trace_roots_params(project_id: str, trace_ids: Iterable[str]) -> dict[str, Any]:
+    unique_ids = tuple(dict.fromkeys(str(tid) for tid in trace_ids if tid))
+    if not unique_ids:
+        raise ValueError("trace_ids must be non-empty")
+    return {
+        "project_id": project_id,
+        "trace_ids": unique_ids,
+    }
+
+
+def _start_us(dt: datetime | None) -> int:
+    if dt is None:
+        return 0
+    value = dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
+    delta = value - _UTC_EPOCH
+    return delta.days * 86_400_000_000 + delta.seconds * 1_000_000 + delta.microseconds
+
+
+def _trace_sort_key(trace: RunTrace) -> tuple[bool, int, str]:
+    has_root = trace.start_time is not None
+    return (has_root, -_start_us(trace.start_time), trace.trace_id)
+
+
 def _price_sql(value: str) -> str:
     """Whether a value is a price: a finite number, zero or more."""
     return f"(isFinite({value}) AND {value} >= 0)"
@@ -373,19 +423,63 @@ def run_usage(execution: TestExecution) -> dict[str, CallUsage] | None:
 def read_run_traces(
     source: RunTracesSource, *, call_execution_id: str
 ) -> list[RunTrace]:
-    rows, _columns, _elapsed_ms = get_clickhouse_client().execute_read(
+    client = get_clickhouse_client()
+    rows, _columns, _elapsed_ms = client.execute_read(
         run_traces_sql(),
         run_traces_params(source, call_execution_id),
         timeout_ms=READ_TIMEOUT_MS,
     )
-    return [
-        RunTrace(
-            trace_id=str(trace_id),
-            name=name if has_root else None,
-            start_time=start_time if has_root else None,
-            status=status if has_root else None,
-            latency_ms=latency_ms if has_root else None,
-            call_execution_id=call_id or None,
+    missing_root_trace_ids = tuple(
+        dict.fromkeys(str(trace_id) for trace_id, has_root, *_ in rows if not has_root)
+    )
+    recovered: dict[str, tuple[str, datetime, str, int]] = {}
+    if missing_root_trace_ids:
+        root_rows, _root_cols, _root_elapsed_ms = client.execute_read(
+            run_trace_roots_sql(),
+            run_trace_roots_params(source.project_id, missing_root_trace_ids),
+            timeout_ms=READ_TIMEOUT_MS,
         )
-        for trace_id, has_root, name, start_time, status, latency_ms, call_id in rows
-    ]
+        recovered = {
+            str(tid): (name, start_time, status, latency_ms)
+            for tid, name, start_time, status, latency_ms in root_rows
+        }
+    traces: list[RunTrace] = []
+    for trace_id, has_root, name, start_time, status, latency_ms, call_id in rows:
+        tid = str(trace_id)
+        if has_root:
+            traces.append(
+                RunTrace(
+                    trace_id=tid,
+                    name=name,
+                    start_time=start_time,
+                    status=status,
+                    latency_ms=latency_ms,
+                    call_execution_id=call_id or None,
+                )
+            )
+        elif tid in recovered:
+            r_name, r_start_time, r_status, r_latency_ms = recovered[tid]
+            traces.append(
+                RunTrace(
+                    trace_id=tid,
+                    name=r_name,
+                    start_time=r_start_time,
+                    status=r_status,
+                    latency_ms=r_latency_ms,
+                    call_execution_id=call_id or None,
+                )
+            )
+        else:
+            traces.append(
+                RunTrace(
+                    trace_id=tid,
+                    name=None,
+                    start_time=None,
+                    status=None,
+                    latency_ms=None,
+                    call_execution_id=call_id or None,
+                )
+            )
+    if recovered:
+        traces.sort(key=_trace_sort_key)
+    return traces

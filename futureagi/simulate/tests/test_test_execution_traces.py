@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -33,13 +33,25 @@ class FakeClickHouse:
 
     def __init__(self):
         self.rows = []
+        self.root_rows = []
         self.error = None
+        self.root_error = None
         self.calls = []
 
     def execute_read(self, query, params=None, timeout_ms=None, settings=None):
         self.calls.append(
             SimpleNamespace(query=query, params=params, timeout_ms=timeout_ms)
         )
+        if params and "trace_ids" in params:
+            if self.root_error is not None:
+                raise self.root_error
+            wanted = set(params["trace_ids"])
+            found = [
+                row
+                for project_id, row in self.root_rows
+                if project_id == params["project_id"] and row[0] in wanted
+            ]
+            return found, [], 1.0
         if self.error is not None:
             raise self.error
         kept = [
@@ -661,6 +673,123 @@ def test_a_clickhouse_failure_is_the_views_error(
     auth_client, execution, job, call, hidden_project, clickhouse, source_setup, error
 ):
     clickhouse.error = error
+
+    response = _get(auth_client, execution, call)
+
+    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    body = response.json()
+    assert body["status"] is False
+    assert body["message"] == "Traces are unavailable right now"
+    assert body["code"] == "run_traces_unavailable"
+
+
+def test_pass_two_is_skipped_when_every_trace_has_a_root(
+    auth_client, execution, job, call, hidden_project, clickhouse, source_setup
+):
+    now = timezone.now().replace(microsecond=0)
+    clickhouse.rows = [
+        (
+            str(hidden_project.id),
+            str(job.id),
+            _row("trace-a", now, name="book_ride", call_id=str(call.id)),
+        )
+    ]
+
+    response = _get(auth_client, execution, call)
+
+    assert response.status_code == status.HTTP_200_OK
+    assert len(clickhouse.calls) == 1
+
+
+def test_pass_two_resolves_missing_roots_and_resorts_by_utc_microseconds(
+    auth_client, execution, job, call, hidden_project, clickhouse, source_setup
+):
+    base = datetime(2026, 11, 9, 10, 5, 0, tzinfo=UTC)
+    newer_us = base.replace(microsecond=200)
+    older_naive_utc = datetime(2026, 11, 9, 10, 5, 0, 100)
+    hidden, this_job, this_call = str(hidden_project.id), str(job.id), str(call.id)
+    clickhouse.rows = [
+        (hidden, this_job, _rootless("trace-recovered-new", base, call_id=this_call)),
+        (hidden, this_job, _rootless("trace-still-missing", base, call_id=this_call)),
+        (
+            hidden,
+            this_job,
+            _row(
+                "trace-in-window",
+                older_naive_utc,
+                name="in_window",
+                status_text="OK",
+                latency_ms=10,
+                call_id=this_call,
+            ),
+        ),
+    ]
+    clickhouse.root_rows = [
+        (
+            hidden,
+            ("trace-recovered-new", "late_root", newer_us, "ERROR", 640),
+        ),
+        (
+            str(uuid.uuid4()),
+            ("trace-still-missing", "wrong_project", newer_us, "OK", 1),
+        ),
+    ]
+
+    response = _get(auth_client, execution, call)
+
+    assert response.status_code == status.HTTP_200_OK
+    assert [
+        (t["trace_id"], t["name"], t["status"], t["latency_ms"])
+        for t in response.json()["traces"]
+    ] == [
+        ("trace-still-missing", None, None, None),
+        ("trace-recovered-new", "late_root", "ERROR", 640),
+        ("trace-in-window", "in_window", "OK", 10),
+    ]
+    assert len(clickhouse.calls) == 2
+    root_read = clickhouse.calls[1]
+    assert "FROM spans PREWHERE project_id = %(project_id)s " in root_read.query
+    assert "AND trace_id IN %(trace_ids)s " in root_read.query
+    assert "FINAL" not in root_read.query
+    assert (
+        "argMax(tuple(start_time, name, status, latency_ms, parent_span_id, is_deleted), _version) AS latest"
+        in root_read.query
+    )
+    assert (
+        "argMin(tuple(latest.2, latest.1, latest.3, latest.4), tuple(latest.1, id, observation_type, service_name)) AS root"
+        in root_read.query
+    )
+    assert "WHERE latest.6 = 0 AND latest.5 = '' " in root_read.query
+    assert root_read.timeout_ms == 2000
+    assert root_read.params == {
+        "project_id": hidden,
+        "trace_ids": ("trace-recovered-new", "trace-still-missing"),
+    }
+
+
+def test_run_trace_roots_params_deduplicates_and_rejects_empty():
+    assert run_traces_v3.run_trace_roots_params("proj-1", ["t1", "t2", "t1"]) == {
+        "project_id": "proj-1",
+        "trace_ids": ("t1", "t2"),
+    }
+    with pytest.raises(ValueError, match="trace_ids"):
+        run_traces_v3.run_trace_roots_params("proj-1", [])
+
+
+@pytest.mark.parametrize(
+    "error", [CHError("boom"), TimeoutError("ClickHouse read deadline exhausted")]
+)
+def test_pass_two_clickhouse_failure_is_the_views_error(
+    auth_client, execution, job, call, hidden_project, clickhouse, source_setup, error
+):
+    clickhouse.rows = [
+        (
+            str(hidden_project.id),
+            str(job.id),
+            _rootless("trace-r", timezone.now(), call_id=str(call.id)),
+        )
+    ]
+    clickhouse.root_error = error
 
     response = _get(auth_client, execution, call)
 
