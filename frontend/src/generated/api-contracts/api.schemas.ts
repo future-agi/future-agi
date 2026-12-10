@@ -31522,6 +31522,10 @@ export interface HarnessEnvironmentAgentApi {
   active_version: string;
 }
 
+export type HarnessReleaseContainerImageApiArtifactSources = {
+  [key: string]: string;
+};
+
 export interface HarnessReleaseContainerImageApi {
   /** @minLength 1 */
   image_ref: string;
@@ -31531,6 +31535,7 @@ export interface HarnessReleaseContainerImageApi {
   runtime: string;
   /** @minLength 1 */
   inspected_at: string;
+  artifact_sources?: HarnessReleaseContainerImageApiArtifactSources;
 }
 
 export type HarnessEnvironmentConnectApiState =
@@ -39646,6 +39651,10 @@ export type HarnessImageWorldResponseApiStagesItem = { [key: string]: string };
 
 export type HarnessImageWorldResponseApiNotReadItem = { [key: string]: string };
 
+export type HarnessImageWorldResponseApiArtifactSources = {
+  [key: string]: unknown;
+};
+
 export type HarnessImageWorldResponseApiReviews = { [key: string]: boolean };
 
 export type HarnessImageWorldResponseApiChecks = { [key: string]: string };
@@ -39672,6 +39681,7 @@ export interface HarnessImageWorldResponseApi {
   relationships: HarnessImageWorldResponseApiRelationshipsItem[];
   stages: HarnessImageWorldResponseApiStagesItem[];
   not_read: HarnessImageWorldResponseApiNotReadItem[];
+  readonly artifact_sources?: HarnessImageWorldResponseApiArtifactSources;
   reviews: HarnessImageWorldResponseApiReviews;
   checks: HarnessImageWorldResponseApiChecks;
   check_details: HarnessImageWorldResponseApiCheckDetails;
@@ -39702,12 +39712,12 @@ export interface HarnessImageWorldRegistryAuthApi {
 
 export interface HarnessImageWorldInspectRequestApi {
   /**
-   * Pinned OCI image reference with lowercase @sha256:<64-hex> digest.
+   * OCI image reference pinned with @sha256:<64-hex> or a tagged ref (resolved and pinned to its digest during inspect).
    * @maxLength 1024
    */
   image_ref: string;
   /**
-   * Container world runtime (postgres_rest, mysql_rest, sqlite_mcp).
+   * Container world runtime (auto, postgres_rest, postgres_mcp, mysql_rest, mysql_mcp, sqlite_rest, sqlite_mcp).
    * @maxLength 64
    */
   runtime: string;
@@ -39719,6 +39729,21 @@ export interface HarnessImageWorldInspectRequestApi {
    */
   name?: string;
   registry_auth?: HarnessImageWorldRegistryAuthApi;
+  /**
+   * Optional customer-supplied OpenAPI spec (JSON or YAML string); marked 'supplied' in review and sealed metadata.
+   * @maxLength 5242880
+   */
+  openapi_spec?: string;
+  /**
+   * Optional customer-supplied MCP tools definition (JSON string); marked 'supplied' in review and sealed metadata.
+   * @maxLength 5242880
+   */
+  mcp_tools?: string;
+  /**
+   * Optional customer-supplied SQL DDL dump (schema only; row values are never kept); marked 'supplied' in review and sealed metadata.
+   * @maxLength 5242880
+   */
+  schema_sql?: string;
 }
 
 export interface HarnessImageWorldBuildRequestApi {

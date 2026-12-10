@@ -90884,14 +90884,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
         image_ref: {
           title: "Image ref",
           description:
-            "Pinned OCI image reference with lowercase @sha256:<64-hex> digest.",
+            "OCI image reference pinned with @sha256:<64-hex> or a tagged ref (resolved and pinned to its digest during inspect).",
           type: "string",
           maxLength: 1024,
         },
         runtime: {
           title: "Runtime",
           description:
-            "Container world runtime (postgres_rest, mysql_rest, sqlite_mcp).",
+            "Container world runtime (auto, postgres_rest, postgres_mcp, mysql_rest, mysql_mcp, sqlite_rest, sqlite_mcp).",
           type: "string",
           maxLength: 64,
         },
@@ -90906,6 +90906,30 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         registry_auth: {
           $ref: "#/definitions/HarnessImageWorldRegistryAuth",
+        },
+        openapi_spec: {
+          title: "Openapi spec",
+          description:
+            "Optional customer-supplied OpenAPI spec (JSON or YAML string); marked 'supplied' in review and sealed metadata.",
+          type: "string",
+          maxLength: 5242880,
+          "x-nullable": true,
+        },
+        mcp_tools: {
+          title: "Mcp tools",
+          description:
+            "Optional customer-supplied MCP tools definition (JSON string); marked 'supplied' in review and sealed metadata.",
+          type: "string",
+          maxLength: 5242880,
+          "x-nullable": true,
+        },
+        schema_sql: {
+          title: "Schema sql",
+          description:
+            "Optional customer-supplied SQL DDL dump (schema only; row values are never kept); marked 'supplied' in review and sealed metadata.",
+          type: "string",
+          maxLength: 5242880,
+          "x-nullable": true,
         },
       },
     },
@@ -91060,6 +91084,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
               "x-nullable": true,
             },
           },
+        },
+        artifact_sources: {
+          title: "Artifact sources",
+          type: "object",
+          readOnly: true,
         },
         reviews: {
           title: "Reviews",
@@ -184529,6 +184558,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Inspected at",
           type: "string",
           minLength: 1,
+          "x-nullable": true,
+        },
+        artifact_sources: {
+          title: "Artifact sources",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            minLength: 1,
+          },
           "x-nullable": true,
         },
       },

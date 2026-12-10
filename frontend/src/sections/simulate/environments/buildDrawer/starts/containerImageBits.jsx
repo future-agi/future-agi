@@ -28,10 +28,17 @@ import { QuietTag, StartCard } from "./startBits";
 import { listOf } from "./containerImageUtils";
 
 const SHORT_RUNTIME_NAMES = Object.freeze({
+  auto: "Detect automatically",
   postgres_rest: "Postgres + REST",
   "postgres-rest": "Postgres + REST",
+  postgres_mcp: "Postgres + MCP",
+  "postgres-mcp": "Postgres + MCP",
   mysql_rest: "MySQL + REST",
   "mysql-rest": "MySQL + REST",
+  mysql_mcp: "MySQL + MCP",
+  "mysql-mcp": "MySQL + MCP",
+  sqlite_rest: "SQLite + REST",
+  "sqlite-rest": "SQLite + REST",
   sqlite_mcp: "SQLite + MCP",
   "sqlite-mcp": "SQLite + MCP",
 });
@@ -51,10 +58,15 @@ const REFUSAL_COPY = Object.freeze({
     title: "Unsupported runtime",
     guidance: null,
   },
-  image_python_required: {
-    title: "python3 required in image",
+  image_export_failed: {
+    title: "Could not read files from image",
     guidance:
-      "Isolated inspection requires python3 inside the image, so Node, Go, or distroless images without python3 cannot be inspected directly.",
+      "The image's schema or specification files could not be exported cleanly for inspection.",
+  },
+  image_export_too_large: {
+    title: "Image schema files too large",
+    guidance:
+      "The database or specification files inside the image exceed the inspection size cap.",
   },
   network_refused: {
     title: "Network access refused during inspection",
@@ -252,10 +264,12 @@ InspectionStepper.propTypes = {
 function formatSupportedRuntimes(runtimes) {
   const names =
     Array.isArray(runtimes) && runtimes.length > 0
-      ? runtimes.map(
-          (rt) => SHORT_RUNTIME_NAMES[rt] || containerImageRuntimeLabel(rt),
-        )
-      : CONTAINER_IMAGE_RUNTIMES.map(
+      ? runtimes
+          .filter((rt) => rt !== "auto")
+          .map(
+            (rt) => SHORT_RUNTIME_NAMES[rt] || containerImageRuntimeLabel(rt),
+          )
+      : CONTAINER_IMAGE_RUNTIMES.filter((rt) => rt.id !== "auto").map(
           (rt) => SHORT_RUNTIME_NAMES[rt.id] || rt.label,
         );
   return listOf(names);

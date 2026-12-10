@@ -53,9 +53,14 @@ from tfc.utils.ssrf_guard import (
 
 logger = structlog.get_logger(__name__)
 
+AUTO_RUNTIME = "auto"
+
 SUPPORTED_RUNTIMES: tuple[str, ...] = (
     HarnessImageWorldInspection.Runtime.POSTGRES_REST,
+    HarnessImageWorldInspection.Runtime.POSTGRES_MCP,
     HarnessImageWorldInspection.Runtime.MYSQL_REST,
+    HarnessImageWorldInspection.Runtime.MYSQL_MCP,
+    HarnessImageWorldInspection.Runtime.SQLITE_REST,
     HarnessImageWorldInspection.Runtime.SQLITE_MCP,
 )
 
@@ -94,8 +99,8 @@ DEFAULT_NOT_READ: tuple[dict[str, str], ...] = (
         "id": "network",
         "label": "Live external services & network traffic",
         "detail": (
-            "Live external services are not queried or modeled; only schemas "
-            "declared inside the inspected image are captured."
+            "The image is never started; its files are copied out and read "
+            "in a sealed sandbox."
         ),
     },
     {
@@ -158,10 +163,11 @@ _FAILED_STAGE_BY_CODE: dict[str, str] = {
     "image_digest_mismatch": "resolve_digest",
     "private_registry_auth_required": "verify_access",
     "runtime_unsupported": "detect_runtime",
-    "image_python_required": "detect_runtime",
     "network_refused": "inspect_schema",
     "inspection_timeout": "inspect_schema",
     "image_probe_failed": "inspect_schema",
+    "image_export_failed": "inspect_schema",
+    "image_export_too_large": "inspect_schema",
     "image_schema_invalid": "inspect_schema",
     "container_world_empty": "inspect_schema",
     "container_world_unmaterializable": "inspect_schema",
@@ -188,7 +194,6 @@ _CLIENT_VISIBLE_ALK_CODES = frozenset(
         "image_ref_unpinned",
         "image_digest_mismatch",
         "runtime_unsupported",
-        "image_python_required",
         "container_world_empty",
         "container_world_unproved",
         "container_name_invalid",
@@ -205,9 +210,11 @@ _SAFE_ALK_FAILURE_MESSAGES: dict[str, str] = {
         "This container image is in a private registry and requires read-only credentials "
         "to inspect."
     ),
-    "image_python_required": (
-        "Isolated container image inspection requires python3 inside the image, so Node, Go, "
-        "or distroless images without python3 cannot be inspected directly."
+    "image_export_failed": (
+        "Failed to read schema and specification files from the container image."
+    ),
+    "image_export_too_large": (
+        "Container image schema or specification files exceed the maximum allowed inspection size."
     ),
     "network_refused": (
         "Container image attempted outbound network access during isolated inspection "
@@ -303,6 +310,18 @@ class _InspectionSnapshot:
     schema_sql: str
     inspected_at: str | None = None
     alk_inspection: dict[str, Any] | None = None
+    artifact_sources: dict[str, str] | None = None
+
+
+def normalize_artifact_sources(raw: Any) -> dict[str, str]:
+    """Normalize ``artifact_sources`` to explicit ``{'tables': 'image'|'supplied', 'tools': ...}``."""
+    result = {"tables": "image", "tools": "image"}
+    if isinstance(raw, Mapping):
+        for key in ("tables", "tools"):
+            val = raw.get(key)
+            if val in ("image", "supplied"):
+                result[key] = str(val)
+    return result
 
 
 def _snapshot_of(inspection: HarnessImageWorldInspection) -> _InspectionSnapshot:
@@ -321,6 +340,9 @@ def _snapshot_of(inspection: HarnessImageWorldInspection) -> _InspectionSnapshot
         schema_sql=inspection.schema_sql or "",
         inspected_at=inspected_at.isoformat() if inspected_at else None,
         alk_inspection=dict(raw_alk) if isinstance(raw_alk, Mapping) else None,
+        artifact_sources=normalize_artifact_sources(
+            getattr(inspection, "artifact_sources", None)
+        ),
     )
 
 
@@ -632,8 +654,12 @@ def _assert_registry_host_public(image_ref: str) -> None:
         ) from exc
 
 
-def validate_pinned_image_ref(image_ref: str) -> str:
-    """Require a shell-safe OCI image reference pinned by lowercase `@sha256:<64-hex>`."""
+def validate_pinned_image_ref(image_ref: str, *, allow_tag: bool = False) -> str:
+    """Validate a shell-safe OCI image reference.
+
+    Requires an immutable lowercase ``@sha256:<64-hex>`` digest unless ``allow_tag=True``
+    (used solely by ``inspect_image_world``, which resolves and pins tags before saving).
+    """
     if not isinstance(image_ref, str) or not image_ref or len(image_ref) > 1024:
         raise _stage_refusal(
             "image_ref_invalid",
@@ -655,6 +681,9 @@ def validate_pinned_image_ref(image_ref: str) -> str:
         )
     if "@" not in image_ref:
         if _REPO_TAG_RE.fullmatch(image_ref):
+            if allow_tag:
+                _validate_registry_host(image_ref)
+                return image_ref
             raise _stage_refusal(
                 "image_ref_unpinned",
                 "Container image must be pinned with an immutable @sha256:<64-hex> digest (tags like :latest are not allowed).",
@@ -693,17 +722,25 @@ def validate_pinned_image_ref(image_ref: str) -> str:
     return image_ref
 
 
-def validate_runtime(runtime: str) -> str:
+def validate_runtime(runtime: str, *, allow_auto: bool = False) -> str:
     """Validate that runtime is one of the supported container-image world runtimes."""
-    if not isinstance(runtime, str) or runtime not in SUPPORTED_RUNTIMES:
-        raise _stage_refusal(
-            "runtime_unsupported",
-            f"Unsupported runtime {runtime!r}. Supported runtimes: {', '.join(SUPPORTED_RUNTIMES)}.",
-            status_code=400,
-            failed_stage="detect_runtime",
-            extra_details={"supported_runtimes": list(SUPPORTED_RUNTIMES)},
-        )
-    return runtime
+    if isinstance(runtime, str):
+        if allow_auto and runtime == AUTO_RUNTIME:
+            return AUTO_RUNTIME
+        if runtime in SUPPORTED_RUNTIMES:
+            return runtime
+    supported = (
+        f"{AUTO_RUNTIME}, {', '.join(SUPPORTED_RUNTIMES)}"
+        if allow_auto
+        else ", ".join(SUPPORTED_RUNTIMES)
+    )
+    raise _stage_refusal(
+        "runtime_unsupported",
+        f"Unsupported runtime {runtime!r}. Supported runtimes: {supported}.",
+        status_code=400,
+        failed_stage="detect_runtime",
+        extra_details={"supported_runtimes": list(SUPPORTED_RUNTIMES)},
+    )
 
 
 def validate_release_name(name: str) -> str:
@@ -752,7 +789,10 @@ def _strip_examples(value: Any) -> Any:
 
 _RUNTIME_TO_SOURCE_ENGINE: dict[str, str] = {
     HarnessImageWorldInspection.Runtime.POSTGRES_REST: "postgres",
+    HarnessImageWorldInspection.Runtime.POSTGRES_MCP: "postgres",
     HarnessImageWorldInspection.Runtime.MYSQL_REST: "mysql",
+    HarnessImageWorldInspection.Runtime.MYSQL_MCP: "mysql",
+    HarnessImageWorldInspection.Runtime.SQLITE_REST: "sqlite",
     HarnessImageWorldInspection.Runtime.SQLITE_MCP: "sqlite",
 }
 
@@ -967,6 +1007,13 @@ def _map_container_image_error(
         extra_details["needs_registry_auth"] = True
     elif code == "runtime_unsupported":
         extra_details["supported_runtimes"] = list(SUPPORTED_RUNTIMES)
+
+    logger.info(
+        "container_image_inspection_failed",
+        code=code,
+        failed_stage=failed_stage,
+        runtime=runtime,
+    )
 
     if code in _CLIENT_VISIBLE_ALK_CODES:
         message = scrubbed_detail or _SAFE_ALK_FAILURE_MESSAGES.get(
@@ -1239,6 +1286,10 @@ def _build_alk_inspection(
         payload["inspected_at"] = snapshot.inspected_at
     if snapshot.not_read:
         payload["not_read"] = snapshot.not_read
+    if snapshot.artifact_sources is not None:
+        payload["artifact_sources"] = normalize_artifact_sources(
+            snapshot.artifact_sources
+        )
     return alk_inspection_cls.model_validate(payload)
 
 
@@ -1247,6 +1298,9 @@ def _alk_inspect(
     runtime: str,
     *,
     registry_auth: Mapping[str, str] | None = None,
+    openapi_spec: Any = None,
+    mcp_tools: Any = None,
+    schema_sql: str | None = None,
 ) -> Any:
     secret_values = _registry_secret_values(registry_auth)
 
@@ -1279,6 +1333,12 @@ def _alk_inspect(
                 "Registry credentials contain invalid or disallowed characters.",
                 status_code=400,
             ) from exc
+    if openapi_spec is not None:
+        kwargs["supplied_openapi_spec"] = openapi_spec
+    if mcp_tools is not None:
+        kwargs["supplied_mcp_tools"] = mcp_tools
+    if schema_sql is not None:
+        kwargs["supplied_schema_sql"] = schema_sql
 
     try:
         return inspect_container_image(**kwargs)
@@ -1568,54 +1628,77 @@ def inspect_image_world(
     runtime: str,
     name: str | None = None,
     registry_auth: Mapping[str, str] | None = None,
+    openapi_spec: Any = None,
+    mcp_tools: Any = None,
+    schema_sql: str | None = None,
 ) -> HarnessImageWorldInspection:
-    """Validate and inspect a pinned container image, persisting its reviewable world state.
+    """Validate and inspect a container image, persisting its reviewable world state.
 
     Ephemeral `registry_auth` credentials are forwarded only to the inspector runtime and
     are never persisted in the database, logged, or echoed in any response or error.
     """
-    validated_ref = validate_pinned_image_ref(image_ref)
-    validated_runtime = validate_runtime(runtime)
+    validated_ref = validate_pinned_image_ref(image_ref, allow_tag=True)
+    validated_runtime = validate_runtime(runtime, allow_auto=True)
     resolved_name = validate_release_name(
         name if name is not None else _default_name_for_image(validated_ref)
     )
 
     secret_values = _registry_secret_values(registry_auth)
 
+    inspect_kwargs: dict[str, Any] = {}
+    if registry_auth is not None:
+        inspect_kwargs["registry_auth"] = registry_auth
+    if openapi_spec is not None:
+        inspect_kwargs["openapi_spec"] = openapi_spec
+    if mcp_tools is not None:
+        inspect_kwargs["mcp_tools"] = mcp_tools
+    if schema_sql is not None:
+        inspect_kwargs["schema_sql"] = schema_sql
+
     try:
-        if registry_auth is not None:
-            result = _alk_inspect(
-                validated_ref, validated_runtime, registry_auth=registry_auth
-            )
-        else:
-            result = _alk_inspect(validated_ref, validated_runtime)
+        result = _alk_inspect(validated_ref, validated_runtime, **inspect_kwargs)
     except HostedHarnessError as exc:
         if secret_values:
             raise _scrub_error(exc, secret_values) from exc
         raise
+
+    raw_resolved_ref = str(_get(result, "image_ref") or validated_ref)
+    persisted_ref = validate_pinned_image_ref(raw_resolved_ref, allow_tag=False)
+
+    raw_resolved_runtime = _get(result, "runtime")
+    resolved_runtime_str = (
+        str(raw_resolved_runtime.value)
+        if hasattr(raw_resolved_runtime, "value")
+        else str(raw_resolved_runtime or "")
+    )
+    persisted_runtime = validate_runtime(
+        resolved_runtime_str or validated_runtime, allow_auto=False
+    )
 
     probe_source = str(_get(result, "probe_source") or "")
     resolved_image_digest = str(_get(result, "resolved_image_digest") or "")
     source_model = _get(result, "source_model")
     table_row_counts = _get(result, "table_row_counts")
     tool_definitions = _get(result, "tool_definitions")
+    artifact_sources = normalize_artifact_sources(_get(result, "artifact_sources"))
 
     return HarnessImageWorldInspection.no_workspace_objects.create(
         organization=organization,
         workspace=workspace,
         created_by=user if getattr(user, "is_authenticated", False) else None,
         name=resolved_name,
-        image_ref=validated_ref,
-        runtime=validated_runtime,
+        image_ref=persisted_ref,
+        runtime=persisted_runtime,
         probe_source=probe_source,
         resolved_image_digest=resolved_image_digest,
         status=HarnessImageWorldInspection.Status.INSPECTED,
         tables=_extract_tables(source_model, table_row_counts),
-        tools=_extract_tools(tool_definitions, source_model, runtime=validated_runtime),
+        tools=_extract_tools(tool_definitions, source_model, runtime=persisted_runtime),
         personal_data=_extract_personal_data(_get(result, "personal_data")),
         relationships=_extract_relationships(source_model),
         stages=_extract_stages(_get(result, "stages")),
         not_read=_extract_not_read(_get(result, "not_read")),
+        artifact_sources=artifact_sources,
         reviews=dict(DEFAULT_REVIEWS),
         checks=dict(DEFAULT_CHECKS),
         check_details={},
