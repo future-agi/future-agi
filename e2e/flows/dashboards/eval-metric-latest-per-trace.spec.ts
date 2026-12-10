@@ -194,9 +194,11 @@ test('DASH-E2E-019: an eval pass-rate widget counts each trace once per minute, 
     expect(projects).toHaveLength(1);
     const projectId = projects[0].project_id;
     // The widget counts a result only for a live curated trace (query_builders/dashboard.py
-    // _visible_trace_keys); the collector writes that row after the spans.
+    // _visible_trace_keys); the collector writes that row after the spans. The UUID column is
+    // selected as is: under the server's prefer_column_name_to_alias=0 an alias named `id` would
+    // stand for `id` in WHERE too, turning the UUID match into a String one.
     await expect.poll(async () => (await probe.ch<{ id: string }>(
-      'SELECT toString(id) AS id FROM traces FINAL WHERE id IN ({t1:UUID},{t2:UUID}) AND project_id = {p:UUID} AND is_deleted = 0',
+      'SELECT id FROM traces FINAL WHERE id IN ({t1:UUID},{t2:UUID}) AND project_id = {p:UUID} AND is_deleted = 0',
       { ...traceParams, p: projectId })).map(row => row.id).sort(), POLL.SPAN_VISIBLE)
       .toEqual([traces.T1.traceId, traces.T2.traceId].sort());
     const templateId = (await actor.api.post<Created>(TEMPLATES_CREATE, {
