@@ -2035,9 +2035,9 @@ def test_the_invite_and_role_tools_lock_an_account_and_its_invite_in_one_order(
     role_sqls = [q["sql"] for q in role_queries.captured_queries]
     # Resolve the target under the account lock, not in an earlier unlocked
     # read: the role run's first read of the account table is the locking
-    # one, and it names the account row alone: membership is checked after
-    # it in a read that locks nothing. Matched by shape, so it does not
-    # depend on whether captured SQL carries the bound values.
+    # one. It is scoped to this organization's membership and locks the
+    # account row alone. Matched by shape, so it does not depend on whether
+    # captured SQL carries the bound values.
     account_table = f'"{User._meta.db_table}"'
     account_reads = [
         sql
@@ -2046,8 +2046,9 @@ def test_the_invite_and_role_tools_lock_an_account_and_its_invite_in_one_order(
     ]
     assert account_reads, role_sqls
     assert "FOR NO KEY UPDATE" in account_reads[0], account_reads
+    assert f"FOR NO KEY UPDATE OF {account_table}" in account_reads[0], account_reads
     membership_table = f'"{OrganizationMembership._meta.db_table}"'
-    assert membership_table not in account_reads[0], account_reads
+    assert membership_table in account_reads[0], account_reads
     invite_order = _first_lock_order(invite_sqls, tables)
     role_order = _first_lock_order(role_sqls, tables)
     # Both take the account first, then its pending invite, then the
@@ -3985,6 +3986,47 @@ def test_an_account_with_an_inactive_seat_here_is_not_found(tool_context):
 
     assert result.is_error, result.content
     assert result.error_code == "NOT_FOUND"
+
+
+def test_a_role_change_answers_another_organizations_account_as_a_missing_one(
+    tool_context,
+):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from accounts.models.user import User
+
+    elsewhere = _homed_elsewhere(tool_context, seat_here=False)
+    missing = {"user_id": str(uuid.uuid4()), "new_role": "Viewer", "level": "org"}
+
+    with CaptureQueriesContext(connection) as elsewhere_queries:
+        elsewhere_result = run_tool(
+            "update_user_role", _role_change_params(elsewhere), tool_context
+        )
+    with CaptureQueriesContext(connection) as missing_queries:
+        missing_result = run_tool("update_user_role", missing, tool_context)
+
+    assert elsewhere_result.error_code == "NOT_FOUND", elsewhere_result.content
+    assert (elsewhere_result.error_code, elsewhere_result.content) == (
+        missing_result.error_code,
+        missing_result.content,
+    )
+    # One account read each, the scoped locking one: the account of another
+    # organization is not read again, so it answers as a missing id does.
+    account_table = f'"{User._meta.db_table}"'
+
+    def account_reads(queries):
+        return [
+            q["sql"]
+            for q in queries.captured_queries
+            if q["sql"].startswith("SELECT") and f"FROM {account_table}" in q["sql"]
+        ]
+
+    assert len(account_reads(elsewhere_queries)) == 1, account_reads(elsewhere_queries)
+    assert len(account_reads(missing_queries)) == 1, account_reads(missing_queries)
+    assert len(elsewhere_queries.captured_queries) == len(
+        missing_queries.captured_queries
+    )
 
 
 def test_a_role_change_for_a_member_homed_elsewhere_leaves_their_home_role(
