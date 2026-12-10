@@ -60,6 +60,7 @@ import {
 } from "../useInstantEval";
 import KeepAnswering from "../results/KeepAnswering";
 import { AskCrossTab, AskHeatmap, AskPatterns, AskTimeline } from "./viz";
+import { problemAnswer as namedProblemAnswer } from "./viz/askAnswers";
 import AskChartBoundary from "./AskChartBoundary";
 import AskRowsTable from "./AskRowsTable";
 import { runScopeWords, runTime } from "./askFormat";
@@ -153,9 +154,10 @@ const DELETABLE_STATES = new Set([
 ]);
 
 /**
- * The answer Explain in Reports asks about: the one in focus, else "No" for
- * a Yes/No question, else the most common category. `{answer, count}`, or
- * null before anything is answered.
+ * The answer Explain in Reports asks about: the one in focus, else the one
+ * the question names as the answer you want less of (the one the charts
+ * mark), else "No" for a Yes/No question, else the most common category.
+ * `{answer, count}`, or null before anything is answered.
  */
 function problemAnswer(question, split, focusAnswer) {
   const labels = split?.labels || [];
@@ -164,6 +166,8 @@ function problemAnswer(question, split, focusAnswer) {
   if (focusAnswer && !String(focusAnswer).startsWith("__"))
     return { answer: focusAnswer, count: countOf(focusAnswer) };
   if (!question) return null;
+  const named = namedProblemAnswer(question);
+  if (named) return { answer: named, count: countOf(named) };
   if (question.answerType !== ANSWER_TYPES.CATEGORY)
     return { answer: "No", count: countOf("No") };
   const top = [...labels].sort((a, b) => b.count - a.count)[0];

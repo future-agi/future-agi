@@ -584,24 +584,67 @@ describe("Keep answering", () => {
     expect(http.post).not.toHaveBeenCalled();
   });
 
-  it("shows a paused task the server hands back as paused, not as started", async () => {
-    // A paused task over the same view that this page's lookup doesn't list
-    // (another name): the server finds it and hands it back with its status.
-    serve({ created: { id: EXISTING_ID, matched_status: "paused" } });
-    await start({ unit: "sessions" });
+  it.each([
+    ["", {}],
+    [" where resuming is on", { resumeStopped: true }],
+  ])(
+    "says what a resume answers before resuming a paused task the server hands back%s",
+    async (_where, props) => {
+      // A paused task over the same view that this page's lookup doesn't list
+      // (another name): the server finds it and hands it back with its status.
+      serve({ created: { id: EXISTING_ID, matched_status: "paused" } });
+      const onSaved = vi.fn();
+      const first = await start({ unit: "sessions", onSaved, ...props });
+      expect(first).toMatch(/^Jev will answer this question/);
+      expect(postsTo(CREATE_URL)).toHaveLength(1);
+      expect(screen.queryByText(/Task saved/)).toBeNull();
+      // Its own confirm: what came while it was stopped is answered too, and
+      // billed. Nothing is resumed yet.
+      const confirm = screen.getByText(/^Resume the stopped task/).textContent;
+      expect(confirm).toMatch(
+        /Besides new sessions, it answers the sessions that had activity while it was stopped and any it hadn't answered yet\./,
+      );
+      expect(confirm).toMatch(/Every answer is billed as one eval run;/);
+      expect(postsTo(resumeUrl(EXISTING_ID))).toHaveLength(0);
+      expect(onSaved).not.toHaveBeenCalled();
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+      });
+      expect(postsTo(resumeUrl(EXISTING_ID))).toEqual([
+        [resumeUrl(EXISTING_ID), {}],
+      ]);
+      expect(postsTo(CREATE_URL)).toHaveLength(1);
+      expect(onSaved).toHaveBeenCalledExactlyOnceWith(EXISTING_ID);
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Task resumed. Check its status on the task page.",
+      );
+    },
+  );
+
+  it("resumes nothing the server handed back when a task starts answering before the resume is confirmed", async () => {
+    const tasks = [];
+    serve({ tasks, created: { id: EXISTING_ID, matched_status: "paused" } });
+    const navigate = vi.fn();
+    await start({ navigate, unit: "sessions", resumeStopped: true });
+    expect(screen.getByText(/^Resume the stopped task/)).toBeInTheDocument();
+    // Meanwhile a matching task is started elsewhere.
+    tasks.push({
+      ...LIVE_ROW,
+      id: OTHER_ID,
+      row_type: "sessions",
+      status: "running",
+    });
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "Resume" })),
+    );
+    expect(postsTo(resumeUrl(EXISTING_ID))).toHaveLength(0);
     expect(postsTo(CREATE_URL)).toHaveLength(1);
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "A matching task is saved but paused. Resume it to keep answering.",
+      "A matching task is already saved.",
     );
-    expect(screen.getByRole("alert")).not.toHaveTextContent(/Task saved/);
-    expect(postsTo(resumeUrl(EXISTING_ID))).toHaveLength(0);
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Resume" }));
-    });
-    expect(postsTo(resumeUrl(EXISTING_ID))).toEqual([
-      [resumeUrl(EXISTING_ID), {}],
-    ]);
+    fireEvent.click(screen.getByRole("button", { name: "View task" }));
+    expect(navigate).toHaveBeenCalledWith(`/dashboard/tasks/${OTHER_ID}`);
   });
 
   it("says a running task the server hands back was already saved", async () => {

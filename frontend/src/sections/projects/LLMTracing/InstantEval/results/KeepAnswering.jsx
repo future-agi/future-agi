@@ -81,6 +81,22 @@ export default function KeepAnswering({
           ? stopped.id !== offered?.id
           : !existing && Boolean(offered)
         : !existing || Boolean(stopped);
+      // A stopped task the server handed back, which this lookup may not list
+      // (another name, say), is resumed once its confirm is accepted, while
+      // no matching task is found answering.
+      const handedBack =
+        offered?.handedBack &&
+        (!existing ||
+          (existing.id === offered.id && existing.status === PAUSED))
+          ? offered
+          : null;
+      if (handedBack) {
+        resumeAttempted = true;
+        await resumeLiveTask(handedBack.id);
+        setState({ step: "done", taskId: handedBack.id, outcome: "resumed" });
+        onSaved?.(handedBack.id);
+        return;
+      }
       if (reconfirm) {
         setState({ step: "confirm", resume: stopped });
         return;
@@ -117,9 +133,14 @@ export default function KeepAnswering({
         setState({ step: "error", error: creationUnconfirmed });
         return;
       }
-      // The server handed back a matching task instead of saving one.
+      // The server handed back a matching task instead of saving one. A
+      // stopped one is resumed only from its own confirm, which says what a
+      // resume answers and what it costs.
       if (paused(created.matchedStatus)) {
-        setState({ step: "paused", taskId });
+        setState({
+          step: "confirm",
+          resume: { id: taskId, handedBack: true },
+        });
         return;
       }
       setState({
