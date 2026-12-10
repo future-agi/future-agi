@@ -2408,6 +2408,53 @@ func TestCreateResponse_PreservesResolvedModelWhenProviderOmitsModel(t *testing.
 	}
 }
 
+func TestCreateResponse_NonStreamObjectTag(t *testing.T) {
+	const marker = "synthetic provider text"
+	output := `"output":[{"id":"msg_1","type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","text":"` + marker + `"}]}]`
+	rejected := models.UpstreamRejection(http.StatusOK)
+	for _, tc := range []struct {
+		name     string
+		upstream string
+		accepted bool
+	}{
+		{"tag absent with output array", `{"id":"resp_1","status":"completed",` + output + `}`, true},
+		{"response tag with output array", `{"id":"resp_1","object":"response","status":"completed",` + output + `}`, true},
+		{"different tag with output array", `{"id":"resp_1","object":"chat.completion","status":"completed",` + output + `}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				io.WriteString(w, tc.upstream)
+			}))
+			defer mock.Close()
+
+			srv := createAuthRequiredTestServer(t, mock.URL)
+			req := httptest.NewRequest("POST", "/v1/responses", bytes.NewBufferString(`{"model":"gpt-4o","input":"hi"}`))
+			req.Header.Set("Authorization", "Bearer sk-test-key-001")
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			srv.httpServer.Handler.ServeHTTP(w, req)
+
+			if tc.accepted {
+				if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), marker) {
+					t.Fatalf("want the provider result relayed with 200, got %d %q", w.Code, w.Body.String())
+				}
+				return
+			}
+			var got models.ErrorResponse
+			if w.Code != rejected.Status || json.Unmarshal(w.Body.Bytes(), &got) != nil {
+				t.Fatalf("want HTTP %d with a JSON error, got %d %q", rejected.Status, w.Code, w.Body.String())
+			}
+			if got.Error.Code != rejected.Code || got.Error.Message != rejected.Message {
+				t.Errorf("error = %s %q, want %s %q", got.Error.Code, got.Error.Message, rejected.Code, rejected.Message)
+			}
+			if strings.Contains(w.Body.String(), marker) {
+				t.Errorf("client body carries provider text: %q", w.Body.String())
+			}
+		})
+	}
+}
+
 func TestCreateResponse_ComputesCostFromResponsesUsage(t *testing.T) {
 	mock := startMockOpenAI(t)
 	defer mock.Close()
