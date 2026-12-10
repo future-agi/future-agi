@@ -7641,10 +7641,16 @@ def test_the_inspect_template_selects_only_the_telemetry_entries(
         _remove_containers(created)
 
 
+@pytest.mark.skipif(
+    shutil.which("docker-compose") is None,
+    reason=(
+        "needs a standalone docker-compose, the only Compose whose version is"
+        " read; hosted runners ship only the Compose plugin"
+    ),
+)
 def test_a_real_docker_compose_reports_a_version_the_installers_read() -> None:
     binary = shutil.which("docker-compose")
-    if binary is None:
-        pytest.skip("no standalone docker-compose")
+    assert binary is not None
     version = subprocess.run(
         [binary, "version", "--short"],
         capture_output=True,
