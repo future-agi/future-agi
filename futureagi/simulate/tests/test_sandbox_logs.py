@@ -3019,3 +3019,81 @@ class TestPR5700ReviewAndCIRegressions:
             "A platform call failed; trying again",
         ):
             assert leaked not in joined
+
+    def test_epoch_logs_number_relaunched_candidates_sequentially(
+        self, organization, workspace, fake_storage
+    ):
+        env, _ = create_hosted_job(
+            organization,
+            _payload(),
+            idempotency_key=f"epoch-seq-env-{uuid.uuid4().hex[:8]}",
+            workspace=workspace,
+        )
+        env.state = HostedHarnessJob.State.COMPLETED
+        env.save(update_fields=["state", "updated_at"])
+        agent_def = AgentDefinition.objects.create(
+            agent_name="EpochSeqAgent",
+            agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+            inbound=True,
+            organization=organization,
+            workspace=workspace,
+        )
+        base_ver = AgentVersion.objects.create(
+            agent_definition=agent_def,
+            version_number=1,
+            version_name="v1",
+            configuration_snapshot={},
+            commit_message="base",
+            organization=organization,
+            workspace=workspace,
+        )
+        fix_run = AgentFixRun.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            environment=env,
+            base_agent_version=base_ver,
+            state=AgentFixRun.State.READY,
+            started_at=timezone.now() - timedelta(minutes=2),
+            finished_at=timezone.now(),
+            sandbox_attempt=2,
+            request=FixRequest(
+                target_scenario_keys=["s1"],
+                failing_sub_goals=["g1"],
+                surfaces=[Surface.PROMPT],
+                budget_usd=5,
+                max_minutes=30,
+            ).model_dump(mode="json"),
+        )
+        for idx, attempt in enumerate((1, 102, 104), start=2):
+            ver = AgentVersion.objects.create(
+                agent_definition=agent_def,
+                version_number=idx,
+                version_name=f"v{idx}",
+                configuration_snapshot={},
+                commit_message=f"cand {attempt}",
+                organization=organization,
+                workspace=workspace,
+            )
+            AgentFixCandidate.no_workspace_objects.create(
+                fix_run=fix_run,
+                attempt=attempt,
+                agent_version=ver,
+                patch_object_key=f"patches/c{attempt}.diff",
+                outcome=(
+                    AgentFixCandidate.Outcome.WINNER
+                    if attempt == 104
+                    else AgentFixCandidate.Outcome.REJECTED
+                ),
+            )
+
+        payload = build_epoch_sandbox_logs(fix_run)
+        cand_steps = [
+            (s["id"], s["name"])
+            for s in payload["steps"]
+            if s["id"].startswith("try-candidate-")
+        ]
+        assert cand_steps == [
+            ("try-candidate-1", "Try candidate 1"),
+            ("try-candidate-102", "Try candidate 2"),
+            ("try-candidate-104", "Try candidate 3"),
+        ]

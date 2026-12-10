@@ -54,7 +54,7 @@ from simulate.selectors.agent_fix import (
     written_variations,
 )
 from simulate.services.agent_fix_engine import start_check_run
-from simulate.services.agent_fix_runs import close_fix_run
+from simulate.services.agent_fix_runs import close_fix_run, stop_if_budget_exhausted
 from simulate.services.agent_fix_sandbox import claim
 from simulate.services.harness_scenarios import pair_scenarios
 from simulate.services.harness_versioning import archives, drafts
@@ -242,6 +242,8 @@ def _advance(fix_run_id: str) -> VariationsStep:
         if refusal is not None:
             return _CLAIMED[refusal]
         fix_run.refresh_from_db()
+    if stop_if_budget_exhausted(fix_run):
+        return VariationsStep.ENDED
     if fix_run.step != FixStep.VARIATIONS:
         AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(
             step=FixStep.VARIATIONS, updated_at=timezone.now()
