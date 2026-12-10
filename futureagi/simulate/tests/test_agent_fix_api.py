@@ -86,6 +86,7 @@ from simulate.tests.test_agent_fix_services import (
     _applied,
     _candidate,
     _check,
+    _complete_check,
     _executions,
     _fix_run,
     _github_lists,
@@ -2674,9 +2675,7 @@ class TestUserApi:
         failed = _fix_run(source_run)
         baseline = _check(failed, label="baseline")
         _check(failed, label="c1-target")  # Cut short, so a retry runs it again.
-        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
-            state="completed"
-        )
+        _complete_check(baseline)
         AgentFixRun.no_workspace_objects.filter(id=failed.id).update(
             state=AgentFixRun.State.FAILED
         )
@@ -2688,15 +2687,70 @@ class TestUserApi:
             (str(baseline.run_test_id), "baseline")
         ]
 
+    def test_a_retry_hides_errored_check_runs_it_will_not_reuse(
+        self, auth_client, source_run
+    ):
+        failed = _fix_run(source_run)
+        baseline = _check(failed, label="baseline")
+        for execution in _executions(baseline):
+            call = execution.call_execution
+            call.call_metadata = {
+                **(call.call_metadata or {}),
+                "hosted_harness_receipt": {
+                    "scenario_key": execution.source_scenario.scenario_key,
+                    "status": "errored",
+                    "failure": {"domain": "harness", "code": "sealed_without_door"},
+                    "sub_goals": [],
+                },
+            }
+            call.save(update_fields=["call_metadata"])
+        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
+            state="completed"
+        )
+        AgentFixRun.no_workspace_objects.filter(id=failed.id).update(
+            state=AgentFixRun.State.FAILED
+        )
+        retried = _fix_run(source_run, retried_from=failed)
+
+        body = auth_client.get(f"{BASE}/{retried.id}/").json()
+
+        assert body["check_runs"] == []
+
+    def test_list_batches_reused_base_check_runs_without_n_plus_1(
+        self, auth_client, source_run
+    ):
+        def add_retried_pair():
+            failed = _fix_run(source_run)
+            baseline = _check(failed, label="baseline")
+            _complete_check(baseline)
+            AgentFixRun.no_workspace_objects.filter(id=failed.id).update(
+                state=AgentFixRun.State.FAILED
+            )
+            return _fix_run(source_run, retried_from=failed), baseline
+
+        first_retry, first_base = add_retried_pair()
+        with CaptureQueriesContext(connection) as q_one:
+            r1 = auth_client.get(f"{BASE}/?environment_id={source_run.environment_id}")
+        assert r1.status_code == 200
+        by_id = {row["id"]: row for row in r1.json()["results"]}
+        assert [run["run_id"] for run in by_id[str(first_retry.id)]["check_runs"]] == [
+            str(first_base.run_test_id)
+        ]
+
+        for _ in range(3):
+            add_retried_pair()
+        with CaptureQueriesContext(connection) as q_four:
+            r4 = auth_client.get(f"{BASE}/?environment_id={source_run.environment_id}")
+        assert r4.status_code == 200
+        assert len(q_four) <= len(q_one)
+
     @pytest.mark.parametrize("deleted", ["run", "execution"])
     def test_check_runs_of_a_deleted_run_open_no_results(
         self, auth_client, source_run, deleted
     ):
         failed = _fix_run(source_run)
         reused = _check(failed, label="baseline")
-        HostedHarnessJob.no_workspace_objects.filter(id=reused.id).update(
-            state="completed"
-        )
+        _complete_check(reused)
         AgentFixRun.no_workspace_objects.filter(id=failed.id).update(
             state=AgentFixRun.State.FAILED
         )
