@@ -45,8 +45,25 @@ import { alpha } from "@mui/material/styles";
 import ReactApexChart from "react-apexcharts";
 import ChartLegend from "./ChartLegend";
 import WidgetPieCharts from "./WidgetPieCharts";
+import DashboardSkillValuePicker, {
+  FilterValuePickerFrame,
+} from "./DashboardSkillValuePicker";
+import {
+  buildDashboardSkillFilter,
+  dashboardSkillFields,
+  dashboardSkillLoadResult,
+  dashboardSkillOperators,
+  resolveDashboardSkillProject,
+  restoreDashboardSkillFilter,
+  skillFilterEditorOperators,
+  skillSelectionColumn,
+  supportsDashboardSkillFilter,
+} from "./dashboardSkillFilters";
 import {
   buildTimeRangePayload,
+  dashboardCustomDates,
+  dashboardDisplayDates,
+  dashboardTimeSearch,
   resolveInitialTimeRange,
 } from "./dashboardDateRange";
 import { paths } from "src/routes/paths";
@@ -836,13 +853,11 @@ export function buildWidgetCursorAttributeOptions(
 // dimensions resolved on the server from skill load rows, so a widget can
 // split requests by skill, skill version or the agent that loaded it.
 // Cohorts overlap, so these series are never stacked into a total.
-export const SKILL_BREAKDOWN_OPTIONS = Object.freeze([
-  Object.freeze({ id: "skill", name: OBSERVE_SKILL_COPY.widget.skill }),
-  Object.freeze({ id: "skill_version", name: OBSERVE_SKILL_COPY.widget.skillVersion }),
-  Object.freeze({ id: "skill_agent", name: OBSERVE_SKILL_COPY.widget.skillAgent }),
-]).map((option) =>
+// The breakdowns share their ids and names with the skill filter fields.
+export const SKILL_BREAKDOWN_OPTIONS = dashboardSkillFields.map((field) =>
   Object.freeze({
-    ...option,
+    id: field.id,
+    name: field.name,
     type: "system",
     category: "system_metric",
     dataType: "string",
@@ -853,11 +868,110 @@ export const SKILL_BREAKDOWN_IDS = new Set(
   SKILL_BREAKDOWN_OPTIONS.map((option) => option.id),
 );
 
-/** Add the skill breakdowns to the breakdown picker while skillTraces is on. */
-export function withSkillBreakdownOptions(
+const isSkillType = (item) => item?.type === "skill";
+
+// Whether a skill filter would apply to `metric`, or to a new metric when it
+// is undefined: every global filter does, and so do the metric's own.
+function keepsSkillFilters(filters, metric) {
+  return filters.some(isSkillType) || (metric?.filters ?? []).some(isSkillType);
+}
+
+// Filter pickers: the skill fields become SKILL predicates. The catalog may
+// still carry a legacy system breakdown alias with the same id; that is not
+// a predicate and is left out, while a same-named custom attribute stays.
+function withSkillFilterFields(
   options,
-  { pickerMode, pickerCategory = "all", search = "", enabled = false } = {},
+  {
+    perMetric,
+    enabled,
+    pickerCategory,
+    search,
+    metrics,
+    metricIndex,
+    filters,
+    targetIndex,
+  },
 ) {
+  const catalogOptions = options.filter(
+    (option) => option.type !== "system" || !SKILL_BREAKDOWN_IDS.has(option.id),
+  );
+  const targets = perMetric ? [metrics[metricIndex]] : metrics;
+  const offered =
+    enabled &&
+    (pickerCategory === "all" || pickerCategory === "trace") &&
+    targets.length > 0 &&
+    targets.every(supportsDashboardSkillFilter);
+  if (!offered) return catalogOptions;
+
+  // A replaced filter does not count towards the load result it is read under.
+  const siblings = perMetric ? metrics[metricIndex]?.filters : filters;
+  const replaced = siblings?.[targetIndex];
+  const loadResult = dashboardSkillLoadResult(
+    filters,
+    metrics,
+    perMetric ? metricIndex : null,
+    replaced?.group,
+    replaced,
+  );
+  const wanted = normalizeWidgetCatalogSearchText(search);
+  const skillFields = [];
+  dashboardSkillFields.forEach(({ id, name }) => {
+    const column = skillSelectionColumn(id, loadResult);
+    const matches = normalizeWidgetCatalogSearchText(`${id} ${name}`).includes(
+      wanted,
+    );
+    if (!column || !matches) return;
+    skillFields.push({
+      id,
+      name,
+      column,
+      type: "skill",
+      source: "traces",
+      dataType: "string",
+    });
+  });
+  return [...catalogOptions, ...skillFields];
+}
+
+/**
+ * Adds the dashboard skill fields to the field picker while skill traces are
+ * on: system dimensions for breakdowns and SKILL predicates for filters. The
+ * metric picker offers only metrics that keep every retained skill filter
+ * valid. Breakdowns and filters share display names, not identities.
+ */
+export function withDashboardSkillOptions(
+  options,
+  {
+    pickerMode,
+    pickerCategory = "all",
+    search = "",
+    enabled = false,
+    metrics = [],
+    metricIndex,
+    filters = [],
+    targetIndex,
+  } = {},
+) {
+  switch (pickerMode) {
+    case "metric": {
+      const retained = keepsSkillFilters(filters, metrics[targetIndex]);
+      return retained ? options.filter(supportsDashboardSkillFilter) : options;
+    }
+    case "filter":
+    case "metric_filter":
+      return withSkillFilterFields(options, {
+        perMetric: pickerMode === "metric_filter",
+        enabled,
+        pickerCategory,
+        search,
+        metrics,
+        metricIndex,
+        filters,
+        targetIndex,
+      });
+    default:
+      break;
+  }
   if (!enabled || pickerMode !== "breakdown") return options;
   if (!["all", "trace", undefined, null].includes(pickerCategory)) {
     return options;
@@ -1435,6 +1549,57 @@ export function restoreWidgetFilterConfig(config) {
     value,
     ...(valueTypes && { valueTypes }),
     ...(attributeTypes && { attributeTypes }),
+  };
+}
+
+const COMPARISON_FILTER_OPS = new Set([
+  "greater_than",
+  "greater_than_or_equal",
+  "less_than",
+  "less_than_or_equal",
+  "between",
+  "not_between",
+]);
+
+/**
+ * The canonical SYSTEM_METRIC item for a legacy skill alias saved as a flat
+ * query-builder row (metric_name, operator, value), keeping its predicate as
+ * it was. The filter type comes from the row when it names one, otherwise
+ * from the operand and operator; the numeric presence checks keep the wire
+ * form they were always sent in.
+ */
+function legacySkillAliasItem(row, column) {
+  const apiOp = DASHBOARD_FILTER_OP_TO_API[row.operator] || row.operator;
+  const declaredType =
+    row.attribute_type || row.data_type || row.dataType || row.filter_type;
+  let operandType = "text";
+  if (typeof row.value === "boolean") operandType = "boolean";
+  else if (COMPARISON_FILTER_OPS.has(apiOp)) operandType = "number";
+
+  let filterType = normalizeFilterType(declaredType || operandType, row.value);
+  let filterOp = apiOp;
+  let filterValue =
+    (apiOp === "in" || apiOp === "not_in") && !Array.isArray(row.value)
+      ? [row.value]
+      : (row.value ?? null);
+  if (row.operator === "is_numeric" || row.operator === "is_not_numeric") {
+    filterType = "number";
+    filterOp = row.operator === "is_numeric" ? "not_equals" : "equals";
+    filterValue = 0;
+  }
+  return {
+    column_id: column,
+    ...(row.source != null && { source: row.source }),
+    ...(row.property_id && { property_id: row.property_id }),
+    ...(row.output_type && { output_type: row.output_type }),
+    ...(row.display_name && { display_name: row.display_name }),
+    ...(row.group != null && { group: row.group }),
+    filter_config: {
+      col_type: "SYSTEM_METRIC",
+      filter_type: filterType,
+      filter_op: filterOp,
+      filter_value: filterValue,
+    },
   };
 }
 
@@ -2158,88 +2323,101 @@ export function FilterValuePickerPopup({
   );
 
   return (
-    <Popper
-      open={Boolean(anchorEl)}
-      anchorEl={anchorEl}
-      placement="bottom-start"
-      sx={{ zIndex: 1400 }}
-    >
-      <ClickAwayListener
-        onClickAway={(event) => {
-          // A newly added filter auto-opens this picker ~150 ms after it
-          // renders. A click on the trigger that lands after that would
-          // otherwise close the popup (click-away) in the same event that
-          // re-opens it, and the later state update wins: the picker vanishes.
-          // The trigger owns the popup, so a click on it is never "away".
-          if (anchorEl?.contains?.(event.target)) return;
-          onClose?.(event);
+    // The shared shell owns positioning, click-away and Escape handling.
+    <FilterValuePickerFrame onClose={onClose} anchorEl={anchorEl}>
+      {/* Search */}
+      <Box sx={{ p: 1.5 }}>
+        <TextField
+          size="small"
+          fullWidth
+          placeholder="Search..."
+          value={search}
+          onChange={(e) =>
+            setSearch(
+              String(e.target.value ?? "").slice(0, exactValueMaxUtf8Bytes + 1),
+            )
+          }
+          autoFocus
+          InputProps={{
+            startAdornment: (
+              <InputAdornment position="start">
+                <Iconify
+                  icon="solar:magnifier-linear"
+                  width={16}
+                  sx={{ color: "text.disabled" }}
+                />
+              </InputAdornment>
+            ),
+          }}
+        />
+      </Box>
+      <Divider />
+
+      {readMessage && (
+        <Stack
+          role="status"
+          direction="row"
+          alignItems="center"
+          justifyContent="space-between"
+          spacing={1}
+          sx={{ px: 1.5, py: 1 }}
+        >
+          <Typography variant="caption" color="warning.main">
+            {readMessage}
+          </Typography>
+          {cursorChainStopped && (
+            <Button
+              size="small"
+              disabled={isRetryingFreshPage}
+              onClick={() =>
+                void Promise.resolve(retryValues?.()).catch(() => {})
+              }
+            >
+              {isRetryingFreshPage ? "Retrying…" : "Retry"}
+            </Button>
+          )}
+        </Stack>
+      )}
+
+      {/* Select all */}
+      <ButtonBase
+        component="div"
+        onClick={toggleAll}
+        sx={{
+          justifyContent: "flex-start",
+          textAlign: "left",
+          display: "flex",
+          alignItems: "center",
+          gap: 1,
+          px: 2,
+          py: 1,
+          cursor: "pointer",
+          bgcolor: someFilteredSelected ? "action.selected" : "transparent",
+          "&:hover": { bgcolor: "action.hover" },
         }}
       >
-        <Paper
-          elevation={8}
-          sx={{ width: 300, display: "flex", flexDirection: "column" }}
-        >
-          {/* Search */}
-          <Box sx={{ p: 1.5 }}>
-            <TextField
-              size="small"
-              fullWidth
-              placeholder="Search..."
-              value={search}
-              onChange={(e) =>
-                setSearch(
-                  String(e.target.value ?? "").slice(
-                    0,
-                    exactValueMaxUtf8Bytes + 1,
-                  ),
-                )
-              }
-              autoFocus
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <Iconify
-                      icon="solar:magnifier-linear"
-                      width={16}
-                      sx={{ color: "text.disabled" }}
-                    />
-                  </InputAdornment>
-                ),
-              }}
-            />
-          </Box>
-          <Divider />
+        <Checkbox
+          size="small"
+          checked={allFilteredSelected}
+          indeterminate={someFilteredSelected && !allFilteredSelected}
+          sx={{ p: 0 }}
+        />
+        <Typography variant="body2" fontWeight={600} color="primary.main">
+          Select all in list ({filteredOptions.length})
+        </Typography>
+      </ButtonBase>
+      <Divider />
 
-          {readMessage && (
-            <Stack
-              role="status"
-              direction="row"
-              alignItems="center"
-              justifyContent="space-between"
-              spacing={1}
-              sx={{ px: 1.5, py: 1 }}
-            >
-              <Typography variant="caption" color="warning.main">
-                {readMessage}
-              </Typography>
-              {cursorChainStopped && (
-                <Button
-                  size="small"
-                  disabled={isRetryingFreshPage}
-                  onClick={() =>
-                    void Promise.resolve(retryValues?.()).catch(() => {})
-                  }
-                >
-                  {isRetryingFreshPage ? "Retrying…" : "Retry"}
-                </Button>
-              )}
-            </Stack>
-          )}
-
-          {/* Select all */}
+      {/* Options list */}
+      <Box
+        ref={valueOptionsListRef}
+        sx={{ flex: 1, overflow: "auto", maxHeight: 240 }}
+      >
+        {canSpecifyExactValue && (
           <ButtonBase
             component="div"
-            onClick={toggleAll}
+            data-widget-filter-exact-value={exactSearchValue}
+            onClick={() => toggleValue(exactSearchValue, exactValueType)}
             sx={{
               justifyContent: "flex-start",
               textAlign: "left",
@@ -2247,165 +2425,128 @@ export function FilterValuePickerPopup({
               alignItems: "center",
               gap: 1,
               px: 2,
-              py: 1,
+              py: 0.75,
               cursor: "pointer",
-              bgcolor: someFilteredSelected ? "action.selected" : "transparent",
+              bgcolor: isSelected(exactSearchValue, exactValueType)
+                ? "action.selected"
+                : "transparent",
               "&:hover": { bgcolor: "action.hover" },
             }}
           >
             <Checkbox
               size="small"
-              checked={allFilteredSelected}
-              indeterminate={someFilteredSelected && !allFilteredSelected}
+              checked={isSelected(exactSearchValue, exactValueType)}
               sx={{ p: 0 }}
             />
-            <Typography variant="body2" fontWeight={600} color="primary.main">
-              Select all in list ({filteredOptions.length})
+            <Typography
+              variant="body2"
+              noWrap
+              title={`Specify: ${exactSearchValue}`}
+              sx={{ minWidth: 0, fontSize: "12px" }}
+            >
+              Specify: <strong>{exactSearchValue}</strong>
             </Typography>
           </ButtonBase>
-          <Divider />
-
-          {/* Options list */}
-          <Box
-            ref={valueOptionsListRef}
-            sx={{ flex: 1, overflow: "auto", maxHeight: 240 }}
-          >
-            {canSpecifyExactValue && (
-              <ButtonBase
-                component="div"
-                data-widget-filter-exact-value={exactSearchValue}
-                onClick={() => toggleValue(exactSearchValue, exactValueType)}
-                sx={{
-                  justifyContent: "flex-start",
-                  textAlign: "left",
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 1,
-                  px: 2,
-                  py: 0.75,
-                  cursor: "pointer",
-                  bgcolor: isSelected(exactSearchValue, exactValueType)
-                    ? "action.selected"
-                    : "transparent",
-                  "&:hover": { bgcolor: "action.hover" },
-                }}
-              >
-                <Checkbox
-                  size="small"
-                  checked={isSelected(exactSearchValue, exactValueType)}
-                  sx={{ p: 0 }}
-                />
-                <Typography
-                  variant="body2"
-                  noWrap
-                  title={`Specify: ${exactSearchValue}`}
-                  sx={{ minWidth: 0, fontSize: "12px" }}
-                >
-                  Specify: <strong>{exactSearchValue}</strong>
-                </Typography>
-              </ButtonBase>
-            )}
-            {isLoading ? (
-              <Box sx={{ p: 2, textAlign: "center" }}>
-                <CircularProgress size={20} />
-              </Box>
-            ) : isError && options.length === 0 ? (
-              <Stack sx={{ p: 2 }} spacing={1} alignItems="center">
-                <Typography variant="body2" color="warning.main">
-                  Values could not be loaded. Retry this exact page.
-                </Typography>
-                <Button
-                  size="small"
-                  disabled={isRetryingFreshPage}
-                  onClick={() =>
-                    void Promise.resolve(retryValues?.()).catch(() => {})
-                  }
-                >
-                  {isRetryingFreshPage ? "Retrying…" : "Retry"}
-                </Button>
-              </Stack>
-            ) : filteredOptions.length === 0 && !canSpecifyExactValue ? (
-              <Box sx={{ p: 2, textAlign: "center" }}>
-                <Typography variant="body2" color="text.disabled">
-                  No values found
-                </Typography>
-              </Box>
-            ) : (
-              filteredOptions.map((opt) => (
-                <ButtonBase
-                  component="div"
-                  key={`${opt.type || ""}:${typeof opt.value}:${JSON.stringify(opt.value)}`}
-                  onClick={() => toggleValue(opt.value, optionStorageType(opt))}
-                  sx={{
-                    justifyContent: "flex-start",
-                    textAlign: "left",
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 1,
-                    px: 2,
-                    py: 0.75,
-                    cursor: "pointer",
-                    "&:hover": { bgcolor: "action.hover" },
-                    bgcolor: isSelected(opt.value, optionStorageType(opt))
-                      ? "action.selected"
-                      : "transparent",
-                  }}
-                >
-                  <Checkbox
-                    size="small"
-                    checked={isSelected(opt.value, optionStorageType(opt))}
-                    sx={{ p: 0 }}
-                  />
-                  <Typography
-                    variant="body2"
-                    noWrap
-                    title={String(opt.label ?? opt.value ?? "")}
-                    sx={{ minWidth: 0, fontSize: "12px" }}
-                  >
-                    {opt.label || opt.value}
-                  </Typography>
-                </ButtonBase>
-              ))
-            )}
-            <BoundedCursorPaginationControl
-              key={`${filterValuePickerScopeKey(filter, source)}:${debouncedSearch}`}
-              rootRef={valueOptionsListRef}
-              testId="widget-filter-value-pagination-sentinel"
-              loadingLabel="Loading more values…"
-              retryLabel="Retry next page"
-              errorMessage="The next page failed. Loaded values remain available."
-              channels={[
-                {
-                  channelKey: "widget-filter-values",
-                  hasNextPage: Boolean(hasNextPage),
-                  continuationKey,
-                  isFetching: isFetchingNextPage,
-                  error: isFetchNextPageError,
-                  loadNextPage: fetchNextPage,
-                },
-              ]}
-            />
+        )}
+        {isLoading ? (
+          <Box sx={{ p: 2, textAlign: "center" }}>
+            <CircularProgress size={20} />
           </Box>
-
-          {/* Add button */}
-          <Box sx={{ p: 1.5, borderTop: `1px solid ${theme.palette.divider}` }}>
+        ) : isError && options.length === 0 ? (
+          <Stack sx={{ p: 2 }} spacing={1} alignItems="center">
+            <Typography variant="body2" color="warning.main">
+              Values could not be loaded. Retry this exact page.
+            </Typography>
             <Button
-              fullWidth
-              variant="contained"
+              size="small"
+              disabled={isRetryingFreshPage}
               onClick={() =>
-                onApply(
-                  selectedEntries.map(({ value }) => value),
-                  selectedEntries.map(({ type }) => type),
-                )
+                void Promise.resolve(retryValues?.()).catch(() => {})
               }
-              disabled={selectedEntries.length === 0}
             >
-              Add
+              {isRetryingFreshPage ? "Retrying…" : "Retry"}
             </Button>
+          </Stack>
+        ) : filteredOptions.length === 0 && !canSpecifyExactValue ? (
+          <Box sx={{ p: 2, textAlign: "center" }}>
+            <Typography variant="body2" color="text.disabled">
+              No values found
+            </Typography>
           </Box>
-        </Paper>
-      </ClickAwayListener>
-    </Popper>
+        ) : (
+          filteredOptions.map((opt) => (
+            <ButtonBase
+              component="div"
+              key={`${opt.type || ""}:${typeof opt.value}:${JSON.stringify(opt.value)}`}
+              onClick={() => toggleValue(opt.value, optionStorageType(opt))}
+              sx={{
+                justifyContent: "flex-start",
+                textAlign: "left",
+                display: "flex",
+                alignItems: "center",
+                gap: 1,
+                px: 2,
+                py: 0.75,
+                cursor: "pointer",
+                "&:hover": { bgcolor: "action.hover" },
+                bgcolor: isSelected(opt.value, optionStorageType(opt))
+                  ? "action.selected"
+                  : "transparent",
+              }}
+            >
+              <Checkbox
+                size="small"
+                checked={isSelected(opt.value, optionStorageType(opt))}
+                sx={{ p: 0 }}
+              />
+              <Typography
+                variant="body2"
+                noWrap
+                title={String(opt.label ?? opt.value ?? "")}
+                sx={{ minWidth: 0, fontSize: "12px" }}
+              >
+                {opt.label || opt.value}
+              </Typography>
+            </ButtonBase>
+          ))
+        )}
+        <BoundedCursorPaginationControl
+          key={`${filterValuePickerScopeKey(filter, source)}:${debouncedSearch}`}
+          rootRef={valueOptionsListRef}
+          testId="widget-filter-value-pagination-sentinel"
+          loadingLabel="Loading more values…"
+          retryLabel="Retry next page"
+          errorMessage="The next page failed. Loaded values remain available."
+          channels={[
+            {
+              channelKey: "widget-filter-values",
+              hasNextPage: Boolean(hasNextPage),
+              continuationKey,
+              isFetching: isFetchingNextPage,
+              error: isFetchNextPageError,
+              loadNextPage: fetchNextPage,
+            },
+          ]}
+        />
+      </Box>
+
+      {/* Add button */}
+      <Box sx={{ p: 1.5, borderTop: `1px solid ${theme.palette.divider}` }}>
+        <Button
+          fullWidth
+          variant="contained"
+          onClick={() =>
+            onApply(
+              selectedEntries.map(({ value }) => value),
+              selectedEntries.map(({ type }) => type),
+            )
+          }
+          disabled={selectedEntries.length === 0}
+        >
+          Add
+        </Button>
+      </Box>
+    </FilterValuePickerFrame>
   );
 }
 
@@ -2418,6 +2559,19 @@ FilterValuePickerPopup.propTypes = {
 };
 
 export default function WidgetEditorView() {
+  const routeParams = useParams();
+  const workspace = useWorkspace();
+  // Each workspace and widget route gets its own editor instance, so no
+  // draft, filter or value lookup carries over from the previous one.
+  const editorKey = JSON.stringify([
+    workspace.currentWorkspaceId,
+    routeParams.dashboardId,
+    routeParams.widgetId,
+  ]);
+  return <WidgetEditorBody key={editorKey} />;
+}
+
+function WidgetEditorBody() {
   const theme = useTheme();
   const navigate = useNavigate();
   const { dashboardId, widgetId } = useParams();
@@ -2479,7 +2633,17 @@ export default function WidgetEditorView() {
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
   const incomingTimePreset = searchParams.get("timePreset");
-  const dashboardDetailUrl = `${paths.dashboard.dashboards.detail(dashboardId)}${incomingTimePreset ? `?timePreset=${incomingTimePreset}` : ""}`;
+  // Exact custom bounds the dashboard linked here with. The return link
+  // carries them back unchanged, so the dashboard reopens on the same range.
+  const linkedCustomRange = useMemo(
+    () => dashboardCustomDates(searchParams),
+    [searchParams],
+  );
+  const returnSearch = dashboardTimeSearch(
+    incomingTimePreset,
+    linkedCustomRange,
+  );
+  const dashboardDetailUrl = `${paths.dashboard.dashboards.detail(dashboardId)}${returnSearch}`;
 
   const confirmDeleteWidget = () => {
     if (!isEditing) {
@@ -2504,6 +2668,8 @@ export default function WidgetEditorView() {
   const [chartType, setChartType] = useState("line");
   const [metrics, setMetrics] = useState([]);
   const [filters, setFilters] = useState([]);
+  // The widget's saved project bounds (query_config.project_ids).
+  const [widgetProjectIds, setWidgetProjectIds] = useState([]);
   const [breakdowns, setBreakdowns] = useState([]);
   const [rightTab, setRightTab] = useState(0);
   // Shared picker state: used for metric, filter, and breakdown pickers
@@ -2519,6 +2685,9 @@ export default function WidgetEditorView() {
   const [pickerTargetIndex, setPickerTargetIndex] = useState(null);
   // For metric_filter picker: which metric index we're adding a filter to
   const [pickerMetricIndex, setPickerMetricIndex] = useState(null);
+  // A skill field picked for an existing filter: the value picker edits this
+  // draft, and the filter is replaced only once new values are added.
+  const [skillFieldDraft, setSkillFieldDraft] = useState(null);
   // Per-metric filter value picker state
   const [mfValueAnchor, setMfValueAnchor] = useState(null);
   const [mfValueTarget, setMfValueTarget] = useState(null); // { metricIdx, filterIdx }
@@ -2533,7 +2702,15 @@ export default function WidgetEditorView() {
   // Saved selection keys, applied once previewSeries loads.
   const pendingVisibleSeriesRef = useRef(undefined);
   const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
-  const [customDateRange, setCustomDateRange] = useState(null); // [startDate, endDate]
+  // The custom range as exact [start, end] wire bounds. They are sent and
+  // saved as they are until the user picks new dates.
+  const [customDateRange, setCustomDateRange] = useState(linkedCustomRange);
+  // Millisecond Dates derived from those bounds, used only by the calendar,
+  // the range label and granularity.
+  const calendarDates = useMemo(
+    () => dashboardDisplayDates(customDateRange),
+    [customDateRange],
+  );
   const customDateAnchorRef = useRef(null);
   const lineChartRef = useRef(null);
   // Stable ancestor for the tooltip-clamp observer: lineChartRef only mounts
@@ -2544,12 +2721,9 @@ export default function WidgetEditorView() {
   useEffect(() => () => clearTimeout(saveNavTimerRef.current), []);
 
   // Auto-set granularity when time preset changes
-  const customDays =
-    customDateRange && customDateRange[0] && customDateRange[1]
-      ? Math.ceil(
-          (customDateRange[1] - customDateRange[0]) / (1000 * 60 * 60 * 24),
-        )
-      : null;
+  const customDays = calendarDates
+    ? Math.ceil((calendarDates[1] - calendarDates[0]) / (1000 * 60 * 60 * 24))
+    : null;
   const allowedGranularities = useMemo(
     () => getAllowedGranularities(timePreset, customDays),
     [timePreset, customDays],
@@ -2798,8 +2972,13 @@ export default function WidgetEditorView() {
       activePropertyCatalog.error,
     ),
   });
+  // Retained skill filters narrow the metric choices here in the client, so
+  // the server's count would overstate what the picker lists.
+  const metricChoicesNarrowed =
+    pickerMode === "metric" &&
+    keepsSkillFilters(filters, metrics[pickerTargetIndex]);
   const paginatedTotal =
-    !activeRequestSettled || activeCatalogLoading
+    !activeRequestSettled || activeCatalogLoading || metricChoicesNarrowed
       ? null
       : activeUsesLegacyCatalog
         ? activeLegacyMetricCatalog.total
@@ -2908,7 +3087,7 @@ export default function WidgetEditorView() {
   const skillTracesEnabled = useSkillTracesEnabled();
   const pickerMetricOptions = useMemo(
     () =>
-      withSkillBreakdownOptions(
+      withDashboardSkillOptions(
         mergeWidgetCursorAttributeOptions(
           catalogMetricOptions,
           cursorAttributeOptions,
@@ -2919,6 +3098,10 @@ export default function WidgetEditorView() {
           pickerCategory,
           search: trimmedDebouncedPickerSearch,
           enabled: skillTracesEnabled,
+          filters,
+          metrics,
+          metricIndex: pickerMetricIndex,
+          targetIndex: pickerTargetIndex,
         },
       ),
     [
@@ -2929,6 +3112,10 @@ export default function WidgetEditorView() {
       pickerCategory,
       trimmedDebouncedPickerSearch,
       skillTracesEnabled,
+      filters,
+      metrics,
+      pickerMetricIndex,
+      pickerTargetIndex,
     ],
   );
 
@@ -2992,22 +3179,35 @@ export default function WidgetEditorView() {
   // Initialize from existing widget when editing
   useEffect(() => {
     if (initialized) return;
+    // A cached dashboard from another workspace or route must never seed
+    // this editor.
+    const otherWorkspace =
+      Boolean(dashboard?.workspace) &&
+      dashboard.workspace !== currentWorkspaceId;
+    const otherRoute = Boolean(dashboard?.id) && dashboard.id !== dashboardId;
+    if (otherWorkspace || otherRoute) return;
     if (isEditing && dashboard?.widgets) {
       const widget = dashboard.widgets.find((w) => w.id === widgetId);
       if (widget) {
         setChartName(widget.name || "");
         setChartDescription(widget.description || "");
         const qc = widget.queryConfig || widget.query_config || {};
+        // The saved project bounds scope both the query and the skill value
+        // lookup, under whichever key the saved config uses.
+        const projectKey = ["project_ids", "projectIds"].find((key) =>
+          Object.hasOwn(qc, key),
+        );
+        setWidgetProjectIds(projectKey ? qc[projectKey] : []);
         const cc = widget.chartConfig || widget.chart_config || {};
         // undefined = nothing to restore; null = all visible; array = saved keys.
         pendingVisibleSeriesRef.current = cc.visible_series;
-        const { timePreset: initialPreset, customDateRange: initialRange } =
-          resolveInitialTimeRange(
-            qc.timeRange || qc.time_range,
-            searchParams.get("timePreset"),
-          );
-        setTimePreset(initialPreset);
-        if (initialRange) setCustomDateRange(initialRange);
+        const initialTime = resolveInitialTimeRange(
+          qc.timeRange || qc.time_range,
+          incomingTimePreset,
+          linkedCustomRange,
+        );
+        setTimePreset(initialTime.timePreset);
+        setCustomDateRange(initialTime.customDateRange);
         setGranularity(qc.granularity || "day");
         setChartType(cc.chartType || cc.chart_type || "line");
         // Restore axis config if saved
@@ -3028,23 +3228,23 @@ export default function WidgetEditorView() {
             : qc.workflow === "dataset"
               ? "datasets"
               : "traces";
+        // A saved filter without a source takes the workflow's source, for
+        // global and per-metric filters alike.
+        const restoreSavedFilters = (items) =>
+          (items || []).map((item) =>
+            restoreFilterPayload(item, fallbackSource),
+          );
         const savedMetrics = (qc.metrics || []).map((m) => {
           const restored = restoreWidgetQueryItem(m, fallbackSource, "number");
           // Restore per-metric filters from saved backend format
-          const restoredFilters = (m.filters || []).map((f) =>
-            restoreFilterPayload(f, restored.source),
-          );
+          const restoredFilters = restoreSavedFilters(m.filters);
           return {
             ...restored,
             filters: restoredFilters,
           };
         });
         setMetrics(savedMetrics);
-        setFilters(
-          (qc.filters || []).map((f) =>
-            restoreFilterPayload(f, fallbackSource),
-          ),
-        );
+        setFilters(restoreSavedFilters(qc.filters));
         // Restore breakdowns — saved format uses "name" as the key,
         // but the frontend picker/filter logic expects "id".
         const savedBreakdowns = (qc.breakdowns || []).map((b) =>
@@ -3054,7 +3254,16 @@ export default function WidgetEditorView() {
         setInitialized(true);
       }
     }
-  }, [isEditing, dashboard, widgetId, initialized]);
+  }, [
+    isEditing,
+    dashboard,
+    dashboardId,
+    currentWorkspaceId,
+    widgetId,
+    initialized,
+    incomingTimePreset,
+    linkedCustomRange,
+  ]);
 
   // Map frontend type keys to backend metric_type values
   const toBackendType = (type) => {
@@ -3069,6 +3278,15 @@ export default function WidgetEditorView() {
   };
 
   const buildFilterPayload = (f) => {
+    // A skill filter is a SKILL predicate with a wire form of its own.
+    if (isSkillType(f)) return buildDashboardSkillFilter(f);
+    // A saved filter the user has not touched is written back exactly as it
+    // was read, whatever shape it was saved in.
+    const untouched =
+      f.savedItem != null &&
+      f.value === f.savedValue &&
+      f.operator === f.savedOperator;
+    if (untouched) return f.savedItem;
     const filterConfig = buildWidgetFilterConfig(f);
     if (!filterConfig) return null;
 
@@ -3082,20 +3300,52 @@ export default function WidgetEditorView() {
     };
   };
 
-  const restoreFilterPayload = (f, fallbackSource = "traces") => {
+  const restoreFilterPayload = (savedFilter, fallbackSource = "traces") => {
+    // A flattened query-builder row may carry its authoritative wire identity
+    // in canonical_filter. Its outer operand is never hydrated as free text.
+    const useCanonical =
+      !savedFilter.filter_config &&
+      Boolean(savedFilter.canonical_filter?.filter_config);
+    const f = useCanonical ? savedFilter.canonical_filter : savedFilter;
     const config = f?.filter_config;
+    const skillPredicate = config?.col_type === "SKILL";
+    if (skillPredicate) return restoreDashboardSkillFilter(f);
+
+    const filterSource = f.source ?? fallbackSource;
+    const savedKind = f.metric_type || f.metricType || f.type;
+    const filterKind = config
+      ? COL_TYPE_TO_DASHBOARD_TYPE[normalizeColumnType(config.col_type)] ||
+        "system"
+      : toDashboardFilterType(savedKind);
+    const columnId = config
+      ? f.column_id
+      : f.metric_name || f.metricName || f.id;
+
+    // A legacy skill alias (a system `skill`, `skill_version` or
+    // `skill_agent` dimension) is a trace dimension whatever the widget's
+    // workflow. Its saved predicate is held, in the canonical wire form a
+    // write needs, until scoped new values are picked for it.
+    const aliasSource = f.source ?? "traces";
+    const legacySkillField =
+      filterKind === "system" &&
+      (aliasSource === "traces" || aliasSource === "")
+        ? dashboardSkillFields.find((entry) => entry.id === columnId)
+        : undefined;
+    if (legacySkillField) {
+      const heldItem = config ? f : legacySkillAliasItem(f, columnId);
+      return restoreDashboardSkillFilter(heldItem, legacySkillField);
+    }
+
     if (!config) {
-      const backendType =
-        f.metric_type || f.metricType || f.type || "system_metric";
       return {
-        id: f.metric_name || f.metricName || f.id,
+        id: columnId,
         registryId: f.property_id || f.propertyId,
         name: f.metric_name || f.metricName || f.name || f.id || "",
-        type: toDashboardFilterType(backendType),
+        type: filterKind,
         dataType: normalizeWidgetDashboardDataType(
           f.dataType || f.data_type || "string",
         ),
-        source: f.source || fallbackSource,
+        source: filterSource,
         outputType: f.output_type || f.outputType,
         operator:
           f.operator === "is_numeric"
@@ -3107,18 +3357,25 @@ export default function WidgetEditorView() {
       };
     }
 
-    const colType = normalizeColumnType(config.col_type);
-    const dashboardType =
-      COL_TYPE_TO_DASHBOARD_TYPE[colType] || toDashboardFilterType(f.type);
-
+    const editable = restoreWidgetFilterConfig(config);
+    // The outgoing query carries no workflow, and a filter without a source
+    // reads as a trace filter. The untouched item keeps the source restored
+    // here, so writing it back keeps its meaning.
+    const savedItem =
+      f.source == null && filterSource !== "traces"
+        ? { ...f, source: filterSource }
+        : f;
     return {
       id: f.column_id,
       registryId: f.property_id || f.propertyId,
       name: f.display_name || f.column_id,
-      type: dashboardType,
-      source: f.source || fallbackSource,
+      type: filterKind,
+      source: filterSource,
       outputType: f.output_type,
-      ...restoreWidgetFilterConfig(config),
+      ...editable,
+      savedItem,
+      savedValue: editable.value,
+      savedOperator: editable.operator,
     };
   };
 
@@ -3204,7 +3461,7 @@ export default function WidgetEditorView() {
   const buildQueryConfig = useCallback(() => {
     const timeRange = buildTimeRangePayload(timePreset, customDateRange);
     return {
-      project_ids: [],
+      project_ids: widgetProjectIds,
       time_range: timeRange,
       granularity,
       metrics: metrics.map((m, i) => buildMetricPayload(m, i)),
@@ -3216,9 +3473,34 @@ export default function WidgetEditorView() {
         .filter((b) => b.id)
         .map((b) => buildBreakdownPayload(b)),
     };
-  }, [timePreset, customDateRange, granularity, metrics, filters, breakdowns]);
+  }, [
+    widgetProjectIds,
+    timePreset,
+    customDateRange,
+    granularity,
+    metrics,
+    filters,
+    breakdowns,
+  ]);
 
   const previewQueryConfig = buildQueryConfig();
+  // A query the editor must not preview or save: skill filters apply only to
+  // trace metrics, and an incomplete custom range sends no time_range.
+  const skillFilterOnUnsupportedMetric = metrics.some(
+    (m) =>
+      !supportsDashboardSkillFilter(m) &&
+      filters
+        .concat(m.filters || [])
+        .some((f) => isSkillType(f) && hasWidgetFilterValue(f)),
+  );
+  let previewBlocker = null;
+  if (skillFilterOnUnsupportedMetric) {
+    previewBlocker =
+      "Choose a metric that supports the skill filter, or remove the filter.";
+  } else if (metrics.length > 0 && !previewQueryConfig.time_range) {
+    previewBlocker = "Select a valid custom date range.";
+  }
+  const canPreview = metrics.length > 0 && previewBlocker == null;
   const previewQuerySignature = JSON.stringify(previewQueryConfig);
   currentPreviewSignatureRef.current = previewQuerySignature;
 
@@ -3381,45 +3663,23 @@ export default function WidgetEditorView() {
     [mutateDashboardQuery],
   );
 
-  // Auto-preview when config changes (debounced)
+  // Debounced auto-preview, keyed on the serialized request: it runs again
+  // only when what would be sent changes, and it sends exactly that.
   const previewTimerRef = useRef(null);
   useEffect(() => {
-    const customWithoutRange = timePreset === "custom" && !customDateRange;
-    if (metrics.length > 0 && !customWithoutRange) {
-      clearTimeout(previewTimerRef.current);
-      previewTimerRef.current = setTimeout(() => {
-        runPreviewQuery(buildQueryConfig());
-      }, 400);
-    } else {
+    // A blocked or metric-less query clears the last result instead.
+    const request = canPreview ? JSON.parse(previewQuerySignature) : null;
+    if (request === null) {
       resetDashboardQuery();
+      return undefined;
     }
+    previewTimerRef.current = setTimeout(() => runPreviewQuery(request), 400);
     return () => clearTimeout(previewTimerRef.current);
-  }, [
-    metrics.length,
-    timePreset,
-    customDateRange,
-    granularity,
-    metrics
-      .map(
-        (m) =>
-          `${m.id}:${m.aggregation}:${JSON.stringify(
-            (m.filters || [])
-              .filter((f) => f.id && hasWidgetFilterValue(f))
-              .map((f) => ({ id: f.id, op: f.operator, val: f.value })),
-          )}`,
-      )
-      .join(","),
-    JSON.stringify(
-      filters
-        .filter((f) => f.id && hasWidgetFilterValue(f))
-        .map((f) => ({ id: f.id, op: f.operator, val: f.value })),
-    ),
-    JSON.stringify(breakdowns.filter((b) => b.id).map((b) => b.id)),
-    runPreviewQuery,
-    resetDashboardQuery,
-  ]);
+  }, [canPreview, previewQuerySignature, runPreviewQuery, resetDashboardQuery]);
 
   const openPicker = (e, mode, targetIndex = null, metricIndex = null) => {
+    // Opening the field picker abandons any pending skill field draft.
+    setSkillFieldDraft(null);
     setPickerCatalogSession((session) => session + 1);
     setPickerAnchor(e.currentTarget);
     setPickerOpen(true);
@@ -3431,10 +3691,52 @@ export default function WidgetEditorView() {
     setPickerMetricIndex(metricIndex);
   };
 
+  // A skill field chosen for an existing filter opens the scoped value picker
+  // on a draft. The filter, and the preview built from it, stay as they are
+  // until new values are added.
+  const startSkillFieldDraft = (option) => {
+    const ownerIndex =
+      pickerMode === "metric_filter" ? pickerMetricIndex : null;
+    const siblings =
+      ownerIndex == null ? filters : metrics[ownerIndex]?.filters;
+    const current = siblings?.[pickerTargetIndex];
+    if (!current) return;
+    // Re-picking the same skill field keeps an operator it still offers.
+    const keepOperator =
+      isSkillType(current) &&
+      current.id === option.id &&
+      dashboardSkillOperators(option.id, option.column).some(
+        (op) => op.value === current.operator,
+      );
+    setSkillFieldDraft({
+      metricIndex: ownerIndex,
+      filterIndex: pickerTargetIndex,
+      original: current,
+      anchor: pickerAnchor,
+      draft: {
+        ...option,
+        group: current.group,
+        operator: keepOperator ? current.operator : "contains",
+        value: [],
+      },
+    });
+  };
+
   const handlePickerSelect = (option) => {
+    const replacingFilterField =
+      isSkillType(option) &&
+      pickerTargetIndex != null &&
+      (pickerMode === "filter" || pickerMode === "metric_filter");
     // option: { id: "latency", name: "Latency", type: "system" }
     // id = backend key, name = display name, type = frontend category key
-    if (pickerMode === "metric") {
+    if (replacingFilterField) {
+      startSkillFieldDraft(option);
+    } else if (pickerMode === "metric") {
+      // Every retained skill filter has to stay valid for the new metric.
+      const breaksSkillFilter =
+        keepsSkillFilters(filters, metrics[pickerTargetIndex]) &&
+        !supportsDashboardSkillFilter(option);
+      if (breaksSkillFilter) return;
       // Determine default aggregation based on output type (dataset evals)
       let defaultAgg = "avg";
       if (option.outputType && EVAL_DEFAULT_AGGREGATIONS[option.outputType]) {
@@ -3509,11 +3811,14 @@ export default function WidgetEditorView() {
         source: option.source || "traces",
         outputType: option.outputType,
         choices: option.choiceOptions || option.choices,
+        // The SKILL column a value picked for a skill field is saved under.
+        ...(isSkillType(option) && { column: option.column }),
       };
       if (pickerTargetIndex != null) {
+        // A new field starts a new filter: nothing of the replaced one, its
+        // saved wire item included, carries over.
         const updated = [...filters];
         updated[pickerTargetIndex] = {
-          ...updated[pickerTargetIndex],
           ...entry,
           operator: defaults.operator,
           value: defaults.value,
@@ -3572,6 +3877,7 @@ export default function WidgetEditorView() {
         source: option.source || "traces",
         outputType: option.outputType,
         choices: option.choiceOptions || option.choices,
+        ...(isSkillType(option) && { column: option.column }),
         operator: defaults.operator,
         value: defaults.value,
       };
@@ -3633,6 +3939,151 @@ export default function WidgetEditorView() {
     setMetrics(updated);
   };
 
+  // Props for DashboardSkillValuePicker on a global skill filter (metricIndex
+  // null) or a per-metric one. With a field draft, the picker edits the draft
+  // and the draft replaces the filter only when values are added.
+  const skillValuePickerProps = (
+    filterIndex,
+    metricIndex = null,
+    fieldDraft = null,
+  ) => {
+    const isGlobal = metricIndex == null;
+    const ownerMetric = isGlobal ? undefined : metrics[metricIndex];
+    const targets = isGlobal ? metrics : [ownerMetric];
+    const current = (isGlobal ? filters : ownerMetric?.filters)?.[filterIndex];
+    // A draft belongs to the exact filter it was opened for.
+    if (!current || (fieldDraft && fieldDraft.original !== current)) {
+      return null;
+    }
+    const edited = fieldDraft ? fieldDraft.draft : current;
+    const loadResult = dashboardSkillLoadResult(
+      filters,
+      metrics,
+      metricIndex,
+      edited.group,
+      fieldDraft?.original,
+    );
+    const column = skillSelectionColumn(edited.id, loadResult);
+    // Values must be picked afresh for a new field, a held saved predicate,
+    // or a column the targets' load result no longer backs.
+    const reselect =
+      Boolean(fieldDraft) ||
+      Boolean(edited.requiresReselection) ||
+      (edited.column != null && edited.column !== column);
+    const keepsOperator = dashboardSkillOperators(edited.id, column).some(
+      (op) => op.value === edited.operator,
+    );
+
+    // Only the dashboard that is actually loaded for this route may scope
+    // the lookup.
+    const dashboardReady =
+      !isDashboardError &&
+      !isDashboardLoading &&
+      (!isRouteEditing || initialized);
+    const projectScope = {
+      dashboard: dashboardReady ? dashboard : null,
+      dashboardId,
+      workspaceId: currentWorkspaceId,
+      projectIds: widgetProjectIds,
+      filters,
+      metricFilters: ownerMetric?.filters,
+    };
+    let projectId = resolveDashboardSkillProject(projectScope);
+    if (fieldDraft) {
+      // The filter being replaced must not be what narrows the lookup to a
+      // single project.
+      const withoutReplaced = resolveDashboardSkillProject({
+        ...projectScope,
+        filters: filters.filter((f) => f !== current),
+        metricFilters: ownerMetric?.filters?.filter((f) => f !== current),
+      });
+      if (withoutReplaced !== projectId) projectId = null;
+    }
+
+    // Closing a draft discards it; closing a chip's picker just closes it.
+    const dismiss = () => {
+      if (fieldDraft) {
+        setSkillFieldDraft(null);
+      } else if (isGlobal) {
+        setFilterValueAnchor(null);
+      } else {
+        setMfValueAnchor(null);
+      }
+    };
+    const chipOpen = isGlobal
+      ? Boolean(filterValueAnchor) && filterValueIndex === filterIndex
+      : Boolean(mfValueAnchor) &&
+        mfValueTarget?.metricIdx === metricIndex &&
+        mfValueTarget?.filterIdx === filterIndex;
+    const enabled = Boolean(
+      column &&
+        skillTracesEnabled &&
+        targets.length > 0 &&
+        targets.every(supportsDashboardSkillFilter),
+    );
+
+    const applyValues = (chosen) => {
+      const next = reselect
+        ? {
+            ...edited,
+            value: chosen,
+            column,
+            operator: keepsOperator ? edited.operator : "contains",
+            requiresReselection: false,
+            savedSkillItem: undefined,
+            savedSkillValue: undefined,
+          }
+        : { ...edited, value: chosen };
+      // Replace only the filter this picker was opened for, if it is still
+      // in its place.
+      const replaceIn = (list) =>
+        list.map((f, i) => (i === filterIndex && f === current ? next : f));
+      if (isGlobal) {
+        setFilters(replaceIn);
+      } else {
+        setMetrics((previous) =>
+          previous.map((m, i) =>
+            i === metricIndex
+              ? { ...m, filters: replaceIn(m.filters || []) }
+              : m,
+          ),
+        );
+      }
+      dismiss();
+    };
+
+    return {
+      filter: edited,
+      enabled,
+      projectId,
+      loadResult,
+      reselect,
+      timePreset,
+      customDateRange,
+      // The key changes while a field draft is open for this filter, so its
+      // chip drops resolved labels while access is checked again.
+      ownerKey: [
+        dashboardId,
+        widgetId,
+        metricIndex,
+        ownerMetric?.id,
+        filterIndex,
+        skillFieldDraft?.original === current,
+      ],
+      open: Boolean(fieldDraft) || chipOpen,
+      anchorEl: fieldDraft?.anchor,
+      onClose: dismiss,
+      onApply: applyValues,
+    };
+  };
+  const fieldDraftPickerProps = skillFieldDraft
+    ? skillValuePickerProps(
+        skillFieldDraft.filterIndex,
+        skillFieldDraft.metricIndex,
+        skillFieldDraft,
+      )
+    : null;
+
   const handleRemoveFilter = (index) => {
     setFilters(filters.filter((_, i) => i !== index));
   };
@@ -3651,6 +4102,11 @@ export default function WidgetEditorView() {
   const handleSave = async () => {
     if (metrics.length === 0) {
       enqueueSnackbar("Add at least one metric", { variant: "warning" });
+      return;
+    }
+    // Never save a query the preview refuses to run.
+    if (previewBlocker) {
+      enqueueSnackbar(previewBlocker, { variant: "warning" });
       return;
     }
 
@@ -4378,11 +4834,6 @@ export default function WidgetEditorView() {
   const showChart = viewMode !== "table" && chartHeight > 0;
   const _showTable = true;
 
-  // A preview query only fires when there's at least one metric AND (if a custom
-  // range is chosen) a range is actually set — mirrors the auto-preview effect.
-  const canPreview =
-    metrics.length > 0 && !(timePreset === "custom" && !customDateRange);
-
   const serverPreviewState = getWidgetPreviewState(
     queryMutation.data?.data?.result,
     queryMutation,
@@ -4413,9 +4864,16 @@ export default function WidgetEditorView() {
   }, [previewActivity]);
 
   const retryPreview = useCallback(() => {
+    // Not even an explicit refresh sends a query that cannot be previewed.
+    if (metrics.length === 0 || previewBlocker) return;
     setPreviewFailed(false);
     runPreviewQuery(buildQueryConfig(), { refresh: true });
-  }, [buildQueryConfig, runPreviewQuery]);
+  }, [metrics.length, previewBlocker, buildQueryConfig, runPreviewQuery]);
+  // Refresh Data in the widget menu: the preview Retry's guard and reset.
+  const refreshFromMenu = () => {
+    setMoreMenuAnchor(null);
+    retryPreview();
+  };
 
   const previewLoading =
     !previewFailed &&
@@ -4429,7 +4887,7 @@ export default function WidgetEditorView() {
       : previewPreparing
         ? AGGREGATION_PREPARING_MESSAGE
         : "No data for this selection"
-    : "Fill in the required fields to see preview";
+    : previewBlocker || "Fill in the required fields to see preview";
 
   const cleanupDragRef = useRef(null);
   const handleDragStart = useCallback(
@@ -4688,6 +5146,7 @@ export default function WidgetEditorView() {
         {/* Icon buttons */}
         <IconButton
           size="small"
+          aria-label="Widget actions"
           onClick={(e) => setMoreMenuAnchor(e.currentTarget)}
           sx={{ color: "text.secondary" }}
         >
@@ -4732,6 +5191,8 @@ export default function WidgetEditorView() {
           )}
           {!isReadOnly && (
             <MenuItem
+              // Duplicating saves the query too, so the same block applies.
+              disabled={previewBlocker != null}
               onClick={() => {
                 setMoreMenuAnchor(null);
                 const source = dashboard?.widgets?.find(
@@ -4841,13 +5302,8 @@ export default function WidgetEditorView() {
           </MenuItem>
           <Divider />
           <MenuItem
-            disabled={metrics.length === 0 || isPreviewRefreshing}
-            onClick={() => {
-              setMoreMenuAnchor(null);
-              if (metrics.length > 0) {
-                runPreviewQuery(buildQueryConfig(), { refresh: true });
-              }
-            }}
+            disabled={isPreviewRefreshing || !canPreview}
+            onClick={refreshFromMenu}
           >
             <ListItemIcon>
               {isPreviewRefreshing ? (
@@ -4984,8 +5440,8 @@ export default function WidgetEditorView() {
                   {p.value === "custom" && (
                     <Iconify icon="solar:calendar-linear" width={16} />
                   )}
-                  {p.value === "custom" && customDateRange
-                    ? `${format(customDateRange[0], "MMM dd")} - ${format(getDateRangeDisplayEnd(customDateRange), "MMM dd")}`
+                  {p.value === "custom" && calendarDates
+                    ? `${format(calendarDates[0], "MMM dd")} - ${format(getDateRangeDisplayEnd(calendarDates), "MMM dd")}`
                     : p.label}
                 </Box>
               ))}
@@ -4996,12 +5452,12 @@ export default function WidgetEditorView() {
               onClose={() => setIsDatePickerOpen(false)}
               anchorEl={customDateAnchorRef.current}
               value={customDateRange}
-              setDateFilter={(filter) => {
-                if (filter && filter[0] && filter[1]) {
-                  setCustomDateRange([
-                    new Date(filter[0]),
-                    new Date(filter[1]),
-                  ]);
+              displayValue={calendarDates}
+              setDateFilter={(range) => {
+                // Kept exactly as the calendar returns them: unchanged saved
+                // bounds come back as they were passed in.
+                if (range?.[0] && range[1]) {
+                  setCustomDateRange([range[0], range[1]]);
                 }
               }}
               setDateOption={() => setTimePreset("custom")}
@@ -6637,7 +7093,15 @@ export default function WidgetEditorView() {
 
                       {/* Per-metric inline filters */}
                       {(m.filters || []).map((mf, fi) => {
-                        const mfOps = getWidgetFilterOperators(mf.dataType);
+                        // A skill filter takes its operators and its value
+                        // control from the scoped skill value picker.
+                        const mfSkill = isSkillType(mf);
+                        const MfValueControl = mfSkill
+                          ? DashboardSkillValuePicker
+                          : FilterValueLabel;
+                        const mfOps = mfSkill
+                          ? skillFilterEditorOperators(mf, m.filters)
+                          : getWidgetFilterOperators(mf.dataType);
                         const curMfOp = mfOps.find(
                           (o) => o.value === mf.operator,
                         );
@@ -6692,12 +7156,16 @@ export default function WidgetEditorView() {
                             >
                               <FormControl size="small" sx={{ minWidth: 70 }}>
                                 <Select
+                                  disabled={Boolean(mf.requiresReselection)}
                                   value={mf.operator}
                                   onChange={(e) => {
                                     const newOp = e.target.value;
                                     const newDef = mfOps.find(
                                       (o) => o.value === newOp,
                                     );
+                                    // Ignore an operator the filter no
+                                    // longer offers.
+                                    if (newDef === undefined) return;
                                     let newVal = mf.value;
                                     if (newDef?.noValue) newVal = "";
                                     else if (newDef?.multi && !curMfOp?.multi)
@@ -6723,8 +7191,12 @@ export default function WidgetEditorView() {
                                   ))}
                                 </Select>
                               </FormControl>
-                              {curMfOp?.noValue ? null : curMfOp?.multi ? (
-                                <FilterValueLabel
+                              {curMfOp?.noValue ? null : mfSkill ||
+                                curMfOp?.multi ? (
+                                <MfValueControl
+                                  {...(mfSkill
+                                    ? skillValuePickerProps(fi, i)
+                                    : null)}
                                   filter={mf}
                                   source={mf.source || "traces"}
                                   disableTooltip={Boolean(
@@ -7156,7 +7628,15 @@ export default function WidgetEditorView() {
                       </Stack>
                       {f.name &&
                         (() => {
-                          const ops = getWidgetFilterOperators(f.dataType);
+                          // A skill filter takes its operators and its value
+                          // control from the scoped skill value picker.
+                          const skillRow = isSkillType(f);
+                          const RowValueControl = skillRow
+                            ? DashboardSkillValuePicker
+                            : FilterValueLabel;
+                          const ops = skillRow
+                            ? skillFilterEditorOperators(f, filters)
+                            : getWidgetFilterOperators(f.dataType);
                           const currentOp = ops.find(
                             (o) => o.value === f.operator,
                           );
@@ -7169,6 +7649,7 @@ export default function WidgetEditorView() {
                             >
                               <FormControl size="small" sx={{ minWidth: 80 }}>
                                 <Select
+                                  disabled={Boolean(f.requiresReselection)}
                                   value={f.operator}
                                   onChange={(e) => {
                                     const updated = [...filters];
@@ -7176,6 +7657,9 @@ export default function WidgetEditorView() {
                                     const newDef = ops.find(
                                       (o) => o.value === newOp,
                                     );
+                                    // Ignore an operator the filter no
+                                    // longer offers.
+                                    if (newDef === undefined) return;
                                     let newVal = f.value;
                                     if (newDef?.noValue) newVal = "";
                                     else if (newDef?.multi && !currentOp?.multi)
@@ -7203,8 +7687,12 @@ export default function WidgetEditorView() {
                                   ))}
                                 </Select>
                               </FormControl>
-                              {currentOp?.noValue ? null : currentOp?.multi ? (
-                                <FilterValueLabel
+                              {currentOp?.noValue ? null : skillRow ||
+                                currentOp?.multi ? (
+                                <RowValueControl
+                                  {...(skillRow
+                                    ? skillValuePickerProps(i)
+                                    : null)}
                                   filter={f}
                                   source={f.source || "traces"}
                                   disableTooltip={Boolean(
@@ -8148,29 +8636,39 @@ export default function WidgetEditorView() {
         </ClickAwayListener>
       </Popper>
 
-      {/* Filter value picker popup (global filters) */}
-      {filterValueIndex != null && filterValueAnchor && (
-        <FilterValuePickerPopup
-          anchorEl={filterValueAnchor}
-          filter={filters[filterValueIndex]}
-          source={filters[filterValueIndex]?.source || "traces"}
-          onClose={() => {
-            setFilterValueAnchor(null);
-            setFilterValueIndex(null);
-          }}
-          onApply={(selected, valueTypes) => {
-            const updated = [...filters];
-            updated[filterValueIndex] = {
-              ...updated[filterValueIndex],
-              value: selected,
-              valueTypes,
-            };
-            setFilters(updated);
-            setFilterValueAnchor(null);
-            setFilterValueIndex(null);
-          }}
-        />
+      {/* Value picker for a skill field chosen in place of a filter's field;
+          it opens from the field name. */}
+      {fieldDraftPickerProps && (
+        <DashboardSkillValuePicker {...fieldDraftPickerProps} />
       )}
+
+      {/* Filter value picker popup (global filters). A skill filter opens
+          its own picker from its value chip instead. */}
+      {filterValueIndex != null &&
+        filterValueAnchor &&
+        filters[filterValueIndex] &&
+        !isSkillType(filters[filterValueIndex]) && (
+          <FilterValuePickerPopup
+            anchorEl={filterValueAnchor}
+            filter={filters[filterValueIndex]}
+            source={filters[filterValueIndex]?.source || "traces"}
+            onClose={() => {
+              setFilterValueAnchor(null);
+              setFilterValueIndex(null);
+            }}
+            onApply={(selected, valueTypes) => {
+              const updated = [...filters];
+              updated[filterValueIndex] = {
+                ...updated[filterValueIndex],
+                value: selected,
+                valueTypes,
+              };
+              setFilters(updated);
+              setFilterValueAnchor(null);
+              setFilterValueIndex(null);
+            }}
+          />
+        )}
 
       {/* Per-metric filter value picker popup */}
       {mfValueTarget != null &&
@@ -8180,7 +8678,8 @@ export default function WidgetEditorView() {
             metrics[mfValueTarget.metricIdx]?.filters?.[
               mfValueTarget.filterIdx
             ];
-          return mfFilter ? (
+          // A skill filter opens its own picker from its value chip.
+          return mfFilter && !isSkillType(mfFilter) ? (
             <FilterValuePickerPopup
               anchorEl={mfValueAnchor}
               filter={mfFilter}

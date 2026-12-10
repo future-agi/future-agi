@@ -91,37 +91,73 @@ def list_workspace_members(
 
 
 def _explicit_members(workspace, organization):
-    ws_memberships = (
-        WorkspaceMembership.objects.filter(
-            workspace=workspace, is_active=True, user__is_active=True
-        )
-        .exclude(organization_membership__is_active=False)
-        .select_related("user", "organization_membership")
-    )
+    ws_memberships = WorkspaceMembership.objects.filter(
+        workspace=workspace,
+        is_active=True,
+        deleted=False,
+        user__is_active=True,
+    ).select_related("user", "organization_membership")
     org_membership_by_user = {
         om.user_id: om
         for om in OrganizationMembership.objects.filter(
-            organization=organization, is_active=True
+            organization=organization, is_active=True, deleted=False
         )
     }
+
+    # Keep a workspace row only while its user still belongs to the
+    # organization: an active, non-deleted membership, or the legacy case of an
+    # account with no membership row of any state (as get_membership_level).
+    resolved = []
+    legacy_candidates = {}
+    for ws_mem in ws_memberships:
+        user = ws_mem.user
+        linked = ws_mem.organization_membership
+        org_mem = None
+        if (
+            linked is not None
+            and linked.is_active
+            and not linked.deleted
+            and linked.organization_id == organization.id
+        ):
+            org_mem = linked
+        else:
+            org_mem = org_membership_by_user.get(user.id)
+        if org_mem is None and user.organization_id == organization.id:
+            legacy_candidates[user.id] = user
+        resolved.append((ws_mem, org_mem, linked is None))
+
+    users_with_any_row = set()
+    if legacy_candidates:
+        users_with_any_row = set(
+            OrganizationMembership._base_manager.filter(
+                organization=organization, user_id__in=list(legacy_candidates)
+            ).values_list("user_id", flat=True)
+        )
 
     rows = []
     explicit_user_ids = set()
     fallback_user_ids = []
-    for ws_mem in ws_memberships:
+    for ws_mem, org_mem, null_link in resolved:
         user = ws_mem.user
+        org_level = None
+        if org_mem is not None:
+            org_level = org_mem.level_or_legacy
+            if null_link:
+                fallback_user_ids.append(str(user.id))
+        elif user.id in legacy_candidates and user.id not in users_with_any_row:
+            org_level = Level.ORG_STRING_TO_LEVEL.get(
+                user.organization_role or "", Level.VIEWER
+            )
+        else:
+            continue
         explicit_user_ids.add(user.id)
-        org_mem = ws_mem.organization_membership
-        if org_mem is None:
-            org_mem = org_membership_by_user.get(user.id)
-            fallback_user_ids.append(str(user.id))
         rows.append(
             _member_row(
                 row_id=user.id,
                 name=user.name,
                 email=user.email,
                 ws_level=ws_mem.level_or_legacy,
-                org_level=org_mem.level_or_legacy if org_mem else None,
+                org_level=org_level,
                 status="Active",
                 created_at=(
                     ws_mem.created_at.isoformat()

@@ -57,6 +57,7 @@ from accounts.utils import (
     existing_member_access_will_change,
     generate_password,
     lock_account_and_membership,
+    removed_membership_refusal,
     resolve_org,
     send_invite_email,
 )
@@ -177,6 +178,10 @@ class _SelfInviteRefused(Exception):
     pass
 
 
+class _RemovedMembershipRefused(Exception):
+    pass
+
+
 def _invite_target(address, organization, inviter, *, for_update=False):
     account = resolve_invite_account(
         address, allow_new=True, for_update=for_update, repeat_in=organization
@@ -250,6 +255,40 @@ def _pending_target_email(organization, email, account_id):
         return pending.pop()
     logger.info("invite_multiple_pending_for_account", user_id=str(account_id))
     raise InviteAddressRefused
+
+
+def _membership_removed(account, organization, email):
+    """Whether ``account``'s membership in ``organization`` was removed or
+    turned off, so that only Reactivate or an organization Admin brings it back.
+
+    Only this organization's rows decide. An inactive membership here that
+    still has an invite pending from this organization, expired or not, is a
+    pending invite, whatever the account does elsewhere. An account that has
+    never been active and was only invited, its invite pending or expired, is
+    not a removed member either.
+    """
+    if (
+        removed_membership_refusal(account, organization, email)
+        != "INVITE_MEMBERSHIP_REMOVED"
+    ):
+        return False
+    waiting_row = OrganizationMembership.all_objects.filter(
+        user=account, organization=organization, deleted=False, is_active=False
+    ).exists()
+    if not waiting_row:
+        return True
+    return not OrganizationInvite.objects.filter(
+        organization=organization,
+        target_email__iexact=email,
+        status=InviteStatus.PENDING,
+    ).exists()
+
+
+def _still_a_member(organization, account):
+    """Whether ``account`` is still an active member of ``organization``, read
+    under the account lock (the account row, then its membership row)."""
+    membership = lock_account_and_membership(organization, account)
+    return membership is not None and membership.is_active and not membership.deleted
 
 
 class InviteCreateAPIView(APIView):
@@ -332,6 +371,21 @@ class InviteCreateAPIView(APIView):
                     ):
                         raise InviteAddressRefused
                     continue
+                # Below org Admin, an address whose membership here was removed
+                # or turned off is refused: it comes back only through
+                # Reactivate or an organization Admin's invite. The whole
+                # request is refused before any write, and each address is
+                # checked again under its account lock.
+                if (
+                    account is not None
+                    and actor_level < Level.ADMIN
+                    and _membership_removed(account, organization, account.email)
+                ):
+                    logger.info(
+                        "invite_refused_removed_membership",
+                        user_id=str(account.pk),
+                    )
+                    raise _RemovedMembershipRefused
                 offer = (
                     OrganizationInvite.objects.using("default")
                     .filter(
@@ -356,7 +410,7 @@ class InviteCreateAPIView(APIView):
                 for key in sorted(targets, key=lambda k: (k.lower(), k)):
                     address, account = targets[key]
                     try:
-                        outcomes[key] = self._invite_one(
+                        outcome = self._invite_one(
                             organization,
                             user,
                             target_org_level,
@@ -364,7 +418,10 @@ class InviteCreateAPIView(APIView):
                             key,
                             address,
                             account,
+                            actor_level < Level.ADMIN,
                         )
+                        if outcome is not None:
+                            outcomes[key] = outcome
                     except (
                         InviteAddressRefused,
                         _SelfInviteRefused,
@@ -379,6 +436,8 @@ class InviteCreateAPIView(APIView):
             return gm.bad_request(exc)
         except _SelfInviteRefused:
             return gm.bad_request(get_error_message("CANNOT_INVITE_SELF"))
+        except _RemovedMembershipRefused:
+            return gm.forbidden_response(get_error_message("INVITE_MEMBERSHIP_REMOVED"))
         except InviteGrantRefused as exc:
             if actor_level < Level.ADMIN:
                 return gm.forbidden_response(
@@ -416,7 +475,12 @@ class InviteCreateAPIView(APIView):
         target_email,
         address,
         expected_account,
+        below_admin,
     ):
+        """Invite one address. Returns ``(message, already_member)``, or None
+        when the address is skipped: below org Admin, its account's membership
+        here was removed or turned off since the check before the transaction,
+        and nothing is written for it."""
         key, recipient = _invite_target(address, organization, inviter, for_update=True)
         if key != target_email or (expected_account and recipient != expected_account):
             raise InviteAddressRefused
@@ -453,6 +517,13 @@ class InviteCreateAPIView(APIView):
         ).exists():
             if not allow_active_grant:
                 raise InviteAddressRefused
+            if below_admin and not _still_a_member(organization, recipient):
+                # Removed since the check before the transaction: below org
+                # Admin, nothing brings the membership back.
+                logger.info(
+                    "invite_skipped_removed_membership", user_id=str(recipient.pk)
+                )
+                return None
             offer = offers.filter(**offer_key).first()
             if offer:
                 _check_overwrite(
@@ -474,6 +545,15 @@ class InviteCreateAPIView(APIView):
                 transaction.on_commit(message.deliver)
             return message, True
 
+        if below_admin and not new_account:
+            # Checked again under the account lock: a membership removed
+            # since the check before the transaction gets no invite here.
+            lock_account_and_membership(organization, recipient)
+            if _membership_removed(recipient, organization, recipient.email):
+                logger.info(
+                    "invite_skipped_removed_membership", user_id=str(recipient.pk)
+                )
+                return None
         invite, created = offers.get_or_create(
             **offer_key,
             defaults={
@@ -504,6 +584,8 @@ class InviteCreateAPIView(APIView):
                     "updated_at",
                 ]
             )
+            # Re-invite: the new email gets a full validity period.
+            invite.refresh_expiration()
 
         account = self._dual_write_legacy(
             recipient,
@@ -599,9 +681,13 @@ class InviteCreateAPIView(APIView):
             else:
                 # A user who has never had a membership here stays inactive,
                 # even if their account is active in another org. Their
-                # membership becomes active when they accept the invite.
+                # membership becomes active when they accept the invite. A
+                # membership still waiting on an earlier invite keeps waiting,
+                # whatever the account's state, so a resend never turns it on.
                 membership_active = (
-                    allow_active_grant and existing_membership is not None
+                    allow_active_grant
+                    and existing_membership is not None
+                    and not awaiting_accept
                 )
                 if target_user.is_active:
                     # For an account that is active elsewhere, only a member
@@ -1312,6 +1398,19 @@ class MemberRemoveAPIView(APIView):
                 target_account, organization
             ):
                 return gm.bad_request(get_error_message("LAST_OWNER_REMOVE"))
+
+            # The membership row, after the account rows, FOR UPDATE and read
+            # under that lock. A write that re-checks this member's access
+            # under the row FOR SHARE either commits first or reads the
+            # removal (tracer ``write_access_under_lock``).
+            locked_membership = (
+                OrganizationMembership.no_workspace_objects.select_for_update()
+                .filter(pk=target_membership.pk)
+                .first()
+            )
+            if locked_membership is None:
+                return gm.bad_request(get_error_message("MEMBER_NOT_IN_ORG"))
+            target_membership = locked_membership
 
             was_active = target_membership.is_active
             target_user = User.objects.filter(id=user_id).first()

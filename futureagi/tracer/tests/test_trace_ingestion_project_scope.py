@@ -15,6 +15,8 @@ import uuid
 from unittest.mock import Mock
 
 import pytest
+from django.test import override_settings
+from structlog.testing import capture_logs
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
@@ -25,6 +27,7 @@ from tracer.models.trace import Trace
 from tracer.services.clickhouse.v2.deterministic_id import (
     deterministic_trace_session_id,
 )
+from tracer.tests.id_tokens import TEST_ID_TOKEN_SECRET, assert_collision_logged
 from tracer.utils import trace_ingestion
 
 pytestmark = pytest.mark.django_db
@@ -186,6 +189,28 @@ def test_foreign_project_batch_leaves_owned_trace_untouched(
     assert fresh.project_id == project_b.id
     assert emit.call_args.kwargs["num_spans"] == 1
     assert emit.call_args.kwargs["num_traces"] == 1
+
+
+@pytest.mark.parametrize("secret", ["", TEST_ID_TOKEN_SECRET], ids=["plain", "keyed"])
+def test_json_batch_refuses_reserved_ids_before_decoding_or_dropping_links(
+    monkeypatch, observe_project, user, secret
+):
+    trace = uuid.uuid4()
+    literal = "<ENTITY:012345abcdef>" if secret else "<ENTITY>"
+    keep = _span_id()
+    linked = _span(trace, _span_id())
+    linked["links"] = [{"span_id": literal, "trace_id": trace.hex}]
+    spans = [
+        linked,
+        _span(trace, literal),
+        _span(trace, _span_id(), parent=literal),
+        _span(trace, keep),
+    ]
+    with override_settings(ID_TOKEN_SECRET=secret), capture_logs() as logs:
+        emit = _run_batch(monkeypatch, observe_project, user, spans)
+    assert_collision_logged(logs, observe_project, literal, count=3)
+    assert _spans().get(trace_id=trace).id == keep
+    assert emit.call_args.kwargs["num_spans"] == 1
 
 
 def test_same_project_batch_reuses_and_updates_trace(
