@@ -2,10 +2,7 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { replayIntegration } from "@sentry-internal/replay";
-import {
-  createSentryReplay,
-  filterReplayRecordingEvent,
-} from "src/utils/sentry-replay";
+import { createSentryReplay } from "src/utils/sentry-replay";
 import { scrubSamlRecordingEvent } from "src/utils/saml-telemetry-urls";
 
 vi.mock("@sentry-internal/replay", () => ({
@@ -48,10 +45,13 @@ describe("Replay after the committed frame", () => {
       getClient: vi.fn((): typeof client | undefined => client),
     };
     const logger = { warn: vi.fn() };
+    const applyReplayRouteRule = vi.fn();
     const mount = runInNewContext(`${component}; AfterFirstPaint;`, {
       React: { useEffect: (callback: typeof effect) => (effect = callback) },
       Sentry,
       logger,
+      applyReplayRouteRule,
+      window: { location: { pathname: "/dashboard/insights/p1/ask" } },
       loadReplay,
       requestAnimationFrame,
       cancelAnimationFrame,
@@ -67,6 +67,7 @@ describe("Replay after the committed frame", () => {
       client,
       options,
       logger,
+      applyReplayRouteRule,
     };
   }
 
@@ -81,6 +82,11 @@ describe("Replay after the committed frame", () => {
     expect(state.Sentry.addIntegration).toHaveBeenCalledExactlyOnceWith({
       name: "Replay",
     });
+    // The page open when Replay arrives is checked against the route rule.
+    expect(state.applyReplayRouteRule).toHaveBeenCalledExactlyOnceWith(
+      "/dashboard/insights/p1/ask",
+    );
+    expect(state.logger.warn).not.toHaveBeenCalled();
     state.effect();
     await vi.runAllTimersAsync();
     expect(state.loadReplay).toHaveBeenCalledOnce();
@@ -153,21 +159,47 @@ describe("Replay after the committed frame", () => {
     expect(state.Sentry.addIntegration).not.toHaveBeenCalled();
   });
 
-  it("keeps the existing Replay masking and recording URL projection", () => {
+  const historyFrame = (to: string, previous = "/dashboard") => ({
+    type: 5 as const,
+    timestamp: 0,
+    data: {
+      tag: "performanceSpan" as const,
+      payload: {
+        op: "navigation.push",
+        description: to,
+        startTimestamp: 0,
+        endTimestamp: 0,
+        data: { previous },
+      },
+    },
+  });
+
+  const recordingHook = () => {
     createSentryReplay();
+    const options = vi.mocked(replayIntegration).mock.calls[0][0]!;
+    return options.beforeAddRecordingEvent!;
+  };
+
+  it("keeps Replay masking and the existing URL projection on ordinary navigation", () => {
+    const filter = recordingHook();
     expect(replayIntegration).toHaveBeenCalledExactlyOnceWith({
       maskAllText: true,
       blockAllMedia: true,
       // Elements marked for no replay (the webhook settings page and its
-      // portalled dialog) are recorded only as empty placeholders.
+      // portalled dialog) and Insights page roots are recorded only as empty
+      // placeholders.
       block: [".ph-no-capture", "[data-sentry-block]"],
-      beforeAddRecordingEvent: filterReplayRecordingEvent,
+      beforeAddRecordingEvent: expect.any(Function),
     });
-    const options = vi.mocked(replayIntegration).mock.calls[0][0]!;
+    const clean = historyFrame("/dashboard?keep=1");
+    expect(filter(clean)).toEqual(clean);
+    expect(filter(historyFrame("/dashboard?keep=1&saml_code=example"))).toEqual(
+      clean,
+    );
     // The hook is typed for Sentry custom (type 5) frames; the rrweb Meta
     // (type 4) projection is asserted on the exported function directly.
     expect(
-      options.beforeAddRecordingEvent!({
+      filter({
         type: 5,
         timestamp: 0,
         data: {
@@ -221,6 +253,11 @@ describe("Replay after the committed frame", () => {
   });
 
   it("drops recording events on the webhook settings route and resumes after leaving it", () => {
+    // The hook is typed for Sentry custom (type 5) frames; the DOM snapshot
+    // (type 2) below is passed through the same hook.
+    const filterReplayRecordingEvent = recordingHook() as unknown as (
+      event: unknown,
+    ) => unknown;
     const breadcrumb = {
       type: 5,
       timestamp: 0,
@@ -254,6 +291,55 @@ describe("Replay after the committed frame", () => {
     }
   });
 
+  it.each([
+    ["/auth/jwt/login", "/dashboard"],
+    ["/dashboard", "https://app.invalid/auth/jwt/invitation/accept/id/example"],
+    ["/auth/jwt/verify/id/example", "/dashboard"],
+  ])("drops navigation to %s from %s", (to, from) => {
+    expect(recordingHook()(historyFrame(to, from))).toBeNull();
+  });
+
+  it("drops a breadcrumb carrying an authentication URL", () => {
+    const filter = recordingHook();
+    expect(
+      filter({
+        type: 5,
+        timestamp: 0,
+        data: {
+          tag: "breadcrumb",
+          payload: {
+            type: "default",
+            category: "replay.hydrate-error",
+            timestamp: 0,
+            data: { url: "/auth/jwt/login" },
+          },
+        },
+      }),
+    ).toBeNull();
+  });
+
+  it.each(["accept-invitation", "password-reset-confirm"])(
+    "drops the token-bearing %s network span",
+    (route) => {
+      const filter = recordingHook();
+      expect(
+        filter({
+          type: 5,
+          timestamp: 0,
+          data: {
+            tag: "performanceSpan",
+            payload: {
+              op: "resource.fetch",
+              description: `https://api.invalid/accounts/${route}/id/example/`,
+              startTimestamp: 0,
+              endTimestamp: 0,
+            },
+          },
+        }),
+      ).toBeNull();
+    },
+  );
+
   it("retains startup error/tracing monitoring and Replay sample rates", () => {
     const init = main.slice(
       main.indexOf("Sentry.init({"),
@@ -264,5 +350,50 @@ describe("Replay after the committed frame", () => {
     expect(init).toContain("replaysSessionSampleRate: 0.1");
     expect(init).toContain("replaysOnErrorSampleRate: 1.0");
     expect(init).not.toContain("replayIntegration(");
+  });
+});
+
+// The route component main.jsx mounts inside the router, run as shipped.
+const routeStart = main.indexOf("function ReplayRoute()");
+const routeEnd = main.indexOf("// Schedule from a committed React tree", routeStart);
+const routeComponent = main.slice(routeStart, routeEnd);
+
+describe("the shipped Replay route hook", () => {
+  function mountAt(pathname: string) {
+    const calls: string[] = [];
+    let effect!: () => void;
+    const record =
+      (name: string) =>
+      (...args: unknown[]) =>
+        calls.push(`${name}:${String(args[0])}`);
+    const ReplayRoute = runInNewContext(`${routeComponent}; ReplayRoute;`, {
+      React: {
+        useLayoutEffect: (callback: () => void, deps: unknown[]) => {
+          effect = callback;
+          expect(deps).toEqual([pathname]);
+        },
+      },
+      useLocation: () => ({ pathname }),
+      noteSentryReplayPath: record("note"),
+      syncPostHogReplay: record("posthog"),
+      applyReplayRouteRule: record("rule"),
+    });
+    expect(ReplayRoute()).toBe(null);
+    effect();
+    return calls;
+  }
+
+  it.each([
+    "/dashboard/insights/p1/ask",
+    "/saml2_auth/acs/",
+    "/dashboard/projects",
+  ])("applies the route rule with the new path on %s", (pathname) => {
+    // Token pages are noted before any recording decision, then PostHog and
+    // Sentry Replay each apply their own rule to the new path.
+    expect(mountAt(pathname)).toEqual([
+      `note:${pathname}`,
+      `posthog:${pathname}`,
+      `rule:${pathname}`,
+    ]);
   });
 });

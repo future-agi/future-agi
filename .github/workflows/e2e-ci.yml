@@ -51,14 +51,22 @@ permissions:
 
 concurrency:
   # Pull requests: one active run per PR, cancel stale. Push to dev: one group,
-  # a newer push cancels the run before it, because the newest dev commit holds
-  # every earlier merge and every landing was already tested in the merge
-  # queue. Merge queue and push to main: per-SHA, never cancelled (a cancelled
-  # queue run fails the required check; main runs gate releases).
-  # Only the independent cache publisher (e2e-cache.yml) coalesces pending
-  # pushes.
+  # never cancelled: the running run finishes and GitHub keeps only the newest
+  # push waiting behind it (the newest dev commit holds every earlier merge).
+  # A dev push run saves the stacks' database dumps (shard 3, "Save the
+  # database dump for later dev runs"), so a newer push must not cancel it:
+  # while pushes landed minutes apart, cancelled runs saved no dump for hours.
+  # Push to main: per-SHA, never cancelled (main runs gate releases).
+  # Merge queue: one group per queue ref, and one entry never cancels another
+  # (a cancelled queue run fails the required check).
   group: e2e-ci-${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && 'dev-push' || github.event_name == 'push' && github.sha || github.ref }}-${{ github.workflow == 'Retarget proof' && github.run_id || 'candidate' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}
+  # A pull request that re-enters the merge queue on the same base keeps its
+  # queue ref (gh-readonly-queue/<branch>/pr-<n>-<base sha>) but gets a new
+  # commit: its first run supersedes the stale commit's run instead of waiting
+  # behind it. A manual re-run (attempt 2+) never cancels, but it joins the same
+  # group and can displace a run still pending there, so never re-run a
+  # merge-group run by hand.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'merge_group' && github.run_attempt == '1') }}
 
 env:
   # The suite runs as this many matrix legs per stack, split by measured time
@@ -115,6 +123,54 @@ jobs:
         id: pool
         # The script stops itself after 90 s. Killed or failed, it writes no
         # output, which every consumer reads as hosted.
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ -f .github/scripts/merge_group_forks.py ]]; then
+            python3 -I .github/scripts/merge_group_forks.py
+          else
+            echo "::notice title=Queue runner pool::hosted: the target branch has no fork check yet"
+            echo "pool=hosted" >> "$GITHUB_OUTPUT"
+          fi
+
+  queue-forks:
+    # Whether a merge group may read the registry layer cache with this run's
+    # read-only token: forks=false only when the same fork check as queue-pool
+    # proves every queued pull request comes from this repository (its
+    # pool=blacksmith answer). It runs on every merge group here, whatever
+    # BACKEND_QUEUE_RUNNER says, and picks no runner. Any other answer (a fork
+    # member, an error, a timeout, a target branch without the script) is
+    # forks=true, and a skipped, failed or lost job leaves no output: the
+    # image builds read forks == 'false' only, so all of those build cold
+    # without logging in. Only the four image-building jobs need it. It runs
+    # beside changes and lock-wheels, which they wait for too, so it delays
+    # them only if it outlasts both (at most its 5-minute timeout). No
+    # verdict reads its result. !cancelled() first, as for queue-pool.
+    name: Queue fork check
+    if: ${{ !cancelled() && github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      contents: read
+      pull-requests: read # each queued pull request's head repository
+    outputs:
+      forks: ${{ steps.forks.outputs.pool == 'blacksmith' && 'false' || 'true' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        # A failed checkout leaves no script, and the next step answers forks.
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          ref: ${{ github.event.merge_group.base_ref }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Cache login only when no queued pull request comes from a fork
+        id: forks
+        # The script stops itself after 90 s. Killed or failed, it writes no
+        # output, which the job output reads as forks=true.
         continue-on-error: true
         timeout-minutes: 2
         env:
@@ -292,6 +348,29 @@ jobs:
             fi
           fi
           echo "standalone=$standalone" >> "$GITHUB_OUTPUT"
+      - name: The ci:full label, from the event or the pull request now
+        id: full
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_FULL: ${{ contains(github.event.pull_request.labels.*.name, 'ci:full') }}
+          PR: ${{ github.event.pull_request.number }}
+        # Only the Error Feed legs read it (ci_scope.error_feed_to_rollup): with
+        # ci:full a pull request into dev keeps their full path list. Read now,
+        # not only from the event: a re-run replays the event's labels. A failed
+        # read counts as ci:full.
+        run: |
+          set -euo pipefail
+          full=$EVENT_FULL
+          if [[ $full != true ]]; then
+            if live=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/labels?per_page=100" --jq '.[].name'); then
+              if grep -qxF ci:full <<<"$live"; then full=true; fi
+            else
+              echo "::warning title=Error Feed E2E::Could not read the pull request's labels, so the Error Feed legs keep their full path list."
+              full=true
+            fi
+          fi
+          echo "full=$full" >> "$GITHUB_OUTPUT"
       - name: Plan from the event base and complete candidate diff
         id: filter
         env:
@@ -299,6 +378,14 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           CI_SCOPE_MODE: ${{ vars.CI_SCOPE_MODE }}
           STANDALONE_LABEL: ${{ steps.labels.outputs.standalone }}
+          # Unset: a pull request into dev leaves E2E to the merge queue
+          # (ci_scope.merge_queue_only_e2e). "on" runs it on the pull request too.
+          E2E_ON_PULL_REQUESTS: ${{ vars.E2E_ON_PULL_REQUESTS }}
+          # An ordinary pull request into dev (this repository, not a rollup,
+          # no ci:full) runs the Error Feed legs only for the feature's own
+          # paths and global inputs (ci_scope.error_feed_to_rollup).
+          ERROR_FEED_FULL_LABEL: ${{ steps.full.outputs.full }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         # Bootstrap is workflow policy; never execute a candidate loader.
         run: |
           set -euo pipefail
@@ -456,16 +543,18 @@ jobs:
         # inputs exists, and the stack has a leg that boots from zero and a
         # leg that checks the dump (futureagi/.ci/e2e_db.py plan). One leg
         # per stack of a dev push saves the dumps and checks them
-        # (futureagi/.ci/e2e-db-control.sh). Each stack has its own dump.
+        # (futureagi/.ci/e2e-db-control.sh). Each stack has its own dump;
+        # Error Feed restores Distributed's (e2e_db.py CONSUMERS).
         #
-        # Only a dump saved by a dev push of this workflow whose saving leg
-        # (the stack's shard 3, which checks the dump before it saves it)
-        # succeeded is fetched, even while the rest of that run goes on:
-        # on a dev push for every stack, on any other run only for
-        # the stacks the switch names. No dump, or any failure here, means
-        # every leg migrates from zero; it never fails the plan. The scripts
-        # come out of Git at the policy commit, as the migration check's do:
-        # nothing of a pull request's own runs with this job's token.
+        # Only a dump saved by a dev push or a fork-free dev merge group of
+        # this workflow whose saving leg (the stack's shard 3, which checks
+        # the dump before it saves it) succeeded is fetched, even while the
+        # rest of that run goes on: on a dev push or dev merge group for every
+        # stack, on any other run only for the stacks the switch names. No
+        # dump, or any failure here, means every leg migrates from zero; it
+        # never fails the plan. The scripts come out of Git at the policy
+        # commit, as the migration check's do: nothing of a pull request's own
+        # runs with this job's token.
         continue-on-error: true
         timeout-minutes: 2
         env:
@@ -474,7 +563,11 @@ jobs:
           TOTALS: ${{ steps.shards.outputs.totals }}
           E2E_DB_REUSE: ${{ vars.E2E_DB_REUSE }}
           DEV_PUSH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
+          DEV_MERGE_GROUP: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/dev' }}
           BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          BASE_REF: ${{ github.event.merge_group.base_ref }}
+          # "on" lets a stack with no exact dump restore an ancestor's.
+          E2E_DB_FORWARD: ${{ vars.E2E_DB_FORWARD }}
         run: |
           set -euo pipefail
           policy=${BASE_SHA:-$GITHUB_SHA}
@@ -483,7 +576,7 @@ jobs:
           fi
           tools="$RUNNER_TEMP/e2e-db-tools" records="$RUNNER_TEMP/e2e-db-record"
           mkdir "$tools" "$records"
-          for tool in e2e_db.py db_dump.py fetch_migrated_db.py; do
+          for tool in e2e_db.py db_dump.py fetch_migrated_db.py schema_settings.py; do
             git show "$policy:futureagi/.ci/$tool" > "$tools/$tool" 2> /dev/null || rm -f "$tools/$tool"
           done
           # A base from before these tools: nothing to fetch or restore yet.
@@ -503,13 +596,56 @@ jobs:
             db=$(jq -c --arg stack "$stack" --arg key "$key" '.[$stack] = {key: $key, found: false}' <<< "$db")
             echo "db=$db" >> "$GITHUB_OUTPUT"
           done
+          # No dump for this commit's key, on a pull request or queue entry: an
+          # ancestor's, when this commit only adds migrations to its inputs
+          # (e2e_db.py ancestor-keys). The legs restore it and their boot
+          # migrates forward; shard 3 compares that with a fresh migrate. The
+          # ancestors are the landed branch's: a queue entry's base is often
+          # an entry ahead of it, which no dev push saved. Only in the step's
+          # first minute: a cut-off before the plan restores no stack at all.
+          # First attempts only: when shard 3 finds the forward migrate wrong,
+          # "Re-run all jobs" migrates from zero instead of failing again.
+          # Only while the repository variable E2E_DB_FORWARD is "on": a queue
+          # entry is a first attempt each time, and clearing it turns this off
+          # without turning off exact reuse.
+          start=
+          if [[ $DEV_PUSH != true && $GITHUB_RUN_ATTEMPT == 1 && ${E2E_DB_FORWARD:-} == on ]] && python3 -I "$tools/e2e_db.py" ancestor-keys --help > /dev/null 2>&1; then
+            case $GITHUB_EVENT_NAME in
+              pull_request) start=$policy ;;
+              merge_group) start=$(git merge-base HEAD "refs/remotes/origin/${BASE_REF#refs/heads/}") || start= ;;
+            esac
+          fi
           for stack in $(jq -r '.[]' <<< "$STACKS"); do
             key=$(jq -r --arg stack "$stack" '.[$stack].key' <<< "$db")
-            if [[ $DEV_PUSH == true || $named == *" $stack "* ]] &&
-              python3 -I "$tools/fetch_migrated_db.py" "$records/$stack" --workflow .github/workflows/e2e-ci.yml --name "$key" &&
+            [[ $DEV_PUSH == true || ${DEV_MERGE_GROUP:-false} == true || $named == *" $stack "* ]] || continue
+            dump=
+            if python3 -I "$tools/fetch_migrated_db.py" "$records/$stack" --workflow .github/workflows/e2e-ci.yml --name "$key" &&
               python3 -I "$tools/e2e_db.py" verify "$records/$stack" "$key"; then
+              dump=$key
+            elif [[ -n $start ]]; then
+              rm -rf "${records:?}/$stack"
+              if ((SECONDS >= 60)); then
+                echo "dump-fallback: $stack: no time left to look for an ancestor's dump; migrating from zero"
+              elif ancestors=$(python3 -I "$tools/e2e_db.py" ancestor-keys "$stack" "$start" --root "$GITHUB_WORKSPACE"); then
+                tried=0
+                for ancestor in $ancestors; do
+                  ((SECONDS < 60)) || break
+                  tried=$((tried + 1))
+                  if python3 -I "$tools/fetch_migrated_db.py" "$records/$stack" --workflow .github/workflows/e2e-ci.yml --name "$ancestor" &&
+                    python3 -I "$tools/e2e_db.py" verify "$records/$stack" "$ancestor"; then
+                    dump=$ancestor
+                    break
+                  fi
+                  rm -rf "${records:?}/$stack"
+                done
+                [[ -n $dump ]] || echo "dump-fallback: $stack: no saved dump of an ancestor among $tried keys; migrating from zero"
+              else
+                echo "$ancestors"
+              fi
+            fi
+            if [[ -n $dump ]]; then
               echo "artifact=e2e-db-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
-              db=$(jq -c --arg stack "$stack" '.[$stack].found = true' <<< "$db")
+              db=$(jq -c --arg stack "$stack" --arg dump "$dump" '.[$stack].found = true | if $dump != .[$stack].key then .[$stack].dump = $dump else . end' <<< "$db")
               echo "db=$db" >> "$GITHUB_OUTPUT"
             else
               rm -rf "${records:?}/$stack"
@@ -525,6 +661,13 @@ jobs:
           git show "HEAD:futureagi/.ci/e2e-db-restore.sh" > "$restore" 2> /dev/null || : > "$restore"
           python3 -I "$tools/e2e_db.py" plan --restore-script "$restore" \
             -- "$E2E_DB_REUSE" "$TOTALS" "$db" "$RUNNER_TEMP/e2e-db-plan.json"
+          # Error Feed's restore is a forward migrate too: first attempts only,
+          # so a re-run after its db control fails boots from zero.
+          if [[ $GITHUB_RUN_ATTEMPT != 1 ]] && jq -e 'has("error-feed")' "$RUNNER_TEMP/e2e-db-plan.json" > /dev/null; then
+            echo "dump-fallback: error-feed: attempt $GITHUB_RUN_ATTEMPT migrates from zero"
+            jq -c 'del(.["error-feed"])' "$RUNNER_TEMP/e2e-db-plan.json" > "$RUNNER_TEMP/e2e-db-plan.next"
+            mv "$RUNNER_TEMP/e2e-db-plan.next" "$RUNNER_TEMP/e2e-db-plan.json"
+          fi
           echo "db=$(cat "$RUNNER_TEMP/e2e-db-plan.json")" >> "$GITHUB_OUTPUT"
       - name: Hand the saved database dumps to the legs that use them
         if: steps.db.outputs.artifact != ''
@@ -624,6 +767,8 @@ jobs:
       traceai: ${{ fromJSON(steps.refs.outputs.sources).traceai.commit }}
       pair_sha256: ${{ steps.build.outputs.pair_sha256 }}
       sdk_sha256: ${{ steps.build.outputs.sdk_sha256 }}
+      application_sha256: ${{ steps.application-upload.outcome == 'success' && steps.application.outputs.sha256 || '' }}
+      application_result: ${{ (steps.application.outcome == 'success' && steps.application-upload.outcome == 'success') && 'success' || 'failure' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -698,38 +843,12 @@ jobs:
           overwrite: true
           retention-days: 3
           if-no-files-found: error
-  application-wheels:
-    needs: [skill-packages, queue-pool]
-    if: ${{ !cancelled() && needs.skill-packages.result == 'success' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
-    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
-    timeout-minutes: 15
-    outputs:
-      sha256: ${{ steps.application.outputs.sha256 }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-      - uses: astral-sh/setup-uv@v5
-        with:
-          version: ${{ env.SKILL_PAIR_UV_VERSION }}
-          enable-cache: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: skill-pair-${{ github.sha }}
-          path: ${{ runner.temp }}/skill-pair
-      - name: Verify the SDK wheel against the source build
-        env:
-          SDK_COMMIT: ${{ needs.skill-packages.outputs.sdk }}
-          TRACEAI_COMMIT: ${{ needs.skill-packages.outputs.traceai }}
-          PAIR_SHA256: ${{ needs.skill-packages.outputs.pair_sha256 }}
-        run: |
-          python3 -I e2e/stack/verify-skill-packages.py "$RUNNER_TEMP/skill-pair" "$PAIR_SHA256" \
-            "$(git rev-parse HEAD)" "$SDK_COMMIT" "$TRACEAI_COMMIT" --require-sums
       - name: Build the application and select its paired SDK wheel
         id: application
+        # An incompatible J6 wheel must not cancel F6 or campaign clients. J6
+        # consumers and skills-receipts still fail closed via application_result
+        # and application_sha256 when this step or its upload fails.
+        continue-on-error: true
         run: |
           dist="$RUNNER_TEMP/j6-wheels"
           mkdir "$dist"
@@ -739,7 +858,11 @@ jobs:
           uv pip install --python "$RUNNER_TEMP/app-preflight/bin/python" "$dist"/*.whl
           uv pip check --python "$RUNNER_TEMP/app-preflight/bin/python"
           echo "sha256=$(sha256sum "$dist"/ctxhub_support_application-*.whl | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
+      - name: Upload verified J6 application wheels
+        id: application-upload
+        if: steps.application.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
         with:
           name: skill-application-wheels-${{ github.sha }}
           path: ${{ runner.temp }}/j6-wheels/*.whl
@@ -791,14 +914,159 @@ jobs:
           compression-level: 0
           retention-days: 14
 
+  e2e-images:
+    # The images the heavy legs run, built once per run and handed to them as
+    # an artifact (.github/scripts/e2e_images.py). Every leg used to bake the
+    # same images itself: 208 to 370 s per leg in merge group 48216190195,
+    # because the layers this candidate's sources change miss the shared cache
+    # on every leg. A leg loads its images in about 80 to 120 s (handoff
+    # measurement run 48287690980). No pull request run: its legs read the
+    # shared cache, so their bake is about a minute.
+    # It builds as the legs do: read-only cache login, nothing pushed, no
+    # cache written. A failed entry only makes the legs build for themselves.
+    # This job holds the images every family loads (the services and both
+    # backend variants). The single shared frontend image has a job of its own
+    # below (e2e-images-frontend), which backend-only legs like
+    # error-feed-db-control do not wait for: a job's dependents wait for its
+    # slowest entry, and a frontend build takes two to four times as long.
+    name: E2E images (${{ matrix.image }})
+    needs: [changes, lock-wheels, queue-forks]
+    if: >-
+      ${{ !cancelled() && needs.changes.outputs.any == 'true'
+      && needs.lock-wheels.result == 'success'
+      && contains(fromJSON('["merge_group","push","schedule","workflow_dispatch"]'), github.event_name) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      # One image per entry, with the env and bake arguments of the legs that
+      # run it: the artifact's name hashes the resolved bake definition, so a
+      # leg only ever finds an image built with its own build args.
+      matrix:
+        include:
+          - { image: backend, target: backend }
+          - { image: backend-slim, target: backend, stack: standalone }
+          - { image: gateway, target: gateway }
+          - { image: fi-collector, target: fi-collector }
+          - { image: code-executor, target: code-executor }
+    env: &e2e_image_env
+      E2E_STACK: ${{ matrix.stack || 'distributed' }}
+    steps: &e2e_image_steps
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Reclaim runner disk
+        env:
+          RECLAIM_DELETE: background
+        run: scripts/reclaim-runner-disk.sh
+
+      - name: Pull pinned BuildKit image (mirror, then Docker Hub)
+        uses: ./.github/actions/pull-pinned-buildkit
+
+      - uses: docker/setup-buildx-action@v3
+        with:
+          # The runner is thrown away after this job and the builder holds
+          # the build cache: tearing it down took 50 to 57 s of every
+          # frontend job, which its dependents waited for after the artifact
+          # was up.
+          cleanup: false
+          driver-opts: |
+            image=localhost/fagi-buildkit:v0.35.1
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
+
+      - name: ghcr login for read-only cache imports
+        # The legs' login, under the same conditions (see the e2e job).
+        if: >-
+          (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+          || (github.event_name == 'merge_group' && needs.queue-forks.outputs.forks == 'false')
+          || github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        continue-on-error: ${{ github.event_name == 'merge_group' }}
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+          logout: false
+
+      - name: Place this run's verified lock wheels in the backend build context
+        # As in a Distributed leg; the slim build never has the wheel. The
+        # frontend jobs share these steps and skip it.
+        if: matrix.image == 'backend'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: e2e-lock-wheels
+          path: futureagi/docker/lock-wheels
+
+      - name: Build the image once and save it for the legs
+        id: save
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
+          BAKE_SET: ${{ matrix.set }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          mkdir -p -m 0700 "$DOCKER_CONFIG"
+          export BUILDX_CONFIG="$HOME/.docker/buildx"
+          read -ra args <<<"$BAKE_SET"
+          python3 -I .github/scripts/e2e_images.py save "$RUNNER_TEMP/e2e-images" "${args[@]}" "$TARGET"
+
+      - name: Delete the private registry config
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/ghcr-ro"
+
+      - name: Hand the image to the legs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ steps.save.outputs.name }}
+          path: ${{ steps.save.outputs.path }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+
+  e2e-images-frontend:
+    # The single shared frontend image that every E2E leg (ordinary, Skills and
+    # Error Feed) runs, in a job of its own so backend-only legs like
+    # error-feed-db-control do not wait for it (see e2e-images). Runtime
+    # container env (VITE_HOST_API, VITE_INSIGHTS_HUB, VITE_SKILL_TRACES)
+    # configures UI flags via frontend/docker-entrypoint.sh. The env and steps
+    # are e2e-images's.
+    name: E2E images (${{ matrix.image }})
+    needs: [changes, queue-forks]
+    if: >-
+      ${{ !cancelled() && needs.changes.outputs.any == 'true'
+      && contains(fromJSON('["merge_group","push","schedule","workflow_dispatch"]'), github.event_name) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: frontend, target: frontend }
+    env: *e2e_image_env
+    steps: *e2e_image_steps
+
   e2e:
     name: e2e (${{ matrix.stack }}, ${{ matrix.shard }}/${{ matrix.total }})
     # lock-wheels: the verified wheels the Distributed (standard) backend
     # build installs. A plan with a Distributed stack needs it: if it failed,
     # every leg is skipped and E2E Tests Pass fails closed. A Standalone-only
     # plan builds the slim variant, which installs no extras, so it never
-    # waits on it.
-    needs: [changes, lock-wheels]
+    # waits on it. queue-forks: whether a merge group may log in for the
+    # read-only layer cache (the login step); skipped outside merge groups.
+    # e2e-images and e2e-images-frontend: the images built once for the run
+    # (services/backends and the shared frontend).
+    needs: [changes, lock-wheels, queue-forks, e2e-images, e2e-images-frontend]
     if: >-
       ${{ !cancelled() && needs.changes.outputs.any == 'true'
       && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
@@ -846,11 +1114,12 @@ jobs:
       # touch agentcc-gateway/ would otherwise run them against a released
       # :latest that predates that behavior.
       BUILD_GATEWAY: "true"
-      # The shared bake step builds the frontend with the Insights hub
-      # (docker-bake.hcl), so its flows run in the ordinary legs. Hand-off links
-      # still open the Observe pages with the flag on, so existing flows keep
-      # their URLs. Production keeps the Dockerfile default (off). The bake
-      # reads e2e-cache.yml's frontend-insights-hub layer cache for this build.
+      # Passed at container start (docker-compose.e2e.yml,
+      # docker-compose.standalone-e2e.yml -> frontend/docker-entrypoint.sh) so
+      # the ordinary legs share the default frontend image and :frontend cache
+      # while running the Insights hub flows. Hand-off links still open the
+      # Observe pages with the flag on, so existing flows keep their URLs.
+      # Production keeps the default (off).
       VITE_INSIGHTS_HUB: "on"
       E2E_LAST_SHARD: ${{ matrix.shard == matrix.total }}
       E2E_QUARANTINE_TODAY: ${{ needs.changes.outputs.today }}
@@ -904,16 +1173,31 @@ jobs:
               mirrors = ["mirror.gcr.io"]
 
       - name: ghcr login for read-only cache imports
-        # Fork PRs and queue groups do not log in; they build cold if the
-        # cache package cannot be read anonymously.
+        # Fork PRs do not log in, and neither does a merge group unless the
+        # queue-forks job proved that no queued pull request comes from a
+        # fork (forks == 'false'; a fork, an error or no answer leaves it
+        # out). They build cold if the cache package cannot be read
+        # anonymously. The token is this job's (packages: read only) and
+        # expires with the job. It goes to a private Docker config under
+        # RUNNER_TEMP that the step after the bake deletes, pass or fail.
+        # The login is limited to same-repository candidates, the same
+        # scope as a same-repository pull request. Fork candidates never
+        # receive the token. On a merge group a failed login does not fail
+        # the job; the bake then builds cold.
         if: >-
           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+          || (github.event_name == 'merge_group' && needs.queue-forks.outputs.forks == 'false')
           || github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        uses: docker/login-action@v3
+        continue-on-error: ${{ github.event_name == 'merge_group' }}
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+          # The config is deleted after the bake: nothing to log out of.
+          logout: false
 
       - name: Place this run's verified lock wheels in the backend build context
         # Distributed only: the slim (Standalone) build installs no extras and,
@@ -980,19 +1264,50 @@ jobs:
             echo "$status" > /tmp/e2e-pull.status
           ' prefetch "${services[@]}" >> /tmp/e2e-pull.log 2>&1 &
 
+      - name: Download the images built once for this run
+        # The e2e-images job's artifacts, with this job's own artifact access
+        # (no extra permission). Skipped where that job did not run (pull
+        # requests). The next build step loads the ones this leg runs; a
+        # missing one only makes the leg bake its images itself.
+        if: needs.e2e-images.result == 'success' || needs.e2e-images.result == 'failure'
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: e2e-image-*
+          path: ${{ runner.temp }}/e2e-images
+
       # The backend, frontend and gateway images are always built from this
       # PR's code (see the env block above), in one parallel bake with the
       # registry layer cache (e2e/stack/docker-bake.hcl). The builds were
       # serial steps: 504 to 595 s per leg, the backend and frontend about
       # 220 s each.
+      # It reads the registry login (if any) from the private Docker config;
+      # BUILDX_CONFIG keeps buildx on the builder setup-buildx made in the
+      # default one. With no login the same empty config builds cold.
+      # Outside pull requests the e2e-images job has built each image once
+      # for the whole run; the leg loads those instead, and bakes only if any
+      # of them is missing or fails its checks (it logs one line saying why).
       - name: Build the stack images from PR code
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
+          E2E_IMAGES: ${{ needs.e2e-images.result }}
         run: |
+          mkdir -p -m 0700 "$DOCKER_CONFIG"
+          export BUILDX_CONFIG="$HOME/.docker/buildx"
           targets=(code-executor)
           if [ "$BUILD_BACKEND" = true ]; then targets+=(backend fi-collector); fi
           if [ "$BUILD_FRONTEND" = true ]; then targets+=(frontend); fi
           if [ "$BUILD_GATEWAY" = true ]; then targets+=(gateway); fi
           docker buildx bake -f e2e/stack/docker-bake.hcl --print "${targets[@]}"
-          docker buildx bake -f e2e/stack/docker-bake.hcl "${targets[@]}"
+          if ! python3 -I .github/scripts/e2e_images.py load "${targets[@]}"; then
+            docker buildx bake -f e2e/stack/docker-bake.hcl "${targets[@]}"
+          fi
+
+      - name: Delete the private registry config
+        # Right after the bake, pass or fail: the later steps run this
+        # candidate's harness and stack, and none of them can read the login.
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/ghcr-ro"
 
       - name: Add E2E-only fixtures and telemetry isolation to backend image
         if: env.BUILD_BACKEND == 'true'
@@ -1045,21 +1360,35 @@ jobs:
 
       - name: Restore Playwright browser cache
         id: pw-cache
+        # Keyed by the installed Playwright version, not e2e/yarn.lock: the
+        # browsers change only with it, and the same key then matches on dev,
+        # on main and in the merge queue. A merge group reads only its own ref's
+        # and the default branch's (main) caches, never dev's, so the save
+        # below also runs on main pushes and on the nightly run (main).
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ hashFiles('e2e/yarn.lock') }}
+          key: playwright-${{ runner.os }}-${{ hashFiles('e2e/node_modules/playwright-core/package.json') }}
 
       - name: Install Chromium
         working-directory: e2e
-        run: npx playwright install --with-deps chromium
+        # No --with-deps: the runner image already holds every library
+        # Chromium links against, and apt only added fonts and upgrades, at 8
+        # to 190 s a leg on the runner's mirror (queue run 48110357384). The
+        # OS packages are installed only when the browser does not start.
+        run: |
+          npx playwright install chromium
+          if ! node -e "require('@playwright/test').chromium.launch().then((browser) => browser.close())"; then
+            echo "::warning title=Chromium::The browser did not start without its OS packages; installing them with apt."
+            npx playwright install-deps chromium
+          fi
 
       - name: Save Playwright browser cache
-        if: github.event_name == 'push' && steps.pw-cache.outputs.cache-hit != 'true'
+        if: (github.event_name == 'push' || github.event_name == 'schedule') && steps.pw-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ hashFiles('e2e/yarn.lock') }}
+          key: playwright-${{ runner.os }}-${{ hashFiles('e2e/node_modules/playwright-core/package.json') }}
 
       - name: Flow catalog is current
         id: catalog
@@ -1116,6 +1445,8 @@ jobs:
         if: ${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].restore == true }}
         env:
           KEY: ${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].key }}
+          # The key the record was saved under, when it is an ancestor's.
+          DUMP_KEY: ${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].dump }}
           STACK: ${{ matrix.stack }}
           RESTORE: "true"
           ROLE: ${{ matrix.shard == 2 && 'zero' || 'restore' }}
@@ -1463,17 +1794,19 @@ jobs:
           if-no-files-found: error
 
       # The scratch control (futureagi/.ci/e2e-db-control.sh), on shard 3 of
-      # each stack, after its suite: on a dev push it saves or checks the
-      # dump; in any other run that restores the stack it checks the dump
-      # the legs restored. Not shard 1, which always gets the longest spec
-      # file, and not the last, which runs the once-per-stack steps. It runs
-      # when the suite failed too, and when this leg's own restore fell back:
-      # a wrong dump is one reason a suite fails. The step's environment
-      # holds no secret; the migrate runs with the stack's committed settings
-      # (e2e/stack/e2e.env, or standalone-e2e.env on Standalone).
+      # each stack, after its suite: on a dev push, or a fork-free dev merge
+      # group with no saved dump yet (proved by queue-forks from the landed dev
+      # tip), it saves or checks the dump; in any other run that restores the
+      # stack it checks the dump the legs restored. Not shard 1, which always
+      # gets the longest spec file, and not the last, which runs the
+      # once-per-stack steps. It runs when the suite failed too, and when this
+      # leg's own restore fell back: a wrong dump is one reason a suite fails.
+      # The step's environment holds no secret; the migrate runs with the
+      # stack's committed settings (e2e/stack/e2e.env, or standalone-e2e.env on
+      # Standalone).
       - name: Compare the saved database dump with a fresh migrate, and save one
         id: db-control
-        if: ${{ !cancelled() && steps.boot.outcome == 'success' && matrix.shard == 3 && (github.event_name == 'push' && github.ref == 'refs/heads/dev' || fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].restore == true) }}
+        if: ${{ !cancelled() && steps.boot.outcome == 'success' && matrix.shard == 3 && (github.event_name == 'push' && github.ref == 'refs/heads/dev' || fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].restore == true || (github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/dev' && needs.queue-forks.outputs.forks == 'false' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found != true)) }}
         # Two migrates from zero when there is no saved dump yet, one when
         # there is. Measured on dev pushes (1 Dec): 758 to 1085 s to save (9
         # legs), 509 s to compare. The limit below ends the script before
@@ -1481,20 +1814,25 @@ jobs:
         timeout-minutes: 30
         env:
           KEY: ${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].key }}
+          # The key the record was saved under, when it is an ancestor's.
+          DUMP_KEY: ${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].dump }}
           FOUND: ${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found == true }}
-          PRODUCE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
+          DEV_PUSH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
+          PRODUCE: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/dev' && needs.queue-forks.outputs.forks == 'false' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found != true) }}
           RECORD: ${{ runner.temp }}/e2e-db-record/${{ matrix.stack }}
           OUT: ${{ runner.temp }}/e2e-db-out
         # Exit 3 (the saved dump differs from a fresh migrate) fails every
         # run. Any other failure means the control could not run: red on a
-        # dev push, a warning on a pull request or queue entry.
+        # dev push, a warning on a pull request or queue entry. Red on every
+        # run whose legs restored an ancestor's dump (DUMP_KEY): no dev push
+        # ever compared that one with a fresh migrate.
         run: |
           status=0
           timeout 1700 bash futureagi/.ci/e2e-db-control.sh || status=$?
-          if [[ $status == 0 || $status == 3 || $PRODUCE == true ]]; then exit "$status"; fi
+          if [[ $status == 0 || $status == 3 || $DEV_PUSH == true || -n $DUMP_KEY ]]; then exit "$status"; fi
           echo "::warning title=E2E database dump::The check of the saved dump could not run (exit $status). This run's legs restored a dump that was not compared."
       - name: Save the database dump for later dev runs
-        if: ${{ !cancelled() && steps.db-control.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/dev' && matrix.shard == 3 }}
+        if: ${{ !cancelled() && steps.db-control.outcome == 'success' && matrix.shard == 3 && (github.event_name == 'push' && github.ref == 'refs/heads/dev' || (github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/dev' && needs.queue-forks.outputs.forks == 'false' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found != true)) }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           # Named by its migrate inputs. Public: the E2E image holds no
@@ -1572,7 +1910,16 @@ jobs:
   # incompatible topologies. Each cohort runs exactly its own cases
   # (scripts/skills-coverage.py) and uploads a receipt the gate reconciles.
   skills:
-    needs: [changes, lock-wheels, skill-packages, application-wheels]
+    # queue-forks: the cache login's fork answer, as for the ordinary legs.
+    needs:
+      [
+        changes,
+        lock-wheels,
+        skill-packages,
+        queue-forks,
+        e2e-images,
+        e2e-images-frontend,
+      ]
     # An incompatible J6 wheel must not cancel F6 or campaign clients. J6
     # consumers still require the real artifact and its independent digest.
     if: ${{ !cancelled() && needs.changes.outputs.any == 'true' && needs.skill-packages.result == 'success' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
@@ -1589,7 +1936,9 @@ jobs:
       # use. With four, the last wave started about 30 minutes in and set the
       # queue's E2E wall time. Pull-request runs use five: still two waves for
       # nine cohorts (four would make three), one job more than before.
-      max-parallel: ${{ github.event_name == 'merge_group' && 9 || 5 }}
+      # The E2E_SKILLS_MAX_PARALLEL repository variable (1 to 9) changes that
+      # five without a pull request; unset or any other value keeps five.
+      max-parallel: ${{ github.event_name == 'merge_group' && 9 || contains(fromJSON('["1","2","3","4","5","6","7","8","9"]'), vars.E2E_SKILLS_MAX_PARALLEL) && fromJSON(vars.E2E_SKILLS_MAX_PARALLEL) || 5 }}
       matrix:
         include:
           - { cohort: host, stack: distributed }
@@ -1604,7 +1953,9 @@ jobs:
           - { cohort: campaign-cold, stack: distributed }
           - { cohort: campaign-configured, stack: distributed }
     env:
-      # The shared bake step builds the frontend with the Skills trace UI (docker-bake.hcl).
+      # Passed at container start (docker-compose.e2e.yml,
+      # docker-compose.standalone-e2e.yml -> frontend/docker-entrypoint.sh) so
+      # the Skills cohorts share the default frontend image and :frontend cache.
       VITE_SKILL_TRACES: "on"
       SKILLS_COHORT: ${{ matrix.cohort }}
       E2E_SKILLS_CAMPAIGNS_ENABLED: ${{ startsWith(matrix.cohort, 'campaign-') && 'true' || 'false' }}
@@ -1613,7 +1964,7 @@ jobs:
       SDK_COMMIT: ${{ needs.skill-packages.outputs.sdk }}
       TRACEAI_COMMIT: ${{ needs.skill-packages.outputs.traceai }}
       SKILL_TRACE_PAIR_SHA256: ${{ needs.skill-packages.outputs.pair_sha256 }}
-      J6_APP_SHA256: ${{ needs.application-wheels.outputs.sha256 }}
+      J6_APP_SHA256: ${{ needs.skill-packages.outputs.application_sha256 }}
       E2E_STACK: ${{ matrix.stack }}
       BUILD_BACKEND: "true"
       BUILD_FRONTEND: "true"
@@ -1667,16 +2018,31 @@ jobs:
               mirrors = ["mirror.gcr.io"]
 
       - name: ghcr login for read-only cache imports
-        # Fork PRs and queue groups do not log in; they build cold if the
-        # cache package cannot be read anonymously.
+        # Fork PRs do not log in, and neither does a merge group unless the
+        # queue-forks job proved that no queued pull request comes from a
+        # fork (forks == 'false'; a fork, an error or no answer leaves it
+        # out). They build cold if the cache package cannot be read
+        # anonymously. The token is this job's (packages: read only) and
+        # expires with the job. It goes to a private Docker config under
+        # RUNNER_TEMP that the step after the bake deletes, pass or fail.
+        # The login is limited to same-repository candidates, the same
+        # scope as a same-repository pull request. Fork candidates never
+        # receive the token. On a merge group a failed login does not fail
+        # the job; the bake then builds cold.
         if: >-
           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+          || (github.event_name == 'merge_group' && needs.queue-forks.outputs.forks == 'false')
           || github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        uses: docker/login-action@v3
+        continue-on-error: ${{ github.event_name == 'merge_group' }}
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+          # The config is deleted after the bake: nothing to log out of.
+          logout: false
 
       - name: Place this run's verified lock wheels in the backend build context
         # Distributed only: the slim (Standalone) build installs no extras and,
@@ -1743,19 +2109,50 @@ jobs:
             echo "$status" > /tmp/e2e-pull.status
           ' prefetch "${services[@]}" >> /tmp/e2e-pull.log 2>&1 &
 
+      - name: Download the images built once for this run
+        # The e2e-images job's artifacts, with this job's own artifact access
+        # (no extra permission). Skipped where that job did not run (pull
+        # requests). The next build step loads the ones this leg runs; a
+        # missing one only makes the leg bake its images itself.
+        if: needs.e2e-images.result == 'success' || needs.e2e-images.result == 'failure'
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: e2e-image-*
+          path: ${{ runner.temp }}/e2e-images
+
       # The backend, frontend and gateway images are always built from this
       # PR's code (see the env block above), in one parallel bake with the
       # registry layer cache (e2e/stack/docker-bake.hcl). The builds were
       # serial steps: 504 to 595 s per leg, the backend and frontend about
       # 220 s each.
+      # It reads the registry login (if any) from the private Docker config;
+      # BUILDX_CONFIG keeps buildx on the builder setup-buildx made in the
+      # default one. With no login the same empty config builds cold.
+      # Outside pull requests the e2e-images job has built each image once
+      # for the whole run; the leg loads those instead, and bakes only if any
+      # of them is missing or fails its checks (it logs one line saying why).
       - name: Build the stack images from PR code
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
+          E2E_IMAGES: ${{ needs.e2e-images.result }}
         run: |
+          mkdir -p -m 0700 "$DOCKER_CONFIG"
+          export BUILDX_CONFIG="$HOME/.docker/buildx"
           targets=(code-executor)
           if [ "$BUILD_BACKEND" = true ]; then targets+=(backend fi-collector); fi
           if [ "$BUILD_FRONTEND" = true ]; then targets+=(frontend); fi
           if [ "$BUILD_GATEWAY" = true ]; then targets+=(gateway); fi
           docker buildx bake -f e2e/stack/docker-bake.hcl --print "${targets[@]}"
-          docker buildx bake -f e2e/stack/docker-bake.hcl "${targets[@]}"
+          if ! python3 -I .github/scripts/e2e_images.py load "${targets[@]}"; then
+            docker buildx bake -f e2e/stack/docker-bake.hcl "${targets[@]}"
+          fi
+
+      - name: Delete the private registry config
+        # Right after the bake, pass or fail: the later steps run this
+        # candidate's harness and stack, and none of them can read the login.
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/ghcr-ro"
 
       - name: Add E2E-only fixtures and telemetry isolation to backend image
         if: env.BUILD_BACKEND == 'true'
@@ -1808,14 +2205,21 @@ jobs:
 
       - name: Restore Playwright browser cache
         id: pw-cache
+        # Keyed as in the e2e job, which saves it.
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ hashFiles('e2e/yarn.lock') }}
+          key: playwright-${{ runner.os }}-${{ hashFiles('e2e/node_modules/playwright-core/package.json') }}
 
       - name: Install Chromium
         working-directory: e2e
-        run: npx playwright install --with-deps chromium
+        # As in the e2e job: apt only when the browser does not start.
+        run: |
+          npx playwright install chromium
+          if ! node -e "require('@playwright/test').chromium.launch().then((browser) => browser.close())"; then
+            echo "::warning title=Chromium::The browser did not start without its OS packages; installing them with apt."
+            npx playwright install-deps chromium
+          fi
 
       - uses: actions/setup-python@v5
         if: matrix.cohort != 'campaign-executor'
@@ -1856,10 +2260,11 @@ jobs:
       # The saved database (futureagi/.ci/e2e_db.py), as on the ordinary legs:
       # restored here before the boot when this run restores the stack. The
       # run's e2e shard 2 still boots from zero and its shard 3 still checks
-      # the dump, so every cohort here restores. Not the native cohort, whose
-      # driver boots its own stack, nor the JavaScript executor's leg.
+      # the dump, so every cohort here restores (including native, whose driver
+      # boots on the same futureagi-e2e-standalone Postgres volume). Not the
+      # JavaScript executor's leg.
       - name: Download the saved database dump
-        if: ${{ matrix.cohort != 'campaign-executor' && matrix.cohort != 'native' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found == true }}
+        if: ${{ matrix.cohort != 'campaign-executor' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found == true }}
         # A missing copy makes the restore fall back; it never fails the leg.
         continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -1875,9 +2280,11 @@ jobs:
         # is left after that (exit 5): its boot would run on the database
         # that was refused. The e2e job's count of each leg's result reads
         # the ordinary legs alone, so no result is uploaded from here.
-        if: ${{ matrix.cohort != 'campaign-executor' && matrix.cohort != 'native' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].restore == true }}
+        if: ${{ matrix.cohort != 'campaign-executor' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].restore == true }}
         env:
           KEY: ${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].key }}
+          # The key the record was saved under, when it is an ancestor's.
+          DUMP_KEY: ${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].dump }}
           STACK: ${{ matrix.stack }}
           RESTORE: "true"
           ROLE: restore
@@ -1987,7 +2394,8 @@ jobs:
 
   # The JavaScript executor needs no package pin, so it does not wait for the pair.
   campaign-executor:
-    needs: [changes, lock-wheels]
+    # queue-forks: the cache login's fork answer, as for the ordinary legs.
+    needs: [changes, lock-wheels, queue-forks, e2e-images, e2e-images-frontend]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.lock-wheels.result == 'success' && needs.changes.outputs.any == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     name: skills (${{ matrix.cohort }})
     runs-on: ubuntu-latest
@@ -2000,7 +2408,9 @@ jobs:
         include:
           - { cohort: campaign-executor, stack: distributed }
     env:
-      # The shared bake step builds the frontend with the Skills trace UI (docker-bake.hcl).
+      # Passed at container start (docker-compose.e2e.yml,
+      # docker-compose.standalone-e2e.yml -> frontend/docker-entrypoint.sh) so
+      # the Skills cohorts share the default frontend image and :frontend cache.
       VITE_SKILL_TRACES: "on"
       SKILLS_COHORT: ${{ matrix.cohort }}
       E2E_SKILLS_CAMPAIGNS_ENABLED: "true"
@@ -2059,16 +2469,31 @@ jobs:
               mirrors = ["mirror.gcr.io"]
 
       - name: ghcr login for read-only cache imports
-        # Fork PRs and queue groups do not log in; they build cold if the
-        # cache package cannot be read anonymously.
+        # Fork PRs do not log in, and neither does a merge group unless the
+        # queue-forks job proved that no queued pull request comes from a
+        # fork (forks == 'false'; a fork, an error or no answer leaves it
+        # out). They build cold if the cache package cannot be read
+        # anonymously. The token is this job's (packages: read only) and
+        # expires with the job. It goes to a private Docker config under
+        # RUNNER_TEMP that the step after the bake deletes, pass or fail.
+        # The login is limited to same-repository candidates, the same
+        # scope as a same-repository pull request. Fork candidates never
+        # receive the token. On a merge group a failed login does not fail
+        # the job; the bake then builds cold.
         if: >-
           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+          || (github.event_name == 'merge_group' && needs.queue-forks.outputs.forks == 'false')
           || github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        uses: docker/login-action@v3
+        continue-on-error: ${{ github.event_name == 'merge_group' }}
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+          # The config is deleted after the bake: nothing to log out of.
+          logout: false
 
       - name: Place this run's verified lock wheels in the backend build context
         # Distributed only: the slim (Standalone) build installs no extras and,
@@ -2135,19 +2560,50 @@ jobs:
             echo "$status" > /tmp/e2e-pull.status
           ' prefetch "${services[@]}" >> /tmp/e2e-pull.log 2>&1 &
 
+      - name: Download the images built once for this run
+        # The e2e-images job's artifacts, with this job's own artifact access
+        # (no extra permission). Skipped where that job did not run (pull
+        # requests). The next build step loads the ones this leg runs; a
+        # missing one only makes the leg bake its images itself.
+        if: needs.e2e-images.result == 'success' || needs.e2e-images.result == 'failure'
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: e2e-image-*
+          path: ${{ runner.temp }}/e2e-images
+
       # The backend, frontend and gateway images are always built from this
       # PR's code (see the env block above), in one parallel bake with the
       # registry layer cache (e2e/stack/docker-bake.hcl). The builds were
       # serial steps: 504 to 595 s per leg, the backend and frontend about
       # 220 s each.
+      # It reads the registry login (if any) from the private Docker config;
+      # BUILDX_CONFIG keeps buildx on the builder setup-buildx made in the
+      # default one. With no login the same empty config builds cold.
+      # Outside pull requests the e2e-images job has built each image once
+      # for the whole run; the leg loads those instead, and bakes only if any
+      # of them is missing or fails its checks (it logs one line saying why).
       - name: Build the stack images from PR code
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
+          E2E_IMAGES: ${{ needs.e2e-images.result }}
         run: |
+          mkdir -p -m 0700 "$DOCKER_CONFIG"
+          export BUILDX_CONFIG="$HOME/.docker/buildx"
           targets=(code-executor)
           if [ "$BUILD_BACKEND" = true ]; then targets+=(backend fi-collector); fi
           if [ "$BUILD_FRONTEND" = true ]; then targets+=(frontend); fi
           if [ "$BUILD_GATEWAY" = true ]; then targets+=(gateway); fi
           docker buildx bake -f e2e/stack/docker-bake.hcl --print "${targets[@]}"
-          docker buildx bake -f e2e/stack/docker-bake.hcl "${targets[@]}"
+          if ! python3 -I .github/scripts/e2e_images.py load "${targets[@]}"; then
+            docker buildx bake -f e2e/stack/docker-bake.hcl "${targets[@]}"
+          fi
+
+      - name: Delete the private registry config
+        # Right after the bake, pass or fail: the later steps run this
+        # candidate's harness and stack, and none of them can read the login.
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/ghcr-ro"
 
       - name: Add E2E-only fixtures and telemetry isolation to backend image
         if: env.BUILD_BACKEND == 'true'
@@ -2200,14 +2656,21 @@ jobs:
 
       - name: Restore Playwright browser cache
         id: pw-cache
+        # Keyed as in the e2e job, which saves it.
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ hashFiles('e2e/yarn.lock') }}
+          key: playwright-${{ runner.os }}-${{ hashFiles('e2e/node_modules/playwright-core/package.json') }}
 
       - name: Install Chromium
         working-directory: e2e
-        run: npx playwright install --with-deps chromium
+        # As in the e2e job: apt only when the browser does not start.
+        run: |
+          npx playwright install chromium
+          if ! node -e "require('@playwright/test').chromium.launch().then((browser) => browser.close())"; then
+            echo "::warning title=Chromium::The browser did not start without its OS packages; installing them with apt."
+            npx playwright install-deps chromium
+          fi
 
       - uses: actions/setup-python@v5
         if: matrix.cohort != 'campaign-executor'
@@ -2248,10 +2711,11 @@ jobs:
       # The saved database (futureagi/.ci/e2e_db.py), as on the ordinary legs:
       # restored here before the boot when this run restores the stack. The
       # run's e2e shard 2 still boots from zero and its shard 3 still checks
-      # the dump, so every cohort here restores. Not the native cohort, whose
-      # driver boots its own stack, nor the JavaScript executor's leg.
+      # the dump, so every cohort here restores (including native, whose driver
+      # boots on the same futureagi-e2e-standalone Postgres volume). Not the
+      # JavaScript executor's leg.
       - name: Download the saved database dump
-        if: ${{ matrix.cohort != 'campaign-executor' && matrix.cohort != 'native' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found == true }}
+        if: ${{ matrix.cohort != 'campaign-executor' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found == true }}
         # A missing copy makes the restore fall back; it never fails the leg.
         continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -2267,9 +2731,11 @@ jobs:
         # is left after that (exit 5): its boot would run on the database
         # that was refused. The e2e job's count of each leg's result reads
         # the ordinary legs alone, so no result is uploaded from here.
-        if: ${{ matrix.cohort != 'campaign-executor' && matrix.cohort != 'native' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].restore == true }}
+        if: ${{ matrix.cohort != 'campaign-executor' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].restore == true }}
         env:
           KEY: ${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].key }}
+          # The key the record was saved under, when it is an ancestor's.
+          DUMP_KEY: ${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].dump }}
           STACK: ${{ matrix.stack }}
           RESTORE: "true"
           ROLE: restore
@@ -2378,11 +2844,11 @@ jobs:
           fi
 
   skills-journeys:
-    needs: [changes, skill-packages, application-wheels]
+    needs: [changes, skill-packages]
     # Its needs read queue-pool, which is usually skipped: name their results.
     if: >-
       ${{ !cancelled() && needs.changes.result == 'success' && needs.skill-packages.result == 'success'
-      && needs.application-wheels.result == 'success'
+      && needs.skill-packages.outputs.application_result == 'success'
       && needs.changes.outputs.any == 'true' && needs.changes.outputs.journeys != '[]' &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
       && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
@@ -2393,7 +2859,7 @@ jobs:
       sdk: ${{ needs.skill-packages.outputs.sdk }}
       traceai: ${{ needs.skill-packages.outputs.traceai }}
       pair_sha256: ${{ needs.skill-packages.outputs.pair_sha256 }}
-      application_sha256: ${{ needs.application-wheels.outputs.sha256 }}
+      application_sha256: ${{ needs.skill-packages.outputs.application_sha256 }}
       journeys: ${{ needs.changes.outputs.journeys }}
 
   # One verdict for every Skills job: each passed (the registered journeys only
@@ -2405,7 +2871,6 @@ jobs:
       [
         changes,
         skill-packages,
-        application-wheels,
         skills,
         campaign-executor,
         skills-journeys,
@@ -2419,7 +2884,7 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: |
-          jq -e '([."skill-packages".result, ."application-wheels".result, .skills.result, ."campaign-executor".result] | all(. == "success")) and
+          jq -e '([."skill-packages".result, ."skill-packages".outputs.application_result, .skills.result, ."campaign-executor".result] | all(. == "success")) and
             (if .changes.outputs.journeys == "[]" then ."skills-journeys".result == "skipped" else ."skills-journeys".result == "success" end)' <<< "$NEEDS"
       - uses: actions/checkout@v4
         with:
@@ -2445,7 +2910,7 @@ jobs:
         env:
           SDK_COMMIT: ${{ needs.skill-packages.outputs.sdk }}
           TRACEAI_COMMIT: ${{ needs.skill-packages.outputs.traceai }}
-          APP_SHA: ${{ needs.application-wheels.outputs.sha256 }}
+          APP_SHA: ${{ needs.skill-packages.outputs.application_sha256 }}
           PAIR_SHA: ${{ needs.skill-packages.outputs.pair_sha256 }}
           SDK_SHA: ${{ needs.skill-packages.outputs.sdk_sha256 }}
           JOURNEYS: ${{ needs.changes.outputs.journeys }}
@@ -2457,7 +2922,8 @@ jobs:
 
   error-feed:
     name: Error Feed E2E (${{ matrix.leg }}/3)
-    needs: [changes, lock-wheels]
+    # queue-forks: the cache login's fork answer, as for the ordinary legs.
+    needs: [changes, lock-wheels, queue-forks, e2e-images, e2e-images-frontend]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.lock-wheels.result == 'success' && needs.changes.outputs.error_feed_needed == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-latest
     # Stays inside the merge queue's 240-minute check timeout: at most 45 minutes of setup,
@@ -2505,30 +2971,71 @@ jobs:
             [registry."docker.io"]
               mirrors = ["mirror.gcr.io"]
       - name: ghcr login for read-only cache imports
+        # As in the ordinary legs: fork PRs never log in, a merge group only
+        # on the queue-forks proof (forks == 'false'), and the read-only
+        # token goes to a private Docker config deleted right after the bake.
+        # A merge group whose login fails builds cold instead of failing.
         if: >-
           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+          || (github.event_name == 'merge_group' && needs.queue-forks.outputs.forks == 'false')
           || github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        continue-on-error: ${{ github.event_name == 'merge_group' }}
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
+          # The config is deleted after the bake: nothing to log out of.
+          logout: false
       - name: Place this run's verified lock wheels in the backend build context
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: e2e-lock-wheels
           path: futureagi/docker/lock-wheels
+      - name: Download the images built once for this run
+        # The e2e-images job's artifacts, with this job's own artifact access
+        # (no extra permission). Skipped where that job did not run (pull
+        # requests). The next build step loads the ones this leg runs; a
+        # missing one only makes the leg bake its images itself.
+        if: needs.e2e-images.result == 'success' || needs.e2e-images.result == 'failure'
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: e2e-image-*
+          path: ${{ runner.temp }}/e2e-images
       - name: Build the five profile images from the tested commit
         # Use the standard backend as built: this profile mounts its fixtures.
+        # docker-bake.hcl gives every stack but Standalone the Dockerfile's
+        # default variant (standard), the one the Distributed legs load too.
+        # The registry login (if any) is in the private Docker config;
+        # BUILDX_CONFIG keeps buildx on the builder setup-buildx made.
+        # The images come from the e2e-images job when it handed them all over
+        # (as in the ordinary legs); otherwise the leg bakes them.
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
+          E2E_IMAGES: ${{ needs.e2e-images.result }}
         run: |
+          mkdir -p -m 0700 "$DOCKER_CONFIG"
+          export BUILDX_CONFIG="$HOME/.docker/buildx"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          docker buildx bake -f e2e/stack/docker-bake.hcl --set backend.args.IMAGE_VARIANT=standard \
-            --set frontend.args.VITE_HOST_API=http://localhost:28113 default
+          # VITE_HOST_API comes from e2e/stack/error-feed-e2e.env at container
+          # start (docker-entrypoint.sh), so this job shares the default
+          # frontend image and :frontend layer cache.
+          if ! python3 -I .github/scripts/e2e_images.py load default; then
+            docker buildx bake -f e2e/stack/docker-bake.hcl default
+          fi
           docker buildx prune -af
           for var in FUTURE_AGI_VERSION FRONTEND_VERSION FI_COLLECTOR_VERSION E2E_FI_COLLECTOR_VERSION \
               AGENTCC_GATEWAY_VERSION CODE_EXECUTOR_VERSION E2E_GOOGLE_IMAGE_TAG; do
             echo "$var=$IMAGE_TAG" >> "$GITHUB_ENV"
           done
+      - name: Delete the private registry config
+        # Right after the bake, pass or fail: the later steps run this
+        # candidate's harness and stack, and none of them can read the login.
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/ghcr-ro"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22.18"
@@ -2543,10 +3050,16 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ hashFiles('e2e/yarn.lock') }}
+          key: playwright-${{ runner.os }}-${{ hashFiles('e2e/node_modules/playwright-core/package.json') }}
       - name: Install Chromium
         working-directory: e2e
-        run: npx playwright install --with-deps chromium
+        # As in the e2e job: apt only when the browser does not start.
+        run: |
+          npx playwright install chromium
+          if ! node -e "require('@playwright/test').chromium.launch().then((browser) => browser.close())"; then
+            echo "::warning title=Chromium::The browser did not start without its OS packages; installing them with apt."
+            npx playwright install-deps chromium
+          fi
       - name: Generate a one-day profile licence with the backend's locked dependencies
         run: |
           umask 077
@@ -2573,11 +3086,50 @@ jobs:
           for service in "${services[@]}"; do
             bash .github/scripts/registry-retry.sh "Vendor prefetch for $service" bin/e2e compose pull --policy missing "$service"
           done
+      # The saved Distributed dump (futureagi/.ci/e2e_db.py CONSUMERS), when
+      # E2E_DB_REUSE names error-feed: restored into this stack's Postgres
+      # before the boot, whose migrate then applies what the licence adds
+      # (ee.falcon_ai). Every leg restores; the db control job compares that
+      # with a fresh entitled migrate and gates the run. A restore that fails
+      # takes the stack down and the boot migrates from zero.
+      - name: Download the saved database dump
+        if: ${{ fromJSON(needs.changes.outputs.db || '{}')['error-feed'].restore == true }}
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.changes.outputs.db_artifact }}
+          path: ${{ runner.temp }}/e2e-db-record
+      - name: Restore the saved database dump
+        if: ${{ fromJSON(needs.changes.outputs.db || '{}')['error-feed'].restore == true }}
+        env: &error-feed-db-env
+          KEY: ${{ fromJSON(needs.changes.outputs.db || '{}')['error-feed'].key }}
+          DUMP_KEY: ${{ fromJSON(needs.changes.outputs.db || '{}')['error-feed'].dump }}
+          STACK: error-feed
+          RESTORE: "true"
+          ROLE: restore
+          RECORD: ${{ runner.temp }}/e2e-db-record/distributed
+          RESULT: ${{ runner.temp }}/e2e-db-result
+        run: |
+          status=0
+          timeout 600 bash futureagi/.ci/e2e-db-restore.sh || status=$?
+          if [[ $status != 0 && $status != 5 ]]; then
+            status=0
+            bash futureagi/.ci/e2e-db-restore.sh undo "the restore step stopped" || status=$?
+          fi
+          exit "$status"
       - name: Boot the entitled stack and verify its images and one-shot services
+        env: *error-feed-db-env
         run: |
           command -v rg >/dev/null || sudo apt-get install -y --no-install-recommends ripgrep
           bin/e2e image-plan "$IMAGE_TAG" > "$ERROR_FEED_DIR/images"
-          bin/e2e up
+          if ! bin/e2e up; then
+            # On a restored dump the boot's migrate applies ee.falcon_ai's
+            # migrations. If that boot fails, take the stack down with its
+            # volumes and boot once more from zero, as a leg with no dump does.
+            [[ $(head -n 1 "$RESULT" 2> /dev/null) == restored ]] || exit 1
+            bash futureagi/.ci/e2e-db-restore.sh undo "the boot on the restored dump failed"
+            bin/e2e up
+          fi
           bin/e2e verify-images "$ERROR_FEED_DIR/images" "$IMAGE_TAG"
           for job in postgres-schema-bootstrap clickhouse-native-bootstrap peerdb-init clickhouse-cdc-bootstrap \
               sql-workbench-bootstrap metrics-schema-bootstrap error-feed-feature-bootstrap; do
@@ -2626,6 +3178,143 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  error-feed-db-control:
+    # In a run whose Error Feed legs restore the saved Distributed dump: the
+    # same dump, restored and migrated forward by the entitled stack's own
+    # migrate, against a fresh entitled migrate (futureagi/.ci/e2e-db-control.sh),
+    # schema and every row, the skills ee.falcon_ai seeds included. Any
+    # difference or failure fails this job, and E2E Tests Pass with it. A job
+    # of its own, with no suite: on one of the three legs its fresh migrate
+    # (about 12 minutes) would make that leg the slowest of the run. One more
+    # runner per such run, about 25 minutes, beside the legs.
+    name: Error Feed E2E (db control)
+    # queue-forks: the cache login's fork answer, as for the Error Feed legs.
+    needs: [changes, lock-wheels, queue-forks, e2e-images]
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.lock-wheels.result == 'success' && needs.changes.outputs.error_feed_needed == 'true' && fromJSON(needs.changes.outputs.db || '{}')['error-feed'].restore == true && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: read
+    env:
+      E2E_STACK: error-feed
+      IMAGE_TAG: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Reclaim runner disk
+        env:
+          RECLAIM_DELETE: background
+        run: scripts/reclaim-runner-disk.sh
+      - name: Pull pinned BuildKit image (mirror, then Docker Hub)
+        uses: ./.github/actions/pull-pinned-buildkit
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+        with:
+          driver-opts: |
+            image=localhost/fagi-buildkit:v0.35.1
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
+      - name: ghcr login for read-only cache imports
+        # As in the Error Feed legs: fork PRs never log in, a merge group only
+        # on the queue-forks proof (forks == 'false'), and the read-only
+        # token goes to a private Docker config deleted right after the bake.
+        # A merge group whose login fails builds cold instead of failing.
+        if: >-
+          (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+          || (github.event_name == 'merge_group' && needs.queue-forks.outputs.forks == 'false')
+          || github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        continue-on-error: ${{ github.event_name == 'merge_group' }}
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+          # The config is deleted after the bake: nothing to log out of.
+          logout: false
+      - name: Place this run's verified lock wheels in the backend build context
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: e2e-lock-wheels
+          path: futureagi/docker/lock-wheels
+      - name: Download the images built once for this run
+        # The e2e-images job's artifacts, with this job's own artifact access
+        # (no extra permission). Skipped where that job did not run (pull
+        # requests). The next build step loads the ones this leg runs; a
+        # missing one only makes the leg bake its images itself.
+        if: needs.e2e-images.result == 'success' || needs.e2e-images.result == 'failure'
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: e2e-image-*
+          path: ${{ runner.temp }}/e2e-images
+      - name: Build the backend image the Error Feed legs run
+        # The legs' build, backend only: the migrate needs no other image.
+        # The registry login (if any) is in the private Docker config;
+        # BUILDX_CONFIG keeps buildx on the builder setup-buildx made.
+        # Loaded from the e2e-images job when it handed it over, as in the legs.
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
+          E2E_IMAGES: ${{ needs.e2e-images.result }}
+        run: |
+          mkdir -p -m 0700 "$DOCKER_CONFIG"
+          export BUILDX_CONFIG="$HOME/.docker/buildx"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          if ! python3 -I .github/scripts/e2e_images.py load backend; then
+            docker buildx bake -f e2e/stack/docker-bake.hcl backend
+          fi
+          docker buildx prune -af
+          echo "FUTURE_AGI_VERSION=$IMAGE_TAG" >> "$GITHUB_ENV"
+      - name: Delete the private registry config
+        # Right after the bake, pass or fail: the later steps run this
+        # candidate's stack, and none of them can read the login.
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/ghcr-ro"
+      - name: Generate a one-day profile licence with the backend's locked dependencies
+        run: |
+          umask 077
+          private=$(mktemp -d /tmp/error-feed.XXXXXXXX)
+          echo "ERROR_FEED_DIR=$private" >> "$GITHUB_ENV"
+          echo "TH8613_LICENSE_ENV=$private/license.env" >> "$GITHUB_ENV"
+          docker run --rm --network none --user "$(id -u):$(id -g)" --entrypoint python \
+            -v "$GITHUB_WORKSPACE:/src:ro" -v "$private:$private" "futureagi/future-agi:$IMAGE_TAG" \
+            -I /src/e2e/scripts/create-error-feed-license.py --output "$private/license.env"
+      - name: Download the saved database dump
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.changes.outputs.db_artifact }}
+          path: ${{ runner.temp }}/e2e-db-record
+      - name: Start what the entitled migrate reaches
+        # Postgres, and what migrations reach outside it: Redis (usage 0023),
+        # ClickHouse (tracer 0078) and Temporal (tracer 0093).
+        run: |
+          command -v rg >/dev/null || sudo apt-get install -y --no-install-recommends ripgrep
+          for service in postgres redis clickhouse temporal; do
+            bash .github/scripts/registry-retry.sh "Vendor prefetch for $service" bin/e2e compose pull --policy missing "$service"
+          done
+          bin/e2e compose up -d --wait postgres redis clickhouse temporal
+      - name: Compare the restored and forward-migrated dump with a fresh entitled migrate
+        timeout-minutes: 35
+        env:
+          KEY: ${{ fromJSON(needs.changes.outputs.db || '{}')['error-feed'].key }}
+          DUMP_KEY: ${{ fromJSON(needs.changes.outputs.db || '{}')['error-feed'].dump }}
+          FOUND: "true"
+          PRODUCE: "false"
+          RECORD: ${{ runner.temp }}/e2e-db-record/distributed
+          OUT: ${{ runner.temp }}/e2e-db-out
+        run: timeout 2000 bash futureagi/.ci/e2e-db-control.sh
+      - name: Remove the stack, volumes and private files
+        if: always() && env.ERROR_FEED_DIR != ''
+        run: |
+          down=0
+          if [[ -s "$TH8613_LICENSE_ENV" ]]; then bin/e2e down --volumes --remove-orphans || down=$?; fi
+          rm -rf -- "${ERROR_FEED_DIR:?}"
+          exit "$down"
+
   report:
     # One report for all shards of a stack, and the proof that sharding dropped
     # nothing: every test an unsharded listing names must have exactly one
@@ -2662,6 +3351,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          sparse-checkout: e2e
 
       - uses: actions/setup-node@v4
         with:
@@ -2673,23 +3363,30 @@ jobs:
         run: yarn install --frozen-lockfile
 
       - name: Download verified shard and once-per-stack receipts
-        # A hang fails here, not on the job timeout (arithmetic above).
+        # Overlaps the independent unsharded suite listing (CPU/disk, writes
+        # listed-suite.json) with concurrent receipt downloads and report merge
+        # (network + all-blob-reports/ + merged-report.json). Every exit code
+        # fails closed. A hang fails here, not on the job timeout (arithmetic above).
         timeout-minutes: 13
         env:
           GH_TOKEN: ${{ github.token }}
           SHARD_TOTAL: ${{ fromJSON(needs.changes.outputs.shard_totals)[matrix.stack] }}
-        run: node scripts/shard-report.mjs receipts
-
-      - name: Merge the shards into one report
-        env:
-          PLAYWRIGHT_JSON_OUTPUT_NAME: merged-report.json
-          PLAYWRIGHT_HTML_OPEN: never
-        run: npx playwright merge-reports --reporter html,json all-blob-reports
-
-      - name: List the unsharded suite
-        env:
-          PLAYWRIGHT_JSON_OUTPUT_NAME: listed-suite.json
-        run: npx playwright test --list --reporter json > /dev/null
+        run: |
+          PLAYWRIGHT_JSON_OUTPUT_NAME=listed-suite.json \
+            npx playwright test --list --reporter json > /dev/null &
+          list_pid=$!
+          rc_receipts=0
+          node scripts/shard-report.mjs receipts || rc_receipts=$?
+          rc_merge=0
+          if (( rc_receipts == 0 )); then
+            PLAYWRIGHT_JSON_OUTPUT_NAME=merged-report.json PLAYWRIGHT_HTML_OPEN=never \
+              npx playwright merge-reports --reporter html,json all-blob-reports || rc_merge=$?
+          fi
+          rc_list=0
+          wait "$list_pid" || rc_list=$?
+          (( rc_receipts == 0 )) || exit "$rc_receipts"
+          (( rc_merge == 0 )) || exit "$rc_merge"
+          (( rc_list == 0 )) || exit "$rc_list"
 
       - name: The shards ran every test exactly once
         # Only tests independently listed to pass but skipped at runtime are phased.
@@ -2772,7 +3469,16 @@ jobs:
 
   e2e-tests:
     name: E2E Tests Pass
-    needs: [changes, e2e, report, skills-receipts, error-feed, queue-pool]
+    needs:
+      [
+        changes,
+        e2e,
+        report,
+        skills-receipts,
+        error-feed,
+        error-feed-db-control,
+        queue-pool,
+      ]
     # Never skipped, a draft's run included: a skipped required check counts
     # as passing for every pull request on this head commit. On a draft the
     # suites skipped, so the last step fails the gate.
@@ -2798,7 +3504,11 @@ jobs:
           if [ "$E2E_NEEDED" = true ] && [ "$E2E" = success ] && [ "$REPORT" = success ]; then
             echo "Every shard passed and the report job proved they ran the whole suite."
           elif [ "$E2E_NEEDED" = false ] && [ "$E2E" = skipped ] && [ "$REPORT" = skipped ]; then
-            echo "No path that the E2E suite covers changed, so it was not needed."
+            if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$GITHUB_BASE_REF" = dev ]; then
+              echo "::notice title=E2E::Not run on this pull request: the merge queue runs E2E for every entry before it lands on dev (or no covered path changed)."
+            else
+              echo "No path that the E2E suite covers changed, so it was not needed."
+            fi
           else
             echo "::error::E2E did not pass (e2e: $E2E, report: $REPORT, e2e needed: ${E2E_NEEDED:-<none>})."
             exit 1
@@ -2823,10 +3533,18 @@ jobs:
         env:
           NEEDED: ${{ needs.changes.outputs.error_feed_needed }}
           ERROR_FEED: ${{ needs.error-feed.result }}
+          RESTORED: ${{ needs.changes.outputs.error_feed_needed == 'true' && fromJSON(needs.changes.outputs.db || '{}')['error-feed'].restore == true }}
+          CONTROL: ${{ needs.error-feed-db-control.result }}
         run: |
           case "$NEEDED/$ERROR_FEED" in
             true/success|false/skipped) echo "Error Feed: $NEEDED/$ERROR_FEED" ;;
             *) echo "::error::Unexpected Error Feed result: ${NEEDED:-<none>}/$ERROR_FEED"; exit 1 ;;
+          esac
+          # Legs that restored the saved Distributed dump pass only with a
+          # control that found it equal to a fresh entitled migrate.
+          case "$RESTORED/$CONTROL" in
+            true/success|false/skipped) echo "Error Feed database control: $RESTORED/$CONTROL" ;;
+            *) echo "::error::Unexpected Error Feed database control result: $RESTORED/$CONTROL"; exit 1 ;;
           esac
 
       - name: Fail while the pull request is a draft

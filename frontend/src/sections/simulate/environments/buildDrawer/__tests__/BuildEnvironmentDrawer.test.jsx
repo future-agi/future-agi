@@ -110,8 +110,8 @@ vi.mock("src/api/agents/connectedAgents", () => ({
   }),
 }));
 
-vi.mock("src/api/harness/releases", () => ({
-  HARNESS_RELEASES_KEY: ["harness-releases"],
+vi.mock("src/api/harness/releases", async (importOriginal) => ({
+  ...(await importOriginal()),
   useHarnessReleases: () => ({
     data: releasesState.data,
     isLoading: releasesState.isLoading,
@@ -445,9 +445,10 @@ describe("BuildEnvironmentDrawer catalog", () => {
     expect(row("Vapi")).toBeInTheDocument();
     expect(row("Retell AI")).toBeInTheDocument();
     expect(screen.queryByRole("listitem", { name: "ElevenLabs" })).toBeNull();
-    fireEvent.click(screen.getByRole("tab", { name: /Other ways 2/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /Other ways 3/ }));
     expect(row("LiveKit project")).toBeInTheDocument();
     expect(row("Phone number")).toBeInTheDocument();
+    expect(row("Remote CUA endpoint")).toBeInTheDocument();
     expect(
       screen.queryByRole("listitem", { name: "Agent endpoint" }),
     ).toBeNull();
@@ -476,7 +477,7 @@ describe("BuildEnvironmentDrawer catalog", () => {
   it("lists the published ready environments, each with its two ways in", () => {
     render();
     const card = screen.getByRole("listitem", { name: "Retail" });
-    expect(card).toHaveTextContent("100 scenarios · 1 tools");
+    expect(card).toHaveTextContent("100 tasks · Not locked");
     expect(
       within(card).getByRole("button", { name: "Use with my agent" }),
     ).toBeEnabled();
@@ -659,6 +660,94 @@ describe("BuildEnvironmentDrawer setup", () => {
       expect(chooseScannedAgent(way, ["support"], "support")).toBeEnabled();
     },
   );
+
+  it("allows a github build when two agents live in separate subfolders and sends source.subfolder", async () => {
+    preflightHarnessJob.mockResolvedValue({
+      ready_to_submit: true,
+      credentials: { scanned_files: 2, requirements: [], probe: [] },
+    });
+    const preflight = chooseScannedAgent("github", ["support", "billing"], "billing", {
+      agents: [
+        {
+          name: "support",
+          entry: "agents/support/agent.py",
+          subfolder: "agents/support",
+          envNames: [],
+        },
+        {
+          name: "billing",
+          entry: "agents/billing/agent.py",
+          subfolder: "agents/billing",
+          envNames: [],
+        },
+      ],
+    });
+    expect(preflight).toBeEnabled();
+    fireEvent.click(preflight);
+    await waitFor(() => expect(preflightHarnessJob).toHaveBeenCalledTimes(1));
+    expect(preflightHarnessJob).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: expect.objectContaining({
+          kind: "github",
+          repository: "acme/agent",
+          subfolder: "agents/billing",
+        }),
+        metadata: expect.objectContaining({
+          agent_entry: "agents/billing/agent.py",
+        }),
+      }),
+    );
+  });
+
+  it("blocks a github build when two agents share the same subfolder", () => {
+    const preflight = chooseScannedAgent("github", ["support", "billing"], "billing", {
+      agents: [
+        {
+          name: "support",
+          entry: "agents/shared/support.py",
+          subfolder: "agents/shared",
+          envNames: [],
+        },
+        {
+          name: "billing",
+          entry: "agents/shared/billing.py",
+          subfolder: "agents/shared",
+          envNames: [],
+        },
+      ],
+    });
+    expect(preflight).toBeDisabled();
+    expect(screen.getByText(/single agent/i)).toBeInTheDocument();
+  });
+
+  it.each(["upload", "github"])(
+    "goes back from a picked %s agent to the agents it found",
+    (way) => {
+      chooseScannedAgent(way, ["support", "billing"], "billing");
+      fireEvent.click(
+        screen.getByRole("button", { name: "Back to the agents we found" }),
+      );
+      expect(screen.getByTestId("found-agent-support")).toBeInTheDocument();
+      expect(screen.getByTestId("found-agent-billing")).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Run preflight" }),
+      ).not.toBeInTheDocument();
+    },
+  );
+
+  it("keeps the agents a way found when it is picked again", () => {
+    chooseScannedAgent("github", ["support"], "support");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Back to the agents we found" }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Back to build environment" }),
+    );
+    connect("GitHub");
+    expect(
+      JSON.parse(sessionStorage.getItem("environments.build.github.flow")),
+    ).toMatchObject({ scanId: "scan-1" });
+  });
 
   it.each([
     ["upload", "Connect the uploaded folder anyway"],

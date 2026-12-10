@@ -1,5 +1,6 @@
 export {
   initPostHog,
+  syncPostHogReplay,
   identifyPostHogUser,
   resetPostHogUser,
   trackPostHogEvent,

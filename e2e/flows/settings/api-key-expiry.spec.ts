@@ -15,9 +15,16 @@ const HEALTH = '/api/public/health';
 const PAGE = '/dashboard/keys';
 // e2e/README.md: first-paint budget, not a CDC wait.
 const UI_READY = 60_000;
-// Exceed the request client's 30s default timeout so queueing cannot turn the
-// seed into a past date before validation. The clock poll remains bounded.
-const KEY_LIFETIME = 60_000;
+// CreateSecretKeySerializer.validate_expires_at rejects only <= timezone.now().
+// 32s exceeds the 30s default request client timeout so queueing cannot turn
+// the seed into a past date, while still expiring before the admin near-expiry
+// boundary so it adds zero wall-clock waiting.
+const KEY_LIFETIME = 32_000;
+// Computed AFTER the Django admin change form loads, so only the _continue save
+// POST, its 302 redirect and change-form reload, the PG read, and the pre-expiry
+// collector check run inside this window.
+const NEAR_EXPIRY_OFFSET = 30_000;
+const SPAN_POLL = { timeout: POLL.SPAN_VISIBLE.timeout, intervals: [300, 500, 1000] };
 // CreateApiKey uses a local calendar end-of-day; make the independent expected instant explicit.
 test.use({ timezoneId: 'UTC' });
 
@@ -40,11 +47,11 @@ test('SET-E2E-003: optional-expiry keys stop access and remain distinguishable f
       'seed a short-lived key and a manually disabled key through the public key API',
       'open Keys and create a non-expiring key without touching the optional date',
       'create a future calendar-expiry key and see both saved expiries without reloading',
+      'warm collector authentication with non-expiring and far-future keys',
+      'while the short-lived key ages, save past and near-future expiries in Django admin and refuse previously cached access at each boundary',
       'authenticate non-expiring and future keys through headers and Basic auth',
       'after natural expiry, replay both auth paths and distinguish expired from disabled rejection',
-      'reload Keys and read the exact Expired and Disabled rows',
-      'warm collector authentication with non-expiring and far-future keys',
-      'save past and near-future expiries in Django admin and refuse previously cached access at each boundary',
+      'open Keys again and read the exact Expired and Disabled rows',
       'keep the unrelated non-expiring key usable and show the admin-edited keys as Expired',
     ],
     backendChecks: [
@@ -63,12 +70,12 @@ test('SET-E2E-003: optional-expiry keys stop access and remain distinguishable f
   // The public serializer rejects past dates. Seed a valid short TTL, which ages
   // naturally during the real UI journey; no fake clock, SQL writes or fixed sleep.
   const shortExpiry = new Date(Date.now() + KEY_LIFETIME).toISOString();
-  const expired = (await actor.api.post<Created>(CREATE, {
-    key_name: names.expired, expires_at: shortExpiry,
-  })).result;
-  const disabled = (await actor.api.post<Created>(CREATE, {
-    key_name: names.disabled,
-  })).result;
+  const [expiredResp, disabledResp] = await Promise.all([
+    actor.api.post<Created>(CREATE, { key_name: names.expired, expires_at: shortExpiry }),
+    actor.api.post<Created>(CREATE, { key_name: names.disabled }),
+  ]);
+  const expired = expiredResp.result;
+  const disabled = disabledResp.result;
   await actor.api.post(DISABLE, { key_id: disabled.key_id });
   await testInfo.attach('seeded-key-identities', {
     body: JSON.stringify({ organizationId: actor.organizationId,
@@ -135,10 +142,129 @@ test('SET-E2E-003: optional-expiry keys stop access and remain distinguishable f
     ]);
   });
 
+  // The admin journey runs while the short-lived key ages, so its near-expiry
+  // wait overlaps that one instead of following it. Create and warm both keys
+  // concurrently (distinct projects), then wait once for both traces in CH.
+  const adminKinds = ['past', 'near'] as const;
+  const changedKeys = (await Promise.all(adminKinds.map(kind =>
+    actor.api.post<Created>(CREATE, {
+      key_name: `${prefix}-admin-${kind}`,
+      expires_at: kind === 'past' ? null : futureExpiry,
+    }),
+  ))).map(r => r.result);
+  const warmedTraces = await Promise.all(adminKinds.map(async (kind, index) => {
+    const key = changedKeys[index];
+    const seeded = await sendTrace(request, { collectorUrl: E2E.collectorUrl,
+      apiKey: key.api_key, secretKey: key.secret_key, projectName: `${prefix}-${kind}` });
+    await testInfo.attach(`warmed-${kind}-identity`, {
+      body: JSON.stringify({ keyId: key.key_id, traceId: seeded.traceId }),
+      contentType: 'application/json',
+    });
+    return seeded.traceId;
+  }));
+  await expect.poll(async () => {
+    const rows = await probe.ch<{ trace_id: string; n: string }>(
+      'SELECT trace_id, count() AS n FROM spans FINAL WHERE trace_id IN ({a:String}, {b:String}) GROUP BY trace_id ORDER BY trace_id',
+      { a: warmedTraces[0], b: warmedTraces[1] });
+    return rows.map(r => ({ trace_id: r.trace_id, n: Number(r.n) }));
+  }, SPAN_POLL).toEqual([...warmedTraces].sort().map(trace_id => ({ trace_id, n: 2 })));
+
+  await test.step('admin: sign in with the limited key-administrator actor', async () => {
+    // Django admin's AuthenticationForm and accounts.admin.OrgApiKeyAdmin.
+    await page.goto(`${E2E.apiUrl}/admin/login/`);
+    await page.locator('#id_username').fill(actor.email);
+    await page.locator('#id_password').fill(actor.password);
+    await page.getByRole('button', { name: 'Log in', exact: true }).click();
+    await expect(page).toHaveURL(`${E2E.apiUrl}/admin/`, { timeout: UI_READY });
+  }, { timeout: UI_READY });
+
+  const control = keys.find(k => k.key_name === names.never)!;
+  const controlHeaders = { 'X-Api-Key': control.api_key, 'X-Secret-Key': control.secret_key };
+  const exportEmpty = (headers: Record<string, string>) => request.post(`${E2E.collectorUrl}/v1/traces`, {
+    headers, data: { resourceSpans: [] },
+  });
+  // Both refusal paths fail for the expired key, while the no-expiry control works.
+  const expectRefused = async (refused: Awaited<ReturnType<typeof exportEmpty>>, headers: Record<string, string>) => {
+    expect(refused.status()).toBe(401);
+    expect((await refused.json()).code).toBe('api_key_expired');
+    const [apiRefused, controlExport, controlHealth] = await Promise.all([
+      request.get(`${E2E.apiUrl}${HEALTH}`, { headers }),
+      exportEmpty(controlHeaders),
+      request.get(`${E2E.apiUrl}${HEALTH}`, { headers: controlHeaders }),
+    ]);
+    expect(apiRefused.status()).toBe(401);
+    expect((await apiRefused.json()).code).toBe('api_key_expired');
+    expect(controlExport.status()).toBe(200);
+    expect(controlHealth.status()).toBe(200);
+  };
+  let near: { key: CreatedKey; iso: string; target: number; headers: Record<string, string> } | undefined;
+  const adminExpiry: Record<string, string> = {};
+  for (const [index, kind] of adminKinds.entries()) {
+    const key = changedKeys[index];
+    let iso = '';
+    await test.step(`admin: save ${kind} expiry through the real change form`, async () => {
+      await page.goto(`${E2E.apiUrl}/admin/accounts/orgapikey/${key.key_id}/change/`);
+      // AdminSplitDateTime widget; admin displays UTC in this managed stack.
+      // Compute the target timestamp AFTER the form loads so page navigation
+      // does not consume the near-expiry headroom.
+      const dateInput = page.locator('#id_expires_at_0');
+      await expect(dateInput).toBeVisible({ timeout: UI_READY });
+      const expires = new Date(Math.floor(Date.now() / 1000) * 1000
+        + (kind === 'past' ? -60_000 : NEAR_EXPIRY_OFFSET));
+      iso = expires.toISOString();
+      await dateInput.fill(iso.slice(0, 10));
+      await page.locator('#id_expires_at_1').fill(iso.slice(11, 19));
+      await page.locator('input[name="_continue"]').click();
+      await expect(page.locator('.messagelist .success')).toBeVisible({ timeout: UI_READY });
+    }, { timeout: UI_READY });
+    const rows = await probe.pg<{ expires_at: Date }>(
+      'SELECT expires_at FROM accounts_orgapikey WHERE id = $1 AND organization_id = $2',
+      [key.key_id, actor.organizationId]);
+    expect(rows.map(row => row.expires_at.toISOString())).toEqual([iso]);
+    adminExpiry[key.key_id] = iso;
+    const headers = { 'X-Api-Key': key.api_key, 'X-Secret-Key': key.secret_key };
+    // Empty OTLP export is a valid request, accepted before expiry. Authentication
+    // assertions are single calls, not polled or retried.
+    if (kind === 'past') {
+      await expectRefused(await exportEmpty(headers), headers);
+      continue;
+    }
+    const target = rows[0].expires_at.getTime();
+    const before = await exportEmpty(headers);
+    const acceptedAt = Date.now();
+    await testInfo.attach('near-expiry-accepted', {
+      body: JSON.stringify({ keyId: key.key_id, target: iso, acceptedStatus: before.status(),
+        acceptedBeforeTargetMs: target - acceptedAt }),
+      contentType: 'application/json',
+    });
+    expect(before.status()).toBe(200);
+    expect(acceptedAt, 'accepted request must complete before stored expiry').toBeLessThan(target);
+    near = { key, iso, target, headers };
+  }
+
+  await test.step('API: the near-expiry key is refused at its boundary', async () => {
+    expect(near, 'near-expiry key saved by the admin step').toBeDefined();
+    const { key, iso, target, headers } = near!;
+    // The first refusal goes out as soon as the wall clock crosses the stored
+    // instant; only its dispatch time is bounded, not its response latency.
+    const crossed = await probeAtBoundary(target, UI_READY, () => exportEmpty(headers));
+    await testInfo.attach('near-expiry-boundary', {
+      body: JSON.stringify({ keyId: key.key_id, target: iso,
+        dispatchedAfterTargetMs: crossed.dispatchedAt - target,
+        refusedStatus: crossed.result.status(), limitMs: DISPATCH_LIMIT_MS }),
+      contentType: 'application/json',
+    });
+    expect(boundaryDispatchError(crossed.dispatchedAt, target), 'stored expiry boundary').toBeNull();
+    await expectRefused(crossed.result, headers);
+  }, { timeout: 2 * UI_READY });
+
   await test.step('API: golden access and stable expired versus disabled failures', async () => {
-    // Observe only the clock boundary; authentication assertions below are never retried.
+    // The near-expiry boundary is later than the short-lived key's, so this
+    // guard passes at once. Authentication assertions below are never retried.
     await expect.poll(() => Date.now() >= Date.parse(shortExpiry), { timeout: UI_READY }).toBe(true);
-    for (const key of [...keys, expired, disabled]) {
+    // Run the 4 distinct keys concurrently (headers -> basic and replays stay
+    // sequential per key so the expired key's first-access auto-disable never contends).
+    const settled = await Promise.allSettled([...keys, expired, disabled].map(async key => {
       for (const mode of ['headers', 'basic']) {
         const headers: Record<string, string> = mode === 'headers'
           ? { 'X-Api-Key': key.api_key, 'X-Secret-Key': key.secret_key }
@@ -165,22 +291,32 @@ test('SET-E2E-003: optional-expiry keys stop access and remain distinguishable f
           }
         }
       }
-    }
+    }));
+    const rejected = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+    if (rejected) throw rejected.reason;
   });
 
   await test.step('API and UI: exact list distinguishes expired and manually disabled', async () => {
     const listed = await actor.api.get<{ result: { table: ListedKey[] } }>(LIST, {
       search: prefix, current_page_index: 0, page_size: 25,
     });
-    expect(listed.result.table.map(k => ({ name: k.key_name, expires_at: k.expires_at
-      ? new Date(k.expires_at).toISOString() : null, enabled: k.enabled, is_expired: k.is_expired }))
+    const admin = (k: ListedKey) => k.key_name.startsWith(`${prefix}-admin-`);
+    const iso = (at: string | null) => at ? new Date(at).toISOString() : null;
+    // The admin-edited keys share the prefix and now exist before this list.
+    // Their stored `enabled` is not part of this flow's claim; expiry is.
+    expect(listed.result.table.filter(admin).map(k => ({ name: k.key_name, expires_at: iso(k.expires_at),
+      is_expired: k.is_expired })).sort((a, b) => a.name.localeCompare(b.name))).toEqual(
+      changedKeys.map(k => ({ name: k.key_name, expires_at: adminExpiry[k.key_id], is_expired: true }))
+        .sort((a, b) => a.name.localeCompare(b.name)));
+    expect(listed.result.table.filter(k => !admin(k)).map(k => ({ name: k.key_name, expires_at: iso(k.expires_at),
+      enabled: k.enabled, is_expired: k.is_expired }))
       .sort((a, b) => a.name.localeCompare(b.name))).toEqual([
         { name: names.disabled, expires_at: null, enabled: false, is_expired: false },
         { name: names.expired, expires_at: shortExpiry, enabled: false, is_expired: true },
         { name: names.future, expires_at: futureExpiry, enabled: true, is_expired: false },
         { name: names.never, expires_at: null, enabled: true, is_expired: false },
       ]);
-    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.goto(PAGE, { waitUntil: 'domcontentloaded' });
     await page.getByPlaceholder('Search', { exact: true }).fill(prefix);
     const expiredRow = page.locator(`[role="row"][data-id="${expired.key_id}"]`);
     const disabledRow = page.locator(`[role="row"][data-id="${disabled.key_id}"]`);
@@ -190,96 +326,8 @@ test('SET-E2E-003: optional-expiry keys stop access and remain distinguishable f
     await expect(disabledRow.getByText('Expired', { exact: true })).toHaveCount(0, { timeout: UI_READY });
   }, { timeout: 2 * UI_READY });
 
-  const changedKeys: CreatedKey[] = [];
-  for (const kind of ['past', 'near']) {
-    const key = (await actor.api.post<Created>(CREATE, {
-      key_name: `${prefix}-admin-${kind}`,
-      expires_at: kind === 'past' ? null : futureExpiry,
-    })).result;
-    changedKeys.push(key);
-    const seeded = await sendTrace(request, { collectorUrl: E2E.collectorUrl,
-      apiKey: key.api_key, secretKey: key.secret_key, projectName: `${prefix}-${kind}` });
-    await testInfo.attach(`warmed-${kind}-identity`, {
-      body: JSON.stringify({ keyId: key.key_id, traceId: seeded.traceId }),
-      contentType: 'application/json',
-    });
-    await expect.poll(async () => {
-      const rows = await probe.ch<{ n: string }>(
-        'SELECT count() AS n FROM spans FINAL WHERE trace_id = {t:String}', { t: seeded.traceId });
-      return Number(rows[0].n);
-    }, POLL.SPAN_VISIBLE).toBe(2);
-  }
-
-  await test.step('admin: sign in with the limited key-administrator actor', async () => {
-    // Django admin's AuthenticationForm and accounts.admin.OrgApiKeyAdmin.
-    await page.goto(`${E2E.apiUrl}/admin/login/`);
-    await page.locator('#id_username').fill(actor.email);
-    await page.locator('#id_password').fill(actor.password);
-    await page.getByRole('button', { name: 'Log in', exact: true }).click();
-    await expect(page).toHaveURL(`${E2E.apiUrl}/admin/`, { timeout: UI_READY });
-  }, { timeout: UI_READY });
-
-  for (const [index, kind] of ['past', 'near'].entries()) {
-    const key = changedKeys[index];
-    const expires = new Date(Math.floor(Date.now() / 1000) * 1000
-      + (kind === 'past' ? -60_000 : 60_000));
-    const iso = expires.toISOString();
-    await test.step(`admin: save ${kind} expiry through the real change form`, async () => {
-      await page.goto(`${E2E.apiUrl}/admin/accounts/orgapikey/${key.key_id}/change/`);
-      // AdminSplitDateTime widget; admin displays UTC in this managed stack.
-      await page.locator('#id_expires_at_0').fill(iso.slice(0, 10));
-      await page.locator('#id_expires_at_1').fill(iso.slice(11, 19));
-      await page.locator('input[name="_continue"]').click();
-      await expect(page.locator('.messagelist .success')).toBeVisible({ timeout: UI_READY });
-    }, { timeout: UI_READY });
-    const rows = await probe.pg<{ expires_at: Date }>(
-      'SELECT expires_at FROM accounts_orgapikey WHERE id = $1 AND organization_id = $2',
-      [key.key_id, actor.organizationId]);
-    expect(rows.map(row => row.expires_at.toISOString())).toEqual([iso]);
-    const headers = { 'X-Api-Key': key.api_key, 'X-Secret-Key': key.secret_key };
-    // Empty OTLP export is a valid request, accepted before expiry. Authentication
-    // assertions are single calls, not polled or retried.
-    const target = rows[0].expires_at.getTime();
-    const exportEmpty = () => request.post(`${E2E.collectorUrl}/v1/traces`, {
-      headers, data: { resourceSpans: [] },
-    });
-    let refused: Awaited<ReturnType<typeof exportEmpty>>;
-    if (kind === 'near') {
-      const before = await request.post(`${E2E.collectorUrl}/v1/traces`, {
-        headers, data: { resourceSpans: [] },
-      });
-      const acceptedAt = Date.now();
-      // The first refusal goes out as soon as the wall clock crosses the stored
-      // instant; only its dispatch time is bounded, not its response latency.
-      const crossed = await probeAtBoundary(target, UI_READY, exportEmpty);
-      refused = crossed.result;
-      await testInfo.attach('near-expiry-boundary', {
-        body: JSON.stringify({ keyId: key.key_id, target: iso, acceptedStatus: before.status(),
-          acceptedBeforeTargetMs: target - acceptedAt, dispatchedAfterTargetMs: crossed.dispatchedAt - target,
-          refusedStatus: refused.status(), limitMs: DISPATCH_LIMIT_MS }),
-        contentType: 'application/json',
-      });
-      expect(before.status()).toBe(200);
-      expect(acceptedAt, 'accepted request must complete before stored expiry').toBeLessThan(target);
-      expect(boundaryDispatchError(crossed.dispatchedAt, target), 'stored expiry boundary').toBeNull();
-    } else {
-      refused = await exportEmpty();
-    }
-    expect(refused.status()).toBe(401);
-    expect((await refused.json()).code).toBe('api_key_expired');
-    const apiRefused = await request.get(`${E2E.apiUrl}${HEALTH}`, { headers });
-    expect(apiRefused.status()).toBe(401);
-    expect((await apiRefused.json()).code).toBe('api_key_expired');
-    const control = keys.find(k => k.key_name === names.never)!;
-    const controlHeaders = { 'X-Api-Key': control.api_key, 'X-Secret-Key': control.secret_key };
-    const collectorControl = await request.post(`${E2E.collectorUrl}/v1/traces`, {
-      headers: controlHeaders, data: { resourceSpans: [] },
-    });
-    expect(collectorControl.status()).toBe(200);
-    expect((await request.get(`${E2E.apiUrl}${HEALTH}`, { headers: controlHeaders })).status()).toBe(200);
-  }
   await test.step('UI: the admin-edited keys show Expired', async () => {
-    await page.goto(PAGE, { waitUntil: 'domcontentloaded' });
+    // The previous step left the Keys page open.
     await page.getByPlaceholder('Search', { exact: true }).fill(`${prefix}-admin-`);
     for (const key of changedKeys) {
       await expect(page.locator(`[role="row"][data-id="${key.key_id}"]`)

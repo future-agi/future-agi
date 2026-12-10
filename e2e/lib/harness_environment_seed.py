@@ -509,6 +509,7 @@ def seed_environment(
     editable_scenarios=False,
     must_pass_keys=None,
     use_cases=None,
+    suggested_evals=None,
 ):
     """A completed, backfilled Environment of ``refunds`` + ``lookups`` scenarios; ``trial`` picks a
     ``TRIAL_STATES`` variant for its finished trial.
@@ -522,6 +523,9 @@ def seed_environment(
     case is proved, so a flow about something else is not held back for validation. A key the
     dict leaves out has no proof. ``archived`` keys are archived with their content kept.
     """
+    # Refused before anything is written, so a refused call leaves no Environment behind.
+    if chat_calls is not None and not chat_calls:
+        raise ValueError("chat_calls needs at least one call; leave it out for no run")
     from simulate.models import (
         AgentDefinition,
         AgentVersion,
@@ -601,6 +605,9 @@ def seed_environment(
         "authoring_object_key": object_key,
         "authoring_revision": authoring_content_digest(body),
     }
+    # What a build leaves for the detail's evaluations.suggested (harness_eval_suggestions.suggested_evals).
+    if suggested_evals:
+        payload["metadata"]["suggested_evals"] = list(suggested_evals)
     environment.payload = payload
     environment.name = f"e2e-harness-{suffix}"
     environment.state = HostedHarnessJob.State.COMPLETED
@@ -663,7 +670,7 @@ def seed_environment(
         if trial
         else {}
     )
-    if chat_calls:
+    if chat_calls is not None:
         if trial:
             raise ValueError("chat_calls and trial each make the run; pick one")
         if len(chat_calls) > len(documents):

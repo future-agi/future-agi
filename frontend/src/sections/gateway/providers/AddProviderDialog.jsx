@@ -34,6 +34,7 @@ import {
 } from "./hooks/useGatewayConfig";
 import {
   DEFAULT_API_PATH_PREFIX,
+  DEEPGRAM_API_FORMAT,
   SYSTEMONE_API_FORMAT,
   apiFormatLabel,
   getApiPathPrefix,
@@ -55,6 +56,7 @@ import {
   withDecisionModels,
 } from "./modelCompatibility";
 
+// Each named preset's label is also in PROVIDER_LABELS (providerDisplayName.js).
 const PROVIDER_PRESETS = {
   openai: {
     label: "OpenAI",
@@ -143,6 +145,13 @@ const PROVIDER_PRESETS = {
     keyPlaceholder: "pplx-...",
     supportedFormats: ["openai"],
   },
+  deepgram: {
+    label: "Deepgram",
+    baseUrl: "https://api.deepgram.com",
+    apiFormat: DEEPGRAM_API_FORMAT,
+    keyPlaceholder: "Enter your Deepgram API key",
+    supportedFormats: [DEEPGRAM_API_FORMAT],
+  },
   // OpenAI-compatible. Public base URL: https://www.api-route.com/integrations
   "api-route": {
     label: "API Route",
@@ -150,6 +159,73 @@ const PROVIDER_PRESETS = {
     apiFormat: "openai",
     keyPlaceholder: "Enter your API Route API key",
     supportedFormats: ["openai"],
+  },
+  // OpenAI-compatible; the gateway presets these too
+  // (agentcc-gateway/internal/config/provider_presets.go). Each base URL is
+  // the gateway's preset base URL with its path prefix (pathPrefix, /v1 when
+  // unstated), which picking the preset fills in. DeepInfra serves chat
+  // completions and its model list under /v1/openai, so its host takes that
+  // prefix. Replicate is left out: its model list and inference API are not
+  // OpenAI-compatible.
+  // A custom provider could take one of these IDs before it was a preset
+  // (formerlyCustomId), so editing one does not narrow its API formats.
+  cerebras: {
+    label: "Cerebras",
+    baseUrl: "https://api.cerebras.ai/v1",
+    apiFormat: "openai",
+    keyPlaceholder: "csk-...",
+    supportedFormats: ["openai"],
+    formerlyCustomId: true,
+  },
+  deepinfra: {
+    label: "DeepInfra",
+    baseUrl: "https://api.deepinfra.com",
+    pathPrefix: "/v1/openai",
+    apiFormat: "openai",
+    keyPlaceholder: "Enter your DeepInfra API key",
+    supportedFormats: ["openai"],
+    formerlyCustomId: true,
+  },
+  huggingface: {
+    label: "Hugging Face",
+    baseUrl: "https://router.huggingface.co/v1",
+    apiFormat: "openai",
+    keyPlaceholder: "hf_...",
+    supportedFormats: ["openai"],
+    formerlyCustomId: true,
+  },
+  anyscale: {
+    label: "Anyscale",
+    baseUrl: "https://api.endpoints.anyscale.com/v1",
+    apiFormat: "openai",
+    keyPlaceholder: "Enter your Anyscale API key",
+    supportedFormats: ["openai"],
+    formerlyCustomId: true,
+  },
+  xai: {
+    label: "xAI",
+    baseUrl: "https://api.x.ai/v1",
+    apiFormat: "openai",
+    keyPlaceholder: "xai-...",
+    supportedFormats: ["openai"],
+    formerlyCustomId: true,
+  },
+  openrouter: {
+    label: "OpenRouter",
+    baseUrl: "https://openrouter.ai/api/v1",
+    apiFormat: "openai",
+    keyPlaceholder: "sk-or-...",
+    supportedFormats: ["openai"],
+    formerlyCustomId: true,
+  },
+  telnyx: {
+    label: "Telnyx",
+    baseUrl: "https://api.telnyx.com/v2/ai/openai",
+    pathPrefix: "/openai",
+    apiFormat: "openai",
+    keyPlaceholder: "Enter your Telnyx API key",
+    supportedFormats: ["openai"],
+    formerlyCustomId: true,
   },
   custom: {
     label: "Custom / Self-hosted",
@@ -365,6 +441,32 @@ const normalizedPathPrefix = (value) => {
 const comparablePathPrefix = (value, apiFormat) =>
   appliesPathPrefix(apiFormat) ? normalizedPathPrefix(value) : null;
 
+// The Weight field's error for blank or non-numeric text, once the user has
+// edited the field and the refusal's own message is no longer the error.
+const WEIGHT_NOT_A_NUMBER = "Enter a finite number.";
+
+// The message of a 400 from update-provider that refuses the stored weight
+// (a field error on weight), or null for any other failure.
+const weightRefusalMessage = (error) => {
+  const message = error?.details?.weight?.[0];
+  return error?.statusCode === 400 && typeof message === "string"
+    ? message
+    : null;
+};
+
+// Whether the Weight field's text is a finite number. Blank is ruled out
+// first, since Number("") is 0.
+const isFiniteNumberText = (text) =>
+  text !== "" && Number.isFinite(Number(text));
+
+// A replacement weight as the request carries it: a JSON number when that
+// number reads back as exactly the typed text, otherwise the text itself, so
+// a value a number would round (9007199254740993, say) goes out as typed.
+const weightPayload = (text) => {
+  const parsed = Number(text);
+  return String(parsed) === text ? parsed : text;
+};
+
 // Summary labels, in form order so the summary reads like the dialog.
 const FIELD_LABELS = {
   name: "Provider Name",
@@ -374,6 +476,7 @@ const FIELD_LABELS = {
   baseUrl: "Base URL",
   apiKey: "API Key",
   timeout: "Timeout",
+  weight: "Weight",
 };
 
 // Names the endpoint a model is served on. It rides with the ID so the warning
@@ -419,6 +522,11 @@ const AddProviderDialog = ({
   const [modelInput, setModelInput] = useState("");
   const [timeoutVal, setTimeoutVal] = useState("");
   const [maxConcurrent, setMaxConcurrent] = useState("");
+  // Null while an edit asks the server to keep the provider's stored weight,
+  // and the form shows no Weight field. Once a save is refused for that
+  // weight it holds the text typed in its place and the refusal's message,
+  // which stays as the field's hint while the user corrects it.
+  const [weightRepair, setWeightRepair] = useState(null);
 
   // AWS Bedrock credentials
   const [awsAccessKeyId, setAwsAccessKeyId] = useState("");
@@ -464,6 +572,10 @@ const AddProviderDialog = ({
   // opened them. Moving away from either needs the key typed again.
   const savedDestination = useRef(null);
 
+  // The timeout the dialog opened with. A saved value of 0 or below does not
+  // parse, but an edit that leaves its text alone sends it back unchanged.
+  const savedTimeout = useRef(null);
+
   const doFetchModels = useCallback(
     ({ providerName, url, key, format, prefix }) => {
       const seq = fetchSeqRef.current + 1;
@@ -508,17 +620,18 @@ const AddProviderDialog = ({
           },
           onError: (err) => {
             if (isStale()) return;
-            // A request that failed reached no verdict on the key, so
-            // `hasFetched` stays false and the API Key field is left alone.
+            // Only an explicit rejection from the provider is a key verdict.
+            const rejected = err?.code === "provider_auth_rejected";
             const message = err?.message || "Failed to fetch models";
             setFetchError(message);
             setModelOptions([]);
-            setHasFetched(false);
+            setHasFetched(rejected);
+            if (rejected && blameKey) setKeyFetchError(KEY_FETCH_FAILED);
             if (providerName) {
               storedKeyResult.current = {
                 options: [],
                 error: message,
-                hasFetched: false,
+                hasFetched: rejected,
               };
             }
           },
@@ -565,9 +678,11 @@ const AddProviderDialog = ({
       setModelInput("");
       const timeoutRaw = c.default_timeout ?? c.defaultTimeout;
       setTimeoutVal(timeoutRaw != null ? String(timeoutRaw) : "");
+      savedTimeout.current = timeoutRaw != null ? Number(timeoutRaw) : null;
       // Stored negative concurrency already inherits the gateway's base limit.
       const storedLimit = c.max_concurrent;
       setMaxConcurrent(String(storedLimit < 0 ? 0 : storedLimit ?? ""));
+      setWeightRepair(null);
       const vertexSettings = vertexSettingsFromUrl(c.base_url ?? c.baseUrl);
       setGcpProject(vertexSettings.project);
       setGcpLocation(vertexSettings.location);
@@ -636,6 +751,15 @@ const AddProviderDialog = ({
         : comparableBaseUrl(baseUrl) !== comparableBaseUrl(savedFor.baseUrl) ||
           apiFormat !== savedFor.apiFormat));
 
+  // A key only goes to a base URL stated here: left blank, a listing falls
+  // back to a default host, not this provider's. Only an edit that keeps a
+  // saved blank URL and types no key sends no key anywhere new.
+  const keepsSavedBlankUrl =
+    savedFor !== null &&
+    !apiKey.trim() &&
+    !baseUrl.trim() &&
+    !String(savedFor.baseUrl ?? "").trim();
+
   // Auto-fetch when an API key is entered (debounced). Edit mode included: a
   // typed key replaces the stored one, so it has to list models before Save.
   // Skip auto-fetch for AWS providers (Bedrock models must be entered manually)
@@ -687,9 +811,9 @@ const AddProviderDialog = ({
       setHasFetched(false);
       return;
     }
-    // Don't fetch if base URL is required but empty (azure, custom)
-    const preset = providerPresetFor(name);
-    if (preset && !preset.baseUrl && !baseUrl.trim()) {
+    // Never without a base URL, a preset's included: a cleared preset URL is
+    // only a placeholder, and the listing would go to a default host instead.
+    if (!baseUrl.trim()) {
       setFetchScheduled(false);
       return;
     }
@@ -742,15 +866,37 @@ const AddProviderDialog = ({
       comparablePathPrefix(savedDestination.current?.apiPathPrefix, apiFormat)
     )
       return;
+    // Nor at a new base URL or API format, which move the key as a new prefix
+    // does, nor in a format without the prefix field (System One is never
+    // probed). A by-name fetch lists at the saved base URL and format, so it
+    // would show their models under the new ones.
+    const saved = savedDestination.current;
+    if (
+      !saved ||
+      apiFormat !== "openai" ||
+      apiFormat !== saved.apiFormat ||
+      comparableBaseUrl(baseUrl) !== comparableBaseUrl(saved.baseUrl)
+    )
+      return;
 
+    // Held from the edit, as a typed key is: a Save clicked inside the debounce
+    // would land on the button just as the refetch disables it. The returns
+    // above leave the flag alone, since it may be the key effect's hold; this
+    // effect's own hold is dropped by the cleanup, which runs before either
+    // effect does again.
+    setFetchScheduled(true);
     const timer = setTimeout(() => {
+      setFetchScheduled(false);
       doFetchModels({
         providerName: provider.name,
         format: apiFormat,
         prefix: apiPathPrefix,
       });
     }, 600);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      setFetchScheduled(false);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     apiPathPrefix,
@@ -760,9 +906,15 @@ const AddProviderDialog = ({
     isAwsAuth,
     isVertexAuth,
     requiresDeploymentIds,
+    // The key effect clears the flag whenever it runs with a blank key, so
+    // this one runs on all of its deps too, after it, and holds again while
+    // the refetch is still due.
+    baseUrl,
+    apiFormat,
   ]);
 
   const resetForm = () => {
+    fetchSeqRef.current += 1;
     const defaultPreset = PROVIDER_PRESETS.openai;
     setName("openai");
     setCustomName("custom");
@@ -779,6 +931,7 @@ const AddProviderDialog = ({
     setHasFetched(false);
     setTimeoutVal("");
     setMaxConcurrent("");
+    setWeightRepair(null);
     setAwsAccessKeyId("");
     setAwsSecretAccessKey("");
     setAwsRegion("us-east-1");
@@ -791,6 +944,7 @@ const AddProviderDialog = ({
     offeredModels.current = new Set();
     storedKeyResult.current = null;
     savedDestination.current = null;
+    savedTimeout.current = null;
   };
 
   const handleClose = () => {
@@ -825,7 +979,7 @@ const AddProviderDialog = ({
     setGcpProject("");
     setGcpLocation("us-central1");
     setServiceAccountJSON("");
-    setApiPathPrefix(DEFAULT_API_PATH_PREFIX);
+    setApiPathPrefix(preset?.pathPrefix ?? DEFAULT_API_PATH_PREFIX);
     // Clear models since provider changed. A System One preset brings its own
     // list, offered and selected, since nothing will fetch one.
     const builtIn = systemOneModelsFor(newName);
@@ -844,6 +998,14 @@ const AddProviderDialog = ({
   const handleAwsRegionChange = (region) => {
     setAwsRegion(region);
     setBaseUrl(`https://bedrock-runtime.${region}.amazonaws.com`);
+  };
+
+  // Editing the replacement weight clears its error; the refusal's message
+  // stays as the field's hint.
+  const handleWeightChange = (e) => {
+    const text = e.target.value;
+    setWeightRepair((repair) => ({ ...repair, text }));
+    setErrors((current) => ({ ...current, weight: undefined }));
   };
 
   // What the model rules below match on. The format rides along so the
@@ -915,6 +1077,9 @@ const AddProviderDialog = ({
     if (!isEditMode && name === "custom") {
       const nameError = customNameError(customName.trim(), existingNames);
       if (nameError) newErrors.customName = nameError;
+    } else if (!isEditMode && existingNames.includes(name)) {
+      // Adding under an ID that exists would replace that provider and its key.
+      newErrors.name = `A provider named "${name}" already exists. Edit that provider instead`;
     }
 
     if (isVertexAuth) {
@@ -972,12 +1137,14 @@ const AddProviderDialog = ({
         newErrors.awsSecretAccessKey = NEW_AWS_KEY_ID_NEEDS_SECRET;
       }
     } else {
-      // Base URL validation — required for providers without a preset URL
+      // Base URL validation — required for providers without a preset URL,
+      // and for a preset's too whenever a key would go to it.
       const preset = providerPresetFor(name);
-      const needsBaseUrl = !preset || !preset.baseUrl;
-      if (needsBaseUrl && !baseUrl.trim()) {
+      if (!baseUrl.trim() && !preset?.baseUrl) {
         newErrors.baseUrl =
           "This provider has no preset endpoint — enter its base URL, e.g. https://your-endpoint.com";
+      } else if (!baseUrl.trim() && !keepsSavedBlankUrl) {
+        newErrors.baseUrl = `Enter the provider's base URL, e.g. ${preset.baseUrl}`;
       }
       if (baseUrl.trim() && !/^https?:\/\//i.test(baseUrl.trim())) {
         newErrors.baseUrl = `Base URL must start with http:// or https:// (got "${baseUrl.trim()}")`;
@@ -1002,9 +1169,9 @@ const AddProviderDialog = ({
         newErrors.apiKey = REENTER_KEY_FOR_DESTINATION;
       }
 
-      // Only a listing that came back empty counts, and only until models are
-      // entered by hand. System One providers are never listed, so their key
-      // has no verdict to fail.
+      // An empty list or an explicit key rejection needs a manual model. Any
+      // other failed lookup, such as a timeout, says nothing about the key, and
+      // System One is never listed.
       if (
         !isSystemOne &&
         apiKey.trim() &&
@@ -1020,13 +1187,28 @@ const AddProviderDialog = ({
       newErrors.timeout = `Timeout must be a whole number of seconds, e.g. 30 or 30s (got "${timeoutVal.trim()}")`;
     }
 
+    // Until the field is edited, the refusal's own message stays the error.
+    if (weightRepair && !isFiniteNumberText(weightRepair.text)) {
+      newErrors.weight = errors.weight || WEIGHT_NOT_A_NUMBER;
+    }
+
     setErrors(newErrors);
     setSummaryDismissed(false);
     return Object.keys(newErrors).length === 0;
   };
 
   const handleSave = () => {
-    const timeoutSeconds = parseTimeoutSeconds(timeoutVal);
+    // An unchanged saved timeout of 0 or below goes back as it was. Leaving it
+    // out would not keep it: update-provider resets an omitted timeout.
+    const storedTimeout = savedTimeout.current;
+    const keepsStoredTimeout =
+      isEditMode &&
+      storedTimeout !== null &&
+      storedTimeout <= 0 &&
+      timeoutVal.trim() === String(storedTimeout);
+    const timeoutSeconds = keepsStoredTimeout
+      ? storedTimeout
+      : parseTimeoutSeconds(timeoutVal);
     if (!validate(timeoutSeconds)) {
       // scrollTo is missing in jsdom — never throw on a cosmetic scroll.
       contentRef.current?.scrollTo?.({ top: 0, behavior: "smooth" });
@@ -1065,9 +1247,25 @@ const AddProviderDialog = ({
       // carried to the new endpoint.
       config.api_key = "";
     }
+    // No display name is sent: update-provider keeps the saved one, where the
+    // config read shows a blank name as the provider name.
     if (models.length > 0) config.models = models;
     if (timeoutSeconds !== null) config.default_timeout = timeoutSeconds;
     if (maxConcurrent) config.max_concurrent = Number(maxConcurrent);
+    if (isEditMode) {
+      // The pool size has no input, and update-provider resets one left out.
+      // An edit asks it to keep the pool size the provider stores when the
+      // save lands, not the one read when the dialog opened.
+      config.keep_conn_pool_size = true;
+      // The weight is never read into this dialog, so an edit likewise asks
+      // to keep the stored one. Only after the server refused that weight
+      // does the replacement typed in the Weight field go instead.
+      if (weightRepair) config.weight = weightPayload(weightRepair.text);
+      else config.keep_weight = true;
+    }
+    // An add never replaces a saved provider: the backend refuses one whose
+    // ID exists, a turned-off one this dialog is not told about included.
+    if (!isEditMode) config.create_only = true;
 
     const providerName =
       !isEditMode && name === "custom" ? customName.trim() : name;
@@ -1091,6 +1289,19 @@ const AddProviderDialog = ({
           handleClose();
         },
         onError: (err) => {
+          // A refused stored weight opens the Weight field in place, with
+          // the server's message as its error, instead of a toast. Text
+          // already typed there is kept.
+          const refusal = isEditMode ? weightRefusalMessage(err) : null;
+          if (refusal !== null) {
+            setWeightRepair((repair) => ({
+              text: repair?.text ?? "",
+              rule: refusal,
+            }));
+            setErrors((current) => ({ ...current, weight: refusal }));
+            setSummaryDismissed(false);
+            return;
+          }
           enqueueSnackbar(
             getSafeActionErrorMessage(
               err,
@@ -1105,9 +1316,20 @@ const AddProviderDialog = ({
     );
   };
 
+  // A failed save shows in the banner at the foot of the form, except a
+  // refusal of the weight alone while the Weight field already shows it.
+  const saveFailureDetails = updateProvider.error?.details;
+  const weightOnlyFailure =
+    Boolean(saveFailureDetails?.weight) &&
+    Object.keys(saveFailureDetails).length === 1;
+  const showSaveFailure =
+    updateProvider.isError && !(weightRepair && weightOnlyFailure);
   const modelsLoading = fetchScheduled || fetchModels.isPending;
+  // A hand-entered model needs no listing, so a slow lookup does not hold it.
+  const waitingForModels = modelsLoading && !manualModels;
 
-  // A typed key answered with an empty list; hand-entered models lift it.
+  // A typed key answered with an empty list or rejected by the provider;
+  // hand-entered models lift it.
   const typedKeyUnverified = !!keyFetchError && !manualModels;
 
   // The stored credential listed nothing and no replacement key has been typed.
@@ -1344,7 +1566,7 @@ const AddProviderDialog = ({
               <TextField
                 label="Base URL"
                 fullWidth
-                required={!preset.baseUrl}
+                required={!preset.baseUrl || !keepsSavedBlankUrl}
                 value={baseUrl}
                 onChange={(e) => {
                   setBaseUrl(e.target.value);
@@ -1399,7 +1621,13 @@ const AddProviderDialog = ({
           )}
 
           {(() => {
-            const currentPreset = providerPresetFor(name);
+            // A saved provider whose ID a custom one could have taken keeps
+            // every format, as a custom one does: the ID alone does not say it
+            // was added from the preset.
+            const currentPreset =
+              isEditMode && providerPresetFor(name)?.formerlyCustomId
+                ? undefined
+                : providerPresetFor(name);
             // Keep a saved adapter until the user explicitly chooses the native one.
             const visibleFormats =
               currentPreset && name !== "custom"
@@ -1625,7 +1853,20 @@ const AddProviderDialog = ({
             />
           </Stack>
 
-          {updateProvider.isError && (
+          {/* Shown only after a save was refused for the stored weight. */}
+          {isEditMode && weightRepair ? (
+            <TextField
+              label="Weight"
+              type="number"
+              inputProps={{ step: "any" }}
+              value={weightRepair.text}
+              onChange={handleWeightChange}
+              error={!!errors.weight}
+              helperText={errors.weight || weightRepair.rule}
+            />
+          ) : null}
+
+          {showSaveFailure && (
             <Alert severity="error">
               {updateProvider.error?.message ||
                 (isEditMode
@@ -1646,13 +1887,13 @@ const AddProviderDialog = ({
           disabled={
             !name.trim() ||
             updateProvider.isPending ||
-            modelsLoading ||
+            waitingForModels ||
             typedKeyUnverified ||
             savedKeyUnverified ||
             models.length === 0
           }
         >
-          {modelsLoading
+          {waitingForModels
             ? "Loading models..."
             : updateProvider.isPending
               ? isEditMode

@@ -17,14 +17,23 @@ outbound-channels.md v1.2, world-handle-interface.md v3.2.
 ## Selected run size
 
 The ceiling applies to **distinct selected scenarios × repeats**, including when
-starting a new simulation from results. The default is 1,000 executions: 500
-scenarios × 2 repeats fits; 501 × 2 does not. Read the deployment's current
-`run_limits.max_executions_per_run` from `GET /api/capabilities/`. Older servers
+starting a new simulation from results. The default is 4,000 executions: 1,000
+scenarios × 4 repeats fits; 1,001 × 4 does not. Read the deployment's current
+`run_limits.max_executions_per_run` from `GET /api/capabilities/`. Every server
+path that sizes a run (the Run dialog, runs from results, agent-fix and verify
+runs) reads the same `HARNESS_MAX_EXECUTIONS_PER_RUN` setting. Older servers
 may omit it; the server always checks the selection when the run is submitted.
 
 The number of scenarios generated in one build is a separate limit. Concurrency
 controls how many calls can run at once, not the total admitted to a run. The
-sandbox provider's time-to-live limits elapsed time, not the number of calls.
+sandbox provider's time-to-live limits elapsed time, not the number of calls: a
+run is budgeted 360 seconds for each wave of scenarios its sandbox runs at once
+(executions ÷ the parallel slots it is granted, rounded up), or the
+environment's own limit when that is longer. When that budget exceeds the
+provider's lifetime (E2B: `ALK_E2B_MAX_TTL_SECONDS`) the run is refused with
+`run_too_large`, naming the most executions that fit. A run granted fewer
+slots at launch than at submit gets the longer budget it then needs, or fails
+with `run_too_large` when that no longer fits.
 
 ## Mental model
 

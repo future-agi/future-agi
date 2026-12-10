@@ -1,5 +1,10 @@
+from typing import Any, TypeVar
+
 from django.core.exceptions import FieldDoesNotExist
 from django.db import models
+from django.db.models import Model, QuerySet
+
+M = TypeVar("M", bound=Model)
 
 
 def _has_organization_id(model):
@@ -72,7 +77,7 @@ def _workspace_lookup_for(model):
     return None
 
 
-def _reads_every_workspace(request):
+def _reads_every_workspace(request: Any) -> bool:
     """True when the requesting user may read every workspace of the organization.
 
     Uses the existing rule for global workspace access: an organization Admin
@@ -96,6 +101,55 @@ def _reads_every_workspace(request):
     if has_global_workspace_access is None:
         return False
     return bool(has_global_workspace_access(organization))
+
+
+def workspace_q(workspace, workspace_lookup, model):
+    """Rows of ``workspace`` through ``workspace_lookup``, by the viewsets' rule.
+
+    A default workspace also sees its organization's null-workspace rows.
+    """
+    if getattr(workspace, "is_default", False):
+        return _default_workspace_q(workspace, workspace_lookup, model)
+    return models.Q(**{workspace_lookup: workspace})
+
+
+def reads_every_workspace(request: Any) -> bool:
+    """Whether a request that resolved no workspace may read workspace-owned rows.
+
+    Only an organization Admin or Owner reads every workspace of the
+    organization; anyone else reads none of them.
+    """
+    return _reads_every_workspace(request)
+
+
+def without_workspace(queryset: QuerySet[M], request: Any) -> QuerySet[M]:
+    """``queryset`` for a request that resolved no workspace (see above)."""
+    if _reads_every_workspace(request):
+        return queryset
+    return queryset.none()
+
+
+def limit_without_workspace(queryset: QuerySet[M], request: Any) -> QuerySet[M]:
+    """``queryset`` as is when the request resolved a workspace, whose rows the
+    model manager already scopes; otherwise :func:`without_workspace`."""
+    if getattr(request, "workspace", None) is not None:
+        return queryset
+    return without_workspace(queryset, request)
+
+
+def for_request_organization(queryset: QuerySet[M], request: Any) -> QuerySet[M]:
+    """Use the request organization, then active membership; neither means no rows."""
+    organization = getattr(request, "organization", None)
+    if organization is None:
+        user = getattr(request, "user", None)
+        if not getattr(user, "is_authenticated", False):
+            return queryset.none()
+        from accounts.utils import get_user_organization
+
+        organization = get_user_organization(user)
+    if organization is None:
+        return queryset.none()
+    return queryset.filter(organization=organization)
 
 
 class BaseModelViewSetMixin:
@@ -134,7 +188,8 @@ class BaseModelViewSetMixin:
             )
 
         # Apply workspace filtering from the per-request attribute
-        workspace = getattr(getattr(self, "request", None), "workspace", None)
+        request = getattr(self, "request", None)
+        workspace = getattr(request, "workspace", None)
         if workspace:
             workspace_lookup = None
             if hasattr(model, "workspace"):
@@ -159,19 +214,8 @@ class BaseModelViewSetMixin:
                 else:
                     queryset = queryset.filter(**{workspace_lookup: workspace})
 
-        # Apply organization filtering (request.organization first, membership fallback)
         if hasattr(model, "organization"):
-            organization = getattr(getattr(self, "request", None), "organization", None)
-            if (
-                not organization
-                and hasattr(self, "request")
-                and hasattr(self.request, "user")
-            ):
-                from accounts.utils import get_user_organization
-
-                organization = get_user_organization(self.request.user)
-            if organization:
-                queryset = queryset.filter(organization=organization)
+            queryset = for_request_organization(queryset, request)
 
         # Apply soft delete filter
         return queryset.filter(deleted=False)
@@ -243,18 +287,7 @@ class BaseModelViewSetMixinWithUserOrg(BaseModelViewSetMixin):
         # Apply soft delete filter
         queryset = queryset.filter(deleted=False)
 
-        # Apply organization filtering (request.organization first, membership fallback)
         if hasattr(model, "organization"):
-            organization = getattr(getattr(self, "request", None), "organization", None)
-            if (
-                not organization
-                and hasattr(self, "request")
-                and hasattr(self.request, "user")
-            ):
-                from accounts.utils import get_user_organization
-
-                organization = get_user_organization(self.request.user)
-            if organization:
-                queryset = queryset.filter(organization=organization)
+            queryset = for_request_organization(queryset, request)
 
         return queryset

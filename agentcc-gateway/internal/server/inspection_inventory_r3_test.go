@@ -95,7 +95,7 @@ func TestInspectionR3ExactModelCatalogHTTP(t *testing.T) {
 	defer up.Close()
 	cfg := &tenant.GuardrailConfig{KeyPolicies: []*tenant.KeyGuardrailPolicy{
 		runtimePolicy("runtime-post", "enforce", "block", true, nil),
-		{ID: "pre", Mode: "enforce", KeyIDs: []string{"key_1"}, Checks: map[string]*tenant.GuardrailCheck{"custom-pre": {Enabled: true, Action: "block", Config: map[string]interface{}{"expression": "false"}}}},
+		{ID: "pre", Mode: "enforce", KeyIDs: []string{"cfg_1"}, Checks: map[string]*tenant.GuardrailCheck{"custom-pre": {Enabled: true, Action: "block", Config: map[string]interface{}{"expression": "false"}}}},
 	}}
 	srv, _ := runtimePolicyServer(t, up.URL, cfg, nil)
 	defer srv.asyncWorker.Stop()
