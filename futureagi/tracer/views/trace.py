@@ -35,7 +35,7 @@ from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import serializers, status
 from rest_framework.decorators import action
-from rest_framework.exceptions import NotFound
+from rest_framework.exceptions import APIException, NotFound
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.renderers import JSONRenderer
 from rest_framework.views import APIView
@@ -217,6 +217,7 @@ from tracer.utils.bounded_csv import (
     BOUNDED_EXPORT_PAGE_SIZE,
     bounded_page_csv_response,
 )
+from tracer.utils.create_otel_span import scrub_pii_in_trace_rows
 from tracer.utils.filters import FilterEngine
 from tracer.utils.helper import (
     eval_output_type_for_config,
@@ -2182,6 +2183,23 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
     _gm = GeneralMethods()
     serializer_class = TraceSerializer
 
+    def _save_trace(self, serializer):
+        row = dict(serializer.validated_data)
+        if "project" not in row:
+            row["project"] = serializer.instance.project
+        try:
+            scrub_pii_in_trace_rows([row])
+            serializer.save(**row)
+        except Exception as exc:  # noqa: BLE001 - request boundary, logs the class only
+            logger.error("trace_write_failed", error_type=type(exc).__name__)
+            raise APIException("The trace could not be stored.") from None
+
+    def perform_create(self, serializer):
+        self._save_trace(serializer)
+
+    def perform_update(self, serializer):
+        self._save_trace(serializer)
+
     @staticmethod
     def _to_finite_number(value):
         try:
@@ -2857,15 +2875,17 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         """Update tags for a trace."""
         try:
             trace_id = kwargs.get("pk")
-            trace = self.get_queryset().using("default").get(id=trace_id)
-            tags = request.validated_data["tags"]
-            trace.tags = tags
+            traces = self.get_queryset().using("default").select_related("project")
+            trace = traces.get(id=trace_id)
+            row = {"project": trace.project, "tags": request.validated_data["tags"]}
+            scrub_pii_in_trace_rows([row])
+            trace.tags = row["tags"]
             trace.save(update_fields=["tags", "updated_at"])
             return self._gm.success_response({"id": str(trace.id), "tags": trace.tags})
         except Trace.DoesNotExist:
             return self._gm.bad_request("Trace not found")
-        except Exception as e:
-            logger.exception(f"Error updating trace tags: {e}")
+        except Exception as e:  # noqa: BLE001 - request boundary, logs the class only
+            logger.error("trace_tags_update_failed", error_type=type(e).__name__)
             return self._gm.bad_request("Error updating tags")
 
     @validated_request(responses={200: TracePropertiesResponseSerializer})
@@ -3386,6 +3406,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 )
                 if relation_error:
                     raise ValueError(relation_error)
+            scrub_pii_in_trace_rows(traces_data)
             traces = [Trace(**trace) for trace in traces_data]
             with transaction.atomic(using="default"):
                 # Write access is read again under the caller's membership
@@ -3398,8 +3419,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             traceIds = [trace.id for trace in added_traces]
 
             return self._gm.success_response({"Trace IDs": traceIds})
-        except Exception as e:
-            logger.exception(f"Error in creating bulk trace: {str(e)}")
+        except Exception as e:  # noqa: BLE001 - request boundary, logs the class only
+            logger.error("bulk_trace_create_failed", error_type=type(e).__name__)
             return self._gm.bad_request(
                 f"Error creating bulk traces: {get_error_message('ERROR_CREATING_TRACES')}"
             )
@@ -4750,6 +4771,9 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         # organization is known and the links resolve, as the trace detail
         # serves a withheld trace.
         from simulate.utils.recording_visibility import withhold_every_url
+        from tracer.services.clickhouse.v2.query_builders.trace_detail import (
+            _names_a_provider_call_id,
+        )
         from tracer.services.simulation_recordings import (
             PageRecordingGate,
             request_organization,
@@ -4779,8 +4803,9 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             # One more row with no attributes, as the trace detail adds it.
             gate_attributes.append({})
             gate_metadata.append(trace_metadata)
+        organization = request_organization(request)
         recording_gate = PageRecordingGate(
-            request_organization(request),
+            organization,
             gate_attributes,
             extra_call_ids=(
                 *own_call_ids,
@@ -4789,7 +4814,13 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             provider_call_ids=(provider_call_id,),
             span_metadata=gate_metadata,
         )
-        if recording_gate.withholds_any:
+        # Without an organization a provider id matches no call, so serve the
+        # detail in strict mode just as the trace detail does.
+        strict_mode = organization is None and (
+            (provider_call_id is not None and bool(str(provider_call_id).strip()))
+            or _names_a_provider_call_id(gate_attributes, gate_metadata)
+        )
+        if recording_gate.withholds_any or strict_mode:
             recording_gate.withhold_all(result, span_attrs)
             withhold_every_url(result)
         return self._gm.success_response(result)

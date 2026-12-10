@@ -208,3 +208,111 @@ def test_a_read_on_a_shared_record_is_served_as_a_read_not_a_commit() -> None:
         "committed",
         "refused",
     ]
+
+
+def test_completed_receipt_with_turns_and_no_transcript_logs_warning(
+    organization, workspace, caplog
+) -> None:
+    import logging
+    import uuid
+    from unittest.mock import patch
+
+    from simulate.models import (
+        HostedHarnessArtifact,
+        HostedHarnessJob,
+        HostedHarnessScenario,
+        RunTest,
+        Scenarios,
+        TestExecution,
+    )
+
+    run_test = RunTest.objects.create(
+        name="Missing transcript warning",
+        organization=organization,
+        workspace=workspace,
+    )
+    execution = TestExecution.objects.create(run_test=run_test)
+    scenario = Scenarios.objects.create(
+        name="Lost transcript scenario",
+        source="test",
+        organization=organization,
+        workspace=workspace,
+    )
+    job = HostedHarnessJob.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        run_id=uuid.uuid4(),
+        idempotency_key=uuid.uuid4().hex,
+        request_digest="digest",
+        schema_version="1.6",
+        seed=1,
+        artifact_level="standard",
+        max_artifact_bytes=1024,
+        deadline_at=timezone.now() + timedelta(hours=1),
+        scenario_count=1,
+        payload={},
+        run_test=run_test,
+        test_execution=execution,
+    )
+    base_call = {
+        "started_at": "2026-12-10T10:00:00Z",
+        "ended_at": "2026-12-10T10:00:51Z",
+        "duration_ms": 51_000,
+        "turns": 3,
+        "recording_artifacts": [],
+        "transcript_artifact": None,
+    }
+    missing_call = CallExecution.objects.create(
+        test_execution=execution,
+        scenario=scenario,
+        status=CallExecution.CallStatus.PENDING,
+        simulation_call_type=CallExecution.SimulationCallType.VOICE,
+    )
+    missing_reg = HostedHarnessScenario.no_workspace_objects.create(
+        job=job, scenario_key="lost-transcript", call_execution=missing_call
+    )
+
+    cua_call = CallExecution.objects.create(
+        test_execution=execution,
+        scenario=scenario,
+        status=CallExecution.CallStatus.PENDING,
+        simulation_call_type=CallExecution.SimulationCallType.TEXT,
+    )
+    cua_reg = HostedHarnessScenario.no_workspace_objects.create(
+        job=job, scenario_key="cua-call", call_execution=cua_call
+    )
+    HostedHarnessArtifact.no_workspace_objects.create(
+        job=job,
+        scenario_key="cua-call",
+        kind="screenshot",
+        sha256="a" * 64,
+        object_key="simulate/screenshots/step1.png",
+        content_type="image/png",
+        size=128,
+    )
+
+    caplog.clear()
+    with (
+        caplog.at_level(
+            logging.WARNING, logger="simulate.services.hosted_harness_ingestion"
+        ),
+        patch("simulate.services.hosted_harness_ingestion.transaction.on_commit"),
+    ):
+        ingestion._apply_receipt_to_call(
+            missing_reg,
+            {"status": "passed", "call": base_call, "sub_goals": [], "evaluations": []},
+        )
+        assert (
+            "hosted receipt completed with turns but no transcript artifact"
+            in caplog.text
+        )
+
+        caplog.clear()
+        ingestion._apply_receipt_to_call(
+            cua_reg,
+            {"status": "passed", "call": base_call, "sub_goals": [], "evaluations": []},
+        )
+        assert (
+            "hosted receipt completed with turns but no transcript artifact"
+            not in caplog.text
+        )

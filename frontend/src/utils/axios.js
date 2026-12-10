@@ -30,7 +30,11 @@ import { SS_KEY_ORG_ID, SS_KEY_WORKSPACE_ID } from "./sessionKeys";
 const axiosInstance = axios.create({ baseURL: HOST_API });
 const MAX_PICKER_GET_URL_LENGTH = 8192;
 
-// Only source-declared read aliases use POST; unrelated reads remain GET.
+/**
+ * Only source-declared read aliases use POST; unrelated reads remain GET.
+ * @param {string} url
+ * @param {import("axios").AxiosRequestConfig} [config]
+ */
 export const readQuery = (url, { params = {}, ...config } = {}) => {
   const template = findReadQueryPostTemplate(url);
   if (!template) {
@@ -98,6 +102,10 @@ const avoidRedirect = [
   "/auth/jwt/org-removed",
   "/shared/",
 ];
+
+// The backend's code for an organization or workspace, named by a request,
+// that this user cannot use (futureagi/accounts/services/scope_selection.py).
+const SELECTION_UNAVAILABLE_CODE = "tenant_selection_unavailable";
 
 const usesContextCredential = (config) =>
   /^Context(?:\s|$)/i.test(
@@ -243,11 +251,10 @@ axiosInstance.interceptors.response.use(
         }
 
         // 🪪 Save new token in storage + axios headers
-        // Workspace header is managed by WorkspaceProvider (reads from sessionStorage).
-        // Organization ID is read from the original request headers object.
-        const organizationId =
-          originalRequest?.headers?.["X-Organization-Id"] || null;
-        setSession(newAccessToken, organizationId);
+        // The tab's selection comes from sessionStorage only. A request's own
+        // organization header, such as an organization switch's destination,
+        // never becomes the default: the switch may still be turned away.
+        setSession(newAccessToken);
 
         // 🔄 Re-apply per-tab headers from sessionStorage (survives refresh)
         const wsId = sessionStorage.getItem(SS_KEY_WORKSPACE_ID);
@@ -257,6 +264,8 @@ axiosInstance.interceptors.response.use(
         const orgId = sessionStorage.getItem(SS_KEY_ORG_ID);
         if (orgId) {
           axiosInstance.defaults.headers.common["X-Organization-Id"] = orgId;
+        } else {
+          delete axiosInstance.defaults.headers.common["X-Organization-Id"];
         }
 
         // 🧠 Process queued requests
@@ -299,9 +308,18 @@ axiosInstance.interceptors.response.use(
     // No need to check for 401 here as the above refresh block handles it
     // a 403 (forbidden) error specifically from authentication endpoints
 
+    // On user-info this code refuses the tab's saved organization or
+    // workspace, not the session: the user stays signed in, and the start-up
+    // read (src/auth/bootstrap-current-user.js) forgets that selection and
+    // asks again without it.
+    const refusesOnlyTabSelection =
+      url?.includes("/accounts/user-info/") &&
+      error?.response?.data?.code === SELECTION_UNAVAILABLE_CODE;
+
     const isAuthError =
       status === RESPONSE_CODES.FORBIDDEN &&
-      authEndpoints.some((endpoint) => url?.includes(endpoint));
+      authEndpoints.some((endpoint) => url?.includes(endpoint)) &&
+      !refusesOnlyTabSelection;
 
     // Log the error for debugging (but don't log out for non-auth errors)
     if (
@@ -2039,9 +2057,12 @@ export const endpoints = {
     environment: (envId) =>
       apiPath("/simulate/api/harness-environments/{id}/logs/", { id: envId }),
     run: (executionId) =>
-      apiPath("/simulate/v3/test-executions/{test_execution_id}/sandbox-logs/", {
-        test_execution_id: executionId,
-      }),
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/sandbox-logs/",
+        {
+          test_execution_id: executionId,
+        },
+      ),
     trial: (callExecutionId) =>
       apiPath(
         "/simulate/v3/call-executions/{call_execution_id}/sandbox-logs/",
