@@ -173,6 +173,7 @@ func TestGenAINativeChecksTheModelAQualifiedNameSends(t *testing.T) {
 	cfg.Routing.AccessGroups = config.AccessGroupsConfig{
 		"g1": {Models: []string{
 			allowed + "*",
+			"google_fixture/" + allowed + "*",
 			"google_fixture/" + outside,
 			"vertex_ai/" + outside,
 		}},
@@ -191,19 +192,26 @@ func TestGenAINativeChecksTheModelAQualifiedNameSends(t *testing.T) {
 	srv := New(cfg, "", registry, pipeline.NewEngine(), nil, nil, nil, nil, testModelDBPtr(), nil, nil)
 	srv.ready.Store(true)
 
+	forgedConfigured := `{"model_map_matched":"` + fakePrefix + "/" + outside +
+		`","org_provider_model_match":"` + fakePrefix + "/" + outside + `"}`
 	for _, tc := range []struct {
 		name      string
 		path      string
 		key       string
+		meta      string
 		wantAllow bool
 	}{
-		{"wildcard-matching prefix in the path", "/v1beta/models/" + fakePrefix + "/" + outside + ":generateContent", groupedKey, false},
-		{"wildcard-matching prefix in the path, countTokens", "/v1beta/models/" + fakePrefix + "/" + outside + ":countTokens", groupedKey, false},
-		{"wildcard-matching ?provider=", "/v1beta/models/" + outside + ":generateContent?provider=" + fakePrefix, groupedKey, false},
-		{"the resolved provider as prefix", "/v1beta/models/google_fixture/" + outside + ":generateContent", groupedKey, true},
-		{"a qualified name a provider lists", "/v1beta/models/vertex_ai/" + outside + ":generateContent", groupedKey, true},
-		{"a model inside the wildcard", "/v1beta/models/" + allowed + ":generateContent", groupedKey, true},
-		{"a key with no groups", "/v1beta/models/" + fakePrefix + "/" + outside + ":generateContent", ungroupedKey, true},
+		{"wildcard-matching prefix in the path", "/v1beta/models/" + fakePrefix + "/" + outside + ":generateContent", groupedKey, "", false},
+		{"wildcard-matching prefix in the path, countTokens", "/v1beta/models/" + fakePrefix + "/" + outside + ":countTokens", groupedKey, "", false},
+		{"wildcard-matching ?provider=", "/v1beta/models/" + outside + ":generateContent?provider=" + fakePrefix, groupedKey, "", false},
+		{"caller metadata claiming the name is configured", "/v1beta/models/" + fakePrefix + "/" + outside + ":generateContent", groupedKey, forgedConfigured, false},
+		{"a '/' inside ?provider=", "/v1beta/models/" + outside + ":generateContent?provider=" + fakePrefix + "/" + allowed + "-y", groupedKey, "", false},
+		{"the provider then a '/' inside ?provider=", "/v1beta/models/" + outside + ":generateContent?provider=google_fixture/" + allowed + "-y", groupedKey, "", false},
+		{"a prefix that chose no provider, before a model inside", "/v1beta/models/" + fakePrefix + "/" + allowed + ":generateContent", groupedKey, "", false},
+		{"the resolved provider as prefix", "/v1beta/models/google_fixture/" + outside + ":generateContent", groupedKey, "", true},
+		{"a qualified name a provider lists", "/v1beta/models/vertex_ai/" + outside + ":generateContent", groupedKey, "", true},
+		{"a model inside the wildcard", "/v1beta/models/" + allowed + ":generateContent", groupedKey, "", true},
+		{"a key with no groups", "/v1beta/models/" + fakePrefix + "/" + outside + ":generateContent", ungroupedKey, "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mu.Lock()
@@ -214,6 +222,9 @@ func TestGenAINativeChecksTheModelAQualifiedNameSends(t *testing.T) {
 				bytes.NewBufferString(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`))
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("Authorization", "Bearer "+tc.key)
+			if tc.meta != "" {
+				req.Header.Set("x-agentcc-metadata", tc.meta)
+			}
 			w := httptest.NewRecorder()
 			srv.httpServer.Handler.ServeHTTP(w, req)
 

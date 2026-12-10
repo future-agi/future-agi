@@ -42,8 +42,9 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 	rc.Model = model
 	// Retain provider-qualified routing identity, but send only the model name
 	// upstream on the native Google API (e.g. vertex_ai/gemini-3.8-flash).
-	if prefix := r.URL.Query().Get("provider"); prefix != "" {
-		rc.Model = prefix + "/" + model
+	providerParam := r.URL.Query().Get("provider")
+	if providerParam != "" {
+		rc.Model = providerParam + "/" + model
 	}
 	// The name as the caller wrote it, before any configured rename.
 	callerModel := rc.Model
@@ -153,7 +154,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 		writeGenAIErrorFromError(w, err)
 		return
 	}
-	if !h.genAIQualifiedNameAllowed(rc, callerModel) {
+	if !h.genAIQualifiedNameAllowed(rc, callerModel, providerParam) {
 		keyGroups := splitCSV(rc.Metadata["key_access_groups"])
 		genaifmt.WriteAPIError(w, models.ErrForbidden(fmt.Sprintf(
 			"Model %q is not available for this API key. %s",
@@ -295,36 +296,44 @@ func (h *Handlers) enforceGenAIAccessGroups(w http.ResponseWriter, r *http.Reque
 	return true
 }
 
-// genAIQualifiedNameAllowed checks a provider-qualified name the caller wrote
-// (a "prefix/model" path or ?provider=) once its provider is resolved. The
-// group check saw the whole name, but a prefix that chose nothing falls back
-// to the default provider, which then gets the bare model, so the key's
-// groups must allow the bare model too. A name configured as written (a
-// provider's model list, model_map, the organization's model map or
-// providers, or a routing target), or whose prefix is the provider it
-// resolved to, sends what was checked. Names renamed by configuration (an
-// alias, an organization override) are not the caller's and are not checked
-// again.
-func (h *Handlers) genAIQualifiedNameAllowed(rc *models.RequestContext, callerModel string) bool {
+// genAIQualifiedNameAllowed checks, for a key with access groups, a
+// provider-qualified name the caller wrote (a "prefix/model" path or
+// ?provider=) once its provider is resolved. The group check saw the whole
+// name; the provider gets the model part. That is what was checked only when
+// the name is configured as written or its one prefix is the provider it
+// resolved to, so anything else is turned away:
+//   - a ?provider= value with a '/', which would let the checked name and the
+//     model sent differ by more than the provider;
+//   - a prefix that chose no provider (it fell back to the default one), and
+//     a name with more than one '/', unless configured as written.
+//
+// Configured means the gateway's own configuration as loaded: a provider's
+// model list or model_map, the organization's model map and provider model
+// lists, or a routing target. Nothing the caller sends, metadata included,
+// counts. Names renamed by configuration (an alias, an organization
+// override) are not the caller's and are not checked again.
+func (h *Handlers) genAIQualifiedNameAllowed(rc *models.RequestContext, callerModel, providerParam string) bool {
 	keyGroups := splitCSV(rc.Metadata["key_access_groups"])
 	if !h.accessGroupChecker.IsEnabled() || len(keyGroups) == 0 {
 		return true
 	}
-	prefix, _, qualified := strings.Cut(callerModel, "/")
+	if strings.Contains(providerParam, "/") {
+		return false
+	}
+	prefix, rest, qualified := strings.Cut(callerModel, "/")
 	if !qualified || rc.Model != callerModel {
 		return true
 	}
-	if strings.EqualFold(prefix, rc.Provider) ||
-		len(h.registry.ProvidersFor(rc.Model)) > 0 ||
-		rc.Metadata["model_map_matched"] == rc.Model ||
-		rc.Metadata["org_provider_model_match"] == rc.Model {
+	if len(h.registry.ProvidersFor(rc.Model)) > 0 {
+		return true
+	}
+	if _, ok := rc.OrgModelMap[rc.Model]; ok {
 		return true
 	}
 	if router := h.registry.Router(); router != nil && router.Snapshot(rc.Model).Len() > 0 {
 		return true
 	}
-	_, allowed := h.accessGroupChecker.Check(providers.ResolveModelName(rc.Model), keyGroups)
-	return allowed
+	return !strings.Contains(rest, "/") && strings.EqualFold(prefix, rc.Provider)
 }
 
 // ─── Native pass-through helpers ─────────────────────────────────────────────
