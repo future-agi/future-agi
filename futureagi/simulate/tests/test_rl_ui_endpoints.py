@@ -8,7 +8,9 @@ from decimal import Decimal
 import pytest
 from django.utils import timezone
 
-from accounts.models.user import OrgApiKey
+from accounts.models import Organization, OrgApiKey, User
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.workspace import Workspace, WorkspaceMembership
 from ee.usage.models.usage import UsageEventLog
 from simulate.models import (
     CallExecution,
@@ -24,6 +26,9 @@ from simulate.services.hosted_harness import (
 )
 from simulate.tests.test_rl_front_door import _Client, _key
 from simulate.tests.test_rl_path_b import KEY, _receipt, _start, chat_agent, started
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
+from tfc.tests.sign_in import password_sign_in
 
 __all__ = ["chat_agent", "started"]
 
@@ -270,6 +275,12 @@ def test_credits_decimal_strings_partial_and_oss_null(
     assert oss_resp.status_code == 200
     oss_row = oss_resp.json()["results"][0]
     assert oss_row["credits"] is None
+    assert oss_row["credits_partial"] is False
+
+    oss_detail = signed_in_client.get(_ui_url(env.id, f"runs/tr_{tr.id}/"))
+    assert oss_detail.status_code == 200
+    assert oss_detail.json()["tiles"]["credits"] is None
+    assert oss_detail.json()["tiles"]["credits_partial"] is False
 
 
 def test_held_out_start_revoked_key_cap_and_eta_seconds(
@@ -553,3 +564,639 @@ def test_compare_verdicts_mixed_400_checkpoints_and_leak_isolation(
     )
     assert ckpt_cmp.status_code == 200
     assert [r["run_ref"] for r in ckpt_cmp.json()["runs"]] == ["c1", "c2"]
+
+
+def test_empty_env_shapes_across_all_endpoints(signed_in_client, lock):
+    env_id = lock.environment_id
+
+    runs = signed_in_client.get(_ui_url(env_id, "runs/"))
+    assert runs.status_code == 200
+    runs_body = runs.json()
+    assert set(runs_body.keys()) == {"count", "page", "page_size", "results"}
+    assert runs_body == {"count": 0, "page": 1, "page_size": 50, "results": []}
+
+    assert signed_in_client.get(_ui_url(env_id, "runs/untagged/")).status_code == 404
+    missing_run = signed_in_client.get(_ui_url(env_id, "runs/tr_999999/"))
+    assert missing_run.status_code == 404
+    assert missing_run.json()["error"] == "run_not_found"
+
+    held_out = signed_in_client.get(_ui_url(env_id, "held-out/"))
+    assert held_out.status_code == 200
+    ho_body = held_out.json()
+    assert set(ho_body.keys()) == {"count", "page", "page_size", "results"}
+    assert ho_body == {"count": 0, "page": 1, "page_size": 50, "results": []}
+
+    missing_ev = signed_in_client.get(_ui_url(env_id, f"held-out/{uuid.uuid4()}/"))
+    assert missing_ev.status_code == 404
+    assert missing_ev.json()["error"] == "evaluation_not_found"
+
+    no_params_cmp = signed_in_client.get(_ui_url(env_id, "compare/"))
+    assert no_params_cmp.status_code == 400
+    assert no_params_cmp.json()["error"] == "compare_invalid"
+
+    missing_cmp = signed_in_client.get(
+        _ui_url(env_id, "compare/?runs=tr_999998,tr_999999")
+    )
+    assert missing_cmp.status_code == 404
+    assert missing_cmp.json()["error"] == "run_not_found"
+
+
+def test_other_workspace_404_on_every_endpoint(signed_in_client, user, lock):
+    env = lock.environment
+    key = _key(env.organization, env.workspace, user, kind="rl_trainer")
+    tr1 = RlTrainingRun.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        environment=env,
+        target_key=f"env:{env.id}",
+        name="tenant-run-1",
+        trains=RlTrainingRun.Trains.MODEL,
+        api_key=key,
+    )
+    tr2 = RlTrainingRun.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        environment=env,
+        target_key=f"env:{env.id}",
+        name="tenant-run-2",
+        trains=RlTrainingRun.Trains.MODEL,
+        api_key=key,
+    )
+    ev = RlEvaluation.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        mode=RlEvaluation.Mode.POLICY_ONLY,
+        state=RlEvaluation.State.COMPLETED,
+        checkpoint_id="ckpt-1",
+        env_name="retail",
+        locked_version=lock,
+        target_key=f"lock:{lock.id}",
+        api_key=key,
+        policy_base_url="https://checkpoint.example.com/v1",
+        trials=1,
+        test_tasks=5,
+        total=5,
+        graded=5,
+        passed=4,
+        failed=1,
+        training_run=tr1,
+        request_digest="tenant",
+    )
+
+    other_org = Organization.objects.create(name="Other Organization")
+    other_user = User.objects.create_user(
+        email=f"other-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="testpassword123",
+        name="Other",
+        organization=other_org,
+        organization_role=OrganizationRoles.OWNER,
+    )
+    other_mem, _ = OrganizationMembership.no_workspace_objects.get_or_create(
+        user=other_user,
+        organization=other_org,
+        defaults={
+            "role": OrganizationRoles.OWNER,
+            "level": Level.OWNER,
+            "is_active": True,
+        },
+    )
+    other_ws = Workspace.objects.create(
+        name="Other Workspace",
+        organization=other_org,
+        is_default=True,
+        is_active=True,
+        created_by=other_user,
+    )
+    WorkspaceMembership.no_workspace_objects.get_or_create(
+        user=other_user,
+        workspace=other_ws,
+        defaults={
+            "role": "Workspace Owner",
+            "level": Level.OWNER,
+            "is_active": True,
+            "organization_membership": other_mem,
+        },
+    )
+    other_client = password_sign_in(other_user, other_ws)
+
+    for method, subpath in (
+        ("get", "runs/"),
+        ("get", f"runs/tr_{tr1.id}/"),
+        ("get", "held-out/"),
+        ("post", "held-out/"),
+        ("get", f"held-out/{ev.id}/"),
+        ("get", f"compare/?runs=tr_{tr1.id},tr_{tr2.id}"),
+    ):
+        if method == "get":
+            resp = other_client.get(_ui_url(env.id, subpath))
+        else:
+            resp = other_client.post(
+                _ui_url(env.id, subpath),
+                data=json.dumps(
+                    {
+                        "checkpoint": "ckpt-1",
+                        "trains": "model",
+                        "trials": 1,
+                        "policy": {
+                            "base_url": "https://checkpoint.example.com/v1",
+                            "api_key": KEY,
+                            "model": "qwen-1",
+                        },
+                    }
+                ),
+                content_type="application/json",
+            )
+        assert resp.status_code == 404, subpath
+        assert resp.json()["error"] == "environment_not_found"
+
+
+def test_full_response_shapes_runs_detail_held_out_and_compare(
+    signed_in_client, user, lock
+):
+    env = lock.environment
+    key = _key(env.organization, env.workspace, user, kind="rl_trainer")
+    tr1 = RlTrainingRun.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        environment=env,
+        target_key=f"env:{env.id}",
+        name="shape-run-1",
+        trains=RlTrainingRun.Trains.MODEL,
+        api_key=key,
+        last_round=1,
+        last_checkpoint="ckpt-1",
+    )
+    tr2 = RlTrainingRun.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        environment=env,
+        target_key=f"env:{env.id}",
+        name="shape-run-2",
+        trains=RlTrainingRun.Trains.MODEL,
+        api_key=key,
+        last_round=1,
+        last_checkpoint="ckpt-2",
+    )
+    _make_session(
+        lock,
+        api_key=key,
+        task="s1",
+        training_run=tr1,
+        round_num=1,
+        checkpoint="ckpt-1",
+        reward=0.0,
+    )
+    _make_session(
+        lock,
+        api_key=key,
+        task="s1",
+        training_run=tr2,
+        round_num=1,
+        checkpoint="ckpt-2",
+        reward=1.0,
+    )
+    _make_session(
+        lock,
+        api_key=key,
+        task="s2",
+        training_run=tr2,
+        round_num=1,
+        checkpoint="ckpt-2",
+        scored=False,
+    )
+    ev1 = RlEvaluation.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        mode=RlEvaluation.Mode.POLICY_ONLY,
+        state=RlEvaluation.State.COMPLETED,
+        checkpoint_id="ckpt-1",
+        env_name="retail",
+        locked_version=lock,
+        target_key=f"lock:{lock.id}",
+        api_key=key,
+        policy_base_url="https://checkpoint.example.com/v1",
+        trials=1,
+        test_tasks=10,
+        total=10,
+        graded=10,
+        passed=3,
+        failed=7,
+        training_run=tr1,
+        request_digest="shape-1",
+    )
+    ev2 = RlEvaluation.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        mode=RlEvaluation.Mode.POLICY_ONLY,
+        state=RlEvaluation.State.COMPLETED,
+        checkpoint_id="ckpt-2",
+        env_name="retail",
+        locked_version=lock,
+        target_key=f"lock:{lock.id}",
+        api_key=key,
+        policy_base_url="https://checkpoint.example.com/v1",
+        trials=1,
+        test_tasks=10,
+        total=10,
+        graded=10,
+        passed=9,
+        failed=1,
+        training_run=tr2,
+        request_digest="shape-2",
+    )
+
+    # 1. Runs list shape + pagination.
+    runs_resp = signed_in_client.get(_ui_url(env.id, "runs/?page=1&page_size=1"))
+    assert runs_resp.status_code == 200
+    runs_body = runs_resp.json()
+    assert runs_body["count"] == 2
+    assert runs_body["page"] == 1
+    assert runs_body["page_size"] == 1
+    assert len(runs_body["results"]) == 1
+    row = runs_body["results"][0]
+    assert set(row.keys()) == {
+        "run_ref",
+        "kind",
+        "trains",
+        "name",
+        "state",
+        "rounds",
+        "last_checkpoint",
+        "attempts",
+        "scored",
+        "passed",
+        "not_scored",
+        "training_pass_rate",
+        "trend",
+        "change_vs_previous",
+        "credits",
+        "credits_partial",
+        "held_out",
+        "started_at",
+        "ended_at",
+    }
+    assert set(row["held_out"].keys()) == {
+        "evaluation_id",
+        "state",
+        "checkpoint",
+        "pass_rate",
+        "ci95",
+        "coverage_too_low",
+        "change_vs_previous",
+    }
+
+    # 2. Run detail shape.
+    detail_resp = signed_in_client.get(_ui_url(env.id, f"runs/tr_{tr2.id}/"))
+    assert detail_resp.status_code == 200
+    detail = detail_resp.json()
+    assert set(detail.keys()) == {
+        "run_ref",
+        "kind",
+        "trains",
+        "name",
+        "state",
+        "tiles",
+        "by_round",
+        "previous_run",
+        "held_out",
+    }
+    assert set(detail["tiles"].keys()) == {
+        "training_pass_rate",
+        "change_vs_previous",
+        "attempts",
+        "not_scored",
+        "credits",
+        "credits_partial",
+    }
+    assert detail["tiles"]["not_scored"] == 1
+    assert set(detail["by_round"][0].keys()) == {
+        "round",
+        "date",
+        "attempts",
+        "scored",
+        "passed",
+        "pass_rate",
+        "checkpoint",
+    }
+    assert set(detail["previous_run"].keys()) == {"run_ref", "name", "by_round"}
+    assert set(detail["previous_run"]["by_round"][0].keys()) == {
+        "round",
+        "date",
+        "pass_rate",
+    }
+    assert set(detail["held_out"][0].keys()) == {
+        "evaluation_id",
+        "checkpoint",
+        "state",
+        "pass_rate",
+        "ci95",
+        "coverage_too_low",
+    }
+
+    # 3. Held-out list + run filter + detail shape.
+    ho_list = signed_in_client.get(
+        _ui_url(env.id, f"held-out/?run=tr_{tr2.id}&page=1&page_size=10")
+    )
+    assert ho_list.status_code == 200
+    ho_body = ho_list.json()
+    assert ho_body["count"] == 1
+    assert len(ho_body["results"]) == 1
+    assert ho_body["results"][0]["evaluation_id"] == str(ev2.id)
+    expected_ho_keys = {
+        "evaluation_id",
+        "checkpoint",
+        "trains",
+        "run_ref",
+        "state",
+        "auto_started",
+        "total",
+        "graded",
+        "running",
+        "waiting",
+        "ungraded",
+        "eta_seconds",
+        "pass_rate",
+        "ci95",
+        "coverage_too_low",
+        "started_at",
+        "ended_at",
+    }
+    assert set(ho_body["results"][0].keys()) == expected_ho_keys
+
+    ho_detail = signed_in_client.get(_ui_url(env.id, f"held-out/{ev1.id}/"))
+    assert ho_detail.status_code == 200
+    assert set(ho_detail.json().keys()) == expected_ho_keys
+
+    # 4. Compare shape.
+    cmp_resp = signed_in_client.get(
+        _ui_url(env.id, f"compare/?runs=tr_{tr1.id},tr_{tr2.id}")
+    )
+    assert cmp_resp.status_code == 200
+    cmp_body = cmp_resp.json()
+    assert set(cmp_body.keys()) == {"runs", "headline", "counts", "scenarios"}
+    assert set(cmp_body["runs"][0].keys()) == {
+        "run_ref",
+        "name",
+        "held_out",
+        "training_pass_rate",
+    }
+    assert set(cmp_body["runs"][0]["held_out"].keys()) == {
+        "checkpoint",
+        "pass_rate",
+        "ci95",
+    }
+    assert set(cmp_body["headline"].keys()) == {
+        "basis",
+        "baseline",
+        "delta",
+        "verdict",
+    }
+    assert set(cmp_body["counts"].keys()) == {"better", "worse", "same", "too_few"}
+    assert len(cmp_body["scenarios"]) >= 1
+    assert set(cmp_body["scenarios"][0].keys()) == {"scenario", "title", "by_run"}
+    assert set(cmp_body["scenarios"][0]["by_run"][0].keys()) == {
+        "run_ref",
+        "pass_rate",
+        "scored",
+    }
+
+
+def test_test_evaluation_sessions_excluded_from_all_endpoints(
+    signed_in_client, user, lock
+):
+    env = lock.environment
+    key = _key(env.organization, env.workspace, user, kind="rl_trainer")
+    tr = RlTrainingRun.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        environment=env,
+        target_key=f"env:{env.id}",
+        name="isolation-run",
+        trains=RlTrainingRun.Trains.MODEL,
+        api_key=key,
+        last_round=1,
+        last_checkpoint="ckpt-1",
+    )
+    other_tr = RlTrainingRun.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        environment=env,
+        target_key=f"env:{env.id}",
+        name="baseline-run",
+        trains=RlTrainingRun.Trains.MODEL,
+        api_key=key,
+        last_round=1,
+        last_checkpoint="ckpt-0",
+    )
+    _make_session(
+        lock,
+        api_key=key,
+        task="train-task-1",
+        training_run=tr,
+        round_num=1,
+        checkpoint="ckpt-1",
+        reward=0.0,
+    )
+    _make_session(
+        lock,
+        api_key=key,
+        task="train-task-1",
+        training_run=other_tr,
+        round_num=1,
+        checkpoint="ckpt-0",
+        reward=1.0,
+    )
+    ev = RlEvaluation.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        mode=RlEvaluation.Mode.POLICY_ONLY,
+        state=RlEvaluation.State.COMPLETED,
+        checkpoint_id="ckpt-1",
+        env_name="retail",
+        locked_version=lock,
+        target_key=f"lock:{lock.id}",
+        api_key=key,
+        policy_base_url="https://checkpoint.example.com/v1",
+        trials=1,
+        test_tasks=3,
+        total=3,
+        graded=3,
+        passed=3,
+        failed=0,
+        training_run=tr,
+        request_digest="iso",
+    )
+    for idx in range(3):
+        RlEvaluationTrial.no_workspace_objects.create(
+            evaluation=ev,
+            task=f"held-out-secret-{idx}",
+            trial_index=1,
+            state=RlEvaluationTrial.State.GRADED,
+            reward=1.0,
+        )
+        _make_session(
+            lock,
+            api_key=key,
+            task=f"held-out-secret-{idx}",
+            split="test",
+            training_run=tr,
+            round_num=1,
+            checkpoint="ckpt-1",
+            test_evaluation=ev,
+            reward=1.0,
+        )
+
+    runs_body = signed_in_client.get(_ui_url(env.id, "runs/")).json()
+    by_ref = {r["run_ref"]: r for r in runs_body["results"]}
+    assert by_ref[f"tr_{tr.id}"]["attempts"] == 1
+    assert by_ref[f"tr_{tr.id}"]["scored"] == 1
+    assert by_ref[f"tr_{tr.id}"]["passed"] == 0
+    assert by_ref[f"tr_{tr.id}"]["training_pass_rate"] == 0.0
+
+    detail_body = signed_in_client.get(_ui_url(env.id, f"runs/tr_{tr.id}/")).json()
+    assert detail_body["tiles"]["attempts"] == 1
+    assert detail_body["tiles"]["training_pass_rate"] == 0.0
+    assert detail_body["by_round"][0]["attempts"] == 1
+    assert detail_body["by_round"][0]["passed"] == 0
+
+    cmp_body = signed_in_client.get(
+        _ui_url(env.id, f"compare/?runs=tr_{other_tr.id},tr_{tr.id}")
+    ).json()
+    assert cmp_body["runs"][1]["training_pass_rate"] == 0.0
+    assert all(
+        not s["scenario"].startswith("held-out-secret-") for s in cmp_body["scenarios"]
+    )
+
+    ho_detail = signed_in_client.get(_ui_url(env.id, f"held-out/{ev.id}/")).json()
+    assert ho_detail["graded"] == 3
+    assert ho_detail["pass_rate"] == 1.0
+
+
+def test_compare_verdicts_too_close_to_call_worse_and_same(
+    signed_in_client, user, lock
+):
+    env = lock.environment
+    key = _key(env.organization, env.workspace, user, kind="rl_trainer")
+    tr_base = RlTrainingRun.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        environment=env,
+        target_key=f"env:{env.id}",
+        name="cmp-base",
+        trains=RlTrainingRun.Trains.MODEL,
+        api_key=key,
+    )
+    tr_close = RlTrainingRun.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        environment=env,
+        target_key=f"env:{env.id}",
+        name="cmp-close",
+        trains=RlTrainingRun.Trains.MODEL,
+        api_key=key,
+    )
+    tr_worse = RlTrainingRun.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        environment=env,
+        target_key=f"env:{env.id}",
+        name="cmp-worse",
+        trains=RlTrainingRun.Trains.MODEL,
+        api_key=key,
+    )
+
+    for _idx in range(3):
+        # Same on scen-same (all pass on base & close).
+        _make_session(
+            lock, api_key=key, task="scen-same", training_run=tr_base, reward=1.0
+        )
+        _make_session(
+            lock, api_key=key, task="scen-same", training_run=tr_close, reward=1.0
+        )
+        # Worse on scen-worse (all pass on base, all fail on worse).
+        _make_session(
+            lock, api_key=key, task="scen-worse", training_run=tr_base, reward=1.0
+        )
+        _make_session(
+            lock, api_key=key, task="scen-worse", training_run=tr_worse, reward=0.0
+        )
+
+    RlEvaluation.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        mode=RlEvaluation.Mode.POLICY_ONLY,
+        state=RlEvaluation.State.COMPLETED,
+        checkpoint_id="c-base",
+        env_name="retail",
+        locked_version=lock,
+        target_key=f"lock:{lock.id}",
+        api_key=key,
+        policy_base_url="https://checkpoint.example.com/v1",
+        trials=1,
+        test_tasks=20,
+        total=20,
+        graded=20,
+        passed=16,
+        failed=4,
+        training_run=tr_base,
+        request_digest="v-base",
+    )
+    RlEvaluation.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        mode=RlEvaluation.Mode.POLICY_ONLY,
+        state=RlEvaluation.State.COMPLETED,
+        checkpoint_id="c-close",
+        env_name="retail",
+        locked_version=lock,
+        target_key=f"lock:{lock.id}",
+        api_key=key,
+        policy_base_url="https://checkpoint.example.com/v1",
+        trials=1,
+        test_tasks=20,
+        total=20,
+        graded=20,
+        passed=15,
+        failed=5,
+        training_run=tr_close,
+        request_digest="v-close",
+    )
+    RlEvaluation.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        mode=RlEvaluation.Mode.POLICY_ONLY,
+        state=RlEvaluation.State.COMPLETED,
+        checkpoint_id="c-worse",
+        env_name="retail",
+        locked_version=lock,
+        target_key=f"lock:{lock.id}",
+        api_key=key,
+        policy_base_url="https://checkpoint.example.com/v1",
+        trials=1,
+        test_tasks=20,
+        total=20,
+        graded=20,
+        passed=2,
+        failed=18,
+        training_run=tr_worse,
+        request_digest="v-worse",
+    )
+
+    close_resp = signed_in_client.get(
+        _ui_url(env.id, f"compare/?runs=tr_{tr_base.id},tr_{tr_close.id}")
+    )
+    assert close_resp.status_code == 200
+    close_body = close_resp.json()
+    assert close_body["headline"]["basis"] == "held_out"
+    assert close_body["headline"]["verdict"] == "too_close_to_call"
+    assert close_body["counts"]["same"] >= 1
+
+    worse_resp = signed_in_client.get(
+        _ui_url(env.id, f"compare/?runs=tr_{tr_base.id},tr_{tr_worse.id}")
+    )
+    assert worse_resp.status_code == 200
+    worse_body = worse_resp.json()
+    assert worse_body["headline"]["basis"] == "held_out"
+    assert worse_body["headline"]["verdict"] == "worse"
+    assert worse_body["headline"]["delta"] < 0
+    assert worse_body["counts"]["worse"] >= 1

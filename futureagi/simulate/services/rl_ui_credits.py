@@ -56,7 +56,9 @@ def sum_credits(
     expected_count: int | None = None,
 ) -> tuple[str | None, bool]:
     """Sum priced credits for a set of event ids and flag partial coverage."""
-    if not event_ids or is_oss():
+    if is_oss():
+        return None, False
+    if not event_ids:
         return None, bool(expected_count)
     matched = [priced[eid] for eid in event_ids if eid in priced]
     if not matched:
