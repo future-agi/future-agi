@@ -35,7 +35,6 @@ from tracer.models.project_version import ProjectVersion
 from tracer.models.span_notes import SpanNotes
 from tracer.models.trace import Trace
 
-
 URL = "/tracer/bulk-annotation/"
 
 
