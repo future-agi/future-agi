@@ -87,7 +87,7 @@ describe("PlanFactRows", () => {
     expect(infoButton).toBeInTheDocument();
     await user.hover(infoButton);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "Runs with seed 42 get the same simulated latency, user behaviour and other variations, so results can be compared fairly.",
+      "Runs with seed 42 repeat the same world (scenarios and world data), so results can be compared fairly.",
     );
 
     await user.type(input, "42");

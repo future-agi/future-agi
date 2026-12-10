@@ -209,7 +209,7 @@ export const RUN_PLAN_COPY = {
     "Use the same number to get the same variations in every run. Leave empty for new variations each time.",
   seedInfoLabel: "About the random seed",
   seedDetail:
-    "Runs with seed 42 get the same simulated latency, user behaviour and other variations, so results can be compared fairly.",
+    "Runs with seed 42 repeat the same world (scenarios and world data), so results can be compared fairly.",
   seedNew: "New",
   cantRunYet: "Can't be run yet",
   waiting: "Checking…",
