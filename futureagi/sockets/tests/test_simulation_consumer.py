@@ -274,3 +274,216 @@ async def _async_iter_messages(messages):
     """Async iterator that yields the given messages then stops."""
     for msg in messages:
         yield msg
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+class TestSimulationUpdateConsumerEpochs:
+    """Tests for SimulationUpdateConsumer Epoch subscription mode (?scope=epochs)."""
+
+    @patch("sockets.simulation_consumer.aioredis")
+    @patch.object(
+        SimulationUpdateConsumer, "_get_organization_id", new_callable=AsyncMock
+    )
+    async def test_epoch_scope_joins_org_group_without_per_socket_redis(
+        self, mock_get_org, mock_aioredis
+    ):
+        mock_get_org.return_value = "org-123"
+        user = _make_user(is_authenticated=True, organization=_make_org())
+        user.id = "user-1"
+        consumer = _make_consumer(query_string="scope=epochs", user=user)
+
+        await consumer.connect()
+
+        consumer.accept.assert_called_once()
+        mock_aioredis.from_url.assert_not_called()
+        assert consumer._subscriber_task is None
+        assert consumer.epoch_group_name == "epoch_updates_org-123"
+        consumer.channel_layer.group_add.assert_any_call(
+            "epoch_updates_org-123", "synthetic-channel"
+        )
+        await consumer.disconnect(1000)
+
+    @patch.object(
+        SimulationUpdateConsumer, "_get_organization_id", new_callable=AsyncMock
+    )
+    async def test_rejects_unknown_scope_without_test_id(self, mock_get_org):
+        mock_get_org.return_value = "org-123"
+        user = _make_user(is_authenticated=True, organization=_make_org())
+        consumer = _make_consumer(query_string="scope=other", user=user)
+
+        await consumer.connect()
+
+        consumer.close.assert_called_with(code=4003)
+        consumer.accept.assert_not_called()
+
+    @patch("sockets.simulation_consumer.WorkspaceAccessGate")
+    @patch.object(
+        SimulationUpdateConsumer, "_get_organization_id", new_callable=AsyncMock
+    )
+    async def test_epoch_scope_enforces_workspace_access_gate_success(
+        self, mock_get_org, mock_gate_cls
+    ):
+        mock_get_org.return_value = "org-123"
+        gate = MagicMock()
+        gate.resolve = AsyncMock(
+            return_value=MagicMock(ok=True, org_id="org-123", reason=None)
+        )
+        mock_gate_cls.return_value = gate
+        user = _make_user(is_authenticated=True, organization=_make_org())
+        user.id = "user-1"
+        consumer = _make_consumer(
+            query_string="scope=epochs&workspace_id=ws-1", user=user
+        )
+
+        await consumer.connect()
+
+        gate.resolve.assert_awaited_once_with(require_write=False)
+        consumer.accept.assert_called_once()
+        await consumer.disconnect(1000)
+
+    @pytest.mark.parametrize(
+        ("reason", "org_id", "expected_code"),
+        [
+            ("not_found", None, 4404),
+            ("permission_denied", None, 4403),
+            (None, "org-other", 4403),
+        ],
+    )
+    @patch("sockets.simulation_consumer.WorkspaceAccessGate")
+    @patch.object(
+        SimulationUpdateConsumer, "_get_organization_id", new_callable=AsyncMock
+    )
+    async def test_epoch_scope_closes_on_workspace_gate_failure(
+        self, mock_get_org, mock_gate_cls, reason, org_id, expected_code
+    ):
+        mock_get_org.return_value = "org-123"
+        gate = MagicMock()
+        gate.resolve = AsyncMock(
+            return_value=MagicMock(
+                ok=reason is None,
+                org_id=org_id,
+                reason=reason,
+            )
+        )
+        mock_gate_cls.return_value = gate
+        user = _make_user(is_authenticated=True, organization=_make_org())
+        consumer = _make_consumer(
+            query_string="scope=epochs&workspace_id=ws-bad", user=user
+        )
+
+        await consumer.connect()
+
+        consumer.close.assert_called_with(code=expected_code)
+        consumer.accept.assert_not_called()
+        consumer.channel_layer.group_add.assert_not_called()
+
+    async def test_epoch_update_enforces_saml_and_membership_guards(self):
+        user = _make_user(is_authenticated=True, organization=_make_org())
+        consumer = _make_consumer(query_string="scope=epochs", user=user)
+        consumer.organization_id = "org-123"
+        event = {
+            "type": "epoch_update",
+            "payload": {
+                "type": "epoch_update",
+                "data": {"fix_run_id": "fix-1", "workspace_id": "ws-1"},
+            },
+        }
+
+        consumer._guard = MagicMock(ensure_live=AsyncMock(return_value=False))
+        consumer._membership = MagicMock(ensure_member=AsyncMock(return_value=True))
+        await consumer.epoch_update(event)
+        consumer.send_json.assert_not_called()
+
+        consumer._guard = MagicMock(ensure_live=AsyncMock(return_value=True))
+        consumer._membership = MagicMock(ensure_member=AsyncMock(return_value=False))
+        await consumer.epoch_update(event)
+        consumer.send_json.assert_not_called()
+
+        consumer._membership = MagicMock(ensure_member=AsyncMock(return_value=True))
+        await consumer.epoch_update(event)
+        consumer.send_json.assert_called_once_with(event["payload"])
+
+    async def test_epoch_events_filter_by_workspace_and_fix_run_id(self):
+        user = _make_user(is_authenticated=True, organization=_make_org())
+        consumer = _make_consumer(query_string="scope=epochs", user=user)
+        consumer.organization_id = "org-123"
+        consumer.workspace_id = "ws-1"
+        consumer.fix_run_id = "fix-1"
+        consumer._guard = MagicMock(ensure_live=AsyncMock(return_value=True))
+        consumer._membership = MagicMock(ensure_member=AsyncMock(return_value=True))
+
+        # Mismatched workspace dropped
+        await consumer.epoch_update(
+            {
+                "payload": {
+                    "type": "epoch_update",
+                    "data": {"fix_run_id": "fix-1", "workspace_id": "ws-2"},
+                }
+            }
+        )
+        # Mismatched fix_run_id dropped
+        await consumer.epoch_update(
+            {
+                "payload": {
+                    "type": "epoch_update",
+                    "data": {"fix_run_id": "fix-2", "workspace_id": "ws-1"},
+                }
+            }
+        )
+        # Queue change without fix-1 dropped
+        await consumer.epoch_queue_changed(
+            {
+                "payload": {
+                    "type": "epoch_queue_changed",
+                    "data": {"affected_fix_run_ids": ["fix-2"]},
+                }
+            }
+        )
+        consumer.send_json.assert_not_called()
+
+        # Matching epoch_update and matching epoch_queue_changed delivered
+        matching = {
+            "type": "epoch_update",
+            "data": {"fix_run_id": "fix-1", "workspace_id": "ws-1"},
+        }
+        await consumer.epoch_update({"payload": matching})
+        queue_msg = {
+            "type": "epoch_queue_changed",
+            "data": {"affected_fix_run_ids": ["fix-1", "fix-2"]},
+        }
+        await consumer.epoch_queue_changed({"payload": queue_msg})
+        assert consumer.send_json.call_count == 2
+
+    async def test_issue_epoch_update_and_ping_and_disconnect(self):
+        user = _make_user(is_authenticated=True, organization=_make_org())
+        consumer = _make_consumer(query_string="scope=epochs", user=user)
+        consumer.organization_id = "org-123"
+        consumer.workspace_id = "ws-1"
+        consumer.user_group_name = "socket_user_u1"
+        consumer.epoch_group_name = "epoch_updates_org-123"
+        consumer._guard = MagicMock(
+            ensure_live=AsyncMock(return_value=True), stop=MagicMock()
+        )
+        consumer._membership = MagicMock(
+            ensure_member=AsyncMock(return_value=True), stop=MagicMock()
+        )
+
+        issue_payload = {
+            "type": "issue_epoch_update",
+            "data": {"job_id": "job-1", "workspace_id": "ws-1", "fix_run_id": None},
+        }
+        await consumer.issue_epoch_update({"payload": issue_payload})
+        await consumer.receive_json({"type": "ping"})
+        consumer.send_json.assert_any_call(issue_payload)
+        consumer.send_json.assert_any_call({"type": "pong"})
+
+        await consumer.disconnect(1000)
+        consumer.channel_layer.group_discard.assert_any_call(
+            "socket_user_u1", "synthetic-channel"
+        )
+        consumer.channel_layer.group_discard.assert_any_call(
+            "epoch_updates_org-123", "synthetic-channel"
+        )
+        consumer._membership.stop.assert_called_once()
+        consumer._guard.stop.assert_called_once()

@@ -86,6 +86,7 @@ from simulate.temporal.client import (
     start_agent_fix_verify_workflow,
     start_hosted_harness_gateway_workflow,
 )
+from simulate.utils.websocket_notifications import schedule_epoch_update
 
 logger = structlog.get_logger(__name__)
 
@@ -301,6 +302,7 @@ def start_verify_change(
             outcome=CandidateOutcome.PENDING.value,
         )
         fix_run_id = str(fix_run.id)
+        schedule_epoch_update(fix_run, event="created")
         transaction.on_commit(lambda: _start_verify_workflow(fix_run_id))
     logger.info(
         "agent_fix_verify_started",
@@ -630,6 +632,7 @@ def start_recheck_fix_run(
                 status_code=409,
             ) from exc
         fix_run_id = str(fix_run.id)
+        schedule_epoch_update(fix_run, event="created")
         transaction.on_commit(
             lambda: _start_verify_workflow(fix_run_id, needs_recheck_prepare=True)
         )
@@ -642,6 +645,11 @@ def start_recheck_fix_run(
     )
     fix_run.refresh_from_db()
     return fix_run
+
+
+def _mark_recheck_verify_stage(fix_run: AgentFixRun) -> None:
+    """Move an active recheck run onto the verify stage and push an update once."""
+    _mark_recheck_verify_stage(fix_run)
 
 
 def prepare_recheck_candidate(fix_run_id: str) -> bool:
@@ -693,9 +701,7 @@ def prepare_recheck_candidate(fix_run_id: str) -> bool:
                 },
             )
             return True
-        AgentFixRun.no_workspace_objects.filter(
-            id=fix_run.id, state__in=AgentFixRun.ACTIVE_STATES
-        ).update(stage="recheck_verify", updated_at=timezone.now())
+        _mark_recheck_verify_stage(fix_run)
         return False
 
     source_candidate = (
@@ -783,6 +789,7 @@ def prepare_recheck_candidate(fix_run_id: str) -> bool:
             locked.state = AgentFixRun.State.STOPPED
             locked.finished_at = timezone.now()
             locked.save(update_fields=["state", "finished_at", "updated_at"])
+            schedule_epoch_update(locked, event="state_changed")
             transaction.on_commit(lambda: notify_fix_run_completed(locked.id))
             return True
         candidate = locked.candidates.filter(attempt=1).first()
@@ -819,9 +826,17 @@ def prepare_recheck_candidate(fix_run_id: str) -> bool:
             },
         )
         return True
-    AgentFixRun.no_workspace_objects.filter(
-        id=fix_run.id, state__in=AgentFixRun.ACTIVE_STATES
-    ).update(stage="recheck_verify", updated_at=timezone.now())
+    with transaction.atomic():
+        updated = (
+            AgentFixRun.no_workspace_objects.filter(
+                id=fix_run.id, state__in=AgentFixRun.ACTIVE_STATES
+            )
+            .exclude(stage="recheck_verify")
+            .update(stage="recheck_verify", updated_at=timezone.now())
+        )
+        if updated:
+            fix_run.stage = "recheck_verify"
+            schedule_epoch_update(fix_run, event="stage_changed")
     return False
 
 
@@ -1399,6 +1414,7 @@ def _score_and_finish(
             locked.state = AgentFixRun.State.STOPPED
             locked.finished_at = now
             locked.save(update_fields=["state", "finished_at", "updated_at"])
+            schedule_epoch_update(locked, event="state_changed")
             transaction.on_commit(lambda: notify_fix_run_completed(locked.id))
             return True
         candidate.verdict = verdict.model_dump(mode="json")
@@ -1430,6 +1446,7 @@ def _score_and_finish(
                 "updated_at",
             ]
         )
+        schedule_epoch_update(locked, event="state_changed")
     notify_fix_run_completed(fix_run.id)
     logger.info(
         "agent_fix_verify_finished",

@@ -23,7 +23,10 @@ from simulate.selectors.agent_fix import (
     queue_deadline,
     recent_lost_models,
 )
-from simulate.services.agent_fix_runs import close_fix_run
+from simulate.services.agent_fix_runs import (
+    close_fix_run,
+    schedule_org_queue_changed,
+)
 from simulate.services.hosted_harness import HostedHarnessError, hash_secret
 from simulate.services.hosted_harness_diagnostics import (
     cache_attempt_redaction_values,
@@ -47,6 +50,7 @@ from simulate.services.hosted_sandbox import (
     get_sandbox_provider,
 )
 from simulate.temporal.types.agent_fix import AgentFixLaunch, Observation
+from simulate.utils.websocket_notifications import schedule_epoch_update
 
 logger = structlog.get_logger(__name__)
 
@@ -581,10 +585,12 @@ def claim(fix_run_id: str) -> Observation | None:
                     ["simulate.agent_fix.admission"],
                 )
             held_back = not _has_room(fix_run)
+        promoted = False
         if not held_back:
             if fix_run.state == AgentFixRun.State.QUEUED:
                 fix_run.state = AgentFixRun.State.RUNNING
                 fix_run.started_at = timezone.now()
+                promoted = True
             fix_run.token_hash = ""
             if fix_run.engine_notes:
                 # A launch forgets older losses, so a model it loses again is noted anew.
@@ -601,6 +607,9 @@ def claim(fix_run_id: str) -> Observation | None:
                     "updated_at",
                 ]
             )
+            if promoted:
+                schedule_epoch_update(fix_run, event="state_changed")
+                schedule_org_queue_changed(fix_run.organization_id)
     attempts = settings.AGENT_FIX_MAX_SANDBOX_ATTEMPTS
     if held_back:
         if timezone.now() < queue_deadline(fix_run):
