@@ -1953,7 +1953,12 @@ def test_a_finished_task_with_unanswered_rows_is_stalled(
 
 @pytest.mark.django_db
 def test_entries_the_reaper_gives_up_on_show_as_failed_while_the_run_runs(
-    auth_client, observe_project, yes_no, fake_view, started
+    auth_client,
+    observe_project,
+    yes_no,
+    fake_view,
+    started,
+    django_capture_on_commit_callbacks,
 ):
     from tracer.services.eval_tasks.reaper import reap_stale_running
 
@@ -1970,7 +1975,10 @@ def test_entries_the_reaper_gives_up_on_show_as_failed_while_the_run_runs(
     EvalLogger.objects.filter(id=retried).update(
         status=EvalEntryStatus.RUNNING, attempts=0, updated_at=long_ago
     )
-    assert reap_stale_running(task, older_than_seconds=60, max_attempts=3) == (1, 2)
+    # The answers are recorded once the reap commits.
+    with django_capture_on_commit_callbacks(execute=True):
+        reaped = reap_stale_running(task, older_than_seconds=60, max_attempts=3)
+    assert reaped == (1, 2)
     summary = _summary(auth_client, observe_project, task)
     # Two given up on (failed), one requeued (still waiting), one answered.
     assert (
@@ -1985,6 +1993,46 @@ def test_entries_the_reaper_gives_up_on_show_as_failed_while_the_run_runs(
         1,
     )
     assert summary["counts"][str(yes_no.id)]["__error__"] == 2
+
+
+@pytest.mark.django_db
+def test_a_reap_records_answers_only_after_it_releases_the_task(
+    auth_client,
+    observe_project,
+    yes_no,
+    fake_view,
+    started,
+    monkeypatch,
+    django_capture_on_commit_callbacks,
+):
+    from tracer.services.eval_tasks.reaper import reap_stale_running
+
+    task = _running_with_unanswered(auth_client, observe_project, yes_no)
+    stuck = EvalLogger.objects.filter(
+        eval_task_id=str(task.id), status=EvalEntryStatus.PENDING
+    )
+    gave_up = stuck.values_list("id", flat=True)[0]
+    EvalLogger.objects.filter(id=gave_up).update(
+        status=EvalEntryStatus.RUNNING,
+        attempts=3,
+        updated_at=datetime.now(UTC) - timedelta(hours=3),
+    )
+    recorded = []
+    monkeypatch.setattr(
+        "tracer.services.instant_eval_answers.record_answers",
+        lambda task_id, ids: recorded.append(list(ids)),
+    )
+
+    with django_capture_on_commit_callbacks(execute=True):
+        with transaction.atomic():
+            # The workflow's reap holds the task while it reaps.
+            EvalTask.objects.select_for_update().get(pk=task.pk)
+            reaped = reap_stale_running(task, older_than_seconds=60, max_attempts=3)
+            # Recording locks the run, and retirement takes the run before
+            # the task, so it never happens while the task is held.
+            assert recorded == []
+    assert reaped == (0, 1)
+    assert recorded == [[gave_up]]
 
 
 @pytest.mark.django_db

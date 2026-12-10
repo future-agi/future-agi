@@ -6,6 +6,7 @@ keeps dying after ``max_attempts`` reclaims, so it can't block task completion.
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from functools import partial
 from typing import TYPE_CHECKING
 
 import structlog
@@ -134,7 +135,9 @@ def reap_stale_running(
         updated_at=now,
     )
     if failed:
-        _record_instant_answers(task, now)
+        # After the reap commits: a caller may hold the task lock, and the
+        # answers lock the Instant run, which retirement takes before the task.
+        transaction.on_commit(partial(_record_instant_answers, task, now))
     requeued = stale.filter(attempts__lt=max_attempts).update(
         status=EvalEntryStatus.PENDING,
         attempts=F("attempts") + 1,
@@ -145,7 +148,8 @@ def reap_stale_running(
 
 def _record_instant_answers(task: EvalTask, at) -> None:
     """An Instant eval run shows the entries just given up on as failed (not
-    still pending) while it runs. Never fails the reap."""
+    still pending) while it runs. Runs once the reap has committed, holding
+    no task lock. Never fails the reap."""
     from tracer.services.instant_eval_answers import record_answers
 
     ids = EvalLogger.objects.filter(
