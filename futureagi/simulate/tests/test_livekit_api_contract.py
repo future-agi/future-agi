@@ -472,9 +472,7 @@ def test_livekit_webhook_failure_hides_verifier_error_and_token():
     assert "verifier detail" not in str(response.data)
     assert token not in str(response.data)
     failed = [
-        e
-        for e in captured
-        if e.get("event") == "livekit_webhook_verification_failed"
+        e for e in captured if e.get("event") == "livekit_webhook_verification_failed"
     ]
     assert len(failed) == 1
     assert failed[0]["error_type"] == "ValueError"
