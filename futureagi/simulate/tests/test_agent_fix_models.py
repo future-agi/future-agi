@@ -488,3 +488,55 @@ async def test_shared_async_client_bounds_and_lifespan_shutdown(settings, monkey
         {"type": "lifespan.shutdown.complete"},
     ]
     assert first.is_closed is True
+
+
+async def test_cancel_during_reserve_releases_committed_hold(
+    source_run, gateway, billed, monkeypatch
+):
+    fix_run = await sync_to_async(_create_armed_run)(source_run)
+    reserve_committed = threading.Event()
+    allow_reserve_return = threading.Event()
+    original_reserve = agent_fix_models._reserve_call
+
+    def blocking_reserve(*args, **kwargs):
+        result = original_reserve(*args, **kwargs)
+        reserve_committed.set()
+        assert allow_reserve_return.wait(timeout=5.0)
+        return result
+
+    monkeypatch.setattr(agent_fix_models, "_reserve_call", blocking_reserve)
+
+    task = asyncio.create_task(agent_fix_models.async_complete(fix_run, _payload()))
+    deadline = time.monotonic() + 5.0
+    while not reserve_committed.is_set():
+        assert time.monotonic() < deadline
+        await asyncio.sleep(0.01)
+
+    assert await sync_to_async(committed_usd)(fix_run) > 0
+
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    allow_reserve_return.set()
+    loop = asyncio.get_running_loop()
+    cleanup_deadline = time.monotonic() + 5.0
+    while True:
+        pending = [
+            t for t in list(agent_fix_models._BACKGROUND_TASKS) if t.get_loop() is loop
+        ]
+        if pending:
+            await asyncio.gather(*pending)
+            continue
+        await sync_to_async(fix_run.refresh_from_db)()
+        if not (fix_run.engine_notes or {}).get("model_holds"):
+            break
+        assert time.monotonic() < cleanup_deadline
+        await asyncio.sleep(0.01)
+
+    assert not (fix_run.engine_notes or {}).get("model_holds")
+    assert "model_held_usd" not in (fix_run.engine_notes or {})
+    assert await sync_to_async(committed_usd)(fix_run) == 0
+    assert fix_run.spent_usd == 0
+    assert billed == []
+    gateway.assert_not_awaited()

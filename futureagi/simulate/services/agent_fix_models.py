@@ -46,6 +46,7 @@ _GATEWAY_LIMITS = httpx.Limits(
 _ASYNC_CLIENTS: weakref.WeakKeyDictionary[
     asyncio.AbstractEventLoop, httpx.AsyncClient
 ] = weakref.WeakKeyDictionary()
+_BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
 
 
 def _gateway_timeout() -> httpx.Timeout:
@@ -171,8 +172,10 @@ async def _shield_db(func: Callable[..., _T], *args: Any) -> _T:
     try:
         return await asyncio.shield(task)
     except asyncio.CancelledError:
+        _BACKGROUND_TASKS.add(task)
 
         def _consume_orphan(done: asyncio.Task[_T]) -> None:
+            _BACKGROUND_TASKS.discard(done)
             if not done.cancelled() and (exc := done.exception()) is not None:
                 logger.error(
                     "agent_fix_model_shielded_db_failed",
@@ -190,9 +193,51 @@ async def _release_hold(fix_run: AgentFixRun, receipt: str) -> None:
 
 async def async_complete(fix_run: AgentFixRun, body: bytes) -> ModelReply:
     """Forward one chat completion for the fix's engine and meter what it cost."""
-    reserved = await database_sync_to_async(_reserve_call, thread_sensitive=False)(
-        fix_run, body
+    reserve_task: asyncio.Task[_ReservedCall] = asyncio.create_task(
+        database_sync_to_async(_reserve_call, thread_sensitive=False)(fix_run, body)
     )
+    try:
+        reserved = await asyncio.shield(reserve_task)
+    except asyncio.CancelledError:
+        _BACKGROUND_TASKS.add(reserve_task)
+
+        def _cleanup_orphan_reserve(done: asyncio.Task[_ReservedCall]) -> None:
+            _BACKGROUND_TASKS.discard(done)
+            if done.cancelled():
+                return
+            if (exc := done.exception()) is not None:
+                if isinstance(exc, HostedHarnessError) and 400 <= exc.status_code < 500:
+                    return
+                logger.warning(
+                    "agent_fix_model_orphan_reserve_failed",
+                    fix_run=str(fix_run.id),
+                    exc_info=exc,
+                )
+                return
+            orphan = done.result()
+            release_task: asyncio.Task[Decimal] = asyncio.create_task(
+                database_sync_to_async(_settle, thread_sensitive=False)(
+                    fix_run, orphan.receipt, Decimal(0)
+                )
+            )
+            _BACKGROUND_TASKS.add(release_task)
+
+            def _finish_release(released: asyncio.Task[Decimal]) -> None:
+                _BACKGROUND_TASKS.discard(released)
+                if (
+                    not released.cancelled()
+                    and (rel_exc := released.exception()) is not None
+                ):
+                    logger.warning(
+                        "agent_fix_model_orphan_release_failed",
+                        fix_run=str(fix_run.id),
+                        exc_info=rel_exc,
+                    )
+
+            release_task.add_done_callback(_finish_release)
+
+        reserve_task.add_done_callback(_cleanup_orphan_reserve)
+        raise
     started = time.monotonic()
     try:
         client = _get_async_client()
@@ -233,6 +278,8 @@ async def async_complete(fix_run: AgentFixRun, body: bytes) -> ModelReply:
                 "agent_fix_model_disconnect_release_failed",
                 fix_run=str(fix_run.id),
             )
+        raise
+    except GeneratorExit:
         raise
     except BaseException:
         try:
