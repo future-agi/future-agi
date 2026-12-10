@@ -1,10 +1,11 @@
-# Turns conventional commits on main into a release PR; merging that PR
-# creates tag vX.Y.Z + the GitHub Release (which triggers release-images.yml).
+# Hand fallback only. A person dispatches this from main to turn conventional
+# commits on main into a release PR; merging that PR creates tag vX.Y.Z + the
+# GitHub Release (which triggers release-images.yml). A push to main no longer
+# opens a release PR: the release train sets the version when it cuts a release.
 name: release-please
 
 on:
-  push:
-    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -16,12 +17,16 @@ concurrency:
 
 jobs:
   release-please:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    # The release app key is read only inside this environment: main only, with
+    # a required reviewer, so every hand release is approved before it runs.
+    environment: release-bot-hand
     steps:
       # App token (not GITHUB_TOKEN): the tag push must trigger release-images.yml,
       # and GITHUB_TOKEN-created events never start workflows. App-minted tokens do,
       # are short-lived (1h), and carry only Contents+PR write on this repo.
-      - uses: actions/create-github-app-token@v2
+      - uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349  # v2.2.2
         id: app-token
         with:
           app-id: ${{ secrets.RELEASE_BOT_APP_ID }}
@@ -30,7 +35,7 @@ jobs:
           repositories: future-agi
       # release-please-config.json pins release-as 1.23.0 for the epoch release. REMOVE that key immediately after v1.23.0 ships or every subsequent release will propose 1.23.0 again.
       # changelog-sections there must stay in lockstep with SECTION_MAP in future-agi/docs scripts/changelog-from-release.mjs.
-      - uses: googleapis/release-please-action@v4
+      - uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071  # v4.4.1
         with:
           token: ${{ steps.app-token.outputs.token }}
           config-file: release-please-config.json
