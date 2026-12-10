@@ -170,6 +170,21 @@ class TestClientSecretHashing:
         # the token endpoint's bad-client answer (401) into a 500.
         assert not verify_client_secret("same", "\u00e9" * 64)
 
+    @pytest.mark.parametrize("secret", [12345, ["a"], {"a": 1}, None, b"x"])
+    def test_verify_rejects_non_string_secret_for_legacy_hash(self, secret):
+        legacy = hashlib.sha256(b"legacy-secret").hexdigest()
+        assert verify_client_secret(secret, legacy) is False
+
+    @pytest.mark.parametrize("secret", [12345, ["a"], {"a": 1}, None, b"x"])
+    def test_verify_rejects_non_string_secret_for_salted_hash(self, secret):
+        assert verify_client_secret(secret, hash_client_secret("same")) is False
+
+    @pytest.mark.parametrize(
+        "stored", ["pbkdf2_sha256$x", "pbkdf2_sha256$", "argon2$x", "md5$x"]
+    )
+    def test_verify_rejects_malformed_prefixed_stored_hash(self, stored):
+        assert verify_client_secret("same", stored) is False
+
 
 @pytest.mark.django_db
 class TestMCPOAuthCodeModel:

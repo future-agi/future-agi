@@ -168,9 +168,17 @@ def verify_client_secret(secret, stored_hash):
     Hashes stored before salting was introduced (bare unsalted SHA-256 hex)
     are still accepted so existing clients keep working; newly stored hashes
     always use the salted format.
+
+    Returns False, never raises, for a non-string secret or a stored hash
+    that names a known hasher but has a malformed body.
     """
+    if not isinstance(secret, str):
+        return False
     if isinstance(stored_hash, str) and _LEGACY_SHA256_HEX_RE.fullmatch(stored_hash):
         return hmac.compare_digest(
             hashlib.sha256(secret.encode()).hexdigest(), stored_hash
         )
-    return check_password(secret, stored_hash)
+    try:
+        return check_password(secret, stored_hash)
+    except (ValueError, TypeError, IndexError):
+        return False
