@@ -87422,7 +87422,9 @@ export const SimulateApiHarnessEnvironmentsRunEvidenceEpochResponse =
   });
 
 /**
- * Restore rejected cases back to drafted (or blocked) so Remove is reversible.
+ * Restore rejected cases back to drafted (or blocked), all of them or none.
+When a rejection made another import's copy of any of the cases the one to
+draft, nothing is restored and the answer is 409 ``case_copy_promoted``.
  */
 export const SimulateApiHarnessEnvironmentsUnrejectEvidenceCasesParams =
   zod.object({
