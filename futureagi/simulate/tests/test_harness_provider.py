@@ -1521,7 +1521,7 @@ def test_launch_guard_still_rejects_vertex_source_without_a_model_key():
         "expected_required",
     ),
     [
-        pytest.param([], ["OPENAI_API_KEY"], [], ["OPENAI_API_KEY"], id="optional-key"),
+        pytest.param([], ["OPENAI_API_KEY"], [], [], id="optional-key"),
         pytest.param(["OPENAI_API_KEY"], [], [], ["OPENAI_API_KEY"], id="required-key"),
         pytest.param(
             ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],

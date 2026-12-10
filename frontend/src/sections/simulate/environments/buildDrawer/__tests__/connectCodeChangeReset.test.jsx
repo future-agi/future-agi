@@ -33,8 +33,28 @@ vi.mock("src/hooks/use-credit-exhaustion", () => ({
     handleDismiss: vi.fn(),
   }),
 }));
+const buildSources = vi.hoisted(() => ({
+  uploads: {
+    files: [],
+    done: [],
+    uploading: [],
+    failed: [],
+    add: () => {},
+    remove: () => {},
+  },
+  knowledge: [],
+  setKnowledge: () => {},
+  policy: {},
+  setPolicy: () => {},
+  selection: undefined,
+  blocked: false,
+  clear: () => {},
+  addKnowledge: () => {},
+  addKnowledgeSelection: () => {},
+  removeKnowledge: () => {},
+}));
 vi.mock("../forms/shared/useBuildSources", () => ({
-  default: () => ({ blocked: false, selection: undefined }),
+  default: () => buildSources,
 }));
 vi.mock("../../store/useEnvironmentsStore", () => ({
   useEnvironmentsStore: () => vi.fn(),
