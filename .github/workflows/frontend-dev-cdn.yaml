@@ -19,6 +19,10 @@ on:
         required: false
         default: false
 
+concurrency:
+  group: frontend-dev-cdn
+  cancel-in-progress: false
+
 jobs:
   deploy:
     if: github.event_name == 'workflow_dispatch' || vars.DEV_CDN_AUTO_DEPLOY != 'false'
@@ -84,9 +88,9 @@ jobs:
             --distribution-id "$DEV_DISTRIBUTION_ID" \
             --code ../deploy/dev-cdn/spa-router.js
 
-      # Upload new hashed chunks before publishing index.html or pruning old
-      # chunks so active sessions on the previous build keep resolving their
-      # lazy routes until the CloudFront invalidation finishes.
+      # Upload new hashed chunks before publishing index.html and prune old
+      # chunks only after CloudFront invalidation completes so no request sees
+      # the new index.html before its chunks exist (serialized by concurrency).
       - name: Upload new assets to S3
         env:
           DEV_S3_BUCKET_NAME: ${{ secrets.DEV_S3_BUCKET_NAME }}
@@ -99,7 +103,7 @@ jobs:
           DEV_DISTRIBUTION_ID: ${{ secrets.DEV_CLOUDFRONT_DISTRIBUTION_ID }}
         run: |
           aws s3 cp dist/index.html "s3://${DEV_S3_BUCKET_NAME}/index.html" \
-            --cache-control "no-cache, no-store, must-revalidate"
+            --cache-control "no-cache, must-revalidate"
           invalidation_id="$(aws cloudfront create-invalidation \
             --distribution-id "$DEV_DISTRIBUTION_ID" \
             --paths "/*" \
