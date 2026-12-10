@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from dataclasses import replace
 
 import pytest
 from django.db import connection
@@ -731,3 +732,63 @@ def test_the_item_list_preview_is_scrubbed_when_the_verdict_runs_out_of_time(
             "wall_ms": helpers.SOURCE_RECORDING_LIST_WALL_MS,
         }
     ]
+
+
+class _LeanRootReaderCM(_ReaderCM):
+    """The trace store's reader as it reads a trace's roots without
+    ``include_heavy``: with no resource attributes."""
+
+    def roots_by_trace_ids(self, trace_ids, *, include_heavy=False, **kwargs):
+        roots = super().roots_by_trace_ids(
+            trace_ids, include_heavy=include_heavy, **kwargs
+        )
+        if include_heavy:
+            return roots
+        return [replace(root, resource_attrs="") for root in roots]
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+def test_a_trace_marked_only_in_its_root_resources_is_withheld_with_no_call(
+    seed, auth_client, organization, workspace, monkeypatch, surface
+):
+    # The organization has a run that keeps no recordings and no call, and the
+    # trace's root is read without its resource attributes, which alone hold
+    # the mark and the run it names: only the evidence of the trace finds it.
+    run_test, _ = _run(organization, workspace, "traces", calls=0)
+    resources = _marked(RESOURCES, {RUN_TEST_ID_KEY: run_test.id})
+    queue, item, span, _ = seed(
+        "trace", _with_docs(linked_attributes(None)), resources=resources
+    )
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.get_reader", lambda: _LeanRootReaderCM(span)
+    )
+
+    _assert_withheld(_served(surface, auth_client, queue, item))
+
+
+def test_an_export_trace_set_aside_by_the_page_budget_is_read_on_its_own(
+    auth_client, organization, workspace, monkeypatch
+):
+    # Two traces of one row each do not fit a page budget of one row, so the
+    # export's read sets one aside; its own read fits, and its run keeps its
+    # recordings, so both items are served with them.
+    call = linked_call(organization, workspace, "full")
+    queue, sent = _seed_page(
+        auth_client, organization, workspace, monkeypatch, "Export page", 2, call
+    )
+    monkeypatch.setattr("tracer.services.simulation_recordings.EVIDENCE_PAGE_ROWS", 1)
+
+    response = auth_client.get(f"{QUEUE_URL}{queue.id}/export/")
+
+    assert response.status_code == status.HTTP_200_OK, response.data
+    rows = _unwrap(response.data)
+    assert len(rows) == 2
+    for row in rows:
+        assert RECORDING_URL in _text(row["source"])
+    named = [
+        {pair for pair in params["ev_pairs"] if pair != ("", "")}
+        for _sql, params, _settings, _timeout in sent
+    ]
+    set_aside = min(set().union(*named))
+    # The page read named the set-aside trace, and its own read named it again.
+    assert sum(set_aside in pairs for pairs in named) >= 2

@@ -1890,6 +1890,7 @@ class SourceRecordingGate:
             chspan_to_annotation_source_dict,
         )
         from tracer.services.simulation_recordings import (
+            STRICT_PAGE_BUDGET,
             RecordingLookupUnavailable,
             TraceEvidenceUnavailable,
             evidence_execute,
@@ -1918,8 +1919,13 @@ class SourceRecordingGate:
                     row_keys.add(key)
                 if not trace_id or not project_id or key in self._evidence:
                     continue
+                # A trace item's root is read without its resource attributes,
+                # so its trace is read whatever the root names: a mark held
+                # only there is found in the evidence.
                 pairs = [(gated.get("span_attributes"), gated.get("metadata"))]
-                if spans_may_link_a_call(self._organization(item), pairs, self._memo):
+                if item.source_type == QueueItemSourceType.TRACE.value or (
+                    spans_may_link_a_call(self._organization(item), pairs, self._memo)
+                ):
                     wanted[key] = trace_evidence_key(project_id, trace_id)
             self._prime_trace_rows(row_keys)
             if not wanted:
@@ -1935,6 +1941,10 @@ class SourceRecordingGate:
             )
             return
         for key, evidence_key in wanted.items():
+            if evidence.strict.get(evidence_key) == STRICT_PAGE_BUDGET:
+                # Set aside only for the size of the whole read, not its own:
+                # the item's own read decides it.
+                continue
             if evidence_key in evidence.strict:
                 self._evidence[key] = TraceSpanEvidence(strict=True)
             elif evidence_key in evidence.elements:
@@ -1995,15 +2005,21 @@ class SourceRecordingGate:
         }
         return gated, marks
 
-    def _trace_inputs(self, organization, gated):
+    def _trace_inputs(self, organization, gated, *, whole_trace=False):
         """What decides the recordings of the span's trace beside the span:
-        the evidence read of the trace, and the metadata of its trace row."""
+        the evidence read of the trace, and the metadata of its trace row.
+
+        With ``whole_trace`` (a trace item, whose root is read without its
+        resource attributes) the trace is read whatever the root names."""
         from model_hub.utils.eval_playground_span_context import (
             TraceSpanEvidence,
             read_trace_spans,
         )
         from tracer.services.simulation_recordings import (
+            evidence_execute,
+            read_trace_evidence,
             spans_may_link_a_call,
+            trace_evidence_key,
             trace_row_metadata,
         )
 
@@ -2015,6 +2031,21 @@ class SourceRecordingGate:
         if key not in self._trace_rows:
             self._trace_rows[key] = trace_row_metadata(trace_id, project_id)
         evidence = self._evidence.get(key)
+        if evidence is None and whole_trace:
+            evidence_key = trace_evidence_key(project_id, trace_id)
+            read = read_trace_evidence(
+                [evidence_key],
+                execute=evidence_execute,
+                deadline=self._read_deadline(),
+            )
+            evidence = (
+                TraceSpanEvidence(strict=True)
+                if evidence_key in read.strict
+                else TraceSpanEvidence(
+                    elements=tuple(read.elements.get(evidence_key, ()))
+                )
+            )
+            self._evidence[key] = evidence
         if evidence is None:
             pairs = [(gated.get("span_attributes"), gated.get("metadata"))]
             if not spans_may_link_a_call(organization, pairs, self._memo):
@@ -2058,7 +2089,11 @@ class SourceRecordingGate:
         organization = self._organization(item)
         gated, marks = self._with_resource_marks(content)
         try:
-            evidence, trace_metadata = self._trace_inputs(organization, gated)
+            evidence, trace_metadata = self._trace_inputs(
+                organization,
+                gated,
+                whole_trace=item.source_type == QueueItemSourceType.TRACE.value,
+            )
             served = span_for_run(
                 gated,
                 organization,
