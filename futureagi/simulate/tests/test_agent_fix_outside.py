@@ -1787,6 +1787,13 @@ class TestBrief:
     def test_populates_the_brief_while_an_issue_epoch_baseline_is_measuring(
         self, auth_client, user, environment, source_run
     ):
+        _receipts(
+            source_run,
+            {
+                KEYS[0]: {"refunded": False, "greeted": True},
+                KEYS[1]: {"refunded": True},
+            },
+        )
         made = create_transcript_import(
             environment=environment,
             transcripts=[
