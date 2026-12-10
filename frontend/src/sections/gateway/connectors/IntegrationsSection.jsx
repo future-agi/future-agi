@@ -2054,6 +2054,7 @@ export default function IntegrationsSection() {
           <ToolRouterDrawer
             open={routerOpen}
             onClose={() => setRouterOpen(false)}
+            gatewayId={gatewayId}
             baseUrl={snippetBase}
             apps={apps}
             onSelectApp={(slug) => {

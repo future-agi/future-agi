@@ -88,13 +88,14 @@ type challenge struct {
 }
 
 // compileCredential reads the provider's auth block. The runtime serves
-// oauth2 (the bearer is the user's vendor token) and api_key with header or
-// query parts; every other kind, and a part in a URL variable (a rest
-// provider's URL has none), is refused.
+// oauth2 (the bearer is the user's vendor token), managed_vendor (the bearer
+// is the platform-managed vendor key fetched by the gateway), and api_key with
+// header or query parts; every other kind, and a part in a URL variable (a
+// rest provider's URL has none), is refused.
 func compileCredential(app string, domains []string, auth manifest.Auth) (*credentialSpec, error) {
 	spec := &credentialSpec{app: app}
 	switch auth.Kind {
-	case manifest.AuthOAuth2:
+	case manifest.AuthOAuth2, manifest.AuthManagedVendor:
 		spec.bearer = true
 		if auth.OAuth2 != nil {
 			spec.scopes = auth.OAuth2.Scopes

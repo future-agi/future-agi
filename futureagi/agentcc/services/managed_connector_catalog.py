@@ -98,6 +98,93 @@ def is_platform_vendor_key_configured(app_id: str) -> bool:
     return bool(secret)
 
 
+def is_platform_oauth_client_configured(
+    app_id: str, record: Mapping[str, Any] | None
+) -> bool:
+    """Return True ONLY when an OAuth provider can actually complete 1-click sign-in
+    in this deployment without the customer registering their own OAuth app.
+
+    Requirements:
+    - Upstream OAuth feature must be enabled (``UPSTREAM_OAUTH``).
+    - No pending ``clientApproval``.
+    - Either the provider supports dynamic client registration (``mcp_oauth`` or
+      ``dcr`` / ``cimd``), OR a real Future AGI platform OAuth client ID + secret
+      is configured in the operator clients file (for pre-registered platform apps)
+      or via ``AGENTCC_CONNECTOR_CLIENT_<GROUP>_ID`` + ``_SECRET`` (when no URL
+      variable selects the token/revocation host).
+    """
+    if not isinstance(record, Mapping):
+        return False
+    auth = record.get("auth")
+    if not isinstance(auth, Mapping):
+        return False
+    kind = auth.get("kind")
+    if kind not in ("oauth2", "mcp_oauth"):
+        return False
+
+    try:
+        from agentcc import mcp_features
+
+        if not mcp_features.enabled(mcp_features.UPSTREAM_OAUTH):
+            return False
+    except Exception:
+        return False
+
+    approval = auth.get("clientApproval")
+    if (
+        isinstance(approval, Mapping)
+        and approval.get("required") is True
+        and not approval.get("approvedAt")
+    ):
+        return False
+
+    if kind == "mcp_oauth":
+        return True
+
+    oauth2 = auth.get("oauth2")
+    if not isinstance(oauth2, Mapping):
+        return False
+    registration = oauth2.get("registration") or []
+    if "dcr" in registration or "cimd" in registration:
+        return True
+
+    client_sources = oauth2.get("clientSources") or []
+    if client_sources and "platform" not in client_sources:
+        return False
+
+    try:
+        from agentcc.services import connector_oauth_clients as oauth_clients
+        from agentcc.services import microsoft_client_identity as ms_identity
+        from agentcc.services import microsoft_connect_gate as microsoft
+
+        group = str(oauth2.get("clientGroup") or app_id).strip()
+        if not oauth_clients.CATALOG_NAME.fullmatch(group):
+            return False
+        if not microsoft.platform_allowed(app_id=app_id, client_group=group):
+            return False
+
+        token_url = str(oauth2.get("tokenUrl") or "")
+        rev = oauth2.get("revocation")
+        rev_url = str(rev.get("url") or "") if isinstance(rev, Mapping) else None
+        if oauth_clients._endpoint_set_by_variable(token_url, rev_url) is not None:
+            return False
+
+        if app_id not in oauth_clients.PREREGISTERED_PLATFORM_APPS:
+            id_name, secret_name = oauth_clients.env_names(group)
+            if (os.environ.get(id_name) or "").strip() and (
+                os.environ.get(secret_name) or ""
+            ).strip():
+                return True
+
+        clients_path = (os.environ.get(oauth_clients.CLIENTS_FILE_ENV) or "").strip()
+        if not clients_path:
+            return False
+        entries, problem = ms_identity.file_metadata(clients_path)
+        return problem is None and group in entries
+    except Exception:
+        return False
+
+
 def managed_vendor_spec(record: Mapping[str, Any] | None) -> dict[str, Any] | None:
     """Return normalized managed-vendor metadata if ``record`` uses ``managed_vendor``."""
     if not isinstance(record, Mapping):
@@ -138,22 +225,24 @@ def normalized_auth_mode(record: Mapping[str, Any] | None) -> str | None:
 def app_auth_capabilities(
     provider_records: Iterable[Mapping[str, Any]],
     default_record: Mapping[str, Any] | None,
+    *,
+    managed_ready: bool | None = None,
+    one_click_oauth_ready: bool | None = None,
 ) -> dict[str, Any]:
     """Compute Composio-class auth capability fields for a catalog app card.
 
-    Returned keys:
-    - ``auth_modes``: ordered list of available modes (default mode first)
-    - ``default_auth_mode``: mode of the default provider
-    - ``supports_managed_instant``: True if a ``managed_vendor`` provider exists
-    - ``supports_platform_oauth``: True if Future AGI Platform OAuth (or DCR/CIMD) is available
-    - ``supports_custom_oauth``: True if org/custom OAuth app registration is supported
-    - ``supports_api_key``: True if a BYO API key / PAT / Basic provider exists
+    When ``managed_ready`` or ``one_click_oauth_ready`` are provided (live API
+    rendering), ``supports_managed_instant`` and ``supports_platform_oauth`` /
+    ``supports_one_click_oauth`` reflect real deployment readiness instead of
+    promising unconfigured platform credentials (OME-1440, OME-1453).
     """
     records = [r for r in provider_records if isinstance(r, Mapping)]
     default_mode = normalized_auth_mode(default_record)
 
     ordered_modes: list[str] = []
-    if default_mode:
+    if default_mode and not (
+        default_mode == MANAGED_VENDOR_AUTH_KIND and managed_ready is False
+    ):
         ordered_modes.append(default_mode)
 
     supports_managed_instant = False
@@ -163,35 +252,49 @@ def app_auth_capabilities(
 
     for record in records:
         mode = normalized_auth_mode(record)
+        if mode == MANAGED_VENDOR_AUTH_KIND and managed_ready is False:
+            continue
         if mode and mode not in ordered_modes:
             ordered_modes.append(mode)
 
         auth = record.get("auth") if isinstance(record.get("auth"), Mapping) else {}
         kind = auth.get("kind")
         if kind == MANAGED_VENDOR_AUTH_KIND:
-            supports_managed_instant = True
+            if managed_ready is not False:
+                supports_managed_instant = True
         elif kind in ("api_key", "basic", "service_account"):
             supports_api_key = True
         elif kind == "mcp_oauth":
-            supports_platform_oauth = True
+            if one_click_oauth_ready is not False:
+                supports_platform_oauth = True
+            supports_custom_oauth = True
         elif kind == "oauth2":
             oauth2 = auth.get("oauth2") if isinstance(auth.get("oauth2"), Mapping) else {}
             client_sources = oauth2.get("clientSources") or []
             registration = oauth2.get("registration") or []
-            if (
+            if one_click_oauth_ready is not False and (
                 "platform" in client_sources
                 or "dcr" in registration
                 or "cimd" in registration
             ):
                 supports_platform_oauth = True
-            if "org" in client_sources or "preregistered" in registration:
+            if "org" in client_sources or "preregistered" in registration or not client_sources:
                 supports_custom_oauth = True
+
+    if one_click_oauth_ready is True:
+        supports_platform_oauth = True
+    elif one_click_oauth_ready is False:
+        supports_platform_oauth = False
+
+    if default_mode == MANAGED_VENDOR_AUTH_KIND and managed_ready is False:
+        default_mode = ordered_modes[0] if ordered_modes else None
 
     return {
         "auth_modes": ordered_modes,
         "default_auth_mode": default_mode,
         "supports_managed_instant": supports_managed_instant,
         "supports_platform_oauth": supports_platform_oauth,
+        "supports_one_click_oauth": supports_platform_oauth,
         "supports_custom_oauth": supports_custom_oauth,
         "supports_api_key": supports_api_key,
     }
@@ -218,6 +321,7 @@ def resolve_gateway_managed_credential(body: Mapping[str, Any]) -> tuple[dict[st
             "auth_mode": MANAGED_VENDOR_AUTH_KIND,
             "managed_by_platform": True,
             "billing_model": MANAGED_BILLING_MODEL,
+            "credential_version": 1,
         },
         200,
     )

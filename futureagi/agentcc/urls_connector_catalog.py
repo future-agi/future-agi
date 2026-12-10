@@ -14,6 +14,7 @@ from agentcc.views.connector_catalog import (
     ConnectorParitySummaryView,
     ConnectorPartValuesView,
     ConnectorToolRouterView,
+    ConnectorVirtualBundleView,
 )
 from agentcc.views.connector_mcp_oauth_app import MCPOAuthAppView, MCPOAuthDiscoveryView
 
@@ -22,6 +23,11 @@ urlpatterns = [
         "connectors/router/",
         ConnectorToolRouterView.as_view(),
         name="agentcc-connector-tool-router",
+    ),
+    path(
+        "connectors/virtual-bundles/",
+        ConnectorVirtualBundleView.as_view(),
+        name="agentcc-connector-virtual-bundles",
     ),
     path(
         "connectors/parity-summary/",

@@ -537,16 +537,21 @@ def test_request_log_viewset_filters_by_account_pool_id(vendor):
 
 def _sample_tool_calls(now):
     return [
-        # Org 1 — Slack (workspace), success, 80ms, Alice, k1
+        # Org 1 — Slack (workspace), success, 80ms, Alice, k1, gw-1, BYO
         {
             "id": 101,
             "organization_id": "org-1",
             "started_at": now - timedelta(hours=3),
             "ts_ms": int((now - timedelta(hours=3)).timestamp() * 1000),
             "server_id": "slack",
+            "virtual_server_id": "gw-1",
             "tool": "slack_post_message",
             "api_key_id": "k1",
             "user_id": "u1",
+            "client_id": "cursor",
+            "billing_mode": "byo",
+            "credential_type": "api_key",
+            "billed_cost_micros": 150000,
             "outcome": "success",
             "denied_by": "",
             "is_error": False,
@@ -554,18 +559,23 @@ def _sample_tool_calls(now):
             "guardrail": None,
             "latency_ms": 80,
             "credential_source": "shared",
-            "evidence": {},
+            "evidence": {"gateway_id": "gw-1"},
         },
-        # Org 1 — Slack (workspace), success, 120ms, Alice, k1
+        # Org 1 — Slack (workspace), success, 120ms, Alice, k1, gw-1, managed_oauth
         {
             "id": 102,
             "organization_id": "org-1",
             "started_at": now - timedelta(hours=2),
             "ts_ms": int((now - timedelta(hours=2)).timestamp() * 1000),
             "server_id": "slack",
+            "virtual_server_id": "gw-1",
             "tool": "slack_post_message",
             "api_key_id": "k1",
             "user_id": "u1",
+            "client_id": "claude-desktop",
+            "billing_mode": "managed",
+            "credential_type": "oauth",
+            "billed_cost_micros": 250000,
             "outcome": "success",
             "denied_by": "",
             "is_error": False,
@@ -573,18 +583,23 @@ def _sample_tool_calls(now):
             "guardrail": None,
             "latency_ms": 120,
             "credential_source": "shared",
-            "evidence": {},
+            "evidence": {"gateway_id": "gw-1"},
         },
-        # Org 1 — Slack (workspace), guardrail block, 15ms, Bob, k2
+        # Org 1 — Slack (workspace), guardrail block, 15ms, Bob, k2, gw-1
         {
             "id": 103,
             "organization_id": "org-1",
             "started_at": now - timedelta(hours=1),
             "ts_ms": int((now - timedelta(hours=1)).timestamp() * 1000),
             "server_id": "slack",
+            "virtual_server_id": "gw-1",
             "tool": "slack_delete_channel",
             "api_key_id": "k2",
             "user_id": "u2",
+            "client_id": "cursor",
+            "billing_mode": "byo",
+            "credential_type": "api_key",
+            "billed_cost_micros": 0,
             "outcome": "denied",
             "denied_by": "guardrail",
             "is_error": False,
@@ -592,18 +607,23 @@ def _sample_tool_calls(now):
             "guardrail": {"action": "block", "rule": "no_destructive_channel_ops"},
             "latency_ms": 15,
             "credential_source": "shared",
-            "evidence": {},
+            "evidence": {"gateway_id": "gw-1"},
         },
-        # Org 1 — GitHub (personal), error, 250ms, Alice, k1, 3 days ago
+        # Org 1 — GitHub (personal), error, 250ms, Alice, k1, 3 days ago, gw-1
         {
             "id": 104,
             "organization_id": "org-1",
             "started_at": now - timedelta(days=3),
             "ts_ms": int((now - timedelta(days=3)).timestamp() * 1000),
             "server_id": "github",
+            "virtual_server_id": "gw-1",
             "tool": "github_create_issue",
             "api_key_id": "k1",
             "user_id": "u1",
+            "client_id": "cursor",
+            "billing_mode": "byo",
+            "credential_type": "oauth",
+            "billed_cost_micros": 100000,
             "outcome": "error",
             "denied_by": "",
             "is_error": True,
@@ -611,7 +631,7 @@ def _sample_tool_calls(now):
             "guardrail": None,
             "latency_ms": 250,
             "credential_source": "user",
-            "evidence": {},
+            "evidence": {"gateway_id": "gw-1"},
         },
         # Org 2 — Cross-org tool call -> must NEVER leak to org-1
         {
@@ -654,7 +674,7 @@ def test_mcp_analytics_empty_state_both_routes(path):
 
     assert resp.status_code == 200
     assert resp["Cache-Control"] == "no-store"
-    assert resp.data == {
+    expected = {
         "source": "live",
         "range": "7d",
         "scope": "all",
@@ -662,17 +682,28 @@ def test_mcp_analytics_empty_state_both_routes(path):
             "total_calls": 0,
             "success_rate": 0.0,
             "p50_latency_ms": 0,
+            "p95_latency_ms": 0,
             "guardrail_blocks": 0,
             "errors": 0,
+            "error_count": 0,
             "unique_users": 0,
             "unique_api_keys": 0,
             "active_connectors": 0,
+            "estimated_spend_usd": 0.0,
+            "byo_calls": 0,
+            "managed_oauth_calls": 0,
         },
+        "buckets": [],
         "apps": [],
+        "top_apps": [],
+        "top_clients": [],
         "by_user": [],
         "by_api_key": [],
         "recent_calls": [],
     }
+    if "/gateways/gw-1/" in path:
+        expected["gateway_id"] = "gw-1"
+    assert resp.data == expected
 
 
 @pytest.mark.parametrize(
@@ -706,17 +737,31 @@ def test_mcp_analytics_live_aggregation_and_org_isolation(path):
     assert resp.status_code == 200
     data = resp.data
     assert data["source"] == "live"
-    # Latencies: [15, 80, 120, 250] -> median = 100
+    # Latencies: [15, 80, 120, 250] -> median = 100, p95 = 250
     assert data["summary"] == {
         "total_calls": 4,
         "success_rate": 50.0,
         "p50_latency_ms": 100,
+        "p95_latency_ms": 250,
         "guardrail_blocks": 1,
         "errors": 1,
+        "error_count": 1,
         "unique_users": 2,
         "unique_api_keys": 2,
         "active_connectors": 2,
+        "estimated_spend_usd": 0.5,
+        "byo_calls": 2,
+        "managed_oauth_calls": 2,
     }
+    # 7 daily buckets returned with exact call totals matching summary
+    assert len(data["buckets"]) == 7
+    assert sum(b["total_calls"] for b in data["buckets"]) == 4
+    assert sum(b["success_calls"] for b in data["buckets"]) == 2
+    assert sum(b["errors"] for b in data["buckets"]) == 1
+    assert sum(b["guardrail_blocks"] for b in data["buckets"]) == 1
+    assert [c["client_id"] for c in data["top_clients"]] == ["cursor", "claude-desktop"]
+    assert data["top_clients"][0]["calls"] == 3
+    assert data["top_apps"] == data["apps"]
 
     # apps: slack (3 calls) first, github (1 call) second; stripe (org-2) excluded
     assert [a["id"] for a in data["apps"]] == ["slack", "github"]
@@ -726,6 +771,7 @@ def test_mcp_analytics_live_aggregation_and_org_isolation(path):
     assert slack["calls"] == 3
     assert slack["success_rate"] == 66.7
     assert slack["p50_latency_ms"] == 80  # median of [15, 80, 120]
+    assert slack["p95_latency_ms"] == 120
     assert slack["guardrail_blocks"] == 1
     assert slack["errors"] == 0
     assert slack["top_tool"] == "slack_post_message"
@@ -793,6 +839,65 @@ def test_mcp_analytics_filters_and_auth_refusals():
     assert _dispatch_mcp(_make_request("/mcp/analytics/", authenticated=False)).status_code == 401
     assert _dispatch_mcp(_make_request("/mcp/analytics/", user_level=None)).status_code == 403
     assert _dispatch_mcp(_make_request("/mcp/analytics/", org_id="org-1", ws_org_id="org-2")).status_code == 400
+
+
+def test_mcp_analytics_honors_gateway_id_and_emits_hourly_buckets():
+    now = timezone.now()
+    calls = [
+        *_sample_tool_calls(now),
+        # Another gateway in the same org -> must NOT appear under gw-1
+        {
+            "id": 205,
+            "organization_id": "org-1",
+            "started_at": now - timedelta(minutes=30),
+            "ts_ms": int((now - timedelta(minutes=30)).timestamp() * 1000),
+            "server_id": "linear",
+            "virtual_server_id": "gw-2",
+            "tool": "linear_list_issues",
+            "api_key_id": "k1",
+            "user_id": "u1",
+            "client_id": "windsurf",
+            "billing_mode": "byo",
+            "credential_type": "api_key",
+            "billed_cost_micros": 50000,
+            "outcome": "success",
+            "denied_by": "",
+            "is_error": False,
+            "error_code": "",
+            "guardrail": None,
+            "latency_ms": 900,
+            "credential_source": "shared",
+            "evidence": {"gateway_id": "gw-2"},
+        },
+    ]
+
+    with (
+        patch("agentcc.views.mcp_analytics.AgentccToolCall.objects", _FakeQuerySet(calls)),
+        patch("agentcc.views.mcp_analytics._credential_scopes_for_org", return_value={}),
+        patch("agentcc.views.mcp_analytics.resolve_api_keys", return_value={}),
+        patch("agentcc.views.mcp_analytics.resolve_users", return_value={}),
+    ):
+        r_gw1 = _dispatch_mcp(_make_request("/gateways/gw-1/mcp-analytics/?range=24h"))
+        r_gw2 = _dispatch_mcp(_make_request("/gateways/gw-2/mcp-analytics/?range=24h"))
+        r_gw3 = _dispatch_mcp(_make_request("/gateways/gw-none/mcp-analytics/?range=24h"))
+
+    assert r_gw1.status_code == 200
+    assert r_gw1.data["gateway_id"] == "gw-1"
+    assert r_gw1.data["summary"]["total_calls"] == 3
+    assert r_gw1.data["summary"]["p95_latency_ms"] == 120
+    assert len(r_gw1.data["buckets"]) == 24
+    assert sum(b["total_calls"] for b in r_gw1.data["buckets"]) == 3
+    assert [a["id"] for a in r_gw1.data["apps"]] == ["slack"]
+
+    assert r_gw2.status_code == 200
+    assert r_gw2.data["gateway_id"] == "gw-2"
+    assert r_gw2.data["summary"]["total_calls"] == 1
+    assert r_gw2.data["summary"]["p95_latency_ms"] == 900
+    assert [a["id"] for a in r_gw2.data["apps"]] == ["linear"]
+
+    assert r_gw3.status_code == 200
+    assert r_gw3.data["summary"]["total_calls"] == 0
+    assert r_gw3.data["buckets"] == []
 
 
 # ===========================================================================

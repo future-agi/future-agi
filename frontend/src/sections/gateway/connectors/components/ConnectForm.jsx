@@ -33,6 +33,8 @@ import {
   credentialHelpLink,
   hasStructuredAuthCapabilities,
   isManagedVendorCredential,
+  isManagedVendorReady,
+  isOneClickOAuthProvider,
   READINESS_LABELS,
   READINESS_STATUS,
   isSignInCredential,
@@ -41,8 +43,11 @@ import {
 import { accountModes, connectTarget, openSignIn } from "../connect-flow";
 import {
   addRequestBody,
+  customerParts,
   keyProblem,
   needsKey,
+  partChoices,
+  partValueProblems,
   secretParts,
   urlVariableProblems,
 } from "../connect-request";
@@ -402,6 +407,16 @@ function keyWriteFailure(error, appName) {
         state: "retry",
         text: "Check the service fields and try again.",
       };
+    case "connector_part_value_host_refused":
+    case "connector_part_value_invalid":
+    case "connector_part_value_missing":
+      return {
+        state: "retry",
+        text:
+          typeof error?.message === "string" && error.message
+            ? error.message
+            : "Check the tenant URL field and try again.",
+      };
     default:
       if (error?.statusCode === 429) {
         return {
@@ -526,6 +541,8 @@ export default function ConnectForm({
     attempts.read(scope),
   );
   const [values, setValues] = useState({});
+  const [partValues, setPartValues] = useState({});
+  const [partTouched, setPartTouched] = useState({});
   const [chosenMode, setChosenMode] = useState(null);
   const smartDefaultScope = defaultConnectionScope(app?.id);
   const [connectionScope, setConnectionScope] = useState(smartDefaultScope);
@@ -558,6 +575,8 @@ export default function ConnectForm({
     setError(null);
     setBlocked(false);
     setValues({});
+    setPartValues({});
+    setPartTouched({});
     setChosenMode(null);
     setConnectionScope(defaultConnectionScope(app?.id));
     setScopeTouched(false);
@@ -637,7 +656,9 @@ export default function ConnectForm({
       !blocked &&
       !attempt &&
       takesKey &&
-      (keyDraft || Object.values(values).some((value) => value !== "")),
+      (keyDraft ||
+        Object.values(values).some((value) => value !== "") ||
+        Object.values(partValues).some((value) => value !== "")),
   );
 
   if (!provider) return null;
@@ -656,11 +677,17 @@ export default function ConnectForm({
           : "Enter the API key to save it."
       : undefined);
   const signIn = isSignInCredential(credential);
-  const isManaged = isManagedVendorCredential(credential);
+  const isManaged =
+    isManagedVendorCredential(credential) && isManagedVendorReady(provider);
+  const isUnreadyManaged =
+    isManagedVendorCredential(credential) && !isManagedVendorReady(provider);
   const managedProvider =
     step === "add"
-      ? providers.find((item) => isManagedVendorCredential(item?.credential)) ||
-        null
+      ? providers.find(
+          (item) =>
+            isManagedVendorCredential(item?.credential) &&
+            isManagedVendorReady(item),
+        ) || null
       : null;
   const oauthProvider =
     step === "add"
@@ -685,6 +712,11 @@ export default function ConnectForm({
   const mode = modes.find((m) => m.id === chosenMode) || modes[0] || null;
   const variableIssues =
     step === "add" ? urlVariableProblems(provider, values) : {};
+  const custParts = step === "add" ? customerParts(provider) : [];
+  const partIssues =
+    step === "add" && custParts.length > 0
+      ? partValueProblems(provider, partValues)
+      : {};
   const unresolved = attempt && !writing;
   const invalidKey = takesKey && (!hasKey || Boolean(keyIssue));
 
@@ -749,6 +781,14 @@ export default function ConnectForm({
     )
       return;
     if (Object.keys(variableIssues).length) return;
+    if (Object.keys(partIssues).length) {
+      setPartTouched((current) => ({
+        ...current,
+        ...Object.fromEntries(custParts.map((part) => [part.name, true])),
+      }));
+      return;
+    }
+    if (isUnreadyManaged) return;
     setError(null);
     const mounted = activeForm.current;
     if (!mounted) return;
@@ -779,7 +819,7 @@ export default function ConnectForm({
                 values,
                 multiKey ? "" : typed,
                 mode?.id || null,
-                {},
+                partValues,
                 multiKey ? heldParts : {},
                 scopeTouched ? { connectionScope } : null,
               ),
@@ -789,12 +829,14 @@ export default function ConnectForm({
       if (!takesKey) {
         if (isCurrent()) {
           const managedFailure =
-            isManaged &&
+            (isManaged || isUnreadyManaged) &&
             (err?.code === "connector_credential_rejected" ||
               err?.code === "connector_tool_listing_failed" ||
               err?.code === "vendor_key_not_configured" ||
+              err?.code === "managed_vendor_key_not_configured" ||
               err?.statusCode === 502 ||
-              err?.statusCode === 503)
+              err?.statusCode === 503 ||
+              err?.statusCode === 409)
               ? byoApiKeyProvider
                 ? "This managed connector is not available on this deployment. Try connecting with your own API key instead."
                 : "This managed connector is not available on this deployment."
@@ -836,6 +878,8 @@ export default function ConnectForm({
       if (isCurrent()) {
         refusedValue.current = null;
         setValues({});
+        setPartValues({});
+        setPartTouched({});
       }
       // A receipt recorded before the refresh may already be rendered or
       // have been cleared by a confirmed removal. Don't replace it here.
@@ -911,7 +955,9 @@ export default function ConnectForm({
               disabled={lockInputs || Boolean(attempt)}
               data-testid="connect-mode-oauth"
             >
-              1-Click OAuth (Recommended)
+              {isOneClickOAuthProvider(oauthProvider)
+                ? "1-Click OAuth (Recommended)"
+                : "Bring Your Own OAuth App"}
             </ToggleButton>
             <ToggleButton
               value={byoApiKeyProvider.id}
@@ -1093,6 +1139,122 @@ export default function ConnectForm({
           />
         ))}
 
+      {step === "add" &&
+        custParts.map((part) => {
+          const choices = partChoices(part);
+          const partVal = partValues[part.name] ?? "";
+          const issue = partIssues[part.name];
+          const showIssue = Boolean(
+            issue && (partTouched[part.name] || hasKey || partVal !== ""),
+          );
+          const fieldId = `${keyFieldId}-part-${part.name}`;
+          const partLabel = part.label || part.name;
+          if (choices) {
+            return (
+              <Box
+                key={`${provider.id}-part-${part.name}`}
+                data-testid={`connect-part-${part.name}`}
+              >
+                <FormLabel id={fieldId} sx={FORM_LABEL_SX}>
+                  {partLabel}
+                </FormLabel>
+                <RadioGroup
+                  aria-labelledby={fieldId}
+                  value={partVal}
+                  onChange={(event) => {
+                    const next = event.target.value;
+                    setPartValues((current) => ({
+                      ...current,
+                      [part.name]: next,
+                    }));
+                    setPartTouched((current) => ({
+                      ...current,
+                      [part.name]: true,
+                    }));
+                  }}
+                >
+                  {choices.map((option) => (
+                    <FormControlLabel
+                      key={option.value}
+                      value={option.value}
+                      disabled={lockInputs}
+                      control={<Radio size="small" />}
+                      label={option.label}
+                    />
+                  ))}
+                </RadioGroup>
+                {part.help && (
+                  <Typography typography="s2" color="text.secondary">
+                    {part.help}
+                  </Typography>
+                )}
+                {showIssue && (
+                  <Typography
+                    role="alert"
+                    typography="s2"
+                    color="error.main"
+                  >
+                    {issue}
+                  </Typography>
+                )}
+              </Box>
+            );
+          }
+          return (
+            <Box key={`${provider.id}-part-${part.name}`}>
+              <FormLabel
+                htmlFor={fieldId}
+                sx={{ ...FORM_LABEL_SX, display: "block", mb: 0.5 }}
+              >
+                {partLabel}
+              </FormLabel>
+              <TextField
+                id={fieldId}
+                name={part.name}
+                fullWidth
+                size="small"
+                type={part.kind === "host_selector" ? "url" : "text"}
+                value={partVal}
+                placeholder={part.placeholder || ""}
+                disabled={lockInputs}
+                onChange={(event) => {
+                  const next = event.target.value;
+                  setPartValues((current) => ({
+                    ...current,
+                    [part.name]: next,
+                  }));
+                  setPartTouched((current) => ({
+                    ...current,
+                    [part.name]: true,
+                  }));
+                }}
+                onBlur={() =>
+                  setPartTouched((current) => ({
+                    ...current,
+                    [part.name]: true,
+                  }))
+                }
+                sx={KEY_FIELD_SX}
+                error={showIssue}
+                helperText={
+                  showIssue
+                    ? issue
+                    : part.help ||
+                      (part.kind === "host_selector" && part.hosts?.length
+                        ? `HTTPS address under ${part.hosts.join(" or ")}.`
+                        : undefined)
+                }
+                FormHelperTextProps={showIssue ? { role: "alert" } : undefined}
+                inputProps={{
+                  "data-testid": `connect-part-${part.name}`,
+                  spellCheck: false,
+                  autoCapitalize: "off",
+                }}
+              />
+            </Box>
+          );
+        })}
+
       {signIn && modes.length > 1 && (
         <Box>
           <FormLabel id={modesLabel} sx={FORM_LABEL_SX}>
@@ -1115,7 +1277,14 @@ export default function ConnectForm({
         </Box>
       )}
 
-      {isManaged ? (
+      {isUnreadyManaged ? (
+        <Alert severity="info" data-testid="managed-unavailable-panel">
+          {`Future AGI platform-managed credentials for ${app.name} are not configured on this deployment.`}
+          {byoApiKeyProvider
+            ? " Connect using your own API key instead."
+            : ""}
+        </Alert>
+      ) : isManaged ? (
         <Box
           data-testid="managed-instant-panel"
           sx={{
@@ -1362,7 +1531,9 @@ export default function ConnectForm({
             lockInputs ||
             waiting ||
             invalidKey ||
-            Object.keys(variableIssues).length > 0
+            isUnreadyManaged ||
+            Object.keys(variableIssues).length > 0 ||
+            Object.keys(partIssues).length > 0
           }
         >
           {isManaged
@@ -1371,23 +1542,25 @@ export default function ConnectForm({
               : turnsOn
                 ? CONNECT_AND_TURN_ON
                 : "Enable Instantly — Managed by Future AGI"
-            : signIn
-              ? pending
-                ? "Connecting…"
-                : turnsOn
-                  ? CONNECT_AND_TURN_ON
-                  : `Continue with ${app.name}`
-              : takesKey && pending
-                ? step === "add"
+            : isUnreadyManaged
+              ? "Managed key unavailable"
+              : signIn
+                ? pending
                   ? "Connecting…"
-                  : "Saving key…"
-                : step === "key"
-                  ? "Save key"
                   : turnsOn
                     ? CONNECT_AND_TURN_ON
-                    : "Connect"}
+                    : `Continue with ${app.name}`
+                : takesKey && pending
+                  ? step === "add"
+                    ? "Connecting…"
+                    : "Saving key…"
+                  : step === "key"
+                    ? "Save key"
+                    : turnsOn
+                      ? CONNECT_AND_TURN_ON
+                      : "Connect"}
         </Button>
-        {isManaged && byoApiKeyProvider && (
+        {(isManaged || isUnreadyManaged) && byoApiKeyProvider && (
           <Button
             type="button"
             variant="text"

@@ -195,6 +195,8 @@ DATA_INVALID = "connector_catalog_data_invalid"
 OAUTH_NOT_ENABLED = "connector_oauth_not_enabled"
 # An audited unreachable (NXDOMAIN / NODATA) or placeholder/demo connector host.
 ENDPOINT_UNREACHABLE = "connector_endpoint_unreachable"
+# 409: Future AGI platform-managed vendor key is not configured for this app.
+MANAGED_VENDOR_KEY_NOT_CONFIGURED = "managed_vendor_key_not_configured"
 # What a gateway has not built yet: an app whose every provider is refused
 # for one of these (or hidden by a sign-in flag) is a not-available card.
 # SUNSET, DATA_INVALID and the Arcade catalogue refusal never are.
@@ -866,10 +868,14 @@ def _rest_url(app: Mapping, provider: Mapping) -> str | Unavailable:
         and provider.get("hosted") is True
         and template == f"{_REST_URL_PREFIX}/{app['id']}/mcp"
     ):
-        base = (
-            connector_k2.rest_runtime_url()
-            or managed_connector_catalog.MANAGED_RUNTIME_DEFAULT_BASE
-        )
+        base = connector_k2.rest_runtime_url()
+        if base is None:
+            return Unavailable(
+                KIND_NOT_SERVED,
+                "a rest managed provider is served by FutureAGI's connector "
+                "runtime, which this deployment has not configured "
+                "(AGENTCC_CONNECTORS_RUNTIME_URL)",
+            )
         return f"{base}/{app['id']}/mcp"
     if (
         provider.get("id") != "futureagi-rest"
@@ -1960,6 +1966,9 @@ def _app_record(
     )
 
     records = load_bundle().providers
+    managed_key_ready = managed_connector_catalog.is_platform_vendor_key_configured(
+        app_id
+    )
     providers = []
     for plan in entry.plans.values():
         if (
@@ -1971,6 +1980,7 @@ def _app_record(
             or (tier and plan.tier != tier)
         ):
             continue
+        raw_rec = records.get((app_id, plan.card["id"]), {})
         # A pilot connector's sign-in card is per org; a discovered MCP OAuth
         # provider keeps its own card (configure_oauth).
         card = (
@@ -1979,18 +1989,76 @@ def _app_record(
             and (
                 (
                     plan.credential.kind == "oauth"
-                    and microsoft.blocked(
-                        records.get((app_id, plan.card["id"]), {}), app_id=app_id
-                    )
+                    and microsoft.blocked(raw_rec, app_id=app_id)
                 )
                 or (
                     plan.credential.mode == "per_user"
-                    and not _mcp_oauth(records.get((app_id, plan.card["id"]), {}))
+                    and not _mcp_oauth(raw_rec)
                 )
             )
             else plan.card
         )
         if card is not None:
+            card = copy.deepcopy(card)
+            cred_obj = card.get("credential")
+            if (
+                isinstance(cred_obj, dict)
+                and cred_obj.get("kind")
+                == managed_connector_catalog.MANAGED_VENDOR_AUTH_KIND
+            ):
+                card["managed_ready"] = managed_key_ready
+                cred_obj["managed_ready"] = managed_key_ready
+                card["connect"] = (
+                    {"served": True, "state": "ready"}
+                    if managed_key_ready
+                    else {
+                        "served": False,
+                        "state": "unavailable",
+                        "reason": MANAGED_VENDOR_KEY_NOT_CONFIGURED,
+                    }
+                )
+            elif isinstance(cred_obj, dict) and cred_obj.get("kind") == "oauth":
+                connect = (
+                    dict(card["connect"])
+                    if isinstance(card.get("connect"), dict)
+                    else {"served": True, "configure_oauth": True}
+                )
+                one_click = managed_connector_catalog.is_platform_oauth_client_configured(
+                    app_id, raw_rec
+                )
+                if connect.get("served") is False:
+                    connect["one_click_ready"] = False
+                elif one_click and connect.get("state") != "registration_required":
+                    connect["one_click_ready"] = True
+                else:
+                    connect["one_click_ready"] = False
+                    oauth2_cfg = (
+                        (raw_rec.get("auth") or {}).get("oauth2")
+                        if isinstance(raw_rec, Mapping)
+                        else None
+                    )
+                    group = (
+                        str(oauth2_cfg.get("clientGroup") or app_id).strip()
+                        if isinstance(oauth2_cfg, Mapping)
+                        else app_id
+                    )
+                    if connect.get("state") != "ready":
+                        connect["state"] = "registration_required"
+                        connect.setdefault(
+                            "reason", "platform_oauth_client_not_configured"
+                        )
+                        own_app = (
+                            dict(connect["own_app"])
+                            if isinstance(connect.get("own_app"), dict)
+                            else {
+                                "client_group": group,
+                                "redirect_uri": "",
+                                "required": True,
+                            }
+                        )
+                        own_app["required"] = True
+                        connect["own_app"] = own_app
+                card["connect"] = connect
             providers.append(card)
     servers = [
         server
@@ -2071,17 +2139,49 @@ def _app_record(
         "connected": any(server["connected"] for server in servers),
         "servers": servers,
     }
-    shown["auth_kind"] = auth_kind(records.get((app_id, entry.default_provider)))
+    effective_default = shown.get("default_provider")
+    default_card = next(
+        (p for p in providers if p.get("id") == effective_default), None
+    )
+    if providers and (
+        default_card is None
+        or (
+            (default_card.get("credential") or {}).get("kind")
+            == managed_connector_catalog.MANAGED_VENDOR_AUTH_KIND
+            and not managed_key_ready
+        )
+    ):
+        fallback = next(
+            (
+                p
+                for p in providers
+                if (p.get("credential") or {}).get("kind")
+                != managed_connector_catalog.MANAGED_VENDOR_AUTH_KIND
+                and (p.get("connect") or {}).get("served") is not False
+            ),
+            providers[0],
+        )
+        effective_default = fallback.get("id")
+        shown["default_provider"] = effective_default
+
+    shown["auth_kind"] = auth_kind(records.get((app_id, effective_default)))
     shown["availability"] = _availability(shown, providers, shown["connected"])
-    app_provider_records = [
-        records[(app_id, pid)]
-        for pid in entry.plans
-        if (app_id, pid) in records
+    served_provider_records = [
+        records[(app_id, p["id"])]
+        for p in providers
+        if (app_id, p["id"]) in records
     ]
+    any_one_click_oauth = any(
+        isinstance(p.get("connect"), dict)
+        and p["connect"].get("one_click_ready") is True
+        for p in providers
+    )
     shown.update(
         managed_connector_catalog.app_auth_capabilities(
-            app_provider_records,
-            records.get((app_id, entry.default_provider)),
+            served_provider_records,
+            records.get((app_id, effective_default)),
+            managed_ready=managed_key_ready,
+            one_click_oauth_ready=any_one_click_oauth,
         )
     )
     if shown.get("supports_managed_instant"):
@@ -2447,11 +2547,13 @@ def add_connector(
         platform_key, managed_key_source = (
             managed_connector_catalog.resolve_platform_vendor_key(app_id)
         )
-        secret = (
-            mcp_credentials.new_secret(mcp_credentials.Kind.BEARER, platform_key)
-            if platform_key
-            else None
-        )
+        if not platform_key:
+            raise ConnectorConflict(
+                MANAGED_VENDOR_KEY_NOT_CONFIGURED,
+                f"{app_id}: Future AGI platform-managed key is not configured "
+                "on this deployment. Connect using your own API key instead.",
+            )
+        secret = mcp_credentials.new_secret(mcp_credentials.Kind.BEARER, platform_key)
     else:
         secret = _credential_secret(plan.credential, credential, credential_parts)
         if secret is not None:
@@ -2500,6 +2602,9 @@ def add_connector(
         "catalog_ref": plan.catalog_ref,
         "credential": {"mode": plan.credential.mode},
     }
+    if is_managed_vendor:
+        server["managed_by_platform"] = True
+        server["billing_mode"] = "managed"
     if values:
         server["url_variables"] = values
     if checked_parts:
@@ -3663,3 +3768,217 @@ def requested_scopes(entry: Mapping) -> tuple[str, ...]:
 def _catalog_app(entry: Mapping) -> str | None:
     ref = _catalog_ref(entry)
     return ref[0] if ref else None
+
+
+_BUNDLE_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,47}$")
+_BUNDLE_MODES = ("search", "direct")
+BUNDLE_SLUG_INVALID = "bundle_slug_invalid"
+BUNDLE_SLUG_CONFLICT = "bundle_slug_conflicts_connector"
+BUNDLE_CONNECTORS_INVALID = "bundle_connectors_invalid"
+BUNDLE_CONNECTOR_NOT_CONNECTED = "bundle_connector_not_connected"
+
+
+def _qualify_tool_name(member: str, name: str) -> str:
+    if name.startswith(f"{member}__") or name.startswith(f"{member}/") or "*" in name:
+        return name
+    return f"{member}__{name}"
+
+
+def list_virtual_bundles(org: Organization) -> list[dict]:
+    """List persisted multi-connector Virtual MCP bundles for ``org``."""
+    active = _active_mcp(org)
+    servers = _servers(active)
+    vservers = _virtual_servers(active)
+    bundles = []
+    for slug in sorted(vservers):
+        if slug in servers:
+            continue  # single-connector own virtual server
+        vs = vservers[slug]
+        if not isinstance(vs, Mapping):
+            continue
+        members = [m for m in (vs.get("members") or []) if isinstance(m, str) and m]
+        if not members:
+            continue
+        approval = vs.get("approval") if isinstance(vs.get("approval"), Mapping) else {}
+        req_write = approval.get("require") == "destructive"
+        bundles.append(
+            {
+                "slug": slug,
+                "virtual_server_id": vs.get("id"),
+                "endpoint_path": f"/mcp/v/{slug}",
+                "title": str(vs.get("title") or slug),
+                "description": str(vs.get("description") or ""),
+                "members": members,
+                "mode": str(vs.get("mode") or "direct"),
+                "require_approval_for_write": req_write,
+                "approval": dict(approval),
+            }
+        )
+    return bundles
+
+
+def save_virtual_bundle(
+    org: Organization,
+    *,
+    slug: str,
+    title: str = "",
+    description: str = "",
+    connectors: list[str],
+    mode: str = "search",
+    require_approval_for_write: bool = True,
+    actor: User,
+) -> dict:
+    """Persist a real Virtual MCP bundle at ``mcp.virtual_servers[slug]`` and
+    push it to the gateway so ``/mcp/v/<slug>`` enforces the chosen connectors,
+    discovery mode, per-connector exclusions, and write-approval switch (OME-1466).
+    """
+    from agentcc.serializers.org_config import (
+        allow_bundle_members,
+        connector_virtual_bundle,
+    )
+
+    clean_slug = (slug or "").strip().lower()
+    if not _BUNDLE_SLUG_RE.fullmatch(clean_slug):
+        raise ConnectorInvalid(
+            BUNDLE_SLUG_INVALID,
+            "Bundle slug must be 2–48 lowercase letters, digits, hyphens, or underscores.",
+        )
+    clean_mode = (mode or "search").strip().lower()
+    if clean_mode == "router":
+        clean_mode = "search"
+    if clean_mode not in _BUNDLE_MODES:
+        raise ConnectorInvalid(
+            BUNDLE_CONNECTORS_INVALID,
+            f"Unsupported bundle mode {mode!r}; use 'search' or 'direct'.",
+        )
+    members: list[str] = []
+    seen: set[str] = set()
+    for raw in connectors or []:
+        cid = str(raw or "").strip()
+        if cid and cid not in seen:
+            seen.add(cid)
+            members.append(cid)
+    if not members or len(members) > 32:
+        raise ConnectorInvalid(
+            BUNDLE_CONNECTORS_INVALID,
+            "Select between 1 and 32 connected connectors for a Virtual MCP bundle.",
+        )
+
+    clean_title = (title or "").strip()[:120] or clean_slug
+    clean_desc = (description or "").strip()[:300] or (
+        f"Virtual MCP bundle composing {', '.join(members)}"
+    )
+
+    def updater(config: AgentccOrgConfig) -> None:
+        mcp = copy.deepcopy(config.mcp) if isinstance(config.mcp, dict) else {}
+        servers = _servers(mcp)
+        vservers = _virtual_servers(mcp)
+        if clean_slug in servers:
+            raise ConnectorConflict(
+                BUNDLE_SLUG_CONFLICT,
+                f"{clean_slug!r} is already used by a connected server; pick a distinct bundle slug.",
+            )
+        missing = [m for m in members if m not in servers]
+        if missing:
+            raise ConnectorConflict(
+                BUNDLE_CONNECTOR_NOT_CONNECTED,
+                f"Connect {', '.join(missing)} before adding them to a Virtual MCP bundle.",
+            )
+
+        # Preserve every member connector's baseline exclusions, denies, and
+        # listed approvals so bundling never weakens a connector's policy.
+        merged_excludes: set[str] = set()
+        merged_approval_tools: set[str] = set()
+        merged_deny_tools: set[str] = set()
+        for m in members:
+            own_vs = vservers.get(m)
+            if not isinstance(own_vs, Mapping):
+                continue
+            tools_cfg = own_vs.get("tools")
+            if isinstance(tools_cfg, Mapping):
+                for pat in tools_cfg.get("exclude") or []:
+                    if isinstance(pat, str) and pat:
+                        merged_excludes.add(_qualify_tool_name(m, pat))
+            appr_cfg = own_vs.get("approval")
+            if isinstance(appr_cfg, Mapping):
+                for tname in appr_cfg.get("tools") or []:
+                    if isinstance(tname, str) and tname:
+                        merged_approval_tools.add(_qualify_tool_name(m, tname))
+            access_cfg = own_vs.get("access")
+            if isinstance(access_cfg, Mapping):
+                for rule in access_cfg.get("rules") or []:
+                    if isinstance(rule, Mapping):
+                        for tname in rule.get("deny") or []:
+                            if isinstance(tname, str) and tname:
+                                merged_deny_tools.add(_qualify_tool_name(m, tname))
+
+        existing_vs = vservers.get(clean_slug)
+        bundle_vs: dict[str, Any] = {
+            **(
+                {"id": existing_vs["id"]}
+                if isinstance(existing_vs, Mapping) and existing_vs.get("id")
+                else {}
+            ),
+            "title": clean_title,
+            "description": clean_desc,
+            "members": members,
+            "mode": clean_mode,
+            "naming": "prefixed",
+        }
+        if merged_excludes:
+            bundle_vs["tools"] = {"exclude": sorted(merged_excludes)}
+        if require_approval_for_write:
+            bundle_vs["approval"] = {
+                "require": "destructive",
+                "validity": "once",
+                **(
+                    {"tools": sorted(merged_approval_tools)}
+                    if merged_approval_tools
+                    else {}
+                ),
+            }
+        elif merged_approval_tools:
+            bundle_vs["approval"] = {
+                "require": "listed",
+                "tools": sorted(merged_approval_tools),
+                "validity": "once",
+            }
+        else:
+            bundle_vs["approval"] = {"require": "none"}
+        if merged_deny_tools:
+            bundle_vs["access"] = {
+                "rules": [{"principals": ["*"], "deny": sorted(merged_deny_tools)}]
+            }
+
+        if mcp_turn_on(mcp, org, actor):
+            mcp["enabled"] = True
+        allow_bundle_members(clean_slug, members)
+        mcp["virtual_servers"] = {**vservers, clean_slug: bundle_vs}
+        config.mcp = mcp
+
+    with connector_virtual_bundle():
+        config, warnings = write_config_version_with(
+            org,
+            updater,
+            description=(
+                f"Save Virtual MCP bundle {clean_slug} "
+                f"({len(members)} connectors, mode={clean_mode}, "
+                f"write_approval={bool(require_approval_for_write)})"
+            ),
+            user=actor,
+        )
+
+    saved_vs = (config.mcp or {}).get("virtual_servers", {}).get(clean_slug, {})
+    return {
+        "slug": clean_slug,
+        "virtual_server_id": saved_vs.get("id"),
+        "endpoint_path": f"/mcp/v/{clean_slug}",
+        "title": saved_vs.get("title", clean_title),
+        "description": saved_vs.get("description", clean_desc),
+        "members": list(saved_vs.get("members") or members),
+        "mode": saved_vs.get("mode", clean_mode),
+        "require_approval_for_write": bool(require_approval_for_write),
+        "approval": dict(saved_vs.get("approval") or {}),
+        "version": config.version,
+        **_gateway_write_result(warnings),
+    }

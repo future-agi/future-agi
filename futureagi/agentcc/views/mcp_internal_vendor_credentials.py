@@ -14,8 +14,6 @@ from agentcc.views.mcp_internal_tokens import _json
 
 @csrf_exempt
 def vendor_credential(request):
-    if not vendor.enabled():
-        return _json({"error": "not_found"}, status=404)
     if request.method != "POST":
         return _json({"error": "method_not_allowed"}, status=405)
     secret = internal_secret()
@@ -31,6 +29,8 @@ def vendor_credential(request):
     if isinstance(body, dict) and body.get("vendor") == "futureagi_managed":
         payload, status = managed_catalog.resolve_gateway_managed_credential(body)
         return _json(payload, status=status)
+    if not vendor.enabled():
+        return _json({"error": "not_found"}, status=404)
     if not vendor.valid_request(body):
         return _json({"error": "invalid_request"}, status=400)
     try:

@@ -20,6 +20,7 @@ const (
 	AuthPartner        = "partner"
 	AuthNone           = "none"
 	AuthLocalSetup     = "local_setup"
+	AuthManagedVendor  = "managed_vendor"
 )
 
 // Provider is one apps/<app-id>/providers/<provider-id>.yaml record: one way

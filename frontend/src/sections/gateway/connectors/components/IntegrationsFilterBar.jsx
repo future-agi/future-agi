@@ -448,6 +448,7 @@ export default function IntegrationsFilterBar({
           { id: null, label: "All" },
           { id: "managed_vendor", label: "Instant Managed" },
           { id: "oauth", label: "1-Click OAuth" },
+          { id: "byo_oauth", label: "Bring Your Own OAuth App" },
           { id: "api_key", label: "API Key" },
         ]
           .filter(

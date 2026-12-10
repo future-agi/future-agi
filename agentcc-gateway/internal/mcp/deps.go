@@ -54,8 +54,9 @@ type Deps struct {
 	Scanner             Scanner           // [today's guard]
 	Approvals           Approvals         // [none]
 
-	CredentialResolver CredentialResolver                  // [config credential]
-	SharedCredentials  SharedCredentials                   // [none: a shared OAuth server does not connect]
+	CredentialResolver       CredentialResolver                  // [config credential]
+	SharedCredentials        SharedCredentials                   // [none: a shared OAuth server does not connect]
+	ManagedVendorCredentials ManagedVendorCredentials            // [none: platform-managed vendor key servers fail closed]
 	Translator         Translator                          // [decline elicitation]
 	DecorateUpstream   func(cc *CallContext, msg *Message) // [identity]
 	Tracer             Tracer                              // [none]
@@ -150,6 +151,13 @@ type CredentialResolver interface {
 // each request is sent, for orgID's serverID only.
 type SharedCredentials interface {
 	SharedAuth(orgID, serverID string) HeaderSource
+}
+
+// ManagedVendorCredentials gives a platform-managed ("Enable instantly") org
+// connector its Future AGI platform vendor API key, fetched from the control
+// plane when each request is sent.
+type ManagedVendorCredentials interface {
+	ManagedAuth(orgID, serverID, appID string) HeaderSource
 }
 
 // PushedGrant is one pushed bearer/API-key grant of an org (or supplied)
@@ -302,8 +310,9 @@ func (s *Server) defaultDeps() *Deps {
 		Pins:               noPins{},
 		Scanner:            guardScanner{s: s},
 		Approvals:          noApprovals{},
-		CredentialResolver: configCredential{},
-		SharedCredentials:  noSharedCredentials{},
+		CredentialResolver:       configCredential{},
+		SharedCredentials:        noSharedCredentials{},
+		ManagedVendorCredentials: noManagedVendorCredentials{},
 		Translator:         declineElicitation{},
 		DecorateUpstream:   func(*CallContext, *Message) {},
 		Tracer:             noTracer{},
@@ -374,6 +383,9 @@ func fillDefaults(d, def *Deps) {
 	}
 	if d.SharedCredentials == nil {
 		d.SharedCredentials = def.SharedCredentials
+	}
+	if d.ManagedVendorCredentials == nil {
+		d.ManagedVendorCredentials = def.ManagedVendorCredentials
 	}
 	if d.Translator == nil {
 		d.Translator = def.Translator

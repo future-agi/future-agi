@@ -1,7 +1,7 @@
 schema: "connector-manifest/v1#provider"
 app: "auth0"
 id: "futureagi-rest"
-version: "1.0.0"
+version: "2.0.0"
 kind: "rest"
 publisher: "futureagi"
 vendorStatus:
@@ -20,8 +20,21 @@ auth:
     - in: "header"
       name: "Authorization"
       secret: true
+      prefix: "Bearer "
       label: "Auth0 API credential"
       help: "Credential from your Auth0 developer dashboard."
+      helpUrl: "https://auth0.com/docs/api/management/v2"
+    - in: "header"
+      name: "X-Auth0-Tenant-URL"
+      secret: false
+      source: "customer"
+      kind: "host_selector"
+      hosts:
+        - "auth0.com"
+      hostMatch: "subdomain"
+      placeholder: "https://your-tenant.us.auth0.com"
+      label: "Auth0 tenant domain"
+      help: "Your Auth0 tenant URL under auth0.com, e.g. https://your-tenant.us.auth0.com."
       helpUrl: "https://auth0.com/docs/api/management/v2"
   verify:
     tool: "list_users"

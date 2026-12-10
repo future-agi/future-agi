@@ -9,6 +9,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/mcpsec"
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
 // mcpRouteStubs are the MCP route files, registered by registerMCPRoutes in
@@ -90,6 +91,20 @@ func (s *Server) registerMCPRoutes(router *Router) {
 		mcpServer.SetKeyAuth(&mcpKeyAuth{keyStore: s.keyStore})
 		slog.Info("mcp per-key tool filtering enabled")
 	}
+
+	// Always wire per-organization MCP guardrails (input/output injection
+	// scanning alongside org allowed_servers, blocked_tools, and
+	// tool_rate_limits enforced inside internal/mcp).
+	mcpServer.SetOrgGuardFactory(func(og *tenant.MCPGuardrailOrgConfig, separator string) mcp.ToolCallGuard {
+		if og == nil || !og.Enabled {
+			return nil
+		}
+		return mcpsec.NewToolGuard(map[string]interface{}{
+			"separator":        separator,
+			"validate_inputs":  og.ValidateInputs,
+			"validate_outputs": og.ValidateOutputs,
+		})
+	})
 
 	// Attach MCP tool call guardrail if configured.
 	if cfg.MCP.Guardrails.Enabled {

@@ -1,7 +1,7 @@
 schema: "connector-manifest/v1#provider"
 app: "okta"
 id: "futureagi-rest"
-version: "1.0.0"
+version: "2.0.0"
 kind: "rest"
 publisher: "futureagi"
 vendorStatus:
@@ -20,8 +20,22 @@ auth:
     - in: "header"
       name: "Authorization"
       secret: true
+      prefix: "SSWS "
       label: "Okta API credential"
       help: "Credential from your Okta developer dashboard."
+      helpUrl: "https://developer.okta.com/docs/api/"
+    - in: "header"
+      name: "X-Okta-Domain-URL"
+      secret: false
+      source: "customer"
+      kind: "host_selector"
+      hosts:
+        - "okta.com"
+        - "oktapreview.com"
+      hostMatch: "subdomain"
+      placeholder: "https://your-org.okta.com"
+      label: "Okta domain URL"
+      help: "Your Okta organization domain, e.g. https://your-org.okta.com or https://your-org.oktapreview.com."
       helpUrl: "https://developer.okta.com/docs/api/"
   verify:
     tool: "list_users"

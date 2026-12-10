@@ -8,18 +8,20 @@ Queries real `AgentccToolCall` rows scoped strictly to the caller's
 organization and time window, enriching `api_key_id` and `user_id` in batches.
 """
 
+import math
 import statistics
 from collections import Counter, defaultdict
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from django.db.models import Q
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.utils import get_user_organization
-from agentcc.models import AgentccMCPCredential, AgentccToolCall
+from agentcc.models import AgentccMCPCredential, AgentccOrgConfig, AgentccToolCall
 from agentcc.permissions import may_change_gateway
 from agentcc.services.attribution_enrichment import (
     api_key_info_for,
@@ -178,10 +180,25 @@ def _classify_call(row):
     return is_success, is_guardrail_block, is_error_call, status_str, decision_str
 
 
+_MANAGED_OR_OAUTH_TYPES = frozenset(
+    {"managed", "managed_vendor", "oauth", "platform_oauth", "managed_oauth"}
+)
+_TOP_CLIENTS_LIMIT = 10
+
+
 def _p50_ms(latencies):
     if not latencies:
         return 0
     return int(round(statistics.median(latencies)))
+
+
+def _percentile_ms(latencies, pct):
+    """Nearest-rank percentile latency in integer milliseconds."""
+    if not latencies:
+        return 0
+    ordered = sorted(latencies)
+    idx = max(0, min(len(ordered) - 1, math.ceil((pct / 100.0) * len(ordered)) - 1))
+    return int(round(ordered[idx]))
 
 
 def _rate_pct(numerator, denominator):
@@ -202,6 +219,159 @@ def _max_ts(current, candidate):
     if current is None or candidate > current:
         return candidate
     return current
+
+
+def _resolve_gateway_match_ids(org, gateway_id):
+    """Return the set of identifiers matching ``gateway_id`` for ``org``.
+
+    Includes ``gateway_id`` itself plus any virtual server slug or ``id``
+    defined in the org's active ``AgentccOrgConfig.mcp.virtual_servers``
+    mapping that corresponds to ``gateway_id``.
+    """
+    ids = {gateway_id}
+    try:
+        cfg = (
+            AgentccOrgConfig.objects.filter(organization=org, is_active=True)
+            .order_by("-version")
+            .first()
+        )
+        mcp = getattr(cfg, "mcp", None) if cfg is not None else None
+        vservers = mcp.get("virtual_servers") if isinstance(mcp, dict) else None
+        if isinstance(vservers, dict):
+            for slug, spec in vservers.items():
+                vs_id = (
+                    str(spec.get("id") or "").strip() if isinstance(spec, dict) else ""
+                )
+                if gateway_id == slug or (vs_id and gateway_id == vs_id):
+                    ids.add(slug)
+                    if vs_id:
+                        ids.add(vs_id)
+    except Exception:
+        pass
+    return ids
+
+
+def _row_matches_gateway(row, gateway_id, match_ids):
+    """Return True if an ``AgentccToolCall`` row belongs to ``gateway_id``."""
+    evidence = row.get("evidence")
+    ev = evidence if isinstance(evidence, dict) else {}
+    ev_gateway = str(ev.get("gateway_id") or "").strip()
+    ev_vs_id = str(ev.get("virtual_server_id") or "").strip()
+    ev_vs_slug = str(ev.get("virtual_server_slug") or "").strip()
+    row_vs = str(row.get("virtual_server_id") or "").strip()
+
+    if gateway_id.lower() == "default":
+        return not ev_gateway or ev_gateway.lower() == "default"
+
+    candidates = {c for c in (row_vs, ev_gateway, ev_vs_id, ev_vs_slug) if c}
+    return bool(candidates & match_ids)
+
+
+def _is_managed_or_oauth_call(row):
+    billing = str(row.get("billing_mode") or "").strip().lower()
+    if billing == "managed":
+        return True
+    cred_type = str(row.get("credential_type") or "").strip().lower()
+    if cred_type in _MANAGED_OR_OAUTH_TYPES:
+        return True
+    cred_src = str(row.get("credential_source") or "").strip().lower()
+    if cred_src in _MANAGED_OR_OAUTH_TYPES:
+        return True
+    evidence = row.get("evidence")
+    if isinstance(evidence, dict):
+        ev_mode = str(
+            evidence.get("auth_mode") or evidence.get("credential_type") or ""
+        ).strip().lower()
+        if ev_mode in _MANAGED_OR_OAUTH_TYPES:
+            return True
+    return False
+
+
+def _client_identity(row):
+    evidence = row.get("evidence")
+    ev = evidence if isinstance(evidence, dict) else {}
+    for raw in (
+        row.get("client_id"),
+        row.get("agent_framework"),
+        row.get("agent_id"),
+        ev.get("client_name"),
+        ev.get("client_id"),
+        row.get("principal_kind"),
+    ):
+        val = str(raw or "").strip()
+        if val:
+            return val
+    return "unknown"
+
+
+def _build_time_buckets(matched, range_key, now):
+    """Aggregate ``matched`` rows into contiguous UTC time buckets."""
+    if not matched:
+        return []
+    now_utc = now.astimezone(UTC) if now.tzinfo is not None else now.replace(tzinfo=UTC)
+    if range_key == "24h":
+        end_slot = now_utc.replace(minute=0, second=0, microsecond=0)
+        count = 24
+        step = timedelta(hours=1)
+        slots = [end_slot - step * (count - 1 - i) for i in range(count)]
+        label_fmt = "%H:%M"
+    else:
+        end_slot = now_utc.replace(hour=0, minute=0, second=0, microsecond=0)
+        count = 7 if range_key == "7d" else 30
+        step = timedelta(days=1)
+        slots = [end_slot - step * (count - 1 - i) for i in range(count)]
+        label_fmt = "%b %d"
+
+    buckets_map = {
+        slot: {
+            "calls": 0,
+            "success": 0,
+            "errors": 0,
+            "guardrail_blocks": 0,
+            "latencies": [],
+        }
+        for slot in slots
+    }
+    first_slot = slots[0]
+    last_slot = slots[-1]
+
+    for r in matched:
+        ts = r.get("ts")
+        if ts is None:
+            continue
+        ts_utc = ts.astimezone(UTC) if ts.tzinfo is not None else ts.replace(tzinfo=UTC)
+        if range_key == "24h":
+            slot = ts_utc.replace(minute=0, second=0, microsecond=0)
+        else:
+            slot = ts_utc.replace(hour=0, minute=0, second=0, microsecond=0)
+        if slot < first_slot:
+            slot = first_slot
+        elif slot > last_slot:
+            slot = last_slot
+        b = buckets_map[slot]
+        b["calls"] += 1
+        if r["is_success"]:
+            b["success"] += 1
+        if r["is_err"]:
+            b["errors"] += 1
+        if r["is_block"]:
+            b["guardrail_blocks"] += 1
+        if r["latency_ms"] is not None:
+            b["latencies"].append(r["latency_ms"])
+
+    return [
+        {
+            "ts": format_iso_utc(slot),
+            "label": slot.strftime(label_fmt),
+            "total_calls": buckets_map[slot]["calls"],
+            "success_calls": buckets_map[slot]["success"],
+            "errors": buckets_map[slot]["errors"],
+            "guardrail_blocks": buckets_map[slot]["guardrail_blocks"],
+            "p50_latency_ms": _p50_ms(buckets_map[slot]["latencies"]),
+            "p95_latency_ms": _percentile_ms(buckets_map[slot]["latencies"], 95),
+        }
+        for slot in slots
+    ]
 
 
 def _credential_scopes_for_org(org_id, server_ids):
@@ -248,6 +418,14 @@ class MCPAnalyticsView(APIView):
         ).strip()
         filter_api_key_id = (params.get("api_key_id") or "").strip()
         filter_user_id = (params.get("user_id") or "").strip()
+        filter_gateway_id = str(
+            gateway_id if gateway_id is not None else (params.get("gateway_id") or "")
+        ).strip()
+        gateway_match_ids = (
+            _resolve_gateway_match_ids(org, filter_gateway_id)
+            if filter_gateway_id
+            else set()
+        )
 
         cutoff_ms = int(cutoff.timestamp() * 1000)
         qs = AgentccToolCall.objects.filter(organization=org).filter(
@@ -269,9 +447,18 @@ class MCPAnalyticsView(APIView):
                 "started_at",
                 "ts_ms",
                 "server_id",
+                "virtual_server_id",
                 "tool",
                 "api_key_id",
                 "user_id",
+                "client_id",
+                "agent_framework",
+                "agent_id",
+                "principal_kind",
+                "billing_mode",
+                "credential_type",
+                "billed_cost_micros",
+                "upstream_cost_micros",
                 "outcome",
                 "denied_by",
                 "is_error",
@@ -292,6 +479,11 @@ class MCPAnalyticsView(APIView):
 
         matched = []
         for row in raw_rows:
+            if filter_gateway_id and not _row_matches_gateway(
+                row, filter_gateway_id, gateway_match_ids
+            ):
+                continue
+
             call_scope = _call_scope(row, cred_scopes)
             if scope_key != "all" and call_scope != scope_key:
                 continue
@@ -314,6 +506,13 @@ class MCPAnalyticsView(APIView):
             latency_raw = row.get("latency_ms")
             latency_ms = int(latency_raw) if latency_raw is not None else None
             is_success, is_block, is_err, status_str, decision_str = _classify_call(row)
+            cost_micros = int(
+                row.get("billed_cost_micros")
+                or row.get("upstream_cost_micros")
+                or 0
+            )
+            is_managed_oauth = _is_managed_or_oauth_call(row)
+            client_id = _client_identity(row)
 
             matched.append(
                 {
@@ -325,9 +524,12 @@ class MCPAnalyticsView(APIView):
                     "tool_name": tool_name,
                     "api_key_id": api_key_id,
                     "user_id": eff_user_id,
+                    "client_id": client_id,
                     "is_success": is_success,
                     "is_block": is_block,
                     "is_err": is_err,
+                    "is_managed_oauth": is_managed_oauth,
+                    "cost_micros": cost_micros,
                     "status": status_str,
                     "decision": decision_str,
                     "latency_ms": latency_ms,
@@ -346,6 +548,9 @@ class MCPAnalyticsView(APIView):
         total_success = 0
         total_blocks = 0
         total_errors = 0
+        total_cost_micros = 0
+        byo_calls = 0
+        managed_oauth_calls = 0
         all_latencies = []
         summary_users = set()
         summary_keys = set()
@@ -386,6 +591,15 @@ class MCPAnalyticsView(APIView):
                 "last_called_at": None,
             }
         )
+        client_buckets = defaultdict(
+            lambda: {
+                "calls": 0,
+                "success": 0,
+                "errors": 0,
+                "guardrail_blocks": 0,
+                "latencies": [],
+            }
+        )
 
         for r in matched:
             if r["is_success"]:
@@ -394,6 +608,11 @@ class MCPAnalyticsView(APIView):
                 total_blocks += 1
             if r["is_err"]:
                 total_errors += 1
+            total_cost_micros += r["cost_micros"]
+            if r["is_managed_oauth"]:
+                managed_oauth_calls += 1
+            else:
+                byo_calls += 1
             if r["latency_ms"] is not None:
                 all_latencies.append(r["latency_ms"])
             if r["user_id"]:
@@ -448,6 +667,17 @@ class MCPAnalyticsView(APIView):
                     kb["tools"][r["tool_name"]] += 1
                 kb["last_called_at"] = _max_ts(kb["last_called_at"], r["ts"])
 
+            cb = client_buckets[r["client_id"]]
+            cb["calls"] += 1
+            if r["is_success"]:
+                cb["success"] += 1
+            if r["is_err"]:
+                cb["errors"] += 1
+            if r["is_block"]:
+                cb["guardrail_blocks"] += 1
+            if r["latency_ms"] is not None:
+                cb["latencies"].append(r["latency_ms"])
+
         apps = [
             {
                 "id": cid,
@@ -456,6 +686,7 @@ class MCPAnalyticsView(APIView):
                 "calls": b["calls"],
                 "success_rate": _rate_pct(b["success"], b["calls"]),
                 "p50_latency_ms": _p50_ms(b["latencies"]),
+                "p95_latency_ms": _percentile_ms(b["latencies"], 95),
                 "guardrail_blocks": b["guardrail_blocks"],
                 "errors": b["errors"],
                 "top_tool": _top_key(b["tools"]),
@@ -467,6 +698,25 @@ class MCPAnalyticsView(APIView):
                 key=lambda kv: (-kv[1]["calls"], kv[0]),
             )
         ]
+
+        top_clients = [
+            {
+                "client_id": cid,
+                "name": _connector_display_name(cid),
+                "calls": b["calls"],
+                "success_rate": _rate_pct(b["success"], b["calls"]),
+                "errors": b["errors"],
+                "guardrail_blocks": b["guardrail_blocks"],
+                "p50_latency_ms": _p50_ms(b["latencies"]),
+                "p95_latency_ms": _percentile_ms(b["latencies"], 95),
+            }
+            for cid, b in sorted(
+                client_buckets.items(),
+                key=lambda kv: (-kv[1]["calls"], kv[0]),
+            )[:_TOP_CLIENTS_LIMIT]
+        ]
+
+        buckets = _build_time_buckets(matched, range_key, timezone.now())
 
         by_user = []
         for uid, b in sorted(
@@ -540,17 +790,26 @@ class MCPAnalyticsView(APIView):
             "source": "live",
             "range": range_key,
             "scope": scope_key,
+            **({"gateway_id": filter_gateway_id} if filter_gateway_id else {}),
             "summary": {
                 "total_calls": total_calls,
                 "success_rate": _rate_pct(total_success, total_calls),
                 "p50_latency_ms": _p50_ms(all_latencies),
+                "p95_latency_ms": _percentile_ms(all_latencies, 95),
                 "guardrail_blocks": total_blocks,
                 "errors": total_errors,
+                "error_count": total_errors,
                 "unique_users": len(summary_users),
                 "unique_api_keys": len(summary_keys),
                 "active_connectors": len(app_buckets),
+                "estimated_spend_usd": round(total_cost_micros / 1_000_000.0, 6),
+                "byo_calls": byo_calls,
+                "managed_oauth_calls": managed_oauth_calls,
             },
+            "buckets": buckets,
             "apps": apps,
+            "top_apps": apps,
+            "top_clients": top_clients,
             "by_user": by_user,
             "by_api_key": by_api_key,
             "recent_calls": recent_calls,

@@ -1225,6 +1225,35 @@ def allow_server_addition(server_id, catalog_ref):
     added.add((server_id, catalog_ref))
 
 
+# The (virtual_server_slug, member_server_id) pairs that a validated
+# Virtual MCP bundle write inside connector_virtual_bundle() composes while
+# preserving each member's tool exclusions and approvals; None outside it.
+_BUNDLE_MEMBERS = contextvars.ContextVar("agentcc_bundle_members", default=None)
+
+
+@contextlib.contextmanager
+def connector_virtual_bundle():
+    """Wrap a validated Virtual MCP bundle config write that composes multiple
+    connected catalog connectors into one virtual server while preserving every
+    member's tool exclusions and write-approval policy."""
+    token = _BUNDLE_MEMBERS.set(set())
+    try:
+        yield
+    finally:
+        _BUNDLE_MEMBERS.reset(token)
+
+
+def allow_bundle_members(slug, members):
+    """Allow ``slug`` to compose ``members`` inside connector_virtual_bundle()."""
+    allowed = _BUNDLE_MEMBERS.get()
+    if allowed is None:
+        raise RuntimeError(
+            "allow_bundle_members runs inside connector_virtual_bundle"
+        )
+    for member in members:
+        allowed.add((slug, member))
+
+
 def refuse_connector_changes(value, stored):
     """Keep each connector's server to its own virtual server, and its
     catalog record to Connectors.
@@ -1270,11 +1299,13 @@ def refuse_connector_changes(value, stored):
         for slug, server_id in _member_pairs(stored)
         if connector_catalog_ref(held.get(server_id)) is not None
     }
+    bundle_pairs = _BUNDLE_MEMBERS.get() or set()
     for slug, server_id in _member_pairs(value):
         if (
             server_id != slug
             and connector_catalog_ref(servers.get(server_id)) is not None
             and (slug, server_id) not in held_pairs
+            and (slug, server_id) not in bundle_pairs
         ):
             raise ConnectorConfigRefused(
                 connector_member_refused(server_id),

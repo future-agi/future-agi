@@ -230,7 +230,8 @@
         "service_account",
         "partner",
         "none",
-        "local_setup"
+        "local_setup",
+        "managed_vendor"
       ]
     },
     "tokenBody": { "enum": ["form", "json"] },

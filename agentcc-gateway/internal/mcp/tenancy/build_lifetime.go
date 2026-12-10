@@ -33,6 +33,16 @@ func constructionAuth(ctx context.Context, org string, sp spec, auth *mcp.AuthOv
 			auth = shared
 		}
 	}
+	if sp.managedVendor {
+		if deps.ManagedVendorCredentials == nil {
+			return cfg, nil, cleanup, mcp.ErrManagedCredentialsOff
+		}
+		appID := sp.id
+		if refApp, _, ok := strings.Cut(sp.client.CatalogRef, "/"); ok && refApp != "" {
+			appID = refApp
+		}
+		cfg.Auth = mcp.AuthConfig{Source: deps.ManagedVendorCredentials.ManagedAuth(org, sp.id, appID)}
+	}
 	if !sp.sharedOAuth && !sp.perUser && sp.credentialGrant != "" {
 		if provider, ok := deps.SharedCredentials.(mcp.PushedCredentials); ok {
 			var expiry time.Time

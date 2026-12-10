@@ -344,4 +344,162 @@ describe("IntegrationsFilterBar Auth-Mode Pills & Catalog Filtering", () => {
     expect(appAuthBadge(GITHUB_APP)?.label).toBe("OAuth · Key");
     expect(appAuthBadge(STRIPE_KEY_ONLY_APP)?.label).toBe("API Key");
   });
+
+  it("excludes BYO-only OAuth providers from 1-Click OAuth filter and labels them BYO OAuth (OME-1453)", async () => {
+    const byoSlack = {
+      id: "slack",
+      name: "Slack",
+      default_provider: "oauth",
+      supports_one_click_oauth: false,
+      supports_custom_oauth: true,
+      supports_api_key: true,
+      providers: [
+        {
+          id: "oauth",
+          credential: { mode: "per_user", kind: "oauth2", label: "Slack OAuth" },
+          connect: {
+            served: true,
+            one_click_ready: false,
+            state: "registration_required",
+            own_app: { client_group: "slack", redirect_uri: "", required: true },
+          },
+        },
+        {
+          id: "api-key",
+          credential: { mode: "shared", kind: "api_key", label: "Slack token" },
+        },
+      ],
+    };
+
+    expect(appAuthBadge(byoSlack)?.label).toBe("BYO OAuth · Key");
+    expect(
+      filterApps([GITHUB_APP, byoSlack], { view: "all", auth: "oauth" }).map(
+        (a) => a.id,
+      ),
+    ).toEqual(["github"]);
+    expect(
+      filterApps([GITHUB_APP, byoSlack], {
+        view: "all",
+        auth: "byo_oauth",
+      }).map((a) => a.id),
+    ).toEqual(["slack"]);
+
+    renderMcp(<StatefulConnectForm app={byoSlack} />);
+    expect(
+      screen.getByRole("button", { name: "Bring Your Own OAuth App" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "1-Click OAuth (Recommended)" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("renders SSRF-validated tenant URL host_selector fields and submits part_values for Okta (OME-1436)", async () => {
+    add.mockResolvedValue({
+      app: "okta",
+      provider: "futureagi-rest",
+      server_id: "okta",
+      credential: { connected: true },
+      gateway_synced: true,
+    });
+    const oktaApp = {
+      id: "okta",
+      name: "Okta",
+      default_provider: "futureagi-rest",
+      providers: [
+        {
+          id: "futureagi-rest",
+          kind: "rest",
+          credential: {
+            mode: "shared",
+            kind: "api_key",
+            label: "Okta API token",
+            customer_parts: [
+              {
+                in: "header",
+                name: "X-Okta-Domain-URL",
+                kind: "host_selector",
+                hosts: ["okta.com", "oktapreview.com"],
+                host_match: "subdomain",
+                placeholder: "https://your-org.okta.com",
+                label: "Okta domain URL",
+                help: "Your Okta organization domain.",
+              },
+            ],
+          },
+        },
+      ],
+    };
+
+    const user = userEvent.setup();
+    renderMcp(<StatefulConnectForm app={oktaApp} />);
+
+    const domainInput = screen.getByTestId("connect-part-X-Okta-Domain-URL");
+    const keyInput = screen.getByPlaceholderText("Paste your Okta API token");
+    const submitBtn = screen.getByTestId("connect-primary-submit");
+
+    // Enter API key without tenant domain -> submit stays disabled
+    await user.type(keyInput, "okta-secret-token-12345");
+    expect(submitBtn).toBeDisabled();
+
+    // Off-domain / SSRF IP literal is rejected inline and keeps submit disabled
+    await user.type(domainInput, "https://169.254.169.254");
+    expect(screen.getByRole("alert")).toHaveTextContent(/IP address/i);
+    expect(submitBtn).toBeDisabled();
+
+    // Valid tenant domain enables submit and sends part_values in add payload
+    await user.clear(domainInput);
+    await user.type(domainInput, "https://acme.okta.com");
+    expect(submitBtn).toBeEnabled();
+    await user.click(submitBtn);
+
+    expect(add).toHaveBeenCalledWith(
+      "okta",
+      expect.objectContaining({
+        provider: "futureagi-rest",
+        part_values: { "X-Okta-Domain-URL": "https://acme.okta.com" },
+        credential: { value: "okta-secret-token-12345" },
+      }),
+    );
+  });
+
+  it("refuses Enable instantly when managed_ready is false and lets user switch to BYO API key (OME-1440)", async () => {
+    const unreadyManagedApp = {
+      id: "tavily",
+      name: "Tavily",
+      default_provider: "managed",
+      supports_managed_instant: false,
+      providers: [
+        {
+          id: "managed",
+          managed_ready: false,
+          connect: { served: false, reason: "managed_vendor_key_not_configured" },
+          credential: {
+            mode: "none",
+            kind: "managed_vendor",
+            managed_by_platform: true,
+            managed_ready: false,
+          },
+        },
+        {
+          id: "api-key",
+          credential: { mode: "shared", kind: "api_key", label: "Tavily API key" },
+        },
+      ],
+    };
+
+    const user = userEvent.setup();
+    renderMcp(<StatefulConnectForm app={unreadyManagedApp} />);
+    expect(screen.getByTestId("managed-unavailable-panel")).toBeInTheDocument();
+    expect(screen.getByTestId("connect-primary-submit")).toBeDisabled();
+    expect(
+      screen.queryByRole("button", {
+        name: "Enable Instantly — Managed by Future AGI",
+      }),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId("switch-to-byo-api-key"));
+    expect(
+      screen.getByPlaceholderText("Paste your Tavily API key"),
+    ).toBeInTheDocument();
+  });
 });

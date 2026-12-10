@@ -85,7 +85,7 @@ var stringDefs = map[string]stringDef{
 	"transportKind":        enum("http", "stdio"),
 	"transportVariant":     enum("streamable", "sse"),
 	"accountMode":          enum("agent", "user"),
-	"authKind":             enum(AuthOAuth2, AuthMCPOAuth, AuthAPIKey, AuthBasic, AuthServiceAccount, AuthPartner, AuthNone, AuthLocalSetup),
+	"authKind":             enum(AuthOAuth2, AuthMCPOAuth, AuthAPIKey, AuthBasic, AuthServiceAccount, AuthPartner, AuthNone, AuthLocalSetup, AuthManagedVendor),
 	"tokenBody":            enum("form", "json"),
 	"clientAuth":           enum("body", "basic"),
 	"registration":         enum("preregistered", "cimd", "dcr"),

@@ -1,7 +1,7 @@
 schema: "connector-manifest/v1#provider"
 app: "jira"
 id: "futureagi-rest"
-version: "1.0.0"
+version: "2.0.0"
 kind: "rest"
 publisher: "futureagi"
 vendorStatus:
@@ -13,20 +13,36 @@ transport:
 hosted: true
 trusted: false
 accountModes:
-  - "user"
+  - "agent"
 auth:
-  kind: "oauth2"
-  help: "Supply a Jira OAuth2 access token."
-  oauth2:
-    authorizeUrl: "https://auth.atlassian.com/authorize"
-    tokenUrl: "https://auth.atlassian.com/oauth/token"
-    scopes:
-      - "read:jira-work"
-      - "write:jira-work"
-      - "read:jira-user"
-    pkce: true
-    tokenBody: "form"
-    clientAuth: "body"
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-Atlassian-Email"
+      secret: true
+      basicRole: "user"
+      label: "Atlassian account email"
+      help: "The email address of your Atlassian Cloud account, paired with your API token."
+      helpUrl: "https://id.atlassian.com/manage-profile/security/api-tokens"
+    - in: "header"
+      name: "X-Atlassian-API-Token"
+      secret: true
+      basicRole: "password"
+      label: "Atlassian API token"
+      help: "API token created at id.atlassian.com/manage-profile/security/api-tokens."
+      helpUrl: "https://id.atlassian.com/manage-profile/security/api-tokens"
+    - in: "header"
+      name: "X-Jira-Site-URL"
+      secret: false
+      source: "customer"
+      kind: "host_selector"
+      hosts:
+        - "atlassian.net"
+      hostMatch: "subdomain"
+      placeholder: "https://your-site.atlassian.net"
+      label: "Jira site URL"
+      help: "Your Jira Cloud site URL under atlassian.net, e.g. https://your-site.atlassian.net."
+      helpUrl: "https://developer.atlassian.com/cloud/jira/platform/rest/v3/intro/"
   verify:
     tool: "get_myself"
 tools:
@@ -50,15 +66,12 @@ sources:
   - fact: "upstream.spec"
     url: "https://developer.atlassian.com/cloud/jira/platform/rest/v3/intro/"
     fetchedAt: "2026-12-03"
-  - fact: "auth.oauth2.authorizeUrl"
+  - fact: "auth.kind"
     url: "https://developer.atlassian.com/cloud/jira/platform/rest/v3/intro/"
-    fetchedAt: "2026-12-03"
-  - fact: "auth.oauth2.tokenUrl"
+    fetchedAt: "2026-12-10"
+  - fact: "auth.credentialParts"
     url: "https://developer.atlassian.com/cloud/jira/platform/rest/v3/intro/"
-    fetchedAt: "2026-12-03"
-  - fact: "auth.oauth2.scopes"
-    url: "https://developer.atlassian.com/cloud/jira/platform/rest/v3/intro/"
-    fetchedAt: "2026-12-03"
+    fetchedAt: "2026-12-10"
 x-omega:
   ee: "exclude"
   oss: "exclude"

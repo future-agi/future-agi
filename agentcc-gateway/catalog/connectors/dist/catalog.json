@@ -1,8 +1,8 @@
 {
   "schema": "connector-catalog-bundle/v1",
-  "version": "2026.12.04.0",
-  "sha256": "2cfb56447615be1f9b1cbfacc4ed94b335bd60ad52957e0014059f94af119b8f",
-  "sourceCommit": "94f677fc57ec5a02cee7d75cf98282d9e8827d70",
+  "version": "2026.12.10.0",
+  "sha256": "dba88d1396a7dccc7f4b55b5a5c5fca8d17280d24168c85fa2cb9c6eb94564df",
+  "sourceCommit": "f47125e527c7c301b5a4bbe06fba2cd7d7ee29c5",
   "apps": [
     {
       "categories": ["experimentation", "cro", "personalization"],
@@ -147911,7 +147911,21 @@
             "in": "header",
             "label": "Auth0 API credential",
             "name": "Authorization",
+            "prefix": "Bearer ",
             "secret": true
+          },
+          {
+            "help": "Your Auth0 tenant URL under auth0.com, e.g. https://your-tenant.us.auth0.com.",
+            "helpUrl": "https://auth0.com/docs/api/management/v2",
+            "hostMatch": "subdomain",
+            "hosts": ["auth0.com"],
+            "in": "header",
+            "kind": "host_selector",
+            "label": "Auth0 tenant domain",
+            "name": "X-Auth0-Tenant-URL",
+            "placeholder": "https://your-tenant.us.auth0.com",
+            "secret": false,
+            "source": "customer"
           }
         ],
         "kind": "api_key",
@@ -148142,7 +148156,7 @@
       "vendorStatus": {
         "label": "unknown"
       },
-      "version": "1.0.0",
+      "version": "2.0.0",
       "x-gateway": {
         "connectionEnablement": {
           "enabled": true,
@@ -292221,23 +292235,43 @@
       }
     },
     {
-      "accountModes": ["user"],
+      "accountModes": ["agent"],
       "app": "confluence",
       "auth": {
-        "help": "Supply a Confluence OAuth2 access token.",
-        "kind": "oauth2",
-        "oauth2": {
-          "authorizeUrl": "https://auth.atlassian.com/authorize",
-          "clientAuth": "body",
-          "pkce": true,
-          "scopes": [
-            "read:confluence-content.all",
-            "write:confluence-content",
-            "read:confluence-space.summary"
-          ],
-          "tokenBody": "form",
-          "tokenUrl": "https://auth.atlassian.com/oauth/token"
-        },
+        "credentialParts": [
+          {
+            "basicRole": "user",
+            "help": "The email address of your Atlassian Cloud account, paired with your API token.",
+            "helpUrl": "https://id.atlassian.com/manage-profile/security/api-tokens",
+            "in": "header",
+            "label": "Atlassian account email",
+            "name": "X-Atlassian-Email",
+            "secret": true
+          },
+          {
+            "basicRole": "password",
+            "help": "API token created at id.atlassian.com/manage-profile/security/api-tokens.",
+            "helpUrl": "https://id.atlassian.com/manage-profile/security/api-tokens",
+            "in": "header",
+            "label": "Atlassian API token",
+            "name": "X-Atlassian-API-Token",
+            "secret": true
+          },
+          {
+            "help": "Your Confluence Cloud site URL under atlassian.net, e.g. https://your-site.atlassian.net.",
+            "helpUrl": "https://developer.atlassian.com/cloud/confluence/rest/v2/intro/",
+            "hostMatch": "subdomain",
+            "hosts": ["atlassian.net"],
+            "in": "header",
+            "kind": "host_selector",
+            "label": "Confluence site URL",
+            "name": "X-Confluence-Site-URL",
+            "placeholder": "https://your-site.atlassian.net",
+            "secret": false,
+            "source": "customer"
+          }
+        ],
+        "kind": "api_key",
         "verify": {
           "tool": "list_spaces"
         }
@@ -292264,18 +292298,13 @@
           "url": "https://developer.atlassian.com/cloud/confluence/rest/v2/intro/"
         },
         {
-          "fact": "auth.oauth2.authorizeUrl",
-          "fetchedAt": "2026-12-03",
+          "fact": "auth.kind",
+          "fetchedAt": "2026-12-10",
           "url": "https://developer.atlassian.com/cloud/confluence/rest/v2/intro/"
         },
         {
-          "fact": "auth.oauth2.tokenUrl",
-          "fetchedAt": "2026-12-03",
-          "url": "https://developer.atlassian.com/cloud/confluence/rest/v2/intro/"
-        },
-        {
-          "fact": "auth.oauth2.scopes",
-          "fetchedAt": "2026-12-03",
+          "fact": "auth.credentialParts",
+          "fetchedAt": "2026-12-10",
           "url": "https://developer.atlassian.com/cloud/confluence/rest/v2/intro/"
         }
       ],
@@ -292316,11 +292345,6 @@
             "response": {
               "maxBytes": 65536
             },
-            "scopes": [
-              "read:confluence-content.all",
-              "write:confluence-content",
-              "read:confluence-space.summary"
-            ],
             "title": "List Confluence spaces"
           },
           {
@@ -292361,11 +292385,6 @@
             "response": {
               "maxBytes": 65536
             },
-            "scopes": [
-              "read:confluence-content.all",
-              "write:confluence-content",
-              "read:confluence-space.summary"
-            ],
             "title": "List Confluence pages"
           },
           {
@@ -292402,11 +292421,6 @@
             "response": {
               "maxBytes": 65536
             },
-            "scopes": [
-              "read:confluence-content.all",
-              "write:confluence-content",
-              "read:confluence-space.summary"
-            ],
             "title": "Get Confluence page"
           },
           {
@@ -292452,11 +292466,6 @@
             "response": {
               "maxBytes": 65536
             },
-            "scopes": [
-              "read:confluence-content.all",
-              "write:confluence-content",
-              "read:confluence-space.summary"
-            ],
             "title": "Create Confluence page"
           },
           {
@@ -292506,11 +292515,6 @@
             "response": {
               "maxBytes": 65536
             },
-            "scopes": [
-              "read:confluence-content.all",
-              "write:confluence-content",
-              "read:confluence-space.summary"
-            ],
             "title": "Update Confluence page"
           },
           {
@@ -292548,11 +292552,6 @@
             "response": {
               "maxBytes": 65536
             },
-            "scopes": [
-              "read:confluence-content.all",
-              "write:confluence-content",
-              "read:confluence-space.summary"
-            ],
             "title": "Search Confluence (CQL)"
           }
         ],
@@ -292575,7 +292574,7 @@
       "vendorStatus": {
         "label": "unknown"
       },
-      "version": "1.0.0",
+      "version": "2.0.0",
       "x-gateway": {
         "connectionEnablement": {
           "enabled": true,
@@ -394900,7 +394899,21 @@
             "in": "header",
             "label": "Elasticsearch API credential",
             "name": "Authorization",
+            "prefix": "ApiKey ",
             "secret": true
+          },
+          {
+            "help": "Your Elastic Cloud cluster URL under es.io or elastic.co, e.g. https://your-cluster.es.io.",
+            "helpUrl": "https://www.elastic.co/guide/en/elasticsearch/reference/current/rest-apis.html",
+            "hostMatch": "subdomain",
+            "hosts": ["es.io", "elastic.co"],
+            "in": "header",
+            "kind": "host_selector",
+            "label": "Elasticsearch cluster URL",
+            "name": "X-Elasticsearch-URL",
+            "placeholder": "https://your-cluster.es.io",
+            "secret": false,
+            "source": "customer"
           }
         ],
         "kind": "api_key",
@@ -395121,7 +395134,7 @@
       "vendorStatus": {
         "label": "unknown"
       },
-      "version": "1.0.0",
+      "version": "2.0.0",
       "x-gateway": {
         "connectionEnablement": {
           "enabled": true,
@@ -481388,7 +481401,21 @@
             "in": "header",
             "label": "Ghost CMS API credential",
             "name": "Authorization",
+            "prefix": "Ghost ",
             "secret": true
+          },
+          {
+            "help": "Your Ghost(Pro) site URL under ghost.io or ghost.org, e.g. https://your-publication.ghost.io.",
+            "helpUrl": "https://ghost.org/docs/admin-api/",
+            "hostMatch": "subdomain",
+            "hosts": ["ghost.io", "ghost.org"],
+            "in": "header",
+            "kind": "host_selector",
+            "label": "Ghost site URL",
+            "name": "X-Ghost-Site-URL",
+            "placeholder": "https://your-publication.ghost.io",
+            "secret": false,
+            "source": "customer"
           }
         ],
         "kind": "api_key",
@@ -481568,7 +481595,7 @@
       "vendorStatus": {
         "label": "unknown"
       },
-      "version": "1.0.0",
+      "version": "2.0.0",
       "x-gateway": {
         "connectionEnablement": {
           "enabled": true,
@@ -588544,19 +588571,43 @@
       "version": "1.1.0"
     },
     {
-      "accountModes": ["user"],
+      "accountModes": ["agent"],
       "app": "jira",
       "auth": {
-        "help": "Supply a Jira OAuth2 access token.",
-        "kind": "oauth2",
-        "oauth2": {
-          "authorizeUrl": "https://auth.atlassian.com/authorize",
-          "clientAuth": "body",
-          "pkce": true,
-          "scopes": ["read:jira-work", "write:jira-work", "read:jira-user"],
-          "tokenBody": "form",
-          "tokenUrl": "https://auth.atlassian.com/oauth/token"
-        },
+        "credentialParts": [
+          {
+            "basicRole": "user",
+            "help": "The email address of your Atlassian Cloud account, paired with your API token.",
+            "helpUrl": "https://id.atlassian.com/manage-profile/security/api-tokens",
+            "in": "header",
+            "label": "Atlassian account email",
+            "name": "X-Atlassian-Email",
+            "secret": true
+          },
+          {
+            "basicRole": "password",
+            "help": "API token created at id.atlassian.com/manage-profile/security/api-tokens.",
+            "helpUrl": "https://id.atlassian.com/manage-profile/security/api-tokens",
+            "in": "header",
+            "label": "Atlassian API token",
+            "name": "X-Atlassian-API-Token",
+            "secret": true
+          },
+          {
+            "help": "Your Jira Cloud site URL under atlassian.net, e.g. https://your-site.atlassian.net.",
+            "helpUrl": "https://developer.atlassian.com/cloud/jira/platform/rest/v3/intro/",
+            "hostMatch": "subdomain",
+            "hosts": ["atlassian.net"],
+            "in": "header",
+            "kind": "host_selector",
+            "label": "Jira site URL",
+            "name": "X-Jira-Site-URL",
+            "placeholder": "https://your-site.atlassian.net",
+            "secret": false,
+            "source": "customer"
+          }
+        ],
+        "kind": "api_key",
         "verify": {
           "tool": "get_myself"
         }
@@ -588583,18 +588634,13 @@
           "url": "https://developer.atlassian.com/cloud/jira/platform/rest/v3/intro/"
         },
         {
-          "fact": "auth.oauth2.authorizeUrl",
-          "fetchedAt": "2026-12-03",
+          "fact": "auth.kind",
+          "fetchedAt": "2026-12-10",
           "url": "https://developer.atlassian.com/cloud/jira/platform/rest/v3/intro/"
         },
         {
-          "fact": "auth.oauth2.tokenUrl",
-          "fetchedAt": "2026-12-03",
-          "url": "https://developer.atlassian.com/cloud/jira/platform/rest/v3/intro/"
-        },
-        {
-          "fact": "auth.oauth2.scopes",
-          "fetchedAt": "2026-12-03",
+          "fact": "auth.credentialParts",
+          "fetchedAt": "2026-12-10",
           "url": "https://developer.atlassian.com/cloud/jira/platform/rest/v3/intro/"
         }
       ],
@@ -588624,7 +588670,6 @@
             "response": {
               "maxBytes": 65536
             },
-            "scopes": ["read:jira-work", "write:jira-work", "read:jira-user"],
             "title": "Get current Jira user"
           },
           {
@@ -588669,7 +588714,6 @@
             "response": {
               "maxBytes": 65536
             },
-            "scopes": ["read:jira-work", "write:jira-work", "read:jira-user"],
             "title": "Search Jira issues (JQL)"
           },
           {
@@ -588701,7 +588745,6 @@
             "response": {
               "maxBytes": 65536
             },
-            "scopes": ["read:jira-work", "write:jira-work", "read:jira-user"],
             "title": "Get Jira issue"
           },
           {
@@ -588734,7 +588777,6 @@
             "response": {
               "maxBytes": 65536
             },
-            "scopes": ["read:jira-work", "write:jira-work", "read:jira-user"],
             "title": "Create Jira issue"
           },
           {
@@ -588771,7 +588813,6 @@
             "response": {
               "maxBytes": 65536
             },
-            "scopes": ["read:jira-work", "write:jira-work", "read:jira-user"],
             "title": "Update Jira issue"
           },
           {
@@ -588808,7 +588849,6 @@
             "response": {
               "maxBytes": 65536
             },
-            "scopes": ["read:jira-work", "write:jira-work", "read:jira-user"],
             "title": "Transition Jira issue status"
           },
           {
@@ -588845,7 +588885,6 @@
             "response": {
               "maxBytes": 65536
             },
-            "scopes": ["read:jira-work", "write:jira-work", "read:jira-user"],
             "title": "Comment on Jira issue"
           },
           {
@@ -588877,7 +588916,6 @@
             "response": {
               "maxBytes": 65536
             },
-            "scopes": ["read:jira-work", "write:jira-work", "read:jira-user"],
             "title": "Delete Jira issue"
           }
         ],
@@ -588900,7 +588938,7 @@
       "vendorStatus": {
         "label": "unknown"
       },
-      "version": "1.0.0",
+      "version": "2.0.0",
       "x-gateway": {
         "connectionEnablement": {
           "enabled": true,
@@ -690855,6 +690893,19 @@
             "label": "Metabase API credential",
             "name": "x-api-key",
             "secret": true
+          },
+          {
+            "help": "Your Metabase Cloud workspace URL, e.g. https://your-workspace.metabaseapp.com.",
+            "helpUrl": "https://www.metabase.com/docs/latest/api-documentation",
+            "hostMatch": "subdomain",
+            "hosts": ["metabaseapp.com", "metabase.com"],
+            "in": "header",
+            "kind": "host_selector",
+            "label": "Metabase workspace URL",
+            "name": "X-Metabase-URL",
+            "placeholder": "https://your-workspace.metabaseapp.com",
+            "secret": false,
+            "source": "customer"
           }
         ],
         "kind": "api_key",
@@ -691061,7 +691112,7 @@
       "vendorStatus": {
         "label": "unknown"
       },
-      "version": "1.0.0",
+      "version": "2.0.0",
       "x-gateway": {
         "connectionEnablement": {
           "enabled": true,
@@ -755044,7 +755095,21 @@
             "in": "header",
             "label": "Okta API credential",
             "name": "Authorization",
+            "prefix": "SSWS ",
             "secret": true
+          },
+          {
+            "help": "Your Okta organization domain, e.g. https://your-org.okta.com or https://your-org.oktapreview.com.",
+            "helpUrl": "https://developer.okta.com/docs/api/",
+            "hostMatch": "subdomain",
+            "hosts": ["okta.com", "oktapreview.com"],
+            "in": "header",
+            "kind": "host_selector",
+            "label": "Okta domain URL",
+            "name": "X-Okta-Domain-URL",
+            "placeholder": "https://your-org.okta.com",
+            "secret": false,
+            "source": "customer"
           }
         ],
         "kind": "api_key",
@@ -755301,7 +755366,7 @@
       "vendorStatus": {
         "label": "unknown"
       },
-      "version": "1.0.0",
+      "version": "2.0.0",
       "x-gateway": {
         "connectionEnablement": {
           "enabled": true,
@@ -1136407,7 +1136472,21 @@
             "in": "header",
             "label": "WooCommerce API credential",
             "name": "Authorization",
+            "prefix": "Bearer ",
             "secret": true
+          },
+          {
+            "help": "Your WooCommerce store URL under woocommerce.com, e.g. https://your-store.woocommerce.com.",
+            "helpUrl": "https://woocommerce.github.io/woocommerce-rest-api-docs/",
+            "hostMatch": "subdomain",
+            "hosts": ["woocommerce.com"],
+            "in": "header",
+            "kind": "host_selector",
+            "label": "WooCommerce store URL",
+            "name": "X-WooCommerce-Store-URL",
+            "placeholder": "https://your-store.woocommerce.com",
+            "secret": false,
+            "source": "customer"
           }
         ],
         "kind": "api_key",
@@ -1136659,7 +1136738,7 @@
       "vendorStatus": {
         "label": "unknown"
       },
-      "version": "1.0.0",
+      "version": "2.0.0",
       "x-gateway": {
         "connectionEnablement": {
           "enabled": true,

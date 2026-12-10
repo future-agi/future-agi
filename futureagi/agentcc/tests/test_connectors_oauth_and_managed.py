@@ -89,8 +89,6 @@ FLAGSHIP_OAUTH_APPS = (
     "notion",
     "hubspot",
     "figma",
-    "jira",
-    "confluence",
     "salesforce",
     "discord",
     "shopify",
@@ -110,6 +108,17 @@ FLAGSHIP_OAUTH_APPS = (
     "zoom",
     "vercel",
     "sentry",
+)
+
+TENANT_HOST_SELECTOR_APPS = (
+    ("okta", "X-Okta-Domain-URL", "https://acme.okta.com", "https://evil.test"),
+    ("auth0", "X-Auth0-Tenant-URL", "https://acme.us.auth0.com", "https://127.0.0.1"),
+    ("jira", "X-Jira-Site-URL", "https://acme.atlassian.net", "http://acme.atlassian.net"),
+    ("confluence", "X-Confluence-Site-URL", "https://acme.atlassian.net", "https://169.254.169.254"),
+    ("elasticsearch", "X-Elasticsearch-URL", "https://cluster.es.io", "https://evil.test"),
+    ("ghost-cms", "X-Ghost-Site-URL", "https://blog.ghost.io", "https://evil.test"),
+    ("metabase", "X-Metabase-URL", "https://acme.metabaseapp.com", "https://evil.test"),
+    ("woocommerce", "X-WooCommerce-Store-URL", "https://shop.woocommerce.com", "https://evil.test"),
 )
 
 
@@ -141,7 +150,10 @@ def test_catalog_bundle_sha256_integrity_and_loads_cleanly():
 
 
 @pytest.mark.parametrize("app_id", MANAGED_CORE_APPS)
-def test_instant_managed_apps_default_to_managed_vendor_with_byo_api_key(app_id):
+def test_instant_managed_apps_default_to_managed_vendor_with_byo_api_key(app_id, monkeypatch):
+    # Configure the connectors runtime URL so REST managed providers plan cleanly
+    # (without it they must refuse rather than pointing to dead connectors.futureagi.com).
+    monkeypatch.setenv("AGENTCC_CONNECTORS_RUNTIME_URL", "https://runtime.test")
     bundle = catalog.load_bundle()
     assert app_id in bundle.apps, app_id
     entry = bundle.apps[app_id]
@@ -172,7 +184,25 @@ def test_instant_managed_apps_default_to_managed_vendor_with_byo_api_key(app_id)
     assert plan.credential.managed_by == "futureagi"
     assert plan.credential.requires_user_key is False
 
-    # Card exposes Composio-class capability fields
+    # OME-1440: Without a platform key configured, card must NOT advertise
+    # "Enable instantly" and must fall back cleanly to BYO api_key.
+    monkeypatch.delenv(managed.env_key_name(app_id), raising=False)
+    card_unconfigured = catalog._app_record(entry, [], org=None)
+    assert card_unconfigured is not None
+    assert card_unconfigured["supports_managed_instant"] is False
+    assert card_unconfigured["default_provider"] != "managed"
+    assert card_unconfigured["default_auth_mode"] == "api_key"
+    assert card_unconfigured["supports_api_key"] is True
+    managed_card = next(
+        (p for p in card_unconfigured["providers"] if p["id"] == "managed"), None
+    )
+    if managed_card is not None:
+        assert managed_card["managed_ready"] is False
+        assert managed_card["connect"]["served"] is False
+
+    # OME-1440: Once a real platform key is configured, card advertises
+    # managed instant enable and keeps BYO api_key beside it.
+    monkeypatch.setenv(managed.env_key_name(app_id), f"fagi-platform-{app_id}-key")
     card = catalog._app_record(entry, [], org=None)
     assert card is not None
     assert card["default_provider"] == "managed"
@@ -202,7 +232,7 @@ def test_unreachable_managed_apps_are_held_as_coming_soon(app_id):
 
 
 @pytest.mark.parametrize("app_id", FLIPPED_DUAL_MODE_APPS)
-def test_flipped_dual_mode_apps_default_to_oauth2_and_keep_api_key(app_id):
+def test_flipped_dual_mode_apps_default_to_oauth2_and_keep_api_key(app_id, monkeypatch):
     bundle = catalog.load_bundle()
     entry = bundle.apps[app_id]
     default_rec = bundle.providers[(app_id, entry.default_provider)]
@@ -216,14 +246,46 @@ def test_flipped_dual_mode_apps_default_to_oauth2_and_keep_api_key(app_id):
     }
     assert "api_key" in sibling_kinds, (app_id, sibling_kinds)
 
-    card = catalog._app_record(entry, [], org=None)
-    assert card is not None
-    assert card["default_auth_mode"] == "oauth2"
-    assert card["auth_modes"][0] == "oauth2"
-    assert "api_key" in card["auth_modes"]
-    assert card["supports_platform_oauth"] is True
-    assert card["supports_custom_oauth"] is True
-    assert card["supports_api_key"] is True
+    # OME-1453: When UPSTREAM_OAUTH is disabled, NO app may claim 1-click OAuth.
+    with patch("agentcc.mcp_features.enabled", return_value=False):
+        card_oauth_off = catalog._app_record(entry, [], org=None)
+    assert card_oauth_off is not None
+    assert card_oauth_off["supports_api_key"] is True
+    assert card_oauth_off["supports_one_click_oauth"] is False
+    assert card_oauth_off["supports_platform_oauth"] is False
+
+    # OME-1453: With UPSTREAM_OAUTH on but NO platform client configured, ONLY
+    # apps supporting dynamic registration (DCR/CIMD) may claim 1-click OAuth;
+    # pre-registered-only apps (e.g. github, intercom, snowflake) must NOT.
+    reg = default_rec["auth"]["oauth2"].get("registration") or []
+    is_dynamic = ("dcr" in reg) or ("cimd" in reg)
+    with patch("agentcc.mcp_features.enabled", return_value=True):
+        card_no_client = catalog._app_record(entry, [], org=None)
+    assert card_no_client is not None
+    assert card_no_client["supports_api_key"] is True
+    oauth_served = any(
+        (p.get("credential") or {}).get("kind") == "oauth"
+        for p in card_no_client["providers"]
+    )
+    if oauth_served and not is_dynamic:
+        assert card_no_client["supports_one_click_oauth"] is False
+        assert card_no_client["supports_platform_oauth"] is False
+
+    # When UPSTREAM_OAUTH is on and a real platform OAuth client is configured,
+    # live card advertises 1-Click OAuth cleanly.
+    with (
+        patch("agentcc.mcp_features.enabled", return_value=True),
+        patch(
+            "agentcc.services.managed_connector_catalog.is_platform_oauth_client_configured",
+            return_value=True,
+        ),
+    ):
+        ready_card = catalog._app_record(entry, [], org=None)
+    assert ready_card is not None
+    assert ready_card["supports_api_key"] is True
+    if oauth_served:
+        assert ready_card["supports_one_click_oauth"] is True
+        assert ready_card["supports_platform_oauth"] is True
 
 
 @pytest.mark.parametrize("app_id", FLAGSHIP_OAUTH_APPS)
@@ -252,12 +314,41 @@ def test_all_oauth2_providers_enable_platform_and_org_client_sources():
     oauth2_providers = [
         p for p in raw["providers"] if p.get("auth", {}).get("kind") == "oauth2"
     ]
-    assert len(oauth2_providers) >= 154
+    assert len(oauth2_providers) >= 152
     for p in oauth2_providers:
         assert p["auth"]["oauth2"].get("clientSources") == ["platform", "org"], (
             p["app"],
             p["id"],
         )
+
+
+@pytest.mark.parametrize(
+    "app_id,header_name,valid_url,bad_url",
+    TENANT_HOST_SELECTOR_APPS,
+)
+def test_tenant_specific_rest_apps_expose_host_selector_and_enforce_ssrf(
+    app_id, header_name, valid_url, bad_url, monkeypatch
+):
+    """OME-1436: All 8 tenant-specific REST connectors expose a customer
+    host_selector credential part and validate tenant URLs against SSRF."""
+    monkeypatch.setenv("AGENTCC_CONNECTORS_RUNTIME_URL", "https://runtime.test")
+    bundle = catalog.load_bundle()
+    entry = bundle.apps[app_id]
+    plan = entry.plans["futureagi-rest"]
+    assert isinstance(plan, catalog.Plan), (app_id, plan)
+    cparts = plan.credential.card().get("customer_parts") or []
+    host_parts = [p for p in cparts if p.get("kind") == "host_selector"]
+    assert len(host_parts) == 1, (app_id, cparts)
+    assert host_parts[0]["name"] == header_name
+
+    # Valid tenant URL passes checked_part_values cleanly
+    checked = plan.credential.checked_part_values({header_name: valid_url})
+    assert checked == {header_name: valid_url}
+
+    # Off-domain / non-HTTPS / IP-literal URL is refused
+    with pytest.raises(catalog.ConnectorInvalid) as exc_info:
+        plan.credential.checked_part_values({header_name: bad_url})
+    assert exc_info.value.code == catalog.PART_VALUE_HOST_REFUSED
 
 
 # --- 4. Serializer contract validation ---------------------------------------
@@ -343,6 +434,29 @@ def test_add_managed_connector_succeeds_with_zero_user_key_and_refuses_user_key(
     assert mock_listing.called
     assert mock_listing.call_args[0][3] is not None
     assert not mock_vault_store.called
+
+    # Server config must stamp managed_by_platform + billing_mode so Go gateway
+    # supplies the platform vendor key at call time (OME-1440).
+    saved_server = captured_config.mcp["servers"]["parallel-search"]
+    assert saved_server["managed_by_platform"] is True
+    assert saved_server["billing_mode"] == "managed"
+
+    # Unconfigured managed platform key must refuse with ConnectorConflict (OME-1440).
+    monkeypatch.delenv("MANAGED_VENDOR_KEY_PARALLEL_SEARCH", raising=False)
+    with (
+        patch("agentcc.mcp_release_gates.require_catalog_connect"),
+        pytest.raises(catalog.ConnectorConflict) as unconf_exc,
+    ):
+        catalog.add_connector(
+            fake_org,
+            "parallel-search",
+            provider_id="managed",
+            mode="agent",
+            url_variables={},
+            actor=fake_user,
+            credential=None,
+        )
+    assert unconf_exc.value.code == catalog.MANAGED_VENDOR_KEY_NOT_CONFIGURED
 
     # Passing a user API key to provider="managed" is refused cleanly
     with (

@@ -1,7 +1,7 @@
 schema: "connector-manifest/v1#provider"
 app: "metabase"
 id: "futureagi-rest"
-version: "1.0.0"
+version: "2.0.0"
 kind: "rest"
 publisher: "futureagi"
 vendorStatus:
@@ -22,6 +22,19 @@ auth:
       secret: true
       label: "Metabase API credential"
       help: "Credential from your Metabase developer dashboard."
+      helpUrl: "https://www.metabase.com/docs/latest/api-documentation"
+    - in: "header"
+      name: "X-Metabase-URL"
+      secret: false
+      source: "customer"
+      kind: "host_selector"
+      hosts:
+        - "metabaseapp.com"
+        - "metabase.com"
+      hostMatch: "subdomain"
+      placeholder: "https://your-workspace.metabaseapp.com"
+      label: "Metabase workspace URL"
+      help: "Your Metabase Cloud workspace URL, e.g. https://your-workspace.metabaseapp.com."
       helpUrl: "https://www.metabase.com/docs/latest/api-documentation"
   verify:
     tool: "list_databases"

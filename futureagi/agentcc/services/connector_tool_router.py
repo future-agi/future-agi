@@ -60,6 +60,7 @@ def _load_catalog_honesty_stats(
             "inline_tool_count": 0,
             "app_tiers": {},
             "app_has_host_selector": set(),
+            "rest_served_apps": set(),
         }
     raw = json.loads(bundle_path.read_text(encoding="utf-8"))
     apps = raw.get("apps") or []
@@ -67,11 +68,14 @@ def _load_catalog_honesty_stats(
     tier_rank = {"listed": 0, "official": 1, "verified": 2, "optimized": 3}
     app_tiers: dict[str, str] = {}
     app_has_host_selector: set[str] = set()
+    rest_served_apps: set[str] = set()
     inline_tool_count = 0
     for provider in providers:
         app_id = provider.get("app")
         if not isinstance(app_id, str):
             continue
+        if provider.get("kind") == "rest":
+            rest_served_apps.add(app_id)
         tier = str(((provider.get("quality") or {}).get("tier")) or "listed")
         prev = app_tiers.get(app_id)
         if prev is None or tier_rank.get(tier, -1) > tier_rank.get(prev, -1):
@@ -91,6 +95,7 @@ def _load_catalog_honesty_stats(
         "inline_tool_count": inline_tool_count,
         "app_tiers": app_tiers,
         "app_has_host_selector": app_has_host_selector,
+        "rest_served_apps": rest_served_apps,
     }
 
 
@@ -98,13 +103,15 @@ def _connector_endpoint_status(
     conn: dict[str, Any], *, has_host_selector: bool = False
 ) -> str:
     """Classify a parity-index connector endpoint as reachable, unreachable, or placeholder_or_demo."""
+    if has_host_selector:
+        return "reachable"
     url = conn.get("mcpEndpoint") or conn.get("baseUrl") or ""
     host = _UNREACHABLE.extract_static_host(url)
     if not host:
         return "reachable"
     if _UNREACHABLE.is_unreachable_host(host):
         return "unreachable"
-    if _UNREACHABLE.is_demo_or_placeholder_host(host) and not has_host_selector:
+    if _UNREACHABLE.is_demo_or_placeholder_host(host):
         return "placeholder_or_demo"
     return "reachable"
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
@@ -189,6 +196,7 @@ class ConnectorToolRouter:
         )
         app_tiers: dict[str, str] = honesty.get("app_tiers") or {}
         app_has_host_selector: set[str] = set(honesty.get("app_has_host_selector") or ())
+        rest_served_apps: set[str] = set(honesty.get("rest_served_apps") or ())
 
         self.catalog_listed_connector_count: int = int(
             honesty.get("app_count") or len(payload.get("connectors") or ())
@@ -214,6 +222,7 @@ class ConnectorToolRouter:
         total_tokens = 0
         reachable_connectors = 0
         excluded_connectors = 0
+        unserved_rest_connectors = 0
         reachable_tools = 0
 
         for conn in payload["connectors"]:
@@ -229,10 +238,26 @@ class ConnectorToolRouter:
             else:
                 excluded_connectors += 1
 
+            raw_tools = conn.get("tools") or []
+            adapter_kind = conn["adapterKind"]
+            if raw_tools and rest_served_apps and slug not in rest_served_apps:
+                # Never offer fabricated REST tools for vendor_mcp-only apps that
+                # have no REST runtime provider in catalog.json (OME-1433).
+                indexed_tools = []
+                adapter_kind = "mcp-remote"
+                rest_runtime_served = False
+                unserved_rest_connectors += 1
+            else:
+                indexed_tools = raw_tools
+                rest_runtime_served = bool(raw_tools)
+
             # Never emit fabricated "tier1_verified" when catalog.json tier is unverified.
             honest_security_tier = quality_tier if not verified else conn["securityTier"]
             self.connectors_by_slug[slug] = {
                 **conn,
+                "adapterKind": adapter_kind,
+                "tools": indexed_tools,
+                "restRuntimeServed": rest_runtime_served,
                 "securityTier": honest_security_tier,
                 "qualityTier": quality_tier,
                 "verified": verified,
@@ -242,7 +267,7 @@ class ConnectorToolRouter:
             cat_tokens = _tokenize(
                 f"{conn['vertical']} {conn['verticalLabel']} {' '.join(conn.get('categories') or [])}"
             )
-            for t in conn["tools"]:
+            for t in indexed_tools:
                 idx = len(self.tools)
                 full_name = f"{slug}__{t['name']}"
                 approx = _estimate_tokens(
@@ -307,6 +332,7 @@ class ConnectorToolRouter:
 
         self.reachable_connector_count: int = reachable_connectors
         self.excluded_connector_count: int = excluded_connectors
+        self.unserved_rest_connector_count: int = unserved_rest_connectors
         self.reachable_tool_count: int = reachable_tools
         self.total_catalog_tokens: int = total_tokens
         self._doc_lengths: list[float] = doc_lengths
@@ -419,6 +445,7 @@ class ConnectorToolRouter:
             "catalog_tools": self.reachable_tool_count,
             "catalog_inline_tools": self.catalog_inline_tool_count,
             "excluded_unreachable_connectors": self.excluded_connector_count,
+            "unserved_rest_connector_count": self.unserved_rest_connector_count,
             "total_catalog_tokens": self.total_catalog_tokens,
             "routed_tokens": selected_tokens,
             "token_reduction_pct": reduction_pct,
@@ -462,6 +489,7 @@ class ConnectorToolRouter:
                 0, self.catalog_listed_connector_count - self.verified_connector_count
             ),
             "unreachable_or_placeholder_connector_count": self.excluded_connector_count,
+            "unserved_rest_connector_count": self.unserved_rest_connector_count,
             "catalog_inline_tool_count": self.catalog_inline_tool_count,
             "tool_count": self.reachable_tool_count,
             "total_catalog_tokens": self.total_catalog_tokens,

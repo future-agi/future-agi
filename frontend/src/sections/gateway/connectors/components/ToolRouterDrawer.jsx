@@ -13,61 +13,122 @@ import TextField from "@mui/material/TextField";
 import ToggleButton from "@mui/material/ToggleButton";
 import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Typography from "@mui/material/Typography";
+import { useQueryClient } from "@tanstack/react-query";
 
+import axios from "src/utils/axios";
 import { GatewayDetailDrawer } from "../../components/frame";
-import { summarizeCatalogCounts } from "../catalog-model";
+import { GATEWAY_CONFIG_QUERY_KEY } from "../../providers/hooks/gatewayConfigCache";
+import { isConnected, summarizeCatalogCounts } from "../catalog-model";
 import { PARITY_APP_TOOLS as APP_TOOLS } from "../parity-tools-catalog.generated";
 import {
+  UNSERVED_REST_TOOL_CONNECTORS,
   buildVirtualMcpBundlePlan,
   routeCatalogTools,
+  slugifyBundleName,
 } from "../tool-router-client";
 
+const VIRTUAL_BUNDLES_URL = "/agentcc/connectors/virtual-bundles/";
+
 const SAMPLE_QUERIES = [
-  "Create a GitHub pull request and notify Slack",
-  "Issue a Stripe refund and inspect customer invoices",
-  "Run a Salesforce SOQL query for enterprise deals",
-  "Upload object to AWS S3 and query Datadog logs",
+  "Invoke AWS Lambda function and upload object to AWS S3",
+  "Send an SMS notification via Twilio",
+  "List Okta enterprise users and audit logs",
+  "Query Jira issues and Confluence spaces",
   "Run Future AGI TraceAI standalone evaluation",
 ];
 
 const QUICK_BUNDLE_APPS = [
-  "github",
-  "slack",
-  "linear",
-  "notion",
-  "salesforce",
-  "hubspot",
-  "stripe",
-  "snowflake",
   "aws-s3",
   "aws-lambda",
-  "datadog",
+  "twilio",
+  "shopify",
+  "okta",
+  "jira",
+  "confluence",
+  "zoho-crm",
+  "quickbooks",
+  "bamboohr",
   "openai",
   "anthropic",
+  "brave-search",
   "future-agi-traceai",
 ];
+
+function bundleSignature({ slug, connectors, mode, requireApprovalForWrite }) {
+  return JSON.stringify({
+    slug,
+    connectors: [...connectors].sort(),
+    mode,
+    requireApprovalForWrite: Boolean(requireApprovalForWrite),
+  });
+}
 
 export default function ToolRouterDrawer({
   open,
   onClose,
   onSelectApp,
+  gatewayId = null,
   baseUrl,
   apps = null,
 }) {
+  const queryClient = useQueryClient();
+  const connectedServers = useMemo(() => {
+    if (!Array.isArray(apps)) return [];
+    const seen = new Set();
+    const out = [];
+    for (const app of apps) {
+      if (!app || (!isConnected(app) && !(app.servers || []).length)) continue;
+      for (const srv of app.servers || []) {
+        const sid = srv?.server_id || app.id;
+        if (!sid || seen.has(sid)) continue;
+        seen.add(sid);
+        out.push({
+          id: sid,
+          label: app.name ? `${app.name} (${sid})` : sid,
+          connected: true,
+        });
+      }
+    }
+    return out;
+  }, [apps]);
+
+  const initialSelectedApps = useMemo(() => {
+    if (connectedServers.length > 0) {
+      return connectedServers.slice(0, 5).map((s) => s.id);
+    }
+    return ["aws-s3", "aws-lambda", "twilio", "future-agi-traceai"];
+  }, [connectedServers]);
+
   const [tab, setTab] = useState("router");
   const [query, setQuery] = useState(SAMPLE_QUERIES[0]);
   const [readOnlyOnly, setReadOnlyOnly] = useState(false);
   const [bundleName, setBundleName] = useState("enterprise-agent-bundle");
   const [bundleMode, setBundleMode] = useState("router");
   const [requireWriteApproval, setRequireWriteApproval] = useState(true);
-  const [selectedApps, setSelectedApps] = useState([
-    "github",
-    "slack",
-    "linear",
-    "stripe",
-    "future-agi-traceai",
-  ]);
+  const [selectedApps, setSelectedApps] = useState(initialSelectedApps);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState(null);
+  const [savedBundle, setSavedBundle] = useState(null);
   const [copied, setCopied] = useState(false);
+
+  const bundleSlug = useMemo(
+    () => slugifyBundleName(bundleName),
+    [bundleName],
+  );
+
+  const currentSignature = useMemo(
+    () =>
+      bundleSignature({
+        slug: bundleSlug,
+        connectors: selectedApps,
+        mode: bundleMode,
+        requireApprovalForWrite: requireWriteApproval,
+      }),
+    [bundleSlug, selectedApps, bundleMode, requireWriteApproval],
+  );
+
+  const isSavedCurrent =
+    Boolean(savedBundle) && savedBundle.signature === currentSignature;
 
   const routeResult = useMemo(
     () => routeCatalogTools(query, { topK: 8, readOnlyOnly }),
@@ -78,15 +139,27 @@ export default function ToolRouterDrawer({
     () =>
       buildVirtualMcpBundlePlan({
         bundleName: bundleName.trim() || "enterprise-agent-bundle",
+        savedSlug: isSavedCurrent ? savedBundle.slug : null,
         connectors: selectedApps,
         mode: bundleMode,
         requireApprovalForWrite: requireWriteApproval,
         baseUrl,
+        allowDynamicConnectors: connectedServers.length > 0,
       }),
-    [bundleName, selectedApps, bundleMode, requireWriteApproval, baseUrl],
+    [
+      bundleName,
+      isSavedCurrent,
+      savedBundle,
+      selectedApps,
+      bundleMode,
+      requireWriteApproval,
+      baseUrl,
+      connectedServers.length,
+    ],
   );
 
   const toggleBundleApp = (appId) => {
+    setSaveError(null);
     setSelectedApps((prev) =>
       prev.includes(appId)
         ? prev.filter((item) => item !== appId)
@@ -94,7 +167,56 @@ export default function ToolRouterDrawer({
     );
   };
 
+  const handleSaveBundle = async () => {
+    if (!bundlePlan.connectors.length || saving) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const response = await axios.post(VIRTUAL_BUNDLES_URL, {
+        slug: bundleSlug,
+        title: bundleName.trim() || bundleSlug,
+        connectors: bundlePlan.connectors,
+        mode: bundleMode === "router" ? "search" : "direct",
+        require_approval_for_write: requireWriteApproval,
+      });
+      const result = response?.data?.result ?? response?.data ?? {};
+      const persistedSlug = result.slug || bundleSlug;
+      setSavedBundle({
+        slug: persistedSlug,
+        virtualServerId: result.virtual_server_id || null,
+        endpointPath: result.endpoint_path || `/mcp/v/${persistedSlug}`,
+        members: Array.isArray(result.members)
+          ? result.members
+          : bundlePlan.connectors,
+        mode: result.mode || (bundleMode === "router" ? "search" : "direct"),
+        requireApprovalForWrite:
+          typeof result.require_approval_for_write === "boolean"
+            ? result.require_approval_for_write
+            : requireWriteApproval,
+        version: result.version ?? null,
+        gatewaySynced: result.gateway_synced !== false,
+        gatewayWarning: result.gateway_warning || null,
+        signature: currentSignature,
+      });
+      if (gatewayId) {
+        queryClient.invalidateQueries({
+          queryKey: [GATEWAY_CONFIG_QUERY_KEY, gatewayId],
+        });
+      }
+    } catch (err) {
+      const msg =
+        err?.response?.data?.message ||
+        err?.response?.data?.detail ||
+        err?.message ||
+        "Could not save Virtual MCP bundle. Ensure all selected connectors are connected.";
+      setSaveError(msg);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleCopyConfig = async () => {
+    if (!isSavedCurrent) return;
     try {
       if (navigator?.clipboard?.writeText) {
         await navigator.clipboard.writeText(bundlePlan.mcpConfigJson);
@@ -231,9 +353,9 @@ export default function ToolRouterDrawer({
             <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
               {routeResult.matches.length === 0 ? (
                 <Alert severity="info">
-                  No matching tools found for this query. Try naming an app or
-                  action such as GitHub pull request, Stripe refund, or Datadog
-                  logs.
+                  No matching tools found for this query. Try naming a REST
+                  connector or action such as AWS Lambda, Twilio SMS, Okta
+                  users, or Jira issues.
                 </Alert>
               ) : (
                 routeResult.matches.map((match) => (
@@ -367,21 +489,37 @@ export default function ToolRouterDrawer({
                 Bundle connectors ({bundlePlan.connectors.length} selected)
               </Typography>
               <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75 }}>
-                {QUICK_BUNDLE_APPS.filter((id) =>
-                  Object.hasOwn(APP_TOOLS, id),
-                ).map((appId) => {
-                  const active = selectedApps.includes(appId);
-                  return (
-                    <Chip
-                      key={appId}
-                      size="small"
-                      label={`${appId} (${APP_TOOLS[appId].length})`}
-                      variant={active ? "filled" : "outlined"}
-                      color={active ? "primary" : "default"}
-                      onClick={() => toggleBundleApp(appId)}
-                    />
-                  );
-                })}
+                {connectedServers.length > 0
+                  ? connectedServers.map((srv) => {
+                      const active = selectedApps.includes(srv.id);
+                      return (
+                        <Chip
+                          key={srv.id}
+                          size="small"
+                          label={srv.label}
+                          variant={active ? "filled" : "outlined"}
+                          color={active ? "primary" : "default"}
+                          onClick={() => toggleBundleApp(srv.id)}
+                        />
+                      );
+                    })
+                  : QUICK_BUNDLE_APPS.filter(
+                      (id) =>
+                        Object.hasOwn(APP_TOOLS, id) &&
+                        !UNSERVED_REST_TOOL_CONNECTORS.has(id),
+                    ).map((appId) => {
+                      const active = selectedApps.includes(appId);
+                      return (
+                        <Chip
+                          key={appId}
+                          size="small"
+                          label={`${appId} (${APP_TOOLS[appId].length})`}
+                          variant={active ? "filled" : "outlined"}
+                          color={active ? "primary" : "default"}
+                          onClick={() => toggleBundleApp(appId)}
+                        />
+                      );
+                    })}
               </Box>
             </Box>
 
@@ -424,6 +562,28 @@ export default function ToolRouterDrawer({
               </Box>
             </Box>
 
+            {saveError && (
+              <Alert severity="error" data-testid="virtual-mcp-save-error">
+                {saveError}
+              </Alert>
+            )}
+
+            {isSavedCurrent ? (
+              <Alert
+                severity={savedBundle.gatewaySynced ? "success" : "warning"}
+                data-testid="virtual-mcp-saved-banner"
+              >
+                {`Saved Virtual MCP bundle at ${savedBundle.endpointPath} (${savedBundle.members.length} connectors, mode: ${savedBundle.mode}, write approval: ${savedBundle.requireApprovalForWrite ? "enforced" : "off"}).`}
+                {savedBundle.gatewayWarning
+                  ? ` ${savedBundle.gatewayWarning}`
+                  : ""}
+              </Alert>
+            ) : (
+              <Alert severity="info" data-testid="virtual-mcp-unsaved-banner">
+                {`Save this bundle to persist your chosen connectors and write-approval policy at /mcp/v/${bundlePlan.slug} before copying the MCP client config.`}
+              </Alert>
+            )}
+
             <Box
               component="pre"
               data-testid="virtual-mcp-config"
@@ -437,7 +597,7 @@ export default function ToolRouterDrawer({
                 overflowX: "auto",
                 whiteSpace: "pre-wrap",
                 overflowWrap: "anywhere",
-                fontSize: 12,
+                typography: "caption",
                 fontFamily: "monospace",
               }}
             >
@@ -448,6 +608,21 @@ export default function ToolRouterDrawer({
               <Button
                 variant="contained"
                 color="primary"
+                data-testid="save-virtual-mcp-bundle"
+                disabled={saving || bundlePlan.connectors.length === 0}
+                onClick={handleSaveBundle}
+              >
+                {saving
+                  ? "Saving bundle…"
+                  : isSavedCurrent
+                    ? "Saved to gateway"
+                    : "Save Virtual MCP bundle"}
+              </Button>
+              <Button
+                variant="outlined"
+                color="primary"
+                data-testid="copy-virtual-mcp-config"
+                disabled={!isSavedCurrent}
                 onClick={handleCopyConfig}
               >
                 {copied ? "Copied MCP config" : "Copy MCP client config"}
@@ -464,6 +639,7 @@ ToolRouterDrawer.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
   onSelectApp: PropTypes.func,
+  gatewayId: PropTypes.string,
   baseUrl: PropTypes.oneOfType([PropTypes.string, PropTypes.object]),
   apps: PropTypes.arrayOf(PropTypes.object),
 };

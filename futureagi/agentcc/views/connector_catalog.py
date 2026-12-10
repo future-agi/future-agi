@@ -253,6 +253,7 @@ class _CredentialSerializer(serializers.Serializer):
     help = serializers.CharField(allow_blank=True)
     help_url = serializers.CharField(allow_blank=True)
     managed_by_platform = serializers.BooleanField(required=False)
+    managed_ready = serializers.BooleanField(required=False)
     managed_by = serializers.CharField(required=False, allow_blank=True)
     billing_model = serializers.CharField(required=False, allow_blank=True)
     requires_user_key = serializers.BooleanField(required=False)
@@ -288,7 +289,7 @@ class _AddedCredentialSerializer(_CredentialSerializer):
 
 class _OwnOAuthAppSerializer(serializers.Serializer):
     client_group = serializers.CharField()
-    redirect_uri = serializers.CharField()
+    redirect_uri = serializers.CharField(allow_blank=True)
     required = serializers.BooleanField()
 
 
@@ -304,6 +305,7 @@ class _ProviderConnectSerializer(serializers.Serializer):
     reason = serializers.CharField(allow_blank=True, required=False)
     own_app = _OwnOAuthAppSerializer(required=False)
     configure_oauth = serializers.BooleanField(required=False)
+    one_click_ready = serializers.BooleanField(required=False)
 
 
 class _ProviderSerializer(serializers.Serializer):
@@ -323,6 +325,7 @@ class _ProviderSerializer(serializers.Serializer):
     credential = _CredentialSerializer()
     tools = _ToolSerializer(many=True)
     connect = _ProviderConnectSerializer(required=False)
+    managed_ready = serializers.BooleanField(required=False)
 
 
 class _VirtualServerRefSerializer(serializers.Serializer):
@@ -434,7 +437,11 @@ class ConnectorAppSerializer(serializers.Serializer):
     )
     supports_platform_oauth = serializers.BooleanField(
         required=False,
-        help_text="True when 1-click Future AGI Platform OAuth or DCR/CIMD is supported.",
+        help_text="True when 1-click Future AGI Platform OAuth or DCR/CIMD is configured and ready.",
+    )
+    supports_one_click_oauth = serializers.BooleanField(
+        required=False,
+        help_text="True when 1-click OAuth sign-in is actually configured and reachable on this deployment.",
     )
     supports_managed_instant = serializers.BooleanField(
         required=False,
@@ -869,3 +876,87 @@ class ConnectorParitySummaryView(_CatalogView):
             message="Connector catalog summary.",
             data=tool_router.get_connector_tool_router().parity_summary(),
         )
+
+
+class ConnectorVirtualBundleRequestSerializer(serializers.Serializer):
+    slug = serializers.RegexField(r"^[a-z0-9][a-z0-9_-]{1,47}$")
+    title = serializers.CharField(
+        max_length=120, required=False, allow_blank=True, default=""
+    )
+    description = serializers.CharField(
+        max_length=300, required=False, allow_blank=True, default=""
+    )
+    connectors = serializers.ListField(
+        child=serializers.CharField(min_length=1, max_length=64),
+        min_length=1,
+        max_length=32,
+    )
+    mode = serializers.ChoiceField(
+        choices=["search", "direct", "router"], default="search"
+    )
+    require_approval_for_write = serializers.BooleanField(default=True)
+
+
+class ConnectorVirtualBundleResultSerializer(serializers.Serializer):
+    slug = serializers.CharField()
+    virtual_server_id = serializers.CharField(allow_null=True, required=False)
+    endpoint_path = serializers.CharField()
+    title = serializers.CharField()
+    description = serializers.CharField(allow_blank=True)
+    members = serializers.ListField(child=serializers.CharField())
+    mode = serializers.CharField()
+    require_approval_for_write = serializers.BooleanField()
+    approval = serializers.DictField(required=False)
+    version = serializers.IntegerField()
+    gateway_synced = serializers.BooleanField()
+    gateway_warning = serializers.CharField(required=False)
+
+
+class ConnectorVirtualBundleResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = ConnectorVirtualBundleResultSerializer()
+
+
+class ConnectorVirtualBundleView(_CatalogView):
+    """GET/POST ``/agentcc/connectors/virtual-bundles/`` — list or persist
+    multi-connector Virtual MCP bundles at ``/mcp/v/<slug>`` with enforced
+    member lists and write-approval policy (OME-1466).
+    """
+
+    write_methods = frozenset({"POST"})
+
+    def get(self, request):
+        org = getattr(request, "organization", None)
+        if org is None:
+            return self._no_org()
+        return GeneralMethods.success_response(
+            status=200,
+            message="Virtual MCP bundles.",
+            data={"bundles": catalog.list_virtual_bundles(org)},
+        )
+
+    @validated_request(
+        request_serializer=ConnectorVirtualBundleRequestSerializer,
+        responses={200: ConnectorVirtualBundleResponseSerializer, **_ERRORS},
+        request_methods=["POST"],
+        reject_unknown_fields=True,
+    )
+    def post(self, request):
+        org = getattr(request, "organization", None)
+        if org is None:
+            return self._no_org()
+        data = request.validated_data
+        try:
+            result = catalog.save_virtual_bundle(
+                org,
+                slug=data["slug"],
+                title=data.get("title", ""),
+                description=data.get("description", ""),
+                connectors=data["connectors"],
+                mode=data.get("mode", "search"),
+                require_approval_for_write=data.get("require_approval_for_write", True),
+                actor=request.user,
+            )
+        except (catalog.ConnectorCatalogError, OrgConfigRejected) as e:
+            return self._refused(e)
+        return self._written(result)

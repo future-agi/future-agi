@@ -26,7 +26,7 @@ func assembleList(s *Server, cc *CallContext) *Denial {
 	list := []Tool{}
 	if v := callViewOf(cc); v != nil {
 		for _, e := range v.tools.Entries {
-			if v.refusal(cc, e) == "" {
+			if v.refusal(cc, e) == "" && s.orgGuardAllowsListTool(cc, e.Exposed, e.Member.Server, e.Name) {
 				list = append(list, exposedTool(v.byRef[e.Ref()], e))
 			}
 		}
@@ -34,7 +34,9 @@ func assembleList(s *Server, cc *CallContext) *Denial {
 		return nil
 	}
 	for _, rt := range s.registry.ListTools() {
-		if checkToolKeyAccess(cc.Context(), rt.Name) == "" && requestRefusal(cc, []string{rt.Server + "/" + rt.OrigName, rt.Name}) == "" {
+		if checkToolKeyAccess(cc.Context(), rt.Name) == "" &&
+			requestRefusal(cc, []string{rt.Server + "/" + rt.OrigName, rt.Name}) == "" &&
+			s.orgGuardAllowsListTool(cc, rt.Name, rt.Server, rt.OrigName) {
 			list = append(list, rt.Tool)
 		}
 	}

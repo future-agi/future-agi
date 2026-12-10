@@ -51,8 +51,9 @@ type spec struct {
 	builtin string
 	// builtinIDs are the ids tried in Deps.Builtins, in order.
 	builtinIDs []string
-	managed    bool
-	perUser    bool
+	managed       bool
+	managedVendor bool
+	perUser       bool
 	// sharedOAuth: the client pins the org's signed-in OAuth grant from
 	// Deps.SharedCredentials. signedIn means the pushed config names
 	// that account as active, so the server can connect.
@@ -174,10 +175,13 @@ func orgSpec(id string, s tenant.MCPServerSettings, cat credtemplate.Catalog) (s
 	if err != nil {
 		return spec{}, fmt.Errorf("server %q: %w", id, err)
 	}
+	isManaged := s.ManagedByPlatform || strings.EqualFold(s.BillingMode, "managed") || strings.EqualFold(s.CredentialMode, "managed") || strings.EqualFold(s.CredentialMode, "managed_vendor")
+	grantIdentity := pushedGrantIdentity(s.Credential.CredentialID, s.Credential.Secret, s.Auth)
 	sp := spec{
 		id:                 id,
 		source:             SourceOrg,
-		managed:            s.ManagedByPlatform || strings.EqualFold(s.BillingMode, "managed") || strings.EqualFold(s.CredentialMode, "managed") || strings.EqualFold(s.CredentialMode, "managed_vendor"),
+		managed:            isManaged,
+		managedVendor:      isManaged && !sharedOAuth && s.CredentialMode != "per_user" && grantIdentity == "",
 		admit:              settingsRequest(s),
 		perUser:            s.CredentialMode == "per_user",
 		sharedOAuth:        sharedOAuth,
@@ -191,7 +195,7 @@ func orgSpec(id string, s tenant.MCPServerSettings, cat credtemplate.Catalog) (s
 		trustedAnnotations: s.TrustedAnnotations,
 		credentialState:    s.CredentialState,
 		credentialFP:       credentialFingerprint(s),
-		credentialGrant:    pushedGrantIdentity(s.Credential.CredentialID, s.Credential.Secret, s.Auth),
+		credentialGrant:    grantIdentity,
 		credentialRevision: s.Credential.Revision,
 		credentialRequired: s.CredentialMode != "none" || s.Credential.CredentialID != "" || s.Auth != nil,
 		credentialExpiry:   s.Credential.ExpiresAt,
@@ -247,6 +251,9 @@ func orgSpec(id string, s tenant.MCPServerSettings, cat credtemplate.Catalog) (s
 	}
 	if s.CredentialKind != "" {
 		fp["credential_kind"] = s.CredentialKind // the same
+	}
+	if sp.managedVendor {
+		fp["managed_vendor"] = true
 	}
 	sp.fp = fingerprint(fp)
 	return sp, nil

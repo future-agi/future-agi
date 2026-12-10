@@ -1,8 +1,8 @@
 {
   "schema": "connector-gateway-servers/v1",
   "bundle": {
-    "version": "2026.12.04.0",
-    "sha256": "2cfb56447615be1f9b1cbfacc4ed94b335bd60ad52957e0014059f94af119b8f"
+    "version": "2026.12.10.0",
+    "sha256": "dba88d1396a7dccc7f4b55b5a5c5fca8d17280d24168c85fa2cb9c6eb94564df"
   },
   "servers": [
     {
@@ -3054,7 +3054,7 @@
       }
     },
     {
-      "catalogRef": "auth0/futureagi-rest@1.0.0",
+      "catalogRef": "auth0/futureagi-rest@2.0.0",
       "app": "auth0",
       "provider": "futureagi-rest",
       "default": true,
@@ -3067,12 +3067,18 @@
           "name": "Authorization",
           "secret": true,
           "from": "customer"
+        },
+        {
+          "in": "header",
+          "name": "X-Auth0-Tenant-URL",
+          "secret": false,
+          "from": "customer"
         }
       ],
       "server": {
         "url": "https://{connectorsHost}/auth0/mcp",
         "transport": "http",
-        "catalog_ref": "auth0/futureagi-rest@1.0.0"
+        "catalog_ref": "auth0/futureagi-rest@2.0.0"
       }
     },
     {
@@ -9733,17 +9739,37 @@
       }
     },
     {
-      "catalogRef": "confluence/futureagi-rest@1.0.0",
+      "catalogRef": "confluence/futureagi-rest@2.0.0",
       "app": "confluence",
       "provider": "futureagi-rest",
       "default": true,
       "kind": "rest",
-      "auth": "oauth2",
-      "credentialModes": ["per_user"],
+      "auth": "api_key",
+      "credentialModes": ["shared"],
+      "credentialParts": [
+        {
+          "in": "header",
+          "name": "X-Atlassian-Email",
+          "secret": true,
+          "from": "customer"
+        },
+        {
+          "in": "header",
+          "name": "X-Atlassian-API-Token",
+          "secret": true,
+          "from": "customer"
+        },
+        {
+          "in": "header",
+          "name": "X-Confluence-Site-URL",
+          "secret": false,
+          "from": "customer"
+        }
+      ],
       "server": {
         "url": "https://{connectorsHost}/confluence/mcp",
         "transport": "http",
-        "catalog_ref": "confluence/futureagi-rest@1.0.0"
+        "catalog_ref": "confluence/futureagi-rest@2.0.0"
       }
     },
     {
@@ -14410,7 +14436,7 @@
       }
     },
     {
-      "catalogRef": "elasticsearch/futureagi-rest@1.0.0",
+      "catalogRef": "elasticsearch/futureagi-rest@2.0.0",
       "app": "elasticsearch",
       "provider": "futureagi-rest",
       "default": true,
@@ -14423,12 +14449,18 @@
           "name": "Authorization",
           "secret": true,
           "from": "customer"
+        },
+        {
+          "in": "header",
+          "name": "X-Elasticsearch-URL",
+          "secret": false,
+          "from": "customer"
         }
       ],
       "server": {
         "url": "https://{connectorsHost}/elasticsearch/mcp",
         "transport": "http",
-        "catalog_ref": "elasticsearch/futureagi-rest@1.0.0"
+        "catalog_ref": "elasticsearch/futureagi-rest@2.0.0"
       }
     },
     {
@@ -18302,7 +18334,7 @@
       }
     },
     {
-      "catalogRef": "ghost-cms/futureagi-rest@1.0.0",
+      "catalogRef": "ghost-cms/futureagi-rest@2.0.0",
       "app": "ghost-cms",
       "provider": "futureagi-rest",
       "default": true,
@@ -18315,12 +18347,18 @@
           "name": "Authorization",
           "secret": true,
           "from": "customer"
+        },
+        {
+          "in": "header",
+          "name": "X-Ghost-Site-URL",
+          "secret": false,
+          "from": "customer"
         }
       ],
       "server": {
         "url": "https://{connectorsHost}/ghost-cms/mcp",
         "transport": "http",
-        "catalog_ref": "ghost-cms/futureagi-rest@1.0.0"
+        "catalog_ref": "ghost-cms/futureagi-rest@2.0.0"
       }
     },
     {
@@ -22960,17 +22998,37 @@
       }
     },
     {
-      "catalogRef": "jira/futureagi-rest@1.0.0",
+      "catalogRef": "jira/futureagi-rest@2.0.0",
       "app": "jira",
       "provider": "futureagi-rest",
       "default": true,
       "kind": "rest",
-      "auth": "oauth2",
-      "credentialModes": ["per_user"],
+      "auth": "api_key",
+      "credentialModes": ["shared"],
+      "credentialParts": [
+        {
+          "in": "header",
+          "name": "X-Atlassian-Email",
+          "secret": true,
+          "from": "customer"
+        },
+        {
+          "in": "header",
+          "name": "X-Atlassian-API-Token",
+          "secret": true,
+          "from": "customer"
+        },
+        {
+          "in": "header",
+          "name": "X-Jira-Site-URL",
+          "secret": false,
+          "from": "customer"
+        }
+      ],
       "server": {
         "url": "https://{connectorsHost}/jira/mcp",
         "transport": "http",
-        "catalog_ref": "jira/futureagi-rest@1.0.0"
+        "catalog_ref": "jira/futureagi-rest@2.0.0"
       }
     },
     {
@@ -27612,7 +27670,7 @@
       }
     },
     {
-      "catalogRef": "metabase/futureagi-rest@1.0.0",
+      "catalogRef": "metabase/futureagi-rest@2.0.0",
       "app": "metabase",
       "provider": "futureagi-rest",
       "default": true,
@@ -27625,12 +27683,18 @@
           "name": "x-api-key",
           "secret": true,
           "from": "customer"
+        },
+        {
+          "in": "header",
+          "name": "X-Metabase-URL",
+          "secret": false,
+          "from": "customer"
         }
       ],
       "server": {
         "url": "https://{connectorsHost}/metabase/mcp",
         "transport": "http",
-        "catalog_ref": "metabase/futureagi-rest@1.0.0"
+        "catalog_ref": "metabase/futureagi-rest@2.0.0"
       }
     },
     {
@@ -30569,7 +30633,7 @@
       }
     },
     {
-      "catalogRef": "okta/futureagi-rest@1.0.0",
+      "catalogRef": "okta/futureagi-rest@2.0.0",
       "app": "okta",
       "provider": "futureagi-rest",
       "default": true,
@@ -30582,12 +30646,18 @@
           "name": "Authorization",
           "secret": true,
           "from": "customer"
+        },
+        {
+          "in": "header",
+          "name": "X-Okta-Domain-URL",
+          "secret": false,
+          "from": "customer"
         }
       ],
       "server": {
         "url": "https://{connectorsHost}/okta/mcp",
         "transport": "http",
-        "catalog_ref": "okta/futureagi-rest@1.0.0"
+        "catalog_ref": "okta/futureagi-rest@2.0.0"
       }
     },
     {
@@ -48407,7 +48477,7 @@
       }
     },
     {
-      "catalogRef": "woocommerce/futureagi-rest@1.0.0",
+      "catalogRef": "woocommerce/futureagi-rest@2.0.0",
       "app": "woocommerce",
       "provider": "futureagi-rest",
       "default": true,
@@ -48420,12 +48490,18 @@
           "name": "Authorization",
           "secret": true,
           "from": "customer"
+        },
+        {
+          "in": "header",
+          "name": "X-WooCommerce-Store-URL",
+          "secret": false,
+          "from": "customer"
         }
       ],
       "server": {
         "url": "https://{connectorsHost}/woocommerce/mcp",
         "transport": "http",
-        "catalog_ref": "woocommerce/futureagi-rest@1.0.0"
+        "catalog_ref": "woocommerce/futureagi-rest@2.0.0"
       }
     },
     {

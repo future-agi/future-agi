@@ -9,14 +9,49 @@ import {
 } from "./parity-tools-catalog.generated";
 import { isUnreachableOrPlaceholderUrl } from "./unreachable-hosts";
 
-// Apps whose catalog provider declares a customer host_selector (e.g. Shopify's
-// X-Shopify-Shop-URL), so their example baseUrl placeholder is customer-bound.
-const HOST_SELECTOR_CONNECTORS = new Set(["shopify"]);
+// Apps whose catalog provider declares a customer host_selector (e.g. Shopify,
+// Okta, Auth0, Jira, Confluence, Elasticsearch, Ghost, Metabase, WooCommerce),
+// so their example baseUrl placeholder is customer-bound (OME-1436).
+const HOST_SELECTOR_CONNECTORS = new Set([
+  "activecampaign",
+  "auth0",
+  "confluence",
+  "elasticsearch",
+  "ghost-cms",
+  "jira",
+  "mailgun",
+  "metabase",
+  "okta",
+  "saleor",
+  "shopify",
+  "weaviate",
+  "woocommerce",
+]);
+
+// The 80 vendor_mcp-only catalog apps that have no REST runtime provider in
+// catalog.json: never offer fabricated REST tools for them in the router
+// (OME-1433). Their live tools come dynamically from their vendor MCP servers.
+export const UNSERVED_REST_TOOL_CONNECTORS = new Set([
+  "airtable", "amplitude", "asana", "ashby", "bitbucket", "box", "brex",
+  "buildkite", "calendly", "chargebee", "circleci", "clickhouse", "clickup",
+  "cloudflare", "contentful", "customer-io", "databricks", "datadog", "deel",
+  "deepgram", "digitalocean", "docusign", "dropbox", "elevenlabs", "exa",
+  "figma", "firecrawl", "freshdesk", "front", "github", "gitlab",
+  "google-analytics", "google-bigquery", "greenhouse", "gusto", "help-scout",
+  "hubspot", "hugging-face", "intercom", "launchdarkly", "linear", "mailchimp",
+  "mercury", "mistral-ai", "mixpanel", "monday-com", "netlify", "notion",
+  "paddle", "pagerduty", "paypal", "perplexity", "pinecone", "pipedrive",
+  "posthog", "qdrant", "ramp", "replicate", "resend", "salesforce", "sentry",
+  "slack", "snowflake", "square", "stripe", "supabase", "tavily", "todoist",
+  "trello", "typeform", "vanta", "vercel", "webflow", "whatsapp-business",
+  "wise", "wordpress-com", "x-twitter", "xero", "zendesk", "zoom",
+]);
 
 function isReachableToolConnector(slug, tools) {
+  if (HOST_SELECTOR_CONNECTORS.has(slug)) return true;
   const baseUrl = Array.isArray(tools) ? tools[0]?.baseUrl : null;
   return !isUnreachableOrPlaceholderUrl(baseUrl, {
-    hasHostSelector: HOST_SELECTOR_CONNECTORS.has(slug),
+    hasHostSelector: false,
   });
 }
 
@@ -58,9 +93,15 @@ function buildIndex() {
   const docLengths = [];
   const reachableToolConnectors = new Set();
   let excludedToolConnectors = 0;
+  let unservedRestConnectors = 0;
   let excludedTools = 0;
 
   for (const [slug, tools] of Object.entries(APP_TOOLS)) {
+    if (UNSERVED_REST_TOOL_CONNECTORS.has(slug)) {
+      unservedRestConnectors += 1;
+      excludedTools += Array.isArray(tools) ? tools.length : 0;
+      continue;
+    }
     if (!isReachableToolConnector(slug, tools)) {
       excludedToolConnectors += 1;
       excludedTools += Array.isArray(tools) ? tools.length : 0;
@@ -111,7 +152,7 @@ function buildIndex() {
     }
   }
 
-  let reachableMcpCount = 0;
+  let reachableMcpCount = unservedRestConnectors;
   let excludedMcpCount = 0;
   for (const record of Object.values(MCP_REMOTE_CONNECTORS || {})) {
     if (isReachableMcpConnector(record)) reachableMcpCount += 1;
@@ -139,6 +180,7 @@ function buildIndex() {
     reachableToolConnectors,
     indexedConnectorCount: reachableToolConnectors.size,
     reachableMcpCount,
+    unservedRestConnectorCount: unservedRestConnectors,
     excludedConnectorCount: excludedToolConnectors + excludedMcpCount,
     excludedToolCount: excludedTools,
   };
@@ -150,6 +192,7 @@ export function getToolRouterStats() {
   return {
     indexedConnectorCount: index.indexedConnectorCount,
     reachableMcpCount: index.reachableMcpCount,
+    unservedRestConnectorCount: index.unservedRestConnectorCount,
     connectorCount: index.indexedConnectorCount + index.reachableMcpCount,
     catalogListedConnectorCount:
       CATALOG_PARITY_STATS.listedConnectorCount ??
@@ -262,6 +305,7 @@ export function routeCatalogTools(
     connectorCount: index.indexedConnectorCount + index.reachableMcpCount,
     indexedConnectorCount: index.indexedConnectorCount,
     reachableMcpCount: index.reachableMcpCount,
+    unservedRestConnectorCount: index.unservedRestConnectorCount,
     catalogListedConnectorCount:
       CATALOG_PARITY_STATS.listedConnectorCount ??
       CATALOG_PARITY_STATS.connectorCount,
@@ -278,27 +322,48 @@ export function routeCatalogTools(
   };
 }
 
+export function slugifyBundleName(name) {
+  const cleaned = String(name || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^[^a-z0-9]+|[-_]+$/g, "")
+    .slice(0, 48);
+  return cleaned.length >= 2 ? cleaned : "enterprise-agent-bundle";
+}
+
 export function buildVirtualMcpBundlePlan({
-  bundleName = "enterprise-workspace",
-  connectors = ["github", "slack", "linear", "stripe"],
+  bundleName = "enterprise-agent-bundle",
+  connectors = ["aws-s3", "aws-lambda", "twilio", "future-agi-traceai"],
   mode = "router",
   requireApprovalForWrite = true,
   baseUrl,
   gatewayUrl,
   virtualServerId,
+  savedSlug,
+  allowDynamicConnectors = false,
 }) {
   const index = buildIndex();
   const uniqueConnectors = Array.from(
     new Set(
-      (connectors || []).filter(
-        (id) =>
-          Object.hasOwn(APP_TOOLS, id) &&
-          index.reachableToolConnectors.has(id),
-      ),
+      (connectors || [])
+        .map((id) => String(id || "").trim())
+        .filter((id) => {
+          if (!id) return false;
+          if (allowDynamicConnectors) return true;
+          return (
+            (Object.hasOwn(APP_TOOLS, id) &&
+              index.reachableToolConnectors.has(id)) ||
+            UNSERVED_REST_TOOL_CONNECTORS.has(id) ||
+            Object.hasOwn(MCP_REMOTE_CONNECTORS || {}, id)
+          );
+        }),
     ),
   );
   const totalTools = uniqueConnectors.reduce(
-    (sum, id) => sum + (APP_TOOLS[id]?.length || 0),
+    (sum, id) =>
+      sum +
+      (index.reachableToolConnectors.has(id) ? APP_TOOLS[id]?.length || 0 : 0),
     0,
   );
   const fullCatalogTokens = index.totalCatalogTokens;
@@ -323,22 +388,19 @@ export function buildVirtualMcpBundlePlan({
   const origin = (rawBase.trim() || "https://YOUR_GATEWAY_URL")
     .replace(/\/+$/, "")
     .replace(/\/v1$/i, "")
-    .replace(/\/mcp(?:\/virtual)?$/i, "");
-  const endpoint = virtualServerId
-    ? `${origin}/mcp/v/${encodeURIComponent(virtualServerId)}`
-    : `${origin}/mcp`;
+    .replace(/\/mcp(?:\/virtual|\/v\/[^/]+)?$/i, "");
+  const slug = slugifyBundleName(savedSlug || virtualServerId || bundleName);
+  const saved = Boolean(savedSlug || virtualServerId);
+  // Always target the scoped /mcp/v/<slug> virtual server endpoint so the
+  // gateway enforces chosen connectors and write-approval policy (OME-1466).
+  const endpoint = `${origin}/mcp/v/${encodeURIComponent(slug)}`;
   const mcpConfig = {
     mcpServers: {
-      [bundleName]: {
+      [slug]: {
         url: endpoint,
         transport: "streamable-http",
         headers: {
           Authorization: "Bearer ${AGENTCC_API_KEY}",
-        },
-        metadata: {
-          mode,
-          connectors: uniqueConnectors,
-          requireApprovalForWrite,
         },
       },
     },
@@ -346,8 +408,11 @@ export function buildVirtualMcpBundlePlan({
 
   return {
     bundleName,
+    slug,
+    saved,
     mode,
     connectors: uniqueConnectors,
+    requireApprovalForWrite: Boolean(requireApprovalForWrite),
     totalTools,
     exposedTools,
     exposedTokens,

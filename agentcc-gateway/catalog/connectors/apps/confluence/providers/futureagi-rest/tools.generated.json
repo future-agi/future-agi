@@ -16,11 +16,6 @@
         "openWorldHint": true
       },
       "posture": "auto",
-      "scopes": [
-        "read:confluence-content.all",
-        "write:confluence-content",
-        "read:confluence-space.summary"
-      ],
       "operation": {
         "method": "GET",
         "path": "/wiki/api/v2/spaces"
@@ -57,11 +52,6 @@
         "openWorldHint": true
       },
       "posture": "auto",
-      "scopes": [
-        "read:confluence-content.all",
-        "write:confluence-content",
-        "read:confluence-space.summary"
-      ],
       "operation": {
         "method": "GET",
         "path": "/wiki/api/v2/pages"
@@ -102,11 +92,6 @@
         "openWorldHint": true
       },
       "posture": "auto",
-      "scopes": [
-        "read:confluence-content.all",
-        "write:confluence-content",
-        "read:confluence-space.summary"
-      ],
       "operation": {
         "method": "GET",
         "path": "/wiki/api/v2/pages/{id}"
@@ -149,11 +134,6 @@
         "openWorldHint": true
       },
       "posture": "ask",
-      "scopes": [
-        "read:confluence-content.all",
-        "write:confluence-content",
-        "read:confluence-space.summary"
-      ],
       "operation": {
         "method": "POST",
         "path": "/wiki/api/v2/pages"
@@ -206,11 +186,6 @@
         "openWorldHint": true
       },
       "posture": "ask",
-      "scopes": [
-        "read:confluence-content.all",
-        "write:confluence-content",
-        "read:confluence-space.summary"
-      ],
       "operation": {
         "method": "PUT",
         "path": "/wiki/api/v2/pages/{id}"
@@ -265,11 +240,6 @@
         "openWorldHint": true
       },
       "posture": "auto",
-      "scopes": [
-        "read:confluence-content.all",
-        "write:confluence-content",
-        "read:confluence-space.summary"
-      ],
       "operation": {
         "method": "GET",
         "path": "/wiki/rest/api/content/search"

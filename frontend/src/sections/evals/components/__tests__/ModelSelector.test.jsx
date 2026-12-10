@@ -246,7 +246,7 @@ describe("ModelSelector — Connectors where Falcon AI is allowed", () => {
       await screen.findByText("No connectors configured"),
     ).toBeInTheDocument();
     await userEvent.click(screen.getByText("Manage connectors"));
-    expect(window.location.pathname).toBe("/dashboard/settings/connectors");
+    expect(window.location.pathname).toBe("/dashboard/gateway/connectors");
   });
 });
 

@@ -59,7 +59,10 @@ type Server struct {
 	serverInfo            Implementation
 	sseClients            map[string]chan []byte // session ID → SSE channel
 	sseMu                 sync.RWMutex
-	guard                 ToolCallGuard    // optional pre/post tool call guardrail
+	guard                 ToolCallGuard    // optional static pre/post tool call guardrail
+	orgGuardFactory       OrgGuardFactory  // optional per-org input/output guardrail builder
+	orgRateCounters       sync.Map         // "<org>\x00<tool>" → *orgToolRateCounter
+	separator             string           // legacy tool name separator (default "_")
 	keyAuth               KeyAuthenticator // optional per-key tool filtering
 
 	// depsPtr holds the chain's late-bound dependencies (SetDeps, Deps).
@@ -90,6 +93,13 @@ func (s *Server) SetGuard(guard ToolCallGuard) {
 	s.guard = guard
 }
 
+// SetOrgGuardFactory attaches a builder for per-organization MCP guardrails
+// (validate_inputs / validate_outputs) evaluated alongside org allowed_servers,
+// blocked_tools, and tool_rate_limits.
+func (s *Server) SetOrgGuardFactory(fn OrgGuardFactory) {
+	s.orgGuardFactory = fn
+}
+
 // SetKeyAuth attaches a per-key tool authenticator to the MCP server.
 func (s *Server) SetKeyAuth(auth KeyAuthenticator) {
 	s.keyAuth = auth
@@ -107,6 +117,7 @@ func NewServer(cfg ServerConfig) *Server {
 	return &Server{
 		virtualServersEnabled: cfg.VirtualServersEnabled,
 		registry:              NewRegistry(cfg.Separator),
+		separator:             cfg.Separator,
 		sessions:              NewSessionManager(cfg.SessionTTL),
 		clients:               make(map[string]*Client),
 		depth:                 NewDepthTracker(cfg.MaxAgentDepth),

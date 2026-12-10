@@ -631,8 +631,9 @@ export function vendorStatusText(provider) {
 // app that is not built yet is "Coming soon".
 export const AUTH_TYPES = {
   managed_vendor: "Instant Managed",
-  api_key: "API key",
   oauth: "Sign in",
+  byo_oauth: "Bring Your Own OAuth App",
+  api_key: "API key",
   none: "No key",
 };
 
@@ -930,6 +931,7 @@ export function isManagedInstantApp(app) {
   if (Array.isArray(app.providers)) {
     return app.providers.some((provider) => isManagedVendorReady(provider));
   }
+  if (app.supports_managed_instant === false) return false;
   if (app.supports_managed_instant === true) return true;
   if (Array.isArray(app.auth_modes) && app.auth_modes.includes("managed_vendor")) {
     return true;
@@ -937,23 +939,64 @@ export function isManagedInstantApp(app) {
   return false;
 }
 
+// Whether an OAuth provider genuinely supports 1-Click OAuth sign-in without
+// forcing the org to register and bring its own OAuth client first (OME-1453).
+export function isOneClickOAuthProvider(provider) {
+  if (!isSignInCredential(provider?.credential)) return false;
+  if (hasUnreachableHost(provider)) return false;
+  if (provider?.one_click_ready === false) return false;
+  const connect = provider?.connect;
+  if (!connect || typeof connect !== "object" || Array.isArray(connect)) {
+    // Live catalog cards always attach `connect`; absent `connect` only occurs
+    // in minimal fixtures where the parent app's `supports_one_click_oauth`
+    // flag (checked in `isOAuthApp`) governs readiness.
+    return true;
+  }
+  if (connect.served === false) return false;
+  if (connect.one_click_ready === false) return false;
+  if (connect.own_app?.required === true) return false;
+  if (connect.state === "registration_required") return false;
+  return connect.one_click_ready === true || connect.served === true;
+}
+
+// Whether an OAuth provider requires the org to bring its own OAuth app
+// (no platform client configured / registration_required).
+export function isByoOAuthProvider(provider) {
+  if (!isSignInCredential(provider?.credential)) return false;
+  if (hasUnreachableHost(provider)) return false;
+  if (provider?.connect?.served === false) return false;
+  return !isOneClickOAuthProvider(provider);
+}
+
 export function isOAuthApp(app) {
   if (!app || app.status === APP_STATUS.COMING_SOON) return false;
+  if (app.supports_one_click_oauth === false) return false;
   if (Array.isArray(app.providers)) {
-    return app.providers.some(
-      (provider) =>
-        isSignInCredential(provider?.credential) &&
-        !hasUnreachableHost(provider) &&
-        provider?.connect?.served !== false,
-    );
+    return app.providers.some((provider) => isOneClickOAuthProvider(provider));
   }
-  if (app.supports_platform_oauth === true) return true;
   if (
-    Array.isArray(app.auth_modes) &&
-    app.auth_modes.some((mode) => mode === "oauth2" || mode === "mcp_oauth")
+    app.supports_one_click_oauth === true ||
+    app.supports_platform_oauth === true
   ) {
     return true;
   }
+  return false;
+}
+
+export function isByoOAuthApp(app) {
+  if (!app || app.status === APP_STATUS.COMING_SOON) return false;
+  if (isOAuthApp(app)) return false;
+  if (Array.isArray(app.providers)) {
+    return app.providers.some(
+      (provider) =>
+        isByoOAuthProvider(provider) ||
+        (app.supports_one_click_oauth === false &&
+          isSignInCredential(provider?.credential) &&
+          !hasUnreachableHost(provider) &&
+          provider?.connect?.served !== false),
+    );
+  }
+  if (app.supports_custom_oauth === true) return true;
   return false;
 }
 
@@ -979,11 +1022,15 @@ export function hasStructuredAuthCapabilities(app) {
       (Array.isArray(app.auth_modes) ||
         typeof app.default_auth_mode === "string" ||
         app.supports_managed_instant === true ||
+        app.supports_one_click_oauth === true ||
+        app.supports_custom_oauth === true ||
         isManagedInstantApp(app)),
   );
 }
 
-// Crisp Composio-class DS badge for connector cards.
+// Crisp Composio-class DS badge for connector cards (OME-1440, OME-1453).
+// Never promises 1-Click OAuth when only Bring Your Own OAuth App or API Key
+// is configured.
 export function appAuthBadge(app) {
   if (!app || app.status === APP_STATUS.COMING_SOON) return null;
   if (isManagedInstantApp(app)) {
@@ -993,20 +1040,35 @@ export function appAuthBadge(app) {
       tooltip: "No API key needed · Managed by Future AGI",
     };
   }
-  const hasOAuth = isOAuthApp(app);
+  const hasOneClickOAuth = isOAuthApp(app);
+  const hasByoOAuth = isByoOAuthApp(app);
   const hasKey = isApiKeyApp(app);
-  if (hasOAuth && hasKey) {
+  if (hasOneClickOAuth && hasKey) {
     return {
       label: "OAuth · Key",
       variant: "dual",
       tooltip: "1-Click OAuth or API Key",
     };
   }
-  if (hasOAuth) {
+  if (hasOneClickOAuth) {
     return {
       label: "OAuth",
       variant: "oauth",
       tooltip: "1-Click OAuth",
+    };
+  }
+  if (hasByoOAuth && hasKey) {
+    return {
+      label: "BYO OAuth · Key",
+      variant: "dual",
+      tooltip: "Bring Your Own OAuth App or API Key",
+    };
+  }
+  if (hasByoOAuth) {
+    return {
+      label: "BYO OAuth",
+      variant: "byo_oauth",
+      tooltip: "Bring Your Own OAuth App",
     };
   }
   if (hasKey) {
@@ -1019,16 +1081,23 @@ export function appAuthBadge(app) {
   return null;
 }
 
-// The auth filters worth offering: only types some listed app has.
+// The auth filters worth offering: only types some listed app genuinely serves.
 export function authOptions(apps) {
   const list = apps || [];
-  const present = new Set(list.flatMap(appAuthTypes));
+  const present = new Set();
   if (list.some(isManagedInstantApp)) present.add("managed_vendor");
   if (list.some(isOAuthApp)) present.add("oauth");
+  if (list.some(isByoOAuthApp)) present.add("byo_oauth");
   if (list.some(isApiKeyApp)) present.add("api_key");
+  if (list.some((app) => appAuthTypes(app).includes("none"))) {
+    present.add("none");
+  }
   return Object.entries(AUTH_TYPES)
     .filter(([id]) => present.has(id))
-    .map(([id, label]) => ({ id, label }));
+    .map(([id, label]) => ({
+      id,
+      label: id === "oauth" ? "1-Click OAuth" : label,
+    }));
 }
 
 // Badges come only from the provider's quality tier (quality.tier in the
@@ -1433,9 +1502,8 @@ function inCategory(app, category) {
 function matchesAuthFilter(app, auth) {
   if (!auth) return true;
   if (auth === "managed_vendor") return isManagedInstantApp(app);
-  if (auth === "oauth") {
-    return isOAuthApp(app) || appAuthTypes(app).includes("oauth");
-  }
+  if (auth === "oauth") return isOAuthApp(app);
+  if (auth === "byo_oauth") return isByoOAuthApp(app);
   if (auth === "api_key") {
     return isApiKeyApp(app) || appAuthTypes(app).includes("api_key");
   }

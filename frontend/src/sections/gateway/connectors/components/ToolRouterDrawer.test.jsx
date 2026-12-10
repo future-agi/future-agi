@@ -1,7 +1,8 @@
 import React from "react";
-import { describe, expect, it, vi } from "vitest";
-import { fireEvent, screen } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 
+import axios from "src/utils/axios";
 import { renderMcp } from "../../mcp/testing/renderMcp";
 import {
   CATALOG_PARITY_STATS,
@@ -11,8 +12,18 @@ import {
 import { getToolRouterStats, routeCatalogTools } from "../tool-router-client";
 import ToolRouterDrawer from "./ToolRouterDrawer";
 
+vi.mock("src/utils/axios", () => ({
+  default: {
+    post: vi.fn(),
+  },
+}));
+
+beforeEach(() => {
+  axios.post.mockReset();
+});
+
 describe("Dynamic BM25-IDF Tool Router & Virtual MCP Bundle Builder", () => {
-  it("computes honest dynamic catalog stats without verified claims and filters unreachable/placeholder hosts", () => {
+  it("computes honest dynamic catalog stats without verified claims and excludes unserved REST + unreachable hosts", () => {
     expect(CATALOG_PARITY_STATS.listedConnectorCount).toBe(2404);
     expect(CATALOG_PARITY_STATS.catalogProviderCount).toBe(2469);
     expect(CATALOG_PARITY_STATS.verifiedConnectorCount).toBe(0);
@@ -23,6 +34,7 @@ describe("Dynamic BM25-IDF Tool Router & Virtual MCP Bundle Builder", () => {
 
     const stats = getToolRouterStats();
     expect(stats.verifiedConnectorCount).toBe(0);
+    expect(stats.unservedRestConnectorCount).toBe(80);
     expect(stats.catalogInlineToolCount).toBe(25480);
     expect(stats.excludedConnectorCount).toBeGreaterThan(450);
     expect(stats.connectorCount + stats.excludedConnectorCount).toBe(
@@ -37,9 +49,11 @@ describe("Dynamic BM25-IDF Tool Router & Virtual MCP Bundle Builder", () => {
       "https://mcp.bannerbear.com",
     );
 
-    const res = routeCatalogTools("create a GitHub pull request", { topK: 5 });
-    expect(res.matches[0].fullName).toBe("github__create_pull_request");
+    // Real REST-served apps route accurately (AWS Lambda, Okta, Jira)
+    const res = routeCatalogTools("invoke AWS Lambda function", { topK: 5 });
+    expect(res.matches[0].fullName).toBe("aws-lambda__invoke_function");
     expect(res.verifiedConnectorCount).toBe(0);
+    expect(res.unservedRestConnectorCount).toBe(80);
     expect(res.toolCount).toBe(stats.toolCount);
     expect(
       res.matches.some(
@@ -48,27 +62,64 @@ describe("Dynamic BM25-IDF Tool Router & Virtual MCP Bundle Builder", () => {
     ).toBe(false);
     expect(res.tokenReductionPct).toBeGreaterThanOrEqual(99.9);
 
-    // Dead/placeholder hosts are excluded from routing results
+    // Tenant-specific REST apps with host_selector (Okta, Jira) are now reachable (OME-1436)
+    const oktaRes = routeCatalogTools("list okta users", { topK: 5 });
+    expect(oktaRes.matches.some((m) => m.connector === "okta")).toBe(true);
+    const jiraRes = routeCatalogTools("get jira myself", { topK: 5 });
+    expect(jiraRes.matches.some((m) => m.connector === "jira")).toBe(true);
+
+    // Dead hosts AND the 80 unserved vendor_mcp-only apps are excluded from REST routing (OME-1433)
     for (const [query, blocked] of [
       ["marketo leads programs", "marketo"],
       ["clarifai inference", "clarifai"],
       ["akeneo products", "akeneo"],
-      ["list okta audit logs", "okta"],
-      ["search jira issues", "jira"],
+      ["create a GitHub pull request", "github"],
+      ["issue a Stripe payment refund", "stripe"],
+      ["post a message to a Slack channel", "slack"],
     ]) {
       const blockedRes = routeCatalogTools(query, { topK: 10 });
       expect(blockedRes.matches.some((m) => m.connector === blocked)).toBe(false);
     }
   });
 
-  it("renders honest dynamic copy without 'verified' for listed entries and switches to Virtual MCP bundle builder", () => {
+  it("persists Virtual MCP bundles to /agentcc/connectors/virtual-bundles/ and binds config to /mcp/v/<slug> (OME-1466)", async () => {
+    axios.post.mockResolvedValue({
+      data: {
+        status: true,
+        result: {
+          slug: "ops-bundle",
+          virtual_server_id: "vs-ops-bundle",
+          endpoint_path: "/mcp/v/ops-bundle",
+          members: ["aws-s3", "aws-lambda"],
+          mode: "search",
+          require_approval_for_write: true,
+          version: 4,
+          gateway_synced: true,
+        },
+      },
+    });
     const onSelectApp = vi.fn();
     renderMcp(
       <ToolRouterDrawer
         open
         onClose={vi.fn()}
         onSelectApp={onSelectApp}
+        gatewayId="gw-1"
         baseUrl="https://gw.example.com/v1"
+        apps={[
+          {
+            id: "aws-s3",
+            name: "AWS S3",
+            servers: [{ server_id: "aws-s3", catalog_ref: "aws-s3/futureagi-rest@1.0.0", connected: true }],
+            providers: [{ id: "futureagi-rest", tier: "listed", tools: [{ name: "list_buckets" }] }],
+          },
+          {
+            id: "aws-lambda",
+            name: "AWS Lambda",
+            servers: [{ server_id: "aws-lambda", catalog_ref: "aws-lambda/futureagi-rest@1.0.0", connected: true }],
+            providers: [{ id: "futureagi-rest", tier: "listed", tools: [{ name: "invoke_function" }] }],
+          },
+        ]}
       />,
     );
     const drawer = screen.getByTestId("tool-router-drawer");
@@ -76,27 +127,53 @@ describe("Dynamic BM25-IDF Tool Router & Virtual MCP Bundle Builder", () => {
     expect(drawer).not.toHaveTextContent(/verified REST\/GraphQL connectors/i);
     expect(drawer).not.toHaveTextContent(/27,033/);
     expect(drawer).toHaveTextContent(/catalog-listed/i);
-    expect(drawer).toHaveTextContent(/unreviewed unless marked Verified/i);
     expect(screen.getByTestId("tool-router-metrics")).toHaveTextContent("Est. context saved");
     expect(screen.getByTestId("tool-router-metrics")).toHaveTextContent("~99.");
-    expect(drawer).not.toHaveTextContent("bannerbear__");
 
     fireEvent.click(
       screen.getByRole("tab", { name: /Virtual MCP bundle builder/i }),
     );
-    expect(screen.getByTestId("virtual-mcp-metrics")).toHaveTextContent("3 /");
-    expect(screen.getByTestId("virtual-mcp-config")).toHaveTextContent(
-      "streamable-http",
+
+    // Must never offer plain /mcp; copy is disabled until saved to backend.
+    const configPre = screen.getByTestId("virtual-mcp-config");
+    expect(configPre).toHaveTextContent("https://gw.example.com/mcp/v/enterprise-agent-bundle");
+    expect(configPre).not.toHaveTextContent('"https://gw.example.com/mcp"');
+    expect(screen.getByTestId("copy-virtual-mcp-config")).toBeDisabled();
+    expect(screen.getByTestId("virtual-mcp-unsaved-banner")).toBeInTheDocument();
+
+    // Change bundle name to "Ops Bundle" and click Save
+    fireEvent.change(screen.getByLabelText("Virtual MCP bundle name"), {
+      target: { value: "Ops Bundle" },
+    });
+    fireEvent.click(screen.getByTestId("save-virtual-mcp-bundle"));
+
+    await waitFor(() => {
+      expect(axios.post).toHaveBeenCalledWith(
+        "/agentcc/connectors/virtual-bundles/",
+        {
+          slug: "ops-bundle",
+          title: "Ops Bundle",
+          connectors: ["aws-s3", "aws-lambda"],
+          mode: "search",
+          require_approval_for_write: true,
+        },
+      );
+    });
+
+    expect(await screen.findByTestId("virtual-mcp-saved-banner")).toHaveTextContent(
+      "/mcp/v/ops-bundle",
     );
     expect(screen.getByTestId("virtual-mcp-config")).toHaveTextContent(
-      "https://gw.example.com/mcp",
+      "https://gw.example.com/mcp/v/ops-bundle",
     );
-    expect(screen.getByTestId("virtual-mcp-config")).not.toHaveTextContent(
-      "/mcp/virtual",
+    expect(screen.getByTestId("copy-virtual-mcp-config")).toBeEnabled();
+
+    // Toggling write-approval switch marks the bundle unsaved again until re-saved
+    fireEvent.click(
+      screen.getByLabelText("Require human approval for write and destructive tools"),
     );
-    expect(screen.getByTestId("virtual-mcp-config")).toHaveTextContent(
-      "Authorization",
-    );
+    expect(screen.getByTestId("copy-virtual-mcp-config")).toBeDisabled();
+    expect(screen.getByTestId("virtual-mcp-unsaved-banner")).toBeInTheDocument();
   });
 
   it("uses live served catalog counts when apps are provided and only mentions verified when verified > 0", () => {

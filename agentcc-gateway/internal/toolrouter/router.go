@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+
+	"github.com/futureagi/agentcc-gateway/catalog/connectors"
 )
 
 //go:embed catalog_data.json.gz
@@ -33,36 +35,43 @@ type Bundle struct {
 	Connectors              []ConnectorEntry `json:"connectors"`
 }
 
-// ConnectorEntry represents one verified enterprise connector.
+// ConnectorEntry represents one catalog-listed enterprise connector.
 type ConnectorEntry struct {
-	Slug          string     `json:"slug"`
-	Name          string     `json:"name"`
-	Vertical      string     `json:"vertical"`
-	VerticalLabel string     `json:"verticalLabel"`
-	Description   string     `json:"description"`
-	DocsUrl       string     `json:"docsUrl"`
-	AdapterKind   string     `json:"adapterKind"`
-	ToolDiscovery string     `json:"toolDiscovery"`
-	BaseUrl       string     `json:"baseUrl"`
-	McpEndpoint   string     `json:"mcpEndpoint,omitempty"`
-	AuthScheme    string     `json:"authScheme"`
-	Tools         []ToolSpec `json:"tools"`
+	Slug              string     `json:"slug"`
+	Name              string     `json:"name"`
+	Vertical          string     `json:"vertical"`
+	VerticalLabel     string     `json:"verticalLabel"`
+	Description       string     `json:"description"`
+	DocsUrl           string     `json:"docsUrl"`
+	AdapterKind       string     `json:"adapterKind"`
+	ToolDiscovery     string     `json:"toolDiscovery"`
+	BaseUrl           string     `json:"baseUrl"`
+	McpEndpoint       string     `json:"mcpEndpoint,omitempty"`
+	AuthScheme        string     `json:"authScheme"`
+	Tools             []ToolSpec `json:"tools"`
+	QualityTier       string     `json:"qualityTier,omitempty"`
+	Verified          bool       `json:"verified"`
+	RestRuntimeServed bool       `json:"restRuntimeServed"`
+	EndpointStatus    string     `json:"endpointStatus,omitempty"`
 }
 
 // ConnectorSummary is a lightweight connector descriptor for paginated hub browsing.
 type ConnectorSummary struct {
-	Slug          string `json:"slug"`
-	Name          string `json:"name"`
-	Category      string `json:"category"`
-	Vertical      string `json:"vertical"`
-	VerticalLabel string `json:"verticalLabel"`
-	AuthType      string `json:"authType"`
-	AuthScheme    string `json:"authScheme"`
-	AdapterKind   string `json:"adapterKind"`
-	ToolCount     int    `json:"toolCount"`
-	Description   string `json:"description"`
-	DocsUrl       string `json:"docsUrl"`
-	Verified      bool   `json:"verified"`
+	Slug              string `json:"slug"`
+	Name              string `json:"name"`
+	Category          string `json:"category"`
+	Vertical          string `json:"vertical"`
+	VerticalLabel     string `json:"verticalLabel"`
+	AuthType          string `json:"authType"`
+	AuthScheme        string `json:"authScheme"`
+	AdapterKind       string `json:"adapterKind"`
+	ToolCount         int    `json:"toolCount"`
+	Description       string `json:"description"`
+	DocsUrl           string `json:"docsUrl"`
+	QualityTier       string `json:"quality_tier"`
+	Verified          bool   `json:"verified"`
+	RestRuntimeServed bool   `json:"rest_runtime_served"`
+	EndpointStatus    string `json:"endpoint_status"`
 }
 
 // ToolAnnotations captures MCP tool safety hints.
@@ -98,6 +107,8 @@ type IndexedTool struct {
 	ConnectorName string   `json:"connector_name"`
 	Vertical      string   `json:"vertical"`
 	BaseUrl       string   `json:"base_url"`
+	QualityTier   string   `json:"quality_tier"`
+	Verified      bool     `json:"verified"`
 	Tool          ToolSpec `json:"tool"`
 	EstimatedTok  int      `json:"estimated_tokens"`
 
@@ -128,6 +139,8 @@ type SearchHit struct {
 	Connector     string   `json:"connector"`
 	ConnectorName string   `json:"connector_name"`
 	Vertical      string   `json:"vertical"`
+	QualityTier   string   `json:"quality_tier"`
+	Verified      bool     `json:"verified"`
 	Score         float64  `json:"score"`
 	BaseUrl       string   `json:"base_url"`
 	Tool          ToolSpec `json:"tool"`
@@ -135,13 +148,16 @@ type SearchHit struct {
 
 // SearchResponse summarizes BM25-IDF search results and token compression.
 type SearchResponse struct {
-	Query             string      `json:"query"`
-	CatalogVersion    string      `json:"catalog_version"`
-	TotalToolsIndexed int         `json:"total_tools_indexed"`
-	FullCatalogTokens int         `json:"full_catalog_tokens"`
-	RoutedTokens      int         `json:"routed_tokens"`
-	TokenReductionPct float64     `json:"token_reduction_pct"`
-	Results           []SearchHit `json:"results"`
+	Query                     string      `json:"query"`
+	CatalogVersion            string      `json:"catalog_version"`
+	TotalToolsIndexed         int         `json:"total_tools_indexed"`
+	VerifiedConnectorCount    int         `json:"verified_connector_count"`
+	ListedConnectorCount      int         `json:"listed_connector_count"`
+	UnservedRestExcludedCount int         `json:"unserved_rest_excluded_count"`
+	FullCatalogTokens         int         `json:"full_catalog_tokens"`
+	RoutedTokens              int         `json:"routed_tokens"`
+	TokenReductionPct         float64     `json:"token_reduction_pct"`
+	Results                   []SearchHit `json:"results"`
 }
 
 // ExecuteRequest specifies a tool invocation or dry-run compilation.
@@ -172,16 +188,19 @@ type ExecuteResponse struct {
 
 // Catalog provides O(1) lookup, inverted-index BM25-IDF search, and safe request compilation.
 type Catalog struct {
-	Bundle            Bundle
-	connectorsBySlug  map[string]*ConnectorEntry
-	toolsByFullName   map[string]*IndexedTool
-	tools             []*IndexedTool
-	postings          map[string][]posting
-	idf               map[string]float32
-	docNorm           []float32
-	avgDocLen         float64
-	fullCatalogTokens int
-	scorePool         sync.Pool
+	Bundle                    Bundle
+	VerifiedConnectorCount    int
+	ListedConnectorCount      int
+	UnservedRestExcludedCount int
+	connectorsBySlug          map[string]*ConnectorEntry
+	toolsByFullName           map[string]*IndexedTool
+	tools                     []*IndexedTool
+	postings                  map[string][]posting
+	idf                       map[string]float32
+	docNorm                   []float32
+	avgDocLen                 float64
+	fullCatalogTokens         int
+	scorePool                 sync.Pool
 }
 
 const (
@@ -241,7 +260,113 @@ func estimateSchemaBytes(v interface{}) int {
 	}
 }
 
-// LoadFromGzip decompresses and builds an inverted BM25-IDF index over a canonical catalog bundle.
+type catalogTruth struct {
+	tier            string
+	verified        bool
+	hasRestRuntime  bool
+	hasHostSelector bool
+}
+
+func tierRank(tier string) int {
+	switch tier {
+	case "optimized":
+		return 3
+	case "verified":
+		return 2
+	case "official":
+		return 1
+	default:
+		return 0
+	}
+}
+
+var (
+	embeddedTruthOnce sync.Once
+	embeddedTruthMap  map[string]catalogTruth
+)
+
+func loadEmbeddedCatalogTruth() map[string]catalogTruth {
+	embeddedTruthOnce.Do(func() {
+		var raw struct {
+			Apps []struct {
+				ID string `json:"id"`
+			} `json:"apps"`
+			Providers []struct {
+				App     string `json:"app"`
+				Kind    string `json:"kind"`
+				Quality struct {
+					Tier string `json:"tier"`
+				} `json:"quality"`
+				Auth struct {
+					CredentialParts []struct {
+						Kind string `json:"kind"`
+					} `json:"credentialParts"`
+				} `json:"auth"`
+			} `json:"providers"`
+		}
+		if err := json.Unmarshal(connectors.BundleJSON, &raw); err != nil || len(raw.Apps) == 0 {
+			return
+		}
+		out := make(map[string]catalogTruth, len(raw.Apps))
+		for _, a := range raw.Apps {
+			if a.ID != "" {
+				out[a.ID] = catalogTruth{tier: "listed"}
+			}
+		}
+		for _, p := range raw.Providers {
+			if p.App == "" {
+				continue
+			}
+			truth, ok := out[p.App]
+			if !ok {
+				truth = catalogTruth{tier: "listed"}
+			}
+			tier := p.Quality.Tier
+			if tier == "" {
+				tier = "listed"
+			}
+			if tierRank(tier) > tierRank(truth.tier) {
+				truth.tier = tier
+			}
+			if p.Kind == "rest" {
+				truth.hasRestRuntime = true
+			}
+			for _, part := range p.Auth.CredentialParts {
+				if part.Kind == "host_selector" {
+					truth.hasHostSelector = true
+				}
+			}
+			truth.verified = truth.tier == "verified" || truth.tier == "optimized"
+			out[p.App] = truth
+		}
+		embeddedTruthMap = out
+	})
+	return embeddedTruthMap
+}
+
+func isDemoOrPlaceholderHost(rawURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u.Hostname() == "" {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if host == "moodledemo.net" || strings.HasSuffix(host, ".moodledemo.net") {
+		return true
+	}
+	for _, label := range strings.Split(host, ".") {
+		if label == "demo" || label == "sandbox" || label == "example" ||
+			strings.HasPrefix(label, "demo-") ||
+			strings.HasPrefix(label, "sandbox-") ||
+			strings.HasPrefix(label, "your-") {
+			return true
+		}
+	}
+	return false
+}
+
+// LoadFromGzip decompresses and builds an inverted BM25-IDF index over a canonical catalog bundle,
+// cross-checked against the embedded connector catalog for truthful verification tiers and
+// REST runtime availability.
 func LoadFromGzip(gzBytes []byte) (*Catalog, error) {
 	zr, err := gzip.NewReader(bytes.NewReader(gzBytes))
 	if err != nil {
@@ -257,6 +382,8 @@ func LoadFromGzip(gzBytes []byte) (*Catalog, error) {
 	if err := json.Unmarshal(raw, &bundle); err != nil {
 		return nil, fmt.Errorf("decode tool catalog json: %w", err)
 	}
+
+	truthBySlug := loadEmbeddedCatalogTruth()
 
 	toolCap := bundle.ToolCount
 	if toolCap < 64 {
@@ -277,6 +404,44 @@ func LoadFromGzip(gzBytes []byte) (*Catalog, error) {
 
 	for i := range c.Bundle.Connectors {
 		conn := &c.Bundle.Connectors[i]
+		truth, hasCatalog := truthBySlug[conn.Slug]
+		if !hasCatalog {
+			truth = catalogTruth{tier: "listed", verified: false, hasRestRuntime: false}
+		}
+		conn.QualityTier = truth.tier
+		conn.Verified = truth.verified
+		if conn.Verified {
+			c.VerifiedConnectorCount++
+		} else {
+			c.ListedConnectorCount++
+		}
+
+		// Exclude REST tools for apps that have no REST provider in the catalog
+		// (e.g., vendor_mcp-only apps that no REST runtime serves).
+		if len(conn.Tools) > 0 && truthBySlug != nil && !truth.hasRestRuntime {
+			c.UnservedRestExcludedCount++
+			conn.Tools = nil
+			conn.RestRuntimeServed = false
+			if conn.McpEndpoint != "" || conn.AdapterKind == "dual-rest-mcp" {
+				conn.AdapterKind = "mcp-remote"
+			}
+			conn.EndpointStatus = "mcp_only"
+			c.connectorsBySlug[conn.Slug] = conn
+			continue
+		}
+
+		if len(conn.Tools) > 0 && !truth.hasHostSelector && isDemoOrPlaceholderHost(conn.BaseUrl) {
+			conn.RestRuntimeServed = false
+			conn.EndpointStatus = "placeholder_or_demo"
+			conn.Tools = nil
+			c.connectorsBySlug[conn.Slug] = conn
+			continue
+		}
+
+		conn.RestRuntimeServed = len(conn.Tools) > 0
+		if conn.EndpointStatus == "" {
+			conn.EndpointStatus = "reachable"
+		}
 		c.connectorsBySlug[conn.Slug] = conn
 		if len(conn.Tools) == 0 {
 			continue
@@ -324,6 +489,8 @@ func LoadFromGzip(gzBytes []byte) (*Catalog, error) {
 				ConnectorName: conn.Name,
 				Vertical:      conn.Vertical,
 				BaseUrl:       conn.BaseUrl,
+				QualityTier:   conn.QualityTier,
+				Verified:      conn.Verified,
 				Tool:          t,
 				EstimatedTok:  estTok,
 				slugNorm:      slugNorm,
@@ -336,6 +503,7 @@ func LoadFromGzip(gzBytes []byte) (*Catalog, error) {
 			c.tools = append(c.tools, it)
 		}
 	}
+	c.Bundle.ToolCount = len(c.tools)
 
 	nDocs := len(c.tools)
 	c.docNorm = make([]float32, nDocs)
@@ -505,18 +673,21 @@ func (c *Catalog) ListConnectors(vertical, authScheme, query string, offset, lim
 			authLabel = "No auth"
 		}
 		matched = append(matched, ConnectorSummary{
-			Slug:          conn.Slug,
-			Name:          conn.Name,
-			Category:      conn.VerticalLabel,
-			Vertical:      conn.Vertical,
-			VerticalLabel: conn.VerticalLabel,
-			AuthType:      authLabel,
-			AuthScheme:    conn.AuthScheme,
-			AdapterKind:   conn.AdapterKind,
-			ToolCount:     len(conn.Tools),
-			Description:   conn.Description,
-			DocsUrl:       conn.DocsUrl,
-			Verified:      true,
+			Slug:              conn.Slug,
+			Name:              conn.Name,
+			Category:          conn.VerticalLabel,
+			Vertical:          conn.Vertical,
+			VerticalLabel:     conn.VerticalLabel,
+			AuthType:          authLabel,
+			AuthScheme:        conn.AuthScheme,
+			AdapterKind:       conn.AdapterKind,
+			ToolCount:         len(conn.Tools),
+			Description:       conn.Description,
+			DocsUrl:           conn.DocsUrl,
+			QualityTier:       conn.QualityTier,
+			Verified:          conn.Verified,
+			RestRuntimeServed: conn.RestRuntimeServed,
+			EndpointStatus:    conn.EndpointStatus,
 		})
 	}
 	total := len(matched)
@@ -642,6 +813,8 @@ func (c *Catalog) SearchTools(req SearchRequest) SearchResponse {
 			Connector:     m.it.Connector,
 			ConnectorName: m.it.ConnectorName,
 			Vertical:      m.it.Vertical,
+			QualityTier:   m.it.QualityTier,
+			Verified:      m.it.Verified,
 			Score:         math.Round(m.score*10000) / 10000,
 			BaseUrl:       m.it.BaseUrl,
 			Tool:          m.it.Tool,
@@ -652,13 +825,16 @@ func (c *Catalog) SearchTools(req SearchRequest) SearchResponse {
 		reduction = math.Round((1.0-float64(routedTokens)/float64(c.fullCatalogTokens))*10000) / 100
 	}
 	return SearchResponse{
-		Query:             req.Query,
-		CatalogVersion:    c.Bundle.Version,
-		TotalToolsIndexed: len(c.tools),
-		FullCatalogTokens: c.fullCatalogTokens,
-		RoutedTokens:      routedTokens,
-		TokenReductionPct: reduction,
-		Results:           hits,
+		Query:                     req.Query,
+		CatalogVersion:            c.Bundle.Version,
+		TotalToolsIndexed:         len(c.tools),
+		VerifiedConnectorCount:    c.VerifiedConnectorCount,
+		ListedConnectorCount:      c.ListedConnectorCount,
+		UnservedRestExcludedCount: c.UnservedRestExcludedCount,
+		FullCatalogTokens:         c.fullCatalogTokens,
+		RoutedTokens:              routedTokens,
+		TokenReductionPct:         reduction,
+		Results:                   hits,
 	}
 }
 
@@ -685,7 +861,7 @@ func (c *Catalog) ExecuteTool(req ExecuteRequest) ExecuteResponse {
 			Tool:   req.Tool,
 			DryRun: dryRun,
 			Code:   "tool_not_found",
-			Error:  fmt.Sprintf("tool %q not found in verified catalog", req.Tool),
+			Error:  fmt.Sprintf("tool %q not found in served catalog", req.Tool),
 		}
 	}
 	if it.Tool.Posture == "deny" && !req.Approved {

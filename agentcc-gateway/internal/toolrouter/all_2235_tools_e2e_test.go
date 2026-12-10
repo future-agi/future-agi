@@ -359,28 +359,24 @@ func TestAll2235Tools_BM25SearchDiscoverability(t *testing.T) {
 		t.Fatalf("BM25 search p95 latency = %.3fms, want < 25.0ms", p95)
 	}
 
-	// 2. Curated realistic user intents across diverse enterprise verticals.
+	// 2. Curated realistic user intents across diverse REST-served enterprise verticals.
 	curated := []struct {
 		intent        string
 		wantConnector string
 		wantTool      string // optional exact FullName check when specified
 	}{
-		{"create a github pull request", "github", "github__create_pull_request"},
-		{"create stripe checkout session", "stripe", ""},
-		{"send a slack message to channel", "slack", ""},
-		{"create a jira issue in project", "jira", ""},
-		{"search notion pages and databases", "notion", ""},
-		{"create linear issue for bug", "linear", ""},
 		{"list aws s3 buckets", "aws-s3", ""},
+		{"invoke aws lambda function", "aws-lambda", "aws-lambda__invoke_function"},
 		{"send gmail email message", "gmail", ""},
-		{"create hubspot crm contact", "hubspot", ""},
-		{"create pagerduty incident alert", "pagerduty", ""},
-		{"query datadog metrics monitors", "datadog", ""},
 		{"create shopify order customer", "shopify", ""},
 		{"send twilio sms text message", "twilio", ""},
-		{"deploy vercel project domains", "vercel", ""},
-		{"manage cloudflare dns records", "cloudflare", ""},
-		{"create figma comment on file", "figma", ""},
+		{"run future agi traceai standalone eval", "future-agi-traceai", "future-agi-traceai__run_standalone_eval"},
+		{"search zoho crm records leads", "zoho-crm", ""},
+		{"list bamboohr employee directory", "bamboohr", ""},
+		{"create quickbooks invoice customer", "quickbooks", ""},
+		{"send discord channel message", "discord", ""},
+		{"send mailgun email domain", "mailgun", ""},
+		{"list openai models chat completions", "openai", ""},
 	}
 	for _, tc := range curated {
 		res := cat.SearchTools(SearchRequest{Query: tc.intent, TopK: 5})
@@ -407,18 +403,18 @@ func TestAll2235Tools_BM25SearchDiscoverability(t *testing.T) {
 		}
 	}
 
-	// 3. Verify AllowedConnectors and ReadOnlyOnly scoping filters.
+	// 3. Verify AllowedConnectors and ReadOnlyOnly scoping filters on a REST-served app.
 	scoped := cat.SearchTools(SearchRequest{
-		Query:             "list repositories issues",
+		Query:             "list buckets objects",
 		TopK:              10,
-		AllowedConnectors: []string{"github"},
+		AllowedConnectors: []string{"aws-s3"},
 		ReadOnlyOnly:      true,
 	})
 	if len(scoped.Results) == 0 {
-		t.Fatal("scoped read-only github search returned 0 results")
+		t.Fatal("scoped read-only aws-s3 search returned 0 results")
 	}
 	for _, hit := range scoped.Results {
-		if hit.Connector != "github" {
+		if hit.Connector != "aws-s3" {
 			t.Errorf("AllowedConnectors leaked connector %q", hit.Connector)
 		}
 		if !hit.Tool.Annotations.ReadOnlyHint {

@@ -34,7 +34,16 @@ type upstreamToolBlocker interface {
 }
 
 func (g guardScanner) ScanArgs(cc *CallContext) *Denial {
-	if g.s.guard == nil || cc.legacy.tool == nil {
+	if cc.legacy.tool == nil {
+		return nil
+	}
+	// Enforce org-level MCP guardrails (allowed_servers, blocked_tools,
+	// tool_rate_limits, validate_inputs) first, regardless of whether the
+	// static operator YAML guard is enabled.
+	if d := g.s.checkOrgGuardPre(cc); d != nil {
+		return d
+	}
+	if g.s.guard == nil {
 		return nil
 	}
 	// The resolved upstream tool first, so a blocked call is never counted
@@ -63,7 +72,13 @@ func (g guardScanner) ScanArgs(cc *CallContext) *Denial {
 }
 
 func (g guardScanner) ScanResult(cc *CallContext) *Denial {
-	if g.s.guard == nil || cc.legacy.toolResult == nil {
+	if cc.legacy.toolResult == nil {
+		return nil
+	}
+	if d := g.s.checkOrgGuardPost(cc, cc.legacy.toolResult); d != nil {
+		return d
+	}
+	if g.s.guard == nil {
 		return nil
 	}
 	if errMsg := g.s.guard.CheckPost(cc.Tool.ExposedName, cc.Upstream.ServerID, cc.legacy.toolResult); errMsg != "" {

@@ -16,11 +16,6 @@
         "openWorldHint": true
       },
       "posture": "auto",
-      "scopes": [
-        "read:jira-work",
-        "write:jira-work",
-        "read:jira-user"
-      ],
       "operation": {
         "method": "GET",
         "path": "/rest/api/3/myself"
@@ -46,11 +41,6 @@
         "openWorldHint": true
       },
       "posture": "auto",
-      "scopes": [
-        "read:jira-work",
-        "write:jira-work",
-        "read:jira-user"
-      ],
       "operation": {
         "method": "POST",
         "path": "/rest/api/3/search/jql"
@@ -97,11 +87,6 @@
         "openWorldHint": true
       },
       "posture": "auto",
-      "scopes": [
-        "read:jira-work",
-        "write:jira-work",
-        "read:jira-user"
-      ],
       "operation": {
         "method": "GET",
         "path": "/rest/api/3/issue/{issueIdOrKey}"
@@ -135,11 +120,6 @@
         "openWorldHint": true
       },
       "posture": "ask",
-      "scopes": [
-        "read:jira-work",
-        "write:jira-work",
-        "read:jira-user"
-      ],
       "operation": {
         "method": "POST",
         "path": "/rest/api/3/issue"
@@ -174,11 +154,6 @@
         "openWorldHint": true
       },
       "posture": "ask",
-      "scopes": [
-        "read:jira-work",
-        "write:jira-work",
-        "read:jira-user"
-      ],
       "operation": {
         "method": "PUT",
         "path": "/rest/api/3/issue/{issueIdOrKey}"
@@ -218,11 +193,6 @@
         "openWorldHint": true
       },
       "posture": "ask",
-      "scopes": [
-        "read:jira-work",
-        "write:jira-work",
-        "read:jira-user"
-      ],
       "operation": {
         "method": "POST",
         "path": "/rest/api/3/issue/{issueIdOrKey}/transitions"
@@ -262,11 +232,6 @@
         "openWorldHint": true
       },
       "posture": "ask",
-      "scopes": [
-        "read:jira-work",
-        "write:jira-work",
-        "read:jira-user"
-      ],
       "operation": {
         "method": "POST",
         "path": "/rest/api/3/issue/{issueIdOrKey}/comment"
@@ -306,11 +271,6 @@
         "openWorldHint": true
       },
       "posture": "deny",
-      "scopes": [
-        "read:jira-work",
-        "write:jira-work",
-        "read:jira-user"
-      ],
       "operation": {
         "method": "DELETE",
         "path": "/rest/api/3/issue/{issueIdOrKey}"

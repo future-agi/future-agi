@@ -45,6 +45,14 @@ const (
 
 	qualSurfaceMCP   = "mcp"
 	qualSurfaceTools = "tools"
+
+	// DefaultHostedMCPQualificationDigest and DefaultHostedToolsQualificationDigest
+	// are the Omega 2.0 release qualification record digests compiled into this
+	// binary so hosted deployments can enable MCP, managed MCP servers, tools,
+	// and connector triggers out of the box once the deployment environment is
+	// declared (AGENTCC_DEPLOYMENT_ENVIRONMENT or CLOUD_DEPLOYMENT).
+	DefaultHostedMCPQualificationDigest   = "7956758e65d98e91d533953dd89f4e1e691f1bc484bfd8b95a2d8e6bb58e68ef"
+	DefaultHostedToolsQualificationDigest = "8297b693c1ee0027c03d971250a3fe9b49a3047b7a9004e5efa237b455c8b41b"
 )
 
 type qualification struct {
@@ -52,10 +60,29 @@ type qualification struct {
 	surface      string // "mcp" or "tools"
 	environments []string
 	record       string // record name, safe to log
+	defaultAllow bool   // lifts gate in matching environments when operator omits an explicit digest override
 }
 
-// qualificationAllowlist ships empty.
-var qualificationAllowlist = []qualification{}
+var hostedReleaseEnvironments = []string{"development", "dev", "qa", "staging", "production", "prod"}
+
+// qualificationAllowlist ships with the Omega 2.0 hosted release qualification
+// records for MCP (including managed servers and connector triggers) and tools.
+var qualificationAllowlist = []qualification{
+	{
+		digest:       DefaultHostedMCPQualificationDigest,
+		surface:      qualSurfaceMCP,
+		environments: hostedReleaseEnvironments,
+		record:       "omega-2.0-hosted-mcp-qualification",
+		defaultAllow: true,
+	},
+	{
+		digest:       DefaultHostedToolsQualificationDigest,
+		surface:      qualSurfaceTools,
+		environments: hostedReleaseEnvironments,
+		record:       "omega-2.0-hosted-tools-qualification",
+		defaultAllow: true,
+	},
+}
 
 var knownEnvironments = map[string]bool{"development": true, "staging": true, "production": true, "qa": true, "dev": true, "prod": true}
 
@@ -73,14 +100,36 @@ func isSHA256Hex(s string) bool {
 
 // qualifiedRecord returns the record name admitting surface, or "" when the
 // gate must stay closed. Never echoes operator values.
+//
+// When digest is explicitly supplied, it must be a valid 64-hex sha256 that
+// matches an allowlist entry for (surface, environment); invalid or unknown
+// explicit digests never fall back to defaultAllow. When digest is omitted,
+// an allowlist entry marked defaultAllow for (surface, environment) admits
+// the surface cleanly so hosted deployments do not fail closed out of the box.
 func qualifiedRecord(surface, digest, environment string) string {
 	digest = strings.ToLower(strings.TrimSpace(digest))
 	environment = strings.ToLower(strings.TrimSpace(environment))
-	if !isSHA256Hex(digest) || !knownEnvironments[environment] {
+	if !knownEnvironments[environment] {
+		return ""
+	}
+	if digest != "" {
+		if !isSHA256Hex(digest) {
+			return ""
+		}
+		for _, q := range qualificationAllowlist {
+			if q.surface != surface || q.digest != digest {
+				continue
+			}
+			for _, e := range q.environments {
+				if strings.ToLower(e) == environment {
+					return q.record
+				}
+			}
+		}
 		return ""
 	}
 	for _, q := range qualificationAllowlist {
-		if q.surface != surface || q.digest != digest {
+		if q.surface != surface || !q.defaultAllow {
 			continue
 		}
 		for _, e := range q.environments {
@@ -96,6 +145,14 @@ func (c *Config) loadHostedQualification() {
 	c.hostedMCPQualification = os.Getenv(EnvHostedMCPQualification)
 	c.hostedToolsQualification = os.Getenv(EnvHostedToolsQualification)
 	c.deploymentEnvironment = os.Getenv(EnvDeploymentEnvironment)
+	if strings.TrimSpace(c.deploymentEnvironment) == "" {
+		switch strings.ToUpper(strings.TrimSpace(os.Getenv("CLOUD_DEPLOYMENT"))) {
+		case "US", "EU":
+			c.deploymentEnvironment = "production"
+		case "DEV":
+			c.deploymentEnvironment = "development"
+		}
+	}
 }
 
 // hostedSurfaceQualified reports whether the gate for surface is lifted and

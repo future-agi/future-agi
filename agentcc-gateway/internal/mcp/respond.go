@@ -553,7 +553,9 @@ func inSpans(at int, spans [][2]int) bool {
 // so nobody is charged today; this guard must land before MCP billing and the
 // tool budgets fill settlement, or settlement must not run on a result this guard refuses.
 func (s *Server) guardSentResult(cc *CallContext, result json.RawMessage) *Denial {
-	if s.guard == nil {
+	og := orgGuardrails(cc)
+	orgValidateOutputs := og != nil && og.ValidateOutputs && s.orgGuardFactory != nil
+	if s.guard == nil && !orgValidateOutputs {
 		return nil
 	}
 	strs, err := protocol.Strings(result)
@@ -562,6 +564,15 @@ func (s *Server) guardSentResult(cc *CallContext, result json.RawMessage) *Denia
 		view := &ToolCallResult{Content: make([]ContentPart, len(strs)), IsError: cc.IsError, Raw: result}
 		for i, str := range strs {
 			view.Content[i] = ContentPart{Type: "text", Text: str}
+		}
+		if orgValidateOutputs {
+			if d := s.checkOrgGuardPost(cc, view); d != nil {
+				d.Layer = denialLayerPolicy
+				return d
+			}
+		}
+		if s.guard == nil {
+			return nil
 		}
 		if reason = s.guard.CheckPost(cc.Tool.ExposedName, cc.Upstream.ServerID, view); reason == "" {
 			return nil

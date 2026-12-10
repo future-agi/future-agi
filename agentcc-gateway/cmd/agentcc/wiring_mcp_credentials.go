@@ -6,6 +6,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/credentials"
+	"github.com/futureagi/agentcc-gateway/internal/mcp/vendors/grantclient"
 )
 
 // initMCPCredentials is the MCP wiring step "credentials" (mcpWiringOrder).
@@ -26,6 +27,15 @@ func initMCPCredentials(d *wiringDeps, deps *mcp.Deps) error {
 		return nil
 	}
 	cfg := d.cfg.MCP
+	if cfg.Django.BaseURL != "" && cfg.Django.InternalTokenSecret != "" {
+		if managed, err := grantclient.New(grantclient.Options{
+			BaseURL:     cfg.Django.BaseURL,
+			Secret:      cfg.Django.InternalTokenSecret,
+			AdminTokens: []string{d.cfg.Admin.Token, d.cfg.ControlPlane.AdminToken},
+		}); err == nil {
+			deps.ManagedVendorCredentials = managed
+		}
+	}
 	if !cfg.UpstreamOAuthEnabled || (cfg.Django.BaseURL == "" && cfg.Django.InternalTokenSecret == "") {
 		resolver := credentials.NewPushedResolver(d.redis)
 		deps.CredentialResolver = resolver

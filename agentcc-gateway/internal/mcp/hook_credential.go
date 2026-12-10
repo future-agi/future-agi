@@ -174,6 +174,11 @@ func (configCredential) Resolve(*CallContext) (*AuthOverride, *Denial) { return 
 // channel to the control plane for the organization's signed-in account.
 var ErrSharedCredentialsOff = errors.New("mcp: this server signs in the organization's account over OAuth, and the gateway has no channel to fetch its token (mcp.django.base_url)")
 
+// ErrManagedCredentialsOff is noManagedVendorCredentials' answer: this gateway
+// has no channel to the control plane to fetch Future AGI platform-managed
+// vendor keys.
+var ErrManagedCredentialsOff = errors.New("mcp: this managed connector requires a Future AGI platform key, and the gateway has no channel to fetch it (mcp.django.base_url)")
+
 // noSharedCredentials is Deps.SharedCredentials' default: no request to a
 // shared OAuth server is sent.
 type noSharedCredentials struct{}
@@ -184,6 +189,21 @@ type noSharedSource struct{}
 
 func (noSharedSource) Header(context.Context) (http.Header, error) {
 	return nil, ErrSharedCredentialsOff
+}
+
+// noManagedVendorCredentials is Deps.ManagedVendorCredentials' default: a
+// platform-managed connector refuses requests when no control-plane key
+// channel is configured.
+type noManagedVendorCredentials struct{}
+
+func (noManagedVendorCredentials) ManagedAuth(string, string, string) HeaderSource {
+	return noManagedSource{}
+}
+
+type noManagedSource struct{}
+
+func (noManagedSource) Header(context.Context) (http.Header, error) {
+	return nil, ErrManagedCredentialsOff
 }
 
 // noTokenExchange is Deps.TokenExchanger's default: it never applies.

@@ -1,7 +1,7 @@
 schema: "connector-manifest/v1#provider"
 app: "woocommerce"
 id: "futureagi-rest"
-version: "1.0.0"
+version: "2.0.0"
 kind: "rest"
 publisher: "futureagi"
 vendorStatus:
@@ -20,8 +20,21 @@ auth:
     - in: "header"
       name: "Authorization"
       secret: true
+      prefix: "Bearer "
       label: "WooCommerce API credential"
       help: "Credential from your WooCommerce developer dashboard."
+      helpUrl: "https://woocommerce.github.io/woocommerce-rest-api-docs/"
+    - in: "header"
+      name: "X-WooCommerce-Store-URL"
+      secret: false
+      source: "customer"
+      kind: "host_selector"
+      hosts:
+        - "woocommerce.com"
+      hostMatch: "subdomain"
+      placeholder: "https://your-store.woocommerce.com"
+      label: "WooCommerce store URL"
+      help: "Your WooCommerce store URL under woocommerce.com, e.g. https://your-store.woocommerce.com."
       helpUrl: "https://woocommerce.github.io/woocommerce-rest-api-docs/"
   verify:
     tool: "list_products"

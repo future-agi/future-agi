@@ -20,6 +20,10 @@ import (
 const Path = "/agentcc/mcp/vendors/internal/credential/"
 const maxAnswerBytes = 64 << 10
 
+// VendorFutureAGIManaged is the internal vendor identifier for Future AGI
+// platform-managed ("Enable instantly") connector keys resolved from Django.
+const VendorFutureAGIManaged = "futureagi_managed"
+
 var ErrUnavailable = errors.New("mcp vendor credential service unavailable")
 
 type EndUser struct {
@@ -30,13 +34,15 @@ type Request struct {
 	OrgID    string  `json:"org_id"`
 	ServerID string  `json:"server_id"`
 	Vendor   string  `json:"vendor"`
-	EndUser  EndUser `json:"end_user"`
+	AppID    string  `json:"app_id,omitempty"`
+	EndUser  EndUser `json:"end_user,omitempty"`
 	Refresh  *bool   `json:"refresh,omitempty"`
 }
 
 // Grant contains secrets. It must never be logged or placed in evidence.
 type Grant struct {
 	Vendor            string `json:"vendor"`
+	AppID             string `json:"app_id,omitempty"`
 	AccessToken       string `json:"access_token,omitempty"`
 	ExpiresAt         string `json:"expires_at,omitempty"`
 	ProjectID         string `json:"project_id,omitempty"`
@@ -94,7 +100,16 @@ func New(o Options) (*Client, error) {
 	return &Client{endpoint: u.String() + Path, secret: o.Secret, http: &http.Client{Transport: transport, Timeout: o.Timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
 }
 func (c *Client) Fetch(ctx context.Context, request Request) (Grant, error) {
-	if request.OrgID == "" || request.ServerID == "" || request.EndUser.ID == "" || (request.EndUser.Source != "member" && request.EndUser.Source != "asserted") || (request.Vendor != "pipedream" && request.Vendor != "composio") {
+	if request.Vendor == VendorFutureAGIManaged {
+		appID := request.AppID
+		if appID == "" {
+			appID = request.ServerID
+		}
+		if appID == "" {
+			return Grant{}, ErrUnavailable
+		}
+		request.AppID = appID
+	} else if request.OrgID == "" || request.ServerID == "" || request.EndUser.ID == "" || (request.EndUser.Source != "member" && request.EndUser.Source != "asserted") || (request.Vendor != "pipedream" && request.Vendor != "composio") {
 		return Grant{}, ErrUnavailable
 	}
 	raw, err := json.Marshal(request)
@@ -130,10 +145,16 @@ func (c *Client) Fetch(ctx context.Context, request Request) (Grant, error) {
 	}
 	if answer.Error != "" {
 		switch answer.Error {
-		case "no_credential", "not_connected", "needs_reauth", "revoked", "expired", "identity_refused":
+		case "no_credential", "not_connected", "needs_reauth", "revoked", "expired", "identity_refused", "vendor_key_not_configured":
 			return Grant{}, &Refusal{Reason: answer.Error, ConnectHint: answer.ConnectHint}
 		}
 		return Grant{}, ErrUnavailable
+	}
+	if answer.Vendor == VendorFutureAGIManaged {
+		if request.Vendor != VendorFutureAGIManaged || !safeValue(answer.APIKey) || answer.AccessToken != "" {
+			return Grant{}, ErrUnavailable
+		}
+		return answer.Grant, nil
 	}
 	if answer.Vendor != request.Vendor || answer.CredentialVersion < 1 {
 		return Grant{}, ErrUnavailable
@@ -155,6 +176,34 @@ func (c *Client) Fetch(ctx context.Context, request Request) (Grant, error) {
 		}
 	}
 	return answer.Grant, nil
+}
+
+// ManagedAuth implements mcp.ManagedVendorCredentials: fetches the Future AGI
+// platform-managed vendor key for appID on each request via Django's internal
+// vendor credential channel. Fails closed if the key is unconfigured or the
+// control plane is unreachable.
+func (c *Client) ManagedAuth(orgID, serverID, appID string) mcp.HeaderSource {
+	return managedHeaderSource{client: c, orgID: orgID, serverID: serverID, appID: appID}
+}
+
+type managedHeaderSource struct {
+	client   *Client
+	orgID    string
+	serverID string
+	appID    string
+}
+
+func (s managedHeaderSource) Header(ctx context.Context) (http.Header, error) {
+	grant, err := s.client.Fetch(ctx, Request{
+		OrgID:    s.orgID,
+		ServerID: s.serverID,
+		Vendor:   VendorFutureAGIManaged,
+		AppID:    s.appID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return http.Header{"Authorization": {"Bearer " + grant.APIKey}}, nil
 }
 func safeValue(value string) bool { return value != "" && !strings.ContainsAny(value, "\r\n\x00") }
 
