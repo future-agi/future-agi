@@ -8,6 +8,7 @@ shared secret works while the legacy setting is on.
 """
 
 import asyncio
+import dataclasses
 import json
 import uuid
 from types import SimpleNamespace
@@ -26,6 +27,8 @@ from simulate.services.voice_call_tokens import (
     CALL_TOKEN_PREFIX,
     MAX_CALL_TOKEN_LENGTH,
     CallTokenError,
+    InsecureDispatchUrlError,
+    assert_dispatch_url_safe,
     call_token_ttl,
     call_tokens_enabled,
     mint_call_token,
@@ -1403,6 +1406,120 @@ def test_the_outbound_dispatch_carries_the_call_token_and_the_room_does_not():
     assert "call_token" not in json.loads(room)
     assert token not in room
     assert token not in json.dumps(call.provider_call_data)
+
+
+def _resolves_to(*addresses):
+    return patch.object(
+        voice_call_tokens.socket,
+        "getaddrinfo",
+        return_value=[(2, 1, 6, "", (address, 0)) for address in addresses],
+    )
+
+
+@pytest.mark.parametrize(
+    "url", ["wss://lk.example.com", "https://lk.example.com:443/path"]
+)
+def test_a_tls_livekit_url_passes_without_resolution(url):
+    with patch.object(voice_call_tokens.socket, "getaddrinfo") as resolve:
+        assert_dispatch_url_safe(url)
+
+    resolve.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("url", "address"),
+    [
+        ("ws://livekit:7880", "172.18.0.5"),
+        ("ws://10.0.0.8:7880", "10.0.0.8"),
+        ("http://localhost:7880", "127.0.0.1"),
+        ("ws://localhost:7880", "::1"),
+        ("ws://livekit.internal:7880", "192.168.1.20"),
+    ],
+)
+def test_a_plaintext_livekit_url_to_a_private_address_passes(url, address):
+    with _resolves_to(address):
+        assert_dispatch_url_safe(url)
+
+
+@pytest.mark.parametrize(
+    ("url", "addresses"),
+    [
+        ("ws://203.0.113.9:7880", ["8.8.8.8"]),
+        ("http://lk.example.com:7880", ["1.1.1.1"]),
+        # One public address among private ones is still public.
+        ("ws://lk.example.com:7880", ["10.0.0.8", "8.8.8.8"]),
+        ("ws://lk.example.com:7880", ["2606:4700:4700::1111"]),
+    ],
+)
+def test_a_plaintext_livekit_url_to_a_public_address_is_refused(url, addresses):
+    with _resolves_to(*addresses), pytest.raises(InsecureDispatchUrlError) as caught:
+        assert_dispatch_url_safe(url)
+
+    assert "lk.example.com" not in str(caught.value)
+    assert "203.0.113.9" not in str(caught.value)
+
+
+@pytest.mark.parametrize("url", ["", "livekit:7880", "ftp://10.0.0.8", "ws://"])
+def test_an_unusable_livekit_url_is_refused(url):
+    with pytest.raises(InsecureDispatchUrlError):
+        assert_dispatch_url_safe(url)
+
+
+def test_a_plaintext_livekit_host_that_does_not_resolve_is_refused():
+    with (
+        patch.object(
+            voice_call_tokens.socket, "getaddrinfo", side_effect=OSError("nope")
+        ),
+        pytest.raises(InsecureDispatchUrlError) as caught,
+    ):
+        assert_dispatch_url_safe("ws://gone.example.com:7880")
+
+    assert "gone.example.com" not in str(caught.value)
+
+
+def test_a_dispatch_to_a_public_plaintext_livekit_url_is_refused():
+    _skip_without_voice()
+    from ee.voice.services.types.voice import InboundCallInput
+
+    service = _livekit_service()
+    service.config = dataclasses.replace(service.config, url="ws://203.0.113.9:7880")
+    lkapi = _lkapi()
+    call = _call_from_an_earlier_run()
+
+    with (
+        patch.object(service, "_create_api", return_value=lkapi),
+        patch(ORG_LOOKUP, new_callable=AsyncMock, return_value=ORG),
+        patch("simulate.models.test_execution.CallExecution.objects") as objects,
+        _resolves_to("8.8.8.8"),
+        pytest.raises(InsecureDispatchUrlError),
+    ):
+        objects.aget = AsyncMock(return_value=call)
+        service.initiate_inbound_call(
+            InboundCallInput(
+                call_id=CALL_A,
+                user_phone_number=PHONE,
+                system_prompt="Test.",
+                metadata={"workflow_id": WORKFLOW},
+            )
+        )
+
+    lkapi.agent_dispatch.create_dispatch.assert_not_awaited()
+
+
+def test_a_public_plaintext_livekit_url_is_unchanged_while_tokens_are_off():
+    _skip_without_voice()
+    from ee.voice.services.livekit.service import _dispatch_call_token
+
+    with (
+        override_settings(VOICE_CALL_TOKEN_KEY=""),
+        _resolves_to("8.8.8.8") as resolve,
+    ):
+        result = asyncio.run(
+            _dispatch_call_token(CALL_A, None, WORKFLOW, "ws://203.0.113.9:7880")
+        )
+
+    assert result == {}
+    resolve.assert_not_called()
 
 
 @pytest.mark.parametrize(

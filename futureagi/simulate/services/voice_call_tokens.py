@@ -9,8 +9,11 @@ and none verifies.
 
 from __future__ import annotations
 
+import ipaddress
+import socket
 import time
 from typing import Any, NamedTuple
+from urllib.parse import urlparse
 
 from django.conf import settings
 from django.core import signing
@@ -29,6 +32,11 @@ _BUFFER_SECONDS = 30 * 60
 
 class CallTokenError(Exception):
     """The token is malformed, wrongly signed or expired."""
+
+
+class InsecureDispatchUrlError(CallTokenError):
+    """The LiveKit URL would carry a call token in clear text over a public
+    network. The message never names the URL."""
 
 
 class CallToken(NamedTuple):
@@ -53,6 +61,41 @@ def _fallback_keys() -> list[str]:
 def call_tokens_enabled() -> bool:
     """Whether per-call tokens are on: only while VOICE_CALL_TOKEN_KEY is set."""
     return bool(_key())
+
+
+def assert_dispatch_url_safe(url: str) -> None:
+    """Refuse a LiveKit URL that would send a call token in clear text.
+
+    https and wss pass. http and ws pass only when every address the host
+    resolves to is loopback or private. Anything else, including a host that
+    does not resolve, raises ``InsecureDispatchUrlError``. The URL is never
+    included in the error.
+    """
+    try:
+        parsed = urlparse(url or "")
+        scheme = parsed.scheme.lower()
+        host = parsed.hostname
+    except ValueError as exc:
+        raise InsecureDispatchUrlError("livekit url is not usable") from exc
+    if scheme in ("https", "wss") and host:
+        return
+    if scheme not in ("http", "ws") or not host:
+        raise InsecureDispatchUrlError("livekit url is not usable")
+    try:
+        infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except (OSError, UnicodeError) as exc:
+        raise InsecureDispatchUrlError("livekit host does not resolve") from exc
+    if not infos:
+        raise InsecureDispatchUrlError("livekit host does not resolve")
+    for info in infos:
+        try:
+            address = ipaddress.ip_address(str(info[4][0]).split("%", 1)[0])
+        except ValueError as exc:
+            raise InsecureDispatchUrlError("livekit host does not resolve") from exc
+        if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+            address = address.ipv4_mapped
+        if address.is_global:
+            raise InsecureDispatchUrlError("plaintext livekit url to a public address")
 
 
 def _now() -> int:
