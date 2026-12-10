@@ -239,7 +239,9 @@ func assistantsStreamErrorEvent(apiErr *models.APIError) []byte {
 	return fmt.Appendf(nil, "event: error\ndata: %s\n\n", data)
 }
 
-// writeAssistantsResponse writes a relayed Assistants response.
+// writeAssistantsResponse writes a relayed Assistants response. An error body
+// that quotes a registered credential is not relayed: the caller gets the
+// same status with a fixed message.
 func (h *Handlers) writeAssistantsResponse(w http.ResponseWriter, rc *models.RequestContext, respBody []byte, statusCode int, respHeaders http.Header) {
 	h.setAgentccHeaders(w, rc)
 	forwardAssistantsHeaders(w, rc, respHeaders)
@@ -247,8 +249,36 @@ func (h *Handlers) writeAssistantsResponse(w http.ResponseWriter, rc *models.Req
 	if statusCode == 0 {
 		statusCode = http.StatusOK
 	}
+	if statusCode >= http.StatusBadRequest && models.ContainsRegisteredValue(respBody) {
+		models.WriteError(w, &models.APIError{
+			Status:  statusCode,
+			Type:    assistantsErrorType(statusCode),
+			Code:    fmt.Sprintf("provider_%d", statusCode),
+			Message: upstreamErrorWithheld,
+		})
+		return
+	}
 	w.WriteHeader(statusCode)
 	w.Write(respBody)
+}
+
+// assistantsErrorType is the OpenAI error type for an upstream error status,
+// as the gateway's other per-status mappings for OpenAI-format errors give it.
+func assistantsErrorType(statusCode int) string {
+	switch {
+	case statusCode == http.StatusUnauthorized:
+		return models.ErrTypeAuthentication
+	case statusCode == http.StatusForbidden:
+		return models.ErrTypePermission
+	case statusCode == http.StatusNotFound:
+		return models.ErrTypeNotFound
+	case statusCode == http.StatusTooManyRequests:
+		return models.ErrTypeRateLimit
+	case statusCode >= http.StatusBadRequest && statusCode < http.StatusInternalServerError:
+		return models.ErrTypeInvalidRequest
+	default:
+		return models.ErrTypeUpstream
+	}
 }
 
 // forwardAssistantsHeaders copies the upstream headers a client may see onto

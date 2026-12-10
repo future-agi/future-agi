@@ -272,9 +272,15 @@ func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWrit
 		return
 	}
 
-	// If upstream returned an error, forward as-is.
+	// If upstream returned an error, forward as-is, unless it quotes a
+	// registered credential: then the caller gets the same status with a
+	// fixed message.
 	if statusCode >= 400 {
 		h.setAgentccHeaders(w, rc)
+		if models.ContainsRegisteredValue(respBody) {
+			genaifmt.WriteError(w, statusCode, genaifmt.MapStatusToGoogleStatus(statusCode), upstreamErrorWithheld)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(statusCode)
 		w.Write(respBody)
@@ -324,12 +330,19 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 		h.engine.RunPostPlugins(pluginCtx, rc)
 	}
 
-	// If upstream returned an error status, read and forward. Still finalised:
-	// the non-streaming path records a 4xx through Process, and a streamed one
-	// that skipped it would be missing from the log and the trace.
+	// If upstream returned an error status, read and forward, unless the body
+	// quotes a registered credential: then the caller gets the same status
+	// with a fixed message. Still finalised either way: the non-streaming path
+	// records a 4xx through Process, and a streamed one that skipped it would
+	// be missing from the log and the trace.
 	if statusCode >= 400 {
 		errBody, _ := io.ReadAll(io.LimitReader(stream, 1024*1024))
 		h.setAgentccHeaders(w, rc)
+		if models.ContainsRegisteredValue(errBody) {
+			genaifmt.WriteError(w, statusCode, genaifmt.MapStatusToGoogleStatus(statusCode), upstreamErrorWithheld)
+			finalize(false)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(statusCode)
 		w.Write(errBody)

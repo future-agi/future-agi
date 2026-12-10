@@ -351,6 +351,12 @@ func rewriteRequestModel(body []byte, model string) ([]byte, error) {
 
 // ─── Native pass-through helpers (unchanged from original) ───────────────────
 
+// upstreamErrorWithheld is the message a caller gets, in its route's own error
+// format and with the upstream's status, in place of an upstream error body
+// that quotes a credential registered with models.AddConfigSecrets. Nothing
+// else from that body is sent.
+const upstreamErrorWithheld = "The provider returned an error whose details are not shown."
+
 func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, ap providers.AnthropicNativeProvider, body []byte, headers map[string]string) {
 	var respBody []byte
 	var statusCode int
@@ -380,9 +386,15 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 		return
 	}
 
-	// If upstream returned an error, forward as-is.
+	// If upstream returned an error, forward as-is, unless it quotes a
+	// registered credential: then the caller gets the same status with a
+	// fixed message.
 	if statusCode >= 400 {
 		h.setAgentccHeaders(w, rc)
+		if models.ContainsRegisteredValue(respBody) {
+			anthropicfmt.WriteError(w, statusCode, anthropicfmt.MapStatusToErrorType(statusCode), upstreamErrorWithheld)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(statusCode)
 		w.Write(respBody)
@@ -486,12 +498,19 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 		h.engine.RunPostPlugins(pluginCtx, rc)
 	}
 
-	// If upstream returned an error status, read and forward. Still finalised:
-	// the non-streaming path records a 4xx through Process, and a streamed one
-	// that skipped it would be missing from the log and the trace.
+	// If upstream returned an error status, read and forward, unless the body
+	// quotes a registered credential: then the caller gets the same status
+	// with a fixed message. Still finalised either way: the non-streaming path
+	// records a 4xx through Process, and a streamed one that skipped it would
+	// be missing from the log and the trace.
 	if statusCode >= 400 {
 		errBody, _ := io.ReadAll(io.LimitReader(stream, 1024*1024))
 		h.setAgentccHeaders(w, rc)
+		if models.ContainsRegisteredValue(errBody) {
+			anthropicfmt.WriteError(w, statusCode, anthropicfmt.MapStatusToErrorType(statusCode), upstreamErrorWithheld)
+			finalize(false)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(statusCode)
 		w.Write(errBody)
