@@ -3604,7 +3604,7 @@ class WorkflowTest(unittest.TestCase):
         )
         self.assertNotIn("actions: read", self.job("e2e"))
         self.assertIn(
-            "needs: [changes, lock-wheels, skill-packages, application-wheels, queue-forks]",
+            "needs: [changes, lock-wheels, skill-packages, queue-forks]",
             flat(self.job("skills")),
         )
         self.assertNotIn("actions: read", self.job("skills"))

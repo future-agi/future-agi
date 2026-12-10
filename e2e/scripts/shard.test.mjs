@@ -1961,7 +1961,6 @@ test("the E2E gate also requires the Skills receipts, or nothing needed to run",
   assert.deepEqual(receipts.needs, [
     "changes",
     "skill-packages",
-    "application-wheels",
     "skills",
     "campaign-executor",
     "skills-journeys",
@@ -1995,6 +1994,7 @@ test("the E2E gate also requires the Skills receipts, or nothing needed to run",
     const needs = Object.fromEntries(
       receipts.needs.map((id) => [id, { result: "success" }]),
     );
+    needs["skill-packages"].outputs = { application_result: "success" };
     needs.changes.outputs = { any: "true", journeys };
     Object.assign(needs, overrides);
     return (
@@ -2018,12 +2018,7 @@ test("the E2E gate also requires the Skills receipts, or nothing needed to run",
     false,
   );
   assert.equal(result({}, "[]"), false);
-  for (const id of [
-    "skill-packages",
-    "application-wheels",
-    "skills",
-    "campaign-executor",
-  ]) {
+  for (const id of ["skill-packages", "skills", "campaign-executor"]) {
     for (const outcome of ["failure", "skipped", "cancelled"]) {
       assert.equal(
         result({ [id]: { result: outcome } }, '["j3"]'),
@@ -2031,6 +2026,21 @@ test("the E2E gate also requires the Skills receipts, or nothing needed to run",
         `${id} ${outcome}`,
       );
     }
+  }
+  for (const outcome of ["failure", "skipped", "cancelled", ""]) {
+    assert.equal(
+      result(
+        {
+          "skill-packages": {
+            result: "success",
+            outputs: { application_result: outcome },
+          },
+        },
+        '["j3"]',
+      ),
+      false,
+      `skill-packages.outputs.application_result ${outcome}`,
+    );
   }
 });
 

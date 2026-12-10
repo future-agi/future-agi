@@ -767,6 +767,8 @@ jobs:
       traceai: ${{ fromJSON(steps.refs.outputs.sources).traceai.commit }}
       pair_sha256: ${{ steps.build.outputs.pair_sha256 }}
       sdk_sha256: ${{ steps.build.outputs.sdk_sha256 }}
+      application_sha256: ${{ steps.application-upload.outcome == 'success' && steps.application.outputs.sha256 || '' }}
+      application_result: ${{ (steps.application.outcome == 'success' && steps.application-upload.outcome == 'success') && 'success' || 'failure' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -841,38 +843,12 @@ jobs:
           overwrite: true
           retention-days: 3
           if-no-files-found: error
-  application-wheels:
-    needs: [skill-packages, queue-pool]
-    if: ${{ !cancelled() && needs.skill-packages.result == 'success' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
-    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
-    timeout-minutes: 15
-    outputs:
-      sha256: ${{ steps.application.outputs.sha256 }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-      - uses: astral-sh/setup-uv@v5
-        with:
-          version: ${{ env.SKILL_PAIR_UV_VERSION }}
-          enable-cache: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: skill-pair-${{ github.sha }}
-          path: ${{ runner.temp }}/skill-pair
-      - name: Verify the SDK wheel against the source build
-        env:
-          SDK_COMMIT: ${{ needs.skill-packages.outputs.sdk }}
-          TRACEAI_COMMIT: ${{ needs.skill-packages.outputs.traceai }}
-          PAIR_SHA256: ${{ needs.skill-packages.outputs.pair_sha256 }}
-        run: |
-          python3 -I e2e/stack/verify-skill-packages.py "$RUNNER_TEMP/skill-pair" "$PAIR_SHA256" \
-            "$(git rev-parse HEAD)" "$SDK_COMMIT" "$TRACEAI_COMMIT" --require-sums
       - name: Build the application and select its paired SDK wheel
         id: application
+        # An incompatible J6 wheel must not cancel F6 or campaign clients. J6
+        # consumers and skills-receipts still fail closed via application_result
+        # and application_sha256 when this step or its upload fails.
+        continue-on-error: true
         run: |
           dist="$RUNNER_TEMP/j6-wheels"
           mkdir "$dist"
@@ -882,7 +858,11 @@ jobs:
           uv pip install --python "$RUNNER_TEMP/app-preflight/bin/python" "$dist"/*.whl
           uv pip check --python "$RUNNER_TEMP/app-preflight/bin/python"
           echo "sha256=$(sha256sum "$dist"/ctxhub_support_application-*.whl | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
+      - name: Upload verified J6 application wheels
+        id: application-upload
+        if: steps.application.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
         with:
           name: skill-application-wheels-${{ github.sha }}
           path: ${{ runner.temp }}/j6-wheels/*.whl
@@ -1768,8 +1748,7 @@ jobs:
   # (scripts/skills-coverage.py) and uploads a receipt the gate reconciles.
   skills:
     # queue-forks: the cache login's fork answer, as for the ordinary legs.
-    needs:
-      [changes, lock-wheels, skill-packages, application-wheels, queue-forks]
+    needs: [changes, lock-wheels, skill-packages, queue-forks]
     # An incompatible J6 wheel must not cancel F6 or campaign clients. J6
     # consumers still require the real artifact and its independent digest.
     if: ${{ !cancelled() && needs.changes.outputs.any == 'true' && needs.skill-packages.result == 'success' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
@@ -1812,7 +1791,7 @@ jobs:
       SDK_COMMIT: ${{ needs.skill-packages.outputs.sdk }}
       TRACEAI_COMMIT: ${{ needs.skill-packages.outputs.traceai }}
       SKILL_TRACE_PAIR_SHA256: ${{ needs.skill-packages.outputs.pair_sha256 }}
-      J6_APP_SHA256: ${{ needs.application-wheels.outputs.sha256 }}
+      J6_APP_SHA256: ${{ needs.skill-packages.outputs.application_sha256 }}
       E2E_STACK: ${{ matrix.stack }}
       BUILD_BACKEND: "true"
       BUILD_FRONTEND: "true"
@@ -2654,11 +2633,11 @@ jobs:
           fi
 
   skills-journeys:
-    needs: [changes, skill-packages, application-wheels]
+    needs: [changes, skill-packages]
     # Its needs read queue-pool, which is usually skipped: name their results.
     if: >-
       ${{ !cancelled() && needs.changes.result == 'success' && needs.skill-packages.result == 'success'
-      && needs.application-wheels.result == 'success'
+      && needs.skill-packages.outputs.application_result == 'success'
       && needs.changes.outputs.any == 'true' && needs.changes.outputs.journeys != '[]' &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
       && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
@@ -2669,7 +2648,7 @@ jobs:
       sdk: ${{ needs.skill-packages.outputs.sdk }}
       traceai: ${{ needs.skill-packages.outputs.traceai }}
       pair_sha256: ${{ needs.skill-packages.outputs.pair_sha256 }}
-      application_sha256: ${{ needs.application-wheels.outputs.sha256 }}
+      application_sha256: ${{ needs.skill-packages.outputs.application_sha256 }}
       journeys: ${{ needs.changes.outputs.journeys }}
 
   # One verdict for every Skills job: each passed (the registered journeys only
@@ -2681,7 +2660,6 @@ jobs:
       [
         changes,
         skill-packages,
-        application-wheels,
         skills,
         campaign-executor,
         skills-journeys,
@@ -2695,7 +2673,7 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: |
-          jq -e '([."skill-packages".result, ."application-wheels".result, .skills.result, ."campaign-executor".result] | all(. == "success")) and
+          jq -e '([."skill-packages".result, ."skill-packages".outputs.application_result, .skills.result, ."campaign-executor".result] | all(. == "success")) and
             (if .changes.outputs.journeys == "[]" then ."skills-journeys".result == "skipped" else ."skills-journeys".result == "success" end)' <<< "$NEEDS"
       - uses: actions/checkout@v4
         with:
@@ -2721,7 +2699,7 @@ jobs:
         env:
           SDK_COMMIT: ${{ needs.skill-packages.outputs.sdk }}
           TRACEAI_COMMIT: ${{ needs.skill-packages.outputs.traceai }}
-          APP_SHA: ${{ needs.application-wheels.outputs.sha256 }}
+          APP_SHA: ${{ needs.skill-packages.outputs.application_sha256 }}
           PAIR_SHA: ${{ needs.skill-packages.outputs.pair_sha256 }}
           SDK_SHA: ${{ needs.skill-packages.outputs.sdk_sha256 }}
           JOURNEYS: ${{ needs.changes.outputs.journeys }}
