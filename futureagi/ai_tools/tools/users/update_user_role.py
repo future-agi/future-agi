@@ -29,6 +29,31 @@ _ORG_ROLES = ("Owner", "Admin", "Member", "Viewer")
 _WORKSPACE_ROLES = ("workspace_admin", "workspace_member", "workspace_viewer")
 
 
+def _role_targets(org):
+    """The accounts whose role this organization may change: its members, and
+    an account with a membership row here that waits on a pending invite here,
+    as the Members page allows. Nobody else, whichever organization the
+    account is homed in."""
+    from django.db.models import Exists, OuterRef, Q
+
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.user import User
+    from ai_tools.tools.users._membership import org_member_user_ids
+
+    rows_here = OrganizationMembership.no_workspace_objects.filter(
+        organization=org
+    ).values("user_id")
+    invite_here = OrganizationInvite.objects.filter(
+        organization=org,
+        status=InviteStatus.PENDING,
+        target_email__iexact=OuterRef("email"),
+    )
+    return User.objects.filter(
+        Q(id__in=org_member_user_ids(org)) | (Q(id__in=rows_here) & Exists(invite_here))
+    )
+
+
 def _apply(org, actor, target_user, **levels) -> tuple[dict, ToolResult | None]:
     """Change the role through the service the Members page uses, so role and level
     move together; a refusal comes back as the tool's error. Returns the
@@ -171,13 +196,20 @@ class UpdateUserRoleTool(BaseTool):
         from accounts.services.organization_access import membership_level
         from tfc.constants.levels import Level
 
-        # Even a pending invite here does not expose an account homed elsewhere.
-        # Resolve under the first lock so every check sees the same home and email.
+        # Resolve under the first lock so every check sees the same home and
+        # email. The locking read is scoped to this organization: an account
+        # that is not a target here is neither locked nor waited on, and costs
+        # the same one statement as a missing one. It locks the account row
+        # alone, so the lock order stays the account first. Checked again
+        # under the lock, which may have waited on a change to the membership.
+        targets = _role_targets(org)
         try:
-            target_user = User.objects.select_for_update(no_key=True).get(
-                id=params.user_id, organization=org
+            target_user = targets.select_for_update(no_key=True, of=("self",)).get(
+                id=params.user_id
             )
         except User.DoesNotExist:
+            return ToolResult.error("User not found.", error_code="NOT_FOUND")
+        if not targets.filter(id=target_user.id).exists():
             return ToolResult.error("User not found.", error_code="NOT_FOUND")
 
         # Prevent changing own role to a lower level

@@ -1696,6 +1696,59 @@ class TestUserApi:
         assert body["suggested"]["protected_scenario_keys"] == []
         assert body["blocked"]["code"] == "fix_source_eval_only_failures"
 
+    @pytest.mark.parametrize("all_skipped", [False, True])
+    def test_launch_options_does_not_mark_skipped_required_eval_as_passed(
+        self, auth_client, environment, settings, all_skipped
+    ):
+        settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = True
+        run = _run(
+            environment,
+            key="skipped-required-all" if all_skipped else "skipped-required-one",
+        )
+        _receipts(run, {KEYS[0]: {"refunded": True}, KEYS[1]: {"refunded": True}})
+        template = EvalTemplate.objects.create(
+            name="Pass/Fail Eval",
+            config={"output": "Pass/Fail"},
+            organization=environment.organization,
+            output_type_normalized="pass_fail",
+        )
+        coherence_eval = SimulateEvalConfig.objects.create(
+            name="Coherence",
+            eval_template=template,
+            run_test=run.run_test,
+            config={"required": True},
+        )
+        for execution in _executions(run):
+            key = execution.source_scenario.scenario_key
+            call = execution.call_execution
+            skipped = all_skipped or key == KEYS[1]
+            call.eval_outputs = {
+                str(coherence_eval.id): (
+                    {"status": "skipped", "skipped": True, "output": None}
+                    if skipped
+                    else {"status": "Completed", "output": "Passed"}
+                )
+            }
+            call.save(update_fields=["eval_outputs"])
+
+        response = auth_client.get(
+            f"{BASE}/launch-options/",
+            {"source_run_id": str(run.test_execution_id)},
+        )
+
+        assert response.status_code == 200, response.content
+        body = response.json()
+        by_key = {row["key"]: row for row in body["scenarios"]}
+        assert by_key[KEYS[1]]["passed"] is None
+        assert KEYS[1] not in body["suggested"]["protected_scenario_keys"]
+        if all_skipped:
+            assert by_key[KEYS[0]]["passed"] is None
+            assert body["suggested"]["protected_scenario_keys"] == []
+            assert body["blocked"]["code"] == "fix_source_unjudged"
+        else:
+            assert by_key[KEYS[0]]["passed"] is True
+            assert body["suggested"]["protected_scenario_keys"] == [KEYS[0]]
+
     def test_launch_options_does_not_mark_unmeasured_sub_goals_as_passed(
         self, auth_client, environment
     ):
