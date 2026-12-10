@@ -4017,7 +4017,8 @@ def _package_install_egress_domains() -> list[str]:
     The defaults apply only when the override setting is unset. A configured override
     is a list or tuple of plain public DNS hostnames. A value of any other type, an
     entry that is not a plain hostname, and a private or reserved host are not used;
-    with nothing valid left the run takes no package hosts, so the list is empty.
+    with nothing valid left the list is empty, and a run that installs packages fails
+    with agent_install_egress.
     """
     defaults = ["pypi.org", "files.pythonhosted.org"]
     configured = getattr(settings, "ALK_HOSTED_PACKAGE_EGRESS_DOMAINS", None)
@@ -4069,7 +4070,12 @@ def _is_plain_dns_hostname(host: str) -> bool:
         pass
     else:
         return False
-    return all(_DNS_LABEL.fullmatch(label) for label in host.split("."))
+    labels = host.split(".")
+    if not all(_DNS_LABEL.fullmatch(label) for label in labels):
+        return False
+    # A top-level label starts with a letter, which rules out the numeric forms of an
+    # address (hex, octal, zero-padded) that parse as a host elsewhere.
+    return labels[-1][0].isalpha()
 
 
 def _with_certify_egress(
@@ -4101,8 +4107,14 @@ def _with_package_install_egress(
     """A code agent's build installs its packages, so the run needs the index hosts."""
     package_hosts = _package_install_egress_domains()
     if not package_hosts:
-        # A configured override with no valid host adds nothing.
-        return set(allowed_domains)
+        # A configured override with no valid host leaves the run no index to install
+        # from, so the run fails visibly rather than launching without one.
+        raise HostedHarnessError(
+            "agent_install_egress",
+            "this run installs its agent's packages, but the configured package "
+            "index setting has no valid host",
+            status_code=422,
+        )
     merged = _normalize_egress_domains([*allowed_domains, *package_hosts])
     if max_domains is not None and len(merged) > max_domains:
         raise HostedHarnessError(

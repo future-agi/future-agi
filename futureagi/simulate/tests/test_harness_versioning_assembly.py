@@ -1538,6 +1538,9 @@ class TestLaunchMiss:
             (["pypi.org/simple"], []),
             (["a" * 64 + ".org"], []),
             (["-bad.org"], []),
+            (["0x7f.0.0.1"], []),
+            (["0177.0.0.1"], []),
+            (["127.000.000.001"], []),
             (["mirror-1.example.test"], ["mirror-1.example.test"]),
             (["Pkgs.Example-Mirror.test."], ["pkgs.example-mirror.test"]),
             (
@@ -1559,46 +1562,49 @@ class TestLaunchMiss:
 
         assert gateway_module._package_install_egress_domains() == expected
 
-    def test_a_configured_override_with_no_valid_host_adds_no_package_hosts(
-        self, settings
+    @pytest.mark.parametrize(
+        "configured, dropped", [(["10.0.0.5", "*.com"], 2), ([], 0)]
+    )
+    def test_a_configured_override_with_no_valid_host_fails_the_install(
+        self, settings, configured, dropped
     ):
-        settings.ALK_HOSTED_PACKAGE_EGRESS_DOMAINS = ["10.0.0.5", "*.com"]
-        own = {"api.example.test"}
+        settings.ALK_HOSTED_PACKAGE_EGRESS_DOMAINS = configured
 
-        with capture_logs() as logs:
-            merged = gateway_module._with_package_install_egress(own, max_domains=1)
+        with capture_logs() as logs, pytest.raises(HostedHarnessError) as raised:
+            gateway_module._with_package_install_egress(
+                {"api.example.test"}, max_domains=5
+            )
 
-        assert merged == own
+        assert raised.value.code == "agent_install_egress"
         (entry,) = [
             one for one in logs if one["event"] == "package_egress_override_empty"
         ]
-        assert entry["dropped"] == 2
+        assert entry["dropped"] == dropped
         assert "10.0.0.5" not in str(logs) and "*.com" not in str(logs)
-        assert not {"pypi.org", "files.pythonhosted.org"} & merged
 
-    def test_a_run_with_an_empty_override_launches_without_package_hosts(
-        self, user, workspace, storage, gateway, settings
+    @pytest.mark.parametrize("configured", [[], ["10.0.0.5"]])
+    def test_a_run_with_an_empty_override_fails_with_agent_install_egress(
+        self, user, workspace, storage, gateway, settings, configured
     ):
         settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
-        settings.ALK_HOSTED_PACKAGE_EGRESS_DOMAINS = ["10.0.0.5"]
+        settings.ALK_HOSTED_PACKAGE_EGRESS_DOMAINS = configured
         environment = _environment(user, workspace, "asm-hit-empty-override", storage)
         run = _run(environment)
-        # The run's own domains fit; the two default package hosts would not.
-        gateway.client.max_egress_domains = len(self._own_domains(run))
 
         attempt = _launch(gateway, run)
 
-        assert attempt.state == HostedHarnessAttempt.State.RUNNING
-        assert not attempt.terminal_failure
-        assert not {"pypi.org", "files.pythonhosted.org"} & set(
-            gateway.client.params.allowed_domains
-        )
+        assert attempt.terminal_failure["code"] == "agent_install_egress"
+        assert attempt.terminal_failure["stage"] == "validating_environment"
+        assert gateway.client.params is None
+        assert run.state == HostedHarnessJob.State.FAILED
 
     def _export_stubs(self, settings, monkeypatch):
         """A live export for the run: every producer it reads, recording its calls."""
         calls = {"hidden": [], "key": []}
-        settings.ALK_HOSTED_OBSERVABILITY_EXPORT_SNAPSHOTS = ["selected"]
-        settings.ALK_HOSTED_OBSERVABILITY_MEASURE_SNAPSHOTS = ["selected"]
+        # The launch resolves its snapshot to the client's runtime name.
+        snapshot = "alk-hosted-v1"
+        settings.ALK_HOSTED_OBSERVABILITY_EXPORT_SNAPSHOTS = [snapshot]
+        settings.ALK_HOSTED_OBSERVABILITY_MEASURE_SNAPSHOTS = [snapshot]
         monkeypatch.setenv("ALK_HOSTED_FI_BASE_URL", "https://collector.example.com")
         agent = SimpleNamespace(id="agent-1", workspace="w1")
         monkeypatch.setattr(
