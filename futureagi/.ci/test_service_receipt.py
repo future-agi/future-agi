@@ -323,6 +323,20 @@ class ReceiptTest(unittest.TestCase):
         self.assertLessEqual(receipt_module.CALL_SECONDS, 10)
         self.assertLess(receipt_module.BUDGET_SECONDS + 30, 120)
 
+    def test_services_env_limits_inspected_services_without_spurious_warnings(self):
+        # Metrics shards start test-db, test-redis, and test-clickhouse (no test-minio).
+        fake = FakeDocker(self, stopped=["test-minio"])
+        fake.env["SERVICES"] = "test-db test-redis test-clickhouse"
+        proc = fake.run()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("::warning", proc.stdout)
+        receipt = fake.receipt()
+        self.assertEqual(
+            set(receipt["services"]),
+            {"test-db", "test-redis", "test-clickhouse"},
+        )
+        self.assertNotIn("test-minio", receipt["services"])
+
 
 class WorkflowTest(unittest.TestCase):
     def setUp(self):
