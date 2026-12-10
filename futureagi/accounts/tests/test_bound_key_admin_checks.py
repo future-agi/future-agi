@@ -796,6 +796,98 @@ def test_removal_counts_the_targets_workspaces_after_locking_it():
     ).exists()
 
 
+def _in_both_workspaces(organization, key, other):
+    """A Member of the key's workspace and of the second workspace."""
+    member = add_user(organization, level=Level.MEMBER)
+    _grant(member, key.workspace, Level.WORKSPACE_MEMBER)
+    _grant(member, other, Level.WORKSPACE_MEMBER)
+    return member
+
+
+ADMIN_AND_OWNER = pytest.mark.parametrize(
+    "level", [Level.ADMIN, Level.OWNER], ids=["admin-key", "owner-key"]
+)
+
+
+def _level_setup(level):
+    """A user key of an organization Admin or Owner, bound to its workspace; a
+    second workspace with a Member who belongs only to it."""
+    organization = make_organization()
+    owner = add_user(organization, level=Level.OWNER)
+    caller = owner if level == Level.OWNER else add_user(organization, level=level)
+    key = make_key(organization, owner, key_type="user", user=caller)
+    other = Workspace.no_workspace_objects.create(
+        name="Second workspace",
+        organization=organization,
+        created_by=owner,
+        is_active=True,
+        is_default=False,
+    )
+    only_other = add_user(organization, level=Level.MEMBER)
+    _grant(only_other, other, Level.WORKSPACE_MEMBER)
+    return organization, key, only_other, other
+
+
+@ADMIN_AND_OWNER
+def test_organization_member_list_stays_in_the_keys_workspace(level):
+    organization, key, only_other, other = _level_setup(level)
+    shared = _in_both_workspaces(organization, key, other)
+    url = "/accounts/organization/members/"
+
+    bound = _key_client(key).get(url)
+    session = _session_client(key.user).get(url)
+
+    assert bound.status_code == status.HTTP_200_OK, bound.data
+    rows = {row["email"]: row for row in bound.data["result"]["results"]}
+    assert shared.email in rows
+    assert only_other.email not in rows
+    assert [w["workspace_id"] for w in rows[shared.email]["workspaces"]] == [
+        str(key.workspace_id)
+    ]
+    assert session.status_code == status.HTTP_200_OK, session.data
+    session_rows = {row["email"]: row for row in session.data["result"]["results"]}
+    assert {shared.email, only_other.email} <= set(session_rows)
+    assert len(session_rows[shared.email]["workspaces"]) == 2
+
+
+def test_team_list_stays_in_the_keys_workspace():
+    organization, key, only_other, other, _ = _owner_setup()
+    shared = _in_both_workspaces(organization, key, other)
+    url = "/accounts/team/users/"
+
+    bound = _key_client(key).get(url)
+    named = _key_client(key).get(url, {"workspace_id": str(other.id)})
+    session = _session_client(key.user).get(url)
+
+    assert bound.status_code == status.HTTP_200_OK, bound.data
+    emails = {row["email"] for row in bound.data["result"]["results"]}
+    assert shared.email in emails
+    assert only_other.email not in emails
+    _refused(named)
+    assert only_other.email not in str(named.data)
+    assert session.status_code == status.HTTP_200_OK, session.data
+    session_emails = {row["email"] for row in session.data["result"]["results"]}
+    assert {shared.email, only_other.email} <= session_emails
+
+
+@ADMIN_AND_OWNER
+def test_workspace_members_view_stays_in_the_keys_workspace(level):
+    _, key, only_other, other = _level_setup(level)
+    client = _key_client(key)
+
+    own = client.get(f"/accounts/workspaces/{key.workspace_id}/members/")
+    elsewhere = client.get(f"/accounts/workspaces/{other.id}/members/")
+    session = _session_client(key.user).get(f"/accounts/workspaces/{other.id}/members/")
+
+    assert own.status_code == status.HTTP_200_OK, own.data
+    assert own.data["result"]["workspace"]["id"] == str(key.workspace_id)
+    _refused(elsewhere)
+    assert only_other.email not in str(elsewhere.data)
+    assert session.status_code == status.HTTP_200_OK, session.data
+    session_emails = {row["email"] for row in session.data["result"]["members"]}
+    assert only_other.email in session_emails
+
+
 def test_workspace_admin_key_reads_its_workspace_and_changes_nothing():
     organization = make_organization()
     owner = add_user(organization, level=Level.OWNER)

@@ -2101,6 +2101,10 @@ class ManageTeamView(APIView):
         workspace_id = request.query_params.get("workspace_id")
         if bound_key_names_other_workspace(request, workspace_id):
             return self._gm.forbidden_response(BOUND_KEY_OTHER_WORKSPACE)
+        bound_key = _is_workspace_bound_key(request)
+        if bound_key and not workspace_id:
+            # A bound key reads its own workspace when it names none.
+            workspace_id = str(request.org_api_key.workspace_id)
         workspace = None
         if workspace_id:
             try:
@@ -2134,6 +2138,18 @@ class ManageTeamView(APIView):
             Q(organization=organization) | Q(invited_organizations=organization),
             is_active=is_active,
         )
+        if bound_key and workspace is not None:
+            # Members of the key's workspace, and the organization Admins who
+            # have access to it.
+            in_workspace = WorkspaceMembership.no_workspace_objects.filter(
+                workspace=workspace, is_active=True
+            ).values("user_id")
+            org_admins = OrganizationMembership.no_workspace_objects.filter(
+                org_admin_q(), organization=organization, is_active=True
+            ).values("user_id")
+            team_members_qs = team_members_qs.filter(
+                Q(id__in=in_workspace) | Q(id__in=org_admins)
+            )
         if search_query:
             team_members_qs = team_members_qs.filter(
                 Q(name__icontains=search_query) | Q(email__icontains=search_query)

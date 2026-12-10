@@ -8,6 +8,7 @@ Old endpoints remain untouched until Phase 4 cutover.
 import structlog
 from django.conf import settings
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.db.models.functions import Lower
 from django.utils import timezone
 from rest_framework.permissions import IsAuthenticated
@@ -15,7 +16,7 @@ from rest_framework.views import APIView
 
 from accounts.authentication import MemberWorkspaceAuthentication
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
-from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.organization_membership import OrganizationMembership, org_admin_q
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.permissions import (
@@ -65,6 +66,7 @@ from tfc.permissions.rbac import (
     CanManageTargetUser,
     IsOrganizationAdmin,
     IsOrganizationAdminOrWorkspaceAdmin,
+    _is_workspace_bound_key,
     bound_key_names_other_workspace,
 )
 from tfc.permissions.utils import (
@@ -758,7 +760,8 @@ class MemberListAPIView(APIView):
     Status is derived at query time (Active / Pending / Expired).
     """
 
-    permission_classes = [IsAuthenticated, IsOrganizationAdmin]
+    authentication_classes = [MemberWorkspaceAuthentication]
+    permission_classes = [IsAuthenticated, MemberWorkspaceScope, IsOrganizationAdmin]
 
     @validated_request(
         query_serializer=MemberListRequestSerializer,
@@ -773,14 +776,28 @@ class MemberListAPIView(APIView):
         if not organization:
             return gm.bad_request(get_error_message("USER_NOT_IN_ORG"))
 
-        # Org-level member list always returns full workspace memberships;
+        # Org-level member list returns full workspace memberships;
         # workspace_id is NOT used here (it's only for workspace-scoped endpoints).
+        # A workspace-bound key sees only its own workspace's members and their
+        # memberships in that workspace.
+        own_workspace_id = (
+            str(request.org_api_key.workspace_id)
+            if _is_workspace_bound_key(request)
+            else None
+        )
 
         viewer_membership = get_org_membership(request.user)
         viewer_org_level = viewer_membership.level_or_legacy if viewer_membership else 0
 
         # Build pending/expired invites
         invites = self._get_invites(organization, viewer_org_level)
+        if own_workspace_id:
+            invites = [
+                inv
+                for inv in invites
+                if inv["org_level"] >= Level.ADMIN
+                or any(w["workspace_id"] == own_workspace_id for w in inv["workspaces"])
+            ]
 
         # Collect emails with pending invites so we can deduplicate
         invited_emails = {inv["email"] for inv in invites}
@@ -792,6 +809,7 @@ class MemberListAPIView(APIView):
             organization,
             workspace_id=None,
             exclude_emails=invited_emails,
+            limit_workspace_id=own_workspace_id,
         )
 
         # Combine into a single list
@@ -873,16 +891,32 @@ class MemberListAPIView(APIView):
             }
         )
 
-    def _get_members(self, organization, workspace_id=None, exclude_emails=None):
+    def _get_members(
+        self,
+        organization,
+        workspace_id=None,
+        exclude_emails=None,
+        limit_workspace_id=None,
+    ):
         """Return org members (active and deactivated) as dicts.
 
         Args:
             exclude_emails: set of emails to skip (e.g. those with pending invites
                             created by dual-write, to avoid duplicate rows).
+            limit_workspace_id: when set, only members of that workspace (and the
+                            organization Admins with access to it) are returned,
+                            with their memberships in that workspace only.
         """
         memberships = OrganizationMembership.objects.filter(
             organization=organization,
         ).select_related("user")
+        if limit_workspace_id:
+            in_workspace = WorkspaceMembership.no_workspace_objects.filter(
+                workspace_id=limit_workspace_id, is_active=True
+            ).values("user_id")
+            memberships = memberships.filter(
+                Q(user_id__in=in_workspace) | org_admin_q()
+            )
 
         if exclude_emails:
             memberships = memberships.exclude(user__email__in=exclude_emails)
@@ -896,6 +930,8 @@ class MemberListAPIView(APIView):
         ).select_related("workspace")
         if workspace_id:
             ws_qs = ws_qs.filter(workspace_id=workspace_id)
+        if limit_workspace_id:
+            ws_qs = ws_qs.filter(workspace_id=limit_workspace_id)
         # Build lookup: user_id -> list of workspace memberships
         ws_by_user = {}
         for ws_mem in ws_qs:
@@ -962,6 +998,10 @@ class MemberListAPIView(APIView):
                     all_org_workspaces = Workspace.objects.filter(
                         organization=organization, is_active=True
                     )
+                    if limit_workspace_id:
+                        all_org_workspaces = all_org_workspaces.filter(
+                            pk=limit_workspace_id
+                        )
                     for ws in all_org_workspaces:
                         if str(ws.id) not in explicit_ws_ids:
                             workspaces_list.append(
@@ -1716,14 +1756,15 @@ class WorkspaceMemberRoleUpdateAPIView(APIView):
                 organization, target_user
             )
             list(
-                WorkspaceMembership.no_workspace_objects.select_for_update()
+                WorkspaceMembership.no_workspace_objects.select_for_update(
+                    of=("self",)
+                )
                 .filter(
                     user_id=user_id,
                     workspace__organization=organization,
                     is_active=True,
                 )
                 .order_by("pk")
-                .values_list("pk", flat=True)
             )
 
             # Cannot modify Org Admin+ workspace roles (they auto-have WS Admin)
@@ -1841,7 +1882,9 @@ class WorkspaceMemberRemoveAPIView(APIView):
                 organization, target_user
             )
             active_rows = list(
-                WorkspaceMembership.no_workspace_objects.select_for_update()
+                WorkspaceMembership.no_workspace_objects.select_for_update(
+                    of=("self",)
+                )
                 .filter(
                     user_id=user_id,
                     workspace__organization=organization,
