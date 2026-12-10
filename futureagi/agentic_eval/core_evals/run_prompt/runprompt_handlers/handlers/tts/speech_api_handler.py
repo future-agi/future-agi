@@ -184,7 +184,7 @@ class SpeechAPIHandler(BaseModelHandler):
                 metadata=value_info.get("metadata", {}),
             )
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the failure becomes this run's response
             # Check if we should fallback to completion endpoint
             if self._should_fallback_to_completion(e):
                 self.logger.warning(
@@ -270,7 +270,7 @@ class SpeechAPIHandler(BaseModelHandler):
                 metadata=value_info.get("metadata", {}),
             )
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the failure becomes this run's response
             # Check if we should fallback to completion endpoint
             if self._should_fallback_to_completion(e):
                 self.logger.warning(

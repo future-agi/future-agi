@@ -141,7 +141,7 @@ class StandardSTTHandler(BaseModelHandler):
                 metadata=value_info.get("metadata", {}),
             )
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the failure becomes this run's response
             # Expected user misconfiguration (text-only input to an STT eval)
             # is handled gracefully as a failed HandlerResponse; downgrade only
             # that case to warning so real STT failures stay as errors.
@@ -195,7 +195,7 @@ class StandardSTTHandler(BaseModelHandler):
                 metadata=value_info.get("metadata", {}),
             )
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the failure becomes this run's response
             # Expected user misconfiguration (text-only input to an STT eval)
             # is handled gracefully as a failed HandlerResponse; downgrade only
             # that case to warning so real STT failures stay as errors.
@@ -295,7 +295,7 @@ class CustomSTTHandler(BaseModelHandler):
                 metadata=value_info.get("metadata", {}),
             )
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the failure becomes this run's response
             # Expected user misconfiguration (text-only input to an STT eval)
             # is handled gracefully as a failed HandlerResponse; downgrade only
             # that case to warning so real STT failures stay as errors.
@@ -359,7 +359,7 @@ class CustomSTTHandler(BaseModelHandler):
                 metadata=value_info.get("metadata", {}),
             )
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the failure becomes this run's response
             # Expected user misconfiguration (text-only input to an STT eval)
             # is handled gracefully as a failed HandlerResponse; downgrade only
             # that case to warning so real STT failures stay as errors.
