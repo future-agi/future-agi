@@ -253,6 +253,32 @@ def test_system_key_with_an_unusable_stored_workspace_uses_a_usable_one(
 
 
 @each_path
+def test_system_key_default_never_selects_a_stored_workspace_without_a_grant(
+    authenticate,
+):
+    organization = make_organization()
+    member = add_user(organization, level=Level.MEMBER)
+    key = make_key(organization, member, key_type="system")
+    stored = key.workspace
+    Workspace.no_workspace_objects.filter(pk=stored.pk).update(is_default=False)
+    default = Workspace.no_workspace_objects.create(
+        name="Organization default",
+        organization=organization,
+        created_by=member,
+        is_active=True,
+        is_default=True,
+    )
+
+    authenticated, _ = authenticate(key)
+
+    assert authenticated == member
+    assert get_current_workspace() == default
+    assert not WorkspaceMembership.all_objects.filter(
+        user=member, workspace=stored
+    ).exists()
+
+
+@each_path
 def test_system_key_cannot_reach_a_workspace_its_user_has_no_grant_in(authenticate):
     organization = make_organization()
     member = add_user(organization, level=Level.MEMBER)

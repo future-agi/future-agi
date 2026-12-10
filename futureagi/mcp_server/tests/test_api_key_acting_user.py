@@ -4,7 +4,7 @@ import pytest
 
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey
-from accounts.models.workspace import Workspace
+from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.services.workspace_membership import create_workspace_membership
 from accounts.tests._api_key_tenant import (
     SYSTEM_KEY_CASES,
@@ -163,6 +163,39 @@ def test_system_key_with_an_unusable_stored_workspace_uses_a_usable_one(named):
 
     assert context is not None
     assert context.workspace == usable
+
+
+@pytest.mark.parametrize("own_grant", [False, True], ids=["no-grant", "own-grant"])
+def test_system_key_default_never_selects_a_stored_workspace_without_a_grant(
+    own_grant,
+):
+    org = make_organization()
+    member = add_user(org, level=Level.MEMBER)
+    key = make_key(org, member, key_type="system")
+    stored = key.workspace
+    Workspace.no_workspace_objects.filter(pk=stored.pk).update(is_default=False)
+    own = Workspace.no_workspace_objects.create(
+        name="Member workspace",
+        organization=org,
+        created_by=member,
+        is_active=True,
+        is_default=True,
+    )
+    if own_grant:
+        _grant(member, own)
+
+    if own_grant:
+        context = _authenticate(key)
+        assert context is not None
+        assert context.workspace == own
+    else:
+        with pytest.raises(mcp_app.WorkspaceDenied):
+            _authenticate(key)
+        assert mcp_app._current_context() is None
+
+    assert not WorkspaceMembership.all_objects.filter(
+        user=member, workspace=stored
+    ).exists()
 
 
 def test_system_key_cannot_reach_a_workspace_its_user_has_no_grant_in():
