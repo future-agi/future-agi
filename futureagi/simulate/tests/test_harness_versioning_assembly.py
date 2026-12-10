@@ -974,15 +974,18 @@ class TestTodaysPath:
         }
         assert uploads["/work/authoring.tar.gz"] == storage.objects[default_pair]
         assert run.payload["metadata"]["authoring_object_key"] == default_pair
-        assert set(gateway.client.params.allowed_domains) == set(
-            gateway_module._resolved_egress_domains(
+        # A simulation-only code run also reaches the package indexes it installs from.
+        assert set(gateway.client.params.allowed_domains) == {
+            *gateway_module._resolved_egress_domains(
                 run.payload,
                 {},
                 {"AGENTCC_BASE_URL": "https://gateway.example.test"},
                 "platform.example.com",
                 browser_sites=(),
-            )
-        )
+            ),
+            "pypi.org",
+            "files.pythonhosted.org",
+        }
 
 
 class TestLaunchFailure:
@@ -1366,6 +1369,279 @@ class TestLaunchMiss:
         assert gateway.client.params is None
         assert run.state == HostedHarnessJob.State.FAILED
         assert run.failure["code"] == "bundle_cache_miss_egress"
+
+    def test_a_cache_hit_run_reaches_the_package_indexes_but_not_the_source_hosts(
+        self, user, workspace, storage, gateway, settings
+    ):
+        settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+        environment = _environment(user, workspace, "asm-hit-install", storage)
+        run = _run(environment)
+        assert run.payload["source"]["kind"] == "github"
+        assert run.payload["metadata"]["simulation_only"] is True
+
+        _launch(gateway, run)
+
+        assert run.payload["metadata"]["assembly"]["outcome"] == "hit"
+        dispatched = json.loads(gateway.client.sandbox.fs.uploads["/work/job.json"])
+        packages = {"pypi.org", "files.pythonhosted.org"}
+        sources = {
+            "github.com",
+            "codeload.github.com",
+            "api.github.com",
+            "objects.githubusercontent.com",
+            "raw.githubusercontent.com",
+        }
+        assert packages <= set(gateway.client.params.allowed_domains)
+        assert packages <= set(dispatched["metadata"]["egress_allowed_hosts"])
+        assert not sources & set(gateway.client.params.allowed_domains)
+        assert not sources & set(dispatched["metadata"]["egress_allowed_hosts"])
+
+    def test_a_cache_miss_run_keeps_the_authoring_hosts(
+        self, user, workspace, storage, gateway, settings
+    ):
+        settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+        settings.HARNESS_BUNDLE_CERTIFY_ENABLED = True
+        environment = _environment(user, workspace, "asm-miss-install", storage)
+        _uncache(environment)
+        run = _off_defaults(_run(environment))
+
+        _launch(gateway, run)
+
+        assert run.payload["metadata"]["assembly"]["outcome"] == "miss"
+        assert {"github.com", "pypi.org", "files.pythonhosted.org"} <= set(
+            gateway.client.params.allowed_domains
+        )
+
+    def test_too_many_egress_domains_for_the_package_install_fail_the_run(
+        self, user, workspace, storage, gateway, settings
+    ):
+        settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+        environment = _environment(user, workspace, "asm-hit-install-cap", storage)
+        run = _run(environment)
+        own = gateway_module._resolved_egress_domains(
+            run.payload,
+            {},
+            {"AGENTCC_BASE_URL": "https://gateway.example.test"},
+            "platform.example.com",
+            browser_sites=(),
+        )
+        # The run's own domains fit; adding the two package hosts does not.
+        gateway.client.max_egress_domains = len(own) + 1
+
+        attempt = _launch(gateway, run)
+
+        assert attempt.terminal_failure["code"] == "agent_install_egress"
+        assert attempt.terminal_failure["stage"] == "validating_environment"
+        assert attempt.terminal_failure["domain"] == "environment"
+        assert gateway.client.params is None
+        assert run.state == HostedHarnessJob.State.FAILED
+        assert run.failure["code"] == "agent_install_egress"
+
+    @staticmethod
+    def _own_domains(run):
+        return gateway_module._resolved_egress_domains(
+            run.payload,
+            {},
+            {"AGENTCC_BASE_URL": "https://gateway.example.test"},
+            "platform.example.com",
+            browser_sites=(),
+        )
+
+    def test_a_trainer_policy_run_gains_the_package_hosts_and_keeps_models_closed(
+        self, user, workspace, storage, gateway, settings, monkeypatch
+    ):
+        settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+        environment = _environment(user, workspace, "asm-hit-policy", storage)
+        run = _run(environment)
+        payload = dict(run.payload)
+        payload["agent"] = {
+            **payload["agent"],
+            "secret_refs": {
+                "OPENAI_API_KEY": {
+                    "manager": "platform-vault",
+                    "key": "vault-openai",
+                    "purpose": "target_provider",
+                }
+            },
+        }
+        HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(payload=payload)
+        run.refresh_from_db()
+        monkeypatch.setattr(
+            "simulate.services.hosted_harness_gateway.PlatformSecretResolver.resolve",
+            lambda _self, _job: {"OPENAI_API_KEY": "sk-test"},
+        )
+        monkeypatch.setattr(
+            "simulate.services.rl_runs.policy_launch",
+            lambda _job: ("https://trainer.example.test/v1", "trainer-key", "header"),
+        )
+        monkeypatch.setattr(
+            "simulate.services.rl_runs.policy_model", lambda _job: "policy-model"
+        )
+
+        _launch(gateway, run)
+
+        domains = set(gateway.client.params.allowed_domains)
+        assert {"pypi.org", "files.pythonhosted.org"} <= domains
+        assert "trainer.example.test" in domains
+        assert "api.openai.com" not in domains
+
+    def test_the_package_index_setting_replaces_the_default_hosts(
+        self, user, workspace, storage, gateway, settings
+    ):
+        settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+        settings.ALK_HOSTED_PACKAGE_EGRESS_DOMAINS = ["pkgs.example-mirror.test"]
+        environment = _environment(user, workspace, "asm-hit-mirror", storage)
+        run = _run(environment)
+
+        _launch(gateway, run)
+
+        dispatched = json.loads(gateway.client.sandbox.fs.uploads["/work/job.json"])
+        for reached in (
+            set(gateway.client.params.allowed_domains),
+            set(dispatched["metadata"]["egress_allowed_hosts"]),
+        ):
+            assert "pkgs.example-mirror.test" in reached
+            assert not {"pypi.org", "files.pythonhosted.org"} & reached
+
+    @pytest.mark.parametrize(
+        "configured, expected",
+        [
+            (None, ["pypi.org", "files.pythonhosted.org"]),
+            ("pkgs.example-mirror.test", ["pypi.org", "files.pythonhosted.org"]),
+            (42, ["pypi.org", "files.pythonhosted.org"]),
+            ([], ["pypi.org", "files.pythonhosted.org"]),
+            (["*.com"], ["pypi.org", "files.pythonhosted.org"]),
+            (["*"], ["pypi.org", "files.pythonhosted.org"]),
+            (["pkgs.*.test"], ["pypi.org", "files.pythonhosted.org"]),
+            (["10.0.0.5"], ["pypi.org", "files.pythonhosted.org"]),
+            (["127.0.0.1", 7, ""], ["pypi.org", "files.pythonhosted.org"]),
+            (["Pkgs.Example-Mirror.test."], ["pkgs.example-mirror.test"]),
+            (
+                ("a.example-mirror.test", "a.example-mirror.test", "b.example.test"),
+                ["a.example-mirror.test", "b.example.test"],
+            ),
+            (
+                ["*.com", "pkgs.example-mirror.test", "10.0.0.5"],
+                ["pkgs.example-mirror.test"],
+            ),
+        ],
+    )
+    def test_the_package_index_setting_keeps_only_public_concrete_hosts(
+        self, settings, configured, expected
+    ):
+        # None leaves the setting undefined, as a deployment that does not set it.
+        if configured is not None:
+            settings.ALK_HOSTED_PACKAGE_EGRESS_DOMAINS = configured
+
+        assert gateway_module._package_install_egress_domains() == expected
+
+    def test_a_dropped_package_index_entry_is_counted_and_never_named(self, settings):
+        settings.ALK_HOSTED_PACKAGE_EGRESS_DOMAINS = [
+            "*.com",
+            "10.0.0.5",
+            "pkgs.example-mirror.test",
+        ]
+
+        with capture_logs() as logs:
+            hosts = gateway_module._package_install_egress_domains()
+
+        assert hosts == ["pkgs.example-mirror.test"]
+        (entry,) = [
+            one
+            for one in logs
+            if one["event"] == "package_egress_override_entries_dropped"
+        ]
+        assert entry["dropped"] == 2
+        assert "10.0.0.5" not in str(logs) and "*.com" not in str(logs)
+
+    def test_a_code_agent_release_run_keeps_the_authoring_hosts_not_the_index_setting(
+        self, user, workspace, storage, gateway, settings, monkeypatch
+    ):
+        from simulate.services import harness_releases
+
+        settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+        settings.ALK_HOSTED_PACKAGE_EGRESS_DOMAINS = ["pkgs.example-mirror.test"]
+        environment = _environment(user, workspace, "asm-release-code", storage)
+        run = _run(environment)
+        payload = dict(run.payload)
+        payload["metadata"] = {
+            **payload["metadata"],
+            "code_agent": {"runtime": {"language": "python"}},
+        }
+        HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(payload=payload)
+        run.refresh_from_db()
+        assert run.payload["source"]["kind"] == "github"
+        assert run.payload["metadata"]["simulation_only"] is True
+        frozen = ("frozen-image", "sha256:" + "f" * 64)
+        monkeypatch.setattr(
+            "simulate.services.harness_capacity.configured_capacity",
+            lambda _payload: SandboxCapacity("frozen", 2, 4096, 10, 1, *frozen),
+        )
+        monkeypatch.setattr(
+            harness_releases,
+            "release_launch_for",
+            lambda _job: harness_releases.ReleaseLaunch(
+                uploads=(),
+                prepare_command="true",
+                bundle_command="true",
+                simulator={"llm": {"provider": "vertex", "model": "m"}},
+                runtime={"image_name": frozen[0], "image_digest": frozen[1]},
+            ),
+        )
+        monkeypatch.setattr(gateway_module, "_platform_simulator_material", lambda: {})
+
+        _launch(gateway, run)
+
+        domains = set(gateway.client.params.allowed_domains)
+        assert {"github.com", "pypi.org", "files.pythonhosted.org"} <= domains
+        assert "pkgs.example-mirror.test" not in domains
+
+    def test_an_unrestricted_provider_takes_no_package_hosts_and_no_cap(
+        self, user, workspace, storage, gateway, settings
+    ):
+        settings.ALK_HOSTED_EGRESS_UNRESTRICTED = True
+        environment = _environment(user, workspace, "asm-hit-unrestricted", storage)
+        run = _run(environment)
+        # The run's own domains fit; adding the two package hosts would not.
+        gateway.client.max_egress_domains = len(self._own_domains(run)) + 1
+
+        attempt = _launch(gateway, run)
+
+        assert attempt.state == HostedHarnessAttempt.State.RUNNING
+        assert not attempt.terminal_failure
+        assert run.state != HostedHarnessJob.State.FAILED
+        assert gateway.client.params.unrestricted_egress is True
+        assert not {"pypi.org", "files.pythonhosted.org"} & set(
+            gateway.client.params.allowed_domains
+        )
+
+    def test_the_package_hosts_are_in_the_list_before_the_export_is_planned(
+        self, user, workspace, storage, gateway, settings, monkeypatch
+    ):
+        settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+        environment = _environment(user, workspace, "asm-hit-export", storage)
+        run = _run(environment)
+        # The run's domains plus the two package hosts fit the cap exactly.
+        gateway.client.max_egress_domains = len(self._own_domains(run)) + 2
+        planned = []
+        original = gateway_module._plan_observability_export
+
+        def spy(job, payload, **kwargs):
+            planned.append(set(kwargs["allowed_domains"]))
+            return original(job, payload, **kwargs)
+
+        monkeypatch.setattr(gateway_module, "_plan_observability_export", spy)
+
+        attempt = _launch(gateway, run)
+
+        assert attempt.state == HostedHarnessAttempt.State.RUNNING
+        assert run.state != HostedHarnessJob.State.FAILED
+        (seen,) = planned
+        assert {"pypi.org", "files.pythonhosted.org"} <= seen
+        assert len(seen) == gateway.client.max_egress_domains
+        assert {"pypi.org", "files.pythonhosted.org"} <= set(
+            gateway.client.params.allowed_domains
+        )
 
 
 class TestOverlay:
