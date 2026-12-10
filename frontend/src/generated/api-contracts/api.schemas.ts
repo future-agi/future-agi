@@ -43115,7 +43115,6 @@ export interface RlUiHeldOutSummaryApi {
   pass_rate: number;
   ci95: number[];
   coverage_too_low: boolean;
-  change_vs_previous: number;
 }
 
 export interface RlUiRunRowApi {
@@ -43138,7 +43137,6 @@ export interface RlUiRunRowApi {
   not_scored: number;
   training_pass_rate: number;
   trend: number[];
-  change_vs_previous: number;
   /** @minLength 1 */
   credits: string;
   credits_partial: boolean;
@@ -43156,7 +43154,6 @@ export interface RlUiRunListApi {
 
 export interface RlUiRunTilesApi {
   training_pass_rate: number;
-  change_vs_previous: number;
   attempts: number;
   not_scored: number;
   /** @minLength 1 */

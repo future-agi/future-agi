@@ -103207,7 +103207,6 @@ export const SimulateApiRlUiReadyRunsListResponse = zod.object({
       not_scored: zod.number(),
       training_pass_rate: zod.number(),
       trend: zod.array(zod.number()),
-      change_vs_previous: zod.number(),
       credits: zod.string().min(1),
       credits_partial: zod.boolean(),
       held_out: zod.object({
@@ -103217,7 +103216,6 @@ export const SimulateApiRlUiReadyRunsListResponse = zod.object({
         pass_rate: zod.number(),
         ci95: zod.array(zod.number()),
         coverage_too_low: zod.boolean(),
-        change_vs_previous: zod.number(),
       }),
       started_at: zod.string().datetime({ offset: true }),
       ended_at: zod.string().datetime({ offset: true }),
@@ -103238,7 +103236,6 @@ export const SimulateApiRlUiReadyRunsReadResponse = zod.object({
   state: zod.string().min(1),
   tiles: zod.object({
     training_pass_rate: zod.number(),
-    change_vs_previous: zod.number(),
     attempts: zod.number(),
     not_scored: zod.number(),
     credits: zod.string().min(1),
@@ -103463,7 +103460,6 @@ export const SimulateApiRlUiRunsListResponse = zod.object({
       not_scored: zod.number(),
       training_pass_rate: zod.number(),
       trend: zod.array(zod.number()),
-      change_vs_previous: zod.number(),
       credits: zod.string().min(1),
       credits_partial: zod.boolean(),
       held_out: zod.object({
@@ -103473,7 +103469,6 @@ export const SimulateApiRlUiRunsListResponse = zod.object({
         pass_rate: zod.number(),
         ci95: zod.array(zod.number()),
         coverage_too_low: zod.boolean(),
-        change_vs_previous: zod.number(),
       }),
       started_at: zod.string().datetime({ offset: true }),
       ended_at: zod.string().datetime({ offset: true }),
@@ -103494,7 +103489,6 @@ export const SimulateApiRlUiRunsReadResponse = zod.object({
   state: zod.string().min(1),
   tiles: zod.object({
     training_pass_rate: zod.number(),
-    change_vs_previous: zod.number(),
     attempts: zod.number(),
     not_scored: zod.number(),
     credits: zod.string().min(1),

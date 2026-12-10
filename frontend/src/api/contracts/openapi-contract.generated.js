@@ -159294,7 +159294,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
     RlUiRunTiles: {
       required: [
         "training_pass_rate",
-        "change_vs_previous",
         "attempts",
         "not_scored",
         "credits",
@@ -159304,11 +159303,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
       properties: {
         training_pass_rate: {
           title: "Training pass rate",
-          type: "number",
-          "x-nullable": true,
-        },
-        change_vs_previous: {
-          title: "Change vs previous",
           type: "number",
           "x-nullable": true,
         },
@@ -159347,7 +159341,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "not_scored",
         "training_pass_rate",
         "trend",
-        "change_vs_previous",
         "credits",
         "credits_partial",
         "held_out",
@@ -159417,11 +159410,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             type: "number",
           },
-        },
-        change_vs_previous: {
-          title: "Change vs previous",
-          type: "number",
-          "x-nullable": true,
         },
         credits: {
           title: "Credits",
@@ -191032,7 +191020,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "pass_rate",
         "ci95",
         "coverage_too_low",
-        "change_vs_previous",
       ],
       type: "object",
       properties: {
@@ -191066,11 +191053,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         coverage_too_low: {
           title: "Coverage too low",
           type: "boolean",
-        },
-        change_vs_previous: {
-          title: "Change vs previous",
-          type: "number",
-          "x-nullable": true,
         },
       },
       "x-nullable": true,
