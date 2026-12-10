@@ -32,6 +32,7 @@ class _NamedFieldFormatter(string.Formatter):
         for _, field, spec, conversion in self.parse(template):
             if field is None:
                 continue
+            spec = spec or ""
             first, rest = formatter_field_name_split(field)
             if not isinstance(first, str) or not first or first.startswith("_"):
                 raise TemplateFieldNotAllowed()
