@@ -515,14 +515,22 @@ def _active_config(organization):
     )
 
 
-def _assert_settings_kept_and_checks_replaced(organization):
+def _pushed_guardrails(client, organization):
+    push = client.return_value.set_org_config
+    push.assert_called_once()
+    org_id, payload = push.call_args.args
+    assert org_id == str(organization.id)
+    return payload["guardrails"]
+
+
+def _assert_settings_kept_and_checks_replaced(organization, client):
     config = _active_config(organization)
     guardrails = config.guardrails
     assert {key: guardrails[key] for key in PIPELINE_SETTINGS} == PIPELINE_SETTINGS
     assert isinstance(guardrails["checks"], list)
     assert [check["name"] for check in guardrails["checks"]] == ["pii-detector"]
     assert "rules" not in guardrails
-    wire = _build_payload(str(organization.id), config)["guardrails"]
+    wire = _pushed_guardrails(client, organization)
     _assert_canonical(wire, True, "sequential")
     assert wire["timeout_ms"] == 1500
     assert set(wire["checks"]) == {"pii-detection"}
@@ -530,8 +538,8 @@ def _assert_settings_kept_and_checks_replaced(organization):
 
 @pytest.mark.integration
 @pytest.mark.api
-@patch("agentcc.views.guardrail_policy.push_org_config", return_value=True)
-def test_global_policy_save_keeps_pipeline_settings(push, auth_client, user):
+@patch("agentcc.services.config_push.get_gateway_client")
+def test_global_policy_save_keeps_pipeline_settings(client, auth_client, user):
     AgentccOrgConfig.no_workspace_objects.create(
         organization=user.organization,
         version=1,
@@ -549,14 +557,13 @@ def test_global_policy_save_keeps_pipeline_settings(push, auth_client, user):
         format="json",
     )
     assert response.status_code == 200, response.json()
-    push.assert_called_once()
-    _assert_settings_kept_and_checks_replaced(user.organization)
+    _assert_settings_kept_and_checks_replaced(user.organization, client)
 
 
 @pytest.mark.integration
 @pytest.mark.api
-@patch("agentcc.services.config_push.push_org_config", return_value=True)
-def test_manual_policy_sync_keeps_pipeline_settings(push, auth_client, user):
+@patch("agentcc.services.config_push.get_gateway_client")
+def test_manual_policy_sync_keeps_pipeline_settings(client, auth_client, user):
     AgentccOrgConfig.no_workspace_objects.create(
         organization=user.organization,
         version=1,
@@ -571,8 +578,29 @@ def test_manual_policy_sync_keeps_pipeline_settings(push, auth_client, user):
     response = auth_client.post("/agentcc/guardrail-policies/sync/")
     assert response.status_code == 200, response.json()
     assert response.json()["result"]["gateway_synced"] is True
-    push.assert_called_once()
-    _assert_settings_kept_and_checks_replaced(user.organization)
+    _assert_settings_kept_and_checks_replaced(user.organization, client)
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@patch("agentcc.services.config_push.get_gateway_client")
+def test_manual_sync_keeps_legacy_settings_with_empty_rules(client, auth_client, user):
+    settings = {"failOpen": True, "pipelineMode": "sequential"}
+    config = AgentccOrgConfig.no_workspace_objects.create(
+        organization=user.organization,
+        version=1,
+        is_active=True,
+        guardrails={**settings, "rules": [], "timeout_ms": ""},
+    )
+    response = auth_client.post("/agentcc/guardrail-policies/sync/")
+    assert response.status_code == 200, response.json()
+    assert response.json()["result"]["gateway_synced"] is True
+    config.refresh_from_db()
+    assert config.guardrails == {**settings, "checks": {}}
+    wire = _pushed_guardrails(client, user.organization)
+    _assert_canonical(wire, True, "sequential")
+    assert wire["checks"] == {}
+    assert "timeout_ms" not in wire
 
 
 @pytest.mark.integration

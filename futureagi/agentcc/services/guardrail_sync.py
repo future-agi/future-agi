@@ -28,6 +28,8 @@ def _with_synced_checks(saved, checks):
     """``checks`` plus the pipeline settings the saved section holds."""
     kept = saved if isinstance(saved, dict) else {}
     settings = {key: kept[key] for key in _PIPELINE_SETTING_KEYS if key in kept}
+    if settings.get("timeout_ms") == "":
+        del settings["timeout_ms"]
     return {**settings, "checks": checks}
 
 
