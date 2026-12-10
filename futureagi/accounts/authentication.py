@@ -646,7 +646,7 @@ class APIKeyAuthentication(BaseAuthentication):
             )
             can_write = can_write or bool(removes_own_queue_membership)
         elif workspace is None:
-            can_write = org_level >= Level.ADMIN
+            can_write = not is_write or org_level >= Level.ADMIN
         else:
             can_write = (
                 not is_write

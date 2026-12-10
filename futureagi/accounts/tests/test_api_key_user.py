@@ -4,7 +4,6 @@ import base64
 import time
 from concurrent.futures import ThreadPoolExecutor
 from queue import Queue
-from threading import Event
 from unittest.mock import MagicMock
 
 import pytest
@@ -281,26 +280,39 @@ def test_system_key_with_an_unusable_stored_workspace_uses_a_usable_one(
 
 
 @each_path
+@pytest.mark.parametrize("own_grant", [False, True], ids=["no-grant", "own-grant"])
 def test_system_key_default_never_selects_a_stored_workspace_without_a_grant(
-    authenticate,
+    authenticate, own_grant
 ):
     organization = make_organization()
     member = add_user(organization, level=Level.MEMBER)
     key = make_key(organization, member, key_type="system")
     stored = key.workspace
     Workspace.no_workspace_objects.filter(pk=stored.pk).update(is_default=False)
-    default = Workspace.no_workspace_objects.create(
-        name="Organization default",
+    own = Workspace.no_workspace_objects.create(
+        name="Member workspace",
         organization=organization,
         created_by=member,
         is_active=True,
         is_default=True,
     )
+    if own_grant:
+        create_workspace_membership(
+            workspace=own, user=member, role=Level.to_ws_role(Level.WORKSPACE_MEMBER)
+        )
 
-    authenticated, _ = authenticate(key)
+    if own_grant:
+        authenticated, _ = authenticate(key)
+        assert authenticated == member
+        assert get_current_workspace() == own
+    else:
+        # A member's seat is never created here: the request has no workspace.
+        with pytest.raises(PermissionDenied) as refusal:
+            authenticate(key)
+        assert refusal.value.get_codes() == NO_WORKSPACE_ACCESS_CODE
+        assert get_current_workspace() is None
+        assert not WorkspaceMembership.all_objects.filter(user=member).exists()
 
-    assert authenticated == member
-    assert get_current_workspace() == default
     assert not WorkspaceMembership.all_objects.filter(
         user=member, workspace=stored
     ).exists()
@@ -621,9 +633,9 @@ def test_key_uses_workspace_assigned_before_provisioning(authenticate):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_key_and_session_share_first_workspace_grant(monkeypatch):
+def test_key_and_session_share_first_workspace_grant():
     organization = make_organization()
-    user = add_user(organization, level=Level.MEMBER)
+    user = add_user(organization, level=Level.ADMIN)
     key = make_key(organization, user, key_type="user", user=user)
     default = key.workspace
     _unbind(key)
@@ -634,14 +646,13 @@ def test_key_and_session_share_first_workspace_grant(monkeypatch):
     token = generate_encrypted_message({"user_id": str(user.pk), "id": str(row.pk)})
     session = _request()
     session.META = {"HTTP_AUTHORIZATION": f"Bearer {token}"}
-    key_at_insert = Event()
-
-    def create_key_grant(**fields):
-        key_at_insert.set()
-        return create_workspace_membership(**fields)
+    worker_pid = Queue()
 
     def authenticate_key():
         try:
+            with connections["default"].cursor() as cursor:
+                cursor.execute("SELECT pg_backend_pid()")
+                worker_pid.put(cursor.fetchone()[0])
             return _header_auth(key)
         finally:
             clear_workspace_context()
@@ -649,20 +660,29 @@ def test_key_and_session_share_first_workspace_grant(monkeypatch):
 
     with ThreadPoolExecutor(max_workers=1) as pool:
         with transaction.atomic():
+            # The session holds the account lock while it seats the user.
             assert APIKeyAuthentication().authenticate(session) == (user, token)
             assert session.workspace == default
-            # Commit the session's grant once the key also needs to insert it.
-            monkeypatch.setattr(
-                "accounts.authentication.create_workspace_membership", create_key_grant
-            )
             result = pool.submit(authenticate_key)
-            assert key_at_insert.wait(timeout=10)
+            pid = worker_pid.get(timeout=10)
+            deadline = time.monotonic() + 10
+            with connections["default"].cursor() as cursor:
+                while time.monotonic() < deadline:
+                    cursor.execute(
+                        "SELECT pg_backend_pid() = ANY(pg_blocking_pids(%s))", [pid]
+                    )
+                    if cursor.fetchone()[0]:
+                        break
+                    assert not result.done(), "key must wait for the session"
+                    time.sleep(0.05)
+                else:
+                    pytest.fail("key did not wait for the session's transaction")
         assert result.result(timeout=10) == (user, None)
 
     grant = WorkspaceMembership.all_objects.get(user=user, workspace=default)
     assert grant.is_active
     assert grant.organization_membership == membership
-    assert grant.level_or_legacy == Level.WORKSPACE_MEMBER
+    assert grant.level_or_legacy == Level.WORKSPACE_ADMIN
 
 
 @each_system_key_case
