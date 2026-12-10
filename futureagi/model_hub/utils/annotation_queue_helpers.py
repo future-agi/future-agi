@@ -1788,9 +1788,11 @@ class SourceRecordingGate:
         self._trace_rows: dict = {}
         self._deadline = None
         # The items this gate served without recordings, and those it decided
-        # to serve as they are, for their previews.
+        # to serve as they are, for their previews and eval values; and the
+        # recording URLs the content of each withheld item held.
         self._withheld_items: set = set()
         self._kept_items: set = set()
+        self._content_urls: dict = {}
 
     def preview(self, item, preview):
         """``preview``, the grid payload of ``item``, as served: as it is only
@@ -1812,6 +1814,28 @@ class SourceRecordingGate:
             return preview
         served = without_urls(preview)
         return served if isinstance(served, dict) else {}
+
+    def evals(self, item, values):
+        """``values``, the eval results an export serves beside ``item``'s
+        content (their explanations and errors quote what they read), as
+        served: as they are only where :meth:`serve` decided to serve the
+        item's span or trace content as it is; otherwise with no URL at all
+        and no recording of the content quoted, as the span detail serves the
+        eval metrics of a withheld span. Any other source type is served as
+        it is."""
+        from simulate.utils.recording_visibility import recording_urls_in, without_urls
+        from tracer.services.clickhouse.v2.query_builders.trace_detail import (
+            _without_quoted_recordings,
+        )
+
+        gated_types = (
+            QueueItemSourceType.OBSERVATION_SPAN.value,
+            QueueItemSourceType.TRACE.value,
+        )
+        if item.source_type not in gated_types or item.id in self._kept_items:
+            return values
+        urls = self._content_urls.get(item.id, frozenset()) | recording_urls_in(values)
+        return _without_quoted_recordings(without_urls(values), frozenset(urls))
 
     def listed_preview(self, item, preview, ch_cache=None):
         """``preview``, the grid payload of ``item`` as a list serves it, which
@@ -1901,6 +1925,7 @@ class SourceRecordingGate:
 
         wanted: dict = {}
         row_keys: set = set()
+        page: list = []
         try:
             for item in items or ():
                 if item.source_type == QueueItemSourceType.OBSERVATION_SPAN.value:
@@ -1913,6 +1938,7 @@ class SourceRecordingGate:
                     continue
                 content = chspan_to_annotation_source_dict(source)
                 gated = self._with_resource_marks(content)[0]
+                page.append((item, gated))
                 trace_id, project_id = gated.get("trace_id"), gated.get("project_id")
                 key = (str(project_id), str(trace_id))
                 if trace_id and project_id:
@@ -1928,29 +1954,95 @@ class SourceRecordingGate:
                 ):
                     wanted[key] = trace_evidence_key(project_id, trace_id)
             self._prime_trace_rows(row_keys)
-            if not wanted:
-                return
-            evidence = read_trace_evidence(
-                list(wanted.values()),
-                execute=evidence_execute,
-                deadline=self._read_deadline(),
+            evidence = (
+                read_trace_evidence(
+                    list(wanted.values()),
+                    execute=evidence_execute,
+                    deadline=self._read_deadline(),
+                )
+                if wanted
+                else None
             )
         except (RecordingLookupUnavailable, TraceEvidenceUnavailable) as exc:
             logger.warning(
                 "source_recordings_prime_failed", error_type=type(exc).__name__
             )
             return
-        for key, evidence_key in wanted.items():
-            if evidence.strict.get(evidence_key) == STRICT_PAGE_BUDGET:
-                # Set aside only for the size of the whole read, not its own:
-                # the item's own read decides it.
+        if evidence is not None:
+            for key, evidence_key in wanted.items():
+                if evidence.strict.get(evidence_key) == STRICT_PAGE_BUDGET:
+                    # Set aside only for the size of the whole read, not its
+                    # own: the item's own read decides it.
+                    continue
+                if evidence_key in evidence.strict:
+                    self._evidence[key] = TraceSpanEvidence(strict=True)
+                elif evidence_key in evidence.elements:
+                    self._evidence[key] = TraceSpanEvidence(
+                        elements=tuple(evidence.elements[evidence_key])
+                    )
+        self._prime_lookups(page)
+
+    def _prime_lookups(self, page):
+        """Ask the calls, provider call ids and runs that the spans of
+        ``page`` (``(item, gated content)`` pairs), their traces' evidence
+        and their trace rows name, once for the page in each organization, so
+        each item's own gate finds them in the shared memo rather than asking
+        per item. A lookup that fails primes nothing more: each item then
+        asks its own, which raises or withholds as :meth:`serve` says."""
+        from tracer.services.simulation_recordings import (
+            PageRecordingGate,
+            RecordingLookupUnavailable,
+        )
+
+        groups: dict = {}
+        for item, gated in page:
+            group = groups.setdefault(
+                getattr(item, "organization_id", None),
+                {
+                    "organization": self._organization(item),
+                    "attributes": [],
+                    "metadata": [],
+                    "providers": [],
+                    "evidence": {},
+                    "traces": set(),
+                },
+            )
+            group["attributes"].append(gated.get("span_attributes"))
+            group["metadata"].append(gated.get("metadata"))
+            group["providers"].append(gated.get("provider_call_id"))
+            key = (str(gated.get("project_id")), str(gated.get("trace_id")))
+            if key in group["traces"]:
                 continue
-            if evidence_key in evidence.strict:
-                self._evidence[key] = TraceSpanEvidence(strict=True)
-            elif evidence_key in evidence.elements:
-                self._evidence[key] = TraceSpanEvidence(
-                    elements=tuple(evidence.elements[evidence_key])
+            group["traces"].add(key)
+            trace = self._evidence.get(key)
+            if trace is not None and not trace.strict:
+                group["evidence"].update(dict.fromkeys(trace.elements))
+            trace_metadata = self._trace_rows.get(key)
+            if trace_metadata is not None:
+                # One more row with no attributes, as the span gate adds it.
+                group["attributes"].append({})
+                group["metadata"].append(trace_metadata)
+        for group in groups.values():
+            if group["organization"] is None:
+                # Nothing is looked up for an unknown organization.
+                continue
+            try:
+                gate = PageRecordingGate(
+                    group["organization"],
+                    group["attributes"],
+                    provider_call_ids=group["providers"],
+                    span_metadata=group["metadata"],
+                    span_evidence=tuple(group["evidence"]),
+                    memo=self._memo,
                 )
+                if gate.withholds_any:
+                    # The withheld calls' own recording URLs, read once too.
+                    gate.call_urls()
+            except RecordingLookupUnavailable as exc:
+                logger.warning(
+                    "source_recordings_prime_failed", error_type=type(exc).__name__
+                )
+                return
 
     def _prime_trace_rows(self, keys):
         """The metadata of the Postgres trace row of every ``(project_id,
@@ -2084,7 +2176,11 @@ class SourceRecordingGate:
             span_for_run,
             without_span_recordings,
         )
-        from simulate.utils.recording_visibility import EVERY_URL_KEYS, without_urls
+        from simulate.utils.recording_visibility import (
+            EVERY_URL_KEYS,
+            recording_urls_in,
+            without_urls,
+        )
         from tracer.services.simulation_recordings import (
             RecordingLookupUnavailable,
             TraceEvidenceUnavailable,
@@ -2118,12 +2214,14 @@ class SourceRecordingGate:
             if not self._withhold_when_unavailable:
                 raise SourceRecordingsUnavailable("no recording verdict") from exc
             self._withheld_items.add(item.id)
+            self._content_urls[item.id] = frozenset(recording_urls_in(content))
             withheld = without_urls(without_span_recordings(content, EVERY_URL_KEYS))
             return withheld if isinstance(withheld, dict) else {}
         if served is gated:
             self._kept_items.add(item.id)
             return content
         self._withheld_items.add(item.id)
+        self._content_urls[item.id] = frozenset(recording_urls_in(content))
         if marks:
             # The marks were read for the verdict only; they are not served
             # where the span did not hold them itself.

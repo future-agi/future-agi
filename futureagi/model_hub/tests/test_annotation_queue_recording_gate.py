@@ -27,6 +27,7 @@ from rest_framework import status
 
 from model_hub.models.annotation_queues import AnnotationQueue, QueueItem
 from model_hub.models.choices import QueueItemSourceType, QueueItemStatus
+from model_hub.models.develop_dataset import Cell
 from model_hub.tests.test_annotation_advanced_api import QUEUE_URL, _create_queue
 from model_hub.tests.test_ch25_annotation_collector_source_resolution import (
     _make_chspan,
@@ -44,7 +45,8 @@ from model_hub.utils.annotation_queue_helpers import (
     SourceRecordingGate,
     SourceRecordingsUnavailable,
 )
-from simulate.models import RunTest
+from simulate.models import CallExecution, RunTest
+from tracer.models.observation_span import EvalLogger
 from tracer.models.trace import Trace
 from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
 from tracer.services.clickhouse.v2.span_reader import CHSpan
@@ -620,24 +622,26 @@ class _PageReaderCM(_ReaderCM):
 
 def _seed_page(auth_client, organization, workspace, monkeypatch, name, size, call):
     """A queue of ``size`` span items, each on a trace of its own and linked to
-    ``call``, with the trace store stood in for. Returns the queue and the
-    evidence statements sent."""
+    ``call`` (or to its own call where ``call`` is a list of ``size`` calls),
+    with the trace store stood in for. Returns the queue and the evidence
+    statements sent."""
     project = _make_project(organization=organization, workspace=workspace)
-    attributes = _with_docs(linked_attributes(call.id))
+    calls = call if isinstance(call, list) else [call] * size
+    attributes = [_with_docs(linked_attributes(linked.id)) for linked in calls]
     spans = [
         CHSpan(
             **{
                 **_make_chspan(project_id=project.id).__dict__,
                 "observation_type": "conversation",
                 "input": json.dumps(f"Replay at {RECORDING_URL}"),
-                "attrs_string": dict(attributes),
+                "attrs_string": dict(attributes[index]),
                 "attrs_number": {},
                 "attrs_bool": {},
                 "attributes_extra": "{}",
                 "resource_attrs": json.dumps({}),
             }
         )
-        for _ in range(size)
+        for index in range(size)
     ]
     sent: list = []
     monkeypatch.setattr(
@@ -646,7 +650,10 @@ def _seed_page(auth_client, organization, workspace, monkeypatch, name, size, ca
     monkeypatch.setattr(
         "tracer.services.simulation_recordings.evidence_execute",
         evidence_execute_for(
-            {str(span.trace_id): [(dict(attributes), {}, None)] for span in spans},
+            {
+                str(span.trace_id): [(dict(attributes[index]), {}, None)]
+                for index, span in enumerate(spans)
+            },
             sent=sent,
         ),
     )
@@ -678,11 +685,14 @@ def _list_page(auth_client, queue):
 def test_the_item_list_reads_the_traces_of_a_page_at_once(
     auth_client, organization, workspace, monkeypatch
 ):
-    call = linked_call(organization, workspace, "traces")
     trace_table = f'"{Trace._meta.db_table}"'
     run_table = f'"{RunTest._meta.db_table}"'
+    call_table = f'"{CallExecution._meta.db_table}"'
     counts = {}
     for size in (2, 5):
+        # Each item links a call of its own, so lookups made per item cost
+        # more for 5 items than for 2.
+        calls = [linked_call(organization, workspace, "traces") for _ in range(size)]
         queue, sent = _seed_page(
             auth_client,
             organization,
@@ -690,7 +700,7 @@ def test_the_item_list_reads_the_traces_of_a_page_at_once(
             monkeypatch,
             f"Page of {size}",
             size,
-            call,
+            calls,
         )
 
         rows, statements = _list_page(auth_client, queue)
@@ -702,13 +712,14 @@ def test_the_item_list_reads_the_traces_of_a_page_at_once(
             "trace rows": sum(trace_table in sql for sql in statements),
             "evidence statements": len(sent),
             "organization checks": sum(run_table in sql for sql in statements),
+            "call lookups": sum(call_table in sql for sql in statements),
         }
 
     # A page costs what a page costs, not what each of its items costs: the
     # trace rows are one query, the evidence is the batched read's statements,
-    # and the organization is checked once. Per-item reads of the trace row (the
-    # trace row count) or of the evidence (the evidence statement count) fail
-    # the equality, as 5 items then cost more than 2.
+    # and the organization and the page's calls are asked once. Per-item reads
+    # of the trace row, of the evidence or of the calls the items link fail the
+    # equality, as 5 items then cost more than 2.
     assert counts[2] == counts[5]
     assert counts[5]["trace rows"] == 1
     assert counts[5]["evidence statements"] > 0
@@ -821,3 +832,123 @@ def test_an_export_trace_set_aside_by_the_page_budget_is_read_on_its_own(
     set_aside = min(set().union(*named))
     # The page read named the set-aside trace, and its own read named it again.
     assert sum(set_aside in pairs for pairs in named) >= 2
+
+
+def _item_with_eval_text(seed, organization, workspace, level):
+    """A span item linked to a call of a run at ``level``, whose span holds an
+    eval whose explanation and error quote a recording."""
+    call = linked_call(organization, workspace, level)
+    queue, item, span, _ = seed("span", _with_docs(linked_attributes(call.id)))
+    # The project's live trace row owns the eval.
+    Trace.no_workspace_objects.create(
+        id=uuid.UUID(str(span.trace_id)), project=item.project
+    )
+    EvalLogger.objects.create(
+        observation_span_id=span.id,
+        trace_id=span.trace_id,
+        eval_type_id="toxicity",
+        output_float=0.1,
+        eval_explanation=f"Listened to {RECORDING_URL} to grade it",
+        error=True,
+        error_message=f"Could not fetch {RECORDING_URL}",
+    )
+    return queue, item
+
+
+def _assert_eval_text(text, kept):
+    assert "toxicity" in text
+    if kept:
+        assert RECORDING_URL in text
+    else:
+        assert "://" not in text
+        assert "Listened to" in text
+
+
+@pytest.mark.parametrize(("level", "kept"), [("traces", False), ("full", True)])
+def test_the_export_serves_an_items_eval_text_as_its_content(
+    seed, auth_client, organization, workspace, level, kept
+):
+    queue, _ = _item_with_eval_text(seed, organization, workspace, level)
+
+    response = auth_client.get(f"{QUEUE_URL}{queue.id}/export/")
+
+    assert response.status_code == status.HTTP_200_OK, response.data
+    (row,) = _unwrap(response.data)
+    _assert_eval_text(_text(row["evals"]), kept)
+
+
+@pytest.mark.parametrize(("level", "kept"), [("traces", False), ("full", True)])
+def test_the_dataset_export_writes_an_items_eval_text_as_its_content(
+    seed, auth_client, organization, workspace, level, kept
+):
+    queue, item = _item_with_eval_text(seed, organization, workspace, level)
+    item.status = QueueItemStatus.COMPLETED.value
+    item.save(update_fields=["status"])
+
+    response = auth_client.post(
+        f"{QUEUE_URL}{queue.id}/export-to-dataset/",
+        {
+            "dataset_name": f"Evals of {level}",
+            "column_mapping": [{"field": "eval_metrics", "column": "evals"}],
+        },
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.data
+    result = _unwrap(response.data)
+    cell = Cell.objects.get(
+        row__dataset_id=result["dataset_id"], column__name="evals", deleted=False
+    )
+    written = cell.value if isinstance(cell.value, str) else _text(cell.value)
+    _assert_eval_text(written, kept)
+
+
+def test_export_fields_read_the_traces_of_their_samples_at_once(
+    auth_client, organization, workspace, monkeypatch
+):
+    sent_by_size = {}
+    for size in (2, 5):
+        calls = [linked_call(organization, workspace, "traces") for _ in range(size)]
+        queue, sent = _seed_page(
+            auth_client,
+            organization,
+            workspace,
+            monkeypatch,
+            f"Fields of {size}",
+            size,
+            calls,
+        )
+
+        response = auth_client.get(f"{QUEUE_URL}{queue.id}/export-fields/")
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        sent_by_size[size] = len(sent)
+
+    # One batched evidence read for the samples, not one per sample.
+    assert sent_by_size[2] == sent_by_size[5] > 0
+
+
+def test_the_item_list_reads_the_evidence_under_its_own_wall(
+    auth_client, organization, workspace, monkeypatch
+):
+    from tracer.services import simulation_recordings
+
+    walls: list = []
+    read = simulation_recordings.read_trace_evidence
+
+    def recorded(*args, **kwargs):
+        walls.append(kwargs["deadline"].total_ms)
+        return read(*args, **kwargs)
+
+    monkeypatch.setattr(
+        "tracer.services.simulation_recordings.read_trace_evidence", recorded
+    )
+    call = linked_call(organization, workspace, "traces")
+    queue, _ = _seed_page(
+        auth_client, organization, workspace, monkeypatch, "List wall", 2, call
+    )
+
+    _list_page(auth_client, queue)
+
+    assert walls
+    assert set(walls) == {helpers.SOURCE_RECORDING_LIST_WALL_MS}

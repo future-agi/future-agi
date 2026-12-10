@@ -2450,6 +2450,8 @@ def _build_annotation_queue_export_fields(
     # is not reached is read withheld, so the field list is still built.
     if recording_gate is None:
         recording_gate = SourceRecordingGate(unavailable="withhold")
+        # The samples' traces are read once for the samples, not per sample.
+        recording_gate.prime(sample_items, ch_cache)
     sample_contents = [
         (
             item,
@@ -3707,7 +3709,10 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 _serialize_score_for_export(score)
                 for score in scores_by_item.get(item.id, [])
             ]
-            evals = _eval_metrics_export_value(eval_metrics_by_item.get(item.id, {}))
+            # Eval text quotes what it read: served as the item's content is.
+            evals = recording_gate.evals(
+                item, _eval_metrics_export_value(eval_metrics_by_item.get(item.id, {}))
+            )
             result.append(
                 {
                     "item_id": str(item.id),
@@ -4145,7 +4150,10 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 "content": content,
                 "scores": scores,
                 "item_notes": item_notes_by_id.get(item.id, ""),
-                "eval_metrics": eval_metrics_by_item.get(item.id, {}),
+                # Eval text quotes what it read: written as the content is.
+                "eval_metrics": recording_gate.evals(
+                    item, eval_metrics_by_item.get(item.id, {})
+                ),
             }
 
         if rows_to_create:
