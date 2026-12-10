@@ -63613,6 +63613,8 @@ baseline run without spinning up a coding sandbox.
 export const simulateApiAgentFixRunsVerifyChangeBodySummaryDefault = ``;
 export const simulateApiAgentFixRunsVerifyChangeBodySummaryMax = 2000;
 
+export const simulateApiAgentFixRunsVerifyChangeBodyNotifyMeDefault = false;
+
 export const SimulateApiAgentFixRunsVerifyChangeBody = zod.object({
   source_run_id: zod.string().uuid(),
   agent_version_id: zod.string().uuid(),
@@ -63620,6 +63622,9 @@ export const SimulateApiAgentFixRunsVerifyChangeBody = zod.object({
     .string()
     .max(simulateApiAgentFixRunsVerifyChangeBodySummaryMax)
     .default(simulateApiAgentFixRunsVerifyChangeBodySummaryDefault),
+  notify_me: zod
+    .boolean()
+    .default(simulateApiAgentFixRunsVerifyChangeBodyNotifyMeDefault),
 });
 
 /**
@@ -103433,6 +103438,15 @@ export const SimulateApiRlV1EvaluationsCreateResponse = zod.object({
   running: zod.number(),
   waiting: zod.number(),
   ungraded_by: zod.record(zod.string(), zod.number()),
+  per_task: zod.array(
+    zod.object({
+      task_id: zod.string().min(1),
+      trials: zod.number(),
+      passed: zod.number(),
+      failed: zod.number(),
+      ungraded: zod.number(),
+    }),
+  ),
   pass_rate: zod.number(),
   pass_rate_wilson_95: zod.array(zod.number()),
   coverage_too_low: zod.boolean(),
@@ -103478,6 +103492,15 @@ export const SimulateApiRlV1EvaluationsReadResponse = zod.object({
   running: zod.number(),
   waiting: zod.number(),
   ungraded_by: zod.record(zod.string(), zod.number()),
+  per_task: zod.array(
+    zod.object({
+      task_id: zod.string().min(1),
+      trials: zod.number(),
+      passed: zod.number(),
+      failed: zod.number(),
+      ungraded: zod.number(),
+    }),
+  ),
   pass_rate: zod.number(),
   pass_rate_wilson_95: zod.array(zod.number()),
   coverage_too_low: zod.boolean(),

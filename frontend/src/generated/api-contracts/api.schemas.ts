@@ -28924,6 +28924,7 @@ export interface AgentFixVerifyCreateApi {
   agent_version_id: string;
   /** @maxLength 2000 */
   summary?: string;
+  notify_me?: boolean;
 }
 
 export interface AgentFixVerifyAgentVersionApi {
@@ -43208,6 +43209,15 @@ export interface RlEvaluationRequestApi {
 
 export type RlEvaluationApiUngradedBy = { [key: string]: number };
 
+export interface RlEvaluationPerTaskApi {
+  /** @minLength 1 */
+  task_id: string;
+  trials: number;
+  passed: number;
+  failed: number;
+  ungraded: number;
+}
+
 export interface RlReleaseRefApi {
   /** @minLength 1 */
   name: string;
@@ -43244,6 +43254,7 @@ export interface RlEvaluationApi {
   running: number;
   waiting: number;
   ungraded_by: RlEvaluationApiUngradedBy;
+  per_task: RlEvaluationPerTaskApi[];
   pass_rate: number;
   pass_rate_wilson_95: number[];
   coverage_too_low: boolean;
