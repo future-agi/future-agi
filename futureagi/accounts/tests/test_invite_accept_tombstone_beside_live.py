@@ -105,7 +105,9 @@ class TestAcceptWithTombstoneBesideLive:
 
     def test_does_not_revive_tombstone_when_live_exists(self, org):
         inviter = _make_user(org, "own2@test.com", OrganizationRoles.OWNER, Level.OWNER)
-        user = _make_user(org, "u2@test.com", OrganizationRoles.VIEWER, Level.VIEWER)
+        user = _make_user(
+            org, "u2@test.com", OrganizationRoles.MEMBER_VIEW_ONLY, Level.VIEWER
+        )
         tomb = _add_tombstone(user, org, OrganizationRoles.OWNER, Level.OWNER)
 
         _invite(org, user.email, Level.MEMBER, inviter).accept(user)
@@ -124,7 +126,9 @@ class TestAcceptWithTombstoneBesideLive:
             organization=org,
             organization_role=OrganizationRoles.MEMBER,
         )
-        tomb = _add_tombstone(user, org, OrganizationRoles.VIEWER, Level.VIEWER)
+        tomb = _add_tombstone(
+            user, org, OrganizationRoles.MEMBER_VIEW_ONLY, Level.VIEWER
+        )
 
         _invite(org, user.email, Level.MEMBER, inviter).accept(user)
 
