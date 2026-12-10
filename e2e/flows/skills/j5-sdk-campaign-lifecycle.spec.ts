@@ -15,6 +15,32 @@ type Receipt = { state: string; repository_commit: string; pull_request_number: 
 type Git = { fetch: typeof fetch; pulls: (id: string) => unknown[]; files: (commit: string) => Record<string, string>; requests: { method: string }[] };
 type Patch = { plan: any; contents: Record<string, string> };
 
+// SDK subprocesses on distinct checkouts run at most this many at once, as the
+// product's own CampaignBatch does (bin/lib/context-campaign-batch.mjs).
+const SDK_CONCURRENCY = 4;
+type Pool = { run: <R>(task: () => Promise<R>) => Promise<R>; settle: () => Promise<void>; drain: () => Promise<void> };
+// Tasks start in queue order. After the first failure nothing new starts.
+// settle() waits for every queued and running task; drain() also stops queued
+// ones first. Cleanup never races a live subprocess, and the first real error
+// is the one the caller sees.
+const pool = (limit: number): Pool => {
+  let active = 0; let failed = false;
+  const queue: (() => void)[] = []; const all: Promise<unknown>[] = [];
+  const next = () => { while (active < limit && queue.length) queue.shift()!(); };
+  const run = <R>(task: () => Promise<R>) => {
+    const promise = new Promise<R>((resolveTask, rejectTask) => queue.push(() => {
+      if (failed) { rejectTask(new Error('Not started after an earlier failure')); return; }
+      active += 1;
+      task().then(resolveTask, (error) => { failed = true; rejectTask(error); }).finally(() => { active -= 1; next(); });
+    }));
+    promise.catch(() => {}); // The caller awaits it; a skipped task must not be an unhandled rejection.
+    all.push(promise); next();
+    return promise;
+  };
+  const settle = async () => { await Promise.allSettled(all); };
+  return { run, settle, drain: () => { failed = true; return settle(); } };
+};
+
 // Native materialization is currently preview-only. This flow proves exact Git
 // trees and verified local installations, NOT host discovery/model delivery.
 test('SKILLS-E2E-052: SDK plans preserve local policy through cold adoption, a second rollout and reviewed reverse application', {
@@ -131,71 +157,94 @@ test('SKILLS-E2E-052: SDK plans preserve local policy through cold adoption, a s
       campaigns.push(campaign.id); const campaignRoot = `${root}campaigns/${campaign.id}/`;
       const patches = new Map<number, Patch>(); const paths = new Map<number, string>(); const decisions = [];
       let revision = campaign.revision;
-      for (let index = 0; index < repositories.length; index++) {
-        const repo = repositories[index]; const binding = bindings[index];
-        if (!planned(repo, ordinal)) { decisions.push({ binding_id: binding.id, plan_digest: null, decision: 'exclude', reason: repo.disposition === 'pin'
-          ? 'Hold deliberate pin at its installed pinned release; no write authorized.' : `Retain intentional ${repo.disposition}; no write authorized.` }); continue; }
-        const path = join(scratch, `${label}-${repo.id}.json`); const project = projects.get(repo.id)!;
-        if (label === 'reverse') await command(['restore', '--project', project, '--lock', join(scratch, `${repo.id}-original-lock.json`), '--allow-preview', '--out', path]);
-        else await command(['plan', '--name', name, '--version', String(version.number), '--client', 'claude-code', '--project', project, '--adopt-local', '--allow-preview', '--out', path]);
-        await command(['inspect', '--plan', path, '--diff']);
-        const patch = await exportPlan(path, index, revision);
-        expect(patch.plan.desired_version_id).toBe(version.id);
-        const recorded = await api('PUT', `${campaignRoot}targets/${binding.id}/plan/`, patch.plan);
-        expect(recorded.plan_digest).toBe(patch.plan.plan_digest); revision = recorded.revision;
-        patches.set(index, patch); paths.set(index, path);
-        decisions.push({ binding_id: binding.id, plan_digest: patch.plan.plan_digest, decision: 'include',
-          reason: 'Reviewed exact SDK diff and preimages, including ownership and preservation of existing local segments.' });
-      }
+      // Plan/restore and inspect touch only their own checkout, so they run ahead
+      // on the pool. Export and record stay in index order: each export carries
+      // the campaign revision the previous recorded plan returned.
+      const planning = pool(SDK_CONCURRENCY);
+      try {
+        const prepared = repositories.map((repo, index) => !planned(repo, ordinal) ? null : planning.run(async () => {
+          const path = join(scratch, `${label}-${repo.id}.json`); const project = projects.get(repo.id)!;
+          if (label === 'reverse') await command(['restore', '--project', project, '--lock', join(scratch, `${repo.id}-original-lock.json`), '--allow-preview', '--out', path]);
+          else await command(['plan', '--name', name, '--version', String(version.number), '--client', 'claude-code', '--project', project, '--adopt-local', '--allow-preview', '--out', path]);
+          await command(['inspect', '--plan', path, '--diff']);
+          return path;
+        }));
+        for (let index = 0; index < repositories.length; index++) {
+          const repo = repositories[index]; const binding = bindings[index];
+          if (!planned(repo, ordinal)) { decisions.push({ binding_id: binding.id, plan_digest: null, decision: 'exclude', reason: repo.disposition === 'pin'
+            ? 'Hold deliberate pin at its installed pinned release; no write authorized.' : `Retain intentional ${repo.disposition}; no write authorized.` }); continue; }
+          const path = await prepared[index]!;
+          const patch = await exportPlan(path, index, revision);
+          expect(patch.plan.desired_version_id).toBe(version.id);
+          const recorded = await api('PUT', `${campaignRoot}targets/${binding.id}/plan/`, patch.plan);
+          expect(recorded.plan_digest).toBe(patch.plan.plan_digest); revision = recorded.revision;
+          patches.set(index, patch); paths.set(index, path);
+          decisions.push({ binding_id: binding.id, plan_digest: patch.plan.plan_digest, decision: 'include',
+            reason: 'Reviewed exact SDK diff and preimages, including ownership and preservation of existing local segments.' });
+        }
+      } finally { await planning.drain(); }
       const before = await api('GET', campaignRoot);
       await api('POST', `${campaignRoot}authorize/`, { revision: before.revision, expected_manifest_digest: before.manifest_digest,
         decisions, acknowledge_repository_writes: true });
       const persisted = await probe.pg<{ binding_id: string; decision: string }>('SELECT binding_id, decision FROM model_hub_hubskillcontextcampaigntarget WHERE campaign_id = $1 ORDER BY binding_id', [campaign.id]);
       expect(persisted).toEqual(decisions.map(({ binding_id, decision }) => ({ binding_id, decision })).sort((a, b) => a.binding_id.localeCompare(b.binding_id)));
       expect(persisted).toHaveLength(40);
-      const installs = [];
-      for (const [index, patch] of patches) {
-        const repo = repositories[index]; const project = projects.get(repo.id)!;
-        const input = { campaignId: campaign.id, bindingId: bindings[index].id, repository: `synthetic/${repo.name}`,
-          idempotencyKey: randomUUID(), contents: patch.contents };
-        let receipt = await executor.execute(input);
-        if (ordinal === 1 && repo.disposition === 'unknown_response') {
-          expect(receipt.state).toBe('unknown');
-          const beforePause = await api('GET', campaignRoot);
-          await api('POST', `${campaignRoot}pause/`, { revision: beforePause.revision, reason: 'Review uncertain PR before retry.' });
-          const writes = git.requests.filter(row => row.method !== 'GET').length;
-          receipt = await executor.execute({ ...input, idempotencyKey: randomUUID() });
-          expect(git.requests.filter(row => row.method !== 'GET')).toHaveLength(writes);
-          const paused = await api('GET', campaignRoot);
-          await api('POST', `${campaignRoot}resume/`, { revision: paused.revision, reason: 'Exact branch and tree reconciled; continue reviewed work.' });
+      // Every Git and hub step (execute, pause/reconcile/resume, merge, observe)
+      // stays serial in index order. Each merged checkout's SDK apply, verify and
+      // byte checks then run on the pool, as CampaignBatch.applyAll does.
+      const slots: unknown[] = []; const installing = pool(SDK_CONCURRENCY); const pending: Promise<void>[] = [];
+      try {
+        for (const [index, patch] of patches) {
+          const repo = repositories[index]; const project = projects.get(repo.id)!;
+          const input = { campaignId: campaign.id, bindingId: bindings[index].id, repository: `synthetic/${repo.name}`,
+            idempotencyKey: randomUUID(), contents: patch.contents };
+          const unknownResponse = ordinal === 1 && repo.disposition === 'unknown_response';
+          // No install overlaps the paused campaign or the write-count window below.
+          if (unknownResponse) await installing.settle();
+          let receipt = await executor.execute(input);
+          if (unknownResponse) {
+            expect(receipt.state).toBe('unknown');
+            const beforePause = await api('GET', campaignRoot);
+            await api('POST', `${campaignRoot}pause/`, { revision: beforePause.revision, reason: 'Review uncertain PR before retry.' });
+            const writes = git.requests.filter(row => row.method !== 'GET').length;
+            receipt = await executor.execute({ ...input, idempotencyKey: randomUUID() });
+            expect(git.requests.filter(row => row.method !== 'GET')).toHaveLength(writes);
+            const paused = await api('GET', campaignRoot);
+            await api('POST', `${campaignRoot}resume/`, { revision: paused.revision, reason: 'Exact branch and tree reconciled; continue reviewed work.' });
+          }
+          expect(receipt.state).toBe('pr_open'); expect(receipt.installed).toBe(false); expect(receipt.delivered).toBe(false);
+          expect(git.pulls(repo.id)).toHaveLength(ordinal);
+          const mergeResponse = await git.fetch(`https://api.github.com/repos/synthetic/${repo.name}/pulls/${receipt.pull_request_number}/merge`, {
+            method: 'PUT', body: JSON.stringify({ sha: receipt.repository_commit, merge_method: 'merge' }),
+          });
+          expect(mergeResponse.status).toBe(200); const merge = await mergeResponse.json();
+          expect(merge.merged).toBe(true); expect(merge.sha).not.toBe(receipt.repository_commit);
+          const observed = await executor.execute({ ...input, idempotencyKey: randomUUID() });
+          expect(observed.state).toBe('merged'); expect(observed.installed).toBe(false); expect(observed.delivered).toBe(false);
+          bases.set(repo.id, merge.sha);
+          if (repo.disposition === 'pin') pinAdoptions.set(repo.id, merge.sha);
+          pending.push(installing.run(async () => {
+            const installed = await command(['apply', '--plan', paths.get(index)!, '--quiescent']);
+            expect(installed.state).toBe('installed'); expect(installed.delivery).toBe('not_observed');
+            const verified = await command(['verify', '--project', project]); expect(verified.verified).toBe(true);
+            const files = git.files(merge.sha); const hashes: Record<string, string> = {};
+            for (const [path, text] of Object.entries(files)) { const actual = await readFile(join(project, path)); expect(actual.toString('utf8')).toBe(text); hashes[path] = hash(actual); }
+            // Adoption may wrap AGENTS but must retain its complete original local segment.
+            for (const [path, text] of Object.entries(repo.files)) {
+              const actual = await readFile(join(project, path), 'utf8');
+              if (path === 'AGENTS.md') expect(actual).toContain(text); else expect(actual).toBe(text);
+            }
+            const lock = JSON.parse(await readFile(join(project, '.futureagi-context.lock.json'), 'utf8'));
+            expect(lock.version_id).toBe(version.id);
+            if (ordinal === 1) await writeFile(join(scratch, `${repo.id}-original-lock.json`), await readFile(join(project, '.futureagi-context.lock.json')));
+            slots[index] = { repository: repo.id, pr: receipt.pull_request_number, head: receipt.repository_commit, merge: merge.sha,
+              lock_version_id: lock.version_id, hashes, installed: true, discovery: 'not_observed', delivery: 'not_observed' };
+          }));
         }
-        expect(receipt.state).toBe('pr_open'); expect(receipt.installed).toBe(false); expect(receipt.delivered).toBe(false);
-        expect(git.pulls(repo.id)).toHaveLength(ordinal);
-        const mergeResponse = await git.fetch(`https://api.github.com/repos/synthetic/${repo.name}/pulls/${receipt.pull_request_number}/merge`, {
-          method: 'PUT', body: JSON.stringify({ sha: receipt.repository_commit, merge_method: 'merge' }),
-        });
-        expect(mergeResponse.status).toBe(200); const merge = await mergeResponse.json();
-        expect(merge.merged).toBe(true); expect(merge.sha).not.toBe(receipt.repository_commit);
-        const observed = await executor.execute({ ...input, idempotencyKey: randomUUID() });
-        expect(observed.state).toBe('merged'); expect(observed.installed).toBe(false); expect(observed.delivered).toBe(false);
-        const installed = await command(['apply', '--plan', paths.get(index)!, '--quiescent']);
-        expect(installed.state).toBe('installed'); expect(installed.delivery).toBe('not_observed');
-        const verified = await command(['verify', '--project', project]); expect(verified.verified).toBe(true);
-        const files = git.files(merge.sha); const hashes: Record<string, string> = {};
-        for (const [path, text] of Object.entries(files)) { const actual = await readFile(join(project, path)); expect(actual.toString('utf8')).toBe(text); hashes[path] = hash(actual); }
-        // Adoption may wrap AGENTS but must retain its complete original local segment.
-        for (const [path, text] of Object.entries(repo.files)) {
-          const actual = await readFile(join(project, path), 'utf8');
-          if (path === 'AGENTS.md') expect(actual).toContain(text); else expect(actual).toBe(text);
-        }
-        const lock = JSON.parse(await readFile(join(project, '.futureagi-context.lock.json'), 'utf8'));
-        expect(lock.version_id).toBe(version.id);
-        if (ordinal === 1) await writeFile(join(scratch, `${repo.id}-original-lock.json`), await readFile(join(project, '.futureagi-context.lock.json')));
-        bases.set(repo.id, merge.sha);
-        if (repo.disposition === 'pin') pinAdoptions.set(repo.id, merge.sha);
-        installs.push({ repository: repo.id, pr: receipt.pull_request_number, head: receipt.repository_commit, merge: merge.sha,
-          lock_version_id: lock.version_id, hashes, installed: true, discovery: 'not_observed', delivery: 'not_observed' });
-      }
+        await Promise.all(pending);
+      } finally { await installing.drain(); }
+      // Index order, as the serial loop pushed them.
+      const installs = slots.filter(Boolean);
       for (const repo of repositories.filter(repo => !planned(repo, ordinal) && repo.disposition !== 'unavailable')) {
         const project = projects.get(repo.id)!;
         if (repo.disposition === 'pin') {
