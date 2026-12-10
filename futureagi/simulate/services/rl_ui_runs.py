@@ -645,13 +645,12 @@ def get_run(request, target: UiTarget, run_ref: str) -> dict[str, Any]:
                 "evaluation_id": str(ev.id),
                 "checkpoint": ev.checkpoint_id,
                 "state": _eval_ui_state(ev.state),
-                "pass_rate": rl_evaluations.evaluation_view(ev)["pass_rate"],
-                "ci95": rl_evaluations.evaluation_view(ev)["pass_rate_wilson_95"],
-                "coverage_too_low": rl_evaluations.evaluation_view(ev)[
-                    "coverage_too_low"
-                ],
+                "pass_rate": view["pass_rate"],
+                "ci95": view["pass_rate_wilson_95"],
+                "coverage_too_low": view["coverage_too_low"],
             }
             for ev in e["evals"]
+            for view in (rl_evaluations.evaluation_view(ev),)
         ],
     }
 
@@ -698,6 +697,41 @@ def get_held_out(request, target: UiTarget, evaluation_id: uuid.UUID) -> dict[st
     return held_out_view(ev)
 
 
+def _entry_api_key(entry: dict[str, Any]) -> OrgApiKey | None:
+    if entry["training_run"] is not None:
+        key: OrgApiKey | None = entry["training_run"].api_key
+        return key
+    if entry["hosted_job"] is not None:
+        key_id = ((entry["hosted_job"].payload or {}).get("metadata") or {}).get(
+            "rl_api_key_id"
+        )
+        if key_id:
+            return OrgApiKey.no_workspace_objects.filter(id=key_id).first()
+    if entry["sessions"]:
+        session_key: OrgApiKey | None = entry["sessions"][-1].api_key
+        return session_key
+    return None
+
+
+def _completed_held_out(
+    evals: list[RlEvaluation], *, checkpoint: str | None = None
+) -> dict[str, Any] | None:
+    for ev in evals:
+        if checkpoint is not None and ev.checkpoint_id != checkpoint:
+            continue
+        if ev.state != RlEvaluation.State.COMPLETED:
+            continue
+        view = rl_evaluations.evaluation_view(ev)
+        if view["pass_rate"] is None:
+            continue
+        return {
+            "checkpoint": ev.checkpoint_id,
+            "pass_rate": view["pass_rate"],
+            "ci95": view["pass_rate_wilson_95"],
+        }
+    return None
+
+
 def start_held_out(request, target: UiTarget, body: dict[str, Any]) -> dict[str, Any]:
     trains = body["trains"]
     run_ref = body.get("run_ref") or None
@@ -713,26 +747,16 @@ def start_held_out(request, target: UiTarget, body: dict[str, Any]) -> dict[str,
                 f"Run '{run_ref}' trains {entry['trains']}, not {trains}.",
                 400,
             )
-        training_run_obj = entry["training_run"]
-        if training_run_obj is not None:
-            run_key = training_run_obj.api_key
-        elif entry["hosted_job"] is not None:
-            key_id = ((entry["hosted_job"].payload or {}).get("metadata") or {}).get(
-                "rl_api_key_id"
-            )
-            if key_id:
-                run_key = OrgApiKey.no_workspace_objects.filter(id=key_id).first()
-        elif entry["sessions"]:
-            run_key = entry["sessions"][-1].api_key
+        run_key = _entry_api_key(entry)
     else:
         matching = [e for e in entries if e["trains"] == trains]
         for entry in matching:
-            if entry["training_run"] is not None and entry["training_run"].api_key:
-                run_key = entry["training_run"].api_key
+            candidate = _entry_api_key(entry)
+            if candidate is not None and candidate.enabled and not candidate.deleted:
+                run_key = candidate
                 break
-            if entry["sessions"] and entry["sessions"][-1].api_key:
-                run_key = entry["sessions"][-1].api_key
-                break
+            if run_key is None and candidate is not None:
+                run_key = candidate
 
     if run_key is None or not run_key.enabled or run_key.deleted:
         raise _refuse(
@@ -826,28 +850,7 @@ def compare_runs(
             pts = [p for p in entry["points"] if p.checkpoint == ckpt]
             scored = sum(1 for p in pts if p.scored)
             passed = sum(1 for p in pts if p.passed)
-            matching_eval = next(
-                (
-                    ev
-                    for ev in entry["evals"]
-                    if ev.checkpoint_id == ckpt
-                    and ev.state == RlEvaluation.State.COMPLETED
-                ),
-                None,
-            )
-            held_out = (
-                {
-                    "checkpoint": matching_eval.checkpoint_id,
-                    "pass_rate": rl_evaluations.evaluation_view(matching_eval)[
-                        "pass_rate"
-                    ],
-                    "ci95": rl_evaluations.evaluation_view(matching_eval)[
-                        "pass_rate_wilson_95"
-                    ],
-                }
-                if matching_eval is not None
-                else None
-            )
+            held_out = _completed_held_out(entry["evals"], checkpoint=ckpt)
             compared.append(
                 {
                     "run_ref": ckpt,
@@ -872,28 +875,7 @@ def compare_runs(
                 400,
             )
         for e in selected:
-            finished_eval = next(
-                (
-                    ev
-                    for ev in e["evals"]
-                    if ev.state == RlEvaluation.State.COMPLETED
-                    and rl_evaluations.evaluation_view(ev)["pass_rate"] is not None
-                ),
-                None,
-            )
-            held_out = (
-                {
-                    "checkpoint": finished_eval.checkpoint_id,
-                    "pass_rate": rl_evaluations.evaluation_view(finished_eval)[
-                        "pass_rate"
-                    ],
-                    "ci95": rl_evaluations.evaluation_view(finished_eval)[
-                        "pass_rate_wilson_95"
-                    ],
-                }
-                if finished_eval is not None
-                else None
-            )
+            held_out = _completed_held_out(e["evals"])
             compared.append(
                 {
                     "run_ref": e["run_ref"],

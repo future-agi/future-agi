@@ -67937,6 +67937,68 @@ export type SimulateApiPersonasWorkspacePersonas200 = {
   results: PersonaApi[];
 };
 
+export type SimulateApiRlUiReadyCompareListParams = {
+  runs?: string;
+  checkpoints?: string;
+  run?: string;
+};
+
+export type SimulateApiRlUiReadyHeldOutListParams = {
+  /**
+   * @minimum 1
+   */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  page_size?: number;
+  run?: string;
+};
+
+export type SimulateApiRlUiReadyRunsListParams = {
+  /**
+   * @minimum 1
+   */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  page_size?: number;
+};
+
+export type SimulateApiRlUiCompareListParams = {
+  runs?: string;
+  checkpoints?: string;
+  run?: string;
+};
+
+export type SimulateApiRlUiHeldOutListParams = {
+  /**
+   * @minimum 1
+   */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  page_size?: number;
+  run?: string;
+};
+
+export type SimulateApiRlUiRunsListParams = {
+  /**
+   * @minimum 1
+   */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  page_size?: number;
+};
+
 export type SimulateApiRunTestsListParams = {
   search?: string;
   simulation_type?: SimulateApiRunTestsListSimulationType;

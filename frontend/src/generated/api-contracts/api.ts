@@ -1586,6 +1586,12 @@ import type {
   SimulateApiPersonasSystemPersonasParams,
   SimulateApiPersonasWorkspacePersonas200,
   SimulateApiPersonasWorkspacePersonasParams,
+  SimulateApiRlUiCompareListParams,
+  SimulateApiRlUiHeldOutListParams,
+  SimulateApiRlUiReadyCompareListParams,
+  SimulateApiRlUiReadyHeldOutListParams,
+  SimulateApiRlUiReadyRunsListParams,
+  SimulateApiRlUiRunsListParams,
   SimulateApiRunTestsListParams,
   SimulateApiTestExecutionsListParams,
   SimulateEvalConfigResponseApi,
@@ -96754,16 +96760,34 @@ export type simulateApiRlUiReadyCompareListResponse =
 
 export const getSimulateApiRlUiReadyCompareListUrl = (
   suiteReleaseId: string,
+  params?: SimulateApiRlUiReadyCompareListParams,
 ) => {
-  return `/simulate/api/rl-ui/ready/${suiteReleaseId}/compare/`;
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/rl-ui/ready/${suiteReleaseId}/compare/?${stringifiedParams}`
+    : `/simulate/api/rl-ui/ready/${suiteReleaseId}/compare/`;
 };
 
 export const simulateApiRlUiReadyCompareList = async (
   suiteReleaseId: string,
+  params?: SimulateApiRlUiReadyCompareListParams,
   options?: RequestInit,
 ): Promise<simulateApiRlUiReadyCompareListResponse> => {
   return apiMutator<simulateApiRlUiReadyCompareListResponse>(
-    getSimulateApiRlUiReadyCompareListUrl(suiteReleaseId),
+    getSimulateApiRlUiReadyCompareListUrl(suiteReleaseId, params),
     {
       ...options,
       method: "GET",
@@ -96796,16 +96820,34 @@ export type simulateApiRlUiReadyHeldOutListResponse =
 
 export const getSimulateApiRlUiReadyHeldOutListUrl = (
   suiteReleaseId: string,
+  params?: SimulateApiRlUiReadyHeldOutListParams,
 ) => {
-  return `/simulate/api/rl-ui/ready/${suiteReleaseId}/held-out/`;
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/rl-ui/ready/${suiteReleaseId}/held-out/?${stringifiedParams}`
+    : `/simulate/api/rl-ui/ready/${suiteReleaseId}/held-out/`;
 };
 
 export const simulateApiRlUiReadyHeldOutList = async (
   suiteReleaseId: string,
+  params?: SimulateApiRlUiReadyHeldOutListParams,
   options?: RequestInit,
 ): Promise<simulateApiRlUiReadyHeldOutListResponse> => {
   return apiMutator<simulateApiRlUiReadyHeldOutListResponse>(
-    getSimulateApiRlUiReadyHeldOutListUrl(suiteReleaseId),
+    getSimulateApiRlUiReadyHeldOutListUrl(suiteReleaseId, params),
     {
       ...options,
       method: "GET",
@@ -96925,16 +96967,36 @@ export type simulateApiRlUiReadyRunsListResponse =
   | simulateApiRlUiReadyRunsListResponseSuccess
   | simulateApiRlUiReadyRunsListResponseError;
 
-export const getSimulateApiRlUiReadyRunsListUrl = (suiteReleaseId: string) => {
-  return `/simulate/api/rl-ui/ready/${suiteReleaseId}/runs/`;
+export const getSimulateApiRlUiReadyRunsListUrl = (
+  suiteReleaseId: string,
+  params?: SimulateApiRlUiReadyRunsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/rl-ui/ready/${suiteReleaseId}/runs/?${stringifiedParams}`
+    : `/simulate/api/rl-ui/ready/${suiteReleaseId}/runs/`;
 };
 
 export const simulateApiRlUiReadyRunsList = async (
   suiteReleaseId: string,
+  params?: SimulateApiRlUiReadyRunsListParams,
   options?: RequestInit,
 ): Promise<simulateApiRlUiReadyRunsListResponse> => {
   return apiMutator<simulateApiRlUiReadyRunsListResponse>(
-    getSimulateApiRlUiReadyRunsListUrl(suiteReleaseId),
+    getSimulateApiRlUiReadyRunsListUrl(suiteReleaseId, params),
     {
       ...options,
       method: "GET",
@@ -97009,16 +97071,36 @@ export type simulateApiRlUiCompareListResponse =
   | simulateApiRlUiCompareListResponseSuccess
   | simulateApiRlUiCompareListResponseError;
 
-export const getSimulateApiRlUiCompareListUrl = (environmentId: string) => {
-  return `/simulate/api/rl-ui/${environmentId}/compare/`;
+export const getSimulateApiRlUiCompareListUrl = (
+  environmentId: string,
+  params?: SimulateApiRlUiCompareListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/rl-ui/${environmentId}/compare/?${stringifiedParams}`
+    : `/simulate/api/rl-ui/${environmentId}/compare/`;
 };
 
 export const simulateApiRlUiCompareList = async (
   environmentId: string,
+  params?: SimulateApiRlUiCompareListParams,
   options?: RequestInit,
 ): Promise<simulateApiRlUiCompareListResponse> => {
   return apiMutator<simulateApiRlUiCompareListResponse>(
-    getSimulateApiRlUiCompareListUrl(environmentId),
+    getSimulateApiRlUiCompareListUrl(environmentId, params),
     {
       ...options,
       method: "GET",
@@ -97049,16 +97131,36 @@ export type simulateApiRlUiHeldOutListResponse =
   | simulateApiRlUiHeldOutListResponseSuccess
   | simulateApiRlUiHeldOutListResponseError;
 
-export const getSimulateApiRlUiHeldOutListUrl = (environmentId: string) => {
-  return `/simulate/api/rl-ui/${environmentId}/held-out/`;
+export const getSimulateApiRlUiHeldOutListUrl = (
+  environmentId: string,
+  params?: SimulateApiRlUiHeldOutListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/rl-ui/${environmentId}/held-out/?${stringifiedParams}`
+    : `/simulate/api/rl-ui/${environmentId}/held-out/`;
 };
 
 export const simulateApiRlUiHeldOutList = async (
   environmentId: string,
+  params?: SimulateApiRlUiHeldOutListParams,
   options?: RequestInit,
 ): Promise<simulateApiRlUiHeldOutListResponse> => {
   return apiMutator<simulateApiRlUiHeldOutListResponse>(
-    getSimulateApiRlUiHeldOutListUrl(environmentId),
+    getSimulateApiRlUiHeldOutListUrl(environmentId, params),
     {
       ...options,
       method: "GET",
@@ -97176,16 +97278,36 @@ export type simulateApiRlUiRunsListResponse =
   | simulateApiRlUiRunsListResponseSuccess
   | simulateApiRlUiRunsListResponseError;
 
-export const getSimulateApiRlUiRunsListUrl = (environmentId: string) => {
-  return `/simulate/api/rl-ui/${environmentId}/runs/`;
+export const getSimulateApiRlUiRunsListUrl = (
+  environmentId: string,
+  params?: SimulateApiRlUiRunsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/rl-ui/${environmentId}/runs/?${stringifiedParams}`
+    : `/simulate/api/rl-ui/${environmentId}/runs/`;
 };
 
 export const simulateApiRlUiRunsList = async (
   environmentId: string,
+  params?: SimulateApiRlUiRunsListParams,
   options?: RequestInit,
 ): Promise<simulateApiRlUiRunsListResponse> => {
   return apiMutator<simulateApiRlUiRunsListResponse>(
-    getSimulateApiRlUiRunsListUrl(environmentId),
+    getSimulateApiRlUiRunsListUrl(environmentId, params),
     {
       ...options,
       method: "GET",

@@ -24,7 +24,7 @@ from simulate.services.hosted_harness import (
     create_selected_harness_run,
     register_attempt,
 )
-from simulate.tests.test_rl_front_door import _Client, _key
+from simulate.tests.test_rl_front_door import _key
 from simulate.tests.test_rl_path_b import KEY, _receipt, _start, chat_agent, started
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
@@ -96,9 +96,6 @@ def test_rl_ui_auth_tenancy_and_lock_guards(signed_in_client, trainer, lock, use
     assert ok.status_code == 200
     assert ok.json()["results"] == []
 
-    # Other organization gets 404.
-    other_org_client = _Client()
-    other_org_client.force_authenticate(user=user)
     # Unlocked environment gets 409 not_locked.
     lock.unlocked_at = timezone.now()
     lock.save(update_fields=["unlocked_at"])
@@ -298,6 +295,7 @@ def test_held_out_start_revoked_key_cap_and_eta_seconds(
         api_key=key,
     )
     settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = True
+    settings.RL_TEST_EVALUATION_HOSTED_AGENT = True
     monkeypatch.setattr(
         "simulate.services.rl_test_trials.begin", lambda *args, **kwargs: None
     )
@@ -1200,3 +1198,158 @@ def test_compare_verdicts_too_close_to_call_worse_and_same(
     assert worse_body["headline"]["verdict"] == "worse"
     assert worse_body["headline"]["delta"] < 0
     assert worse_body["counts"]["worse"] >= 1
+
+
+def test_held_out_start_without_run_ref_uses_standalone_hosted_job_key(
+    signed_in_client, lock, chat_agent, trainer, started, settings, monkeypatch
+):
+    env = lock.environment
+    hosted_resp = _start(trainer, {})
+    assert hosted_resp.status_code == 201
+
+    settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = True
+    settings.RL_TEST_EVALUATION_HOSTED_AGENT = True
+    monkeypatch.setattr(
+        "simulate.services.rl_test_trials.begin", lambda *args, **kwargs: None
+    )
+    monkeypatch.setattr(
+        "simulate.services.rl_evaluations._launch_hosted", lambda *args, **kwargs: None
+    )
+    created = signed_in_client.post(
+        _ui_url(env.id, "held-out/"),
+        data=json.dumps(
+            {
+                "checkpoint": "ckpt-agent-1",
+                "trains": "agent",
+                "trials": 1,
+                "policy": {
+                    "base_url": "https://checkpoint.example.com/v1",
+                    "api_key": KEY,
+                },
+            }
+        ),
+        content_type="application/json",
+    )
+    assert created.status_code == 201
+    ev = RlEvaluation.no_workspace_objects.get(id=created.json()["evaluation_id"])
+    assert ev.api_key_id is not None
+    assert ev.mode == RlEvaluation.Mode.HOSTED_AGENT
+
+
+def test_compare_checkpoints_skips_completed_eval_with_none_pass_rate(
+    signed_in_client, user, lock
+):
+    env = lock.environment
+    key = _key(env.organization, env.workspace, user, kind="rl_trainer")
+    tr = RlTrainingRun.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        environment=env,
+        target_key=f"env:{env.id}",
+        name="ckpt-skip-none",
+        trains=RlTrainingRun.Trains.MODEL,
+        api_key=key,
+    )
+    _make_session(
+        lock, api_key=key, task="s1", training_run=tr, checkpoint="c1", reward=0.0
+    )
+    _make_session(
+        lock, api_key=key, task="s1", training_run=tr, checkpoint="c2", reward=1.0
+    )
+
+    valid_c1 = RlEvaluation.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        mode=RlEvaluation.Mode.POLICY_ONLY,
+        state=RlEvaluation.State.COMPLETED,
+        checkpoint_id="c1",
+        env_name="retail",
+        locked_version=lock,
+        target_key=f"lock:{lock.id}",
+        api_key=key,
+        policy_base_url="https://checkpoint.example.com/v1",
+        trials=1,
+        test_tasks=20,
+        total=20,
+        graded=20,
+        passed=4,
+        failed=16,
+        training_run=tr,
+        request_digest="valid-c1",
+    )
+    outage_c1 = RlEvaluation.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        mode=RlEvaluation.Mode.POLICY_ONLY,
+        state=RlEvaluation.State.COMPLETED,
+        checkpoint_id="c1",
+        env_name="retail",
+        locked_version=lock,
+        target_key=f"lock:{lock.id}",
+        api_key=key,
+        policy_base_url="https://checkpoint.example.com/v1",
+        trials=1,
+        test_tasks=20,
+        total=0,
+        graded=0,
+        passed=0,
+        failed=0,
+        training_run=tr,
+        request_digest="outage-c1",
+    )
+    t_now = timezone.now()
+    RlEvaluation.no_workspace_objects.filter(id=valid_c1.id).update(
+        created_at=t_now - timedelta(hours=1)
+    )
+    RlEvaluation.no_workspace_objects.filter(id=outage_c1.id).update(created_at=t_now)
+    RlEvaluation.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        mode=RlEvaluation.Mode.POLICY_ONLY,
+        state=RlEvaluation.State.COMPLETED,
+        checkpoint_id="c2",
+        env_name="retail",
+        locked_version=lock,
+        target_key=f"lock:{lock.id}",
+        api_key=key,
+        policy_base_url="https://checkpoint.example.com/v1",
+        trials=1,
+        test_tasks=20,
+        total=20,
+        graded=20,
+        passed=18,
+        failed=2,
+        training_run=tr,
+        request_digest="valid-c2",
+    )
+
+    resp = signed_in_client.get(
+        _ui_url(env.id, f"compare/?checkpoints=c1,c2&run=tr_{tr.id}")
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["headline"]["basis"] == "held_out"
+    assert body["headline"]["verdict"] == "improved"
+    assert body["runs"][0]["held_out"]["pass_rate"] == 0.2
+
+
+def test_hosted_job_event_ids_skips_zero_amount_records(lock):
+    job, _ = create_selected_harness_run(
+        lock.environment,
+        scenario_keys=[],
+        split="test",
+        trials=1,
+        idempotency_key=f"zero-amt-{uuid.uuid4()}",
+    )
+    attempt = register_attempt(job.id, endpoint_base_url="https://p.example").attempt
+    attempt.usage_report = {
+        "records": [
+            {"id": "rec-zero", "amount": 0},
+            {"id": "rec-none", "amount": None},
+            {"id": "rec-pos", "amount": 1.5},
+        ]
+    }
+    attempt.save(update_fields=["usage_report"])
+
+    ids = rl_ui_credits.hosted_job_event_ids(job)
+    assert ids == [uuid.uuid5(uuid.UUID(str(attempt.id)), "rec-pos")]

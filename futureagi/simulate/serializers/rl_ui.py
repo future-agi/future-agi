@@ -5,6 +5,23 @@ from rest_framework import serializers
 from simulate.serializers.rl_evaluations import RlEvaluationPolicySerializer
 
 
+class RlUiRunsQuerySerializer(serializers.Serializer):
+    page = serializers.IntegerField(required=False, min_value=1)
+    page_size = serializers.IntegerField(required=False, min_value=1, max_value=100)
+
+
+class RlUiHeldOutQuerySerializer(serializers.Serializer):
+    page = serializers.IntegerField(required=False, min_value=1)
+    page_size = serializers.IntegerField(required=False, min_value=1, max_value=100)
+    run = serializers.CharField(required=False, allow_blank=True)
+
+
+class RlUiCompareQuerySerializer(serializers.Serializer):
+    runs = serializers.CharField(required=False, allow_blank=True)
+    checkpoints = serializers.CharField(required=False, allow_blank=True)
+    run = serializers.CharField(required=False, allow_blank=True)
+
+
 class RlUiHeldOutSummarySerializer(serializers.Serializer):
     evaluation_id = serializers.UUIDField()
     state = serializers.CharField()

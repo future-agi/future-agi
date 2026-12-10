@@ -103015,6 +103015,12 @@ export const SimulateApiRlUiReadyCompareListParams = zod.object({
   suite_release_id: zod.string(),
 });
 
+export const SimulateApiRlUiReadyCompareListQueryParams = zod.object({
+  runs: zod.string().optional(),
+  checkpoints: zod.string().optional(),
+  run: zod.string().optional(),
+});
+
 export const SimulateApiRlUiReadyCompareListResponse = zod.object({
   runs: zod.array(
     zod.object({
@@ -103057,6 +103063,18 @@ export const SimulateApiRlUiReadyCompareListResponse = zod.object({
 
 export const SimulateApiRlUiReadyHeldOutListParams = zod.object({
   suite_release_id: zod.string(),
+});
+
+export const simulateApiRlUiReadyHeldOutListQueryPageSizeMax = 100;
+
+export const SimulateApiRlUiReadyHeldOutListQueryParams = zod.object({
+  page: zod.number().min(1).optional(),
+  page_size: zod
+    .number()
+    .min(1)
+    .max(simulateApiRlUiReadyHeldOutListQueryPageSizeMax)
+    .optional(),
+  run: zod.string().optional(),
 });
 
 export const SimulateApiRlUiReadyHeldOutListResponse = zod.object({
@@ -103159,6 +103177,17 @@ export const SimulateApiRlUiReadyRunsListParams = zod.object({
   suite_release_id: zod.string(),
 });
 
+export const simulateApiRlUiReadyRunsListQueryPageSizeMax = 100;
+
+export const SimulateApiRlUiReadyRunsListQueryParams = zod.object({
+  page: zod.number().min(1).optional(),
+  page_size: zod
+    .number()
+    .min(1)
+    .max(simulateApiRlUiReadyRunsListQueryPageSizeMax)
+    .optional(),
+});
+
 export const SimulateApiRlUiReadyRunsListResponse = zod.object({
   count: zod.number(),
   page: zod.number(),
@@ -103253,6 +103282,12 @@ export const SimulateApiRlUiCompareListParams = zod.object({
   environment_id: zod.string(),
 });
 
+export const SimulateApiRlUiCompareListQueryParams = zod.object({
+  runs: zod.string().optional(),
+  checkpoints: zod.string().optional(),
+  run: zod.string().optional(),
+});
+
 export const SimulateApiRlUiCompareListResponse = zod.object({
   runs: zod.array(
     zod.object({
@@ -103295,6 +103330,18 @@ export const SimulateApiRlUiCompareListResponse = zod.object({
 
 export const SimulateApiRlUiHeldOutListParams = zod.object({
   environment_id: zod.string(),
+});
+
+export const simulateApiRlUiHeldOutListQueryPageSizeMax = 100;
+
+export const SimulateApiRlUiHeldOutListQueryParams = zod.object({
+  page: zod.number().min(1).optional(),
+  page_size: zod
+    .number()
+    .min(1)
+    .max(simulateApiRlUiHeldOutListQueryPageSizeMax)
+    .optional(),
+  run: zod.string().optional(),
 });
 
 export const SimulateApiRlUiHeldOutListResponse = zod.object({
@@ -103395,6 +103442,17 @@ export const SimulateApiRlUiHeldOutReadResponse = zod.object({
 
 export const SimulateApiRlUiRunsListParams = zod.object({
   environment_id: zod.string(),
+});
+
+export const simulateApiRlUiRunsListQueryPageSizeMax = 100;
+
+export const SimulateApiRlUiRunsListQueryParams = zod.object({
+  page: zod.number().min(1).optional(),
+  page_size: zod
+    .number()
+    .min(1)
+    .max(simulateApiRlUiRunsListQueryPageSizeMax)
+    .optional(),
 });
 
 export const SimulateApiRlUiRunsListResponse = zod.object({

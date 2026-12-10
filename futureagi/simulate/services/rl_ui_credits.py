@@ -23,7 +23,7 @@ def hosted_job_event_ids(job: HostedHarnessJob) -> list[uuid.UUID]:
         report = attempt.usage_report or {}
         for item in report.get("records") or []:
             item_id = item.get("id")
-            if item_id:
+            if item_id and item.get("amount"):
                 ids.append(uuid.uuid5(uuid.UUID(str(attempt.id)), str(item_id)))
     return ids
 

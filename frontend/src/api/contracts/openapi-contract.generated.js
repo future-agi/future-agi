@@ -46506,10 +46506,29 @@ export const OPENAPI_CONTRACT = Object.freeze({
     "/simulate/api/rl-ui/ready/{suite_release_id}/compare/": {
       get: {
         operationId: "simulate_api_rl-ui_ready_compare_list",
-        runtimeRequestValidation: false,
+        runtimeRequestValidation: true,
         runtimeResponseValidation: true,
         requestBody: null,
-        queryParameters: {},
+        queryParameters: {
+          runs: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          checkpoints: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          run: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+        },
         responses: {
           200: {
             $ref: "#/definitions/RlUiCompare",
@@ -46523,10 +46542,32 @@ export const OPENAPI_CONTRACT = Object.freeze({
     "/simulate/api/rl-ui/ready/{suite_release_id}/held-out/": {
       get: {
         operationId: "simulate_api_rl-ui_ready_held-out_list",
-        runtimeRequestValidation: false,
+        runtimeRequestValidation: true,
         runtimeResponseValidation: true,
         requestBody: null,
-        queryParameters: {},
+        queryParameters: {
+          page: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+          page_size: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 100,
+            },
+          },
+          run: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+        },
         responses: {
           200: {
             $ref: "#/definitions/RlUiHeldOutList",
@@ -46574,10 +46615,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
     "/simulate/api/rl-ui/ready/{suite_release_id}/runs/": {
       get: {
         operationId: "simulate_api_rl-ui_ready_runs_list",
-        runtimeRequestValidation: false,
+        runtimeRequestValidation: true,
         runtimeResponseValidation: true,
         requestBody: null,
-        queryParameters: {},
+        queryParameters: {
+          page: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+          page_size: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 100,
+            },
+          },
+        },
         responses: {
           200: {
             $ref: "#/definitions/RlUiRunList",
@@ -46608,10 +46665,29 @@ export const OPENAPI_CONTRACT = Object.freeze({
     "/simulate/api/rl-ui/{environment_id}/compare/": {
       get: {
         operationId: "simulate_api_rl-ui_compare_list",
-        runtimeRequestValidation: false,
+        runtimeRequestValidation: true,
         runtimeResponseValidation: true,
         requestBody: null,
-        queryParameters: {},
+        queryParameters: {
+          runs: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          checkpoints: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          run: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+        },
         responses: {
           200: {
             $ref: "#/definitions/RlUiCompare",
@@ -46625,10 +46701,32 @@ export const OPENAPI_CONTRACT = Object.freeze({
     "/simulate/api/rl-ui/{environment_id}/held-out/": {
       get: {
         operationId: "simulate_api_rl-ui_held-out_list",
-        runtimeRequestValidation: false,
+        runtimeRequestValidation: true,
         runtimeResponseValidation: true,
         requestBody: null,
-        queryParameters: {},
+        queryParameters: {
+          page: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+          page_size: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 100,
+            },
+          },
+          run: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+        },
         responses: {
           200: {
             $ref: "#/definitions/RlUiHeldOutList",
@@ -46676,10 +46774,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
     "/simulate/api/rl-ui/{environment_id}/runs/": {
       get: {
         operationId: "simulate_api_rl-ui_runs_list",
-        runtimeRequestValidation: false,
+        runtimeRequestValidation: true,
         runtimeResponseValidation: true,
         requestBody: null,
-        queryParameters: {},
+        queryParameters: {
+          page: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+          page_size: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 100,
+            },
+          },
+        },
         responses: {
           200: {
             $ref: "#/definitions/RlUiRunList",

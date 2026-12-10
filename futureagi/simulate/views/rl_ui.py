@@ -7,12 +7,15 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from simulate.serializers.rl_ui import (
+    RlUiCompareQuerySerializer,
     RlUiCompareSerializer,
     RlUiHeldOutListSerializer,
+    RlUiHeldOutQuerySerializer,
     RlUiHeldOutSerializer,
     RlUiHeldOutStartRequestSerializer,
     RlUiRunDetailSerializer,
     RlUiRunListSerializer,
+    RlUiRunsQuerySerializer,
 )
 from simulate.services import rl_ui_runs
 from simulate.services.hosted_harness import HostedHarnessError
@@ -62,7 +65,10 @@ def _held_out_refused(errors: dict) -> Response:
 
 
 class RlUiRunsView(_RlUiView):
-    @validated_request(responses={200: RlUiRunListSerializer})
+    @validated_request(
+        query_serializer=RlUiRunsQuerySerializer,
+        responses={200: RlUiRunListSerializer},
+    )
     def get(self, request, environment_id=None, suite_release_id=None):
         target = self._target(
             request, environment_id=environment_id, suite_release_id=suite_release_id
@@ -83,7 +89,10 @@ class RlUiRunDetailView(_RlUiView):
 
 
 class RlUiHeldOutView(_RlUiView):
-    @validated_request(responses={200: RlUiHeldOutListSerializer})
+    @validated_request(
+        query_serializer=RlUiHeldOutQuerySerializer,
+        responses={200: RlUiHeldOutListSerializer},
+    )
     def get(self, request, environment_id=None, suite_release_id=None):
         target = self._target(
             request, environment_id=environment_id, suite_release_id=suite_release_id
@@ -122,7 +131,10 @@ class RlUiHeldOutDetailView(_RlUiView):
 
 
 class RlUiCompareView(_RlUiView):
-    @validated_request(responses={200: RlUiCompareSerializer})
+    @validated_request(
+        query_serializer=RlUiCompareQuerySerializer,
+        responses={200: RlUiCompareSerializer},
+    )
     def get(self, request, environment_id=None, suite_release_id=None):
         target = self._target(
             request, environment_id=environment_id, suite_release_id=suite_release_id
