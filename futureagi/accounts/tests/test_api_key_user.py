@@ -11,6 +11,7 @@ import pytest
 from django.db import connections, transaction
 from django.utils import timezone
 from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
+from rest_framework.test import APIClient
 
 from accounts.authentication import (
     APIKeyAuthentication,
@@ -34,6 +35,8 @@ from accounts.tests._api_key_tenant import (
     system_key_tenant,
     user_key_tenant,
 )
+from model_hub.models.annotation_queues import AnnotationQueue, AnnotationQueueAnnotator
+from model_hub.models.choices import AnnotatorRole
 from tfc.constants.levels import Level
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
@@ -107,8 +110,6 @@ def test_key_of_active_user_authenticates(authenticate, key_type):
 
 def test_api_key_binding_precedes_headers_query_and_preference():
     key, user = user_key_tenant(key_type="user", active=True)
-    other_org = make_organization()
-    join(user, other_org, level=Level.OWNER)
     other_workspace = Workspace.no_workspace_objects.create(
         name="Preferred workspace", organization=key.organization, created_by=user
     )
@@ -119,7 +120,6 @@ def test_api_key_binding_precedes_headers_query_and_preference():
     request.headers = {
         "X-Api-Key": key.api_key,
         "X-Secret-Key": key.secret_key,
-        "X-Organization-Id": str(other_org.pk),
         "X-Workspace-Id": str(other_workspace.pk),
     }
     request.GET = {"workspace_id": str(other_workspace.pk)}
@@ -127,6 +127,26 @@ def test_api_key_binding_precedes_headers_query_and_preference():
     assert APIKeyAuthentication().authenticate(request) == (user, None)
     assert request.organization == key.organization
     assert request.workspace == key.workspace
+
+
+def test_api_key_refuses_a_conflicting_organization_header():
+    """A key acts only in its own organization; a header naming another is
+    refused with the tenant-selection message, and nothing is granted."""
+    key, user = user_key_tenant(key_type="user", active=True)
+    other_org = make_organization()
+    join(user, other_org, level=Level.OWNER)
+    request = _request()
+    request.headers = {
+        "X-Api-Key": key.api_key,
+        "X-Secret-Key": key.secret_key,
+        "X-Organization-Id": str(other_org.pk),
+    }
+
+    with pytest.raises(PermissionDenied, match="^Access denied to this organization$"):
+        APIKeyAuthentication().authenticate(request)
+
+    assert get_current_workspace() is None
+    assert not WorkspaceMembership.all_objects.filter(user=user).exists()
 
 
 @each_path
@@ -280,7 +300,7 @@ def test_system_key_default_never_selects_a_stored_workspace_without_a_grant(
 
 @each_path
 @pytest.mark.parametrize("named_by", ["header", "query"])
-def test_system_key_auto_grant_goes_only_to_the_organization_default(
+def test_system_key_naming_an_ungranted_workspace_is_refused_without_a_grant(
     authenticate, named_by
 ):
     organization = make_organization()
@@ -303,16 +323,15 @@ def test_system_key_auto_grant_goes_only_to_the_organization_default(
         is_default=False,
     )
 
-    authenticated, _ = authenticate(key, **{named_by: str(named.pk)})
+    assert default.is_default and not named.is_default
 
-    # The named workspace is not granted; the request falls back to the default.
-    assert authenticated == member
-    assert get_current_workspace() == default
-    grants = WorkspaceMembership.all_objects.filter(user=member)
-    (grant,) = grants
-    assert grant.workspace_id == default.pk
-    assert grant.role == Level.to_ws_role(Level.get_default_ws_level(Level.MEMBER))
-    assert not grants.filter(workspace__in=(stored, named)).exists()
+    # The named workspace is not granted to the key's user: the request is
+    # refused, and no workspace is chosen or granted in its place.
+    with pytest.raises(PermissionDenied, match="^Access denied to this workspace$"):
+        authenticate(key, **{named_by: str(named.pk)})
+
+    assert get_current_workspace() is None
+    assert not WorkspaceMembership.all_objects.filter(user=member).exists()
 
 
 @each_path
@@ -353,6 +372,47 @@ def test_system_key_cannot_reach_a_workspace_its_user_has_no_grant_in(authentica
     assert not WorkspaceMembership.all_objects.filter(
         user=member, workspace=foreign
     ).exists()
+
+
+def test_viewer_key_removes_its_own_queue_membership_only():
+    """A viewer-level key may remove its user's own queue membership; removing
+    another member still needs write access to the workspace."""
+    organization = make_organization()
+    owner = add_user(organization, level=Level.OWNER)
+    viewer = add_user(organization, level=Level.MEMBER)
+    colleague = add_user(organization, level=Level.MEMBER)
+    key = make_key(organization, owner, key_type="user", user=viewer)
+    for member in (viewer, colleague):
+        level = Level.WORKSPACE_VIEWER if member == viewer else Level.WORKSPACE_MEMBER
+        create_workspace_membership(
+            workspace=key.workspace, user=member, role=Level.to_ws_role(level)
+        )
+    queue = AnnotationQueue.objects.create(
+        name="Viewer key queue", organization=organization, workspace=key.workspace
+    )
+    own, other = (
+        AnnotationQueueAnnotator.objects.create(
+            queue=queue,
+            user=member,
+            role=AnnotatorRole.MANAGER.value,
+            roles=[AnnotatorRole.MANAGER.value],
+        )
+        for member in (viewer, colleague)
+    )
+    client = APIClient()
+    client.credentials(HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key)
+    url = f"/model-hub/annotation-queues/{queue.pk}/remove-member/"
+
+    refused = client.post(url, {"member_id": str(other.pk)}, format="json")
+
+    assert refused.status_code == 403
+    assert AnnotationQueueAnnotator.objects.filter(pk=other.pk).exists()
+
+    removed = client.post(url, {"member_id": str(own.pk)}, format="json")
+
+    assert removed.status_code == 200, removed.data
+    assert not AnnotationQueueAnnotator.objects.filter(pk=own.pk).exists()
+    assert AnnotationQueueAnnotator.objects.filter(pk=other.pk).exists()
 
 
 @each_path
