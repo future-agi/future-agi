@@ -4,13 +4,18 @@ from __future__ import annotations
 
 import asyncio
 import time
+from datetime import timedelta
 
 import structlog
 from channels.db import database_sync_to_async
 from django.conf import settings
 from django.utils import timezone
 
-from accounts.models.auth_token import AuthToken, AuthTokenType
+from accounts.models.auth_token import (
+    AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
+    AuthToken,
+    AuthTokenType,
+)
 from accounts.saml_credential import SamlCredentialInvalid, validate_saml_credential
 from tfc.middleware.jwt_auth import INVALID_TOKEN_CLOSE_CODE
 
@@ -45,7 +50,8 @@ class SamlSocketGuard:
     ``SAML_SOCKET_UNAVAILABLE_CLOSE_SECONDS``, the socket closes with 1011.
 
     Other sockets opened with an access token: once that token's row is no
-    longer active (logout, password reset, deactivation), the socket closes
+    longer active (logout, password reset, deactivation) or has been idle
+    longer than ``AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES``, the socket closes
     with 4003, the code clients answer by refreshing and reconnecting. Inbound
     frames always check; pushes reuse a check for
     ``SOCKET_TOKEN_REVALIDATE_SECONDS``. The check only reads the row, so an
@@ -299,14 +305,19 @@ class SamlSocketGuard:
 
     @database_sync_to_async
     def _token_is_active(self, token_id) -> bool:
-        # Read only: an open socket must not extend the session's inactivity
-        # window, so ``last_used_at`` is neither checked nor moved.
+        # Read only: the check reads ``last_used_at`` to apply the same
+        # inactivity window as HTTP, and never moves it, so an open socket does
+        # not extend the session.
+        threshold = timezone.now() - timedelta(
+            minutes=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES
+        )
         return AuthToken.objects.filter(
             id=token_id,
             user_id=self.consumer.scope["user"].id,
             auth_type=AuthTokenType.ACCESS.value,
             is_active=True,
             user__is_active=True,
+            last_used_at__gte=threshold,
         ).exists()
 
     async def _check_unavailable(self, error_type: str) -> None:

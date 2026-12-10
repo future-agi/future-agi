@@ -8,6 +8,7 @@ and direct token retirement use the ORM.
 
 import asyncio
 import types
+from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 from urllib.parse import quote
 from uuid import uuid4
@@ -20,7 +21,12 @@ from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 
 from accounts.authentication import decrypt_message, generate_encrypted_message
-from accounts.models.auth_token import PASSWORD_RESET_PURPOSE, AuthToken, AuthTokenType
+from accounts.models.auth_token import (
+    AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
+    PASSWORD_RESET_PURPOSE,
+    AuthToken,
+    AuthTokenType,
+)
 from accounts.services.token_service import issue_tokens
 from sockets.membership import revalidate_user_sockets
 from sockets.prompt_stream_consumer import PromptStreamConsumer
@@ -272,6 +278,91 @@ def test_token_check_never_extends_the_session():
                 lambda: AuthToken.objects.get(id=row.id).last_used_at
             )()
             assert after == opened
+        finally:
+            await socket.disconnect()
+
+    asyncio.run(run())
+
+
+def set_last_used(row_id, last_used_at) -> None:
+    assert AuthToken.objects.filter(id=row_id).update(last_used_at=last_used_at)
+
+
+def read_last_used(row_id):
+    return AuthToken.objects.get(id=row_id).last_used_at
+
+
+def test_socket_on_a_token_idle_past_the_window_closes_with_4003():
+    org, _, workspace, _ = create_organization()
+    member = create_member(org, workspace)
+    token = access_token(member)
+    row_id = decrypt_message(token)["id"]
+
+    async def run():
+        socket = await open_connect_socket(token, org)
+        try:
+            idle_since = timezone.now() - timedelta(
+                minutes=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES + 1
+            )
+            await sync_to_async(set_last_used)(row_id, idle_since)
+            await socket.send_json_to({"type": "ping"})
+            events = await outputs(socket, settle=0.5)
+            assert (frames(events), closed(events)) == ([], [TOKEN_CLOSE_CODE])
+            # The check reads the row and leaves the timestamp alone.
+            assert await sync_to_async(read_last_used)(row_id) == idle_since
+        finally:
+            await socket.disconnect()
+
+    asyncio.run(run())
+
+
+def test_token_idle_past_the_window_is_refused_at_connect_with_4003():
+    org, _, workspace, _ = create_organization()
+    member = create_member(org, workspace)
+    token = access_token(member)
+    row_id = decrypt_message(token)["id"]
+    idle_since = timezone.now() - timedelta(
+        minutes=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES + 1
+    )
+    set_last_used(row_id, idle_since)
+
+    async def run():
+        socket = WebsocketCommunicator(
+            APPLICATION,
+            f"{CONNECT}?organization_id={org.pk}",
+            subprotocols=offer(token),
+        )
+        try:
+            # Accepted first, so the browser sees the 4003 and refreshes.
+            assert await socket.connect(timeout=10) == (True, AUTH_PROTOCOL)
+            events = await outputs(socket, settle=0.5)
+            assert (frames(events), closed(events)) == ([], [TOKEN_CLOSE_CODE])
+            # Refusing the token reads the row and leaves the timestamp alone.
+            assert await sync_to_async(read_last_used)(row_id) == idle_since
+        finally:
+            await socket.disconnect()
+
+    asyncio.run(run())
+
+
+def test_socket_on_a_token_used_inside_the_window_stays_open():
+    org, _, workspace, _ = create_organization()
+    member = create_member(org, workspace)
+    token = access_token(member)
+    row_id = decrypt_message(token)["id"]
+
+    async def run():
+        socket = await open_connect_socket(token, org)
+        try:
+            last_used = timezone.now() - timedelta(
+                minutes=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES - 60
+            )
+            await sync_to_async(set_last_used)(row_id, last_used)
+            for _ in range(3):
+                await socket.send_json_to({"type": "ping"})
+                assert await socket.receive_json_from(timeout=10) == {"type": "pong"}
+            # Three checks later the timestamp is still the one set above.
+            assert await sync_to_async(read_last_used)(row_id) == last_used
         finally:
             await socket.disconnect()
 
