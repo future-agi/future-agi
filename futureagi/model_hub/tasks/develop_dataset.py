@@ -150,8 +150,12 @@ def run_generate_new_rows_test(
 def generate_new_rows(
     dataset_id, validated_data, gen_columns, new_rows_id, sample_size_reference_data=5
 ):
-    agent = SyntheticDataAgent()
     dataset = Dataset.objects.get(id=dataset_id)
+    agent = SyntheticDataAgent(
+        dataset_id=dataset_id,
+        organization_id=dataset.organization_id,
+        workspace_id=dataset.workspace_id,
+    )
     total_columns = Column.objects.filter(dataset=dataset, deleted=False).exclude(
         source__in=[
             SourceChoices.EXPERIMENT.value,
@@ -271,8 +275,12 @@ def generate_new_columns(
     gen_columns,
     max_order,
 ):
-    agent = SyntheticDataAgent()
     dataset = Dataset.objects.get(id=dataset_id)
+    agent = SyntheticDataAgent(
+        dataset_id=dataset_id,
+        organization_id=dataset.organization_id,
+        workspace_id=dataset.workspace_id,
+    )
     rows = Row.objects.filter(id__in=row_ids)
     new_column_db_models = list(Column.objects.filter(id__in=new_column_db_model_ids))
     total_columns = Column.objects.filter(dataset=dataset, deleted=False).exclude(
@@ -414,9 +422,13 @@ def create_synthetic_dataset(
             if not _usage_check.allowed:
                 raise ValueError(_usage_check.reason or "Usage limit exceeded")
 
-        agent = SyntheticDataAgent(dataset_id=dataset_id, request_uuid=request_uuid)
-
         dataset = Dataset.objects.get(id=dataset_id)
+        agent = SyntheticDataAgent(
+            dataset_id=dataset_id,
+            request_uuid=request_uuid,
+            organization_id=organization.id,
+            workspace_id=dataset.workspace_id,
+        )
         payload = {
             "requirements": {
                 "Dataset Name": validated_data["dataset"]["name"],
@@ -533,7 +545,13 @@ def create_synthetic_dataset(
             if "Deterministic Evals" not in recommend_evals
             else recommend_evals
         )
-        dataset.dataset_config.update({"eval_recommendations": recommend_evals})
+        dataset.dataset_config.update(
+            {
+                "eval_recommendations": recommend_evals,
+                "synthetic_generation_status": "completed",
+                "synthetic_generation_error": None,
+            }
+        )
         dataset.save()
 
         if creating_synthetic_dataset:
@@ -607,10 +625,30 @@ def create_synthetic_dataset(
 
     except Exception as e:
         logger.exception(f"Error in create_synthetic_dataset: {str(e)}")
+        user_error = str(e).strip() or "Synthetic dataset generation failed."
+        try:
+            task_manager = SyntheticTaskManager()
+            task_manager.mark_failed(str(dataset_id), request_uuid, user_error)
+        except Exception as task_err:
+            logger.error(f"Error marking synthetic task failed: {str(task_err)}")
         try:
             dataset = Dataset.objects.get(id=dataset_id)
             dataset.status = StatusType.FAILED.value
+            cfg = (
+                dict(dataset.dataset_config)
+                if isinstance(dataset.dataset_config, dict)
+                else {}
+            )
+            cfg["synthetic_generation_status"] = "failed"
+            cfg["synthetic_generation_error"] = user_error[:1000]
+            dataset.dataset_config = cfg
             dataset.save()
+            Column.objects.filter(
+                dataset=dataset, status=StatusType.RUNNING.value
+            ).update(status=StatusType.FAILED.value)
+            Cell.objects.filter(
+                dataset=dataset, status=CellStatus.RUNNING.value
+            ).update(status=CellStatus.ERROR.value)
         except Exception as inner_e:
             logger.error(f"Error updating dataset status: {str(inner_e)}")
         raise e
