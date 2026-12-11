@@ -312,7 +312,7 @@ def test_openai_branch_passes_dict_custom_model_api_key_and_base_url(monkeypatch
 
     instance = llm_mod.LLM(
         provider="openai",
-        model="custom-openai-judge",
+        model_name="custom-openai-judge",
         api_key={
             "api_key": "sk-custom-judge-key",
             "api_base": "https://custom-llm.example.test/v1",
@@ -348,16 +348,16 @@ def test_eval_playground_missing_key_names_ai_gateway_providers(
     )
 
     monkeypatch.setattr(
-        "model_hub.views.separate_evals.run_eval",
+        "model_hub.views.separate_evals.run_eval_func",
         MagicMock(side_effect=MissingProviderKeyError("openrouter")),
     )
     api_client.force_authenticate(user=user)
     resp = api_client.post(
         "/model-hub/eval-playground/",
         {
-            "eval_template_id": str(template.id),
-            "inputs": {"output": "hello"},
-            "model_name": "openrouter/openai/gpt-4o-mini",
+            "template_id": str(template.id),
+            "mapping": {"output": "hello"},
+            "model": "openrouter/openai/gpt-4o-mini",
         },
         format="json",
         HTTP_X_ORGANIZATION_ID=str(organization.id),

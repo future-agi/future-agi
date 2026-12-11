@@ -264,7 +264,6 @@ def test_db_backed_full_rerun_preserves_prior_scores_on_running_and_failure(
         name=f"rerun-preserve-{uuid4().hex[:6]}",
         organization=organization,
         workspace=workspace,
-        created_by=user,
     )
     eval_col = Column.objects.create(
         name="Answer Similarity",

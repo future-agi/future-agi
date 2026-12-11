@@ -309,10 +309,9 @@ def test_new_eval_api_composite_sync_and_poll_return_structured_children(
     """Unmocked API test: POST /sdk/api/v1/new-eval/ on a real DB composite eval
     (with deterministic function children) returns aggregate score and
     data.children in both sync response and async poll."""
-    from tfc.constants.status import StatusChoices
-
     from accounts.models.user import OrgApiKey
     from model_hub.models.evals_metric import CompositeEvalChild, EvalTemplate
+    from model_hub.models.evaluation import StatusChoices
     from sdk.models.evaluations import Evaluation
     from sdk.utils.evaluations import _run_eval
 
@@ -348,12 +347,8 @@ def test_new_eval_api_composite_sync_and_poll_return_structured_children(
         aggregation_type="weighted_average",
         config={"output": "score"},
     )
-    CompositeEvalChild.objects.create(
-        parent=parent, child=child_a, weight=1.0, order=0
-    )
-    CompositeEvalChild.objects.create(
-        parent=parent, child=child_b, weight=1.0, order=1
-    )
+    CompositeEvalChild.objects.create(parent=parent, child=child_a, weight=1.0, order=0)
+    CompositeEvalChild.objects.create(parent=parent, child=child_b, weight=1.0, order=1)
 
     api_key = OrgApiKey.no_workspace_objects.create(
         organization=organization,

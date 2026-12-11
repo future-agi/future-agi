@@ -20,14 +20,13 @@ from tracer.services.clickhouse.v2.query_builders.span_list import (
 def test_latest_state_subquery_handles_empty_packed_columns(monkeypatch):
     builder = SpanListQueryBuilderV2(
         project_id=str(uuid.uuid4()),
-        organization_id=str(uuid.uuid4()),
         page_size=10,
     )
-    monkeypatch.setattr(builder, "_latest_state_packed_columns", lambda _sql: None)
-    sql = builder._latest_state_subquery(
+    monkeypatch.setattr(builder, "_latest_state_packed_columns", lambda _sql: ())
+    sql = builder._latest_state_source_sql(
+        "_latest_spans",
         scope_sql="project_id = %(project_id)s",
-        consumer_sql="SELECT span_id FROM _latest_spans",
-        alias="_latest_spans",
+        consumer_sql="SELECT id FROM _latest_spans",
     )
     assert "SELECT" in sql
     assert "AS _latest_spans" in sql
@@ -50,19 +49,17 @@ def test_list_spans_observe_with_minimal_payload_returns_200_and_rows(
     )
     now = datetime.now(UTC)
     trace = Trace.no_workspace_objects.create(
-        organization=organization,
-        workspace=workspace,
         project=project,
-        trace_id=f"tr-{uuid.uuid4().hex[:12]}",
+        name="minimal-payload-trace",
+        external_id=f"tr-{uuid.uuid4().hex[:12]}",
     )
     span = ObservationSpan.no_workspace_objects.create(
-        organization=organization,
-        workspace=workspace,
+        id=f"sp-{uuid.uuid4().hex[:12]}",
         project=project,
         trace=trace,
-        span_id=f"sp-{uuid.uuid4().hex[:12]}",
+        org_id=organization.id,
         name="minimal-payload-span",
-        observation_type="LLM",
+        observation_type="llm",
         start_time=now - timedelta(seconds=5),
         end_time=now,
     )
@@ -84,6 +81,5 @@ def test_list_spans_observe_with_minimal_payload_returns_200_and_rows(
     rows = result.get("data") or result.get("rows") or result.get("spans") or []
     assert len(rows) >= 1, body
     assert not any(
-        "observe_span_list_request_failed" in rec.getMessage()
-        for rec in caplog.records
+        "observe_span_list_request_failed" in rec.getMessage() for rec in caplog.records
     )

@@ -14,7 +14,6 @@ from tfc.utils.safe_traceback import sanitized_exception_traceback
 
 logger = structlog.get_logger(__name__)
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
-
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.evaluation import Evaluation, StatusChoices
 from model_hub.tasks.user_evaluation import trigger_error_localization_for_standalone
@@ -24,8 +23,8 @@ from sdk.utils.helpers import (
     _get_billing_event_type,
     _without_unconfigured_jev_label,
 )
-from tracer.utils.inline_evals import trigger_inline_eval
 from tfc.constants.api_calls import APICallStatusChoices
+from tracer.utils.inline_evals import trigger_inline_eval
 
 try:
     from ee.usage.utils.usage_entries import log_and_deduct_cost_for_api_request
