@@ -275,16 +275,20 @@ Row.propTypes = {
   }).isRequired,
 };
 
-// Sized and styled as the call drawer's trial picker, plus "All".
+// Styled as the call drawer's trial picker, plus "All", but compact for a
+// table row.
 const CHIP_SX = (on) => ({
   flexShrink: 0,
-  height: 22,
-  px: 0.75,
-  gap: 0.5,
-  borderRadius: "6px",
+  height: 18,
+  minWidth: 18,
+  px: 0.5,
+  gap: 0.375,
+  borderRadius: "4px",
   border: "1px solid",
   borderColor: on ? "text.primary" : "divider",
   typography: "s3",
+  fontSize: 11,
+  lineHeight: 1,
   fontWeight: on ? 600 : 400,
 });
 
@@ -311,7 +315,7 @@ function TrialChips({ trials, picked, onPick }) {
   return (
     <Stack
       direction="row"
-      spacing={0.5}
+      spacing={0.375}
       flexWrap="wrap"
       useFlexGap
       data-testid="trace-trial-chips"
@@ -334,8 +338,8 @@ function TrialChips({ trials, picked, onPick }) {
             <Box
               component="span"
               sx={{
-                width: 6,
-                height: 6,
+                width: 5,
+                height: 5,
                 borderRadius: "50%",
                 bgcolor: outcome.color,
               }}
