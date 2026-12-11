@@ -13,7 +13,13 @@ import structlog
 from django.conf import settings
 from django.core.cache import cache as django_cache
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import IntegrityError, close_old_connections, transaction
+from django.db import (
+    IntegrityError,
+    InterfaceError,
+    OperationalError,
+    close_old_connections,
+    transaction,
+)
 from django.db.models import (
     Avg,
     Case,
@@ -2138,6 +2144,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             return self._gm.bad_request(
                 "Error creating bulk observation spans: a span could not be stored."
             )
+        except (OperationalError, InterfaceError):
+            raise
         except Exception as e:  # noqa: BLE001 - request boundary, logs the class only
             # The class only: the message and the traceback's frames can hold
             # values from the request.
@@ -2158,6 +2166,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             self._save_span(serializer)
         except SpanIdCollisionError:
             raise serializers.ValidationError({"id": ID_REFUSAL}) from None
+        except (OperationalError, InterfaceError):
+            raise
         except Exception as exc:  # noqa: BLE001 - request boundary, logs the class only
             logger.error("span_update_failed", error_type=type(exc).__name__)
             raise APIException("The span could not be updated.") from None
@@ -2170,6 +2180,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             fields = {"id": request.data["id"]} if "id" in request.data else {}
             span = self._save_span(serializer, **fields)
             return self._gm.success_response({"id": span.id}, status=201)
+        except (OperationalError, InterfaceError):
+            raise
         except Exception as e:  # noqa: BLE001 - request boundary, logs the class only
             if not isinstance(e, SpanIdCollisionError):
                 logger.error("span_create_failed", error_type=type(e).__name__)
@@ -2200,9 +2212,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
                 # Every span is converted and scrubbed before the first is
                 # stored: when conversion or the scrub fails for any of them,
-                # none is stored. Storing is span by span and not atomic: a
-                # span refused while it is stored leaves the spans already
-                # stored before it.
+                # none is stored. Multi-span requests carrying a changed primary
+                # key run in one transaction so a stored-id collision rolls back
+                # sibling spans too.
                 prepared = [
                     executor.submit(
                         prepare_otel_span,
@@ -2235,17 +2247,23 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     if len(parsed_spans) > 1
                     else parsed_spans
                 )
-                stored = [
-                    executor.submit(store_otel_span, parsed, organization_id)
-                    for parsed in admitted
-                ]
+                if len(admitted) > 1 and any(p.get("changed_pk") for p in admitted):
+                    with transaction.atomic(using="default"):
+                        for parsed in admitted:
+                            observation_span = store_otel_span(parsed, organization_id)
+                            created_span_ids.append(observation_span.id)
+                else:
+                    stored = [
+                        executor.submit(store_otel_span, parsed, organization_id)
+                        for parsed in admitted
+                    ]
 
-                for future in concurrent.futures.as_completed(stored):
-                    try:
-                        observation_span = future.result()
-                    except SpanIdCollisionError:
-                        continue  # The strict insert already counted this span.
-                    created_span_ids.append(observation_span.id)
+                    for future in concurrent.futures.as_completed(stored):
+                        try:
+                            observation_span = future.result()
+                        except SpanIdCollisionError:
+                            continue  # The strict insert already counted this span.
+                        created_span_ids.append(observation_span.id)
 
             if len(created_span_ids) != len(parsed_spans):
                 return self._gm.bad_request(ID_REFUSAL)
@@ -2291,6 +2309,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             return self._gm.internal_server_error_response(
                 f"Error creating observation span: {message}"
             )
+        except (OperationalError, InterfaceError):
+            raise
         except Exception as e:  # noqa: BLE001 - request boundary, logs the class only
             # The class only: the message and the traceback's frames can hold
             # values from the request.
@@ -2498,6 +2518,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             return self._gm.success_response({"id": str(span.id), "tags": span.tags})
         except ObservationSpan.DoesNotExist:
             return self._gm.bad_request("Observation span not found")
+        except (OperationalError, InterfaceError):
+            raise
         except Exception as e:  # noqa: BLE001 - request boundary, logs the class only
             logger.error("span_tags_update_failed", error_type=type(e).__name__)
             return self._gm.bad_request("Error updating tags")

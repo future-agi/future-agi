@@ -3,6 +3,7 @@ from collections import defaultdict
 from typing import Any
 
 import structlog
+from django.db import InterfaceError, OperationalError
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.parsers import JSONParser
 from rest_framework.permissions import IsAuthenticated
@@ -281,6 +282,8 @@ class LangfuseIngestionView(APIView):
                     ),
                     status=503,
                 )
+            except (OperationalError, InterfaceError):
+                raise
             except Exception as e:
                 logger.exception("langfuse_ingestion_processing_failed", error=str(e))
 
@@ -360,6 +363,8 @@ def _process_traces(
                 workspace=workspace,
                 org_id=org.id,
             )
+        except (OperationalError, InterfaceError):
+            raise
         except Exception as exc:  # noqa: BLE001 - per-trace boundary, value-free log
             # A failing trace skips only itself. The error type only, no
             # traceback: the exception text can quote a value from the request.
