@@ -292,7 +292,7 @@ def test_member_demoted_to_viewer_blocks_write_retry_and_fallback(
     user, workspace, mcp_server, use_async, status_code
 ):
     org = user.organization
-    connector = _connector(org, workspace, creator=user)
+    _connector(org, workspace, creator=user)
     actor = _workspace_user(
         org,
         [(workspace, OrganizationRoles.WORKSPACE_MEMBER, Level.WORKSPACE_MEMBER)],
