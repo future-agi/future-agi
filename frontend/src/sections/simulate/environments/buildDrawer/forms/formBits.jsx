@@ -44,6 +44,13 @@ import BuildSourceFields from "./shared/BuildSourceFields";
 import RefusedValuesForm from "./RefusedValuesForm";
 import TextLink from "./shared/TextLink";
 import {
+  checkOfProbe,
+  failedServerChecks,
+  fieldsOfCheck,
+  fixFields,
+} from "../../panels/preflightChecks";
+import PreflightFixLink from "../../panels/PreflightFixLink";
+import {
   BTN_SX,
   FILL_SX,
   INPUT_SX,
@@ -565,7 +572,25 @@ const probeWord = (probe) => {
 };
 
 // The rows a finished preflight lists, from the hosted preflight report.
+// The credential rows, then every check the server failed that they don't already show.
 function checksOf(result, probeOutcomes) {
+  const rows = credentialRowsOf(result, probeOutcomes);
+  const failedChecks = failedServerChecks(
+    result,
+    rows.some((row) => !row.ok),
+  ).map((check) => ({
+    key: `check:${check.id}`,
+    label: check.label,
+    detail: check.detail,
+    fix: check.fix,
+    ok: false,
+    serverCheck: true,
+    fields: fieldsOfCheck(check),
+  }));
+  return [...rows, ...failedChecks];
+}
+
+function credentialRowsOf(result, probeOutcomes) {
   const credentials = result?.credentials;
   if (!credentials) {
     return [
@@ -611,6 +636,7 @@ function checksOf(result, probeOutcomes) {
     label: p.label,
     detail: p.message,
     ok: !!p.ok,
+    fields: p.ok ? [] : fieldsOfCheck(checkOfProbe(result, p)),
     ...(probeOutcomes && {
       word: probeWord(p),
       unreached: isUncheckedProbe(p),
@@ -653,6 +679,9 @@ export function PreflightRow({
     !ready &&
     failed > 0 &&
     checks.every((c) => c.ok || c.unreached);
+  // Only server checks failed: name them rather than count them.
+  const failedRows = checks.filter((c) => !c.ok);
+  const serverOnly = failedRows.every((c) => c.serverCheck);
   const title = failedToRun
     ? "Preflight couldn't run"
     : ready
@@ -661,9 +690,11 @@ export function PreflightRow({
         ? `Add ${failed} required key${failed === 1 ? "" : "s"} to continue`
         : unreachedOnly
           ? "Couldn't finish the credential check, try again"
-          : failed
-            ? `Needs attention: ${failed} of ${checks.length} check${checks.length === 1 ? "" : "s"} failed`
-            : "Needs attention";
+          : failed && serverOnly
+            ? `Needs attention: ${failedRows.map((c) => c.label).join(", ")}`
+            : failed
+              ? `Needs attention: ${failed} of ${checks.length} check${checks.length === 1 ? "" : "s"} failed`
+              : "Needs attention";
   const scannedFiles = credentials?.scanned_files ?? 0;
   const summary = failedToRun
     ? errorMessage(build.error)
@@ -695,7 +726,11 @@ export function PreflightRow({
             }}
           />
           <Box flex={1} minWidth={0}>
-            <Typography sx={{ ...T12, fontWeight: 600 }}>{title}</Typography>
+            <Typography sx={{ ...T12, fontWeight: 600 }}>
+              <PreflightFixLink fields={ready ? [] : fixFields(build.result)}>
+                {title}
+              </PreflightFixLink>
+            </Typography>
             {summary && (
               <Typography sx={{ ...T12, color: "text.secondary" }}>
                 {summary}
@@ -770,7 +805,7 @@ export function PreflightRow({
             <Typography
               sx={{ ...T12, fontWeight: 600, overflowWrap: "anywhere" }}
             >
-              {c.label}
+              <PreflightFixLink fields={c.fields}>{c.label}</PreflightFixLink>
             </Typography>
             {c.detail && (
               <Typography
@@ -781,6 +816,11 @@ export function PreflightRow({
                 }}
               >
                 {c.detail}
+              </Typography>
+            )}
+            {c.fix && (
+              <Typography sx={{ ...T12, overflowWrap: "anywhere" }}>
+                {c.fix}
               </Typography>
             )}
           </Box>
