@@ -741,6 +741,8 @@ def test_the_item_list_reads_the_traces_of_a_page_at_once(
     assert counts[2] == counts[5]
     assert counts[5]["trace rows"] == 1
     assert counts[5]["evidence statements"] > 0
+    # The page's calls are asked, so the equality above is not of two zeros.
+    assert counts[5]["call lookups"] > 0
 
 
 def test_the_item_list_preview_is_scrubbed_when_the_verdict_runs_out_of_time(
@@ -1456,3 +1458,11 @@ def test_a_withheld_item_whose_call_urls_cannot_be_looked_up_is_served_with_no_u
 
     assert raised
     _assert_eval_text(text, False)
+    # The item's own content is served withheld, not as an unresolved item:
+    # without the except, the lookup error leaves the gate and the content
+    # reader answers with its error stub instead.
+    raised.clear()
+    source = _text(_export(auth_client, queue))
+    assert raised
+    assert "Could not resolve content" not in source
+    _assert_withheld(source)
