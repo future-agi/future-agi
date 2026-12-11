@@ -11,10 +11,10 @@ import uuid
 from unittest.mock import patch
 
 import pytest
-from tfc.constants.status import StatusChoices
 
 from accounts.models.user import OrgApiKey
 from model_hub.models.evals_metric import EvalTemplate
+from model_hub.models.evaluation import StatusChoices
 from sdk.models.evaluations import Evaluation
 from sdk.utils.evaluations import _run_eval
 

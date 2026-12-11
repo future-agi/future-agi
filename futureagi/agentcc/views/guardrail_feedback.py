@@ -136,8 +136,8 @@ class AgentccGuardrailFeedbackViewSet(BaseModelViewSetMixinWithUserOrg, ModelVie
         return instance
 
     def update(self, request, *args, **kwargs):
-        """Change a saved answer: its feedback and comment only, and only by
-        the reviewer who gave it."""
+        # Change a saved answer: its feedback and comment only, and only by
+        # the reviewer who gave it.
         instance = self.get_object()
         try:
             if instance.created_by_id is None or (
@@ -203,8 +203,8 @@ class AgentccGuardrailFeedbackViewSet(BaseModelViewSetMixinWithUserOrg, ModelVie
 
     @action(detail=False, methods=["get"])
     def summary(self, request):
-        """Aggregate feedback stats per check_name: one answer per
-        (request log, check, reviewer), the reviewer's latest."""
+        """Aggregate feedback stats per check_name."""
+        # One answer per (request log, check, reviewer), the reviewer's latest.
         try:
             qs = self.get_queryset()
             feedback_data = _latest_answers(qs)

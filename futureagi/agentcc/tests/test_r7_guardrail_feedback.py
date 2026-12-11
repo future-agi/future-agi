@@ -293,7 +293,9 @@ class TestOneAnswerPerReviewer:
         )
 
         # mine=true returns only the signed-in caller's rows.
-        mine_first = _result(auth_client.get(f"{URL}?request_log_id={log.id}&mine=true"))
+        mine_first = _result(
+            auth_client.get(f"{URL}?request_log_id={log.id}&mine=true")
+        )
         assert [row["id"] for row in mine_first] == [first_row["id"]]
         mine_second = _result(
             other_client.get(f"{URL}?request_log_id={log.id}&mine=true")
