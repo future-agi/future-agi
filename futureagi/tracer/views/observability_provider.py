@@ -14,7 +14,9 @@ from simulate.services.agent_definition import (
     is_masked,
     resolve_stored_api_key,
 )
+from simulate.services.harness_agent_versions import environment_owned
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.error_codes import get_error_message
@@ -36,6 +38,25 @@ from tracer.services.observability_switch import (
 from tracer.utils.otel import get_or_create_project
 
 logger = structlog.get_logger(__name__)
+
+
+def _environment_managed_refusal(provider) -> Response | None:
+    # The environment that made an agent decides its observability; turning off or
+    # removing its poller here would also drop the poller its production link needs.
+    agent_ids = AgentDefinition.no_workspace_objects.filter(
+        observability_provider=provider,
+        organization_id=provider.organization_id,
+    ).values_list("pk", flat=True)
+    if not any(environment_owned(agent_id) for agent_id in agent_ids):
+        return None
+    return Response(
+        build_error_envelope(
+            "An environment manages this agent; change it from there",
+            status_code=status.HTTP_409_CONFLICT,
+            code="managed_by_environment",
+        ),
+        status=status.HTTP_409_CONFLICT,
+    )
 
 
 class ObservabilityProviderViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
@@ -133,6 +154,9 @@ class ObservabilityProviderViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
     def update(self, request, *args, **kwargs):
         try:
             instance = self.get_object()
+            refusal = _environment_managed_refusal(instance)
+            if refusal is not None:
+                return refusal
             serializer = self.get_serializer(instance, data=request.data, partial=True)
             if not serializer.is_valid():
                 return self._gm.bad_request(serializer.errors)
@@ -157,6 +181,9 @@ class ObservabilityProviderViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
     def destroy(self, request, *args, **kwargs):
         try:
             instance = self.get_object()
+            refusal = _environment_managed_refusal(instance)
+            if refusal is not None:
+                return refusal
             self.perform_destroy(instance)
             return self._gm.success_response(
                 "Observability provider deleted successfully."

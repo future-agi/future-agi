@@ -7,6 +7,7 @@ from accounts.models.organization import Organization
 from accounts.models.user import User
 from accounts.models.workspace import Workspace
 from model_hub.models.ai_model import AIModel
+from simulate.models import AgentDefinition, HarnessAgentVersionRuntime
 from tfc.constants.roles import OrganizationRoles
 from tracer.models.observability_provider import (
     ObservabilityProvider,
@@ -218,6 +219,103 @@ def test_observability_provider_routes_hide_out_of_scope_rows(
     other_org_provider.refresh_from_db()
     assert other_workspace_provider.deleted is False
     assert other_org_provider.deleted is False
+
+
+MANAGED = "An environment manages this agent; change it from there"
+
+
+def _poller(project):
+    return ObservabilityProvider.no_workspace_objects.create(
+        project=project,
+        provider=ProviderChoices.VAPI,
+        enabled=True,
+        organization=project.organization,
+        workspace=project.workspace,
+        metadata={"assistant_id": "assistant-a"},
+    )
+
+
+def _agent_on(provider, owner):
+    """A voice agent whose production poller is ``provider``; ``owner`` made it."""
+    agent = AgentDefinition.objects.create(
+        agent_name="support",
+        description="Agent description",
+        agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+        provider="vapi",
+        contact_number="+12025550123",
+        inbound=True,
+        organization=provider.organization,
+        workspace=provider.workspace,
+        languages=["en"],
+        production_project=provider.project,
+        observability_provider=provider,
+    )
+    version = agent.create_version("Initial", "First version", status="active")
+    if owner is not None:
+        HarnessAgentVersionRuntime.no_workspace_objects.create(
+            agent_version=version,
+            agent_definition=agent,
+            organization=agent.organization,
+            workspace=agent.workspace,
+            hash="sha256:" + "e" * 64,
+            source_kind=HarnessAgentVersionRuntime.SourceKind.PROVIDER,
+            trigger=HarnessAgentVersionRuntime.Trigger.CREATION,
+            agent_payload={"definition_owner": owner},
+        )
+    return agent
+
+
+def _stored(provider):
+    """The provider's (enabled, deleted) as the database holds them."""
+    return ObservabilityProvider._base_manager.values_list("enabled", "deleted").get(
+        pk=provider.pk
+    )
+
+
+def _turn_off(client, provider):
+    return client.patch(
+        f"{PROVIDERS_PATH}{provider.id}/", data={"enabled": False}, format="json"
+    )
+
+
+def _delete(client, provider):
+    return client.delete(f"{PROVIDERS_PATH}{provider.id}/")
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("send", [_turn_off, _delete], ids=["patch-off", "delete"])
+def test_the_poller_of_an_agent_an_environment_made_is_refused(
+    auth_client, observe_project, send
+):
+    provider = _poller(observe_project)
+    _agent_on(provider, owner="environment")
+
+    response = send(auth_client, provider)
+
+    assert response.status_code == status.HTTP_409_CONFLICT, response.content
+    body = response.json()
+    assert (body["code"], body["message"]) == ("managed_by_environment", MANAGED)
+    assert _stored(provider) == (True, False)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("owner", [None, "connected"])
+def test_the_poller_of_an_agent_no_environment_made_is_still_changed_here(
+    auth_client, observe_project, owner
+):
+    provider = _poller(observe_project)
+    _agent_on(provider, owner=owner)
+
+    turned_off = _turn_off(auth_client, provider)
+
+    assert turned_off.status_code == status.HTTP_200_OK, turned_off.content
+    assert result(turned_off)["enabled"] is False
+    assert _stored(provider) == (False, False)
+
+    deleted = _delete(auth_client, provider)
+
+    assert deleted.status_code == status.HTTP_200_OK, deleted.content
+    assert _stored(provider) == (False, True)
 
 
 @pytest.mark.django_db
