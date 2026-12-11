@@ -86,6 +86,14 @@ services:
       CH25_DROP_LEGACY_CDC_CHAIN: "false"
       CH25_TRACE_DUAL_WRITE: "false"
       CH_DUAL_WRITE: "false"
+      # A custom list replaces the default; include this proxy's /32 in it.
+      AUTH_TRUSTED_PROXY_CIDRS: ${AUTH_TRUSTED_PROXY_CIDRS:-${DEV_API_PROXY_IP_ADDRESS:-10.238.0.10}/32}
+    networks:
+      default: {}
+      executor: {}
+      dev_api_proxy:
+        aliases:
+          - dev-backend
 
   # Local implementation of the hosted ALK sandbox contract. It is reachable by the
   # backend over the private Compose network; its host port is loopback-only.
@@ -187,10 +195,15 @@ services:
     image: nginx:1.27-alpine
     ports:
       - "${BACKEND_PORT:-8000}:8000"
+    networks:
+      default: {}
+      dev_api_proxy:
+        ipv4_address: ${DEV_API_PROXY_IP_ADDRESS:-10.238.0.10}
     environment:
       # Restrict envsubst to these settings so native nginx variables such as
       # $host and $remote_addr remain intact in the rendered configuration.
       NGINX_ENVSUBST_FILTER: "^DEV_API_PROXY_"
+      DEV_API_PROXY_BACKEND_HOST: dev-backend
       DEV_API_PROXY_OTLP_MAX_BODY_SIZE: "${DEV_API_PROXY_OTLP_MAX_BODY_SIZE:-16m}"
       DEV_API_PROXY_CONNECT_TIMEOUT: "${DEV_API_PROXY_CONNECT_TIMEOUT:-5s}"
       DEV_API_PROXY_READ_TIMEOUT: "${DEV_API_PROXY_READ_TIMEOUT:-30s}"
@@ -318,6 +331,14 @@ services:
     volumes:
       - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
     restart: unless-stopped
+
+networks:
+  dev_api_proxy:
+    ipam:
+      config:
+        # Reserve the proxy's fixed address outside Docker's automatic pool.
+        - subnet: ${DEV_API_PROXY_SUBNET:-10.238.0.0/24}
+          ip_range: ${DEV_API_PROXY_IP_RANGE:-10.238.0.128/25}
 
 volumes:
   alk_harness_artifacts:

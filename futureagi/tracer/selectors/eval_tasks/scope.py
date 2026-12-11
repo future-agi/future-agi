@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from django.db.models import Q, QuerySet
 
+from tfc.utils.base_viewset import no_rows_q, withholds_workspace_rows
 from tracer.models.why import RESCORE_CONFIG_KEY
 
 
@@ -20,9 +21,13 @@ def project_workspace_scope_q(organization_id, workspace) -> Q:
 
     The default workspace also owns the organization's projects that sit in no
     workspace, and those of any other default workspace in the organization. No
-    workspace narrows nothing — the organization filter is the caller's.
+    workspace narrows nothing — the organization filter is the caller's —
+    except inside a request that reads no workspace rows
+    (``withholds_workspace_rows``), which matches no row.
     """
     if not workspace:
+        if withholds_workspace_rows():
+            return no_rows_q()
         return Q()
     if getattr(workspace, "is_default", False):
         return (
@@ -45,9 +50,10 @@ def public_eval_config_scope(request) -> Q:
     The organization is resolved as the custom eval config views resolve it:
     the request's organization, else the user's. A request that sends a
     workspace sees the configs of projects in that workspace; one that sends
-    none sees every config of its organization. A re-score's own copies (a
-    config holding the re-score key) are never in scope. A request whose
-    organization cannot be resolved sees nothing.
+    none sees every config of its organization, unless it reads no workspace
+    rows (``project_workspace_scope_q``), when it sees none. A re-score's own
+    copies (a config holding the re-score key) are never in scope. A request
+    whose organization cannot be resolved sees nothing.
     """
     # Imported here: the views that use this scope are imported by
     # tracer.views, so a load-time import of a views module could cycle.

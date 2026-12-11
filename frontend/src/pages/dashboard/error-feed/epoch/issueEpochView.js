@@ -6,6 +6,7 @@ import {
   fixName,
   isShipped,
   noSafeHeadline,
+  ranVariations,
   shipLabel,
   stageLabel,
   stageOf,
@@ -126,6 +127,9 @@ export function epochLabel(status) {
   const key = epochKey(status);
   if (!key) return null;
   if (PRE_LAUNCH[key]) return PRE_LAUNCH[key];
+  if (key === "queued" && status.epoch?.queue?.position != null) {
+    return `Queued (#${status.epoch.queue.position} in line)`;
+  }
   return STATE_LABEL[key] || key;
 }
 
@@ -206,8 +210,15 @@ function failedText(fix) {
 function epochText(fix) {
   const name = fixName(fix);
   switch (fix.state) {
-    case "queued":
+    case "queued": {
+      if (fix.queue?.reason === "org_limit") {
+        return `${name} is queued behind your running epochs.`;
+      }
+      if (fix.queue?.reason === "platform_capacity") {
+        return `${name} is queued for platform capacity.`;
+      }
       return `${name} is queued.`;
+    }
     case "running":
       return STAGE_PHRASE[stageOf(fix)]
         ? `${name} is ${STAGE_PHRASE[stageOf(fix)]}.`
@@ -225,6 +236,11 @@ function epochText(fix) {
     case "stopped":
       return `${name} was stopped${whenEnded(fix)}. Nothing changed.`;
     case "too_few_cases":
+      if (ranVariations(fix)) {
+        return fix.failure?.message
+          ? sentence(fix.failure.message)
+          : "Too few scenarios failed even after writing variations to reach the 12-scenario minimum. Run Epoch again and pick other traces.";
+      }
       return "Too few of the issue's scenarios failed on the current version to search for a change. Run Epoch again and pick other traces.";
     case "failed":
       return failedText(fix);

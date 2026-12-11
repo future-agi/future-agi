@@ -193,7 +193,9 @@ class TraceExplorerTool(BaseTool):
                     return ToolResult.error(
                         "Cannot fetch span detail without an authenticated organization context."
                     )
-                full_span = _fetch_full_span(params.query)
+                # A read that fails raises (answered below as unavailable);
+                # ``None`` is a span that is not there.
+                full_span = _fetch_full_span(params.query, raise_unavailable=True)
                 if not full_span:
                     return ToolResult.error(f"Span '{params.query}' not found")
                 # Render using the same format as _span_detail's tail.
@@ -215,9 +217,11 @@ class TraceExplorerTool(BaseTool):
                 return ToolResult(
                     content="\n".join(lines), data={"span_id": full_span.get("id")}
                 )
-            except Exception as e:
-                logger.warning(f"Failed to fetch span detail for {params.query}: {e}")
-                return ToolResult.error(f"Failed to fetch span detail: {e}")
+            except Exception as exc:  # noqa: BLE001 - Return a fixed tool error.
+                logger.warning(
+                    "explorer_span_detail_unavailable", error_type=type(exc).__name__
+                )
+                return ToolResult.error("Failed to fetch span detail.")
 
         # Filter action — works on loaded spans
         if params.action == "filter_spans":
@@ -579,8 +583,10 @@ class TraceExplorerTool(BaseTool):
                 full_span = _fetch_full_span(target["id"])
                 if full_span:
                     target = full_span
-            except Exception as e:
-                logger.warning(f"Failed to fetch full span {target.get('id')}: {e}")
+            except Exception as exc:  # noqa: BLE001 - Use the loaded span summary.
+                logger.warning(
+                    "explorer_span_summary_used", error_type=type(exc).__name__
+                )
 
         lines = [f"## Span Detail: {target.get('name', '?')}\n"]
         for key, val in target.items():
@@ -837,9 +843,11 @@ class TraceExplorerTool(BaseTool):
                 content="\n".join(lines),
                 data={"span_count": len(spans), "trace_id": trace_id},
             )
-        except Exception as e:
-            logger.warning(f"_list_trace_spans failed for {trace_id}: {e}")
-            return ToolResult.error(f"Failed to fetch spans for trace: {e}")
+        except Exception as exc:  # noqa: BLE001 - Return a fixed tool error.
+            logger.warning(
+                "explorer_trace_spans_unavailable", error_type=type(exc).__name__
+            )
+            return ToolResult.error("Failed to fetch spans for this trace.")
 
     def _format_span_summary(self, s):
         """Format a single span as a summary line with ID for drill-down."""
@@ -974,6 +982,11 @@ class _MissingKey(Exception):
     """Raised when a dotted path segment is missing from a dict."""
 
 
+class SpanReadUnavailable(RuntimeError):
+    """The full span could not be read (a read or lookup failed), which is
+    not the same as a span that is not there."""
+
+
 def _dict_get(obj, key: str):
     """Read `key` from a dict, raising _MissingKey with a helpful message."""
     if isinstance(obj, dict):
@@ -1014,7 +1027,7 @@ def _snippet_around(blob: str, needle: str, width: int = 120) -> str:
     return blob[start:end]
 
 
-def _fetch_full_span(span_id: str) -> dict | None:
+def _fetch_full_span(span_id: str, *, raise_unavailable: bool = False) -> dict | None:
     """Fetch full span details from DB for on-demand drill-down.
 
     Called when the agent requests span_detail on a lightweight summary
@@ -1030,7 +1043,9 @@ def _fetch_full_span(span_id: str) -> dict | None:
     physical row of it, with one evidence read of its key, where the span
     names a call or a simulation mark or the organization has any
     simulation call; a withheld trace serves the span with no URL at all. A
-    read or lookup that fails serves no span.
+    read or lookup that fails serves no span: ``None``, or, with
+    ``raise_unavailable``, ``SpanReadUnavailable``, so that a caller can tell
+    it from a span that is not there.
     """
     try:
         from model_hub.utils.eval_playground_span_context import (
@@ -1124,4 +1139,8 @@ def _fetch_full_span(span_id: str) -> dict | None:
         return result
     except Exception as exc:  # noqa: BLE001 - no span is served on any failure
         logger.warning("explorer_full_span_unavailable", error_type=type(exc).__name__)
+        if raise_unavailable:
+            # A read that fails is not a span that is missing: the caller
+            # answers unavailable, not "not found".
+            raise SpanReadUnavailable("span read failed") from exc
         return None

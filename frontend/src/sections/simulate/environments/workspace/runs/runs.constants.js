@@ -12,8 +12,14 @@ const RUN_STATE = {
   cancelled: "cancelled",
 };
 
-export const runStateFor = (status, stop, outcomes) => {
+export const runStateFor = (status, stop, outcomes, statusReason) => {
   const state = RUN_STATE[status?.toLowerCase()];
+  if (
+    (state === "failed" || state === "cancelled") &&
+    statusReason === "timed_out"
+  ) {
+    return "timed_out";
+  }
   if (state === "cancelled" || state === "cancelling") {
     return stopChipOf(stop) || state;
   }
@@ -90,6 +96,7 @@ export const STATUS_META = {
   // Shared lifecycle "Completed" for the runs list and detail header.
   finished: { role: "neutral", label: "Completed" },
   failed: { role: "danger", label: "Failed" },
+  timed_out: { role: "danger", label: "Timed out" },
   error: { role: "danger", label: "Error" },
   // A stopped run until the backend confirms its sandbox is gone.
   cancelling: { role: "neutral", label: "Cancelling" },

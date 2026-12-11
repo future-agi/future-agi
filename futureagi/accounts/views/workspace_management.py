@@ -105,6 +105,7 @@ from tfc.permissions.utils import can_invite_at_level
 from tfc.settings import settings
 from tfc.settings.settings import ssl
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.base_viewset import has_no_workspace_access
 from tfc.utils.email import email_helper
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
@@ -632,7 +633,8 @@ class WorkspaceInviteAPIView(APIView):
                             name = re.sub(r"[0-9._-]+", " ", username)
                             name = " ".join(word.capitalize() for word in name.split())
 
-                            # Generate password for new user
+                            # Temporary password for the new user, mailed in
+                            # the invite email below
                             password = generate_password()
 
                             # Use first workspace as default workspace for user config
@@ -691,7 +693,8 @@ class WorkspaceInviteAPIView(APIView):
                                 invited_by=user,
                             )
 
-                            # Send invitation email with credentials
+                            # Send invitation email: member_invite.html shows the
+                            # temporary password and the accept-invite link
                             # ssl_context = ssl.create_default_context()
                             uidb64 = urlsafe_base64_encode(force_bytes(new_member.pk))
                             token = invite_token_generator.make_token(new_member)
@@ -801,7 +804,9 @@ class UserListAPIView(APIView):
                     )
             else:
                 current_workspace = get_current_workspace()
-                if not current_workspace:
+                # A request authentication marked (no seat in any workspace)
+                # is never placed in the default workspace.
+                if not current_workspace and not has_no_workspace_access(request):
                     try:
                         current_workspace = Workspace.objects.get(
                             organization=organization, is_default=True, is_active=True
@@ -1692,7 +1697,7 @@ class ResendInviteAPIView(APIView):
             # path behaves the same as InviteResendAPIView (#2437).
             refresh_pending_invite_expiration(organization, target_user.email)
 
-            # Generate new password and send email
+            # Rotate the password; the new one is mailed in the resend email
             new_password = generate_password()
             target_user.set_password(new_password)
             target_user.save()

@@ -1,7 +1,7 @@
 import copy
 
 import structlog
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.db.models import Max
 from django.http import Http404
 from django.utils import timezone
@@ -10,6 +10,12 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
+from agentcc.mcp_settings import (
+    MCPCredentialNotKept,
+    MCPTextRefused,
+    masked_mcp_pair,
+    mcp_with_saved_credentials,
+)
 from agentcc.models import AgentccOrgConfig
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.org_config_defaults import default_cost_tracking_config
@@ -25,7 +31,17 @@ from agentcc.serializers.org_config import (
     prepare_guardrail_eval_ids,
     prepare_inline_policy_eval_ids,
 )
-from agentcc.services.config_push import GATEWAY_SYNC_WARNING, validate_org_config
+from agentcc.services.config_push import (
+    GATEWAY_SYNC_WARNING,
+    error_log_fields,
+    validate_org_config,
+)
+from agentcc.services.guardrail_sync import (
+    ActiveVersionConflictError,
+    lock_active_org_config,
+    org_config_versions,
+    push_active_org_config,
+)
 from agentcc.services.outbound_settings import (
     Lookups,
     alerting_settings_error,
@@ -38,11 +54,7 @@ from tfc.utils.general_methods import GeneralMethods
 logger = structlog.get_logger(__name__)
 
 _GATEWAY_SYNC_WARNING = GATEWAY_SYNC_WARNING
-_MAX_ACTIVE_VERSION_RELOCKS = 3
-
-
-class _ActiveVersionConflictError(Exception):
-    """The active version kept changing during the save."""
+_SAVE_FAILED_MESSAGE = "The config could not be saved. Check the values and retry."
 
 
 class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
@@ -120,19 +132,14 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                             },
                         )
                     )
-                versions = AgentccOrgConfig.no_workspace_objects.using(
-                    transaction.get_connection().alias
-                ).filter(organization=org, deleted=False)
-                candidates = versions.filter(is_active=True)
-                # At READ COMMITTED a lock wait can skip the now-inactive row
-                # without seeing its replacement until the next statement.
-                for _ in range(1 + _MAX_ACTIVE_VERSION_RELOCKS):
-                    active = candidates.select_for_update().first()
-                    if active is not None or not candidates.exists():
-                        break
-                else:
-                    raise _ActiveVersionConflictError
+                versions = org_config_versions(org)
+                active = lock_active_org_config(org)
                 previous = active.guardrails if active else {}
+                # A read shows each saved MCP server credential as the
+                # placeholder; one sent back keeps the active version's value.
+                mcp = mcp_with_saved_credentials(
+                    data.get("mcp", {}), active.mcp if active else None
+                )
                 prepare_guardrail_eval_ids(
                     futureagi_checks(previous),
                     futureagi_checks(guardrails, attaching_policy=policy is not None),
@@ -182,7 +189,7 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 next_version = max_version + 1
 
                 # Deactivate any currently active config for this org
-                candidates.update(is_active=False)
+                versions.filter(is_active=True).update(is_active=False)
 
                 # Create the new version
                 config = AgentccOrgConfig.no_workspace_objects.create(
@@ -200,7 +207,7 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     alerting=data.get("alerting", {}),
                     privacy=data.get("privacy", {}),
                     tool_policy=data.get("tool_policy", {}),
-                    mcp=data.get("mcp", {}),
+                    mcp=mcp,
                     a2a=data.get("a2a", {}),
                     audit=data.get("audit", {}),
                     model_database=data.get("model_database", {}),
@@ -213,8 +220,18 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 # become active. Raising here rolls the whole save back.
                 validate_org_config(config)
 
-            # Push to gateway
-            synced = self._push_config_to_gateway(org.id, config)
+            try:
+                synced, pushed = push_active_org_config(
+                    org, self._push_config_to_gateway
+                )
+            except ActiveVersionConflictError:
+                # The save is committed. A newer version replaced it before
+                # delivery, and that version's own save delivers it.
+                synced = False
+            else:
+                # A newer version delivered in this save's place is reported as
+                # not synced; that version's own save reports its delivery.
+                synced = synced and pushed == config.version
 
             data = AgentccOrgConfigSerializer(config).data
             data["gateway_synced"] = synced
@@ -225,11 +242,18 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             raise
         except MissingEvalId as e:
             return self._gm.bad_request(e.detail)
-        except _ActiveVersionConflictError:
+        except (MCPCredentialNotKept, MCPTextRefused) as e:
+            return self._gm.bad_request(str(e))
+        except ActiveVersionConflictError:
             return self._gm.custom_error_response(
                 status.HTTP_409_CONFLICT,
                 "The active config version changed during the save. Please retry.",
             )
+        except DatabaseError as e:
+            # The database error text quotes the saved JSON around the value
+            # it refused, so neither the response nor the log repeats it.
+            logger.error("org_config_create_error", **error_log_fields(e))
+            return self._gm.bad_request(_SAVE_FAILED_MESSAGE)
         except Exception as e:
             logger.exception("org_config_create_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -361,7 +385,9 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 "tool_policy": _json_diff(
                     other.tool_policy or {}, instance.tool_policy or {}
                 ),
-                "mcp": _json_diff(other.mcp or {}, instance.mcp or {}),
+                "mcp": _json_diff(
+                    *masked_mcp_pair(other.mcp or {}, instance.mcp or {})
+                ),
                 "a2a": _json_diff(other.a2a or {}, instance.a2a or {}),
                 "audit": _json_diff(other.audit or {}, instance.audit or {}),
                 "model_database": _json_diff(

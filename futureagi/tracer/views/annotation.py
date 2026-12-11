@@ -25,6 +25,11 @@ from tfc.utils.api_contracts import (
     validated_request,
 )
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
+from tfc.utils.base_viewset import (
+    no_rows_q,
+    reads_every_workspace,
+    withholds_workspace_rows,
+)
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
@@ -60,6 +65,9 @@ def _project_workspace_scope_q(request, project_prefix="project__"):
     organization = _get_request_organization(request)
     scope = Q(**{f"{project_prefix}organization": organization})
 
+    if not workspace and withholds_workspace_rows(request):
+        # A request that reads no workspace rows reads no project.
+        return no_rows_q()
     if workspace:
         workspace_field = f"{project_prefix}workspace"
         if getattr(workspace, "is_default", False):
@@ -84,6 +92,9 @@ def _annotation_label_workspace_scope_q(request):
     organization = _get_request_organization(request)
     scope = Q(organization=organization)
 
+    if not workspace and withholds_workspace_rows(request):
+        # A request that reads no workspace rows reads no label.
+        return no_rows_q()
     if workspace:
         if getattr(workspace, "is_default", False):
             scope &= (
@@ -93,6 +104,10 @@ def _annotation_label_workspace_scope_q(request):
             )
         else:
             scope &= Q(workspace=workspace)
+    elif not reads_every_workspace(request):
+        # No workspace resolved: only an organization Admin or Owner reads
+        # the organization's labels; anyone else matches nothing.
+        scope &= Q(pk__in=[])
 
     return scope
 
@@ -173,6 +188,9 @@ class TraceAnnotationView(ModelViewSet):
         params: dict = {"organization_id": str(organization.id)}
 
         workspace = getattr(request, "workspace", None)
+        if not workspace and withholds_workspace_rows(request):
+            # A request that reads no workspace rows reads no annotation.
+            return []
         if workspace:
             params["workspace_id"] = str(workspace.id)
             if getattr(workspace, "is_default", False):
@@ -611,9 +629,13 @@ class BulkAnnotationView(APIView):
                     observation_span_id=span_id,
                     label_id=label_id,
                 )
+            # Only scores in the default review context match: ones not yet
+            # attached to a queue item, or attached to a default queue's item.
+            # A score on another queue's item belongs to that queue's review.
             existing_duplicates = Score.objects.filter(
                 _project_workspace_scope_q(request, "observation_span__project__"),
                 tuple_filter,
+                Q(queue_item__isnull=True) | Q(queue_item__queue__is_default=True),
                 annotator_id=current_user_id,
                 organization=organization,
                 deleted=False,
@@ -664,7 +686,9 @@ class BulkAnnotationView(APIView):
         seen_keys = set()
         note_seen = set()
 
-        caller_org = getattr(request.user, "organization", None)
+        # The organization authentication resolved for this request, which is
+        # the one spans and labels were scoped to in the prefetch.
+        caller_org = _get_request_organization(request)
 
         with transaction.atomic():
             for idx, record in enumerate(records, start=1):
@@ -920,6 +944,13 @@ class BulkAnnotationView(APIView):
         if duplicate_key in existing_key_set:
             # Update existing Score
             existing_obj = existing_key_map[duplicate_key]
+            if existing_obj.value != value_fields:
+                # Keep the superseded value, stamped with when it was last set.
+                existing_obj.value_history = Score.appended_value_history(
+                    existing_obj.value,
+                    existing_obj.value_history,
+                    existing_obj.updated_at or existing_obj.created_at,
+                )
             existing_obj.value = value_fields
             # The span loaded from the primary above: the save's queue
             # step reads score.observation_span, and a lazy load would go
@@ -1265,7 +1296,7 @@ class BulkAnnotationView(APIView):
                 obj.updated_at = timezone.now()
             Score.objects.bulk_update(
                 annotations_to_update,
-                ["value", "updated_at"],
+                ["value", "value_history", "updated_at"],
             )
             annotations_updated = len(annotations_to_update)
 

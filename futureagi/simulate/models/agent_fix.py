@@ -161,6 +161,18 @@ class AgentFixRun(BaseModel):
             models.Index(
                 fields=["environment", "-created_at"], name="idx_agent_fix_env_created"
             ),
+            models.Index(
+                fields=["created_at", "id"],
+                condition=models.Q(state="queued", deleted=False),
+                name="idx_agent_fix_queued_fifo",
+            ),
+            models.Index(
+                fields=["organization", "state"],
+                condition=models.Q(
+                    state__in=["queued", "running", "stopping"], deleted=False
+                ),
+                name="idx_agent_fix_org_active",
+            ),
         ]
 
 

@@ -3345,6 +3345,7 @@ def _gated_span_attributes(span) -> dict:
     it, and its trace id, so a span of a trace another span of which links
     the call is gated as the trace detail gates it.
     """
+    from tracer.services.simulation_recordings import recording_resource_marks
     from tracer.utils.attribute_accessor import get_span_attributes
 
     span_attrs = get_span_attributes(span)
@@ -3355,6 +3356,9 @@ def _gated_span_attributes(span) -> dict:
         span_attrs,
         getattr(span, "metadata", None),
         trace_id=getattr(span, "trace_id", None),
+        span_resource=recording_resource_marks(
+            getattr(span, "resource_attributes", None)
+        ),
     )
     return served
 
@@ -3460,13 +3464,20 @@ def _prime_span_attributes_gate(spans) -> None:
     prime = getattr(gate, "prime", None)
     if prime is None:
         return
+    from tracer.services.simulation_recordings import recording_resource_marks
     from tracer.utils.attribute_accessor import get_span_attributes
 
     spans = list(spans)
+    # The mark and run fields of each span's resource attributes, which the
+    # gate reads and which are never served.
     prime(
         [get_span_attributes(span) for span in spans],
         [getattr(span, "metadata", None) for span in spans],
         [getattr(span, "trace_id", None) for span in spans],
+        [
+            recording_resource_marks(getattr(span, "resource_attributes", None))
+            for span in spans
+        ],
     )
 
 
