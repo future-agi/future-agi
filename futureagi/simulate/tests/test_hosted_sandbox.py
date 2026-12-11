@@ -9,6 +9,7 @@ import pytest
 import structlog
 import structlog.testing
 
+from simulate.services.hosted_harness_diagnostics import redact_log_text
 from simulate.services.hosted_sandbox import (
     DaytonaSandboxRuntimeProvider,
     E2BSandboxRuntimeProvider,
@@ -27,6 +28,8 @@ from simulate.services.hosted_sandbox.command_env import (
     hosted_command_env,
 )
 from simulate.services.hosted_sandbox.e2b import E2BFilesystem, E2BProcess
+from simulate.tests.e2b_commands import RecordingCommands
+from simulate.tests.sandbox_reads import Read, reading_exec
 
 
 def _spec(**overrides) -> SandboxLaunchSpec:
@@ -663,6 +666,119 @@ def test_e2b_reports_a_missing_file_from_a_stream_as_missing(monkeypatch, when):
     with pytest.raises(SandboxFileNotFoundError) as missing:
         list(files.download_file_stream("/work/seed-result.json"))
     assert not isinstance(missing.value, SandboxNotFoundError)
+
+
+_LOG_ID = "73:tok"
+_LOG_PATH = "/run/futureagi/provider-commands/tok.log"
+_OVER_CEILING = "[command log exceeded the 16 MiB read ceiling]"
+# A key file's text; the header is built at run time so none sits in the source.
+_KEY_HEADER = "-----" + "BEGIN PRIVATE KEY-----"
+_KEY_FILE = (
+    f"{_KEY_HEADER}\n"
+    "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQDf3kz9Wq7nRt2L\n"
+    "x8Hc1vYb6PsMe4Ju0aGi5NoKd3TrQ9wZl7FhXc2UyB8mVe1OqS4gIa6jDp0EtRn\n"
+    "-----END PRIVATE KEY-----"
+)
+
+
+def _whole_read(*_args, **_kwargs):
+    raise AssertionError("the command log was read whole")
+
+
+def _log_process(monkeypatch, files, *, ceiling, reads):
+    """The E2B adapter, its log ceiling ``ceiling`` bytes, over a guest that answers
+    bounded reads from ``files``. Reading the log whole fails the test."""
+    monkeypatch.setitem(sys.modules, "e2b", _fake_e2b_module())
+    monkeypatch.setattr(
+        "simulate.services.hosted_sandbox.e2b._COMMAND_LOG_CEILING_BYTES", ceiling
+    )
+    raw = SimpleNamespace(
+        sandbox_id="e2b-sandbox",
+        commands=RecordingCommands(reading_exec(files, reads=reads)),
+        files=SimpleNamespace(read=_whole_read),
+    )
+    return E2BProcess(raw, "svc-control")
+
+
+def test_an_e2b_command_log_over_the_ceiling_comes_back_as_a_note_alone(monkeypatch):
+    reads = []
+    log = b"guest-log-line\n" * 8
+    process = _log_process(monkeypatch, {_LOG_PATH: log}, ceiling=64, reads=reads)
+
+    logs = process.get_session_command_logs("alk-harness", _LOG_ID, request_timeout=30)
+
+    # Not one byte of the log, so no part of a secret in it reaches a sink.
+    assert logs.output == _OVER_CEILING
+    assert "guest-log" not in logs.output
+    # The guest was asked for the ceiling and one byte, as the adapter's user, with
+    # time to move a whole ceiling even when the caller allows less.
+    assert reads == [Read("head", _LOG_PATH, 65)]
+    [(_command, options)] = process._sandbox.commands.calls
+    assert (options["user"], options["timeout"]) == ("svc-control", 60)
+
+
+def test_an_e2b_command_log_under_the_ceiling_is_read_whole(monkeypatch):
+    reads = []
+    text = f"loading the key\n{_KEY_FILE}\ncafé ready\r\n"
+    process = _log_process(
+        monkeypatch, {_LOG_PATH: text.encode()}, ceiling=4096, reads=reads
+    )
+
+    output = process.get_session_command_logs("alk-harness", _LOG_ID).output
+
+    # The text E2B's whole-file read gave, so redaction sees the whole key.
+    assert output == text
+    assert reads == [Read("head", _LOG_PATH, 4097)]
+    redacted = redact_log_text(output, [_KEY_FILE])
+    assert redacted == "loading the key\n[REDACTED]\ncafé ready\r\n"
+
+
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [
+        ({}, ""),
+        ({_LOG_PATH: b""}, ""),
+        ({_LOG_PATH: b"caf\xc3\xa9\r\n\xff"}, "café\r\n\N{REPLACEMENT CHARACTER}"),
+    ],
+    ids=["missing", "empty", "not-utf-8"],
+)
+def test_an_e2b_command_log_reads_as_e2b_s_text_read_did(monkeypatch, files, expected):
+    reads = []
+    process = _log_process(monkeypatch, files, ceiling=64, reads=reads)
+
+    logs = process.get_session_command_logs("alk-harness", _LOG_ID)
+
+    assert logs.output == expected
+    assert reads == [Read("head", _LOG_PATH, 65)]
+
+
+def _erased(size):
+    """``size`` bytes that redaction deletes: ANSI resets, then NULs."""
+    ansi = b"\x1b[0m" * (size // 8)
+    return ansi + b"\x00" * (size - len(ansi))
+
+
+@pytest.mark.parametrize("over", [False, True], ids=["at-the-ceiling", "past-it"])
+def test_padding_cannot_cut_an_e2b_command_log_inside_a_secret(monkeypatch, over):
+    """Padding that redaction deletes still counts toward the ceiling. The log is
+    read whole, so redaction sees all of the key, or not at all: never cut in it."""
+    key = _KEY_FILE.encode()
+    # Past it, a cut at the ceiling would end half way through the key.
+    log = _erased(1024 - (len(key) // 2 if over else len(key))) + key
+    reads = []
+    process = _log_process(monkeypatch, {_LOG_PATH: log}, ceiling=1024, reads=reads)
+
+    output = process.get_session_command_logs("alk-harness", _LOG_ID).output
+    redacted = redact_log_text(output, [_KEY_FILE])
+
+    assert reads == [Read("head", _LOG_PATH, 1025)]
+    if over:
+        assert output == _OVER_CEILING
+    else:
+        assert output == log.decode()
+        assert redacted == "[REDACTED]"
+    for line in _KEY_FILE.splitlines():
+        assert line not in redacted
 
 
 def test_e2b_template_capacity_fails_closed(settings):

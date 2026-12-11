@@ -3,6 +3,7 @@ from __future__ import annotations
 import shlex
 import uuid
 from collections.abc import Callable, Iterator, Sequence
+from types import SimpleNamespace
 from typing import Any
 
 import structlog
@@ -25,8 +26,18 @@ from .base import (
     SandboxRuntimeProvider,
 )
 from .command_env import hosted_command_env
+from .guest_files import capped_file_head
 
 logger = structlog.get_logger(__name__)
+
+# The guest sizes this log. Stay above hosted_harness_diagnostics' 2 MiB and
+# 512 KiB cuts.
+_COMMAND_LOG_CEILING_BYTES = 16 * 1024 * 1024
+# Time to move a whole ceiling's base64 out of the guest; a caller may allow more.
+_COMMAND_LOG_READ_TIMEOUT_SECONDS = 60
+_COMMAND_LOG_OVER_CEILING = (
+    f"[command log exceeded the {_COMMAND_LOG_CEILING_BYTES >> 20} MiB read ceiling]"
+)
 
 
 def _translate_error(exc: Exception) -> SandboxProviderError | None:
@@ -288,20 +299,20 @@ class E2BProcess:
         _, token = self._command_parts(command_id)
         log_path = f"{self._COMMAND_DIR}/{token}.log"
         try:
-            output = self._sandbox.files.read(
+            # Through this adapter's exec, so the read runs as the sandbox user.
+            body = capped_file_head(
+                SimpleNamespace(process=self),
                 log_path,
-                request_timeout=request_timeout,
-                user=self._os_user,
+                max(request_timeout or 0, _COMMAND_LOG_READ_TIMEOUT_SECONDS),
+                _COMMAND_LOG_CEILING_BYTES,
             )
-        except Exception as exc:
-            if _is_file_not_found(exc):
-                output = ""
-            else:
-                translated = _translate_error(exc)
-                if translated is None:
-                    raise
-                raise translated from exc
-        return SandboxCommandLogs(output=str(output or ""))
+        except SandboxFileNotFoundError:
+            body = b""
+        if body is None:
+            # Nothing of it: a cut could end inside a secret redaction then misses.
+            return SandboxCommandLogs(output=_COMMAND_LOG_OVER_CEILING)
+        # UTF-8 with invalid bytes replaced, as E2B's text read gave a UTF-8 file.
+        return SandboxCommandLogs(output=body.decode("utf-8", errors="replace"))
 
 
 class E2BSandbox:
