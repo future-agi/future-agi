@@ -550,6 +550,9 @@ def continue_fix_run(
 
     try:
         with transaction.atomic():
+            advisory_xact_lock(
+                f"simulate.agent_fix.org_admission:{original.organization_id}"
+            )
             locked = AgentFixRun.no_workspace_objects.select_for_update().get(
                 id=original.id
             )
@@ -585,6 +588,7 @@ def continue_fix_run(
                 )
                 ancestor_spent_usd = max(Decimal(0), prior_spent_usd - own_spent_usd)
             else:
+                own_spent_usd = prior_spent_usd
                 ancestor_spent_usd = Decimal(0)
             prior_committed_usd = max(
                 prior_spent_usd, ancestor_spent_usd + committed_usd(locked)
@@ -703,6 +707,18 @@ def continue_fix_run(
             subscribers = list(locked.notify_user_ids or [])
             if notify_me and user is not None:
                 subscribers.append(str(user.id))
+
+            delta_usd = max(
+                Decimal(0),
+                (row_budget_usd - own_spent_usd).quantize(Decimal("0.0001")),
+            )
+            enforce_org_epoch_admission(
+                locked.organization_id,
+                requested_budget_usd=delta_usd,
+                count_queue=True,
+                count_monthly_runs=False,
+                check_rate=True,
+            )
 
             locked.state = AgentFixRun.State.QUEUED
             locked.stage = ""
