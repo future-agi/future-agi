@@ -35,6 +35,7 @@ from agentcc.serializers.org_config import (
 from agentcc.services.config_push import (
     GATEWAY_SYNC_WARNING,
     error_log_fields,
+    lock_org_payload,
     validate_org_config,
 )
 from agentcc.services.guardrail_sync import (
@@ -150,6 +151,7 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             checks_map = raw_checks if isinstance(raw_checks, dict) else {}
 
             with transaction.atomic():
+                lock_org_payload(org.id)
                 policy = None
                 if checks_map or (isinstance(raw_rules, list) and raw_rules):
                     # Keep the same lock order as policy saves: policy, then config.
@@ -349,11 +351,13 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             )
             if reason:
                 return self._gm.bad_request(reason)
-            # Fail closed: an older version can hold keys the gateway contract
-            # no longer accepts.
-            validate_org_config(instance)
-
             with transaction.atomic():
+                lock_org_payload(org.id)
+                # Fail closed: an older version can hold keys the gateway
+                # contract no longer accepts, or exceed the org size limit
+                # alongside concurrent writes.
+                validate_org_config(instance)
+
                 # Deactivate current active config
                 AgentccOrgConfig.no_workspace_objects.filter(
                     organization=org, is_active=True, deleted=False

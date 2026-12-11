@@ -13,6 +13,7 @@ from agentcc.serializers.guardrail_policy import AgentccGuardrailPolicySerialize
 from agentcc.services.config_push import (
     GATEWAY_SYNC_WARNING,
     OrgConfigRejected,
+    lock_org_payload,
     push_org_config,
     validate_org_config,
 )
@@ -60,6 +61,7 @@ class AgentccGuardrailPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewS
 
     def _save_and_push(self, org, save, old_scope=None, new_scope=None):
         with transaction.atomic():
+            lock_org_payload(org)
             policy = save()
             config = get_or_create_org_config(org)
             if "global" in (old_scope, new_scope):

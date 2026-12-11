@@ -5,6 +5,7 @@ Called when org configs are created, activated, or deleted.
 
 import copy
 import functools
+import hashlib
 import json
 import math
 import sys
@@ -1821,6 +1822,29 @@ def _not_sendable_message(error):
         f"The gateway cannot accept this config: {where} holds a number that "
         "is not finite (NaN or Infinity)."
     )
+
+
+def lock_org_payload(org_id: object) -> None:
+    """Serialize gateway-payload measure-and-write transactions per organization.
+
+    Acquire inside ``transaction.atomic()`` before measuring, mutating, or
+    validating providers, org configs, or policies that contribute to the
+    organization's gateway payload. The PostgreSQL advisory lock is held until
+    the enclosing transaction commits or rolls back.
+    """
+    conn = transaction.get_connection()
+    if conn.vendor != "postgresql":
+        return
+    key = getattr(org_id, "pk", None)
+    if key is None:
+        key = getattr(org_id, "id", org_id)
+    lock_id = int.from_bytes(
+        hashlib.sha256(f"agentcc-org-payload:{key}".encode()).digest()[:8],
+        "big",
+        signed=True,
+    )
+    with conn.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(%s)", [lock_id])
 
 
 def validate_org_config(config):
