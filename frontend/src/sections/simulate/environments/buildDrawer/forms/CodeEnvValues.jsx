@@ -389,6 +389,7 @@ export default function CodeEnvValues({
                       placeholder={secret ? "Paste the key" : "Value"}
                       autoComplete={secret ? "new-password" : "off"}
                       inputProps={{
+                        id: `env-value-${name}`,
                         spellCheck: false,
                         "aria-label": name,
                         "aria-required": required,
