@@ -639,13 +639,14 @@ threshold above your current baseline (the value below is an example only):
       + sum(increase(fi_collector_auth_grpc_refused_invalid_key_total[1h])) > 100
 ```
 
-When initial authentication rejects an invalid or expired key, it logs a warning:
-`http auth failed` or `grpc auth failed`, with `transport`, `reason`
-(`invalid_key` or `expired_key`), `key_fp` and `has_project_header`. For
-missing credentials, the middleware and interceptor use `reason=missing_credentials`
-and include `key_fp` only if a key was presented. These warnings are sampled
-at most once a second per transport; `suppressed` counts the lines held back
-since the last one. The gRPC tap logs missing credentials as a sampled
+When initial authentication rejects an invalid or expired key, it logs a warning
+for each refused request: `http auth failed` or `grpc auth failed`, with
+`transport`, `reason` (`invalid_key` or `expired_key`), `key_fp` and
+`has_project_header`. For missing credentials, the middleware and interceptor
+use `reason=missing_credentials` and include `key_fp` only if a key was
+presented. Only these missing-credentials warnings are sampled, at most once a
+second per transport; `suppressed` counts the lines held back since the last
+one. The gRPC tap logs missing credentials as a sampled
 `OTLP request refused` with `reason=no_credentials` and the same correlation
 fields. None of these logs include the User-Agent, raw API key, secret or
 project header value. `has_project_header` indicates whether `X-Project-Name`
