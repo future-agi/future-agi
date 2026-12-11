@@ -17,7 +17,11 @@ import {
   noteSentryReplayPath,
 } from "src/utils/saml-telemetry-urls";
 import {
+  nestedUrl,
+  ONE_TIME_PARAM_PREFIXES,
   ONE_TIME_SECRET_PARAMS,
+  PAGE_PARAMS,
+  pageParamEntries,
   TOKEN_PAGE_PATTERNS,
 } from "src/utils/analytics-url";
 import {
@@ -33,14 +37,17 @@ let replayBlocked = false;
 
 // The pages in TOKEN_PAGE_PATTERNS (invitation, set-password, verification and
 // shared links) name a one-time code in their path, and the query parameters
-// in ONE_TIME_SECRET_PARAMS hold a one-time secret (see analytics-url.js).
+// in ONE_TIME_SECRET_PARAMS, or whose name starts with one of
+// ONE_TIME_PARAM_PREFIXES, hold a one-time secret (see analytics-url.js).
 // Events keep such links but never the code or secret: every text value an
 // event carries (page and referrer URLs, person properties, the text and
 // attributes of a clicked or copied element, the autocapture element chain)
 // has each one replaced before it is sent. A link counts wherever it sits in
 // the text: a full URL, a host followed by a path, or a path on its own. The
 // rest of the text, other links and other query parameters (including the
-// other ONE_TIME_PARAMS, which are not secrets) are sent as they are.
+// other ONE_TIME_PARAMS, which are not secrets) are sent as they are, apart
+// from the values a page's own parameters hold in that page's URLs (see
+// redactPageParams below).
 //
 // A link can also sit percent-encoded, once or more, inside another URL's
 // query value (a sign-in return path), so an encoded slash counts as a slash,
@@ -105,17 +112,126 @@ const TOKEN_PAGE_LINKS = TOKEN_PAGE_PATTERNS.map((pattern) => {
   };
 });
 
-// A one-time secret parameter after ?, & or # (plain or encoded), and its
-// value. The value ends at & or # (plain or encoded), a quote, a backslash or
-// whitespace; it can hold /, = and ?, which do not end it.
-const ONE_TIME_PARAM_VALUE = new RegExp(
-  `((?:[?&#]|%(?:25)*(?:3F|26|23))` +
-    `(?:${[...ONE_TIME_SECRET_PARAMS].map(literalText).join("|")})` +
-    `(?:=|%(?:25)*3D))` +
-    `(?:(?!%(?:25)*(?:26|23))[^&#\\s"'\\\\])+`,
-  "gi",
-);
+// A parameter after ?, & or # (plain or encoded) whose name matches one of
+// `names` (expressions), and its value. The value ends at & or # (plain or
+// encoded), a quote, a backslash or whitespace; it can hold /, = and ?, which
+// do not end it.
+const paramValues = (names) =>
+  new RegExp(
+    `((?:[?&#]|%(?:25)*(?:3F|26|23))` +
+      `(?:${names.join("|")})` +
+      `(?:=|%(?:25)*3D))` +
+      `(?:(?!%(?:25)*(?:26|23))[^&#\\s"'\\\\])+`,
+    "gi",
+  );
+
+// One character of a parameter name after a one-time prefix: a plain one
+// other than =, ?, &, #, %, a quote, a backslash or whitespace, or an encoded
+// one (% and two hex digits) other than an encoded =, ?, & or #. An encoded
+// character is read as one unit, so each character of a long name is read
+// only once.
+const PARAM_NAME_CHARACTER = [
+  `[^=?&#%\\s"'\\\\]`,
+  `(?!%(?:25)*(?:3D|3F|26|23))%[0-9A-F]{2}`,
+].join("|");
+
+// A one-time secret parameter and its value: a name in ONE_TIME_SECRET_PARAMS,
+// or one that starts with one of ONE_TIME_PARAM_PREFIXES right after the ?, &
+// or # (so "my_onboarding_token" does not count).
+const ONE_TIME_PARAM_VALUE = paramValues([
+  ...[...ONE_TIME_SECRET_PARAMS].map(literalText),
+  ...ONE_TIME_PARAM_PREFIXES.map((prefix) =>
+    `${literalText(prefix)}(?:${PARAM_NAME_CHARACTER})*`,
+  ),
+]);
 const ONE_TIME_PARAM_PLACEHOLDER = `$1${ONE_TIME_CODE_PLACEHOLDER}`;
+
+// A text that is one URL as a whole, such as a page or referrer URL property:
+// a path, or an address with a scheme and a host, without whitespace.
+const WHOLE_URL = /^(?:\/|[a-z][a-z0-9+.-]*:\/\/)\S*$/i;
+const URL_BASE = "https://posthog-url.invalid";
+
+// One expression per PAGE_PARAMS entry, for the values of its params, built
+// from analytics-url.js when this module loads.
+const PAGE_PARAM_VALUES = new Map(
+  PAGE_PARAMS.map((entry) => [
+    entry,
+    paramValues(entry.params.map(literalText)),
+  ]),
+);
+
+// The PAGE_PARAMS entries of the page `href` opens; none when it does not
+// parse.
+const pageEntriesOf = (href) => {
+  try {
+    return pageParamEntries(new URL(href, URL_BASE).pathname);
+  } catch {
+    return [];
+  }
+};
+
+// `text` with the values of the params of `entries` replaced.
+const maskPageParams = (text, entries) =>
+  entries.reduce(
+    (current, entry) =>
+      current.replace(PAGE_PARAM_VALUES.get(entry), ONE_TIME_PARAM_PLACEHOLDER),
+    text,
+  );
+
+// A parameter's value as written in a URL. When it holds a URL (read as
+// URLSearchParams and nestedUrl in analytics-url.js read it, so up to two
+// decodes), that URL's page params are masked by its own path. The value
+// keeps its encoding: only the masked values change.
+const maskNestedValue = (raw) => {
+  const nested = nestedUrl(new URLSearchParams(`v=${raw}`).get("v"));
+  return nested ? maskPageParams(raw, pageEntriesOf(nested.url)) : raw;
+};
+
+// A query or fragment's "a=1&b=2", each value through maskNestedValue.
+const maskNestedParams = (params) =>
+  params
+    .split("&")
+    .map((pair) => {
+      const valueAt = pair.indexOf("=") + 1;
+      if (!valueAt) return pair;
+      return pair.slice(0, valueAt) + maskNestedValue(pair.slice(valueAt));
+    })
+    .join("&");
+
+// `text` from index `start` on through maskNestedParams.
+const maskNestedParamsFrom = (text, start) =>
+  text.slice(0, start) + maskNestedParams(text.slice(start));
+
+// URLs in the query and fragment values of `text` (one URL), as above. A
+// fragment with its own query ("#tab?returnTo=...") has that query read.
+const maskNestedUrls = (text) => {
+  const hashAt = text.indexOf("#");
+  const address = hashAt < 0 ? text : text.slice(0, hashAt);
+  const queryAt = address.indexOf("?");
+  const query =
+    queryAt < 0 ? address : maskNestedParamsFrom(address, queryAt + 1);
+  if (hashAt < 0) return query;
+  const fragment = text.slice(hashAt + 1);
+  const fragmentQueryAt = fragment.indexOf("?");
+  const fragmentStart =
+    fragmentQueryAt >= 0 && !/[=&]/.test(fragment.slice(0, fragmentQueryAt))
+      ? fragmentQueryAt + 1
+      : 0;
+  return `${query}#${maskNestedParamsFrom(fragment, fragmentStart)}`;
+};
+
+// Some parameters hold a one-time value only on the page that receives them
+// (every entry of PAGE_PARAMS in analytics-url.js), e.g. request_id, code and
+// state on the MCP authorization routes, also under a path prefix; code,
+// state, c and token on the sign-in callbacks; code and state on the GitHub
+// install return. In a text that is one URL of such a page their values are
+// replaced, and so are those of such a page's URL held in one of its query or
+// fragment values (a sign-in returnTo); the same names on any other page are
+// sent as they are.
+const redactPageParams = (text) => {
+  if (!WHOLE_URL.test(text)) return text;
+  return maskPageParams(maskNestedUrls(text), pageEntriesOf(text));
+};
 
 // Stands in for a value that contains itself, which no event sent as JSON has.
 const CIRCULAR_PLACEHOLDER = "[circular]";
@@ -123,10 +239,12 @@ const CIRCULAR_PLACEHOLDER = "[circular]";
 // A replaced code reads as a placeholder that matches again and is replaced
 // by itself, so text that was already replaced comes back unchanged.
 const redactText = (text) =>
-  TOKEN_PAGE_LINKS.reduce(
-    (current, { link, replace }) => current.replace(link, replace),
-    text,
-  ).replace(ONE_TIME_PARAM_VALUE, ONE_TIME_PARAM_PLACEHOLDER);
+  redactPageParams(
+    TOKEN_PAGE_LINKS.reduce(
+      (current, { link, replace }) => current.replace(link, replace),
+      text,
+    ).replace(ONE_TIME_PARAM_VALUE, ONE_TIME_PARAM_PLACEHOLDER),
+  );
 
 // Walks arrays and plain objects at any depth. `ancestors` holds the
 // containers on the current path, so only a value inside itself is cut.

@@ -11,6 +11,8 @@ import {
   ONE_TIME_PARAM_PREFIXES,
   ONE_TIME_PARAMS,
   PAGE_PARAMS,
+  pageParamEntries,
+  TAG_MANAGER_PARAMS,
 } from "src/utils/analytics-url";
 
 // The page every self-hosted user loads first, before any React code runs.
@@ -66,14 +68,62 @@ const inlineArray = (name) => {
   return runInNewContext(`(${match[1]})`);
 };
 
-// One page of each PAGE_PARAMS entry, under a path prefix where it allows one.
-const PAGE_SAMPLES = {
-  "support-sign-in": "/sos",
-  "mcp-authorization": "/api/mcp/oauth/approve-info/",
-  "sso-callback": "/backend/saml2_auth/complete/",
-  "connector-callback": "/falcon-ai/mcp-connectors/c-1/oauth/callback/",
-  "github-install-return": "/dashboard/settings/workspace/integrations",
+// Pages of each PAGE_PARAMS entry: every MCP route, the workspace page, path
+// prefixes, capitals and trailing slashes.
+const PAGE_PATHS = {
+  "support-sign-in": ["/sos", "/sos/", "/SOS"],
+  "mcp-authorization": [
+    "/api/mcp/oauth/approve-info/",
+    "/mcp/authorize",
+    "/console/mcp/authorize/",
+    "/mcp/oauth/authorize/",
+    "/mcp/oauth/approve",
+    "/mcp/oauth/consent/",
+    "/backend/v1/mcp/oauth/token/",
+    "/MCP/OAuth/Token",
+  ],
+  "sso-callback": [
+    "/backend/saml2_auth/complete/",
+    "/saml2_auth/github/callback/",
+    "/saml2_auth",
+  ],
+  "connector-callback": [
+    "/falcon-ai/mcp-connectors/c-1/oauth/callback/",
+    "/mcp-connectors/oauth/callback",
+    "/integrations/slack/callback",
+  ],
+  "github-install-return": [
+    "/dashboard/settings/workspace/ws-1/integrations",
+    "/dashboard/settings/workspace/ws-1/integrations/",
+    "/dashboard/settings/integrations",
+    "/dashboard/settings/integrations/",
+  ],
 };
+
+// Paths close to those pages that belong to none of them.
+const NEAR_MISS_PATHS = [
+  "/sosx",
+  "/sos/x",
+  "/dashboard/sos",
+  "/mcp/authorize-help",
+  "/mcp/authorize/x",
+  "/xmcp/authorize",
+  "/mcp/approve",
+  "/mcp/oauth/tokens",
+  "/mcp/oauth/token/x",
+  "/mcp/oauth/settings",
+  "/saml2_authentication/complete/",
+  "/saml2/auth",
+  "/integrations/slack",
+  "/integrations/slack/callback/x",
+  "/mcp-connectors/c-1/oauth",
+  "/mcp-connectors/c-1/oauth/callback/x",
+  "/dashboard/integrations",
+  "/dashboard/settings/general",
+  "/dashboard/settings/integrations/conn-1",
+  "/dashboard/settings/workspace/integrations",
+  "/dashboard/settings/workspace/ws-1/integrations/conn-1",
+];
 const consent = "/mcp/authorize?request_id=example";
 const loginReturningTo = (path) =>
   `/auth/jwt/login?${new URLSearchParams({ returnTo: path })}`;
@@ -163,6 +213,7 @@ describe("index.html third-party requests", () => {
     "https://app.example.test/api/mcp/oauth/approve-info/?request_id=a",
     "https://app.example.test/console/mcp/authorize?request_id=a",
     "https://app.example.test/dashboard/settings/integrations?github=complete&state=a&installation_id=1",
+    "https://app.example.test/dashboard/settings/workspace/ws-1/integrations?github=complete&state=a",
   ])("does not load Tag Manager on %s", (url) => {
     expect(googleUrls({ VITE_GTM_ID: "GTM-TEST" }, url)).toEqual([]);
   });
@@ -541,10 +592,56 @@ describe("index.html one-time sign-in names", () => {
     ]);
   });
 
+  it("copies the names that keep Tag Manager off from analytics-url.js", () => {
+    expect([...inlineArray("tagParams")].sort()).toEqual(
+      [...TAG_MANAGER_PARAMS].sort(),
+    );
+  });
+
+  it.each(TAG_MANAGER_PARAMS)(
+    "does not load Tag Manager for %s on any page",
+    (name) => {
+      for (const url of [
+        `${origin}/dashboard/develop?${name}=a`,
+        `${origin}/dashboard/develop#${name}=a`,
+        `${origin}/dashboard/develop?${name.toUpperCase()}=a`,
+      ]) {
+        expect(googleUrls(taggedBuild, url)).toEqual([]);
+      }
+    },
+  );
+
   it("copies each page's own parameters from analytics-url.js", () => {
     const byId = (entries) =>
       Object.fromEntries(entries.map(({ id, params }) => [id, [...params]]));
     expect(byId(inlineArray("pageParams"))).toEqual(byId(PAGE_PARAMS));
+  });
+
+  it("matches the same pages with each path pattern as analytics-url.js", () => {
+    const patterns = Object.fromEntries(
+      inlineArray("pageParams").map(({ id, path }) => [id, path]),
+    );
+    const idsOf = (path) => pageParamEntries(path).map(({ id }) => id);
+    const samples = [...Object.values(PAGE_PATHS).flat(), ...NEAR_MISS_PATHS];
+
+    expect(Object.keys(PAGE_PATHS).sort()).toEqual(
+      PAGE_PARAMS.map(({ id }) => id).sort(),
+    );
+    expect(NEAR_MISS_PATHS.filter((path) => idsOf(path).length)).toEqual([]);
+    for (const [id, paths] of Object.entries(PAGE_PATHS)) {
+      for (const path of paths) {
+        expect([path, idsOf(path)]).toEqual([path, [id]]);
+      }
+    }
+    for (const { id } of PAGE_PARAMS) {
+      for (const path of samples) {
+        expect([id, path, patterns[id].test(path)]).toEqual([
+          id,
+          path,
+          idsOf(path).includes(id),
+        ]);
+      }
+    }
   });
 
   it.each([
@@ -567,10 +664,12 @@ describe("index.html one-time sign-in names", () => {
   it.each(PAGE_PARAMS.map(({ id, params }) => [id, params]))(
     "keeps tags off for each of the %s page's own parameters",
     (id, params) => {
-      const path = PAGE_SAMPLES[id];
-      expect(path).toBeDefined();
-      for (const name of params) {
-        expect(addressAllowed(`${origin}${path}?${name}=a`)).toBe(false);
+      expect(PAGE_PATHS[id]).toBeDefined();
+      for (const path of PAGE_PATHS[id]) {
+        for (const name of params) {
+          const url = `${origin}${path}?${name}=a`;
+          expect([url, addressAllowed(url)]).toEqual([url, false]);
+        }
       }
     },
   );
@@ -581,14 +680,34 @@ describe("index.html one-time sign-in names", () => {
     "/integrations/slack/callback/?state=a",
     "/saml2_auth/github/callback/?c=a",
     "/dashboard/settings/integrations/?state=a",
+    "/dashboard/settings/workspace/ws-1/integrations?state=a",
   ])("keeps tags off for %s", (path) => {
     expect(addressAllowed(`${origin}${path}`)).toBe(false);
+  });
+
+  it.each([
+    "/mcp/oauth/consent/?state=S",
+    "/api/mcp/oauth/approve-info/?request_id=S",
+    "/saml2_auth/complete/?token=S",
+    "/dashboard/settings/workspace/ws-1/integrations?state=S",
+  ])("classes a sign-in return to %s as a new document", (page) => {
+    const { window } = runHead("/auth/jwt/login");
+    const target = loginReturningTo(page);
+    // The page itself only keeps tags off; a return to it needs a new
+    // document, as a return to registration or consent does.
+    expect(window.__analyticsUrlAllowed(origin + page)).toBe(false);
+    expect(window.__analyticsNeedsFreshDocument(origin + page)).toBe(false);
+    expect(window.__analyticsNeedsFreshDocument(origin + target)).toBe(true);
+    window.history.pushState(null, "", target);
+    expect(window.location.replace).toHaveBeenCalledWith(origin + target);
+    expect(window.location.href).toBe(`${origin}/auth/jwt/login`);
   });
 
   it.each([
     "/dashboard/gateway/logs?request_id=req-1",
     "/dashboard/develop?state=open&c=3",
     "/dashboard/settings/integrations/conn-1?state=open",
+    "/dashboard/settings/workspace/ws-1/integrations/conn-1?state=open",
     "/dashboard/settings/general?state=open",
     "/mcp/authorize-help?state=open",
     "/mcp/oauth/tokens?state=open",

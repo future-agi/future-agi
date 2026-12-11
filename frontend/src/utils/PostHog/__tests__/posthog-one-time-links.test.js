@@ -1,5 +1,13 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { cwd } from "node:process";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ONE_TIME_SECRET_PARAMS } from "src/utils/analytics-url";
+import {
+  ONE_TIME_PARAM_PREFIXES,
+  ONE_TIME_PARAMS,
+  ONE_TIME_SECRET_PARAMS,
+  PAGE_PARAMS,
+} from "src/utils/analytics-url";
 
 const mocks = vi.hoisted(() => ({
   posthog: { init: vi.fn() },
@@ -179,6 +187,33 @@ describe("PostHog one-time link codes in event text", () => {
     );
   });
 
+  it.each([
+    "onboarding_partner_token",
+    "Onboarding_Azure_Code",
+    "ONBOARDING_AWS_TOKEN",
+    "%6Fnboarding%5Fpartner_token",
+  ])(
+    "replaces the value of the %s parameter in text and in page URLs",
+    async (name) => {
+      const send = await beforeSend();
+      const url = `${APP}/auth/jwt/register?step=2&${name}=${CODE}&plan=team`;
+      const replaced = url.replace(CODE, "[one-time-code]");
+
+      expect(
+        send({
+          event: "$pageview",
+          properties: { $current_url: url, $referrer: url },
+        }),
+      ).toEqual({
+        event: "$pageview",
+        properties: { $current_url: replaced, $referrer: replaced },
+      });
+      expect(send(dialogClick(`Sign up at ${url} today`))).toEqual(
+        dialogClick(`Sign up at ${replaced} today`),
+      );
+    },
+  );
+
   it.each(["is_new_user", "code_challenge", "SAMLRequest"])(
     "sends the value of the %s parameter unchanged in page URLs and element text",
     async (name) => {
@@ -248,6 +283,7 @@ describe("PostHog one-time link codes in event text", () => {
     `${APP}/dashboard/develop?code=python&state=open`,
     `${APP}/dashboard?grant_type=refresh_token&page=2`,
     `${APP}/dashboard?my_sso_token=1&sso_tokens=2&sso_token`,
+    `${APP}/auth/jwt/register?my_onboarding_token=1&onboarding=2&onboardingtoken=3`,
     "Open /auth/jwt/login, /auth/jwt/verify or /shared to continue",
     `Your link starts with /auth/jwt/verify/${USER}`,
     "Files in app.example.test/shared-files/report",
@@ -350,6 +386,275 @@ describe("PostHog one-time link codes in event text", () => {
     expect(sent.properties.encoded).toBe(encoded);
     expect(sent.properties.names).toBe(names);
   });
+
+  it("reads long text with many onboarding_ names and a long page URL once", async () => {
+    const send = await beforeSend();
+    const names = "?onboarding_x".repeat(10000);
+    const encoded = `?onboarding_${"%2525".repeat(20000)}`;
+    const page = `${APP}/mcp/authorize?${"a=1&".repeat(20000)}state=${CODE}`;
+    const returns = `${APP}/auth/jwt/login?${"r=%2Fmcp%2Fauthorize%3Frequest_id%3D1&".repeat(5000)}`;
+
+    const sent = send({
+      event: "$autocapture",
+      properties: { names, encoded, $current_url: page, $referrer: returns },
+    });
+
+    expect(sent.properties).toEqual({
+      names,
+      encoded,
+      $current_url: page.replace(CODE, "[one-time-code]"),
+      $referrer: returns.replaceAll("%3D1&", "%3D[one-time-code]&"),
+    });
+  });
+});
+
+describe("PostHog page URLs with the page's own one-time values", () => {
+  it.each([
+    [
+      "an MCP OAuth route",
+      `${APP}/mcp/oauth/approve-info/?request_id=${CODE}&lang=en`,
+    ],
+    [
+      "an MCP OAuth route under a path prefix",
+      `https://api.example.test/api/mcp/oauth/token/?code=${CODE}&state=${CODE}&lang=en`,
+    ],
+    [
+      "the MCP authorization page",
+      `${APP}/mcp/authorize?request_id=${CODE}&client_id=client-1&state=${CODE}`,
+    ],
+    [
+      "the MCP authorization page under a path prefix",
+      `${APP}/console/mcp/authorize?request_id=${CODE}&client_id=client-1`,
+    ],
+    [
+      "a sign-in callback",
+      `https://api.example.test/saml2_auth/complete/?token=${CODE}&c=${CODE}&lang=en`,
+    ],
+    [
+      "a sign-in callback fragment",
+      `${APP}/saml2_auth/auth/callback/#code=${CODE}&state=${CODE}`,
+    ],
+    [
+      "the GitHub install return",
+      `${APP}/dashboard/settings/integrations?github=complete&state=${CODE}&setup_action=install&code=${CODE}&installation_id=42`,
+    ],
+    [
+      "the workspace GitHub install return",
+      `${APP}/dashboard/settings/workspace/ws-1/integrations/?github=complete&STATE=${CODE}`,
+    ],
+  ])(
+    "replaces the values on %s in every page URL property",
+    async (_page, url) => {
+      const send = await beforeSend();
+      const replaced = url.replaceAll(CODE, "[one-time-code]");
+      const { pathname } = new URL(url);
+
+      const sent = send({
+        event: "$pageview",
+        properties: {
+          $current_url: url,
+          $referrer: url,
+          $pathname: pathname,
+          $set_once: { $initial_current_url: url, $initial_referrer: url },
+        },
+        $set: { $current_url: url },
+      });
+
+      expect(sent).toEqual({
+        event: "$pageview",
+        properties: {
+          $current_url: replaced,
+          $referrer: replaced,
+          $pathname: pathname,
+          $set_once: {
+            $initial_current_url: replaced,
+            $initial_referrer: replaced,
+          },
+        },
+        $set: { $current_url: replaced },
+      });
+      expect(JSON.stringify(sent)).not.toContain(CODE);
+    },
+  );
+
+  it.each([
+    `${APP}/dashboard/develop?state=open&code=python`,
+    `${APP}/dashboard/gateway/logs?request_id=req-1&page=2`,
+    `${APP}/dashboard/usage?token=input&c=3`,
+    `${APP}/dashboard/settings/integrations/conn-1?code=python&state=open`,
+    `${APP}/dashboard/settings/workspace/ws-1/integrations/conn-1?state=open`,
+    `${APP}/mcp/authorize-help?request_id=req-1&state=open`,
+    `${APP}/mcp/oauth/tokens?code=python`,
+    "https://docs.example.test/reference/callback?code=python&state=open",
+  ])("sends the ordinary page URL %s unchanged", async (url) => {
+    const send = await beforeSend();
+    const pageview = {
+      event: "$pageview",
+      properties: { $current_url: url, $referrer: url },
+    };
+
+    expect(send(pageview)).toEqual(pageview);
+  });
+});
+
+describe("PostHog page URLs that hold another page's URL", () => {
+  const sendUrl = async (url) => {
+    const send = await beforeSend();
+    return send({
+      event: "$pageview",
+      properties: { $current_url: url, $referrer: url },
+    }).properties;
+  };
+  const encoded = (url) => encodeURIComponent(url);
+
+  // The sign-in return the login and invitation pages receive
+  // (jwt-login-return-path.test.jsx).
+  it.each([
+    ["/auth/jwt/login", "/auth/jwt/login"],
+    [
+      "/auth/jwt/invitation/accept/id/example",
+      "/auth/jwt/invitation/accept/id/[one-time-code]",
+    ],
+  ])(
+    "masks request_id in the return to the MCP authorization page on %s",
+    async (path, sentPath) => {
+      const returnTo = "/mcp/authorize?request_id=x";
+      const url = `${APP}${path}?returnTo=${encodeURIComponent(returnTo)}`;
+      const expected =
+        `${APP}${sentPath}` +
+        "?returnTo=%2Fmcp%2Fauthorize%3Frequest_id%3D[one-time-code]";
+
+      expect(await sendUrl(url)).toEqual({
+        $current_url: expected,
+        $referrer: expected,
+      });
+    },
+  );
+
+  it.each([
+    [
+      "encoded twice",
+      `${APP}/auth/jwt/login?next=${encoded(encoded(`/mcp/oauth/approve-info/?request_id=${CODE}&lang=en`))}`,
+    ],
+    [
+      "beside other values",
+      `${APP}/auth/jwt/login?tab=1&returnTo=${encoded(`/api/mcp/oauth/token/?code=${CODE}&state=${CODE}`)}&lang=en`,
+    ],
+    [
+      "written as it is",
+      `${APP}/auth/jwt/login?returnTo=/console/mcp/authorize?request_id=${CODE}`,
+    ],
+    [
+      "in a fragment",
+      `${APP}/auth/jwt/login#returnTo=${encoded(`/dashboard/settings/integrations?github=complete&state=${CODE}`)}`,
+    ],
+    [
+      "in a fragment's own query",
+      `${APP}/auth/jwt/login#tab?returnTo=${encoded(`https://api.example.test/saml2_auth/complete/?token=${CODE}`)}`,
+    ],
+  ])(
+    "masks the values of a return address %s and keeps its encoding",
+    async (_form, url) => {
+      const expected = url.replaceAll(CODE, "[one-time-code]");
+
+      expect(await sendUrl(url)).toEqual({
+        $current_url: expected,
+        $referrer: expected,
+      });
+    },
+  );
+
+  it.each([
+    `${APP}/auth/jwt/login?returnTo=${encodeURIComponent("/dashboard/develop?state=open&code=python")}`,
+    `${APP}/auth/jwt/login?returnTo=${encodeURIComponent(encodeURIComponent("/dashboard/gateway/logs?request_id=req-1"))}`,
+    `${APP}/auth/jwt/login?returnTo=${encodeURIComponent("/mcp/authorize-help?request_id=req-1")}`,
+    `${APP}/auth/jwt/login?returnTo=%2Fdashboard%2Fdevelop&state=open`,
+    `${APP}/dashboard/develop?note=${encodeURIComponent("request_id=req-1&state=open")}`,
+  ])("sends the ordinary return address %s unchanged", async (url) => {
+    expect(await sendUrl(url)).toEqual({ $current_url: url, $referrer: url });
+  });
+});
+
+// One page of each PAGE_PARAMS entry, under a path prefix where it allows one.
+const PAGE_SAMPLES = {
+  "support-sign-in": "/sos",
+  "mcp-authorization": "/api/mcp/oauth/consent/",
+  "sso-callback": "/backend/saml2_auth/complete/",
+  "connector-callback": "/integrations/slack/callback/",
+  "github-install-return": "/dashboard/settings/workspace/ws-1/integrations",
+};
+
+describe("PostHog one-time names from analytics-url.js", () => {
+  const pageview = (url) => ({
+    event: "$pageview",
+    properties: { $current_url: url },
+  });
+  const secret = (name) => ONE_TIME_SECRET_PARAMS.has(name);
+  const startsWithPrefix = (name) =>
+    ONE_TIME_PARAM_PREFIXES.some((prefix) => name.startsWith(prefix));
+
+  it("masks every exported secret name and prefix and no other one-time name", async () => {
+    const send = await beforeSend();
+    const sentUrl = (name) => {
+      const url = `${APP}/dashboard?keep=1&${name}=${CODE}`;
+      return send(pageview(url)).properties.$current_url;
+    };
+    const masked = [
+      ...ONE_TIME_SECRET_PARAMS,
+      ...ONE_TIME_PARAM_PREFIXES.map((prefix) => `${prefix}partner_token`),
+    ];
+    const kept = [
+      ...[...ONE_TIME_PARAMS].filter((name) => !secret(name)),
+      ...ONE_TIME_PARAM_PREFIXES.map((prefix) => prefix.slice(0, -1)),
+      ...[...ONE_TIME_SECRET_PARAMS].map((name) => `x${name}`),
+      ...[...ONE_TIME_SECRET_PARAMS]
+        .filter((name) => !startsWithPrefix(name))
+        .map((name) => `${name}x`),
+    ];
+
+    for (const name of masked) {
+      expect(sentUrl(name)).toBe(
+        `${APP}/dashboard?keep=1&${name}=[one-time-code]`,
+      );
+    }
+    for (const name of kept) {
+      expect(sentUrl(name)).toBe(`${APP}/dashboard?keep=1&${name}=${CODE}`);
+    }
+  });
+
+  it.each(PAGE_PARAMS.map(({ id, params }) => [id, params]))(
+    "masks exactly the %s page's own names, on that page only",
+    async (id, params) => {
+      const send = await beforeSend();
+      const path = PAGE_SAMPLES[id];
+      expect(path).toBeDefined();
+      const query = params.map((name) => `${name}=${CODE}`).join("&");
+      const onPage = `${APP}${path}?keep=1&${query}`;
+      const elsewhere = `${APP}/dashboard/develop?keep=1&${query}`;
+
+      expect(send(pageview(onPage))).toEqual(
+        pageview(onPage.replaceAll(CODE, "[one-time-code]")),
+      );
+      expect(send(pageview(elsewhere))).toEqual(pageview(elsewhere));
+    },
+  );
+
+  it("keeps no list of one-time names of its own", () => {
+    const source = readFileSync(
+      resolve(cwd(), "src/utils/PostHog/posthog.js"),
+      "utf8",
+    ).toLowerCase();
+    const names = new Set([
+      ...ONE_TIME_PARAMS,
+      ...ONE_TIME_SECRET_PARAMS,
+      ...ONE_TIME_PARAM_PREFIXES,
+      ...PAGE_PARAMS.flatMap(({ params }) => params),
+    ]);
+    const quoted = (name) =>
+      ['"', "'", "`"].some((quote) => source.includes(quote + name + quote));
+
+    expect([...names].filter(quoted)).toEqual([]);
+  });
 });
 
 describe("PostHog stored values with one-time link codes", () => {
@@ -393,5 +698,19 @@ describe("PostHog stored values with one-time link codes", () => {
     send({ event: "$pageview", properties: {} });
 
     expect(store.register).toHaveBeenCalledOnce();
+  });
+
+  it("replaces a page's own values in the stored first page", async () => {
+    const page = `${APP}/dashboard/settings/integrations?github=complete`;
+    const store = storeWith({
+      $initial_person_info: { r: "$direct", u: `${page}&state=${CODE}` },
+    });
+
+    await beforeSend();
+
+    expect(store.props.$initial_person_info).toEqual({
+      r: "$direct",
+      u: `${page}&state=[one-time-code]`,
+    });
   });
 });

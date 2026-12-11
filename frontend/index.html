@@ -16,17 +16,19 @@
         // name (onboarding_*) also needs a fresh document.
         var oneTimeParams = ["sso_token", "access_token", "refresh_token", "id_token", "is_new_user", "saml_code", "oauth_code", "onboarding_token", "onboarding_gcp_token", "code_challenge", "samlresponse", "samlrequest", "relaystate"];
         var oneTimePrefixes = ["onboarding_"];
-        // Names that keep tags off on every page as well.
+        // Names that keep tags off on every page as well: a copy of
+        // TAG_MANAGER_PARAMS in analytics-url.js, which a test compares.
         var tagParams = ["oauth_provider", "auth", "token", "code"];
         // Names that are one-time only on the pages that receive them: the id
         // and params of each PAGE_PARAMS entry in analytics-url.js, with its
-        // pages as a path pattern. A test compares the copies.
+        // pages as a path pattern. A test compares the ids and params, and
+        // checks each pattern against the entry's pages on sample paths.
         var pageParams = [
           { id: "support-sign-in", path: /^\/sos\/?$/i, params: ["access", "refresh"] },
           { id: "mcp-authorization", path: /\/mcp\/(?:authorize|oauth\/(?:authorize|approve-info|approve|consent|token))\/?$/i, params: ["request_id", "code", "state"] },
           { id: "sso-callback", path: /\/saml2_auth(?:\/|$)/i, params: ["code", "state", "c", "token"] },
           { id: "connector-callback", path: /\/integrations\/slack\/callback\/?$|\/mcp-connectors\/(?:.*\/)?oauth\/callback\/?$/i, params: ["code", "state", "c"] },
-          { id: "github-install-return", path: /\/settings\/(?:workspace\/)?integrations\/?$/i, params: ["code", "state"] }
+          { id: "github-install-return", path: /\/settings\/(?:workspace\/[^/]+\/)?integrations\/?$/i, params: ["code", "state"] }
         ];
         var paths = /^\/(?:auth\/jwt\/(?:verify|invitation\/accept|invitation\/set-password)\/|shared\/|sos(?:\/|$))/i;
         var consentPath = /^\/mcp\/(?:oauth\/)?authorize(?:\/|$)/i;

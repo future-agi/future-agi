@@ -38,6 +38,16 @@ export const ONE_TIME_PARAMS = new Set([
 // any later onboarding_* name). index.html keeps a copy, compared by a test.
 export const ONE_TIME_PARAM_PREFIXES = Object.freeze(["onboarding_"]);
 
+// Names that keep Tag Manager off on every page (index.html keeps a copy,
+// compared by a test), on top of the one-time names above. They are ordinary
+// names on most pages, so analytics remove them only where PAGE_PARAMS says.
+export const TAG_MANAGER_PARAMS = Object.freeze([
+  "oauth_provider",
+  "auth",
+  "token",
+  "code",
+]);
+
 /** True for a one-time parameter name, in any letter case. */
 export const isOneTimeParam = (name) => {
   const lower = String(name).toLowerCase();
@@ -100,7 +110,8 @@ const MCP_OAUTH_ROUTES = Object.freeze([
 // same names elsewhere (a request_id filter on the gateway logs, an access
 // level in settings) are sent unchanged. `matches` takes the path's segments
 // in lower case. index.html keeps a copy of each entry's id and params, with
-// its pages as a path pattern, for its Tag Manager check; a test compares them.
+// its pages as a path pattern, for its Tag Manager check. A test compares the
+// ids and params, and checks each pattern against `matches` on sample paths.
 export const PAGE_PARAMS = Object.freeze([
   {
     id: "support-sign-in",
@@ -140,24 +151,35 @@ export const PAGE_PARAMS = Object.freeze([
     id: "github-install-return",
     // The GitHub App install returns to the integrations settings page with
     // ?github=complete&state=&setup_action=&code=&installation_id=.
-    // IntegrationsList.jsx reads them from the router's address, which is not
-    // changed here; only the copy of the address sent to analytics drops
-    // code and state.
+    // IntegrationsList.jsx, which also renders the workspace page
+    // /dashboard/settings/workspace/<workspaceId>/integrations, reads them
+    // from the router's address, which is not changed here; only the copy of
+    // the address sent to analytics drops code and state. An integration's
+    // own page (.../integrations/<connectionId>) does not match.
     matches: (segments) =>
       endsWith(segments, "settings", "integrations") ||
-      endsWith(segments, "settings", "workspace", "integrations"),
+      (endsWith(segments, "integrations") &&
+        endsWith(segments.slice(0, -2), "settings", "workspace")),
     params: ["code", "state"],
   },
 ]);
 
+/**
+ * The PAGE_PARAMS entries whose pages include `pathname`; none on every other
+ * page. PostHog events mask the values of their params in that page's URLs
+ * (PostHog/posthog.js).
+ */
+export const pageParamEntries = (pathname) => {
+  const segments = pathSegments(pathname);
+  return PAGE_PARAMS.filter(({ matches }) => matches(segments));
+};
+
 // The names removed on this path: one-time names (isOneTimeParam) and the
 // page's own names. `has` takes a name in lower case.
 const removedParams = (pathname) => {
-  const segments = pathSegments(pathname);
-  const names = new Set();
-  PAGE_PARAMS.forEach(({ matches, params }) => {
-    if (matches(segments)) params.forEach((name) => names.add(name));
-  });
+  const names = new Set(
+    pageParamEntries(pathname).flatMap(({ params }) => params),
+  );
   return { has: (name) => isOneTimeParam(name) || names.has(name) };
 };
 
@@ -179,9 +201,10 @@ const MAX_DEPTH = 4;
 const looksLikeUrl = (value) =>
   value.startsWith("/") || /^https?:\/\//i.test(value);
 
-// A parameter value as a URL, after up to one more decoding step (values
-// that were percent-encoded twice). Null when it is not a URL.
-const nestedUrl = (value) => {
+// A parameter value (as URLSearchParams reads it) as a URL, after up to one
+// more decoding step (values that were percent-encoded twice). Null when it
+// is not a URL. PostHog events use it for URLs inside page URLs too.
+export const nestedUrl = (value) => {
   if (looksLikeUrl(value)) return { url: value, encodedAgain: false };
   if (!value.includes("%")) return null;
   try {

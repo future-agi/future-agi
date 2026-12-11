@@ -4,6 +4,7 @@ import {
   isOneTimeParam,
   ONE_TIME_PARAMS,
   ONE_TIME_SECRET_PARAMS,
+  pageParamEntries,
   pageViewPath,
 } from "../analytics-url";
 
@@ -163,7 +164,8 @@ describe("analyticsUrl", () => {
   it.each([
     "/dashboard/settings/integrations",
     "https://app.example.test/dashboard/settings/integrations/",
-    "https://app.example.test/dashboard/settings/workspace/integrations",
+    "https://app.example.test/dashboard/settings/workspace/ws-1/integrations",
+    "/dashboard/settings/workspace/ws-1/integrations/",
   ])(
     "removes code and state from the GitHub install return on %s and keeps the rest",
     (path) => {
@@ -185,6 +187,7 @@ describe("analyticsUrl", () => {
     "https://app.example.test/dashboard/settings?access=read&refresh=daily",
     "https://app.example.test/dashboard/usage?token=input&page=2",
     "https://app.example.test/dashboard/settings/integrations/conn-1?code=python&state=open",
+    "https://app.example.test/dashboard/settings/workspace/ws-1/integrations/conn-1?code=python&state=open",
     "https://app.example.test/dashboard/settings/general?code=python&state=open",
     "https://app.example.test/auth/jwt/register?onboarding=1",
     "https://app.example.test/auth/jwt/register?onboardingtoken=1&step=2",
@@ -341,6 +344,26 @@ describe("pageViewPath", () => {
       "/auth/jwt/verify/:uuid/:token",
     );
     expect(pageViewPath("/dashboard/develop")).toBe("/dashboard/develop");
+  });
+});
+
+describe("pageParamEntries", () => {
+  it.each([
+    ["/sos", ["support-sign-in"]],
+    ["/api/mcp/oauth/consent/", ["mcp-authorization"]],
+    ["/Backend/SAML2_AUTH/complete/", ["sso-callback"]],
+    ["/integrations/slack/callback/", ["connector-callback"]],
+    ["/dashboard/settings/integrations", ["github-install-return"]],
+    [
+      "/dashboard/settings/workspace/ws-1/integrations/",
+      ["github-install-return"],
+    ],
+    ["/dashboard/settings/integrations/conn-1", []],
+    ["/dashboard/settings/workspace/ws-1/integrations/conn-1", []],
+    ["/dashboard/settings/workspace/integrations", []],
+    ["/dashboard/develop", []],
+  ])("finds the page entries of %s", (pathname, ids) => {
+    expect(pageParamEntries(pathname).map(({ id }) => id)).toEqual(ids);
   });
 });
 
