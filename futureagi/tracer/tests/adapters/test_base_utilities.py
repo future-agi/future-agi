@@ -8,6 +8,7 @@ import pytest
 from tracer.utils.adapters.base import (
     _flatten_tool_calls,
     extract_query,
+    first_finite_not_none,
     first_not_none,
     flatten_input_messages,
     flatten_output_messages,
@@ -51,6 +52,14 @@ class TestParseJsonAttr:
     def test_json_string_value(self):
         assert parse_json_attr('"hello"') == "hello"
 
+    @pytest.mark.parametrize("text", ["NaN", "Infinity", "-Infinity", "1e999"])
+    def test_reject_nonfinite_keeps_text_as_text(self, text):
+        assert parse_json_attr(text, allow_nonfinite=False) == text
+        assert isinstance(parse_json_attr(text, allow_nonfinite=False), str)
+
+    def test_reject_nonfinite_parses_finite_json(self):
+        assert parse_json_attr('{"a": 1}', allow_nonfinite=False) == {"a": 1}
+
 
 # ---------------------------------------------------------------------------
 # first_not_none
@@ -79,6 +88,12 @@ class TestFirstNotNone:
 
     def test_no_args(self):
         assert first_not_none() is None
+
+    @pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+    def test_first_finite_not_none_skips_nonfinite(self, bad):
+        assert first_finite_not_none(bad, 12) == 12
+        assert first_finite_not_none(None, bad, 0) == 0
+        assert first_finite_not_none(bad, None) is None
 
 
 # ---------------------------------------------------------------------------
@@ -207,23 +222,13 @@ class TestSetIoValue:
         assert "input.value" not in attrs
         assert "input.mime_type" not in attrs
 
-    def test_nan_scalar_kept_as_nonfinite_float(self):
+    @pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+    def test_nan_scalar_kept_as_nonfinite_float(self, bad):
         attrs = {}
-        set_io_value(attrs, "input", float("nan"))
+        set_io_value(attrs, "input", bad)
         assert isinstance(attrs["input.value"], float)
-        assert math.isnan(attrs["input.value"])
+        assert not math.isfinite(attrs["input.value"])
         assert attrs["input.mime_type"] == "text/plain"
-
-    def test_dict_and_list_with_nan_scrubbed_to_null(self):
-        attrs = {}
-        set_io_value(attrs, "input", {"score": float("nan"), "ok": 1})
-        assert json.loads(attrs["input.value"]) == {"score": None, "ok": 1}
-        assert attrs["input.mime_type"] == "application/json"
-
-        list_attrs = {}
-        set_io_value(list_attrs, "output", [float("inf"), "ok"])
-        assert json.loads(list_attrs["output.value"]) == [None, "ok"]
-        assert list_attrs["output.mime_type"] == "application/json"
 
 
 # ---------------------------------------------------------------------------

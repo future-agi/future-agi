@@ -90,6 +90,20 @@ class TestSerializeJsonFieldValue:
             out = _serialize_json_field_value(val)
             json.loads(out)  # must not raise
 
+    @pytest.mark.parametrize(
+        "text,expected",
+        [
+            ("NaN", "NaN"),
+            ("1e309", "1e309"),
+            ('{"a": NaN}', '{"a": NaN}'),
+            ('{"a": 1}', '{"a": 1}'),
+            ("a\x00b", "ab"),
+        ],
+    )
+    def test_literal_string_mode_encodes_string_as_json_string(self, text, expected):
+        out = _serialize_json_field_value(text, parse_json_str=False)
+        assert json.loads(out) == expected
+
 
 NONFINITE_TEXT = ["NaN", "Infinity", "-Infinity"]
 # The span attributes a session id or an end user's ids are read from.
@@ -222,8 +236,18 @@ class TestNonFiniteDoubleAttributes:
             [_pair("llm.token_count.prompt", "double_value", text)]
         )
 
+        count = _as_count("prompt_tokens", get_attribute(attributes, "input_tokens"))
+        assert count is None
+
+    @pytest.mark.parametrize("bad", [True, False, -1, -0.5, 2**31, "2147483648"])
+    def test_unusable_token_counts_are_dropped(self, bad):
+        assert _as_count("prompt_tokens", bad) is None
+
+    def test_valid_boundary_token_counts_and_non_numeric_rejection(self):
+        assert _as_count("prompt_tokens", 0) == 0
+        assert _as_count("prompt_tokens", 2**31 - 1) == 2**31 - 1
         with pytest.raises(NumberFieldError):
-            _as_count("prompt_tokens", get_attribute(attributes, "input_tokens"))
+            _as_count("prompt_tokens", "not-a-number")
 
     @pytest.mark.parametrize("text", NONFINITE_TEXT)
     def test_a_reported_cost_is_absent(self, text):
@@ -279,8 +303,10 @@ class TestNonFiniteDoubleAttributes:
         converted = _convert_span_attributes(
             [
                 float("nan"),
+                {"key": float("nan"), "value": {"string_value": "drop"}},
                 {"key": "direct", "value": float("nan")},
                 {"key": "arr", "value": {"array_value": {"values": arr_values}}},
+                {"key": "arr_bare", "value": {"array_value": float("nan")}},
                 {"key": "arr_nan", "value": {"array_value": {"values": float("nan")}}},
                 {"key": "kv", "value": {"kvlist_value": float("inf")}},
                 {"key": "kv_nan", "value": {"kvlist_value": {"values": float("nan")}}},
@@ -288,9 +314,11 @@ class TestNonFiniteDoubleAttributes:
             ]
         )
 
+        assert all(isinstance(k, str) for k in converted)
         assert math.isnan(converted["direct"])
         assert math.isnan(converted["arr"][0])
         assert converted["arr"][1] == 1.5
+        assert math.isnan(converted["arr_bare"])
         assert math.isnan(converted["arr_nan"])
         assert math.isinf(converted["kv"])
         assert converted["kv_nan"] == {}
@@ -342,6 +370,7 @@ class TestNonFiniteDoubleAttributes:
                                     "name": "events-nan",
                                     "start_time_unix_nano": 1,
                                     "end_time_unix_nano": 2,
+                                    "status": {"code": [float("nan")]},
                                     "events": float("nan"),
                                     "links": [float("nan")],
                                     "attributes": [],
@@ -350,10 +379,38 @@ class TestNonFiniteDoubleAttributes:
                         },
                     ],
                 },
+                {
+                    "resource": float("nan"),
+                    "scope_spans": [
+                        {
+                            "spans": [
+                                {
+                                    "trace_id": "c" * 32,
+                                    "span_id": "00f067aa0ba902b9",
+                                    "name": "resource-nan",
+                                    "status": {"code": float("nan")},
+                                    "links": [
+                                        {
+                                            "trace_id": "d" * 32,
+                                            "span_id": "00f067aa0ba902ba",
+                                            "dropped_attributes_count": float("nan"),
+                                        }
+                                    ],
+                                    "attributes": [
+                                        {
+                                            "key": "arr_bare",
+                                            "value": {"array_value": float("nan")},
+                                        }
+                                    ],
+                                }
+                            ]
+                        }
+                    ],
+                },
             ]
         }
 
-        span, second = _parse_otel_request(request_data)
+        span, second, third = _parse_otel_request(request_data)
         assert span["name"] == ""
         assert span["parent_id"] is None
         assert span["start_time"] == 0
@@ -368,8 +425,13 @@ class TestNonFiniteDoubleAttributes:
         assert span["events"][0]["dropped_attributes_count"] == 0
         assert span["events"][0]["attributes"] == {}
         assert second["name"] == "events-nan"
+        assert second["status"] == "UNSET"
         assert second["events"] == []
         assert second["links"] == []
+        assert third["resource"] == {"attributes": {}}
+        assert third["status"] == "UNSET"
+        assert third["links"][0]["dropped_attributes_count"] == 0
+        assert math.isnan(third["attributes"]["arr_bare"])
 
 
 def _span_with_nonfinite_floats():
@@ -423,3 +485,26 @@ def test_copy_rows_get_null_for_nonfinite_floats(monkeypatch):
     assert json.loads(stored["span_attributes"]) == expected
     assert stored["cost"] == 0.25
     assert stored["name"] == "chat"
+
+
+def test_copy_keeps_io_strings_literal_while_parsing_metadata_json(monkeypatch):
+    fake = mock.MagicMock()
+    cursor = fake.cursor.return_value.__enter__.return_value
+    write_row = cursor.copy.return_value.__enter__.return_value.write_row
+    monkeypatch.setattr(trace_ingestion, "connection", fake)
+
+    span = ObservationSpan(
+        id="00f067aa0ba902b9",
+        name="chat",
+        input="NaN",
+        output='{"a": NaN}',
+        metadata='{"env": "prod"}',
+    )
+    trace_ingestion._bulk_create_with_copy(ObservationSpan, [span])
+
+    (row,), _ = write_row.call_args
+    names = [field.attname for field in ObservationSpan._meta.concrete_fields]
+    stored = dict(zip(names, row, strict=True))
+    assert json.loads(stored["input"]) == "NaN"
+    assert json.loads(stored["output"]) == '{"a": NaN}'
+    assert json.loads(stored["metadata"]) == {"env": "prod"}

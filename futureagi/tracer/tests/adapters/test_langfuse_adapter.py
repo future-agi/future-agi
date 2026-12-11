@@ -378,3 +378,45 @@ class TestLangfuseUsageVariants:
         assert str(raised.value) == "prompt_tokens must be a number"
         assert raised.value.__cause__ is None
         assert secret not in str(raised.value)
+
+    def test_nonfinite_primary_usage_alias_falls_back_to_valid_alias(self, adapter):
+        attrs = {
+            "langfuse.observation.type": "generation",
+            "langfuse.observation.model.name": "gpt-4o",
+            "langfuse.observation.usage_details": {
+                "input_tokens": float("nan"),
+                "input": 12,
+                "output_tokens": float("inf"),
+                "output": 5,
+                "total_tokens": float("-inf"),
+                "total": 17,
+            },
+        }
+        result = adapter.normalize(attrs)
+        assert result["llm.token_count.prompt"] == 12
+        assert result["llm.token_count.completion"] == 5
+        assert result["llm.token_count.total"] == 17
+
+    @pytest.mark.parametrize("text", ["NaN", "Infinity", "-Infinity", "1e999"])
+    def test_nonfinite_text_io_stays_text(self, adapter, text):
+        attrs = {
+            "langfuse.observation.type": "span",
+            "langfuse.observation.input": text,
+            "langfuse.observation.output": text,
+        }
+        result = adapter.normalize(attrs)
+        assert isinstance(result["input.value"], str)
+        assert result["input.value"] == text
+        assert isinstance(result["output.value"], str)
+        assert result["output.value"] == text
+
+    def test_detect_and_normalize_ignore_non_string_keys(self, adapter):
+        assert adapter.detect({float("nan"): "bad"}) is False
+        attrs = {
+            float("nan"): "bad",
+            "langfuse.observation.type": "span",
+            "langfuse.observation.metadata.ok": "yes",
+        }
+        assert adapter.detect(attrs) is True
+        result = adapter.normalize(attrs)
+        assert result["metadata"] == {"ok": "yes"}

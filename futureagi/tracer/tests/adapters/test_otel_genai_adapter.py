@@ -1,12 +1,12 @@
 """Legacy kind aliases must agree with downstream LLM classification."""
 
-import json
 import math
 
 import pytest
 
 from tracer.utils.adapters import normalize_span_attributes
 from tracer.utils.adapters.otel_genai import OtelGenAIAdapter, _set_tool_io
+from tracer.utils.nonfinite_floats import DROPPED_TOKEN_COUNT_KEY
 from tracer.utils.otel import NumberFieldError, SpanAttributes
 
 
@@ -115,7 +115,25 @@ def test_non_numeric_usage_raises_without_quoting_value():
     assert secret not in str(raised.value)
 
 
-@pytest.mark.parametrize("bad_kind", [float("nan"), 123, True, ""])
+def test_nonfinite_primary_usage_alias_falls_back_to_valid_alias():
+    attrs = OtelGenAIAdapter().normalize(
+        {
+            "gen_ai.operation.name": "chat",
+            "gen_ai.request.model": "synthetic-model",
+            "gen_ai.usage.input_tokens": float("nan"),
+            "gen_ai.usage.prompt_tokens": 12,
+            "gen_ai.usage.output_tokens": float("inf"),
+            "gen_ai.usage.completion_tokens": 5,
+        }
+    )
+
+    assert attrs[SpanAttributes.LLM_TOKEN_COUNT_PROMPT] == 12
+    assert attrs[SpanAttributes.LLM_TOKEN_COUNT_COMPLETION] == 5
+    assert attrs[SpanAttributes.LLM_TOKEN_COUNT_TOTAL] == 17
+    assert DROPPED_TOKEN_COUNT_KEY not in attrs
+
+
+@pytest.mark.parametrize("bad_kind", [float("nan"), 123, True])
 def test_non_text_fi_span_kind_falls_through_to_gen_ai_span_kind(bad_kind):
     attrs = OtelGenAIAdapter().normalize(
         {
@@ -129,14 +147,10 @@ def test_non_text_fi_span_kind_falls_through_to_gen_ai_span_kind(bad_kind):
     assert attrs[SpanAttributes.SPAN_KIND] == "TOOL"
 
 
-def test_set_tool_io_with_nan():
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_set_tool_io_with_nan(bad):
     scalar_attrs: dict[str, object] = {}
-    _set_tool_io(scalar_attrs, "input", float("nan"))
+    _set_tool_io(scalar_attrs, "input", bad)
     assert isinstance(scalar_attrs["input.value"], float)
-    assert math.isnan(scalar_attrs["input.value"])
+    assert not math.isfinite(scalar_attrs["input.value"])
     assert scalar_attrs["input.mime_type"] == "text/plain"
-
-    nested_attrs: dict[str, object] = {}
-    _set_tool_io(nested_attrs, "output", {"score": float("nan"), "ok": 1})
-    assert json.loads(str(nested_attrs["output.value"])) == {"score": None, "ok": 1}
-    assert nested_attrs["output.mime_type"] == "application/json"

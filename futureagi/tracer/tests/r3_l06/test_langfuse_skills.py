@@ -1,5 +1,4 @@
 import json
-import math
 from uuid import uuid4
 
 import pytest
@@ -249,4 +248,20 @@ def test_nonfinite_double_in_skill_keys_is_stored_as_null(bad):
         "available_skills": [{"score": None}],
         "langfuse.observation.skills_available": None,
     }
-    assert math.isnan(bad) or not math.isfinite(bad)
+
+
+def test_non_string_attribute_keys_are_ignored():
+    meta = {float("nan"): "ignored", "skills": ["a"]}
+    result = normalize_langfuse_skills(
+        {
+            float("nan"): "ignored",
+            "langfuse.trace.id": "trace-a",
+            "langfuse.observation.metadata": meta,
+        }
+    )
+
+    assert result["fi.external.langfuse.skills_status"] == "retained"
+    assert result["fi.external.langfuse.skills"] == {
+        "langfuse.trace.id": "trace-a",
+        "skills": ["a"],
+    }

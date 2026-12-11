@@ -77,6 +77,19 @@ def _dict_items(value: Any) -> list[dict[str, Any]]:
     return [item for item in value if isinstance(item, dict)]
 
 
+def _convert_attribute_items(
+    items: list[dict[str, Any]],
+    *,
+    int_values: bool = False,
+    double_values: bool = False,
+) -> dict[str, Any]:
+    return {
+        item["key"]: _attribute_value(item["value"], int_values, double_values)
+        for item in items
+        if isinstance(item.get("key"), str) and "value" in item and item["value"]
+    }
+
+
 def _convert_attributes(
     attributes: Any,
     *,
@@ -94,11 +107,9 @@ def _convert_attributes(
     items = _dict_items(attributes)
     if not items:
         return {}
-    return {
-        item["key"]: _attribute_value(item["value"], int_values, double_values)
-        for item in items
-        if "key" in item and "value" in item and item["value"]
-    }
+    return _convert_attribute_items(
+        items, int_values=int_values, double_values=double_values
+    )
 
 
 _INT_VALUE_FIELDS = ("int_value", "intValue")
@@ -248,12 +259,17 @@ def _convert_span_attributes(attributes: Any) -> dict[str, Any]:
     ``_convert_attributes`` gives it.
     """
     items = _dict_items(attributes)
-    converted = _convert_attributes(items, double_values=True)
+    converted = _convert_attribute_items(items, double_values=True)
     # The dict comprehension keeps the last usable entry for a repeated key.
     seen: set[str] = set()
     for item in reversed(items):
         key = item.get("key")
-        if not item.get("value") or key not in _IDENTIFIER_KEYS or key in seen:
+        if (
+            not isinstance(key, str)
+            or not item.get("value")
+            or key not in _IDENTIFIER_KEYS
+            or key in seen
+        ):
             continue
         seen.add(key)
         value = item["value"]
@@ -273,8 +289,9 @@ def _convert_span_attributes(attributes: Any) -> dict[str, Any]:
                 converted[SpanAttributes.SESSION_ID] = 0
     # The last usable entry of a tool argument attribute wins, as above.
     for item in items:
-        if item.get("key") in _TOOL_ARGUMENT_KEYS and item.get("value"):
-            converted[item["key"]] = _tool_arguments(item["value"])
+        key = item.get("key")
+        if isinstance(key, str) and key in _TOOL_ARGUMENT_KEYS and item.get("value"):
+            converted[key] = _tool_arguments(item["value"])
     return converted
 
 
@@ -373,7 +390,7 @@ def _serialize_json_field_value(
         val: The value to serialize
         parse_json_str: When True, a string that parses as JSON is emitted as
             that JSON value (with non-finite floats scrubbed to null). When
-            False (used for Django model ``JSONField`` columns), a Python
+            False (used for top-level IO ``JSONField`` columns), a Python
             ``str`` is always encoded as a JSON string, matching Django's ORM.
 
     Returns:
@@ -439,6 +456,12 @@ def _is_pk_unique_violation(exc: BaseException, table_name: str) -> bool:
     return constraint == f"{table_name}_pkey"
 
 
+# Top-level IO JSONField columns where a Python ``str`` must be encoded as a
+# JSON string (matching Django's ORM and ``Trace.bulk_update``) rather than
+# re-parsed as JSON.
+_LITERAL_JSON_STRING_FIELDS = frozenset({"input", "output"})
+
+
 def _bulk_create_with_copy(model: type[models.Model], objects: Sequence[models.Model]):
     """Bulk creates model instances using PostgreSQL's fast COPY command."""
     if not objects:
@@ -456,7 +479,8 @@ def _bulk_create_with_copy(model: type[models.Model], objects: Sequence[models.M
 
                 # Handle JSONField values
                 if isinstance(field, models.JSONField):
-                    val = _serialize_json_field_value(val, parse_json_str=False)
+                    parse_str = field.attname not in _LITERAL_JSON_STRING_FIELDS
+                    val = _serialize_json_field_value(val, parse_json_str=parse_str)
                 elif isinstance(val, str):
                     # text/varchar columns cannot store NUL either; COPY writes
                     # the raw byte stream, so strip \x00 off plain strings too.
@@ -524,7 +548,15 @@ def _fetch_or_create_traces(
     row is returned (so it is not created again) and must not be used for that
     span: ``_eligible_trace_spans`` skips the span.
     """
-    trace_ids = {uuid.UUID(d["trace"]) for d in parsed_data_list if d.get("trace")}
+    trace_ids: set[uuid.UUID] = set()
+    for d in parsed_data_list:
+        trace_id_str = d.get("trace")
+        if not trace_id_str:
+            continue
+        try:
+            trace_ids.add(uuid.UUID(trace_id_str))
+        except (ValueError, TypeError):
+            continue
     if not trace_ids:
         return {}
 
@@ -950,6 +982,7 @@ def _prepare_trace_update_data(
 def _eligible_trace_spans(parsed_data_list, all_traces):
     """Only live, project-owned traces participate in span id admission."""
     eligible = []
+    missing_id_spans = 0
     refused_spans = 0
     refused_traces: set[uuid.UUID] = set()
     deleted_spans = 0
@@ -957,8 +990,10 @@ def _eligible_trace_spans(parsed_data_list, all_traces):
 
     for parsed_data in parsed_data_list:
         trace_id_str = parsed_data.get("trace")
-        if not trace_id_str:
-            raise Exception("Trace ID missing for a span.")
+        span_id = parsed_data.get("observation_span", {}).get("id")
+        if not trace_id_str or not span_id:
+            missing_id_spans += 1
+            continue
         try:
             trace_id = uuid.UUID(trace_id_str)
         except (ValueError, TypeError):
@@ -979,6 +1014,12 @@ def _eligible_trace_spans(parsed_data_list, all_traces):
 
         eligible.append(parsed_data)
 
+    if missing_id_spans:
+        # Counts only: never log raw span payloads or ids.
+        logger.warning(
+            "trace_ingestion_missing_id_spans_skipped",
+            skipped_spans=missing_id_spans,
+        )
     if refused_spans:
         # Counts only: the ids and contents belong to another project.
         logger.warning(

@@ -726,3 +726,19 @@ class TestEvalTagIngestMappingValues:
         assert len(version.eval_tags) == 1
         assert version.eval_tags[0]["type"] == "OBSERVATION_SPAN_TYPE"
         assert version.eval_tags[0]["value"] is None
+
+    def test_nonfinite_metadata_stored_as_null_in_project_version(self, project):
+        from tracer.utils.otel import get_or_create_project_version
+
+        version = get_or_create_project_version(
+            project_id=project.id,
+            project_version_name="v-nonfinite-meta",
+            project_version_id=None,
+            eval_tags=None,
+            metadata={"score": float("nan"), "ok": 1},
+            project_type="experiment",
+        )
+
+        assert version is not None
+        version.refresh_from_db()
+        assert version.metadata == {"score": None, "ok": 1}

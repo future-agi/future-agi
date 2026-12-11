@@ -388,3 +388,32 @@ class TestOpenLLMetrySpanKindFallback:
         assert str(raised.value) == "prompt_tokens must be a number"
         assert raised.value.__cause__ is None
         assert secret not in str(raised.value)
+
+    def test_nonfinite_primary_usage_alias_falls_back_to_valid_alias(self, adapter):
+        attrs = {
+            "gen_ai.operation.name": "chat",
+            "gen_ai.request.model": "gpt-4o",
+            "gen_ai.usage.input_tokens": float("nan"),
+            "gen_ai.usage.prompt_tokens": 12,
+            "gen_ai.usage.output_tokens": float("inf"),
+            "gen_ai.usage.completion_tokens": 5,
+            "gen_ai.usage.total_tokens": float("-inf"),
+            "llm.usage.total_tokens": 17,
+        }
+        result = adapter.normalize(attrs)
+        assert result["llm.token_count.prompt"] == 12
+        assert result["llm.token_count.completion"] == 5
+        assert result["llm.token_count.total"] == 17
+
+    @pytest.mark.parametrize("text", ["NaN", "Infinity", "-Infinity", "1e999"])
+    def test_nonfinite_text_entity_io_stays_text(self, adapter, text):
+        attrs = {
+            "traceloop.span.kind": "workflow",
+            "traceloop.entity.input": text,
+            "traceloop.entity.output": text,
+        }
+        result = adapter.normalize(attrs)
+        assert isinstance(result["input.value"], str)
+        assert result["input.value"] == text
+        assert isinstance(result["output.value"], str)
+        assert result["output.value"] == text
