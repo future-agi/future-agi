@@ -214,17 +214,39 @@ def test_an_async_refusal_polls_as_failed_with_its_typed_code(
     assert result["runtime"] == 0
 
 
-def test_an_untyped_async_failure_polls_as_failed_without_a_code(
+def test_an_untyped_async_failure_polls_as_failed_with_the_fixed_reason(
     sdk_client, user, organization, workspace, eval_template
 ):
+    from model_hub.views.utils.evals import EVALUATION_FAILED_REASON
+
     evaluation = _evaluation(user, organization, workspace, eval_template)
-    _run_async(evaluation, RuntimeError("engine broke"))
+    outcome, _run = _run_async(evaluation, RuntimeError("engine broke: judge-41c9"))
 
     response = _poll(sdk_client, evaluation)
     assert response.data["result"]["eval_status"] == "failed"
     result = response.data["result"]["result"]
-    assert result["error_message"] == "engine broke"
+    assert result["error_message"] == EVALUATION_FAILED_REASON
     assert "error_code" not in result
+    assert outcome["error"] == EVALUATION_FAILED_REASON
+    assert "judge-41c9" not in str(outcome)
+
+
+def test_a_wrapped_missing_input_keeps_its_own_text(
+    sdk_client, user, organization, workspace, eval_template
+):
+    from sdk.utils.evaluations import StandaloneEvaluationError
+
+    message = (
+        "Missing required input(s) for eval: output. Required keys: ['output']. "
+        "Optional keys: []. Mapped inputs: ['input']. Map each missing key to a "
+        "field in this evaluator's variable mapping."
+    )
+    evaluation = _evaluation(user, organization, workspace, eval_template)
+    _run_async(evaluation, StandaloneEvaluationError(ValueError(message)))
+
+    response = _poll(sdk_client, evaluation)
+    result = response.data["result"]["result"]
+    assert result["error_message"] == message
 
 
 @pytest.mark.parametrize("status", ["completed", "failed"])

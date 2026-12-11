@@ -305,4 +305,24 @@ describe("ImprovementsPanel", () => {
       "Verify a change",
     );
   });
+
+  it("shows queue rank next to Queued in EpochStatusCell", () => {
+    allFixes = allFixes.map((f) =>
+      f.id === "fix-queued"
+        ? {
+            ...f,
+            queue: {
+              position: 3,
+              ahead: 2,
+              reason: "platform_capacity",
+              estimated_wait_seconds: 300,
+            },
+          }
+        : f,
+    );
+    render(<ImprovementsPanel env={env} />);
+    expect(
+      screen.getByTestId("epoch-queue-position-fix-queued"),
+    ).toHaveTextContent("· #3");
+  });
 });

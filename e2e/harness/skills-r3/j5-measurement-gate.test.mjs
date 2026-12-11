@@ -119,5 +119,5 @@ test('compare refuses any pre-Checkpoint-P report, including a relabelled one', 
 
 test('J5 documents its own bounded journey deadline; other jobs keep the default', () => {
   assert.equal(getJob('J5').integration.journey_deadline_ms, 3_600_000);
-  for (const id of ['J1', 'J2', 'J3', 'J4', 'J6']) assert.equal(getJob(id).integration.journey_deadline_ms, undefined);
+  for (const id of ['J1', 'J2', 'J3', 'J4', 'J6', 'J7']) assert.equal(getJob(id).integration.journey_deadline_ms, undefined);
 });
