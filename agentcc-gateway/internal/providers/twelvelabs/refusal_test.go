@@ -161,7 +161,9 @@ func TestRedirectsAreNotFollowed(t *testing.T) {
 // A configured credential that an upstream quotes back is removed before the
 // message is cut to length, so one that straddles the cut leaves no prefix.
 func TestUpstreamErrorRedactsBeforeTruncating(t *testing.T) {
-	secret := "twelvelabs-config-credential-" + strings.Repeat("7", 16)
+	// The credential must not start with "twelvelabs": the message itself
+	// starts with that provider name, and the check looks for the first bytes.
+	secret := "cfg-credential-for-redaction-" + strings.Repeat("7", 16)
 	models.AddConfigSecrets(secret)
 	// The credential starts a little before the cut, so cutting first would
 	// keep its first bytes.
