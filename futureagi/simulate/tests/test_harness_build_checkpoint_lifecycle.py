@@ -1509,6 +1509,9 @@ class TestPerStageLaunchCommands:
             ),
             patch("simulate.services.hosted_harness_gateway.ensure_launch_not_stopped"),
             patch(
+                "simulate.services.hosted_harness_gateway._store_entrypoint_command_id"
+            ),
+            patch(
                 "simulate.services.hosted_harness_gateway._mark_running_after_submission",
                 return_value=True,
             ),
