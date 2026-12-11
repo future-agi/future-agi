@@ -119,11 +119,11 @@ class ListApiKeysTool(BaseTool):
                 status = "expired"
             else:
                 status = "active" if key.enabled else "inactive"
-            workspace_name = (
-                key.workspace.name
-                if _workspace_in_scope(key.workspace, workspace)
-                else "—"
-            )
+            ws = key.workspace
+            if ws is not None and _workspace_in_scope(ws, workspace):
+                workspace_name = ws.name
+            else:
+                workspace_name = "—"
             owner = key.user or key.minted_by
             owner_name = getattr(owner, "name", None) or "—"
 
