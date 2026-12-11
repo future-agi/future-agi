@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 type secretDetector struct {
@@ -208,43 +209,122 @@ func extractAllText(input *guardrails.CheckInput) string {
 	var parts []string
 	if input.Request != nil {
 		for _, m := range input.Request.Messages {
-			if t, ok := extractContentText(m.Content); ok {
-				parts = append(parts, t)
+			appendMessageText(&parts, m)
+		}
+		for _, t := range input.Request.Tools {
+			if t.Function.Name != "" {
+				parts = append(parts, t.Function.Name)
+			}
+			if t.Function.Description != "" {
+				parts = append(parts, t.Function.Description)
+			}
+			if len(t.Function.Parameters) > 0 {
+				appendTextOrJSONStrings(&parts, string(t.Function.Parameters))
+			}
+		}
+		if len(input.Request.Stop) > 0 {
+			appendTextOrJSONStrings(&parts, string(input.Request.Stop))
+		}
+		if input.Request.ResponseFormat != nil && len(input.Request.ResponseFormat.JSONSchema) > 0 {
+			appendTextOrJSONStrings(&parts, string(input.Request.ResponseFormat.JSONSchema))
+		}
+		if len(input.Request.Extra) > 0 {
+			keys := make([]string, 0, len(input.Request.Extra))
+			for k := range input.Request.Extra {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				appendTextOrJSONStrings(&parts, string(input.Request.Extra[k]))
 			}
 		}
 	}
 	if input.Response != nil {
 		for _, c := range input.Response.Choices {
-			if t, ok := extractContentText(c.Message.Content); ok {
-				parts = append(parts, t)
-			}
+			appendMessageText(&parts, c.Message)
 		}
 	}
 	return strings.Join(parts, " ")
 }
 
-func extractContentText(raw json.RawMessage) (string, bool) {
+func appendMessageText(parts *[]string, m models.Message) {
+	appendContentText(parts, m.Content)
+	if m.Name != "" {
+		*parts = append(*parts, m.Name)
+	}
+	for _, tc := range m.ToolCalls {
+		if tc.Function.Name != "" {
+			*parts = append(*parts, tc.Function.Name)
+		}
+		if tc.Function.Arguments != "" {
+			appendTextOrJSONStrings(parts, tc.Function.Arguments)
+		}
+	}
+}
+
+func appendContentText(parts *[]string, raw json.RawMessage) {
 	if len(raw) == 0 {
-		return "", false
+		return
 	}
 	var s string
 	if err := json.Unmarshal(raw, &s); err == nil {
-		return s, true
+		appendTextOrJSONStrings(parts, s)
+		return
 	}
-	var parts []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
+	var contentParts []struct {
+		Type     string `json:"type"`
+		Text     string `json:"text"`
+		ImageURL *struct {
+			URL string `json:"url"`
+		} `json:"image_url"`
 	}
-	if err := json.Unmarshal(raw, &parts); err == nil {
-		var texts []string
-		for _, p := range parts {
+	if err := json.Unmarshal(raw, &contentParts); err == nil {
+		for _, p := range contentParts {
 			if p.Type == "text" && p.Text != "" {
-				texts = append(texts, p.Text)
+				appendTextOrJSONStrings(parts, p.Text)
+			} else if p.Type == "image_url" && p.ImageURL != nil && p.ImageURL.URL != "" {
+				*parts = append(*parts, p.ImageURL.URL)
 			}
 		}
-		if len(texts) > 0 {
-			return strings.Join(texts, " "), true
+	}
+}
+
+func appendTextOrJSONStrings(parts *[]string, s string) {
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" {
+		return
+	}
+	if trimmed[0] == '{' || trimmed[0] == '[' || trimmed[0] == '"' {
+		var v any
+		if json.Unmarshal([]byte(trimmed), &v) == nil {
+			appendJSONValueStrings(parts, v)
+			return
 		}
 	}
-	return "", false
+	*parts = append(*parts, s)
+}
+
+func appendJSONValueStrings(parts *[]string, v any) {
+	switch x := v.(type) {
+	case string:
+		if x != "" {
+			*parts = append(*parts, x)
+		}
+	case []any:
+		for _, item := range x {
+			appendJSONValueStrings(parts, item)
+		}
+	case map[string]any:
+		keys := make([]string, 0, len(x))
+		for k := range x {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			if k != "" {
+				*parts = append(*parts, k)
+			}
+			appendJSONValueStrings(parts, x[k])
+		}
+	}
 }

@@ -1,11 +1,14 @@
 package gemini
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
@@ -33,7 +36,7 @@ func NativeInspectionRequest(body []byte) (*models.ChatCompletionRequest, error)
 	if err := json.Unmarshal(body, &req); err != nil {
 		return nil, fmt.Errorf("gemini inbound: failed to parse request: %w", err)
 	}
-	view, _, err := req.canonicalInput()
+	view, _, err := req.canonicalInput(true)
 	if err != nil {
 		return nil, err
 	}
@@ -61,6 +64,9 @@ func NativeInspectionRequest(body []byte) (*models.ChatCompletionRequest, error)
 			},
 		})
 	}
+	if err := req.attachNativeExtras(view); err != nil {
+		return nil, err
+	}
 	return view, nil
 }
 
@@ -69,22 +75,30 @@ func inspectionRequest(body []byte) (*models.ChatCompletionRequest, []string, er
 	if err := json.Unmarshal(body, &req); err != nil {
 		return nil, nil, fmt.Errorf("gemini inbound: failed to parse request: %w", err)
 	}
-	view, drops, err := req.canonicalInput()
+	view, drops, err := req.canonicalInput(false)
 	if err != nil {
 		return nil, nil, err
 	}
 	toolDrops, err := req.appendCanonicalTools(view)
 	drops = append(drops, toolDrops...)
-	if len(req.SafetySettings) > 0 {
+	safety, safetyErr := req.safetySettings()
+	if safetyErr != nil {
+		return nil, nil, safetyErr
+	}
+	if len(safety) > 0 {
 		drops = append(drops, "safety_settings_unsupported")
 	}
-	if req.CachedContent != "" {
+	cached, cachedErr := req.cachedContent()
+	if cachedErr != nil {
+		return nil, nil, cachedErr
+	}
+	if cached != "" {
 		drops = append(drops, "cached_content_unsupported")
 	}
 	return view, drops, err
 }
 
-func (req *geminiRequest) canonicalInput() (*models.ChatCompletionRequest, []string, error) {
+func (req *geminiRequest) canonicalInput(nativeInspect bool) (*models.ChatCompletionRequest, []string, error) {
 	var drops []string
 	out := &models.ChatCompletionRequest{}
 
@@ -92,23 +106,11 @@ func (req *geminiRequest) canonicalInput() (*models.ChatCompletionRequest, []str
 	if err != nil {
 		return nil, nil, err
 	}
-	if err = req.foldProtoParts(); err != nil {
+	if err = req.foldProtoParts(system); err != nil {
 		return nil, nil, err
 	}
 
-	// ── 1. systemInstruction → role:"system" at index 0 ──────────────────────
-	if system != nil {
-		text := flattenPartsText(system.Parts)
-		if text != "" {
-			textBytes, _ := json.Marshal(text)
-			out.Messages = append(out.Messages, models.Message{
-				Role:    "system",
-				Content: json.RawMessage(textBytes),
-			})
-		}
-	}
-
-	// ── 2. Pre-assign per-call IDs ────────────────────────────────────────────
+	// ── 1. Pre-assign per-call IDs ────────────────────────────────────────────
 	// Gemini's functionCall/functionResponse parts carry only a name — no
 	// correlation ID. OpenAI canonical requires a unique tool_call_id per call.
 	// If the model calls the same function twice, keying a map by name collapses
@@ -119,26 +121,57 @@ func (req *geminiRequest) canonicalInput() (*models.ChatCompletionRequest, []str
 	// calls and responses in order via per-name cursors: the Nth functionCall
 	// for a given name pairs with the Nth functionResponse for that name.
 	callIDsByName := make(map[string][]string)
-	for _, content := range req.Contents {
-		for _, part := range content.Parts {
+	var collectCallIDs func(parts []geminiPart)
+	collectCallIDs = func(parts []geminiPart) {
+		for _, part := range parts {
 			if part.FunctionCall != nil {
 				name := part.FunctionCall.Name
 				callIDsByName[name] = append(callIDsByName[name], models.NewToolCallID())
 			}
+			if part.FunctionResponse != nil && len(part.FunctionResponse.Parts) > 0 {
+				collectCallIDs(part.FunctionResponse.Parts)
+			}
 		}
+	}
+	if nativeInspect && system != nil {
+		collectCallIDs(system.Parts)
+	}
+	for _, content := range req.Contents {
+		collectCallIDs(content.Parts)
 	}
 	callCursor := make(map[string]int) // name → next unclaimed call index
 	respCursor := make(map[string]int) // name → next unclaimed response index
 
+	// ── 2. systemInstruction → role:"system" at index 0 ──────────────────────
+	if system != nil {
+		if nativeInspect {
+			msgs, _ := translateContent(*system, "system", true, callIDsByName, callCursor, respCursor)
+			out.Messages = append(out.Messages, msgs...)
+		} else {
+			text := flattenPartsText(system.Parts)
+			if text != "" {
+				textBytes, _ := json.Marshal(text)
+				out.Messages = append(out.Messages, models.Message{
+					Role:    "system",
+					Content: json.RawMessage(textBytes),
+				})
+			}
+		}
+	}
+
 	// ── 3. Convert contents[] ────────────────────────────────────────────────
 	for _, content := range req.Contents {
-		msgs, partDrops := translateContent(content, callIDsByName, callCursor, respCursor)
+		msgs, partDrops := translateContent(content, "", nativeInspect, callIDsByName, callCursor, respCursor)
 		drops = append(drops, partDrops...)
 		out.Messages = append(out.Messages, msgs...)
 	}
 
 	// ── 4. generationConfig ──────────────────────────────────────────────────
-	if cfg := req.GenerationConfig; cfg != nil {
+	cfg, err := req.generationConfig()
+	if err != nil {
+		return nil, nil, err
+	}
+	if cfg != nil {
 		out.Temperature = cfg.Temperature
 		out.TopP = cfg.TopP
 
@@ -178,6 +211,81 @@ func (req *geminiRequest) canonicalInput() (*models.ChatCompletionRequest, []str
 	}
 
 	return out, drops, nil
+}
+
+// attachNativeExtras places non-canonical Gemini request fields that are
+// forwarded as sent onto view.Extra so input guardrails can inspect them
+// without altering the canonical message shape.
+func (req *geminiRequest) attachNativeExtras(view *models.ChatCompletionRequest) error {
+	setExtra := func(key string, raw json.RawMessage) {
+		if view.Extra == nil {
+			view.Extra = make(map[string]json.RawMessage)
+		}
+		view.Extra[key] = raw
+	}
+
+	fc, err := req.functionCallingConfig()
+	if err != nil {
+		return err
+	}
+	if fc != nil && len(fc.AllowedFunctionNames) > 0 {
+		if raw, err := json.Marshal(fc.AllowedFunctionNames); err == nil {
+			setExtra("gemini_allowed_functions", raw)
+		}
+	}
+
+	var nonFunctionTools []map[string]json.RawMessage
+	for _, entry := range req.Tools {
+		extra := make(map[string]json.RawMessage)
+		for key, val := range entry {
+			if key == "functionDeclarations" || key == "function_declarations" {
+				continue
+			}
+			extra[key] = val
+		}
+		if len(extra) > 0 {
+			nonFunctionTools = append(nonFunctionTools, extra)
+		}
+	}
+	if len(nonFunctionTools) > 0 {
+		if raw, err := json.Marshal(nonFunctionTools); err == nil {
+			setExtra("gemini_tools", raw)
+		}
+	}
+
+	safety, err := req.safetySettings()
+	if err != nil {
+		return err
+	}
+	if len(safety) > 0 {
+		if raw, err := json.Marshal(safety); err == nil {
+			setExtra("gemini_safety_settings", raw)
+		}
+	}
+
+	cached, err := req.cachedContent()
+	if err != nil {
+		return err
+	}
+	if cached != "" {
+		if raw, err := json.Marshal(cached); err == nil {
+			setExtra("gemini_cached_content", raw)
+		}
+	}
+
+	cfg, err := req.generationConfig()
+	if err != nil {
+		return err
+	}
+	if cfg != nil {
+		if len(cfg.ResponseSchema) > 0 && (view.ResponseFormat == nil || len(view.ResponseFormat.JSONSchema) == 0) {
+			setExtra("gemini_response_schema", cfg.ResponseSchema)
+		}
+		if len(cfg.ResponseJSONSchema) > 0 {
+			setExtra("gemini_response_json_schema", cfg.ResponseJSONSchema)
+		}
+	}
+	return nil
 }
 
 // functionDeclarations reads the declared functions out of tools[], with a
@@ -295,12 +403,24 @@ func (req *geminiRequest) appendCanonicalTools(out *models.ChatCompletionRequest
 	return drops, nil
 }
 
+// contentPart keeps literal text separate from image URLs so caller text
+// beginning with any sentinel-like prefix stays text rather than becoming
+// an image_url part.
+type contentPart struct {
+	text     string
+	imageURL string
+	isImage  bool
+}
+
 // translateContent converts a single Gemini content object into one or more
 // OpenAI messages. A "model" turn with functionCall parts yields an assistant
 // message; functionResponse parts in a "user" turn each become role:"tool"
-// messages.
+// messages. When nativeInspect is true, every part that reaches the native
+// provider is projected for guardrail inspection rather than dropped.
 func translateContent(
 	content geminiContent,
+	roleOverride string,
+	nativeInspect bool,
 	callIDsByName map[string][]string,
 	callCursor map[string]int,
 	respCursor map[string]int,
@@ -308,49 +428,82 @@ func translateContent(
 	var drops []string
 
 	// Map Gemini role to OpenAI role.
-	openAIRole := "user"
-	if content.Role == "model" {
-		openAIRole = "assistant"
+	openAIRole := roleOverride
+	if openAIRole == "" {
+		openAIRole = "user"
+		if content.Role == "model" {
+			openAIRole = "assistant"
+		}
 	}
 
-	// Separate parts by type.
-	var textParts []string
+	// Separate parts by type. Inspect every populated field on a part rather
+	// than stopping at the first match.
+	var contentParts []contentPart
 	var toolCalls []models.ToolCall
 	var toolMsgs []models.Message // role:"tool" messages from functionResponse parts
 
 	for _, part := range content.Parts {
-		switch {
-		case part.Text != "":
-			textParts = append(textParts, part.Text)
+		if part.Text != "" {
+			contentParts = append(contentParts, contentPart{text: part.Text})
+		}
 
-		case part.InlineData != nil:
-			// → image_url data URI. OpenAI only accepts image_url parts on
-			// user messages; if this part is on a "model" (assistant) turn,
-			// drop it with a flag rather than leaking a literal sentinel into
-			// the assistant text (OpenAI would either reject or silently
-			// stringify the sentinel as text).
-			if openAIRole != "user" {
+		if part.InlineData != nil {
+			if nativeInspect {
+				inlineText, printable := inlineDataInspectText(part.InlineData)
+				if inlineText != "" {
+					contentParts = append(contentParts, contentPart{text: inlineText})
+				}
+				if inlineText == "" || !printable {
+					dataURL := fmt.Sprintf("data:%s;base64,%s", part.InlineData.MimeType, part.InlineData.Data)
+					contentParts = append(contentParts, contentPart{imageURL: dataURL, isImage: true})
+				}
+			} else if openAIRole != "user" {
+				// OpenAI only accepts image_url parts on user messages.
 				drops = append(drops, "inline_image_on_non_user_turn")
-				continue
+			} else {
+				dataURL := fmt.Sprintf("data:%s;base64,%s", part.InlineData.MimeType, part.InlineData.Data)
+				contentParts = append(contentParts, contentPart{imageURL: dataURL, isImage: true})
 			}
-			dataURL := fmt.Sprintf("data:%s;base64,%s", part.InlineData.MimeType, part.InlineData.Data)
-			// Accumulate via the sentinel; the multipart content rebuild below
-			// parses sentinels and emits image_url parts.
-			textParts = append(textParts, "<<<image:"+dataURL+">>>")
+		}
 
-		case part.FileData != nil:
-			mime := part.FileData.MimeType
-			if !isImageMimeType(mime) {
+		if part.FileData != nil {
+			if nativeInspect {
+				if part.FileData.FileURI != "" {
+					contentParts = append(contentParts, contentPart{text: part.FileData.FileURI})
+				}
+				if params := mimeTypeParams(part.FileData.MimeType); params != "" {
+					contentParts = append(contentParts, contentPart{text: params})
+				}
+			} else if !isImageMimeType(part.FileData.MimeType) {
 				drops = append(drops, "non_image_filedata_unsupported")
-				continue
-			}
-			if openAIRole != "user" {
+			} else if openAIRole != "user" {
 				drops = append(drops, "file_image_on_non_user_turn")
-				continue
+			} else {
+				contentParts = append(contentParts, contentPart{imageURL: part.FileData.FileURI, isImage: true})
 			}
-			textParts = append(textParts, "<<<image:"+part.FileData.FileURI+">>>")
+		}
 
-		case part.FunctionCall != nil:
+		if part.ExecutableCode != nil {
+			if nativeInspect {
+				if part.ExecutableCode.Code != "" {
+					contentParts = append(contentParts, contentPart{text: part.ExecutableCode.Code})
+				}
+			} else {
+				drops = append(drops, "executable_code_unsupported")
+			}
+		}
+
+		if part.CodeExecutionResult != nil {
+			if nativeInspect {
+				if part.CodeExecutionResult.Output != "" {
+					contentParts = append(contentParts, contentPart{text: part.CodeExecutionResult.Output})
+				}
+			} else {
+				drops = append(drops, "code_execution_result_unsupported")
+			}
+		}
+
+		if part.FunctionCall != nil {
 			name := part.FunctionCall.Name
 			id := nextCallID(callIDsByName, callCursor, name)
 			args := string(part.FunctionCall.Args)
@@ -365,8 +518,9 @@ func translateContent(
 					Arguments: args,
 				},
 			})
+		}
 
-		case part.FunctionResponse != nil:
+		if part.FunctionResponse != nil {
 			id := nextCallID(callIDsByName, respCursor, part.FunctionResponse.Name)
 			respStr := responseToString(part.FunctionResponse.Response)
 			contentBytes, _ := json.Marshal(respStr)
@@ -376,46 +530,50 @@ func translateContent(
 				Name:       part.FunctionResponse.Name,
 				Content:    json.RawMessage(contentBytes),
 			})
+			if nativeInspect && len(part.FunctionResponse.Parts) > 0 {
+				nested, _ := translateContent(geminiContent{Parts: part.FunctionResponse.Parts}, "tool", true, callIDsByName, callCursor, respCursor)
+				toolMsgs = append(toolMsgs, nested...)
+			}
 		}
 	}
 
 	// Build the primary message for this content turn.
-	// Check for sentinel image parts and build multipart content if needed.
 	var primaryMsg *models.Message
 
 	hasImages := false
-	for _, s := range textParts {
-		if strings.HasPrefix(s, "<<<image:") {
+	for _, p := range contentParts {
+		if p.isImage {
 			hasImages = true
 			break
 		}
 	}
 
-	if len(toolCalls) > 0 || len(textParts) > 0 {
+	if len(toolCalls) > 0 || len(contentParts) > 0 {
 		msg := models.Message{Role: openAIRole}
 
-		if hasImages {
-			// Build multipart content array.
-			var contentParts []map[string]interface{}
-			for _, s := range textParts {
-				if strings.HasPrefix(s, "<<<image:") {
-					rawURL := strings.TrimPrefix(strings.TrimSuffix(s, ">>>"), "<<<image:")
-					contentParts = append(contentParts, map[string]interface{}{
+		if hasImages || (nativeInspect && len(contentParts) > 1) {
+			encoded := make([]map[string]interface{}, 0, len(contentParts))
+			for _, p := range contentParts {
+				if p.isImage {
+					encoded = append(encoded, map[string]interface{}{
 						"type":      "image_url",
-						"image_url": map[string]string{"url": rawURL},
+						"image_url": map[string]string{"url": p.imageURL},
 					})
 				} else {
-					contentParts = append(contentParts, map[string]interface{}{
+					encoded = append(encoded, map[string]interface{}{
 						"type": "text",
-						"text": s,
+						"text": p.text,
 					})
 				}
 			}
-			contentBytes, _ := json.Marshal(contentParts)
+			contentBytes, _ := json.Marshal(encoded)
 			msg.Content = json.RawMessage(contentBytes)
-		} else if len(textParts) > 0 {
-			combined := strings.Join(textParts, "")
-			contentBytes, _ := json.Marshal(combined)
+		} else if len(contentParts) > 0 {
+			var sb strings.Builder
+			for _, p := range contentParts {
+				sb.WriteString(p.text)
+			}
+			contentBytes, _ := json.Marshal(sb.String())
 			msg.Content = json.RawMessage(contentBytes)
 		}
 
@@ -476,4 +634,101 @@ func responseToString(raw json.RawMessage) string {
 // isImageMimeType returns true for image/* MIME types.
 func isImageMimeType(mime string) bool {
 	return strings.HasPrefix(strings.ToLower(mime), "image/")
+}
+
+// mimeTypeParams returns any trimmed parameter section after ';' in a MIME type.
+func mimeTypeParams(mime string) string {
+	_, params, ok := strings.Cut(mime, ";")
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(params)
+}
+
+// isTextInlineMime reports whether mime names a text-bearing media type whose
+// base64 payload Gemini reads as text.
+func isTextInlineMime(mime string) bool {
+	mediaType, _, _ := strings.Cut(mime, ";")
+	mediaType = strings.ToLower(strings.TrimSpace(mediaType))
+	if strings.HasPrefix(mediaType, "text/") {
+		return true
+	}
+	if strings.HasSuffix(mediaType, "+json") || strings.HasSuffix(mediaType, "+xml") {
+		return true
+	}
+	switch mediaType {
+	case "application/json", "application/xml", "application/javascript",
+		"application/ecmascript", "application/yaml", "application/x-yaml",
+		"application/csv", "application/sql", "application/graphql",
+		"application/x-sh", "application/x-www-form-urlencoded":
+		return true
+	}
+	return false
+}
+
+// inlineDataInspectText extracts inspectable text from an inlineData part.
+// The second result reports whether the payload yielded printable UTF-8 text.
+func inlineDataInspectText(d *geminiInlineData) (string, bool) {
+	if d == nil {
+		return "", false
+	}
+	var pieces []string
+	if params := mimeTypeParams(d.MimeType); params != "" {
+		pieces = append(pieces, params)
+	}
+	printable := false
+	if d.Data != "" {
+		if decoded, ok := decodeBase64Flex(d.Data); ok {
+			if isPrintableUTF8(decoded) {
+				pieces = append(pieces, string(decoded))
+				printable = true
+			} else if isTextInlineMime(d.MimeType) && len(decoded) > 0 {
+				pieces = append(pieces, string(decoded))
+			}
+		} else if isPrintableUTF8([]byte(d.Data)) {
+			pieces = append(pieces, d.Data)
+			printable = true
+		}
+	}
+	return strings.Join(pieces, "\n"), printable
+}
+
+// decodeBase64Flex decodes standard or URL-safe base64, padded or unpadded,
+// ignoring MIME line breaks without removing inline spaces.
+func decodeBase64Flex(raw string) ([]byte, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return nil, false
+	}
+	if strings.ContainsAny(s, "\r\n") {
+		s = strings.NewReplacer("\r", "", "\n", "").Replace(s)
+	}
+	for _, enc := range []*base64.Encoding{
+		base64.StdEncoding,
+		base64.RawStdEncoding,
+		base64.URLEncoding,
+		base64.RawURLEncoding,
+	} {
+		if b, err := enc.DecodeString(s); err == nil {
+			return b, true
+		}
+	}
+	return nil, false
+}
+
+// isPrintableUTF8 reports whether b is non-empty valid UTF-8 with no control
+// characters other than tab, newline, and carriage return.
+func isPrintableUTF8(b []byte) bool {
+	if len(b) == 0 || !utf8.Valid(b) {
+		return false
+	}
+	for _, r := range string(b) {
+		if r == '\n' || r == '\r' || r == '\t' {
+			continue
+		}
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
 }
