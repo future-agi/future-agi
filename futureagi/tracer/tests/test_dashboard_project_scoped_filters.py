@@ -5,11 +5,21 @@ from __future__ import annotations
 import json
 import re
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from django.core.cache import cache
+from rest_framework.test import APIClient
 
+from accounts.models.organization import Organization
+from accounts.models.user import User
+from accounts.models.workspace import Workspace
 from conftest import _ch_test_native_client, _ch_test_owned_database
+from model_hub.models.ai_model import AIModel
+from tfc.constants.roles import OrganizationRoles
+from tfc.middleware.workspace_context import clear_workspace_context
+from tracer.models.project import Project
 from tracer.services.clickhouse.query_builders.dashboard import (
     DashboardQueryBuilder,
     InvalidMetricCombinationError,
@@ -809,3 +819,756 @@ def test_annotation_filtered_by_annotation_shares_project_ownership_rules(
         settings={"join_use_nulls": join_use_nulls},
     )
     assert [(str(project), value) for _, project, value in rows] == [(PROJECT_A, 1)]
+
+
+def _sign_in_workspace_client(user, workspace) -> APIClient:
+    clear_workspace_context()
+    client = APIClient()
+    response = client.post(
+        "/accounts/token/",
+        {"email": user.email, "password": "testpassword123"},
+        format="json",
+    )
+    assert response.status_code == 200, response.data
+    client.credentials(
+        HTTP_AUTHORIZATION=f"Bearer {response.data['access']}",
+        HTTP_X_WORKSPACE_ID=str(workspace.id),
+    )
+    return client
+
+
+def _create_observe_projects(user, workspace) -> tuple[Project, Project]:
+    project_a = Project.objects.create(
+        name="Scoped Dashboard Project A",
+        organization=user.organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
+    project_b = Project.objects.create(
+        name="Scoped Dashboard Project B",
+        organization=user.organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
+    return project_a, project_b
+
+
+def _series_total_values(response) -> list[float]:
+    assert response.status_code == 200, response.content
+    result = response.json()["result"]
+    assert result["query_complete"] is True
+    assert result["query_status"] == "complete"
+    assert result["query_exact"] is True
+    points = result["metrics"][0]["series"][0]["data"]
+    return [point["value"] for point in points if point["value"] is not None]
+
+
+def _http_query_body(
+    project_ids: list[str],
+    metric: dict,
+    *,
+    start: datetime,
+    filters: list[dict] | None = None,
+) -> dict:
+    return {
+        "project_ids": project_ids,
+        "granularity": "day",
+        "time_range": {
+            "custom_start": start.isoformat(),
+            "custom_end": (start + timedelta(hours=1)).isoformat(),
+        },
+        "metrics": [metric],
+        "filters": list(filters or []),
+        "breakdowns": [],
+    }
+
+
+class _RecordingDashboardAnalytics:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict]] = []
+
+    def execute_ch_query(
+        self,
+        query: str,
+        params: dict | None = None,
+        *,
+        timeout_ms: int | None = None,
+        settings: dict | None = None,
+    ) -> SimpleNamespace:
+        del timeout_ms, settings
+        if query.lstrip().upper().startswith("EXPLAIN"):
+            return SimpleNamespace(data=[{"rows": 1}], columns=["rows"])
+        bound = dict(params or {})
+        self.calls.append((query, bound))
+        start_value = bound.get("start_date")
+        if isinstance(start_value, str):
+            bucket = datetime.fromisoformat(start_value.replace("Z", "+00:00"))
+        elif isinstance(start_value, datetime):
+            bucket = start_value
+        else:
+            bucket = DAY_GAP1
+        bucket = bucket.replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=UTC)
+        return SimpleNamespace(
+            data=[{"time_bucket": bucket, "value": 1.0}],
+            columns=["time_bucket", "value"],
+        )
+
+
+class _LiveDashboardAnalytics:
+    def __init__(self, client, *, join_use_nulls: int = 0) -> None:
+        self._client = client
+        self.join_use_nulls = join_use_nulls
+
+    def execute_ch_query(
+        self,
+        query: str,
+        params: dict | None = None,
+        *,
+        timeout_ms: int | None = None,
+        settings: dict | None = None,
+    ) -> SimpleNamespace:
+        del timeout_ms, settings
+        bound = {
+            key: tuple(value) if isinstance(value, list) else value
+            for key, value in (params or {}).items()
+        }
+        exec_settings = (
+            None
+            if query.lstrip().upper().startswith("EXPLAIN")
+            else {"join_use_nulls": self.join_use_nulls}
+        )
+        rows, columns = self._client.execute(
+            query,
+            bound,
+            settings=exec_settings,
+            with_column_types=True,
+        )
+        names = [name for name, _col_type in columns]
+        return SimpleNamespace(
+            data=[dict(zip(names, row, strict=True)) for row in rows],
+            columns=names,
+        )
+
+
+def _seed_http_project_scope_tables(
+    client,
+    *,
+    org_id: str,
+    project_a: str,
+    project_b: str,
+) -> None:
+    client.execute(
+        f"CREATE TABLE spans ({_SPANS_DDL}) "
+        "ENGINE=ReplacingMergeTree(_version, is_deleted) "
+        "ORDER BY (project_id, observation_type, service_name, "
+        "toStartOfHour(start_time), trace_id, id)"
+    )
+    client.execute(_TRACES_DDL)
+    client.execute(_to_single_node_engine(CDC_USAGE_APICALLLOG))
+    client.execute(_to_single_node_engine(CDC_MODEL_HUB_SCORE))
+
+    gap1_ts = DAY_GAP1 + timedelta(minutes=5)
+    gap1_trace = str(uuid4())
+    client.execute(
+        "INSERT INTO traces (id, project_id, _version) VALUES",
+        [(gap1_trace, project_a, 1), (gap1_trace, project_b, 1)],
+    )
+    client.execute(
+        "INSERT INTO spans "
+        "(id, trace_id, project_id, start_time, status, latency_ms, "
+        "attrs_string, _version) VALUES",
+        [
+            (
+                "http-gap1-root-a",
+                gap1_trace,
+                project_a,
+                gap1_ts,
+                "ERROR",
+                500,
+                {"env": "prod"},
+                1,
+            ),
+            (
+                "http-gap1-root-b",
+                gap1_trace,
+                project_b,
+                gap1_ts,
+                "OK",
+                10,
+                {"env": "dev"},
+                1,
+            ),
+        ],
+    )
+    client.execute(
+        "INSERT INTO model_hub_score "
+        "(id, label_id, organization_id, trace_id, observation_span_id, "
+        "tracer_project_id, value, created_at, _peerdb_version) VALUES",
+        [
+            (
+                str(uuid4()),
+                LABEL_A,
+                org_id,
+                gap1_trace,
+                None,
+                project_a,
+                json.dumps({"value": 10}),
+                gap1_ts,
+                1,
+            ),
+            (
+                str(uuid4()),
+                LABEL_A,
+                org_id,
+                gap1_trace,
+                None,
+                project_b,
+                json.dumps({"value": 100}),
+                gap1_ts,
+                1,
+            ),
+            (
+                str(uuid4()),
+                LABEL_A,
+                org_id,
+                None,
+                "http-gap1-root-a",
+                project_a,
+                json.dumps({"value": 20}),
+                gap1_ts,
+                1,
+            ),
+            (
+                str(uuid4()),
+                LABEL_A,
+                org_id,
+                None,
+                "http-gap1-root-b",
+                project_b,
+                json.dumps({"value": 200}),
+                gap1_ts,
+                1,
+            ),
+        ],
+    )
+
+    gap2_ts = DAY_GAP2 + timedelta(minutes=5)
+    gap2_in_range = str(uuid4())
+    gap2_out_of_range = str(uuid4())
+    gap2_missing_span = str(uuid4())
+    gap2_shared_other_only = str(uuid4())
+    gap2_unstamped = str(uuid4())
+    client.execute(
+        "INSERT INTO traces (id, project_id, _version) VALUES",
+        [
+            (gap2_in_range, project_a, 1),
+            (gap2_out_of_range, project_a, 1),
+            (gap2_missing_span, project_a, 1),
+            (gap2_shared_other_only, project_a, 1),
+            (gap2_shared_other_only, project_b, 1),
+            (gap2_unstamped, project_a, 1),
+        ],
+    )
+    client.execute(
+        "INSERT INTO spans "
+        "(id, trace_id, project_id, start_time, latency_ms, attrs_number, "
+        "_version) VALUES",
+        [
+            (
+                "http-gap2-in",
+                gap2_in_range,
+                project_a,
+                gap2_ts,
+                50,
+                {"score_attr": 5.0},
+                1,
+            ),
+            (
+                "http-gap2-out",
+                gap2_out_of_range,
+                project_a,
+                gap2_ts,
+                250,
+                {"score_attr": 50.0},
+                1,
+            ),
+            (
+                "http-gap2-other-proj",
+                gap2_shared_other_only,
+                project_b,
+                gap2_ts,
+                50,
+                {"score_attr": 5.0},
+                1,
+            ),
+            (
+                "http-gap2-unstamped",
+                gap2_unstamped,
+                project_a,
+                gap2_ts,
+                50,
+                {"score_attr": 5.0},
+                1,
+            ),
+        ],
+    )
+    eval_payloads = [
+        (1, {"trace_id": gap2_in_range, "project_id": project_a}),
+        (2, {"trace_id": gap2_out_of_range, "project_id": project_a}),
+        (3, {"trace_id": gap2_missing_span, "project_id": project_a}),
+        (4, {"trace_id": gap2_shared_other_only, "project_id": project_a}),
+        (5, {"trace_id": gap2_unstamped}),
+        (6, {}),
+    ]
+    client.execute(
+        "INSERT INTO usage_apicalllog "
+        "(id, source_id, organization_id, status, created_at, config, "
+        "_peerdb_version) VALUES",
+        [
+            (
+                row_id,
+                TEMPLATE_MAIN,
+                org_id,
+                "success",
+                gap2_ts,
+                json.dumps(json.dumps({**payload, "output": {"output": 1}})),
+                1,
+            )
+            for row_id, payload in eval_payloads
+        ],
+    )
+
+    gap3_ts = DAY_GAP3 + timedelta(minutes=5)
+    gap3_shared = str(uuid4())
+    gap3_sole = str(uuid4())
+    client.execute(
+        "INSERT INTO traces (id, project_id, _version) VALUES",
+        [
+            (gap3_shared, project_a, 1),
+            (gap3_shared, project_b, 1),
+            (gap3_sole, project_a, 1),
+        ],
+    )
+    client.execute(
+        "INSERT INTO spans (id, trace_id, project_id, start_time, _version) VALUES",
+        [
+            ("http-gap3-span-a-shared", gap3_shared, project_a, gap3_ts, 1),
+            ("http-gap3-span-b-shared", gap3_shared, project_b, gap3_ts, 1),
+            ("http-gap3-span-a-sole", gap3_sole, project_a, gap3_ts, 1),
+        ],
+    )
+    gap3_scores = [
+        (LABEL_A, gap3_shared, None, project_a, {"value": 1}),
+        (LABEL_A, gap3_shared, None, project_b, {"value": 10}),
+        (LABEL_A, gap3_shared, None, None, {"value": 100}),
+        (LABEL_A, gap3_sole, None, None, {"value": 1000}),
+        (LABEL_A, None, "http-gap3-span-a-shared", project_b, {"value": 10000}),
+        (LABEL_B, gap3_shared, None, project_a, {"text": "match"}),
+        (LABEL_B, gap3_shared, None, None, {"text": "ambiguous"}),
+        (LABEL_B, gap3_sole, None, None, {"text": "sole"}),
+        (LABEL_B, None, "http-gap3-span-b-shared", project_a, {"text": "conflict"}),
+        (LABEL_B, None, "http-gap3-span-b-shared", project_b, {"text": "span_b"}),
+        (LABEL_C, gap3_shared, None, project_a, {"text": "only_a"}),
+    ]
+    client.execute(
+        "INSERT INTO model_hub_score "
+        "(id, label_id, organization_id, trace_id, observation_span_id, "
+        "tracer_project_id, value, created_at, _peerdb_version) VALUES",
+        [
+            (
+                str(uuid4()),
+                label_id,
+                org_id,
+                trace_id,
+                span_id,
+                stamp,
+                json.dumps(payload),
+                gap3_ts,
+                1,
+            )
+            for label_id, trace_id, span_id, stamp, payload in gap3_scores
+        ],
+    )
+
+
+@pytest.mark.api
+@pytest.mark.django_db
+def test_dashboard_widget_http_query_emits_project_scoped_trace_filters(
+    user, workspace, monkeypatch
+):
+    project_a, project_b = _create_observe_projects(user, workspace)
+    project_ids = [str(project_a.id), str(project_b.id)]
+
+    clear_workspace_context()
+    foreign_org = Organization.objects.create(name="Foreign Dashboard Org")
+    foreign_user = User.objects.create_user(
+        email=f"foreign-{uuid4().hex[:8]}@futureagi.com",
+        password="testpassword123",
+        name="Foreign User",
+        organization=foreign_org,
+        organization_role=OrganizationRoles.OWNER,
+    )
+    foreign_workspace = Workspace.no_workspace_objects.create(
+        name="Foreign Dashboard Workspace",
+        organization=foreign_org,
+        is_default=True,
+        is_active=True,
+        created_by=foreign_user,
+    )
+    foreign_project = Project.no_workspace_objects.create(
+        name="Foreign Dashboard Project",
+        organization=foreign_org,
+        workspace=foreign_workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
+
+    client = _sign_in_workspace_client(user, workspace)
+    analytics = _RecordingDashboardAnalytics()
+    monkeypatch.setattr("tracer.views.dashboard.is_clickhouse_enabled", lambda: True)
+    monkeypatch.setattr(
+        "tracer.views.dashboard.V2AnalyticsQueryService",
+        lambda *_args, **_kwargs: analytics,
+    )
+
+    cache.clear()
+    try:
+        dashboard_resp = client.post(
+            "/tracer/dashboard/",
+            {"name": "Project Scoped Dashboard", "description": "HTTP scope checks"},
+            format="json",
+        )
+        assert dashboard_resp.status_code == 200, dashboard_resp.content
+        dashboard_id = dashboard_resp.json()["result"]["id"]
+
+        annotation_metric = {
+            "id": LABEL_A,
+            "name": "quality",
+            "type": "annotation_metric",
+            "label_id": LABEL_A,
+            "output_type": "numeric",
+            "aggregation": "sum",
+        }
+        widget_resp = client.post(
+            f"/tracer/dashboard/{dashboard_id}/widgets/",
+            {
+                "name": "Scoped Annotation Widget",
+                "position": 0,
+                "width": 6,
+                "height": 4,
+                "query_config": _http_query_body(
+                    project_ids,
+                    annotation_metric,
+                    start=DAY_GAP1,
+                    filters=[
+                        {
+                            "column_id": "status",
+                            "filter_config": {
+                                "col_type": "SYSTEM_METRIC",
+                                "filter_type": "text",
+                                "filter_op": "equals",
+                                "filter_value": "ERROR",
+                            },
+                        }
+                    ],
+                ),
+                "chart_config": {"chart_type": "line"},
+            },
+            format="json",
+        )
+        assert widget_resp.status_code == 200, widget_resp.content
+        widget_id = widget_resp.json()["result"]["id"]
+
+        # Saved widget query: annotation metric + root-span status filter.
+        saved_resp = client.post(
+            f"/tracer/dashboard/{dashboard_id}/widgets/{widget_id}/query/",
+            {},
+            format="json",
+        )
+        assert _series_total_values(saved_resp) == [1.0]
+        assert len(analytics.calls) == 1
+        sql_gap1, params_gap1 = analytics.calls[0]
+        compact_gap1 = _compact(sql_gap1)
+        project_expr, subject_expr = _annotation_subject_exprs("v2-latest")
+        assert set(params_gap1["project_ids"]) == set(project_ids)
+        assert str(user.organization_id) in params_gap1.values()
+        assert (
+            f"({project_expr}, {subject_expr}) IN ( "
+            "SELECT DISTINCT s.project_id, s.trace_id FROM"
+        ) in compact_gap1
+        assert "SELECT DISTINCT s.trace_id FROM" not in compact_gap1
+
+        # Ad-hoc query: eval metric + not_between latency range filter.
+        eval_resp = client.post(
+            "/tracer/dashboard/query/",
+            _http_query_body(
+                project_ids,
+                {
+                    "id": "eval-range",
+                    "name": TEMPLATE_MAIN,
+                    "type": "eval_metric",
+                    "config_id": TEMPLATE_MAIN,
+                    "output_type": "SCORE",
+                    "aggregation": "count",
+                },
+                start=DAY_GAP2,
+                filters=[
+                    {
+                        "column_id": "latency",
+                        "filter_config": {
+                            "col_type": "SYSTEM_METRIC",
+                            "filter_type": "number",
+                            "filter_op": "not_between",
+                            "filter_value": [10, 100],
+                        },
+                    }
+                ],
+            ),
+            format="json",
+        )
+        assert _series_total_values(eval_resp) == [1.0]
+        assert len(analytics.calls) == 2
+        sql_gap2, params_gap2 = analytics.calls[1]
+        compact_gap2 = _compact(sql_gap2)
+        assert (
+            "s.latency_ms NOT BETWEEN %(_evf_0_lo)s AND %(_evf_0_hi)s" in compact_gap2
+        )
+        assert "ifNull(s.span_matched, 0) = 1" in compact_gap2
+        assert (params_gap2["_evf_0_lo"], params_gap2["_evf_0_hi"]) == (10, 100)
+
+        # Ad-hoc query: annotation metric + annotation filter on shared trace.
+        ann_resp = client.post(
+            "/tracer/dashboard/query/",
+            _http_query_body(
+                project_ids,
+                annotation_metric,
+                start=DAY_GAP3,
+                filters=[
+                    {
+                        "column_id": LABEL_B,
+                        "output_type": "text",
+                        "source": "both",
+                        "filter_config": {
+                            "col_type": "ANNOTATION",
+                            "filter_type": "text",
+                            "filter_op": "equals",
+                            "filter_value": "match",
+                        },
+                    }
+                ],
+            ),
+            format="json",
+        )
+        assert _series_total_values(ann_resp) == [1.0]
+        assert len(analytics.calls) == 3
+        sql_gap3, _ = analytics.calls[2]
+        compact_gap3 = _compact(sql_gap3)
+        assert (
+            f"({project_expr}, {subject_expr}) IN ( "
+            "WITH annotation_ann_metric_candidates_0 AS"
+        ) in compact_gap3
+        assert (
+            "annotation_ann_metric_filter_0.tracer_project_id AS tracer_project_id"
+            in compact_gap3
+        )
+        assert (
+            "SELECT DISTINCT annotation_membership.project_id, "
+            "annotation_membership.trace_id"
+        ) in compact_gap3
+
+        # Out-of-workspace project fails before issuing any ClickHouse query.
+        foreign_resp = client.post(
+            "/tracer/dashboard/query/",
+            _http_query_body(
+                [str(project_a.id), str(foreign_project.id)],
+                annotation_metric,
+                start=DAY_GAP1,
+            ),
+            format="json",
+        )
+        assert foreign_resp.status_code == 400
+        assert len(analytics.calls) == 3
+    finally:
+        cache.clear()
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_dashboard_widget_http_query_returns_scoped_values_from_clickhouse(
+    user, workspace, monkeypatch
+):
+    project_a, project_b = _create_observe_projects(user, workspace)
+    project_ids = [str(project_a.id), str(project_b.id)]
+    client = _sign_in_workspace_client(user, workspace)
+
+    with (
+        _ch_test_owned_database("test_dashboard_http_scope_") as db,
+        _ch_test_native_client(database=db) as ch_client,
+    ):
+        _seed_http_project_scope_tables(
+            ch_client,
+            org_id=str(user.organization_id),
+            project_a=str(project_a.id),
+            project_b=str(project_b.id),
+        )
+        live_analytics = _LiveDashboardAnalytics(ch_client)
+        monkeypatch.setattr(
+            "tracer.views.dashboard.is_clickhouse_enabled",
+            lambda: True,
+        )
+        monkeypatch.setattr(
+            "tracer.views.dashboard.V2AnalyticsQueryService",
+            lambda *_args, **_kwargs: live_analytics,
+        )
+
+        dashboard_resp = client.post(
+            "/tracer/dashboard/",
+            {"name": "Live Scoped Dashboard", "description": "Live CH HTTP checks"},
+            format="json",
+        )
+        assert dashboard_resp.status_code == 200, dashboard_resp.content
+        dashboard_id = dashboard_resp.json()["result"]["id"]
+
+        annotation_metric = {
+            "id": LABEL_A,
+            "name": "quality",
+            "type": "annotation_metric",
+            "label_id": LABEL_A,
+            "output_type": "numeric",
+            "aggregation": "sum",
+        }
+        widget_resp = client.post(
+            f"/tracer/dashboard/{dashboard_id}/widgets/",
+            {
+                "name": "Live Scoped Annotation Widget",
+                "position": 0,
+                "width": 6,
+                "height": 4,
+                "query_config": _http_query_body(
+                    project_ids,
+                    annotation_metric,
+                    start=DAY_GAP1,
+                    filters=[
+                        {
+                            "column_id": "status",
+                            "filter_config": {
+                                "col_type": "SYSTEM_METRIC",
+                                "filter_type": "text",
+                                "filter_op": "equals",
+                                "filter_value": "ERROR",
+                            },
+                        }
+                    ],
+                ),
+                "chart_config": {"chart_type": "line"},
+            },
+            format="json",
+        )
+        assert widget_resp.status_code == 200, widget_resp.content
+        widget_id = widget_resp.json()["result"]["id"]
+
+        eval_metric = {
+            "id": "eval-range",
+            "name": TEMPLATE_MAIN,
+            "type": "eval_metric",
+            "config_id": TEMPLATE_MAIN,
+            "output_type": "SCORE",
+            "aggregation": "count",
+        }
+
+        try:
+            for join_use_nulls in (0, 1):
+                cache.clear()
+                live_analytics.join_use_nulls = join_use_nulls
+
+                # Gap 1: saved widget status=ERROR admits only project_a (10 + 20).
+                error_resp = client.post(
+                    f"/tracer/dashboard/{dashboard_id}/widgets/{widget_id}/query/",
+                    {},
+                    format="json",
+                )
+                assert _series_total_values(error_resp) == [pytest.approx(30.0)]
+
+                # Gap 1: ad-hoc status=OK admits only project_b (100 + 200).
+                ok_resp = client.post(
+                    "/tracer/dashboard/query/",
+                    _http_query_body(
+                        project_ids,
+                        annotation_metric,
+                        start=DAY_GAP1,
+                        filters=[
+                            {
+                                "column_id": "status",
+                                "filter_config": {
+                                    "col_type": "SYSTEM_METRIC",
+                                    "filter_type": "text",
+                                    "filter_op": "equals",
+                                    "filter_value": "OK",
+                                },
+                            }
+                        ],
+                    ),
+                    format="json",
+                )
+                assert _series_total_values(ok_resp) == [pytest.approx(300.0)]
+
+                # Gap 2: eval latency not_between [10, 100] excludes unmatched rows.
+                eval_resp = client.post(
+                    "/tracer/dashboard/query/",
+                    _http_query_body(
+                        project_ids,
+                        eval_metric,
+                        start=DAY_GAP2,
+                        filters=[
+                            {
+                                "column_id": "latency",
+                                "filter_config": {
+                                    "col_type": "SYSTEM_METRIC",
+                                    "filter_type": "number",
+                                    "filter_op": "not_between",
+                                    "filter_value": [10, 100],
+                                },
+                            }
+                        ],
+                    ),
+                    format="json",
+                )
+                assert _series_total_values(eval_resp) == [1]
+
+                # Gap 3: annotation filtered by annotation enforces project ownership.
+                for label_id, filter_op, filter_value, expected in (
+                    (LABEL_B, "equals", "match", [pytest.approx(1.0)]),
+                    (LABEL_B, "equals", "ambiguous", []),
+                    (LABEL_B, "equals", "conflict", []),
+                    (LABEL_C, "is_not_null", None, [pytest.approx(1.0)]),
+                    (LABEL_C, "is_null", None, [pytest.approx(1010.0)]),
+                ):
+                    filter_config: dict[str, object] = {
+                        "col_type": "ANNOTATION",
+                        "filter_type": "text",
+                        "filter_op": filter_op,
+                    }
+                    if filter_value is not None:
+                        filter_config["filter_value"] = filter_value
+                    ann_resp = client.post(
+                        "/tracer/dashboard/query/",
+                        _http_query_body(
+                            project_ids,
+                            annotation_metric,
+                            start=DAY_GAP3,
+                            filters=[
+                                {
+                                    "column_id": label_id,
+                                    "output_type": "text",
+                                    "source": "both",
+                                    "filter_config": filter_config,
+                                }
+                            ],
+                        ),
+                        format="json",
+                    )
+                    assert _series_total_values(ann_resp) == expected
+        finally:
+            cache.clear()
