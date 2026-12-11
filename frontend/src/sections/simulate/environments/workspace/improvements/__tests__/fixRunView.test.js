@@ -10,9 +10,12 @@ import {
   endingBroke,
   endingLabel,
   endingSentence,
+  checkRunHref,
   endingSpent,
   fixName,
   formatCredits,
+  formatWaitTime,
+  ranVariations,
   headline,
   heldBackCountOf,
   heldToRows,
@@ -26,6 +29,7 @@ import {
   noSafeNumbers,
   originOf,
   outcomeLabel,
+  queueBanner,
   rejectionChecks,
   shipLabel,
   STATE_LABEL,
@@ -171,6 +175,17 @@ describe("headline", () => {
     expect(ending("out_of_budget")).toMatch(
       /Run a new epoch with a larger budget\.$/,
     );
+    expect(ending("out_of_time")).toMatch(
+      /Run a new epoch with a longer time limit\.$/,
+    );
+    expect(
+      headline({
+        ...byId("fix-failed"),
+        state: "out_of_time",
+        continuable: true,
+        report: { summary: "engine text" },
+      }),
+    ).toMatch(/Extend the time limit to continue this epoch/);
     expect(ending("failed", { code: "fix_deadline", message: "x" })).toMatch(
       /ran out of its time limit .* Run a new epoch with a longer time limit\.$/,
     );
@@ -227,6 +242,7 @@ describe("headline", () => {
     for (const state of [
       "not_reproduced",
       "out_of_budget",
+      "out_of_time",
       "stopped",
       "too_few_cases",
       "failed",
@@ -234,6 +250,67 @@ describe("headline", () => {
       expect(
         ending(state, { code: "fix_engine_failed", message: "x" }),
       ).not.toMatch(/engine text/);
+    }
+    expect(headline({ ...byId("fix-failed"), state: "too_few_cases" })).toBe(
+      "The run had too few failing scenarios to fix. Pick more failing scenarios, or let the epoch write variations of them.",
+    );
+    const zeroVarMsg =
+      "The run had 6 failing cases. The builder wrote no usable variations of them, and an epoch needs 12.";
+    const tooFewMessage =
+      "The run had 6 failing cases. The builder wrote 18 variations of them, and 3 failed on the current version: 9 failing cases, and an epoch needs 12.";
+    expect(
+      headline({
+        ...byId("fix-failed"),
+        state: "too_few_cases",
+        failure: { code: "fix_variations_none", message: zeroVarMsg },
+      }),
+    ).toBe(zeroVarMsg);
+    expect(
+      headline({
+        ...byId("fix-failed"),
+        state: "too_few_cases",
+        failure: { code: "fix_targets_too_few", message: tooFewMessage },
+        check_runs: [{ label: "variations", state: "completed" }],
+      }),
+    ).toBe(tooFewMessage);
+    for (const marker of [
+      { failure: { code: "fix_variations_none", message: "" } },
+      { check_runs: [{ label: "variations", state: "completed" }] },
+      {
+        request: {
+          ...byId("fix-failed").request,
+          variation_parents: { v1: "a" },
+        },
+      },
+      {
+        failure: {
+          code: "fix_targets_too_few",
+          message: "wrote 0 variations of them",
+        },
+      },
+      {
+        failure: {
+          code: "fix_targets_too_few",
+          message: "wrote 1 variation of them",
+        },
+      },
+      {
+        failure: {
+          code: "fix_targets_too_few",
+          message: "wrote no usable variations of them",
+        },
+      },
+    ]) {
+      const fixWithVariations = {
+        ...byId("fix-failed"),
+        failure: null,
+        ...marker,
+        state: "too_few_cases",
+      };
+      expect(ranVariations(fixWithVariations)).toBe(true);
+      expect(headline(fixWithVariations)).not.toMatch(
+        /let the epoch write variations/,
+      );
     }
   });
 
@@ -789,10 +866,92 @@ describe("step rows", () => {
     expect(settled[0].lines).toEqual([
       "Kept 2 variations the current version failed: 6 failing cases",
     ]);
+
+    const writingRows = stepRows({
+      ...pending,
+      variations_progress: {
+        phase: "writing",
+        target_count: 18,
+        submitted_count: 7,
+        written_count: 0,
+        checked_count: 0,
+        check_total: 0,
+        elapsed_seconds: 185,
+      },
+    });
+    expect(writingRows[0].lines).toEqual([
+      "Writing variations · 7 of 18 drafted",
+      "3 min elapsed",
+    ]);
+    const writingEarly = stepRows({
+      ...pending,
+      variations_progress: {
+        phase: "writing",
+        target_count: 18,
+        submitted_count: 0,
+        written_count: 0,
+        checked_count: 0,
+        check_total: 0,
+        elapsed_seconds: 25,
+      },
+    });
+    expect(writingEarly[0].lines).toEqual([
+      "Writing variations · 0 of 18 drafted",
+      "under 1 min elapsed",
+    ]);
+    const writingRetried = stepRows({
+      ...pending,
+      variations_progress: {
+        phase: "writing",
+        target_count: 18,
+        submitted_count: 19,
+        written_count: 0,
+        checked_count: 0,
+        check_total: 0,
+        elapsed_seconds: 240,
+      },
+    });
+    expect(writingRetried[0].lines).toEqual([
+      "Writing variations · 18 of 18 drafted",
+      "4 min elapsed",
+    ]);
+
+    const checkingRows = stepRows({
+      ...pending,
+      agent: { ...fix.agent, version_number: 4 },
+      variations_progress: {
+        phase: "checking",
+        target_count: 18,
+        submitted_count: 0,
+        written_count: 16,
+        checked_count: 9,
+        check_total: 22,
+        elapsed_seconds: 300,
+      },
+    });
+    expect(checkingRows[0].lines).toEqual([
+      "Checking 9 of 22 scenarios on v4",
+      "Wrote 16 variations · 5 min elapsed",
+    ]);
+    expect(
+      checkRunHref(
+        {
+          environment_id: "env-1",
+          check_runs: [
+            { label: "variations", run_id: "rt-v", test_execution_id: "te-v" },
+          ],
+        },
+        "variations",
+      ),
+    ).toBe("/dashboard/simulate/environments/env-1/runs/rt-v/te-v");
+    expect(
+      checkRunHref({ environment_id: "env-1", check_runs: [] }, "variations"),
+    ).toBeNull();
   });
 
   it("names the ending of a fix with too few failing cases", () => {
     expect(STATE_LABEL.too_few_cases).toBe("Too few failing scenarios");
+    expect(STATE_LABEL.out_of_time).toBe("Stopped at time limit");
   });
 
   it("marks every step done once the fix is done", () => {
@@ -1219,6 +1378,50 @@ describe("verify-change candidate grouping and verdict cards", () => {
       request: { ...base.request, held_back_scenario_keys: [] },
     };
     expect(heldBackCountOf(fix)).toBe(0);
+  });
+});
+
+describe("queue banner helpers", () => {
+  it("formats estimated wait times", () => {
+    expect(formatWaitTime(null)).toBeNull();
+    expect(formatWaitTime(-1)).toBeNull();
+    expect(formatWaitTime(30)).toBe("Est. <1 min wait");
+    expect(formatWaitTime(900)).toBe("Est. ~15 min wait");
+  });
+
+  it("builds queueBanner for queued runs and returns null otherwise", () => {
+    expect(queueBanner(byId("fix-search"))).toBeNull();
+    expect(
+      queueBanner({
+        ...byId("fix-queued"),
+        queue: {
+          position: 1,
+          ahead: 0,
+          reason: "platform_capacity",
+          estimated_wait_seconds: 900,
+        },
+      }),
+    ).toEqual({
+      headline: "Next in line",
+      subline:
+        "Waiting for platform capacity. Your epoch starts automatically when a slot opens.",
+      wait: "Est. ~15 min wait",
+    });
+    expect(
+      queueBanner({
+        ...byId("fix-queued"),
+        queue: {
+          position: 3,
+          ahead: 2,
+          reason: "org_limit",
+          estimated_wait_seconds: null,
+        },
+      }),
+    ).toEqual({
+      headline: "Queued · #3 in line",
+      subline: "Waiting for one of your running epochs to finish.",
+      wait: null,
+    });
   });
 });
 

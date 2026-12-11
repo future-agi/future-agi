@@ -5,6 +5,7 @@ import uuid
 from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
@@ -19,14 +20,22 @@ from simulate.models import AgentFixRun, HostedHarnessJob
 from simulate.pydantic_schemas.agent_fix import FixRequest, Surface
 from simulate.selectors.agent_fix import is_retryable
 from simulate.services import agent_fix_sandbox
+from simulate.services.agent_fix_runs import (
+    close_fix_run,
+    continue_fix_run,
+    request_stop,
+)
 from simulate.services.agent_fix_sandbox import (
     CAPABILITY_PATH,
     LEASE_SECONDS,
+    claim,
     launch,
     observe,
+    promote_queued_fix_runs,
     release,
     rotate_credentials,
 )
+from simulate.services.agent_fix_variations import advance as advance_variations
 from simulate.services.hosted_harness import (
     HostedHarnessError,
     create_hosted_job,
@@ -37,7 +46,7 @@ from simulate.services.hosted_sandbox import (
     SandboxProviderConfigurationError,
     SandboxProviderError,
 )
-from simulate.temporal.types.agent_fix import Observation
+from simulate.temporal.types.agent_fix import Observation, VariationsStep
 from simulate.tests.e2b_commands import E2BBackedSandbox
 from simulate.tests.test_harness_versioning_backfill import _agent_version, _definition
 from simulate.tests.test_hosted_harness_gateway import _payload
@@ -133,6 +142,7 @@ def platform(settings, monkeypatch):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("AGENTCC_BASE_URL", "https://gateway.example.test/")
     monkeypatch.setenv("AGENTCC_HARNESS_API_KEY", MODEL_KEY)
+    monkeypatch.setattr(agent_fix_sandbox, "signal_agent_fix_admitted", MagicMock())
 
 
 @pytest.fixture
@@ -436,6 +446,7 @@ def test_launch_past_the_deadline_closes_the_run(fix_run, provider):
 
     fix_run.refresh_from_db()
     assert launched.observation == Observation.ENDED
+    assert fix_run.state == AgentFixRun.State.OUT_OF_TIME
     assert fix_run.failure["code"] == "fix_deadline"
     assert provider.specs == []
 
@@ -461,13 +472,13 @@ def test_organizations_share_a_transaction_lock_while_counting_slots(
             return set(cursor.fetchall())
 
     observed = []
-    has_room = agent_fix_sandbox._has_room
+    promote = agent_fix_sandbox._promote_queued_locked
 
-    def observe_lock(candidate):
+    def observe_lock(*args, **kwargs):
         observed.append(held_locks())
-        return has_room(candidate)
+        return promote(*args, **kwargs)
 
-    monkeypatch.setattr(agent_fix_sandbox, "_has_room", observe_lock)
+    monkeypatch.setattr(agent_fix_sandbox, "_promote_queued_locked", observe_lock)
     assert agent_fix_sandbox.claim(str(first.pk)) is None
     assert not held_locks()  # The admission lock does not outlive the claim.
     assert agent_fix_sandbox.claim(str(second.pk)) == Observation.WAITING
@@ -645,7 +656,7 @@ def test_an_engine_silent_past_the_report_timeout_is_gone(fix_run, provider):
     assert observe(str(fix_run.id), launched.command_id) == Observation.ENGINE_GONE
 
 
-def test_the_deadline_closes_the_run_as_failed(fix_run, provider):
+def test_the_deadline_closes_the_run_as_out_of_time(fix_run, provider):
     launched = launch(str(fix_run.id))
     AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(
         started_at=timezone.now() - timedelta(minutes=61)
@@ -653,7 +664,7 @@ def test_the_deadline_closes_the_run_as_failed(fix_run, provider):
 
     assert observe(str(fix_run.id), launched.command_id) == Observation.ENDED
     fix_run.refresh_from_db()
-    assert fix_run.state == AgentFixRun.State.FAILED
+    assert fix_run.state == AgentFixRun.State.OUT_OF_TIME
     assert fix_run.failure["code"] == "fix_deadline"
     assert fix_run.token_hash == ""
 
@@ -756,6 +767,330 @@ def test_an_engine_that_stopped_without_an_error_keeps_the_plain_message(
     assert fix_run.failure["message"] == (
         "the engine stopped 2 times before it finished"
     )
+
+
+def test_stale_segment_watch_release_claim_and_close_are_ignored_after_continue(
+    fix_run, provider, monkeypatch
+):
+    """Segment 0's workflow waking after continue_fix_run bumped resume_segment to 1
+    must no-op across observe, claim, launch, variations, release, and close without
+    raising on heartbeat_at=None or deleting segment 1's sandbox."""
+    first_launch = launch(str(fix_run.id), segment=0)
+    assert first_launch.observation == Observation.RUNNING
+    assert "sandbox-1" in provider.live
+
+    close_fix_run(fix_run.id, AgentFixRun.State.OUT_OF_BUDGET)
+    # Give fix_run a non-deleted source_run so is_continuable() returns True.
+    AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(
+        source_run=fix_run.environment
+    )
+    fix_run.refresh_from_db()
+    assert fix_run.sandbox_ref == "sandbox-1"
+
+    monkeypatch.setattr(
+        "simulate.services.agent_fix_runs.require_agent_fix_usage", lambda _org: None
+    )
+    monkeypatch.setattr(
+        "simulate.services.agent_fix_runs.launch_blocker",
+        lambda *_args, **_kwargs: None,
+    )
+    monkeypatch.setattr(
+        "simulate.services.agent_fix_runs.require_tree_within_limits",
+        lambda *_args, **_kwargs: None,
+    )
+    monkeypatch.setattr(
+        "simulate.services.agent_fix_runs.start_agent_fix_workflow",
+        lambda *_args, **_kwargs: "wf-s1",
+    )
+
+    resumed = continue_fix_run(fix_run, budget_credits=2500, user=fix_run.created_by)
+    assert resumed.state == AgentFixRun.State.QUEUED
+    assert resumed.heartbeat_at is None
+    assert resumed.sandbox_ref == "sandbox-1"
+    assert resumed.engine_notes["resume_segment"] == 1
+
+    # Segment 0 wakes before segment 1 claims: heartbeat_at is None, must NOT fail the run!
+    assert (
+        observe(str(resumed.id), first_launch.command_id, segment=0)
+        == Observation.ENDED
+    )
+    assert claim(str(resumed.id), segment=0) == Observation.ENDED
+    assert launch(str(resumed.id), segment=0) == agent_fix_sandbox.AgentFixLaunch(
+        observation=Observation.ENDED
+    )
+    assert advance_variations(str(resumed.id), segment=0) == VariationsStep.ENDED
+    close_fix_run(
+        resumed.id,
+        AgentFixRun.State.FAILED,
+        failure={"code": "stale", "message": "stale"},
+        expected_segment=0,
+    )
+    release(str(resumed.id), segment=0)
+
+    resumed.refresh_from_db()
+    assert resumed.state == AgentFixRun.State.QUEUED
+    assert resumed.failure is None
+    assert resumed.sandbox_ref == "sandbox-1"
+    assert "sandbox-1" in provider.live
+    assert provider.deleted == []
+
+    # Segment 1 launches: cleanly deletes prior sandbox-1 and starts sandbox-2.
+    second_launch = launch(str(resumed.id), segment=1)
+    assert second_launch.observation == Observation.RUNNING
+    resumed.refresh_from_db()
+    assert resumed.state == AgentFixRun.State.RUNNING
+    assert resumed.sandbox_ref == "sandbox-2"
+    assert provider.deleted == ["sandbox-1"]
+    assert "sandbox-2" in provider.live
+
+    # Late segment-0 watch & release must NOT touch segment 1's live sandbox-2.
+    assert (
+        observe(str(resumed.id), first_launch.command_id, segment=0)
+        == Observation.ENDED
+    )
+    release(str(resumed.id), segment=0)
+    resumed.refresh_from_db()
+    assert resumed.state == AgentFixRun.State.RUNNING
+    assert resumed.sandbox_ref == "sandbox-2"
+    assert provider.deleted == ["sandbox-1"]
+    assert "sandbox-2" in provider.live
+
+
+@pytest.mark.django_db(transaction=True)
+def test_promote_queued_preserves_started_at_and_signals_resumed_segment(
+    user, workspace, settings, monkeypatch
+):
+    settings.AGENT_FIX_MAX_RUNNING = 2
+    settings.AGENT_FIX_MAX_RUNNING_PER_ORG = 2
+    resumed = _new_fix(user, workspace)
+    original_started = timezone.now() - timedelta(hours=3)
+    AgentFixRun.no_workspace_objects.filter(id=resumed.id).update(
+        state=AgentFixRun.State.QUEUED,
+        started_at=original_started,
+        engine_notes={
+            "resume_segment": 1,
+            "segment_max_minutes": 30,
+            "queued_at": timezone.now().isoformat(),
+        },
+    )
+
+    signaled: list[tuple[str, int]] = []
+    monkeypatch.setattr(
+        agent_fix_sandbox,
+        "signal_agent_fix_admitted",
+        lambda run_id, *, segment=0: signaled.append((run_id, segment)),
+    )
+
+    promoted = promote_queued_fix_runs()
+
+    assert promoted == [resumed.id]
+    assert signaled == [(str(resumed.id), 1)]
+    resumed.refresh_from_db()
+    assert resumed.state == AgentFixRun.State.RUNNING
+    assert resumed.started_at == original_started
+    assert "segment_started_at" in (resumed.engine_notes or {})
+
+
+def test_queued_fix_never_times_out_when_max_queued_seconds_is_zero(
+    fix_run, provider, user, workspace, settings
+):
+    settings.AGENT_FIX_MAX_RUNNING = 1
+    settings.AGENT_FIX_MAX_QUEUED_SECONDS = 0
+    _running(_new_fix(user, workspace))
+    _queued_for(fix_run, minutes=10 * 60)
+
+    launched = launch(str(fix_run.id))
+
+    fix_run.refresh_from_db()
+    assert launched.observation == Observation.WAITING
+    assert fix_run.state == AgentFixRun.State.QUEUED
+    assert provider.specs == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_fair_share_admission_picks_least_running_org_first_and_fifo_within_org(
+    user, workspace, settings, monkeypatch
+):
+    org_b = Organization.objects.create(name="Org B")
+    org_c = Organization.objects.create(name="Org C")
+    settings.AGENT_FIX_MAX_RUNNING = 5
+    settings.AGENT_FIX_MAX_RUNNING_PER_ORG = 5
+
+    # Org A: 2 running + 2 queued; Org B: 0 running + 2 queued; Org C: 1 running + 1 queued.
+    _running(_new_fix(user, workspace))
+    _running(_new_fix(user, workspace))
+    c_run = _new_fix(user, workspace)
+    AgentFixRun.no_workspace_objects.filter(id=c_run.id).update(organization=org_c)
+    _running(c_run)
+
+    base = timezone.now() - timedelta(minutes=20)
+    a1 = _new_fix(user, workspace)
+    a2 = _new_fix(user, workspace)
+    b1 = _new_fix(user, workspace)
+    b2 = _new_fix(user, workspace)
+    c1 = _new_fix(user, workspace)
+    AgentFixRun.no_workspace_objects.filter(id__in=[b1.id, b2.id]).update(
+        organization=org_b
+    )
+    AgentFixRun.no_workspace_objects.filter(id=c1.id).update(organization=org_c)
+
+    for offset, row in enumerate([a1, a2, c1, b1, b2]):
+        AgentFixRun.no_workspace_objects.filter(id=row.id).update(
+            created_at=base + timedelta(seconds=offset)
+        )
+
+    signaled = []
+    monkeypatch.setattr(
+        agent_fix_sandbox,
+        "signal_agent_fix_admitted",
+        lambda run_id: signaled.append(run_id),
+    )
+
+    # Free slots = 5 - 3 = 2:
+    # Slot 1 must pick Org B (running=0) -> b1 (despite a1, c1 being older!).
+    # Slot 2 compares Org B (running=1, b2 offset 4) vs Org C (running=1, c1 offset 2) -> c1!
+    promoted = promote_queued_fix_runs()
+
+    assert set(promoted) == {b1.id, c1.id}
+    assert set(signaled) == {str(b1.id), str(c1.id)}
+    for run in (b1, c1):
+        run.refresh_from_db()
+        assert run.state == AgentFixRun.State.RUNNING
+    for run in (a1, a2, b2):
+        run.refresh_from_db()
+        assert run.state == AgentFixRun.State.QUEUED
+
+
+def test_verify_change_and_recheck_runs_do_not_consume_engine_slots(
+    fix_run, provider, user, workspace, settings
+):
+    settings.AGENT_FIX_MAX_RUNNING = 1
+    settings.AGENT_FIX_MAX_RUNNING_PER_ORG = 1
+
+    verify_run = _new_fix(user, workspace)
+    recheck_run = _new_fix(user, workspace)
+    AgentFixRun.no_workspace_objects.filter(id=verify_run.id).update(
+        state=AgentFixRun.State.RUNNING,
+        started_at=timezone.now(),
+        request={
+            **verify_run.request,
+            "verify_change": {
+                "candidate_agent_version_id": str(uuid.uuid4()),
+                "number": 1,
+            },
+        },
+    )
+    AgentFixRun.no_workspace_objects.filter(id=recheck_run.id).update(
+        state=AgentFixRun.State.RUNNING,
+        started_at=timezone.now(),
+        request={
+            **recheck_run.request,
+            "recheck": {"source_fix_run_id": str(uuid.uuid4())},
+        },
+    )
+
+    assert launch(str(fix_run.id)).observation == Observation.RUNNING
+
+
+@pytest.mark.django_db(transaction=True)
+def test_close_fix_run_promotes_queued_run_and_is_fail_open_on_signal_error(
+    user, workspace, settings, monkeypatch
+):
+    settings.AGENT_FIX_MAX_RUNNING = 1
+    r1 = _new_fix(user, workspace)
+    _running(r1)
+    q1 = _new_fix(user, workspace)
+
+    def boom(_fix_run_id):
+        raise RuntimeError("temporal unavailable")
+
+    monkeypatch.setattr(agent_fix_sandbox, "signal_agent_fix_admitted", boom)
+
+    with capture_logs() as logs:
+        close_fix_run(r1.id, AgentFixRun.State.READY)
+
+    q1.refresh_from_db()
+    assert q1.state == AgentFixRun.State.RUNNING
+    assert q1.started_at is not None
+    assert any(
+        log["event"] == "agent_fix_admit_signal_failed" and log["fix_run"] == str(q1.id)
+        for log in logs
+    )
+
+
+def test_claim_running_fast_path_skips_advisory_lock(
+    fix_run, provider, settings, monkeypatch
+):
+    _running(fix_run, sandbox_attempt=1)
+    called = []
+    monkeypatch.setattr(
+        agent_fix_sandbox,
+        "_acquire_admission_lock",
+        lambda: called.append(True),
+    )
+
+    assert agent_fix_sandbox.claim(str(fix_run.id)) is None
+    assert called == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_stop_wins_over_promotion(user, workspace, settings):
+    settings.AGENT_FIX_MAX_RUNNING = 2
+    q1 = _new_fix(user, workspace)
+    with patch("simulate.services.agent_fix_runs.cancel_agent_fix_workflow"):
+        request_stop(q1)
+
+    promoted = promote_queued_fix_runs()
+
+    q1.refresh_from_db()
+    assert promoted == []
+    assert q1.state == AgentFixRun.State.STOPPING
+
+
+def test_signal_agent_fix_admitted_handles_not_found_and_signals_admit():
+    import asyncio
+
+    from temporalio.service import RPCError, RPCStatusCode
+
+    from simulate.temporal.client import _signal_agent_fix_admitted_async
+
+    handle = MagicMock()
+    handle.signal = AsyncMock()
+    client = MagicMock()
+    client.get_workflow_handle.return_value = handle
+
+    async def run():
+        with patch(
+            "tfc.temporal.common.client.get_client", AsyncMock(return_value=client)
+        ):
+            await _signal_agent_fix_admitted_async("run-123")
+            handle.signal.assert_awaited_once_with("admit")
+
+            handle.signal = AsyncMock(
+                side_effect=RPCError("missing", RPCStatusCode.NOT_FOUND, b"")
+            )
+            await _signal_agent_fix_admitted_async("run-123")
+
+    asyncio.run(run())
+
+
+@pytest.mark.django_db(transaction=True)
+def test_strict_lock_order_advisory_before_select_for_update(user, workspace, settings):
+    from django.test.utils import CaptureQueriesContext
+
+    settings.AGENT_FIX_MAX_RUNNING = 5
+    queued = _new_fix(user, workspace)
+
+    with CaptureQueriesContext(connection) as ctx:
+        promoted = agent_fix_sandbox.promote_queued_fix_runs()
+
+    assert promoted == [queued.id]
+    sqls = [q["sql"] for q in ctx.captured_queries]
+    advisory_idx = next(
+        i for i, sql in enumerate(sqls) if "pg_advisory_xact_lock" in sql
+    )
+    for_update_idx = next(i for i, sql in enumerate(sqls) if "FOR UPDATE" in sql)
+    assert advisory_idx < for_update_idx
 
 
 @pytest.mark.parametrize("total", ["15.0000", "31.7937"])

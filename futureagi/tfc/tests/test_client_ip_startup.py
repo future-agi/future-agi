@@ -1,15 +1,18 @@
 """Startup reporting and request logging for AUTH_TRUSTED_PROXY_CIDRS."""
 
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 import structlog
 from django.apps import apps
+from django.contrib.auth.models import AnonymousUser
+from django.http import HttpResponse
+from django.test import RequestFactory
 from django_structlog.middlewares import RequestMiddleware
 from structlog.testing import capture_logs
 
 from tfc.logging.middleware import CallbackRequestMiddleware
+from tfc.telemetry.middleware import OTelContextMiddleware
 from tfc.utils import client_ip
 
 pytestmark = pytest.mark.unit
@@ -109,29 +112,32 @@ def test_app_startup_is_quiet_when_configured(settings):
     assert [r for r in records if r["log_level"] == "error"] == []
 
 
-def _request(peer, forwarded):
-    return SimpleNamespace(
-        META={"REMOTE_ADDR": peer, "HTTP_X_FORWARDED_FOR": forwarded}
+@pytest.mark.parametrize(
+    "middleware,field",
+    [(CallbackRequestMiddleware, "ip"), (OTelContextMiddleware, "client_ip")],
+)
+@pytest.mark.parametrize(
+    "cidrs,expected", [("", "10.0.0.1"), ("10.0.0.0/24", "198.51.100.4")]
+)
+def test_request_middleware_binds_the_resolved_address(
+    settings, middleware, field, cidrs, expected
+):
+    settings.AUTH_TRUSTED_PROXY_CIDRS = cidrs
+    request = RequestFactory().get(
+        "/",
+        REMOTE_ADDR="10.0.0.1",
+        HTTP_X_FORWARDED_FOR="198.51.100.4, 10.0.0.2",
     )
+    request.user = AnonymousUser()
 
+    def get_response(request):
+        assert structlog.contextvars.get_contextvars()[field] == expected
+        return HttpResponse()
 
-def test_request_logs_bind_the_resolved_client_when_configured(settings):
-    settings.AUTH_TRUSTED_PROXY_CIDRS = "10.0.0.0/24"
     structlog.contextvars.clear_contextvars()
     try:
         with patch.object(RequestMiddleware, "bind_ip") as base:
-            CallbackRequestMiddleware.bind_ip(
-                _request("10.0.0.1", "198.51.100.4, 10.0.0.2")
-            )
+            assert middleware(get_response)(request).status_code == 200
         base.assert_not_called()
-        assert structlog.contextvars.get_contextvars()["ip"] == "198.51.100.4"
     finally:
         structlog.contextvars.clear_contextvars()
-
-
-def test_request_logs_keep_the_default_binding_when_unset(settings):
-    settings.AUTH_TRUSTED_PROXY_CIDRS = ""
-    request = _request("10.0.0.1", "198.51.100.4")
-    with patch.object(RequestMiddleware, "bind_ip") as base:
-        CallbackRequestMiddleware.bind_ip(request)
-    base.assert_called_once_with(request)

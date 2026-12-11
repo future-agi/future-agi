@@ -64,12 +64,14 @@ withheld. Every withheld trace is served in strict mode: no URL at all
 (``strict_mode_payload``). The read runs only where the organization has any
 simulation call, or is unknown, or a row of the page names a call or a
 simulation mark (``spans_may_link_a_call``); elsewhere each row is gated by
-its own links. The trace detail, the span detail by its bare id and the voice
-call detail read the evidence of their one trace by that same gate, and only
-where the trace has a stored row they do not serve
-(``read_detail_trace_evidence``). A read that fails or runs out of time raises
-``TraceEvidenceUnavailable``: no verdict is reached, and the read it serves
-is unavailable rather than served.
+its own links. The trace row list, whose rows name nothing of their spans,
+also starts it where one bounded probe finds a span of its traces with a
+resource mark path (``read_resource_marked_traces``). The trace detail, the
+span detail by its bare id and the voice call detail read the evidence of their
+one trace by that same gate, and only where the trace has a stored row they do
+not serve (``read_detail_trace_evidence``). A read or a probe that fails or
+runs out of time raises ``TraceEvidenceUnavailable``: no verdict is reached,
+and the read it serves is unavailable rather than served.
 
 Every Postgres lookup a gate asks runs in a transaction of its own, under its
 own ``SET LOCAL statement_timeout`` (``simulate.utils.recording_visibility``).
@@ -1600,6 +1602,17 @@ def probe_statement() -> str:
     return f"SELECT {_KEY_COLUMNS}, count() AS ev_rows\n{_KEY_FILTER}"
 
 
+def resource_mark_statement() -> str:
+    """The resource mark probe: ``ev_resource_mark``, whether any physical
+    row of each listed trace, every version included, has a resource path
+    that is a simulation mark or link key (``recording_resource_path_sql``),
+    read from the resource attribute column only."""
+    return (
+        f"SELECT {_KEY_COLUMNS}, "
+        f"max({recording_resource_path_sql()}) AS ev_resource_mark\n{_KEY_FILTER}"
+    )
+
+
 def evidence_statement(cap: int) -> str:
     """The evidence statement over the listed traces: one row per trace,
     every physical row of it read, with no row limit, time window or
@@ -1984,6 +1997,46 @@ def read_trace_evidence(
         raise TraceEvidenceUnavailable("trace evidence unavailable") from exc
 
 
+def read_resource_marked_traces(
+    keys: Iterable[Any], *, execute: EvidenceExecute, deadline: ReadDeadline
+) -> frozenset[TraceKey]:
+    """The traces among ``keys`` that any physical row of which has a
+    resource path that is a simulation mark or link key.
+
+    One bounded statement per batch of keys (``resource_mark_statement``),
+    under the settings of a probe (``probe_statement_settings``) and what is
+    left of ``deadline``, as the size probe of the evidence read is sent. A
+    trace whose statement overruns a per-query cap is answered as marked: it
+    starts the evidence read, which sets it aside in strict mode. A deadline,
+    a ClickHouse error or any other failure raises
+    ``TraceEvidenceUnavailable``: no answer is reached, and the page is never
+    served as if no trace were marked. Asks no Postgres lookup.
+    """
+    todo = _scope_keys(keys)
+    if not todo:
+        return frozenset()
+    statement = resource_mark_statement()
+    try:
+        rows, overrun = _run_batches(
+            _batches(todo, {}, statement),
+            statement,
+            probe_statement_settings,
+            execute=execute,
+            deadline=deadline,
+            kind="resource_mark",
+        )
+        wanted = set(todo)
+        marked = {
+            key
+            for row in rows
+            if (key := _row_key(row)) in wanted and bool(row["ev_resource_mark"])
+        }
+    except Exception as exc:  # noqa: BLE001 - no answer: the read is unavailable
+        logger.warning("resource_mark_unavailable", error_type=type(exc).__name__)
+        raise TraceEvidenceUnavailable("trace resource marks unavailable") from exc
+    return frozenset(marked | overrun)
+
+
 @dataclass(frozen=True)
 class DetailTraceEvidence:
     """What the evidence read decided for the one trace of a detail
@@ -2278,11 +2331,14 @@ def withhold_trace_headers(
     (``read_trace_evidence``), and by a link or a mark its own metadata holds
     (``TracePageRecordingGate``). The trace is read only where the
     organization has any simulation run, or is unknown, or a row's metadata
-    names a call or a simulation mark (``spans_may_link_a_call``); elsewhere
-    each row is gated by its own links. Where it is read, a row whose trace
-    has no row in the trace store is served in strict mode. A withheld row
-    is served with no URL at all (``strict_mode_payload``). A read that fails
-    raises ``TraceEvidenceUnavailable``. Changes the rows in place.
+    names a call or a simulation mark (``spans_may_link_a_call``), or a span
+    of one of the page's traces has a resource mark path
+    (``read_resource_marked_traces``, one bounded probe asked only where the
+    others do not start the read); elsewhere each row is gated by its own
+    links. Where it is read, a row whose trace has no row in the trace store
+    is served in strict mode. A withheld row is served with no URL at all
+    (``strict_mode_payload``). A read or a probe that fails raises
+    ``TraceEvidenceUnavailable``. Changes the rows in place.
     """
     rows = [row for row in headers or () if isinstance(row, dict)]
     if not rows:
@@ -2301,8 +2357,14 @@ def withhold_trace_headers(
     attributes: list[dict] = [{} for _ in rows]
     trace_keys = list(dict.fromkeys(key for key in keys if key is not None))
     evidence: TraceEvidence | None = None
-    if trace_keys and spans_may_link_a_call(
-        organization, list(zip(attributes, metadata, strict=True)), memo
+    # A trace marked only in the resource attributes of its spans names
+    # nothing in its row: one bounded probe of the page's traces finds it, and
+    # is asked only where nothing else starts the read.
+    if trace_keys and (
+        spans_may_link_a_call(
+            organization, list(zip(attributes, metadata, strict=True)), memo
+        )
+        or read_resource_marked_traces(trace_keys, execute=execute, deadline=deadline)
     ):
         evidence = read_trace_evidence(
             trace_keys, execute=execute, deadline=deadline, missing="strict"

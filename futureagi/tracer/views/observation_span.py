@@ -2022,8 +2022,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                         return self._gm.bad_request("cost must be a finite number")
                     if not math.isfinite(reported_cost):
                         return self._gm.bad_request("cost must be a finite number")
-                    observation_span["cost"] = reported_cost
-                    continue
+                    # A negative amount is dropped, as on the OTLP path, and the
+                    # estimate below is used instead.
+                    if reported_cost >= 0:
+                        observation_span["cost"] = reported_cost
+                        continue
 
                 prompt_tokens = observation_span.get("prompt_tokens") or 0
                 completion_tokens = observation_span.get("completion_tokens") or 0
@@ -3472,7 +3475,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 content = content_future.result(
                     timeout=read_deadline.remaining_ms() / 1000
                 )[0]
-                if not simulation_recordings.spans_name_a_link(
+                # A row whose resource paths hold a simulation mark starts the
+                # read as well (its flag is never served); the read decides.
+                if not any(
+                    row.get("has_resource_mark") for row in content or ()
+                ) and not simulation_recordings.spans_name_a_link(
                     (
                         (merged_row_span_attributes(row), row.get("metadata"))
                         for row in content or ()

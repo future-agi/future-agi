@@ -2318,10 +2318,9 @@ def test_xl_standalone_no_transcript_write_keeps_derived_output_type(
 ):
     """The no-transcript write in ``_run_evaluations_standalone`` switched to
     ``build_skipped_eval_output_payload``, but that builder always sets
-    ``output_type`` to ``None``. ``get_kpi_eval_metrics_query``'s ``WHERE
-    output_type IN (...)`` filter needs the derived KPI type to keep the row
-    instead of silently dropping the metric, so the write restores that
-    derivation on top of the skipped-payload shape."""
+    ``output_type`` to ``None``. The write restores it to the template's
+    derived type (``derive_kpi_output_type``) on top of the skipped-payload
+    shape, as the other eval writers stamp their rows."""
     from simulate.temporal.activities.xl import _run_evaluations_standalone
 
     _no_tool_eval(run_test)

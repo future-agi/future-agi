@@ -1026,6 +1026,44 @@ class TestV2SynthesisFromRootSpan:
         assert result["summary"]["total_spans"] == 1
         assert result["summary"]["total_tokens"] == 15
 
+    @staticmethod
+    def _synthesized_session(span_rows):
+        analytics = _FakeAnalytics(
+            project_rows=[{"project_id": "P1"}],
+            span_rows=span_rows,
+        )
+        with ExitStack() as stack:
+            _patch_v2_pg(stack, project_accessible=True, pg_trace=None)
+            result = retrieve_trace_detail_ch(MagicMock(), MagicMock(), "T1", analytics)
+        return result["trace"]["session"]
+
+    def test_session_comes_from_root_when_earliest_span_has_none(self):
+        child = _root_span_row(id="S0", parent_span_id="S1", trace_session_id=None)
+        root = _root_span_row(id="S1", trace_session_id="SESS1")
+        assert self._synthesized_session([child, root]) == "SESS1"
+
+    def test_session_prefers_root_over_other_spans(self):
+        child = _root_span_row(id="S0", parent_span_id="S1", trace_session_id="SESS2")
+        root = _root_span_row(id="S1", trace_session_id="SESS1")
+        assert self._synthesized_session([child, root]) == "SESS1"
+
+    def test_session_falls_back_to_any_span_when_root_has_none(self):
+        root = _root_span_row(id="S1", trace_session_id=None)
+        child = _root_span_row(id="S2", parent_span_id="S1", trace_session_id="SESS1")
+        assert self._synthesized_session([root, child]) == "SESS1"
+
+    def test_nil_uuid_root_session_falls_to_child_session(self):
+        nil = "00000000-0000-0000-0000-000000000000"
+        root = _root_span_row(id="S1", trace_session_id=nil)
+        child = _root_span_row(id="S2", parent_span_id="S1", trace_session_id="SESS1")
+        assert self._synthesized_session([root, child]) == "SESS1"
+
+    def test_all_nil_uuid_sessions_give_no_session(self):
+        nil = "00000000-0000-0000-0000-000000000000"
+        root = _root_span_row(id="S1", trace_session_id=nil)
+        child = _root_span_row(id="S2", parent_span_id="S1", trace_session_id=nil)
+        assert self._synthesized_session([root, child]) is None
+
     def test_serializer_used_when_pg_trace_present(self):
         """With a PG row, the trace metadata comes from the serializer, not
         synthesis — proving synthesis is the no-row fallback, not the default."""
