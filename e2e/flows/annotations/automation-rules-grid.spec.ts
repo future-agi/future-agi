@@ -313,7 +313,8 @@ test('ANNOT-E2E-009: queue managers add, switch off and on, and delete an automa
     });
     await expect(page.locator(`${ROWS} [col-id="name"]`), 'backend check 4: grid rule names').toHaveText([ruleName]);
     await expect(rows, 'backend check 4: grid row count').toHaveCount(1);
-    await expect(row.locator('[col-id="source_type"]')).toHaveText(SOURCE_VALUE);
+    // The source cell shows the Add Rule dialog's label for the stored value (automation-rules-tab.jsx:76).
+    await expect(row.locator('[col-id="source_type"]')).toHaveText(SOURCE_LABEL);
     await expect(row.locator('[col-id="trigger_frequency"]')).toHaveText(TRIGGER_LABEL);
     await expect(row.locator('[col-id="trigger_count"]')).toHaveText('0');
     await expect(row.locator('[col-id="last_triggered_at"]')).toHaveText(NEVER);
@@ -357,9 +358,8 @@ test('ANNOT-E2E-009: queue managers add, switch off and on, and delete an automa
     // Row actions are opacity 0 until the row is hovered (frontend/src/theme/overrides/components/
     // css-baseline.js:26-40); hover first, as the item grid's Remove item step does.
     await row.hover();
-    // The delete IconButton has no accessible name (automation-rules-tab.jsx:175-185), so it is the
-    // actions cell's one button that is not Run Now.
-    const deleteButton = row.locator('[col-id="actions"]').getByRole('button').filter({ hasNotText: 'Run Now' });
+    // The delete IconButton is named "Delete rule" (automation-rules-tab.jsx:185).
+    const deleteButton = row.getByRole('button', { name: 'Delete rule', exact: true });
     await expect(deleteButton).toHaveCount(1);
     await deleteButton.click();
     // ConfirmDialog puts a Close dialog button inside its title (frontend/src/components/custom-dialog/
