@@ -55,7 +55,7 @@ def close_sockets_when_user_deactivated(sender, instance, created, **kwargs):
 def _is_access_token(token) -> bool:
     from accounts.models.auth_token import AuthTokenType
 
-    return token.auth_type == AuthTokenType.ACCESS.value
+    return bool(token.auth_type == AuthTokenType.ACCESS.value)
 
 
 @receiver(
