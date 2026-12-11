@@ -1,6 +1,8 @@
 import math
 
 import structlog
+from django.utils.decorators import method_decorator
+from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
@@ -59,6 +61,15 @@ def _environment_managed_refusal(provider) -> Response | None:
     )
 
 
+# Adds the refusal above to the documented responses; the defaults stay.
+environment_managed_errors = swagger_auto_schema(
+    responses={409: ApiErrorResponseSerializer}
+)
+
+
+@method_decorator(name="update", decorator=environment_managed_errors)
+@method_decorator(name="partial_update", decorator=environment_managed_errors)
+@method_decorator(name="destroy", decorator=environment_managed_errors)
 class ObservabilityProviderViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     """
     API endpoints for managing Observability Providers.

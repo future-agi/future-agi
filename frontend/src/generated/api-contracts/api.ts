@@ -114321,19 +114321,26 @@ export type tracerObservabilityProviderUpdateResponse200 = {
   status: 200;
 };
 
+export type tracerObservabilityProviderUpdateResponse409 = {
+  data: ApiErrorResponseApi;
+  status: 409;
+};
+
 export type tracerObservabilityProviderUpdateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200>;
+  status: Exclude<HTTPStatusCodes, 200 | 409>;
 };
 
 export type tracerObservabilityProviderUpdateResponseSuccess =
   tracerObservabilityProviderUpdateResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type tracerObservabilityProviderUpdateResponseError =
-  tracerObservabilityProviderUpdateResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type tracerObservabilityProviderUpdateResponseError = (
+  | tracerObservabilityProviderUpdateResponse409
+  | tracerObservabilityProviderUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
 export type tracerObservabilityProviderUpdateResponse =
   | tracerObservabilityProviderUpdateResponseSuccess
@@ -114367,19 +114374,26 @@ export type tracerObservabilityProviderPartialUpdateResponse200 = {
   status: 200;
 };
 
+export type tracerObservabilityProviderPartialUpdateResponse409 = {
+  data: ApiErrorResponseApi;
+  status: 409;
+};
+
 export type tracerObservabilityProviderPartialUpdateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200>;
+  status: Exclude<HTTPStatusCodes, 200 | 409>;
 };
 
 export type tracerObservabilityProviderPartialUpdateResponseSuccess =
   tracerObservabilityProviderPartialUpdateResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type tracerObservabilityProviderPartialUpdateResponseError =
-  tracerObservabilityProviderPartialUpdateResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type tracerObservabilityProviderPartialUpdateResponseError = (
+  | tracerObservabilityProviderPartialUpdateResponse409
+  | tracerObservabilityProviderPartialUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
 export type tracerObservabilityProviderPartialUpdateResponse =
   | tracerObservabilityProviderPartialUpdateResponseSuccess
@@ -114413,19 +114427,26 @@ export type tracerObservabilityProviderDeleteResponse204 = {
   status: 204;
 };
 
+export type tracerObservabilityProviderDeleteResponse409 = {
+  data: ApiErrorResponseApi;
+  status: 409;
+};
+
 export type tracerObservabilityProviderDeleteResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 204>;
+  status: Exclude<HTTPStatusCodes, 204 | 409>;
 };
 
 export type tracerObservabilityProviderDeleteResponseSuccess =
   tracerObservabilityProviderDeleteResponse204 & {
     headers: ApiResponseHeaders;
   };
-export type tracerObservabilityProviderDeleteResponseError =
-  tracerObservabilityProviderDeleteResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type tracerObservabilityProviderDeleteResponseError = (
+  | tracerObservabilityProviderDeleteResponse409
+  | tracerObservabilityProviderDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
 export type tracerObservabilityProviderDeleteResponse =
   | tracerObservabilityProviderDeleteResponseSuccess
