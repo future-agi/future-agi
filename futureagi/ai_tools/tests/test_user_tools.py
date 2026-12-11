@@ -3495,6 +3495,29 @@ def test_adding_back_a_removed_member_sets_the_new_role_and_level(tool_context, 
     assert (seat.is_active, seat.deleted) == (True, False)
 
 
+def test_an_admin_cannot_readd_a_removed_member_as_owner(tool_context):
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    actor = _acting_context(
+        tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
+    )
+    target = _member_with_an_admin_seat(tool_context, removed=True)
+
+    result = _add_member(actor, tool_context, target, "Owner")
+
+    assert result.is_error
+    assert result.error_code == "PERMISSION_DENIED", result.content
+    rows = WorkspaceMembership._base_manager.filter(
+        user=target, workspace=tool_context.workspace
+    )
+    assert rows.count() == 1
+    seat = _seat(tool_context, target)
+    assert (seat.is_active, seat.deleted) == (False, True)
+    assert (seat.role, seat.level) == ("workspace_admin", Level.WORKSPACE_ADMIN)
+
+
 @pytest.mark.parametrize("role", ["superuser", "Workspace Owner", ""])
 def test_an_invite_with_an_unknown_role_creates_nothing(tool_context, role):
     from accounts.models.organization_invite import OrganizationInvite
