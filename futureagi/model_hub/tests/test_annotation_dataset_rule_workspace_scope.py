@@ -152,9 +152,7 @@ class TestDatasetRuleWorkspaceIsolation:
                 "name": "Target B dataset",
                 "source_type": "dataset_row",
                 "conditions": {
-                    "rules": [
-                        {"field": "dataset_name", "op": "eq", "value": "b-only"}
-                    ]
+                    "rules": [{"field": "dataset_name", "op": "eq", "value": "b-only"}]
                 },
                 "enabled": True,
             },
@@ -190,9 +188,7 @@ class TestDatasetRuleWorkspaceIsolation:
             {
                 "name": "Order lte 50",
                 "source_type": "dataset_row",
-                "conditions": {
-                    "rules": [{"field": "order", "op": "lte", "value": 50}]
-                },
+                "conditions": {"rules": [{"field": "order", "op": "lte", "value": 50}]},
                 "enabled": True,
             },
             format="json",
@@ -213,9 +209,7 @@ class TestDatasetRuleWorkspaceIsolation:
                 "name": "Target A dataset",
                 "source_type": "dataset_row",
                 "conditions": {
-                    "rules": [
-                        {"field": "dataset_name", "op": "eq", "value": "a-only"}
-                    ]
+                    "rules": [{"field": "dataset_name", "op": "eq", "value": "a-only"}]
                 },
                 "enabled": True,
             },
@@ -266,9 +260,7 @@ class TestDatasetRuleWorkspaceIsolation:
             name="Hourly legacy B",
             source_type=QueueItemSourceType.DATASET_ROW.value,
             conditions={
-                "rules": [
-                    {"field": "dataset_name", "op": "eq", "value": "sched-b-ds"}
-                ]
+                "rules": [{"field": "dataset_name", "op": "eq", "value": "sched-b-ds"}]
             },
             trigger_frequency=AutomationRuleTriggerFrequency.HOURLY.value,
             enabled=True,
@@ -292,9 +284,7 @@ class TestDatasetRuleWorkspaceIsolation:
             name="Hourly legacy A",
             source_type=QueueItemSourceType.DATASET_ROW.value,
             conditions={
-                "rules": [
-                    {"field": "dataset_name", "op": "eq", "value": "sched-a-ds"}
-                ]
+                "rules": [{"field": "dataset_name", "op": "eq", "value": "sched-a-ds"}]
             },
             trigger_frequency=AutomationRuleTriggerFrequency.HOURLY.value,
             enabled=True,
