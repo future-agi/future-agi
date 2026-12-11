@@ -28,6 +28,7 @@ import {
   isDenseChartSeries,
   getChartMarkerSizes,
   isAbsentChartPoint,
+  isDistributionQuery,
   getSeriesScalar,
   getSuggestedUnitConfig,
   getUnitRendering,
@@ -39,6 +40,7 @@ import {
   seriesHasDataPoints,
 } from "./widgetUtils";
 import WidgetPieCharts from "./WidgetPieCharts";
+import WidgetScoreDistribution from "./WidgetScoreDistribution";
 import DerivedMetricCardContext from "./DerivedMetricCardContext";
 import {
   isPinnedWindowExcluded,
@@ -158,6 +160,9 @@ export default function WidgetChart({
   const isTable = chartType === "table";
   const isMetricCard = chartType === "metric";
   const isLineChart = apexType === "line";
+  // The query mode decides the response shape (score buckets, not time
+  // buckets), so it decides the render path whatever chart type is saved.
+  const isDistribution = isDistributionQuery(queryConfig);
 
   // Measure container height so charts fill available space
   const containerRef = useRef(null);
@@ -423,8 +428,11 @@ export default function WidgetChart({
       : null;
   const result = renderableSnapshot?.result;
   const { renderableMetrics, series } = useMemo(
-    () => getDashboardMetricSeriesState(result?.metrics),
-    [result?.metrics],
+    () =>
+      getDashboardMetricSeriesState(result?.metrics, {
+        distribution: isDistribution,
+      }),
+    [result?.metrics, isDistribution],
   );
   const hasRunnableQuery = Boolean(queryConfig?.metrics?.length);
   // Until a complete renderable snapshot exists, the query is unresolved—not empty. This
@@ -650,6 +658,46 @@ export default function WidgetChart({
       )}
     </Stack>
   ) : null;
+
+  if (isDistribution) {
+    // Keep the last histogram on screen beside a refresh failure; with no
+    // snapshot yet, the read status is the whole widget.
+    const showHistogram = Boolean(renderableSnapshot) || !readUnavailable;
+    return (
+      <Box
+        ref={containerRef}
+        sx={{
+          width: "100%",
+          height: "100%",
+          minHeight: 0,
+          display: "flex",
+          flexDirection: "column",
+          // A read status standing alone sits in the middle of the card, as
+          // in the other widgets. Beside a histogram it stays on top, and the
+          // histogram keeps the full width.
+          ...(showHistogram
+            ? {}
+            : { justifyContent: "center", alignItems: "center" }),
+        }}
+      >
+        <QueryReadStatus
+          unavailable={readUnavailable}
+          hasSnapshot={Boolean(renderableSnapshot)}
+          retryUnavailable={retryUnavailable}
+          pollingPaused={pollingPaused}
+        />
+        {showHistogram && (
+          <Box sx={{ flex: 1, minHeight: 0 }}>
+            <WidgetScoreDistribution
+              series={series[0]}
+              unscoredCount={renderableMetrics[0]?.metric?.unscored_count}
+              color={series[0] ? colorFor(series[0].name) : undefined}
+            />
+          </Box>
+        )}
+      </Box>
+    );
+  }
 
   if (!series.length) {
     return (
