@@ -1998,6 +1998,71 @@ def test_continuous_missing_later_filter_witness_fails_closed(
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(
+    ("row_type", "query_type", "expects_ids"),
+    [
+        (RowType.TRACES, "TRACE_LIST", True),
+        (RowType.SPANS, "SPAN_LIST", True),
+        (RowType.VOICE_CALLS, "VOICE_CALL_LIST", False),
+    ],
+)
+def test_sample_query_selects_by_project_eval_configs(
+    monkeypatch, row_type, query_type, expects_ids
+) -> None:
+    """A resolved-source sample read hands the id builder the project's eval
+    config set, resolved once, so trace ids come from those configs."""
+
+    from tracer.services.clickhouse.query_builders.session_list import (
+        ResolvedSpanSource,
+    )
+
+    config = str(uuid.uuid4())
+    lookups: list[str] = []
+
+    def fake_config_ids(project_id, *, include_retired=False):
+        lookups.append(project_id)
+        return (config,)
+
+    monkeypatch.setattr(row_resolver, "project_eval_config_ids", fake_config_ids)
+    seen: dict[str, object] = {}
+
+    class Builder:
+        def __init__(self, **kwargs):
+            seen["init"] = kwargs
+
+        def build_id_query(self, **kwargs):
+            seen["id_kwargs"] = kwargs
+            return "SELECT id FROM sampling_source", {}
+
+    def fake_get_v2_class(requested):
+        assert requested == query_type
+        return Builder
+
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.dispatch.get_v2_class", fake_get_v2_class
+    )
+    project_id = str(uuid.uuid4())
+
+    row_resolver._build_sample_query(
+        project_id=project_id,
+        row_type=row_type,
+        salt="salt",
+        sampling_rate=100.0,
+        filters={"filters": [_has_eval_filter(True)]},
+        limit=None,
+        resolved_source=ResolvedSpanSource.SAMPLING,
+    )
+
+    id_kwargs = seen["id_kwargs"]
+    if expects_ids:
+        assert id_kwargs["project_eval_config_ids"] == (config,)
+        assert lookups == [project_id]
+    else:
+        assert "project_eval_config_ids" not in id_kwargs
+        assert lookups == []
+
+
+@pytest.mark.unit
 def test_eval_trigger_pages_owned_configs_before_span_expansion(
     monkeypatch, settings
 ) -> None:

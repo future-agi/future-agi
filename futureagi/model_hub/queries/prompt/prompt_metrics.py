@@ -22,6 +22,7 @@ from model_hub.utils.SQL_queries import (
     prompt_metrics_cte_base_query,
 )
 from model_hub.utils.workspace_scope import request_workspace, request_workspace_filter
+from tfc.utils.base_viewset import withholds_workspace_rows
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import (
     EvalEntryStatus,
@@ -726,6 +727,9 @@ def fetch_prompt_metrics_query_sql_cte(
             elif workspace is not None:
                 scope_sql += "        AND project_scope.workspace_id = %s\n"
                 base_scope_params.append(str(workspace.id))
+            elif withholds_workspace_rows():
+                # A marked request reads no project's spans.
+                scope_sql += "        AND FALSE\n"
             base_cte = base_cte.replace(
                 "        AND pl.deleted = FALSE\n",
                 "        AND pl.deleted = FALSE\n" + scope_sql,

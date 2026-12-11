@@ -293,6 +293,56 @@ def test_scan_run_verdicts_matches_sql_read_model_in_one_bounded_query(
     )
 
 
+def test_scan_run_verdicts_reads_an_eval_whose_input_was_missing_as_the_read_model_does(
+    organization, workspace
+):
+    """A stored missing-input entry carries a reason code: the verdict scan reads it as
+    the run's own read model does, not counted as graded, and never fails the scan (the
+    environments list reads every run it shows through this scan)."""
+    from simulate.utils.processing_outcomes import (
+        build_missing_input_eval_output_payload,
+    )
+
+    scenario = Scenarios.objects.create(
+        name="Refund", source="test", organization=organization, workspace=workspace
+    )
+    run_test = RunTest.objects.create(
+        name="Suite", organization=organization, workspace=workspace
+    )
+    config = _eval_config(run_test, organization, "eval-input-missing")
+    execution = TestExecution.objects.create(
+        run_test=run_test, status=TestExecution.ExecutionStatus.COMPLETED
+    )
+    passed = {"status": "completed", "output_type": "Pass/Fail", "output": "Passed"}
+    missing = build_missing_input_eval_output_payload(
+        eval_name=config.name,
+        reason="The call had no summary.",
+        fields=["summary"],
+        output_type="Pass/Fail",
+    )
+    for key, entry in (("passed", passed), ("missing", missing)):
+        CallExecution.objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            status="completed",
+            eval_outputs={str(config.id): entry},
+            call_metadata={"harness_scenario_key": f"sc-{key}"},
+        )
+
+    specs = live_eval_specs_by_run_test({run_test.id})
+    actual = scan_run_verdicts([execution], specs)[execution.id]
+
+    expected = _sql_reference_rollup(execution)
+    assert (actual["graded_passed"], actual["graded_measured"]) == (
+        expected["graded_passed"],
+        expected["graded_measured"],
+    )
+    assert actual["graded_passed"] == 1
+    assert {k: sorted(v) for k, v in actual["scenario_outcomes"].items()} == {
+        k: sorted(v) for k, v in expected["scenario_outcomes"].items()
+    }
+
+
 def test_harness_environments_list_bounds_sql_size_and_skips_verdict_scan_when_warm(
     auth_client, organization, workspace
 ):
