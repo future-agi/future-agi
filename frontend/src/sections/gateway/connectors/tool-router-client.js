@@ -376,6 +376,7 @@ export function buildVirtualMcpBundlePlan({
   savedEndpointPath,
   allowDynamicConnectors = false,
   connectorToolCounts = null,
+  virtualServersEnabled = true,
 }) {
   const index = buildIndex();
   const uniqueConnectors = Array.from(
@@ -420,10 +421,26 @@ export function buildVirtualMcpBundlePlan({
   const hasDynamicTools = dynamicConnectorCount > 0;
   const fullCatalogTokens = index.totalCatalogTokens;
   const exposedTools = mode === "router" ? 3 : totalTools;
+  const exposedToolsKnown = mode === "router" || !hasDynamicTools;
+  const directToolsLabel =
+    totalTools > 0 && hasDynamicTools
+      ? `Direct tools (${totalTools}+ schemas, plus runtime-discovered)`
+      : hasDynamicTools
+        ? "Direct tools (discovered at runtime)"
+        : `Direct tools (${totalTools} ${totalTools === 1 ? "schema" : "schemas"})`;
+  const exposedToolsLabel =
+    mode === "router"
+      ? "3 router meta-tools"
+      : totalTools > 0 && hasDynamicTools
+        ? `${totalTools}+ schemas (plus runtime-discovered)`
+        : hasDynamicTools
+          ? "Discovered at runtime"
+          : `${totalTools} ${totalTools === 1 ? "schema" : "schemas"}`;
   const exposedTokens =
     mode === "router"
       ? ROUTER_META_TOOLS_TOKENS
       : totalTools * APPROX_TOKENS_PER_TOOL;
+  const tokenSavingsKnown = mode === "router" || !hasDynamicTools;
   const tokenSavingsPct =
     fullCatalogTokens > 0
       ? Number(((1 - exposedTokens / fullCatalogTokens) * 100).toFixed(2))
@@ -443,9 +460,14 @@ export function buildVirtualMcpBundlePlan({
     .replace(/\/mcp(?:\/virtual|\/v\/[^/]+)?$/i, "");
   const slug = slugifyBundleName(savedSlug || virtualServerId || bundleName);
   const saved = Boolean(savedSlug || virtualServerId || savedEndpointPath);
+  const enforced = virtualServersEnabled !== false;
+  const writeApprovalEnabled = Boolean(requireApprovalForWrite);
+  const enforcementNotice = enforced
+    ? null
+    : "Virtual MCP servers are disabled on this deployment (virtual_servers: false). Connector scoping and write-approval settings shown here are preview-only and are not enforced.";
   // Always target the scoped /mcp/v/<slug> virtual server endpoint (honoring
   // backend-returned endpointPath verbatim when saved) so the gateway enforces
-  // chosen connectors and write-approval policy (OME-1466).
+  // chosen connectors and write-approval policy.
   const normalizedPath =
     typeof savedEndpointPath === "string" && savedEndpointPath.startsWith("/")
       ? savedEndpointPath
@@ -462,22 +484,41 @@ export function buildVirtualMcpBundlePlan({
       },
     },
   };
+  const savePayload = {
+    slug,
+    name: bundleName,
+    connectors: uniqueConnectors,
+    mode,
+    require_approval_for_write: writeApprovalEnabled,
+    approval_policy: {
+      mode: writeApprovalEnabled ? "writes" : "none",
+    },
+  };
 
   return {
     bundleName,
     slug,
     saved,
+    enforced,
+    virtualServersEnabled: enforced,
+    enforcementNotice,
     mode,
     connectors: uniqueConnectors,
-    requireApprovalForWrite: Boolean(requireApprovalForWrite),
+    requireApprovalForWrite: writeApprovalEnabled,
+    writeApprovalEnforced: enforced && writeApprovalEnabled,
     totalTools,
     dynamicConnectorCount,
     hasDynamicTools,
+    directToolsLabel,
     exposedTools,
+    exposedToolsKnown,
+    exposedToolsLabel,
     exposedTokens,
+    tokenSavingsKnown,
     fullCatalogTokens,
     tokenSavingsPct,
     endpoint,
+    savePayload,
     mcpConfigJson: JSON.stringify(mcpConfig, null, 2),
   };
 }

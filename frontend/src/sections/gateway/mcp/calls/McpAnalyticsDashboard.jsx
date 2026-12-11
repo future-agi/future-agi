@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { useSearchParams } from "react-router-dom";
 import Alert from "@mui/material/Alert";
@@ -51,6 +51,33 @@ function formatTimestamp(value) {
 
 function SegmentedPills({ items, value, onChange, ariaLabel, testIdPrefix }) {
   const theme = useTheme();
+  const buttonRefs = useRef([]);
+  const activeIndex = Math.max(
+    0,
+    items.findIndex((item) => item.id === value),
+  );
+
+  const handleKeyDown = (event, index) => {
+    if (!items.length) return;
+    let nextIndex = null;
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+      nextIndex = (index + 1) % items.length;
+    } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+      nextIndex = (index - 1 + items.length) % items.length;
+    } else if (event.key === "Home") {
+      nextIndex = 0;
+    } else if (event.key === "End") {
+      nextIndex = items.length - 1;
+    }
+    if (nextIndex === null) return;
+    event.preventDefault();
+    const nextItem = items[nextIndex];
+    if (nextItem) {
+      onChange(nextItem.id);
+      buttonRefs.current[nextIndex]?.focus();
+    }
+  };
+
   return (
     <Box
       role="radiogroup"
@@ -65,15 +92,21 @@ function SegmentedPills({ items, value, onChange, ariaLabel, testIdPrefix }) {
         bgcolor: alpha(theme.palette.text.primary, 0.03),
       }}
     >
-      {items.map((item) => {
+      {items.map((item, index) => {
         const active = item.id === value;
+        const isTabStop = index === activeIndex;
         return (
           <ButtonBase
             key={item.id}
+            ref={(el) => {
+              buttonRefs.current[index] = el;
+            }}
             role="radio"
             aria-checked={active}
+            tabIndex={isTabStop ? 0 : -1}
             data-testid={`${testIdPrefix}-${item.id}`}
             onClick={() => onChange(item.id)}
+            onKeyDown={(event) => handleKeyDown(event, index)}
             sx={{
               px: 1.25,
               py: 0.5,
