@@ -22,7 +22,7 @@ pytestmark = pytest.mark.django_db
 def preview(auth_client, monkeypatch):
     monkeypatch.setattr(
         playground,
-        "_get_accessible_eval_template",
+        "_get_accessible_eval_template_for_request",
         lambda *a, **k: SimpleNamespace(config={}, model=None, eval_type="agent"),
     )
     monkeypatch.setattr("tfc.ee_gates.turing_oss_gate_for_template", lambda *_: None)

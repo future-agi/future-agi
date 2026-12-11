@@ -996,7 +996,9 @@ def _playground_span_context(
 ) -> dict[str, Any]:
     template = SimpleNamespace(config={}, model=None)
     context.monkeypatch.setattr(
-        playground, "_get_accessible_eval_template", lambda *_a, **_k: template
+        playground,
+        "_get_accessible_eval_template_for_request",
+        lambda *_a, **_k: template,
     )
     context.monkeypatch.setattr(
         "tfc.ee_gates.turing_oss_gate_for_template", lambda *_args: None

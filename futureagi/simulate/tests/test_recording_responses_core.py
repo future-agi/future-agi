@@ -635,7 +635,9 @@ def judge(auth_client, monkeypatch):
 
     def run(call, template, config):
         monkeypatch.setattr(
-            playground, "_get_accessible_eval_template", lambda *a, **k: template
+            playground,
+            "_get_accessible_eval_template_for_request",
+            lambda *a, **k: template,
         )
         run_eval.reset_mock()
         response = auth_client.post(
