@@ -5,11 +5,16 @@ export const LOGO_WITH_BLACK_BACKGROUND = ["openai", "cerebras", "ollama"];
 
 // Raw img callers use the resolved local asset for dark-mode inversion.
 export const isBlackBackgroundLogo = (logoUrl) =>
-  logoUrl === "/icons/settings/openai.png";
+  logoUrl === "/icons/settings/openai.png" ||
+  (typeof logoUrl === "string" &&
+    logoUrl.includes("provider-logos") &&
+    LOGO_WITH_BLACK_BACKGROUND.some((provider) =>
+      logoUrl.toLowerCase().includes(provider),
+    ));
 
 // A provider mark drawn in black reads light on a dark surface.
 export const providerMarkSx = (theme, logoUrl) =>
-  theme.palette.mode === "dark" && isBlackBackgroundLogo(logoUrl)
+  theme?.palette?.mode === "dark" && isBlackBackgroundLogo(logoUrl)
     ? { filter: "invert(1) brightness(2)" }
     : {};
 
