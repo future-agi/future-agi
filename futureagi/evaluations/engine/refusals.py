@@ -19,8 +19,7 @@ def _is_refusal_class(error: BaseException) -> bool:
     from anywhere else that happens to carry the code is an ordinary failure.
     """
     return any(
-        (cls.__module__, cls.__name__) == _REFUSAL_CLASS
-        for cls in type(error).__mro__
+        (cls.__module__, cls.__name__) == _REFUSAL_CLASS for cls in type(error).__mro__
     )
 
 

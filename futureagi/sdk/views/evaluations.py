@@ -315,7 +315,7 @@ class StandaloneEvalView(APIView):
         except EvaluationDenied as denial:
             logger.warning("sdk_evaluation_denied", code=denial.code)
             return denial.response(self._gm)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - request boundary; fixed 500, class only
             # The judge's text can quote a provider's reply: log the class only.
             logger.error(
                 "sdk_standalone_eval_failed",
@@ -796,7 +796,7 @@ class StandaloneEvalView_v2(APIView):
         except EvaluationDenied as denial:
             logger.warning("sdk_evaluation_denied", code=denial.code)
             return denial.response(self._gm)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - request boundary; fixed 500, class only
             logger.error(
                 "sdk_standalone_eval_failed",
                 error_type=type(e).__name__,

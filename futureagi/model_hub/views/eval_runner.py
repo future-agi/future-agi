@@ -1717,7 +1717,7 @@ class EvaluationRunner:
                         response["reason"],
                         status,
                     )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - a failed row records the fixed reason; class only
             # Expected, handled validation failures (a required input was not
             # mapped/provided, or the eval targets a cell that already errored)
             # are user-driven, not bugs; the row is persisted as a failed result
@@ -3411,7 +3411,7 @@ class EvaluationRunner:
                 try:
                     future.result()
                     success += 1
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - a failed row marks its cell errored; class only
                     logger.error(
                         "eval_row_future_failed",
                         error_type=type(e).__name__,

@@ -526,7 +526,7 @@ class CompositeEvaluationRunner:
             )
             try:
                 self._set_metric_status(StatusType.ERROR.value)
-            except Exception as status_error:
+            except Exception as status_error:  # noqa: BLE001 - best-effort status write; error re-raised
                 logger.error(
                     "Failed to mark user_eval_metric as ERROR: %s",
                     type(status_error).__name__,
@@ -542,7 +542,7 @@ class CompositeEvaluationRunner:
                     self.user_eval_metric,
                     reason=failed_evaluation_reason(e),
                 )
-            except Exception as mark_error:
+            except Exception as mark_error:  # noqa: BLE001 - best-effort cell cleanup; error re-raised
                 logger.error(
                     "Failed to mark composite cells as ERROR: %s",
                     type(mark_error).__name__,
@@ -583,7 +583,7 @@ class CompositeEvaluationRunner:
 
             self._write_cell(column, row, outcome)
             self._write_evaluation_rows(row, outcome)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - failed row stores the fixed reason; class only
             from model_hub.views.utils.evals import failed_evaluation_reason
 
             logger.error(
@@ -625,7 +625,7 @@ class CompositeEvaluationRunner:
                     value="Evaluation failed",
                     value_infos=error_payload,
                 )
-            except Exception as mark_error:
+            except Exception as mark_error:  # noqa: BLE001 - error-cell write is best-effort; class only
                 logger.error(
                     "Failed to mark composite cell as ERROR: %s",
                     type(mark_error).__name__,

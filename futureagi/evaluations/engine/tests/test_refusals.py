@@ -7,7 +7,6 @@ from evaluations.engine.refusals import (
     input_too_large_refusal,
 )
 
-
 # Stands in for the enterprise class, which open-code tests cannot import: only
 # a class of that module and name is the refusal.
 _Refusal = type(

@@ -7551,7 +7551,7 @@ class TraceEvalView(APIView):
                         )
                     ),
                 )
-            except Exception as eval_error:
+            except Exception as eval_error:  # noqa: BLE001 - returns a failed trace result; class only
                 from tfc.ee_gates import jev_error_message
 
                 logger.error(
@@ -7571,7 +7571,7 @@ class TraceEvalView(APIView):
 
             return self._gm.success_response(response.model_dump())
 
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - request boundary; fixed reply, class only
             logger.error(
                 "trace_evaluation_request_failed",
                 error_type=type(exc).__name__,
@@ -8273,7 +8273,7 @@ class EvalPlayGroundAPIView(APIView):
                 # Bring-your-own-key models: say which key to add, from a fixed
                 # template rather than the exception text.
                 return self._gm.bad_request(exc.user_message)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - playground run boundary; fixed reply, class only
                 if isinstance(exc, EvaluationDenied):
                     logger.warning(
                         "eval_playground_usage_limit",
@@ -8299,7 +8299,7 @@ class EvalPlayGroundAPIView(APIView):
                     "Evaluation could not be completed. Please retry."
                 )
 
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - request boundary; fixed reply, class only
             logger.error(
                 "eval_playground_request_failed",
                 error_type=type(exc).__name__,
@@ -9107,7 +9107,7 @@ class TestEvaluationTemplateAPIView(APIView):
         except EvaluationDenied as denial:
             logger.warning("evaluation_template_test_denied", code=denial.code)
             return denial.response(self._gm)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - template test boundary; fixed reply, class only
             from model_hub.utils.jev_templates import jev_error_response
 
             jev_error = jev_error_response(exc)

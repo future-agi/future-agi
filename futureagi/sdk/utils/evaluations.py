@@ -78,7 +78,7 @@ def _mark_log_row_error(api_call_log_row, reason):
         config_dict.update({"output": {"output": None, "reason": reason}})
         api_call_log_row.config = json.dumps(config_dict, default=str)
         api_call_log_row.save()
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - cost-row error write is best-effort
         # Raised while handling a failed run: a rendered traceback would chain
         # the run's exception text, so log the class and frames only.
         logger.error(
@@ -91,7 +91,7 @@ def _mark_log_row_error(api_call_log_row, reason):
             # PROCESSING.
             api_call_log_row.status = APICallStatusChoices.ERROR.value
             api_call_log_row.save()
-        except Exception as status_error:
+        except Exception as status_error:  # noqa: BLE001 - best-effort status fallback
             logger.error(
                 "Standalone Eval | Could not save ERROR status",
                 error_type=type(status_error).__name__,
@@ -357,7 +357,7 @@ def _run_eval(
                 workspace_id=str(workspace.id) if workspace else None,
             )
         )
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - re-raised as StandaloneEvaluationError; class only
         from model_hub.views.utils.evals import failed_evaluation_reason
 
         refusal = input_too_large_refusal(e)
@@ -845,7 +845,7 @@ def _run_protect(
                     workspace_id=str(workspace.id) if workspace else None,
                 )
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - re-raised as StandaloneEvaluationError; class only
             from model_hub.views.utils.evals import failed_evaluation_reason
 
             # The judge's text can quote a provider's reply: log the class only.

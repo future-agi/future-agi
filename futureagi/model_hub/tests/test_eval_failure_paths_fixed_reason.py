@@ -408,9 +408,7 @@ def test_a_failed_dataset_run_records_a_fixed_reason(monkeypatch, capsys):
 
 
 @pytest.mark.django_db
-def test_a_failed_template_test_logs_only_the_error_class(
-    auth_client, user, workspace
-):
+def test_a_failed_template_test_logs_only_the_error_class(auth_client, user, workspace):
     template = EvalTemplate.no_workspace_objects.create(
         name="failure-path-template-test",
         organization=user.organization,
