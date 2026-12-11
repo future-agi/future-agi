@@ -231,7 +231,7 @@ class CICDEvaluationItemSerializer(serializers.Serializer):
 
     def validate(self, data):
         self._check_input_values(data.get("inputs"))
-        if self.parent is not None:
+        if getattr(self, "parent", None) is not None:
             return data
 
         organization = _request_organization(self.context)
