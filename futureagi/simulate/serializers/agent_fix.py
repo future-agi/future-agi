@@ -1526,6 +1526,12 @@ class AgentFixLaunchOptionsSerializer(serializers.Serializer):
         help_text="Organization-wide Epoch concurrency, monthly quota, and spend cap usage.",
     )
     must_pass_summary = serializers.SerializerMethodField()
+    excluded_without_sub_goal_count = serializers.IntegerField(
+        min_value=0,
+        required=False,
+        help_text="Scenarios in the source run that failed without any failing"
+        " sub-goal and so cannot be targeted by an Epoch.",
+    )
 
     @swagger_serializer_method(
         serializer_or_field=AgentFixMustPassSummarySerializer(allow_null=True)

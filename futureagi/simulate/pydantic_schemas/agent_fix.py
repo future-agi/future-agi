@@ -710,6 +710,9 @@ class LaunchOptions(BaseModel):
     locked_version_label: str | None = None
     # Effective Constraints on this run's agent; None when no agent version is linked.
     agent_constraints: AgentEpochConstraints | None = None
+    # Scenarios in the source run that failed without any failing sub-goal and so cannot
+    # be targeted by an Epoch.
+    excluded_without_sub_goal_count: int = 0
     # Organization-wide Epoch concurrency, monthly quota, and spend cap snapshot.
     quotas: "LaunchOrgQuotas | None" = None
 

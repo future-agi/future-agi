@@ -4,6 +4,7 @@ import {
   heldBackNote,
   testSplitKeys,
   countsLine,
+  excludedWithoutSubGoalNote,
   reviewSentence,
   budgetSteps,
   minuteSteps,
@@ -380,5 +381,18 @@ describe("constraints", () => {
     expect(
       mustPassSummaryLine({ total: 0, rerun_with_candidate: 0 }, 0),
     ).toBeNull();
+  });
+
+  it("formats excludedWithoutSubGoalNote for 0, 1, and multiple scenarios", () => {
+    expect(excludedWithoutSubGoalNote(0)).toBeNull();
+    expect(excludedWithoutSubGoalNote(-1)).toBeNull();
+    expect(excludedWithoutSubGoalNote(null)).toBeNull();
+    expect(excludedWithoutSubGoalNote(undefined)).toBeNull();
+    expect(excludedWithoutSubGoalNote(1)).toBe(
+      "1 failed scenario has no failing sub-goal and can't be targeted by Epoch.",
+    );
+    expect(excludedWithoutSubGoalNote(3)).toBe(
+      "3 failed scenarios have no failing sub-goal and can't be targeted by Epoch.",
+    );
   });
 });

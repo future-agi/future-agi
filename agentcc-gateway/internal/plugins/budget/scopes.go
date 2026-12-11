@@ -10,7 +10,7 @@ import (
 // HierarchyScopes is shared by ordinary spend recording and video reservations.
 // Zero limits retain soft-budget accounting without imposing a hard ceiling.
 func HierarchyScopes(b *tenant.BudgetsConfig, rc *models.RequestContext) []video.BudgetReservation {
-	return hierarchyScopesForModel(b, rc, rc.Model)
+	return hierarchyScopesForModel(b, rc, canonicalModel(rc.Model))
 }
 
 // hierarchyScopesForModel is HierarchyScopes with the per-model limits taken
@@ -44,7 +44,8 @@ func hierarchyScopesForModel(b *tenant.BudgetsConfig, rc *models.RequestContext,
 		if p == "" {
 			p = period
 		}
-		limit, ml := lc.Limit, lc.PerModel[model]
+		limit := lc.Limit
+		ml, _ := perModelLimit(lc.PerModel, model)
 		if lc.Hard != nil && !*lc.Hard {
 			limit = 0
 			ml = 0

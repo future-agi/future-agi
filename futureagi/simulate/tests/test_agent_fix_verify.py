@@ -40,6 +40,7 @@ from simulate.services.agent_fix_runs import close_fix_run, request_stop
 from simulate.services.agent_fix_verify import (
     VERIFY_CHECK_LABEL,
     advance_verify_change,
+    prepare_recheck_candidate,
     start_verify_change,
 )
 from simulate.services.hosted_harness import HostedHarnessError
@@ -811,3 +812,60 @@ class TestVerifyHttpAndChainAggregation:
         with pytest.raises(HostedHarnessError) as exc_pr:
             open_pull_request(winner_cand, user=user)
         assert exc_pr.value.code == "fix_verify_no_pull_request"
+
+    def test_prepare_recheck_candidate_retry_marks_verify_stage_once(
+        self, environment, source_run, user, django_capture_on_commit_callbacks
+    ):
+        from unittest.mock import AsyncMock
+
+        v2 = _add_candidate_version(environment, description="rebased")
+        _ready(
+            environment,
+            v2.id,
+            environment.environment_version,
+            environment.suite_version,
+        )
+        recheck = _fix_run(source_run, state=AgentFixRun.State.RUNNING, created_by=user)
+        recheck.stage = "recheck_prepare"
+        recheck.request = {
+            **recheck.request,
+            "recheck": {
+                "source_fix_run_id": str(source_run.id),
+                "source_candidate_id": str(uuid.uuid4()),
+                "source_base_commit": "a" * 40,
+                "target_agent_version_id": str(environment.agent_version_id),
+                "target_commit": "b" * 40,
+                "rebased_candidate_version_id": str(v2.id),
+            },
+        }
+        recheck.save(update_fields=["stage", "request"])
+        AgentFixCandidate.no_workspace_objects.create(
+            fix_run=recheck,
+            attempt=1,
+            agent_version=v2,
+            patch_object_key="fix-patches/recheck-1.diff",
+            summary="rebased",
+            outcome=CandidateOutcome.PENDING.value,
+        )
+        layer = MagicMock(group_send=AsyncMock())
+
+        with (
+            patch(
+                "simulate.utils.websocket_notifications.get_channel_layer",
+                return_value=layer,
+            ),
+            patch(
+                "simulate.services.agent_fix_agents.VersionedSourceAgent.check",
+                return_value="passed",
+            ),
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            assert prepare_recheck_candidate(str(recheck.id)) is False
+            recheck.refresh_from_db()
+            assert recheck.stage == "recheck_verify"
+            assert prepare_recheck_candidate(str(recheck.id)) is False
+
+        assert layer.group_send.await_count == 1
+        payload = layer.group_send.call_args.args[1]["payload"]
+        assert payload["data"]["event"] == "stage_changed"
+        assert payload["data"]["stage"] == "recheck_verify"
