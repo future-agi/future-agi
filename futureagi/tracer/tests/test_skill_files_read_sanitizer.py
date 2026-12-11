@@ -443,6 +443,10 @@ ESCAPED_UNREAD = [
     "[" + ESCAPED_DOTTED,
     *(_dotted_with(segment)[:-2] for segment in ESCAPED_ESCAPES),
     *(json.dumps(json.dumps(_dotted_with(segment))) for segment in ESCAPED_ESCAPES),
+    # The mark split by a NUL character, written or escaped: COPY drops NUL
+    # characters from jsonb keys.
+    '{"fi.skill.files\x00_read.path": "' + PATHS[0],
+    '{"fi.skill.files\\u0000_read.path": "' + PATHS[0],
 ]
 
 

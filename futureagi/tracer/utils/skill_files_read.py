@@ -194,7 +194,9 @@ def _text_names_namespace(text):
     resolved one layer per pass, at every encoding depth. An escaped character
     other than ``\\uXXXX`` reads as itself, which can only find the mark more
     often. Text with escapes that is too long to resolve, or that still holds
-    escapes after many passes, counts as one that does."""
+    escapes after many passes, counts as one that does. NUL characters, written
+    or escaped, are removed at every depth: COPY drops them from jsonb keys."""
+    text = text.replace("\x00", "")
     if _NAMESPACE_MARK in text:
         return True
     if "\\" not in text:
@@ -202,7 +204,7 @@ def _text_names_namespace(text):
     if len(text) > _MAX_ESCAPED_LENGTH:
         return True
     for _ in range(_MAX_UNESCAPES):
-        resolved = _JSON_ESCAPE.sub(_unescape, text)
+        resolved = _JSON_ESCAPE.sub(_unescape, text).replace("\x00", "")
         if _NAMESPACE_MARK in resolved:
             return True
         if "\\" not in resolved or resolved == text:
