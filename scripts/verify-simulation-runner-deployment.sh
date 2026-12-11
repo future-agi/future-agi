@@ -834,8 +834,23 @@ for region in eu us; do
         "$region runner activity concurrency default is not 4"
     [[ "$child_concurrency" == "$activity_concurrency" ]] || die "$region runner concurrency caps differ"
 
-    assert_rendered_env_value "$rendered_worker" TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS 4 \
-        "$region runner workflow-task concurrency is not 4"
+    workflow_concurrency=$(rendered_env_value TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS "$rendered_worker")
+    [[ "$workflow_concurrency" == "4" || "$workflow_concurrency" == "32" ]] || \
+        die "$region runner workflow-task concurrency is neither 4 nor 32 (got: $workflow_concurrency)"
+    launch_queue=$(rendered_env_value SIMULATION_RUNNER_LAUNCH_TASK_QUEUE "$rendered_worker")
+    poll_queue=$(rendered_env_value SIMULATION_RUNNER_POLL_TASK_QUEUE "$rendered_worker")
+    if [[ -n "$launch_queue" && "$launch_queue" != "simulation_runner" && "$launch_queue" != "simulation_runner_launch" ]]; then
+        die "$region runner SIMULATION_RUNNER_LAUNCH_TASK_QUEUE is invalid ($launch_queue)"
+    fi
+    if [[ -n "$poll_queue" && "$poll_queue" != "simulation_runner" && "$poll_queue" != "simulation_runner_poll" ]]; then
+        die "$region runner SIMULATION_RUNNER_POLL_TASK_QUEUE is invalid ($poll_queue)"
+    fi
+    if [[ "$launch_queue" == "simulation_runner_launch" && ! -f "$chart_dir/templates/temporal-worker-simulation-runner-launch.yaml" ]]; then
+        die "$region routes launches to simulation_runner_launch without a launch worker template"
+    fi
+    if [[ "$poll_queue" == "simulation_runner_poll" && ! -f "$chart_dir/templates/temporal-worker-simulation-runner-poll.yaml" ]]; then
+        die "$region routes polls to simulation_runner_poll without a poll worker template"
+    fi
     assert_rendered_env_value "$rendered_worker" TEMPORAL_GRACEFUL_SHUTDOWN_TIMEOUT 4200 \
         "$region runner graceful shutdown timeout is not 4200"
     assert_rendered_env_value "$rendered_worker" HOSTED_RUNNER_VOICE_ENABLED false \

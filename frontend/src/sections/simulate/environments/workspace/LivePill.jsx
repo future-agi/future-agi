@@ -26,6 +26,9 @@ export default function LivePill({ env, building }) {
   const isAwaiting =
     Boolean(env?.awaitingApproval) ||
     env?.status === ENV_STATUS.AWAITING_APPROVAL;
+  const isNeedsInput =
+    env?.buildStatus === BUILD_STATUS.NEEDS_INPUT ||
+    env?.status === ENV_STATUS.NEEDS_INPUT;
   const isCancelling = env?.status === ENV_STATUS.CANCELLING;
   // A design's first build that was stopped or failed says so too.
   const design = env?.designBuild?.status;
@@ -40,11 +43,16 @@ export default function LivePill({ env, building }) {
     (env?.buildStatus === BUILD_STATUS.BUILDING || !!env?.buildingLabel);
   const isFailed =
     !isBuilding &&
+    !isNeedsInput &&
     (env?.buildStatus === BUILD_STATUS.FAILED || design === "failed");
   const isRunning =
-    !isBuilding && !isFailed && env?.status === ENV_STATUS.RUNNING;
+    !isBuilding &&
+    !isNeedsInput &&
+    !isFailed &&
+    env?.status === ENV_STATUS.RUNNING;
   const isNeedsAgent =
     !isAwaiting &&
+    !isNeedsInput &&
     !isCancelled &&
     !isCancelling &&
     !isFailed &&
@@ -55,64 +63,72 @@ export default function LivePill({ env, building }) {
     isBenchmarkAwaitingAgent(env);
   const key = isAwaiting
     ? ENV_STATUS.AWAITING_APPROVAL
-    : isCancelled
-      ? ENV_STATUS.CANCELLED
-      : isCancelling
-        ? ENV_STATUS.CANCELLING
-        : isFailed
-          ? ENV_STATUS.FAILED
-          : isFinalizing
-            ? ENV_STATUS.FINALIZING
-            : isReading
-              ? ENV_STATUS.READING
-              : isBuilding
-                ? ENV_STATUS.BUILDING
-                : isRunning
-                  ? ENV_STATUS.RUNNING
-                  : isNeedsAgent
-                    ? "needs_agent"
-                    : ENV_STATUS.READY;
+    : isNeedsInput
+      ? ENV_STATUS.NEEDS_INPUT
+      : isCancelled
+        ? ENV_STATUS.CANCELLED
+        : isCancelling
+          ? ENV_STATUS.CANCELLING
+          : isFailed
+            ? ENV_STATUS.FAILED
+            : isFinalizing
+              ? ENV_STATUS.FINALIZING
+              : isReading
+                ? ENV_STATUS.READING
+                : isBuilding
+                  ? ENV_STATUS.BUILDING
+                  : isRunning
+                    ? ENV_STATUS.RUNNING
+                    : isNeedsAgent
+                      ? "needs_agent"
+                      : ENV_STATUS.READY;
   const label = isAwaiting
     ? WORKSPACE_COPY.awaitingApprovalLabel
-    : isCancelled
-      ? WORKSPACE_COPY.cancelledLabel
-      : isCancelling
-        ? WORKSPACE_COPY.cancellingLabel
-        : isFailed
-          ? WORKSPACE_COPY.failedLabel
-          : isFinalizing
-            ? WORKSPACE_COPY.finalizingLabel
-            : isReading
-              ? WORKSPACE_COPY.readingLabel
-              : isBuilding
-                ? env?.buildingLabel || WORKSPACE_COPY.buildingLabel
-                : isRunning
-                  ? STATUS_META.running.label
-                  : isNeedsAgent
-                    ? BENCHMARK_COPY.needsAgentLabel
-                    : WORKSPACE_COPY.live;
+    : isNeedsInput
+      ? WORKSPACE_COPY.needsInputLabel
+      : isCancelled
+        ? WORKSPACE_COPY.cancelledLabel
+        : isCancelling
+          ? WORKSPACE_COPY.cancellingLabel
+          : isFailed
+            ? WORKSPACE_COPY.failedLabel
+            : isFinalizing
+              ? WORKSPACE_COPY.finalizingLabel
+              : isReading
+                ? WORKSPACE_COPY.readingLabel
+                : isBuilding
+                  ? env?.buildingLabel || WORKSPACE_COPY.buildingLabel
+                  : isRunning
+                    ? STATUS_META.running.label
+                    : isNeedsAgent
+                      ? BENCHMARK_COPY.needsAgentLabel
+                      : WORKSPACE_COPY.live;
   const tooltip = isAwaiting
     ? env?.buildingTooltip || WORKSPACE_COPY.awaitingApprovalTooltip
-    : isCancelled
-      ? WORKSPACE_COPY.cancelledTooltip
-      : isCancelling
-        ? WORKSPACE_COPY.cancellingTooltip
-        : isFailed
-          ? WORKSPACE_COPY.failedTooltip
-          : isFinalizing
-            ? WORKSPACE_COPY.finalizingTooltip
-            : isReading
-              ? WORKSPACE_COPY.readingTooltip
-              : isBuilding
-                ? env?.buildingTooltip || WORKSPACE_COPY.buildingTooltip
-                : isRunning
-                  ? WORKSPACE_COPY.runningTooltip
-                  : isNeedsAgent
-                    ? BENCHMARK_COPY.needsAgentTooltip
-                    : WORKSPACE_COPY.liveTooltip;
+    : isNeedsInput
+      ? WORKSPACE_COPY.needsInputTooltip
+      : isCancelled
+        ? WORKSPACE_COPY.cancelledTooltip
+        : isCancelling
+          ? WORKSPACE_COPY.cancellingTooltip
+          : isFailed
+            ? WORKSPACE_COPY.failedTooltip
+            : isFinalizing
+              ? WORKSPACE_COPY.finalizingTooltip
+              : isReading
+                ? WORKSPACE_COPY.readingTooltip
+                : isBuilding
+                  ? env?.buildingTooltip || WORKSPACE_COPY.buildingTooltip
+                  : isRunning
+                    ? WORKSPACE_COPY.runningTooltip
+                    : isNeedsAgent
+                      ? BENCHMARK_COPY.needsAgentTooltip
+                      : WORKSPACE_COPY.liveTooltip;
   // The in-flight states pulse; the rest sit still.
   const pulsing =
-    !isAwaiting && (isReading || isBuilding || isFinalizing || isCancelling);
+    !isAwaiting &&
+    !isNeedsInput &&
+    (isReading || isBuilding || isFinalizing || isCancelling);
 
   return (
     <CustomTooltip show title={tooltip} size="small" arrow>

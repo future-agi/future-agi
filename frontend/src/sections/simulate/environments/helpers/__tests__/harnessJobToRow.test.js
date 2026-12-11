@@ -180,6 +180,13 @@ describe("buildStatusFor", () => {
     expect(buildStatusFor("canceled")).toBe(BUILD_STATUS.FAILED);
   });
 
+  it("maps awaiting_user_input and needs_input → needs_input", () => {
+    expect(buildStatusFor("awaiting_user_input")).toBe(
+      BUILD_STATUS.NEEDS_INPUT,
+    );
+    expect(buildStatusFor("needs_input")).toBe(BUILD_STATUS.NEEDS_INPUT);
+  });
+
   it("maps every stage before completed → building", () => {
     ["running", "finalizing", "cleaning_up"].forEach((s) =>
       expect(buildStatusFor(s)).toBe(BUILD_STATUS.BUILDING),
@@ -213,6 +220,7 @@ describe("jobStatusFor", () => {
     ["acquiring_source", null, ENV_STATUS.BUILDING],
     ["generating_environment", null, ENV_STATUS.BUILDING],
     ["awaiting_approval", null, ENV_STATUS.AWAITING_APPROVAL],
+    ["awaiting_user_input", null, ENV_STATUS.NEEDS_INPUT],
   ])(
     "stage %s with cancel_requested_at=%s reads %s",
     (stage, cancelAt, expected) => {
@@ -276,6 +284,8 @@ describe("envStatusFor", () => {
     ["awaiting_approval", "awaiting_approval", ENV_STATUS.AWAITING_APPROVAL],
     ["awaiting_approval", ENV_STATUS.BUILDING, ENV_STATUS.AWAITING_APPROVAL],
     ["awaiting_approval", "reading", ENV_STATUS.READING],
+    ["awaiting_user_input", "needs_input", ENV_STATUS.NEEDS_INPUT],
+    ["awaiting_user_input", ENV_STATUS.BUILDING, ENV_STATUS.NEEDS_INPUT],
     ["completed", "completed", ENV_STATUS.READY],
   ])("stage %s with backend status %s reads %s", (stage, status, expected) => {
     expect(envStatusFor(stage, status)).toBe(expected);

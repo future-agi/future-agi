@@ -156,6 +156,9 @@ from simulate.serializers.harness_environment import (
     HarnessDraftValidateSerializer,
     HarnessEnvironmentAddEvaluationSerializer,
     HarnessEnvironmentAvailableEvalsSerializer,
+    HarnessEnvironmentBuildResumeRequestSerializer,
+    HarnessEnvironmentBuildResumeResponseSerializer,
+    HarnessEnvironmentBuildRetryRequestSerializer,
     HarnessEnvironmentBuildRetrySerializer,
     HarnessEnvironmentDetailQuerySerializer,
     HarnessEnvironmentDetailSerializer,
@@ -2021,12 +2024,13 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
 
     @viewer_denied("start the build again")
     @validated_request(
-        request_serializer=EmptyRequestSerializer,
+        request_serializer=HarnessEnvironmentBuildRetryRequestSerializer,
         responses={202: HarnessEnvironmentBuildRetrySerializer},
         operation_id="simulate_api_harness-environments_build_retry",
         operation_description=(
-            "Start a stopped build again from its approved design. A build that "
-            "already froze its world and scenarios resumes at the release checks."
+            "Start a stopped build again from the last completed step (or from the "
+            "beginning when start_over=true). A build with a saved checkpoint resumes "
+            "at world, scenarios, validation, or checks rather than restarting from step 1."
         ),
     )
     @action(detail=True, methods=["post"], url_path="build/retry")
@@ -2042,12 +2046,52 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             user=request.user,
             base_url=_public_base_url(request),
             request=request,
+            start_over=request.validated_data["start_over"],
         )
         return Response(
             {
                 "environment_id": str(job.id),
                 "state": job.state,
                 "resume_from": resume_from,
+            },
+            status=status.HTTP_202_ACCEPTED,
+        )
+
+    @viewer_denied("resume the build")
+    @validated_request(
+        request_serializer=HarnessEnvironmentBuildResumeRequestSerializer,
+        responses={202: HarnessEnvironmentBuildResumeResponseSerializer},
+        operation_id="simulate_api_harness-environments_build_resume",
+        operation_description=(
+            "Validate supplied missing inputs (including live credential probes), "
+            "create a new AgentVersion when agent credentials or config change, and "
+            "resume a paused or stopped build from the exact stopped stage."
+        ),
+    )
+    @action(detail=True, methods=["post"], url_path="build/resume")
+    def resume_build(self, request, pk=None):
+        from simulate.services.harness_build_retry import resume_build_with_inputs
+        from simulate.services.hosted_harness_ingress import _public_base_url
+
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        job, resume_from, applied = resume_build_with_inputs(
+            job,
+            inputs=request.validated_data,
+            user=request.user,
+            base_url=_public_base_url(request),
+            request=request,
+            start_over=request.validated_data["start_over"],
+        )
+        return Response(
+            {
+                "environment_id": str(job.id),
+                "state": job.state,
+                "resume_from": resume_from,
+                "new_agent_version_id": applied.new_agent_version_id,
+                "new_agent_version_number": applied.new_agent_version_number,
+                "probes": applied.probes,
             },
             status=status.HTTP_202_ACCEPTED,
         )

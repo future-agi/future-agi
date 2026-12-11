@@ -507,7 +507,10 @@ def _ensure_workflows_registered() -> None:
     # This workflow dispatches the released SDK to the simulation-runner worker
     # (plan §9); it runs on `simulation_runner`, not the native call queues.
     try:
-        from simulate.temporal.constants import QUEUE_RUNNER
+        from simulate.temporal.constants import (
+            QUEUE_RUNNER,
+            QUEUE_RUNNER_POLL,
+        )
         from simulate.temporal.workflows.agent_fix_issue_workflow import (
             AgentFixIssueWorkflow,
         )
@@ -547,6 +550,10 @@ def _ensure_workflows_registered() -> None:
         register_for_queues(
             queues=["default"],
             workflows=[SweepOrphanRemoteBrowserSessionsWorkflow],
+        )
+        register_for_queues(
+            queues=[QUEUE_RUNNER_POLL],
+            workflows=[HostedHarnessGatewayWorkflow],
         )
     except ImportError as e:
         from tfc.logging.temporal import get_logger
@@ -885,7 +892,11 @@ def _ensure_activities_registered() -> None:
         from simulate.temporal.activities.remote_browser_sweeper import (
             sweep_orphan_remote_browser_sessions,
         )
-        from simulate.temporal.constants import QUEUE_RUNNER
+        from simulate.temporal.constants import (
+            QUEUE_RUNNER,
+            QUEUE_RUNNER_LAUNCH,
+            QUEUE_RUNNER_POLL,
+        )
 
         hosted_runner_activities: list[Callable] = [
             build_runner_job,
@@ -921,6 +932,21 @@ def _ensure_activities_registered() -> None:
         register_for_queues(
             queues=["default"],
             activities=[sweep_orphan_remote_browser_sessions],
+        )
+        register_for_queues(
+            queues=[QUEUE_RUNNER_LAUNCH],
+            activities=[launch_hosted_harness_job],
+        )
+        register_for_queues(
+            queues=[QUEUE_RUNNER_POLL],
+            activities=[
+                acquire_hosted_harness_slot,
+                cancel_waiting_hosted_harness_job,
+                recover_or_release_hosted_harness_launch,
+                poll_hosted_harness_attempt,
+                cancel_hosted_harness_attempt,
+                record_hosted_harness_launch_failure,
+            ],
         )
         log.info(
             "registered_hosted_runner_activities", count=len(hosted_runner_activities)

@@ -668,6 +668,7 @@ import type {
   GetTraceAnnotationValuesResponseApi,
   GitHubInstallCompleteApi,
   GitHubInstallCompleteResponseApi,
+  GitHubInstallRequestResponseApi,
   GitHubInstallResponseApi,
   GraphCreateApi,
   GraphDetailApi,
@@ -759,7 +760,10 @@ import type {
   HarnessDraftsApi,
   HarnessEnvironmentAddEvaluationApi,
   HarnessEnvironmentAvailableEvalsApi,
+  HarnessEnvironmentBuildResumeRequestApi,
+  HarnessEnvironmentBuildResumeResponseApi,
   HarnessEnvironmentBuildRetryApi,
+  HarnessEnvironmentBuildRetryRequestApi,
   HarnessEnvironmentDetailApi,
   HarnessEnvironmentEvalEditApi,
   HarnessEnvironmentEvalRequirementApi,
@@ -22827,6 +22831,104 @@ export const integrationsGithubInstallCompleteCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(gitHubInstallCompleteApi),
+    },
+  );
+};
+
+export type integrationsGithubInstallRequestListResponse200 = {
+  data: GitHubInstallRequestResponseApi;
+  status: 200;
+};
+
+export type integrationsGithubInstallRequestListResponse400 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 400;
+};
+
+export type integrationsGithubInstallRequestListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400>;
+};
+
+export type integrationsGithubInstallRequestListResponseSuccess =
+  integrationsGithubInstallRequestListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type integrationsGithubInstallRequestListResponseError = (
+  | integrationsGithubInstallRequestListResponse400
+  | integrationsGithubInstallRequestListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type integrationsGithubInstallRequestListResponse =
+  | integrationsGithubInstallRequestListResponseSuccess
+  | integrationsGithubInstallRequestListResponseError;
+
+export const getIntegrationsGithubInstallRequestListUrl = () => {
+  return `/integrations/github/install/request/`;
+};
+
+export const integrationsGithubInstallRequestList = async (
+  options?: RequestInit,
+): Promise<integrationsGithubInstallRequestListResponse> => {
+  return apiMutator<integrationsGithubInstallRequestListResponse>(
+    getIntegrationsGithubInstallRequestListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type integrationsGithubInstallRequestDeleteResponse200 = {
+  data: GitHubInstallRequestResponseApi;
+  status: 200;
+};
+
+export type integrationsGithubInstallRequestDeleteResponse400 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 400;
+};
+
+export type integrationsGithubInstallRequestDeleteResponse403 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 403;
+};
+
+export type integrationsGithubInstallRequestDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403>;
+};
+
+export type integrationsGithubInstallRequestDeleteResponseSuccess =
+  integrationsGithubInstallRequestDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type integrationsGithubInstallRequestDeleteResponseError = (
+  | integrationsGithubInstallRequestDeleteResponse400
+  | integrationsGithubInstallRequestDeleteResponse403
+  | integrationsGithubInstallRequestDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type integrationsGithubInstallRequestDeleteResponse =
+  | integrationsGithubInstallRequestDeleteResponseSuccess
+  | integrationsGithubInstallRequestDeleteResponseError;
+
+export const getIntegrationsGithubInstallRequestDeleteUrl = () => {
+  return `/integrations/github/install/request/`;
+};
+
+export const integrationsGithubInstallRequestDelete = async (
+  options?: RequestInit,
+): Promise<integrationsGithubInstallRequestDeleteResponse> => {
+  return apiMutator<integrationsGithubInstallRequestDeleteResponse>(
+    getIntegrationsGithubInstallRequestDeleteUrl(),
+    {
+      ...options,
+      method: "DELETE",
     },
   );
 };
@@ -86706,6 +86808,59 @@ export const simulateApiHarnessEnvironmentsAgentPolicy = async (
   );
 };
 
+export type simulateApiHarnessEnvironmentsBuildResumeResponse202 = {
+  data: HarnessEnvironmentBuildResumeResponseApi;
+  status: 202;
+};
+
+export type simulateApiHarnessEnvironmentsBuildResumeResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessEnvironmentsBuildResumeResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 202 | 403>;
+};
+
+export type simulateApiHarnessEnvironmentsBuildResumeResponseSuccess =
+  simulateApiHarnessEnvironmentsBuildResumeResponse202 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsBuildResumeResponseError = (
+  | simulateApiHarnessEnvironmentsBuildResumeResponse403
+  | simulateApiHarnessEnvironmentsBuildResumeResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessEnvironmentsBuildResumeResponse =
+  | simulateApiHarnessEnvironmentsBuildResumeResponseSuccess
+  | simulateApiHarnessEnvironmentsBuildResumeResponseError;
+
+export const getSimulateApiHarnessEnvironmentsBuildResumeUrl = (id: string) => {
+  return `/simulate/api/harness-environments/${id}/build/resume/`;
+};
+
+/**
+ * Validate supplied missing inputs (including live credential probes), create a new AgentVersion when agent credentials or config change, and resume a paused or stopped build from the exact stopped stage.
+ */
+export const simulateApiHarnessEnvironmentsBuildResume = async (
+  id: string,
+  harnessEnvironmentBuildResumeRequestApi: HarnessEnvironmentBuildResumeRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsBuildResumeResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsBuildResumeResponse>(
+    getSimulateApiHarnessEnvironmentsBuildResumeUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessEnvironmentBuildResumeRequestApi),
+    },
+  );
+};
+
 export type simulateApiHarnessEnvironmentsBuildRetryResponse202 = {
   data: HarnessEnvironmentBuildRetryApi;
   status: 202;
@@ -86741,11 +86896,11 @@ export const getSimulateApiHarnessEnvironmentsBuildRetryUrl = (id: string) => {
 };
 
 /**
- * Start a stopped build again from its approved design. A build that already froze its world and scenarios resumes at the release checks.
+ * Start a stopped build again from the last completed step (or from the beginning when start_over=true). A build with a saved checkpoint resumes at world, scenarios, validation, or checks rather than restarting from step 1.
  */
 export const simulateApiHarnessEnvironmentsBuildRetry = async (
   id: string,
-  emptyRequestApi: EmptyRequestApi,
+  harnessEnvironmentBuildRetryRequestApi: HarnessEnvironmentBuildRetryRequestApi,
   options?: RequestInit,
 ): Promise<simulateApiHarnessEnvironmentsBuildRetryResponse> => {
   return apiMutator<simulateApiHarnessEnvironmentsBuildRetryResponse>(
@@ -86754,7 +86909,7 @@ export const simulateApiHarnessEnvironmentsBuildRetry = async (
       ...options,
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(emptyRequestApi),
+      body: JSON.stringify(harnessEnvironmentBuildRetryRequestApi),
     },
   );
 };

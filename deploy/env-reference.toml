@@ -761,10 +761,10 @@ keeps its default below, so parallelism stays off until you turn it on.
     text = "Sandbox snapshot names, comma-separated, whose hook measures the model calls of an agent that traces nothing itself. A name counts only when `ALK_HOSTED_OBSERVABILITY_EXPORT_SNAPSHOTS` lists it too. Empty means an untraced agent's runs export nothing. List a snapshot only once it carries agent-learning-kit's `simulation_measure` module: an older hook puts the agent's ingest key on any exporter the agent aims at its own traces endpoint."
 
     [[part.section.row]]
-    keys = ["HARNESS_OBSERVABILITY", "FI_HARNESS_PROJECT"]
+    keys = ["HARNESS_OBSERVABILITY", "HARNESS_OBSERVABILITY_PROJECT", "HARNESS_OBSERVABILITY_URL", "FI_HARNESS_PROJECT"]
     default = "empty (off)"
     setups = ["S", "D", "H"]
-    text = "Not applied to hosted sandboxes. Whatever `HARNESS_OBSERVABILITY` is set to, the harness in a hosted sandbox never traces itself into Observe: it always runs with that tracing off, and the backend's `FI_API_KEY` and `FI_SECRET_KEY` are never sent to a sandbox. `FI_HARNESS_PROJECT` (the project that tracing would write to) therefore has no effect there either."
+    text = "Not applied to hosted sandboxes. Whatever `HARNESS_OBSERVABILITY` is set to, the harness in a hosted sandbox never traces itself into Observe: it always runs with that tracing off, and neither `HARNESS_OBSERVABILITY_API_KEY` / `HARNESS_OBSERVABILITY_SECRET_KEY` nor the backend's `FI_API_KEY` / `FI_SECRET_KEY` are ever sent to a sandbox. `HARNESS_OBSERVABILITY_PROJECT`, `HARNESS_OBSERVABILITY_URL`, and legacy `FI_HARNESS_PROJECT` therefore have no effect on hosted self-tracing."
 
     [[part.section.row]]
     keys = ["ALK_HOSTED_WEBRTC_EGRESS_CIDRS"]
@@ -1111,6 +1111,18 @@ Distributed's `backend` read them too.
     default = "`false` (the runner container: `true`)"
     setups = ["D", "H"]
     text = "Send eligible simulation runs to the runner."
+
+    [[part.section.row]]
+    keys = ["SIMULATION_RUNNER_LAUNCH_TASK_QUEUE"]
+    default = "`simulation_runner`"
+    setups = ["D", "H"]
+    text = "Task queue for hosted harness sandbox launches (`simulation_runner` or `simulation_runner_launch`). Keep default until dedicated launch workers are running."
+
+    [[part.section.row]]
+    keys = ["SIMULATION_RUNNER_POLL_TASK_QUEUE"]
+    default = "`simulation_runner`"
+    setups = ["D", "H"]
+    text = "Task queue for hosted harness gateway workflows and attempt polls (`simulation_runner` or `simulation_runner_poll`). Keep default until dedicated poll workers are running."
 
     [[part.section.row]]
     keys = ["HOSTED_RUNNER_VOICE_ENABLED"]
@@ -1931,6 +1943,12 @@ sandbox port, and its `ml` and `sandbox` profiles publish none either.
     default = "`50`, `50`"
     setups = ["D", "H"]
     text = "Slots of the all-queues `worker`. Standalone ignores these (see `FI_APP_TEMPORAL_*`)."
+
+    [[part.section.row]]
+    keys = ["TEMPORAL_METRICS_PROMETHEUS_BIND_ADDRESS"]
+    default = "empty (disabled)"
+    setups = ["D", "H"]
+    text = "Host and port (for example `0.0.0.0:9091`) for Temporal SDK worker Prometheus `/metrics` scraping, including per-queue schedule-to-start latency histograms."
 
     [[part.section.row]]
     keys = ["TEMPORAL_DEFAULT_MAX_ACTIVITIES", "TEMPORAL_DEFAULT_MAX_WORKFLOWS"]

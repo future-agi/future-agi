@@ -1916,8 +1916,8 @@ async def test_e2e_simulation_only_workflow_real_temporal_postgres_and_django_ac
                     assert timers == [60]
                     assert len(running_poll_snapshots) == 1
                     assert running_poll_snapshots[0] == {
-                        "total": 3,
-                        "downloads": [_ENTRYPOINT_COMMAND_ID_FILE],
+                        "total": 2,
+                        "downloads": [],
                         "command_polls": 1,
                         "log_polls": 0,
                         "execs": [],

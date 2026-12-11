@@ -1438,6 +1438,8 @@ export default function RunDetail({
         openingId={openingId}
         executionId={backed ? executionId : null}
         agentType={stats.agentType}
+        runLive={live}
+        runCompletedAt={identity?.completedAt}
         onClose={() => showCall(null)}
         hasPrev={callNav.hasPrev}
         hasNext={callNav.hasNext}

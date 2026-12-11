@@ -2,16 +2,19 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import inspect
 import math
 import threading
+from typing import Any
 
 import structlog
-from django.db import DatabaseError
+from django.db import DatabaseError, close_old_connections
 from django.utils import timezone
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from simulate.temporal.activities.hosted_runner import _run_db
+from simulate.temporal.constants import HOSTED_HARNESS_LAUNCH_HEARTBEAT_FACTOR
 from simulate.temporal.types.hosted_harness_gateway import (
     DEFAULT_POLL_INTERVAL_SECONDS,
     DEFAULT_STEADY_POLL_MAX_SECONDS,
@@ -29,6 +32,7 @@ from simulate.temporal.types.hosted_harness_gateway import (
     HostedHarnessSlotAcquireInput,
     HostedHarnessSlotAcquireOutput,
 )
+from tfc.temporal.common.heartbeat import Heartbeater
 
 logger = structlog.get_logger(__name__)
 
@@ -235,64 +239,100 @@ async def launch_hosted_harness_job(
     from simulate.models import HostedHarnessJob
     from simulate.services.harness_versioning.assembly import CertifyWaitRequired
     from simulate.services.hosted_harness import HostedHarnessError
-    from simulate.services.hosted_harness_gateway import HostedHarnessGateway
+    from simulate.services.hosted_harness_gateway import (
+        HostedHarnessGateway,
+        _LaunchCancelled,
+    )
     from simulate.services.sandbox_admission import (
-        SLOT_HEARTBEAT_INTERVAL_SECONDS,
         SandboxCapacityDeferred,
         release_slot,
     )
 
-    abort_event = threading.Event()
+    cancel_event = threading.Event()
+    in_temporal_activity = activity.in_activity()
 
     def _launch() -> HostedHarnessLaunchOutput:
-        job = (
-            HostedHarnessJob._base_manager.select_related("organization")
-            .filter(id=input.job_id)
-            .first()
-        )
-        if job is None or job.deleted:
-            release_slot(input.slot_id, reason="deleted", fence_expired=True)
-            raise ApplicationError(
-                "Hosted harness job was deleted before launch",
-                {
-                    "code": "job_deleted",
-                    "message": "Hosted harness job was deleted before launch",
-                    "domain": "infrastructure",
-                    "retryable": False,
-                },
-                type="HostedHarnessNonRetryableError",
-                non_retryable=True,
-            )
         try:
-            attempt = HostedHarnessGateway().launch(
-                job,
-                endpoint_base_url=input.endpoint_base_url,
-                slot_id=input.slot_id,
-                supports_capacity_deferral=input.supports_capacity_deferral,
-                abort_event=abort_event,
+            job = (
+                HostedHarnessJob._base_manager.select_related("organization")
+                .filter(id=input.job_id)
+                .first()
             )
-        except SandboxCapacityDeferred as deferred:
-            return HostedHarnessLaunchOutput(
-                attempt_id=None,
-                capacity_deferred=True,
-                retry_after_seconds=deferred.retry_after_seconds,
+            if job is None or job.deleted:
+                release_slot(input.slot_id, reason="deleted", fence_expired=True)
+                raise ApplicationError(
+                    "Hosted harness job was deleted before launch",
+                    {
+                        "code": "job_deleted",
+                        "message": "Hosted harness job was deleted before launch",
+                        "domain": "infrastructure",
+                        "retryable": False,
+                    },
+                    type="HostedHarnessNonRetryableError",
+                    non_retryable=True,
+                )
+            gateway = HostedHarnessGateway()
+            params = inspect.signature(gateway.launch).parameters
+            accepts_var_kw = any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
             )
-        return HostedHarnessLaunchOutput(attempt_id=str(attempt.id))
+            launch_kwargs: dict[str, Any] = {
+                "endpoint_base_url": input.endpoint_base_url,
+            }
+            if accepts_var_kw or "slot_id" in params:
+                launch_kwargs["slot_id"] = input.slot_id
+            if accepts_var_kw or "supports_capacity_deferral" in params:
+                launch_kwargs["supports_capacity_deferral"] = (
+                    input.supports_capacity_deferral
+                )
+            if accepts_var_kw or "cancel_event" in params:
+                launch_kwargs["cancel_event"] = cancel_event
+            try:
+                attempt = gateway.launch(job, **launch_kwargs)
+            except SandboxCapacityDeferred as deferred:
+                return HostedHarnessLaunchOutput(
+                    attempt_id=None,
+                    capacity_deferred=True,
+                    retry_after_seconds=deferred.retry_after_seconds,
+                )
+            return HostedHarnessLaunchOutput(attempt_id=str(attempt.id))
+        finally:
+            close_old_connections()
 
-    async def _heartbeat_loop() -> None:
-        if not activity.in_activity():
-            return
-        activity.heartbeat("launching")
-        while True:
-            await asyncio.sleep(SLOT_HEARTBEAT_INTERVAL_SECONDS)
-            activity.heartbeat("launching")
+    async def _watch_cancel() -> None:
+        # Trip cancel_event from Temporal's cancellation event as well as CancelledError
+        # / finally below so the worker thread stops even if task cancellation wins first.
+        await activity.wait_for_cancelled()
+        cancel_event.set()
 
-    heartbeat_task = asyncio.create_task(_heartbeat_loop())
+    watcher: asyncio.Task[None] | None = None
     try:
-        result: HostedHarnessLaunchOutput = await _run_db(_launch)
-        return result
+        async with contextlib.AsyncExitStack() as stack:
+            if in_temporal_activity:
+                await stack.enter_async_context(
+                    Heartbeater(factor=HOSTED_HARNESS_LAUNCH_HEARTBEAT_FACTOR)
+                )
+                watcher = asyncio.create_task(_watch_cancel())
+            try:
+                result: HostedHarnessLaunchOutput = await _run_db(_launch)
+            except asyncio.CancelledError:
+                cancel_event.set()
+                raise
+            finally:
+                if in_temporal_activity and activity.is_cancelled():
+                    cancel_event.set()
+                if watcher is not None:
+                    watcher.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await watcher
     except CertifyWaitRequired as wait:
+        if in_temporal_activity and activity.is_cancelled():
+            raise asyncio.CancelledError from None
         return HostedHarnessLaunchOutput(wait_seconds=wait.wait_seconds)
+    except _LaunchCancelled:
+        if in_temporal_activity and activity.is_cancelled():
+            raise asyncio.CancelledError from None
+        raise
     except HostedHarnessError as exc:
         # A refusal no retry can change (a missing repository or ref, an unreadable
         # source) ends the launch now, and its cause reaches the job instead of a
@@ -310,11 +350,9 @@ async def launch_hosted_harness_job(
             type=exc.code,
             non_retryable=not exc.retryable,
         ) from exc
-    finally:
-        abort_event.set()
-        heartbeat_task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await heartbeat_task
+    if in_temporal_activity and activity.is_cancelled():
+        raise asyncio.CancelledError
+    return result
 
 
 def _refusal_domain(code: str) -> str:
@@ -337,6 +375,9 @@ async def record_hosted_harness_launch_failure(
         release_certify_claim_best_effort,
     )
     from simulate.services.hosted_harness import project_terminal_job_onto_run
+    from simulate.services.hosted_harness_gateway import (
+        _release_remote_browser_semaphore_best_effort,
+    )
 
     def _fail(job: HostedHarnessJob) -> HostedHarnessLaunchRecoveryOutput:
         job.state = HostedHarnessJob.State.FAILED
@@ -352,9 +393,15 @@ async def record_hosted_harness_launch_failure(
                 "no call was attempted."
             ),
         }
+        checkpoint_fields: list[str] = []
         if input.code and not input.retryable:
             # A refusal reads in its own words, not as a stop to run again.
             job.failure["retryable"] = False
+            from simulate.services.harness_build_checkpoint import (
+                clear_build_checkpoint_on_commit,
+            )
+
+            checkpoint_fields = clear_build_checkpoint_on_commit(job)
         job.terminal_at = timezone.now()
         job.save(
             update_fields=[
@@ -363,6 +410,7 @@ async def record_hosted_harness_launch_failure(
                 "failure",
                 "terminal_at",
                 "updated_at",
+                *checkpoint_fields,
             ]
         )
         # Keep the launch diagnostic on a person's open calls, independently
@@ -379,6 +427,7 @@ async def record_hosted_harness_launch_failure(
                 ),
             ).update(error_message=job.failure["message"])
         release_certify_claim_best_effort(job)
+        _release_remote_browser_semaphore_best_effort(job)
         project_terminal_job_onto_run(job, job.terminal_at)
         return HostedHarnessLaunchRecoveryOutput(state=job.state)
 
@@ -473,7 +522,8 @@ async def poll_hosted_harness_attempt(
         attempt = HostedHarnessAttempt.no_workspace_objects.select_related(
             "job", "job__organization"
         ).get(id=input.attempt_id)
-        job = HostedHarnessGateway().reconcile_completed(attempt)
+        job, active = HostedHarnessGateway().reconcile_completed_poll(attempt)
+        watermark = int(attempt.event_watermark or 0)
         if job is None:
             attempt.refresh_from_db(fields=["terminal_event_received"])
             attempt.job.refresh_from_db(fields=["payload"])
@@ -507,6 +557,8 @@ async def poll_hosted_harness_attempt(
                 done=False,
                 state=attempt.job.state,
                 retryable=False,
+                active=active,
+                event_watermark=watermark,
                 steady_state=steady_state,
                 terminal_pending=bool(attempt.terminal_event_received),
                 poll_initial_seconds=poll_initial,
@@ -514,7 +566,11 @@ async def poll_hosted_harness_attempt(
             )
         retryable = job.state == HostedHarnessJob.State.RETRY_WAIT
         return HostedHarnessPollOutput(
-            done=not retryable, state=job.state, retryable=retryable
+            done=not retryable,
+            state=job.state,
+            retryable=retryable,
+            active=active,
+            event_watermark=watermark,
         )
 
     result: HostedHarnessPollOutput = await _run_db(_poll)
@@ -533,11 +589,25 @@ async def cancel_hosted_harness_attempt(
         attempt = HostedHarnessAttempt.no_workspace_objects.select_related(
             "job", "job__organization"
         ).get(id=input.attempt_id)
-        reason = attempt.job.cancel_reason or "user_canceled"
+        job = attempt.job
+        ended_states = {
+            HostedHarnessJob.State.CANCELED,
+            HostedHarnessJob.State.COMPLETED,
+            HostedHarnessJob.State.FAILED,
+        }
+        if attempt.attempt_number < job.current_attempt_number or (
+            attempt.cleanup_verified_at is not None
+            and job.cancel_requested_at is None
+            and job.state not in ended_states
+        ):
+            # A stale cancel activity must not stop a job that was already resumed onto
+            # a newer attempt or cleared cancellation after cleanup completed.
+            return str(HostedHarnessJob.State.CANCELED)
+        reason = job.cancel_reason or "user_canceled"
         job = HostedHarnessGateway(require_provider=False).cancel(
-            attempt.job, reason=reason, await_seal=True
+            job, reason=reason, await_seal=True, attempt_id=attempt.id
         )
-        return job.state
+        return str(job.state)
 
     try:
         state = await _run_db(_cancel)

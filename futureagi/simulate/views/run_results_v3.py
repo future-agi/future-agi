@@ -1323,6 +1323,7 @@ class RunTracesV3View(APIView):
             result = list_run_traces(
                 execution,
                 call_execution_id=request.validated_query_data["call_execution_id"],
+                resolve_missing_roots=True,
             )
         except CallNotInRun:
             return GeneralMethods(request=request).bad_request(

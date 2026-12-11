@@ -2458,6 +2458,7 @@ export const endpoints = {
     github: {
       install: apiPath("/integrations/github/install/"),
       installComplete: apiPath("/integrations/github/install/complete/"),
+      installRequest: apiPath("/integrations/github/install/request/"),
     },
     connections: {
       list: apiPath("/integrations/connections/"),

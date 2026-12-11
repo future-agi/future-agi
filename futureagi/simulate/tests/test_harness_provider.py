@@ -2502,7 +2502,17 @@ def test_secret_file_upload_keeps_local_sandbox_file_reference(user):
 
 
 @pytest.mark.django_db
-def test_secret_values_reject_runner_owned_names(user):
+@pytest.mark.parametrize(
+    "reserved_name",
+    [
+        "HARNESS_OBSERVABILITY_API_KEY",
+        "HARNESS_PLATFORM_API_KEY",
+        "HARNESS_WEBHOOK_HOST",
+        "harness_observability_api_key",
+        "alk_internal_flag",
+    ],
+)
+def test_secret_values_reject_runner_owned_names(user, reserved_name):
     client = APIClient()
     client.force_authenticate(user=user)
 
@@ -2510,13 +2520,63 @@ def test_secret_values_reject_runner_owned_names(user):
         "/simulate/api/harness-jobs/secret-values/",
         {
             "environment_id": str(uuid4()),
-            "environment_values": {"FI_API_KEY": "customer-value"},
+            "environment_values": {reserved_name: "customer-value"},
         },
         format="json",
     )
 
     assert response.status_code == 400
-    assert "FI_API_KEY" in response.content.decode()
+    assert reserved_name in response.content.decode()
+
+
+def test_secret_values_accept_customer_fi_variables():
+    from simulate.serializers.harness_job import HarnessSecretValuesSerializer
+
+    serializer = HarnessSecretValuesSerializer(
+        data={
+            "environment_id": str(uuid4()),
+            "environment_values": {
+                "FI_API_KEY": "customer-fi-key",
+                "FI_SECRET_KEY": "customer-fi-secret",
+                "FI_BASE_URL": "https://fi.acme.example",
+            },
+        }
+    )
+
+    assert serializer.is_valid(), serializer.errors
+    assert serializer.validated_data["environment_values"] == {
+        "FI_API_KEY": "customer-fi-key",
+        "FI_SECRET_KEY": "customer-fi-secret",
+        "FI_BASE_URL": "https://fi.acme.example",
+    }
+
+
+@pytest.mark.django_db
+@override_settings(HARNESS_PROVIDER="sandbox")
+def test_secret_files_endpoint_accepts_fi_alias_and_rejects_harness_observability(user):
+    client = APIClient()
+    client.force_authenticate(user=user)
+
+    ok_response = client.post(
+        "/simulate/api/harness-jobs/secret-files/",
+        {
+            "file": SimpleUploadedFile("fi-cred.txt", b"customer-fi-payload"),
+            "environment_name": "FI_API_KEY",
+        },
+        format="multipart",
+    )
+    assert ok_response.status_code == 201
+    assert ok_response.json()["environment_name"] == "FI_API_KEY"
+
+    bad_response = client.post(
+        "/simulate/api/harness-jobs/secret-files/",
+        {
+            "file": SimpleUploadedFile("obs-cred.txt", b"attempt"),
+            "environment_name": "harness_observability_api_key",
+        },
+        format="multipart",
+    )
+    assert bad_response.status_code == 400
 
 
 @pytest.mark.django_db
@@ -2814,29 +2874,52 @@ def test_preflight_enforces_llm_scan_required_envs_and_strips_reserved():
             "SLACK_BOT_TOKEN",
             "FI_API_KEY",
             "FI_SECRET_KEY",
+            "HARNESS_OBSERVABILITY_API_KEY",
+            "harness_observability_url",
+            "HARNESS_PLATFORM_URL",
+            "harness_platform_api_key",
             "SIMULATOR_TOKEN",
+            "simulator_token",
             "ALK_HARNESS_MODEL",
+            "alk_internal",
             "VAPI_API_KEY",
         ],
     )
-    assert readiness["missing"] == ["SLACK_BOT_TOKEN", "SUPPORT_DB_URL"]
+    assert readiness["missing"] == [
+        "FI_API_KEY",
+        "FI_SECRET_KEY",
+        "SLACK_BOT_TOKEN",
+        "SUPPORT_DB_URL",
+    ]
     by_name = {
         item["environment_name"]: item
         for item in readiness["report"]["requirements"]
         if item["required"]
     }
-    assert sorted(by_name) == ["OPENAI_API_KEY", "SLACK_BOT_TOKEN", "SUPPORT_DB_URL"]
+    assert sorted(by_name) == [
+        "FI_API_KEY",
+        "FI_SECRET_KEY",
+        "OPENAI_API_KEY",
+        "SLACK_BOT_TOKEN",
+        "SUPPORT_DB_URL",
+    ]
     assert by_name["OPENAI_API_KEY"]["status"] == "configured"
     assert by_name["OPENAI_API_KEY"]["purpose"] == "OpenAI key for the agent's LLM"
     assert by_name["SUPPORT_DB_URL"]["status"] == "missing"
     assert by_name["SUPPORT_DB_URL"]["purpose"] == "API key the agent's code reads"
     assert "provider" not in by_name["SUPPORT_DB_URL"]
     assert by_name["SLACK_BOT_TOKEN"]["status"] == "missing"
+    assert by_name["FI_API_KEY"]["status"] == "missing"
+    assert by_name["FI_SECRET_KEY"]["status"] == "missing"
     for forbidden in (
-        "FI_API_KEY",
-        "FI_SECRET_KEY",
+        "HARNESS_OBSERVABILITY_API_KEY",
+        "harness_observability_url",
+        "HARNESS_PLATFORM_URL",
+        "harness_platform_api_key",
         "SIMULATOR_TOKEN",
+        "simulator_token",
         "ALK_HARNESS_MODEL",
+        "alk_internal",
         "VAPI_API_KEY",
     ):
         assert forbidden not in by_name
@@ -4563,3 +4646,139 @@ def test_hosted_lifetimes_keep_an_authoring_timeout_set_alone():
     assert lifetimes.authoring_max_duration_seconds == 1650
     assert lifetimes.authoring_timeout_seconds == 3000
     assert lifetimes.sandbox_ttl_seconds == 3600
+
+
+def test_all_hosted_intake_serializers_accept_fi_vars_and_reject_reserved_case_insensitively():
+    from simulate.serializers.harness_environment import HarnessSecretCompareSerializer
+    from simulate.serializers.harness_job import (
+        HarnessAgentSerializer,
+        HarnessSourceSerializer,
+    )
+    from simulate.serializers.requests.agent_connect import (
+        AgentConnectRequestSerializer,
+    )
+    from simulate.serializers.requests.agent_version import (
+        AgentVersionChangeRequestSerializer,
+    )
+    from simulate.serializers.requests.test_execution import (
+        CallExecutionRerunSerializer,
+    )
+
+    fi_values = {
+        "FI_API_KEY": "customer-fi-key",
+        "FI_SECRET_KEY": "customer-fi-secret",
+        "FI_BASE_URL": "https://fi.acme.example",
+    }
+
+    connect_ok = AgentConnectRequestSerializer(
+        data={
+            "kind": "github",
+            "repository": "acme/agent",
+            "name": "agent",
+            "env_values": fi_values,
+        }
+    )
+    assert connect_ok.is_valid(), connect_ok.errors
+
+    connect_bad = AgentConnectRequestSerializer(
+        data={
+            "kind": "github",
+            "repository": "acme/agent",
+            "name": "agent",
+            "env_values": {"harness_observability_api_key": "x"},
+        }
+    )
+    assert not connect_bad.is_valid()
+    assert "env_values" in connect_bad.errors
+
+    version_ok = AgentVersionChangeRequestSerializer(
+        data={"kind": "credentials", "secret_values": fi_values}
+    )
+    assert version_ok.is_valid(), version_ok.errors
+
+    version_bad = AgentVersionChangeRequestSerializer(
+        data={
+            "kind": "credentials",
+            "secret_values": {"HARNESS_OBSERVABILITY_URL": "https://x.invalid"},
+        }
+    )
+    assert not version_bad.is_valid()
+    assert "secret_values" in version_bad.errors
+
+    source_ok = HarnessSourceSerializer(
+        data={
+            "kind": "github",
+            "repository": "acme/agent",
+            "ref": "main",
+            "environment_values": fi_values,
+        }
+    )
+    assert source_ok.is_valid(), source_ok.errors
+
+    for bad_name in (
+        "HARNESS_OBSERVABILITY_API_KEY",
+        "harness_platform_url",
+        "alk_secret",
+    ):
+        source_bad = HarnessSourceSerializer(
+            data={
+                "kind": "github",
+                "repository": "acme/agent",
+                "ref": "main",
+                "environment_values": {bad_name: "attempt"},
+            }
+        )
+        assert not source_bad.is_valid(), bad_name
+        assert "environment_values" in source_bad.errors
+
+    ref = {
+        "manager": "platform-vault",
+        "key": "secret-id",
+        "purpose": "target_provider",
+    }
+    agent_ok = HarnessAgentSerializer(
+        data={"connector": "auto", "secret_refs": dict.fromkeys(fi_values, ref)}
+    )
+    assert agent_ok.is_valid(), agent_ok.errors
+
+    for bad_alias in (
+        "HARNESS_OBSERVABILITY_API_KEY",
+        "harness_observability_url",
+        "alk_internal",
+        "simulator_llm_model",
+    ):
+        agent_bad = HarnessAgentSerializer(
+            data={"connector": "auto", "secret_refs": {bad_alias: ref}}
+        )
+        assert not agent_bad.is_valid(), bad_alias
+        assert "secret_refs" in agent_bad.errors
+
+    compare_ok = HarnessSecretCompareSerializer(
+        data={"values": {**fi_values, "FI_BASE_URL": ""}}
+    )
+    assert compare_ok.is_valid(), compare_ok.errors
+
+    compare_bad = HarnessSecretCompareSerializer(
+        data={"values": {"harness_observability_project": "p"}}
+    )
+    assert not compare_bad.is_valid()
+
+    rerun_ok = CallExecutionRerunSerializer(
+        data={
+            "rerun_type": "call_and_eval",
+            "select_all": True,
+            "environment_values": {**fi_values, "FI_BASE_URL": ""},
+        }
+    )
+    assert rerun_ok.is_valid(), rerun_ok.errors
+
+    for bad_rerun_name in ("harness_observability_api_key", "alk_token"):
+        rerun_bad = CallExecutionRerunSerializer(
+            data={
+                "rerun_type": "call_and_eval",
+                "select_all": True,
+                "environment_values": {bad_rerun_name: "x"},
+            }
+        )
+        assert not rerun_bad.is_valid(), bad_rerun_name
+        assert "environment_values" in rerun_bad.errors

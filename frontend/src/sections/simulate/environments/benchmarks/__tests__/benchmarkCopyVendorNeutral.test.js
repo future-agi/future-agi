@@ -30,10 +30,10 @@ describe("benchmark import copy", () => {
       "Waiting for capacity",
     );
     expect(parityProgressCopyOf("waiting_for_capacity")).toBe(
-      BENCHMARK_COPY.parityQueuedE2B,
+      parityProgressCopyOf("queued"),
     );
     expect(lockProgressCopyOf("waiting_for_capacity")).toBe(
-      BENCHMARK_COPY.lockQueuedE2B,
+      lockProgressCopyOf("queued"),
     );
   });
 });
