@@ -4877,6 +4877,10 @@ class HostedHarnessProvider:
                 status_code=409,
             )
         environment = job.environment or job
+        from simulate.services.harness_usage import refuse_call_run_over_usage
+
+        # Same refusal as the Run endpoint, before any row or sandbox exists.
+        refuse_call_run_over_usage(environment)
         # Before a Run, a stored value or a new agent version exists.
         _refuse_paused_run(
             environment,
@@ -6207,7 +6211,10 @@ class HostedHarnessProvider:
                         "end-to-end run; its follow-ups can then add scenarios.",
                         status_code=409,
                     )
-                from simulate.services.harness_usage import require_harness_authoring
+                from simulate.services.harness_usage import (
+                    require_harness_authoring,
+                    require_harness_call_usage,
+                )
                 from simulate.services.harness_versioning.drafts import drafts_apply
 
                 require_harness_authoring(str(organization.id))
@@ -6216,6 +6223,7 @@ class HostedHarnessProvider:
                         request, job, count, guidance, client_request_id
                     )
                 # The rerun below would be refused; refuse before the request is saved.
+                require_harness_call_usage(job.environment or job)
                 _refuse_paused_run(
                     job.environment or job,
                     rerun_of=job if job.environment_id is not None else None,
