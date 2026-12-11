@@ -194178,6 +194178,14 @@
                         "maxLength": 65536,
                         "minLength": 1
                     }
+                },
+                "files": {
+                    "description": "Credential files staged through secret-files/, by their refs.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/SecretReference"
+                    },
+                    "maxItems": 10
                 }
             }
         },
@@ -194402,6 +194410,15 @@
                         "minLength": 1
                     },
                     "readOnly": true
+                },
+                "required_env_names": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "readOnly": true,
+                    "default": []
                 },
                 "estimates": {
                     "$ref": "#/definitions/FoundAgentEstimates"
