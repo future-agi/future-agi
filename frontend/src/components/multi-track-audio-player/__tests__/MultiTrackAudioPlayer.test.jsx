@@ -475,7 +475,8 @@ describe("MultiTrackAudioPlayer — stale instances after teardown", () => {
     );
   });
 
-  // The two ways a player is torn down: rebuilt in place, or unmounted.
+  // The two ways a player is torn down: rebuilt in place, which starts one
+  // replacement player, or unmounted, which starts none.
   const TEAR_DOWNS = [
     [
       "rebuilt",
@@ -483,13 +484,14 @@ describe("MultiTrackAudioPlayer — stale instances after teardown", () => {
         rerender(
           <MultiTrackAudioPlayer trackUrls={TRACKS} id="call-1" height={80} />,
         ),
+      1,
     ],
-    ["unmounted", ({ unmount }) => unmount()],
+    ["unmounted", ({ unmount }) => unmount(), 0],
   ];
 
   it.each(TEAR_DOWNS)(
     "stops every media element it owns when the player is %s",
-    (_, tearDown) => {
+    (_, tearDown, replacements) => {
       const view = renderPlayer();
       const owned = [...medias];
       const sourceAtReload = new Map();
@@ -510,12 +512,19 @@ describe("MultiTrackAudioPlayer — stale instances after teardown", () => {
         expect(sourceAtReload.get(media)).toBeNull();
         expect(media.hasAttribute("src")).toBe(false);
       });
+      // A replacement's own elements are left playing and loading.
+      const replacementMedias = medias.slice(owned.length);
+      expect(replacementMedias).toHaveLength(replacements * TRACKS.length);
+      replacementMedias.forEach((media) => {
+        expect(media.pause).not.toHaveBeenCalled();
+        expect(media.load).not.toHaveBeenCalled();
+      });
     },
   );
 
   it.each(TEAR_DOWNS)(
     "destroys a player whose load finishes after it is %s",
-    (_, tearDown) => {
+    (_, tearDown, replacements) => {
       const view = renderPlayer();
       const stale = latest();
       // How many wavesurfers each destroy() reaches.
@@ -527,6 +536,7 @@ describe("MultiTrackAudioPlayer — stale instances after teardown", () => {
       tearDown(view);
       expect(reached).toEqual([0]);
       const others = instances.filter((instance) => instance !== stale);
+      expect(others).toHaveLength(replacements);
       others.forEach((instance) => vi.spyOn(instance, "destroy"));
 
       // The library's load cannot be cancelled: it still builds the
