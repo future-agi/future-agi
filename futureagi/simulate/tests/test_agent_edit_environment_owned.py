@@ -3,7 +3,9 @@ route, the operations update, the older version routes and a create that would
 change its production project all refuse it, so none rewrites its provider row in
 place, moves its versions or moves its production project. A re-connect that keeps
 its project still answers as connected. No other agent takes its production project,
-even with confirm_move."""
+even with confirm_move, whether edited, created or connected."""
+
+import uuid
 
 import pytest
 from rest_framework import status
@@ -22,7 +24,10 @@ pytestmark = pytest.mark.django_db
 
 AGENTS = "/simulate/agent-definitions/"
 CREATE = f"{AGENTS}create/"
+CONNECT = "/simulate/agents/connect/"
 OPERATIONS = "/simulate/api/agent-definition-operations/"
+ARCHIVE_EXISTS = "simulate.services.harness_versioning.archives.archive_exists"
+FINGERPRINT = "simulate.services.agent_connect.uploaded_fingerprint"
 KEY = "first-example-value"
 ROTATED = "rotated-example-key"
 REFUSED = "An environment manages this agent; change it from there"
@@ -429,6 +434,41 @@ def _poller(poller):
     return poller.project_id, poller.enabled, poller.deleted
 
 
+def _assert_taken(response):
+    assert response.status_code == status.HTTP_409_CONFLICT, response.content
+    body = response.json()
+    assert (body["code"], body["message"]) == ("managed_by_environment", TAKEN)
+
+
+def _new_agent_with(**project_fields):
+    """The Agents page create for an assistant no agent has, so the route makes a
+    new agent rather than finding one."""
+    return {
+        **_create_with(**project_fields),
+        "agent_name": "new",
+        "assistant_id": "assistant-b",
+    }
+
+
+def _connect_with(**project_fields):
+    """A connect of a new upload, with the given project fields."""
+    return {
+        "kind": "archive",
+        "archive_artifact_id": str(uuid.uuid4()),
+        "entry": "support/agent.py",
+        "name": "connected",
+        **project_fields,
+    }
+
+
+def _uploads_connect(settings, monkeypatch):
+    # As in the connect tests: reading is on and the upload is found.
+    settings.HARNESS_AGENT_READING_ENABLED = True
+    settings.HARNESS_SOURCE_SUBFOLDER_ENABLED = False
+    monkeypatch.setattr(ARCHIVE_EXISTS, lambda *args, **kwargs: True)
+    monkeypatch.setattr(FINGERPRINT, lambda *args, **kwargs: None)
+
+
 @pytest.mark.parametrize("confirm_move", [True, False])
 def test_another_agent_taking_the_project_of_an_agent_an_environment_made_is_refused(
     auth_client, agent, checked, confirm_move
@@ -448,6 +488,49 @@ def test_another_agent_taking_the_project_of_an_agent_an_environment_made_is_ref
     assert _poller(poller) == (first.id, False, False)
     other.refresh_from_db()
     assert other.production_project_id is None
+
+
+def test_creating_an_agent_on_the_project_of_an_environment_agent_is_refused(
+    auth_client, agent, checked
+):
+    # The route checks only an agent it finds; the link refuses a new one.
+    first = _observe_project(agent, "first-project")
+    poller = _linked_to(agent, first, enabled=False)
+    before = _stored(agent, checked)
+    agents = AgentDefinition.no_workspace_objects.count()
+
+    response = auth_client.post(
+        CREATE,
+        _new_agent_with(production_project_id=str(first.id), confirm_move=True),
+        format="json",
+    )
+
+    _assert_taken(response)
+    assert _stored(agent, checked) == before
+    assert _poller(poller) == (first.id, False, False)
+    assert AgentDefinition.no_workspace_objects.count() == agents
+
+
+def test_connecting_an_agent_to_the_project_of_an_environment_agent_is_refused(
+    auth_client, agent, checked, settings, monkeypatch
+):
+    # The connect route has no check of its own; the link refuses the move.
+    _uploads_connect(settings, monkeypatch)
+    first = _observe_project(agent, "first-project")
+    poller = _linked_to(agent, first, enabled=False)
+    before = _stored(agent, checked)
+    agents = AgentDefinition.no_workspace_objects.count()
+
+    response = auth_client.post(
+        CONNECT,
+        _connect_with(production_project_id=str(first.id), confirm_move=True),
+        format="json",
+    )
+
+    _assert_taken(response)
+    assert _stored(agent, checked) == before
+    assert _poller(poller) == (first.id, False, False)
+    assert AgentDefinition.no_workspace_objects.count() == agents
 
 
 def test_linking_another_agent_to_the_project_of_an_environment_agent_is_refused(
