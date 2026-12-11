@@ -113,7 +113,9 @@ class ModelHandlerFactory:
             return TTSHandler(context)
 
         # 4. Custom models (check if registered as CustomAIModel)
-        if cls._is_custom_model(context.model, context.organization_id):
+        if cls._is_custom_model(
+            context.model, context.organization_id, context.workspace_id
+        ):
             from .handlers.custom_model_handler import CustomModelHandler
 
             logger.debug("Using CustomModelHandler")
@@ -132,7 +134,9 @@ class ModelHandlerFactory:
         return LLMHandler(context)
 
     @staticmethod
-    def _is_custom_model(model: str, organization_id: str) -> bool:
+    def _is_custom_model(
+        model: str, organization_id: str, workspace_id: str | None = None
+    ) -> bool:
         """
         Check if model is a truly custom HTTP-endpoint model (provider="custom").
 
@@ -143,19 +147,20 @@ class ModelHandlerFactory:
         Args:
             model: Model name (user_model_id in database)
             organization_id: Organization ID
+            workspace_id: Optional workspace ID to scope lookup
 
         Returns:
             True only if model is a custom HTTP-endpoint model (provider="custom")
         """
         try:
-            from model_hub.models.custom_models import CustomAIModel
-
-            custom_model = CustomAIModel.objects.get(
-                user_model_id=model,
-                organization_id=organization_id,
-                deleted=False,
+            from agentic_eval.core_evals.run_prompt.litellm_models import (
+                LiteLLMModelManager,
             )
-            return custom_model.provider == "custom"
+
+            custom_model = LiteLLMModelManager(model)._find_custom_model(
+                organization_id, workspace_id, model_name=model
+            )
+            return bool(custom_model is not None and custom_model.provider == "custom")
         except Exception:
             # Model doesn't exist or error accessing database
             return False

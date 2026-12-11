@@ -1976,10 +1976,14 @@ class RunPrompt:
 
             payload = {}
             model_manager = LiteLLMModelManager(
-                self.model, organization_id=self.organization_id
+                self.model,
+                organization_id=self.organization_id,
+                workspace_id=self.workspace_id,
             )
             provider = model_manager.get_provider(
-                model_name=self.model, organization_id=self.organization_id
+                model_name=self.model,
+                organization_id=self.organization_id,
+                workspace_id=self.workspace_id,
             )
             api_key = model_manager.get_api_key(
                 organization_id=self.organization_id,
@@ -2282,11 +2286,15 @@ class RunPrompt:
 
             payload = {}
             model_manager = await sync_to_async(LiteLLMModelManager)(
-                self.model, organization_id=self.organization_id
+                self.model,
+                organization_id=self.organization_id,
+                workspace_id=self.workspace_id,
             )
 
             provider = await sync_to_async(model_manager.get_provider)(
-                model_name=self.model, organization_id=self.organization_id
+                model_name=self.model,
+                organization_id=self.organization_id,
+                workspace_id=self.workspace_id,
             )
             api_key = await sync_to_async(model_manager.get_api_key)(
                 organization_id=self.organization_id,
@@ -3229,10 +3237,14 @@ class RunPrompt:
 
             # Setup model manager and get provider/API key
             model_manager = LiteLLMModelManager(
-                self.model, organization_id=self.organization_id
+                self.model,
+                organization_id=self.organization_id,
+                workspace_id=self.workspace_id,
             )
             provider = model_manager.get_provider(
-                model_name=self.model, organization_id=self.organization_id
+                model_name=self.model,
+                organization_id=self.organization_id,
+                workspace_id=self.workspace_id,
             )
             api_key = model_manager.get_api_key(
                 organization_id=self.organization_id,
@@ -3344,10 +3356,14 @@ class RunPrompt:
 
             # Setup model manager and get provider/API key (async)
             model_manager = await sync_to_async(LiteLLMModelManager)(
-                self.model, organization_id=self.organization_id
+                self.model,
+                organization_id=self.organization_id,
+                workspace_id=self.workspace_id,
             )
             provider = await sync_to_async(model_manager.get_provider)(
-                model_name=self.model, organization_id=self.organization_id
+                model_name=self.model,
+                organization_id=self.organization_id,
+                workspace_id=self.workspace_id,
             )
             api_key = await sync_to_async(model_manager.get_api_key)(
                 organization_id=self.organization_id,

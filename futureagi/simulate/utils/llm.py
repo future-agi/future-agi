@@ -23,7 +23,9 @@ def get_credentials_for_model(
     provider those credentials were saved for (None when it is not known).
     """
     model_manager = LiteLLMModelManager(
-        model_name=model_name, organization_id=organization_id
+        model_name=model_name,
+        organization_id=organization_id,
+        workspace_id=workspace_id,
     )
     api_key: str | dict = model_manager.get_api_key(
         organization_id=organization_id, workspace_id=workspace_id

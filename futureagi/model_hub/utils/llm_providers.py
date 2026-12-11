@@ -17,7 +17,9 @@ def get_provider_for_model(
         return decision.connection
     try:
         model_manager = LiteLLMModelManager(
-            model_name=model_name, organization_id=organization_id
+            model_name=model_name,
+            organization_id=organization_id,
+            workspace_id=workspace_id,
         )
         return model_manager.get_provider(
             model_name=model_name,

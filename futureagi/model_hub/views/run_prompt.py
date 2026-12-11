@@ -2520,10 +2520,14 @@ class PreviewRunPromptColumnView(APIView):
             organization_id = dataset.organization_id
             workspace_id = dataset.workspace_id
             model_manager = LiteLLMModelManager(
-                config.get("model", ""), organization_id=organization_id
+                config.get("model", ""),
+                organization_id=organization_id,
+                workspace_id=workspace_id,
             )
             provider = model_manager.get_provider(
-                model_name=config.get("model", ""), organization_id=organization_id
+                model_name=config.get("model", ""),
+                organization_id=organization_id,
+                workspace_id=workspace_id,
             )
             model_manager.get_api_key(
                 organization_id=organization_id,
