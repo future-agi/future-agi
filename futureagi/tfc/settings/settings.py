@@ -195,7 +195,10 @@ DEBUG = os.getenv("DEBUG", "False").lower() in (
 # Open by default for self-host-friendly OSS conventions —
 # production deployments should tighten this via the ALLOWED_HOSTS env var
 # or enforce via a reverse proxy (nginx / Caddy / load balancer).
+from tfc.middleware.rl_host_routing import parse_rl_api_hosts  # noqa: E402
+
 ALLOWED_HOSTS = _split_env("ALLOWED_HOSTS", "*")
+RL_API_HOSTS = parse_rl_api_hosts(_split_env("RL_API_HOSTS"))
 
 # ── CORS (django-cors-headers) ────────────────────────────────────────────
 # Default: permissive — any browser origin can hit the API. Production
@@ -329,6 +332,7 @@ MIDDLEWARE = [
     "tfc.middleware.cors_origin.OriginCheckMiddleware",
     "tfc.middleware.schema_readiness.SchemaReadinessMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
+    "tfc.middleware.rl_host_routing.RlHostRoutingMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
@@ -2038,6 +2042,10 @@ if BASE_URL:
 _extra_csrf = os.getenv("EXTRA_CSRF_ORIGINS", "")
 if _extra_csrf:
     CSRF_TRUSTED_ORIGINS += [o.strip() for o in _extra_csrf.split(",") if o.strip()]
+
+from tfc.middleware.rl_host_routing import apply_rl_api_hosts  # noqa: E402
+
+apply_rl_api_hosts(RL_API_HOSTS, ALLOWED_HOSTS, CSRF_TRUSTED_ORIGINS)
 
 AUTH0_CALLBACK_URL = f"{BASE_URL}/saml2_auth/auth/callback/"
 GITHUB_CALLBACK_URL = f"{BASE_URL}/saml2_auth/github/callback/"
