@@ -242,8 +242,17 @@ describe("headline", () => {
     expect(headline({ ...byId("fix-failed"), state: "too_few_cases" })).toBe(
       "The run had too few failing scenarios to fix. Pick more failing scenarios, or let the epoch write variations of them.",
     );
+    const zeroVarMsg =
+      "The run had 6 failing cases. The builder wrote no usable variations of them, and an epoch needs 12.";
     const tooFewMessage =
       "The run had 6 failing cases. The builder wrote 18 variations of them, and 3 failed on the current version: 9 failing cases, and an epoch needs 12.";
+    expect(
+      headline({
+        ...byId("fix-failed"),
+        state: "too_few_cases",
+        failure: { code: "fix_variations_none", message: zeroVarMsg },
+      }),
+    ).toBe(zeroVarMsg);
     expect(
       headline({
         ...byId("fix-failed"),
@@ -253,6 +262,7 @@ describe("headline", () => {
       }),
     ).toBe(tooFewMessage);
     for (const marker of [
+      { failure: { code: "fix_variations_none", message: "" } },
       { check_runs: [{ label: "variations", state: "completed" }] },
       {
         request: {
@@ -263,7 +273,19 @@ describe("headline", () => {
       {
         failure: {
           code: "fix_targets_too_few",
+          message: "wrote 0 variations of them",
+        },
+      },
+      {
+        failure: {
+          code: "fix_targets_too_few",
           message: "wrote 1 variation of them",
+        },
+      },
+      {
+        failure: {
+          code: "fix_targets_too_few",
+          message: "wrote no usable variations of them",
         },
       },
     ]) {
