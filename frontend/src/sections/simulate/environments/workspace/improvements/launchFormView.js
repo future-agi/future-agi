@@ -23,6 +23,13 @@ export const testSplitKeys = (options) =>
     .filter((s) => s.split === "test")
     .map((s) => s.key);
 
+export function excludedWithoutSubGoalNote(count) {
+  if (!count || count <= 0) return null;
+  return count === 1
+    ? "1 failed scenario has no failing sub-goal and can't be targeted by Epoch."
+    : `${count} failed scenarios have no failing sub-goal and can't be targeted by Epoch.`;
+}
+
 export function heldBackNote(options) {
   if (options?.held_back_from !== "locked_version") return null;
   if (!options.locked_version_label) return null;

@@ -1032,7 +1032,8 @@ _LATEST_TARGET_SQL = """
         tupleElement(latest_state, 12) AS legacy_present,
         tupleElement(latest_state, 13) AS legacy_value_raw,
         lower(hex(SHA256(tupleElement(latest_state, 13))))
-            AS legacy_value_fingerprint{trajectory_select}
+            AS legacy_value_fingerprint{trajectory_select},
+        has_resource_mark
     FROM
     (
         SELECT
@@ -1055,7 +1056,8 @@ _LATEST_TARGET_SQL = """
                     JSONExtractRaw(attributes_extra, %(attribute_key)s){trajectory_tuple}
                 ),
                 _version
-            ) AS latest_state
+            ) AS latest_state,
+            max({resource_mark}) AS has_resource_mark
         FROM spans AS attribute_source
         PREWHERE project_id IN %(project_ids)s
           AND ({candidate_predicate})
@@ -1075,7 +1077,8 @@ _LATEST_TYPED_TARGET_SQL = """
         tupleElement(latest_state, 4) AS number_present,
         tupleElement(latest_state, 5) AS number_value,
         tupleElement(latest_state, 6) AS boolean_present,
-        tupleElement(latest_state, 7) AS boolean_value
+        tupleElement(latest_state, 7) AS boolean_value,
+        has_resource_mark
     FROM
     (
         SELECT
@@ -1094,7 +1097,8 @@ _LATEST_TYPED_TARGET_SQL = """
                     attrs_bool[%(attribute_key)s]
                 ),
                 _version
-            ) AS latest_state
+            ) AS latest_state,
+            max({resource_mark}) AS has_resource_mark
         FROM spans AS attribute_source
         PREWHERE project_id IN %(project_ids)s
           AND ({candidate_predicate})
@@ -1112,7 +1116,8 @@ _LATEST_JSON_TARGET_SQL = """
         tupleElement(latest_state, 2) AS legacy_present,
         tupleElement(latest_state, 3) AS legacy_value_raw,
         lower(hex(SHA256(tupleElement(latest_state, 3))))
-            AS legacy_value_fingerprint
+            AS legacy_value_fingerprint,
+        has_resource_mark
     FROM
     (
         SELECT
@@ -1127,7 +1132,8 @@ _LATEST_JSON_TARGET_SQL = """
                     JSONExtractRaw(attributes_extra, %(attribute_key)s)
                 ),
                 _version
-            ) AS latest_state
+            ) AS latest_state,
+            max({resource_mark}) AS has_resource_mark
         FROM spans AS attribute_source
         PREWHERE project_id IN %(project_ids)s
           AND ({candidate_predicate})
@@ -1416,6 +1422,29 @@ class AttributeReadSelector:
     A value read serves a value that holds a URL only where the recording
     verdict of the value's trace keeps it, read in ``organization`` (unknown
     where none is given): see ``_withhold_recording_values``.
+
+    That check is its own read, and by default it runs inside what is left of
+    the operation's wall. A caller that owns a longer wall of its own passes it
+    as ``recording_check_deadline``: the check then gets what is left of that
+    wall less ``recording_check_reserve_ms`` (kept for what the caller does
+    after the value read), and the operation's wall is moved forward by the
+    time the check took, so the statements after it are not charged for it.
+    The attribute statements keep the operation's wall.
+
+    The lookups and evidence of that check are kept in a memo of the selector,
+    or in the one the caller passes as ``recording_memo`` to share them with
+    the selectors of the same request (one organization): an entry is a fact
+    that was read, or a trace served in strict mode (withheld); a read that
+    fails stores nothing, so it is asked again.
+
+    A caller that grounds several fields in one request may ask one evidence
+    read for all of them (``recording_keys_sink``): a selector given a set
+    reads its values as usual, but where its recording check would read
+    evidence it adds the trace keys it would ask to the set and reads none; it
+    reaches no verdict and every value that holds a URL is left out, so what
+    it returns is for the caller to discard. The caller then reads the
+    evidence of the collected keys once, into the shared memo, and reads the
+    values again with selectors that were not given a set.
     """
 
     def __init__(
@@ -1430,6 +1459,10 @@ class AttributeReadSelector:
         json_attribute_mode: JsonAttributeMode | None = None,
         application_read: bool = True,
         retained_lookup_deadline: ReadDeadline | None = None,
+        recording_check_deadline: ReadDeadline | None = None,
+        recording_check_reserve_ms: int = 0,
+        recording_memo: dict[Any, Any] | None = None,
+        recording_keys_sink: set[tuple[str, str]] | None = None,
     ):
         if not isinstance(application_read, bool):
             raise TypeError("Application read mode must be bool")
@@ -1437,6 +1470,11 @@ class AttributeReadSelector:
             application_read=application_read
         )
         self._retained_lookup_deadline = retained_lookup_deadline
+        # The caller's own wall for the recording check of a value read, and
+        # what it keeps back for its work after the read; unset, the check
+        # runs inside this selector's operation wall.
+        self._recording_check_deadline = recording_check_deadline
+        self._recording_check_reserve_ms = max(int(recording_check_reserve_ms), 0)
         self._clock = clock
         self._wall_timeout_seconds = max(int(wall_timeout_ms), 1) / 1000
         self._deadline: float | None = None
@@ -1447,9 +1485,19 @@ class AttributeReadSelector:
         self._last_query_read_bytes: int | None = None
         # The request's organization, for the recording verdict of a trace
         # whose values hold a URL, and the lookups and evidence asked for it,
-        # kept for every operation of this selector.
+        # kept for every operation of this selector. A caller that reads for
+        # several selectors in one request, all in the one organization, passes
+        # one memo for them (``recording_memo``), so a trace one of them read is
+        # not read again by the next. Every lookup of an organization carries
+        # its id in its key. Not given, the selector's own.
         self._organization = organization
-        self._recording_memo: dict[Any, Any] = {}
+        self._recording_memo: dict[Any, Any] = (
+            {} if recording_memo is None else recording_memo
+        )
+        # Where given, the recording check of a value read only collects the
+        # trace keys it would read evidence for (see the class docstring);
+        # unset, it reads them.
+        self._recording_keys_sink = recording_keys_sink
         # Set by a value read for its own operation: whether replayed values
         # pass the recording gate, and whether a verdict was not reached.
         self._gates_values = False
@@ -1478,6 +1526,10 @@ class AttributeReadSelector:
     @property
     def executor(self) -> V2AttributeQueryExecutor:
         return self._executor
+
+    @property
+    def recording_keys_sink(self) -> set[tuple[str, str]] | None:
+        return self._recording_keys_sink
 
     @property
     def query_count(self) -> int:
@@ -1612,11 +1664,14 @@ class AttributeReadSelector:
         (``strict_mode_value``). Its trace is decided by every physical row
         of it (``read_trace_evidence``), with its own executor
         (``evidence_execute``), statements and settings, under what is left
-        of this operation's wall; none of its statements counts toward
+        of this operation's wall or, where the caller gave
+        ``recording_check_deadline``, what is left of that wall less the
+        reserve (see the class docstring); none of its statements counts toward
         ``query_count``. The read runs only where the organization has any
         simulation call or is unknown, or such a value names a call or a
-        simulation mark (``spans_may_link_a_call``); elsewhere every value is
-        served. A value left out reads as empty: its row is consumed, and no
+        simulation mark (``spans_may_link_a_call``), or a row's span has a
+        resource path that is a simulation mark or link key; elsewhere every
+        value is served. A value left out reads as empty: its row is consumed, and no
         other lane of it is read in its place. Where no verdict is reached
         (a read or lookup that fails), every such value is left out and the
         operation is reported incomplete (``_with_recording_verdicts``).
@@ -1637,7 +1692,9 @@ class AttributeReadSelector:
             return
         keys = [_row_trace_key(row) for row, _ in held]
         withheld = self._withheld_trace_keys(
-            [{attribute_key: row.get(lanes[0])} for row, lanes in held], keys
+            [{attribute_key: row.get(lanes[0])} for row, lanes in held],
+            keys,
+            resource_marked=any(row.get("has_resource_mark") for row, _ in held),
         )
         for (row, lanes), key in zip(held, keys, strict=True):
             if withheld is not None and key not in withheld:
@@ -1654,18 +1711,28 @@ class AttributeReadSelector:
         self,
         values: list[dict[str, Any]],
         keys: list[tuple[str, str] | None],
+        *,
+        resource_marked: bool = False,
     ) -> set[tuple[str, str] | None] | None:
         """Which of ``keys`` (each row's trace) the recording gate withholds,
         given ``values`` (each row's value under its key); ``None`` where no
         verdict is reached. Where the read runs, a row with no trace key
-        cannot be checked and is withheld; where it does not, none is."""
+        cannot be checked and is withheld; where it does not, none is.
+        ``resource_marked`` says a row's span has a resource path that is a
+        simulation mark or link key: the read then runs whatever the
+        organization holds, and its evidence decides.
+
+        A selector given ``recording_keys_sink`` reads no evidence where the
+        read would run: it adds ``trace_keys`` to the sink and withholds every
+        row, with no verdict, so that the rows it hands back hold no URL. Its
+        wall and ``_values_unverified`` are left as they are."""
 
         from tracer.services import simulation_recordings as recordings
 
         trace_keys = list(dict.fromkeys(key for key in keys if key is not None))
         withheld: set[tuple[str, str] | None] = {None} if None in keys else set()
         try:
-            if not recordings.spans_may_link_a_call(
+            if not resource_marked and not recordings.spans_may_link_a_call(
                 self._organization,
                 [(value, None) for value in values],
                 self._recording_memo,
@@ -1673,16 +1740,33 @@ class AttributeReadSelector:
                 return set()
             if not trace_keys:
                 return withheld
+            if self._recording_keys_sink is not None:
+                self._recording_keys_sink.update(trace_keys)
+                withheld.update(trace_keys)
+                return withheld
             assert self._deadline is not None
-            remaining_ms = int((self._deadline - self._clock()) * 1000)
+            check_deadline = self._recording_check_deadline
+            if check_deadline is None:
+                remaining_ms = int((self._deadline - self._clock()) * 1000)
+            else:
+                # The caller's wall, less what it keeps back: raises where
+                # less than the floor of it is left.
+                remaining_ms = (
+                    check_deadline.remaining_ms() - self._recording_check_reserve_ms
+                )
             if remaining_ms < 25:
                 raise ReadDeadlineExceeded("Attribute read deadline exceeded")
-            evidence = recordings.read_trace_evidence(
-                trace_keys,
-                execute=recordings.evidence_execute,
-                deadline=ReadDeadline.start(remaining_ms),
-                memo=self._recording_memo,
-            )
+            check_started = self._clock()
+            try:
+                evidence = recordings.read_trace_evidence(
+                    trace_keys,
+                    execute=recordings.evidence_execute,
+                    deadline=ReadDeadline.start(remaining_ms),
+                    memo=self._recording_memo,
+                )
+            finally:
+                if check_deadline is not None:
+                    self._credit_recording_check(check_started, check_deadline)
             gate = recordings.TracePageRecordingGate(
                 self._organization,
                 values,
@@ -1704,6 +1788,26 @@ class AttributeReadSelector:
             )
             self._values_unverified = True
             return None
+
+    def _credit_recording_check(
+        self, check_started: float, check_deadline: ReadDeadline
+    ) -> None:
+        """Move this operation's wall forward by the time the recording check
+        took (read on this selector's clock from ``check_started``), so the
+        statements after it are not charged for it. Never past what is left of
+        ``check_deadline`` less the reserve, and never back."""
+
+        if self._deadline is None:
+            return
+        now = self._clock()
+        took = max(now - check_started, 0.0)
+        left_ms = (
+            check_deadline.total_ms
+            - check_deadline.elapsed_ms()
+            - self._recording_check_reserve_ms
+        )
+        ceiling = now + left_ms / 1000
+        self._deadline = max(self._deadline, min(self._deadline + took, ceiling))
 
     def _execute(
         self,
@@ -2283,9 +2387,12 @@ class AttributeReadSelector:
         }
         if attribute_key is not None:
             params["attribute_key"] = attribute_key
+        from tracer.services import simulation_recordings as recordings
+
         replay_sql = self._single_project_scope_sql(
             sql.format(
                 candidate_predicate=candidate_predicate,
+                resource_mark=recordings.recording_resource_path_sql(),
                 **_trajectory_key_projection(sql),
             ),
             project_ids,
@@ -2309,6 +2416,9 @@ class AttributeReadSelector:
         ):
             # After the latest-state replay, before any count or cursor.
             self._withhold_recording_values(rows, attribute_key)
+        for row in rows:
+            # The flag only starts the evidence read; no row serves it.
+            row.pop("has_resource_mark", None)
         return rows
 
     def _verify_latest_typed_values(

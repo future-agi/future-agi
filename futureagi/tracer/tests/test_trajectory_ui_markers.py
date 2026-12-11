@@ -406,6 +406,20 @@ class _Cache:
         return self._span
 
 
+def _served_as_it_is_gate():
+    """A recording gate that serves every source as it is. These spans link
+    no simulation call and the items name no organization, so the real gate
+    has no recording evidence to read here; the recording rules have their
+    own tests (model_hub/tests/test_annotation_queue_recording_gate.py)."""
+    from model_hub.utils.annotation_queue_helpers import SourceRecordingGate
+
+    class _ServedAsItIs(SourceRecordingGate):
+        def serve(self, item, content):
+            return content
+
+    return _ServedAsItIs()
+
+
 @pytest.mark.unit
 @pytest.mark.parametrize(("name", "items_v1", "present"), CASES)
 def test_resolve_source_content_and_preview_carry_content_unavailable(
@@ -428,7 +442,9 @@ def test_resolve_source_content_and_preview_carry_content_unavailable(
         project_id=None,
     )
     for item, kind in ((span_item, "observation_span"), (trace_item, "trace")):
-        content = helpers.resolve_source_content(item, ch_cache=cache)
+        content = helpers.resolve_source_content(
+            item, ch_cache=cache, recording_gate=_served_as_it_is_gate()
+        )
         assert content["type"] == kind
         _expect(name, content["input"])
         _expect_marker(name, content)
