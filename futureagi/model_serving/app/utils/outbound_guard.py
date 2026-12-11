@@ -122,8 +122,8 @@ class SsrfResponse:
     def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, *exc_info: object) -> bool:
-        return False
+    def __exit__(self, *exc_info: object) -> None:
+        return None
 
 
 def is_valid_url(url_string: str) -> bool:
