@@ -113,7 +113,9 @@ func newAsyncCallerMetadataHarness(t *testing.T) *asyncCallerMetadataHarness {
 		h.mu.Unlock()
 
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"pass":true,"score":1.0,"message":"ok"}`)
+		// The score is a risk score: it blocks once it exceeds the rule
+		// threshold, so a passing verdict reports none.
+		_, _ = io.WriteString(w, `{"pass":true,"score":0.0,"message":"ok"}`)
 	}))
 	t.Cleanup(webhookSrv.Close)
 
