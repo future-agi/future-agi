@@ -193,11 +193,16 @@ class CreateAgentVersionView(APIView):
                                 allow_legacy_schemes=is_unchanged,
                             )
                         except serializers.ValidationError as exc:
+                            messages = (
+                                [str(item) for item in exc.detail]
+                                if isinstance(exc.detail, list)
+                                else [str(exc.detail)]
+                            )
                             return Response(
                                 build_error_envelope(
                                     "Invalid data for agent update",
                                     status_code=status.HTTP_400_BAD_REQUEST,
-                                    details={"livekit_url": exc.detail},
+                                    details={"livekit_url": messages},
                                 ),
                                 status=status.HTTP_400_BAD_REQUEST,
                             )
