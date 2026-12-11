@@ -21,8 +21,12 @@ const record = (event) => {
   return options.beforeAddRecordingEvent(event);
 };
 
-// Synthetic signed document URL.
-const documentUrl = "https://files.example.test/doc/report.docx?sig=synth-sig";
+// Synthetic document URL. The synthetic addresses here use parameters no
+// earlier URL filter removes, so each result shows this module's filtering
+// whether or not such a filter runs first. Signed addresses appear in two
+// cases only: one records just what such a filter keeps, and one checks only
+// that the signature is not recorded.
+const documentUrl = "https://files.example.test/doc/report.docx?version=7";
 
 const breadcrumb = (payload) => ({
   type: 5,
@@ -81,7 +85,7 @@ describe("Replay click breadcrumbs inside a replay block", () => {
       textContent: "",
       attributes: { class: "ph-no-capture" },
     });
-    expect(JSON.stringify(payload)).not.toContain("synth-sig");
+    expect(JSON.stringify(payload)).not.toContain("files.example.test");
   });
 
   it("drops the elements inside the block from a click inside it", () => {
@@ -99,7 +103,7 @@ describe("Replay click breadcrumbs inside a replay block", () => {
     expect(payload.message).not.toContain('title="https');
     expect(payload.data.node.attributes).toEqual({});
     expect(payload.data.node.textContent).toBe("");
-    expect(JSON.stringify(payload)).not.toContain("synth-sig");
+    expect(JSON.stringify(payload)).not.toContain("files.example.test");
   });
 
   it("keeps the breadcrumb of an element outside any block as it is", () => {
@@ -148,7 +152,7 @@ describe("Replay click breadcrumbs inside a replay block", () => {
     expect(payload.message).toMatch(/(?:linkAnnotation|annotationLayer)$/);
     expect(message.startsWith(payload.message)).toBe(true);
     expect(payload.message).not.toContain("title=");
-    expect(JSON.stringify(payload)).not.toContain("synth-sig");
+    expect(JSON.stringify(payload)).not.toContain("files.example.test");
   });
 });
 
@@ -230,15 +234,16 @@ describe("Office viewer URL in Replay spans and breadcrumbs", () => {
     expect(payload.data.url).toBe(other);
   });
 
-  it("changes nothing in an event already filtered", () => {
+  it("filters the src once and changes nothing on a second pass", () => {
     const once = record(span({ op: "resource.iframe", description: viewer }));
+    expect(once.data.payload.description).toBe(filtered);
     expect(record(once)).toEqual(once);
   });
 });
 
 describe("previewed document addresses in Replay events", () => {
-  // Synthetic signed address of a previewed PDF, which pdf.js fetches.
-  const previewed = "https://files.example.test/doc/replay.pdf?sig=replay-sig";
+  // Synthetic address of a previewed PDF, which pdf.js fetches.
+  const previewed = "https://files.example.test/doc/replay.pdf?version=r7";
   // The network span Replay records for pdf.js's fetch.
   const fetchSpan = (url) =>
     span({
@@ -275,7 +280,38 @@ describe("previewed document addresses in Replay events", () => {
     expect(payload.message).toBe(filteredLine);
     expect(payload.data.arguments).toEqual([filteredLine]);
 
-    const other = "https://files.example.test/doc/other.pdf?sig=other-sig";
+    const other = "https://files.example.test/doc/other.pdf?version=o7";
     expect(record(fetchSpan(other))).toEqual(fetchSpan(other));
+  });
+
+  it("filters a signed address once an earlier filter has removed its signature", () => {
+    const signed =
+      "https://files.example.test/doc/replay-a.pdf?Expires=1&Signature=sigval-r1";
+    // What reaches this filter after a URL filter that drops signature
+    // parameters and keeps the rest of the query.
+    const kept = "https://files.example.test/doc/replay-a.pdf?Expires=1";
+    const close = notePreviewedDocument(signed);
+    expect(record(fetchSpan(kept)).data.payload.description).toBe(
+      FILTERED_URL_MARKER,
+    );
+    const fetched = breadcrumb({
+      category: "console",
+      level: "log",
+      message: `fetched ${kept}`,
+      data: { logger: "console", arguments: [{ url: kept }] },
+    });
+    const { payload } = record(fetched).data;
+    close();
+    expect(payload.message).toBe(`fetched ${FILTERED_URL_MARKER}`);
+    expect(payload.data.arguments).toEqual([{ url: FILTERED_URL_MARKER }]);
+  });
+
+  it("keeps a signed previewed address's signature out", () => {
+    const signature = "sigval-replay-9";
+    const signed = `https://files.example.test/doc/signed.pdf?X-Amz-Signature=${signature}&version=s9`;
+    const close = notePreviewedDocument(signed);
+    const recorded = record(fetchSpan(signed));
+    close();
+    expect(JSON.stringify(recorded)).not.toContain(signature);
   });
 });

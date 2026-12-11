@@ -360,9 +360,32 @@ describe("PDF preview rendering", () => {
   });
 
   describe("session replay", () => {
-    // Synthetic signed document URL.
-    const signed = "https://files.example.test/doc/report?sig=synthetic-sig";
+    // Synthetic document URL. The synthetic addresses here use parameters no
+    // earlier URL filter removes, so each result shows this change's
+    // filtering whether or not such a filter runs first; one signed case
+    // below checks only that its signature is not recorded.
+    const documentAddress = "https://files.example.test/doc/report?version=7";
     const blocked = "[data-sentry-block], .ph-no-capture";
+    // The network span Replay records when pdf.js fetches a document, through
+    // the beforeAddRecordingEvent Replay is created with.
+    const recordFetch = (address) => {
+      createSentryReplay();
+      const { beforeAddRecordingEvent } =
+        vi.mocked(replayIntegration).mock.calls.at(-1)[0];
+      return beforeAddRecordingEvent({
+        type: 5,
+        timestamp: 1,
+        data: {
+          tag: "performanceSpan",
+          payload: {
+            op: "resource.fetch",
+            description: address,
+            startTimestamp: 1,
+            endTimestamp: 2,
+          },
+        },
+      });
+    };
 
     // react-pdf is mocked, as PDF.js cannot render a page in jsdom: the
     // mocked Page element stands in for react-pdf's page element, which holds
@@ -381,7 +404,7 @@ describe("PDF preview rendering", () => {
       expect(first.parentElement.closest(blocked)).toBeNull();
       // A link the link layer writes into the page is inside the block.
       const link = document.createElement("a");
-      link.setAttribute("href", signed);
+      link.setAttribute("href", documentAddress);
       screen.getByText("Rendered page 1").append(link);
       expect(link.closest(blocked)).toBe(first);
 
@@ -399,14 +422,16 @@ describe("PDF preview rendering", () => {
     });
 
     it("blocks the Office viewer frame, whose address holds the document URL", () => {
-      preview.url = signed;
+      preview.url = documentAddress;
       preview.type = "docx";
       preview.isPublic = true;
       render(<PdfPreviewDrawer />);
       // The drawer renders in a portal, outside the render container.
       const frame = document.querySelector("iframe");
       expect(frame).not.toBeNull();
-      expect(frame.getAttribute("src")).toContain(encodeURIComponent(signed));
+      expect(frame.getAttribute("src")).toContain(
+        encodeURIComponent(documentAddress),
+      );
       expect(frame).toHaveAttribute(REPLAY_BLOCK_ATTRIBUTE, "");
       expect(frame).toHaveClass(REPLAY_BLOCK_CLASS);
       // Only the frame: its container and the drawer header stay recorded.
@@ -415,7 +440,7 @@ describe("PDF preview rendering", () => {
     });
 
     it("keeps the document URL out of the frame's Replay resource span", () => {
-      preview.url = signed;
+      preview.url = documentAddress;
       preview.type = "docx";
       preview.isPublic = true;
       render(<PdfPreviewDrawer />);
@@ -446,26 +471,8 @@ describe("PDF preview rendering", () => {
     });
 
     it("keeps the previewed address out of Replay while open and after close", () => {
-      const address =
-        "https://files.example.test/doc/drawer.pdf?sig=drawer-sig";
-      createSentryReplay();
-      const { beforeAddRecordingEvent } =
-        vi.mocked(replayIntegration).mock.calls.at(-1)[0];
-      // The network span Replay records when pdf.js fetches the document.
-      const description = () =>
-        beforeAddRecordingEvent({
-          type: 5,
-          timestamp: 1,
-          data: {
-            tag: "performanceSpan",
-            payload: {
-              op: "resource.fetch",
-              description: address,
-              startTimestamp: 1,
-              endTimestamp: 2,
-            },
-          },
-        }).data.payload.description;
+      const address = "https://files.example.test/doc/drawer.pdf?version=d7";
+      const description = () => recordFetch(address).data.payload.description;
       expect(description()).toBe(address);
 
       preview.url = address;
@@ -478,6 +485,14 @@ describe("PDF preview rendering", () => {
       preview.open = false;
       rerender(<PdfPreviewDrawer />);
       expect(description()).toBe(FILTERED_URL_MARKER);
+    });
+
+    it("keeps a signed previewed address's signature out of Replay", () => {
+      const signature = "sigval-drawer-9";
+      const address = `https://files.example.test/doc/signed.pdf?X-Amz-Signature=${signature}&version=d9`;
+      preview.url = address;
+      render(<PdfPreviewDrawer />);
+      expect(JSON.stringify(recordFetch(address))).not.toContain(signature);
     });
   });
 

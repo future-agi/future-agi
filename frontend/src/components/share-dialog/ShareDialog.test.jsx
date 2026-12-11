@@ -190,10 +190,47 @@ describe("ShareDialog", () => {
     expect(link).toHaveAttribute("data-sentry-block", "");
     expect(link).toHaveClass("ph-no-capture");
     expect(link).not.toHaveAttribute("title");
-    // Nothing around it is blocked, and the Copy button stays recorded.
+    expect(link).not.toHaveAttribute("aria-label");
+    // Nothing around it is blocked, and the Copy button stays recorded
+    // beside it.
     expect(link.parentElement.closest(BLOCKED)).toBeNull();
     const copy = screen.getByRole("button", { name: "Copy" });
     expect(copy.closest(BLOCKED)).toBeNull();
+    expect(copy.parentElement).toBe(link.parentElement);
+  });
+
+  it("shows the whole share link, wrapped rather than cut off", async () => {
+    mocks.useCreateSharedLink.mockReturnValue({
+      mutate: createMutate,
+      isPending: false,
+      data: {
+        data: {
+          result: {
+            id: "link-created",
+            token: "synthetic-replay-token",
+            access_type: "restricted",
+            access_list: [],
+          },
+        },
+      },
+    });
+
+    renderDialog();
+
+    const link = await screen.findByText(/\/shared\/synthetic-replay-token/);
+    // The whole address is the element's text.
+    expect(link).toHaveTextContent(
+      `${window.location.origin}/shared/synthetic-replay-token`,
+    );
+    // Not MUI's noWrap, which keeps it on one line cut off with an ellipsis.
+    expect(link).not.toHaveClass("MuiTypography-noWrap");
+    expect(getComputedStyle(link).textOverflow).not.toBe("ellipsis");
+    expect(getComputedStyle(link).whiteSpace).not.toBe("nowrap");
+    // Both block marks, and no title or label repeating the link.
+    expect(link).toHaveAttribute("data-sentry-block", "");
+    expect(link).toHaveClass("ph-no-capture");
+    expect(link).not.toHaveAttribute("title");
+    expect(link).not.toHaveAttribute("aria-label");
   });
 
   it("sends a click on the share link to Replay without the link", async () => {

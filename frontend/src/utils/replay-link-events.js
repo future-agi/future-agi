@@ -51,10 +51,12 @@ const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 //
 // Limits: an element blocked by the attribute alone (Insights page roots,
 // whose events insights-telemetry.js reduces on Insights pages) is not
-// recognised. In Replay, a clicked element whose own part fills the 200
-// characters leaves no ancestor in the message, so a click inside a block on
-// such an element is not recognised. Text in an attribute value that reads
-// like a blocked class can only make more of the message go.
+// recognised. In Replay, a clicked element whose own part takes about 175 or
+// more of the 200 characters leaves no room for its parent's part (for a
+// PDF link, the 22-character "section.linkAnnotation"), so the message names
+// no ancestor, and a click inside a block on such an element is not
+// recognised. Text in an attribute value that reads like a blocked class can
+// only make more of the message go.
 const BLOCKED_CLASS_IN_MESSAGE = new RegExp(
   `\\.(?:${escapeRegExp(REPLAY_BLOCK_CLASS)}|react-pdf__Page[\\w-]*|` +
     "annotationLayer|linkAnnotation)(?=[.[\\s]|$)",
@@ -180,84 +182,129 @@ const OFFICE_VIEWER_URL = new RegExp(
 // only to filter: they are never sent, logged, stored or attached to an
 // event.
 export const KEEP_CLOSED_PREVIEWS = 20;
-// The shortest address, and the shortest query or fragment, recorded on its
-// own, so that a short value does not replace unrelated text.
+// Only http:, https: and blob: addresses from MIN_RECORDED_LENGTH to
+// MAX_RECORDED_LENGTH characters are recorded; a data: URL never is. A query
+// or fragment shorter than MIN_RECORDED_LENGTH is not matched on its own, so
+// that a short value does not replace unrelated text.
 const MIN_RECORDED_LENGTH = 8;
+const MAX_RECORDED_LENGTH = 2048;
+const RECORDED_PROTOCOLS = new Set(["http:", "https:", "blob:"]);
 
 const openPreviews = new Map();
 const closedPreviews = [];
 let recordedAddresses = null;
 
-// Each way an address can be written in what Sentry sends: as written and as
-// the browser resolves it (pdf.js fetches the resolved URL), each also
-// percent-encoded once; these match unless a letter, digit or one of
-// "~+=-_" follows, so a longer value that starts the same way is kept. A
-// network span also names the address without its query and fragment, and
-// holds the query and the fragment on their own (http.query, http.fragment):
-// those parts match only where the value ends (at the end of the text, a
-// space, a quote or a closing bracket), so another URL on the same path is
-// kept.
-function addressForms(address) {
-  const whole = new Set([address]);
-  const parts = new Set();
-  try {
-    const url = new URL(address, globalThis.location?.href);
-    whole.add(url.href);
-    if (/^https?:$/.test(url.protocol) && (url.search || url.hash)) {
-      if (url.pathname.length > 1) {
-        const bare = `${url.protocol}//${url.host}${url.pathname}`;
-        parts.add(bare);
-        parts.add(encodeURIComponent(bare));
-      }
-      parts.add(url.search);
-      parts.add(url.hash);
-    }
-  } catch {
-    // An address that does not resolve is matched as written.
+const resolve = (address) => new URL(address, globalThis.location?.href);
+
+const isRecordable = (address) => {
+  if (
+    typeof address !== "string" ||
+    address.length < MIN_RECORDED_LENGTH ||
+    address.length > MAX_RECORDED_LENGTH
+  ) {
+    return false;
   }
-  for (const form of [...whole]) whole.add(encodeURIComponent(form));
+  try {
+    return RECORDED_PROTOCOLS.has(resolve(address).protocol);
+  } catch {
+    return false;
+  }
+};
+
+// The value percent-encoded once, or null when it cannot be (a lone
+// surrogate); the other forms of the address are still matched.
+const encodedOnce = (value) => {
+  try {
+    return encodeURIComponent(value);
+  } catch {
+    return null;
+  }
+};
+
+// Each way an address can be written in what Sentry sends.
+// - bare: an http(s) address without its query and fragment, as a network
+//   span names it, and percent-encoded once. It matches with any query or
+//   fragment after it, so the address still matches once an earlier filter
+//   has removed some of its parameters (a signature, say), but not when the
+//   path goes on: a longer path is another document.
+// - whole: the address as written and as the browser resolves it (pdf.js
+//   fetches the resolved URL), each also percent-encoded once. These match
+//   unless a letter, digit, "/", "." or one of "~+=-_" follows.
+// - query: the address's query and its fragment on their own, as http.query
+//   and http.fragment hold them, matched only where the value ends (at the
+//   end of the text, a space, a quote or a closing bracket).
+function addressForms(address) {
+  const bare = new Set();
+  const encodedBare = new Set();
+  const whole = new Set([address]);
+  const query = new Set();
+  const url = resolve(address);
+  whole.add(url.href);
+  if (/^https?:$/.test(url.protocol)) {
+    if (url.pathname.length > 1) {
+      const path = `${url.protocol}//${url.host}${url.pathname}`;
+      bare.add(path);
+      encodedBare.add(encodedOnce(path));
+    }
+    query.add(url.search);
+    query.add(url.hash);
+  }
+  for (const form of [...whole]) whole.add(encodedOnce(form));
+  const usable = (forms, min = 1) =>
+    [...forms].filter((form) => form && form.length >= min);
   return {
-    whole: [...whole],
-    parts: [...parts].filter((part) => part.length >= MIN_RECORDED_LENGTH),
+    bare: usable(bare),
+    encodedBare: usable(encodedBare),
+    whole: usable(whole),
+    query: usable(query, MIN_RECORDED_LENGTH),
   };
 }
 
-// One pattern for every recorded address, longest forms first, so that a
-// whole address is replaced before a part of it.
+// What may follow each kind of form. A value ends at the end of the text, a
+// space, a quote or a closing bracket, and inside a parameter value also at
+// "&"; a bare form may first take a query or fragment, plain or encoded.
+const ENDS = `(?=$|[\\s"'<>,;)\\]}])`;
+const ENDS_IN_PARAM = `(?=$|[\\s"'<>,;)\\]}&])`;
+const AFTER_BARE = `(?:[?#][^\\s"'<>]*)?${ENDS}`;
+const AFTER_ENCODED_BARE = `(?:(?:%3[Ff]|%23)[^\\s"'<>&]*)?${ENDS_IN_PARAM}`;
+const AFTER_WHOLE = "(?![\\w~+=/.-])";
+
+// One pattern for every recorded address, the longest form first in each
+// kind. If it cannot be built, the previous pattern stays in use.
 function recordAddresses() {
-  const addresses = new Set([...openPreviews.keys(), ...closedPreviews]);
-  const whole = new Set();
-  const parts = new Set();
-  for (const address of addresses) {
-    const forms = addressForms(address);
-    forms.whole.forEach((form) => whole.add(form));
-    forms.parts.forEach((form) => parts.add(form));
+  try {
+    const forms = { bare: [], encodedBare: [], whole: [], query: [] };
+    const addresses = new Set([...openPreviews.keys(), ...closedPreviews]);
+    for (const address of addresses) {
+      const found = addressForms(address);
+      for (const kind of Object.keys(forms)) forms[kind].push(...found[kind]);
+    }
+    const group = (kind, after) => {
+      if (!forms[kind].length) return [];
+      const longestFirst = [...new Set(forms[kind])].sort(
+        (a, b) => b.length - a.length,
+      );
+      return [`(?:${longestFirst.map(escapeRegExp).join("|")})${after}`];
+    };
+    const pattern = [
+      ...group("bare", AFTER_BARE),
+      ...group("encodedBare", AFTER_ENCODED_BARE),
+      ...group("whole", AFTER_WHOLE),
+      ...group("query", ENDS),
+    ].join("|");
+    recordedAddresses = pattern ? new RegExp(pattern, "g") : null;
+  } catch {
+    // The previous pattern stays in use.
   }
-  const alternatives = (forms) =>
-    [...forms]
-      .sort((a, b) => b.length - a.length)
-      .map(escapeRegExp)
-      .join("|");
-  if (!whole.size) {
-    recordedAddresses = null;
-    return;
-  }
-  const wholeForms = `(?:${alternatives(whole)})(?![\\w~+=-])`;
-  const partForms = parts.size
-    ? `|(?:${alternatives(parts)})(?=$|[\\s"'<>,;)\\]}])`
-    : "";
-  recordedAddresses = new RegExp(wholeForms + partForms, "g");
 }
 
 /**
  * Records the address of a document whose preview has opened. Returns the
- * function to call when the preview closes, or nothing for an address too
- * short to record. Shaped for a React effect.
+ * function to call when the preview closes, or nothing for an address that
+ * is not recorded (see above). Shaped for a React effect; never throws.
  */
 export function notePreviewedDocument(address) {
-  if (typeof address !== "string" || address.length < MIN_RECORDED_LENGTH) {
-    return undefined;
-  }
+  if (!isRecordable(address)) return undefined;
   openPreviews.set(address, (openPreviews.get(address) ?? 0) + 1);
   recordAddresses();
   let closed = false;
@@ -325,10 +372,16 @@ function filterStrings(value, depth) {
  * arrays; other values are kept as they are. Breadcrumbs are filtered inside
  * the events and Replay events that carry them rather than when they are
  * recorded, since a recorded breadcrumb can still hold values exactly as the
- * app logged them.
+ * app logged them. Never throws: beforeSend, beforeSendSpan and
+ * beforeSendTransaction must always get a value back, so if filtering fails
+ * the value is returned as it came.
  */
 export function withoutDocumentAddresses(value) {
-  return filterStrings(value, 0);
+  try {
+    return filterStrings(value, 0);
+  } catch {
+    return value;
+  }
 }
 
 /**
@@ -346,7 +399,7 @@ export function scrubReplayLinkEvent(event) {
     return event;
   }
   try {
-    let payload = withoutDocumentAddresses(event.data.payload);
+    let payload = filterStrings(event.data.payload, 0);
     if (event.data.tag === "breadcrumb") {
       payload = scrubBlockedBreadcrumb(payload);
     }

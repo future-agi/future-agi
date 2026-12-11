@@ -38,9 +38,13 @@ function sentryOptions(hooks = {}) {
   return options;
 }
 
-// Synthetic signed document URL, and the Office viewer address the document
-// preview (PdfPreviewDrawer.jsx) loads with it.
-const documentUrl = "https://files.example.test/doc/report.docx?sig=synth-sig";
+// Synthetic document URL, and the Office viewer address the document preview
+// (PdfPreviewDrawer.jsx) loads with it. The synthetic addresses here use
+// parameters no earlier URL filter removes, so each result shows this
+// module's filtering whether or not such a filter runs first. Signed
+// addresses appear in two cases only: one sends just what such a filter
+// keeps, and one checks only that the signature is not sent.
+const documentUrl = "https://files.example.test/doc/report.docx?version=7";
 const viewer = `https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(documentUrl)}`;
 const filtered = `https://view.officeapps.live.com/op/embed.aspx?src=${linkEvents.FILTERED_URL_MARKER}`;
 
@@ -118,7 +122,7 @@ describe("Office viewer src in the configured Sentry callbacks", () => {
       contexts: { preview: { url: filtered } },
       request: { url: "https://app.invalid/dashboard/datasets" },
     });
-    expect(JSON.stringify(event)).not.toContain("synth-sig");
+    expect(JSON.stringify(event)).not.toContain("files.example.test");
   });
 
   it("filters a recorded breadcrumb in the error event that sends it", () => {
@@ -173,9 +177,8 @@ describe("Office viewer src in the configured Sentry callbacks", () => {
 
 describe("previewed document addresses in the configured Sentry callbacks", () => {
   const marker = linkEvents.FILTERED_URL_MARKER;
-  // Synthetic signed address of a previewed PDF, which pdf.js fetches.
-  const previewed =
-    "https://files.example.test/doc/preview.pdf?sig=preview-sig-1";
+  // Synthetic address of a previewed PDF, which pdf.js fetches.
+  const previewed = "https://files.example.test/doc/preview.pdf?version=p17";
   const bare = "https://files.example.test/doc/preview.pdf";
   // The fetch span Sentry records when pdf.js loads the document: its name
   // without the query, its URL fields, and the query on its own.
@@ -212,8 +215,7 @@ describe("previewed document addresses in the configured Sentry callbacks", () =
   });
 
   it("filters a transaction with pdf.js's fetch span sent after the preview closes", () => {
-    const address =
-      "https://files.example.test/doc/closed.pdf?sig=closed-sig-7";
+    const address = "https://files.example.test/doc/closed.pdf?version=c27";
     const options = sentryOptions();
     const close = linkEvents.notePreviewedDocument(address);
     // pdf.js fetches the document while the preview is open; the page's
@@ -237,7 +239,7 @@ describe("previewed document addresses in the configured Sentry callbacks", () =
         },
       },
     ]);
-    expect(JSON.stringify(transaction)).not.toContain("closed-sig-7");
+    expect(JSON.stringify(transaction)).not.toContain("closed.pdf");
   });
 
   it("filters the address percent-encoded once, in an error event", () => {
@@ -253,19 +255,54 @@ describe("previewed document addresses in the configured Sentry callbacks", () =
     });
   });
 
-  it("keeps unrelated URLs, including ones that start the same way", () => {
+  it("keeps unrelated URLs, including longer paths that start the same way", () => {
     const close = linkEvents.notePreviewedDocument(previewed);
     const options = sentryOptions();
     for (const url of [
-      "https://files.example.test/doc/other.pdf?sig=other-sig-22",
-      `${bare}2?sig=other-sig-22`,
+      "https://files.example.test/doc/other.pdf?version=o22",
+      `${bare}2?version=o22`,
+      `${bare}.bak?version=o22`,
+      `${bare}/page?version=o22`,
     ]) {
       expect(options.beforeSendSpan(fetchSpan(url))).toEqual(fetchSpan(url));
     }
-    // A longer value that starts with the whole address is another value.
-    const longer = { description: "x", data: { url: `${previewed}2` } };
-    expect(options.beforeSendSpan(longer)).toEqual(longer);
     close();
+  });
+
+  it("filters a signed address once an earlier filter has removed its signature", () => {
+    const options = sentryOptions();
+    const signed =
+      "https://files.example.test/doc/a.pdf?Expires=1&Signature=sigval-a1";
+    // What reaches this filter after a URL filter that drops signature
+    // parameters and keeps the rest of the query.
+    const kept = "https://files.example.test/doc/a.pdf?Expires=1";
+    const close = linkEvents.notePreviewedDocument(signed);
+    expect(
+      options.beforeSendSpan({
+        op: "http.client",
+        description: `GET ${kept}`,
+        data: { url: kept, "http.url": kept },
+      }),
+    ).toEqual({
+      op: "http.client",
+      description: `GET ${marker}`,
+      data: { url: marker, "http.url": marker },
+    });
+    expect(
+      options.beforeSend({
+        breadcrumbs: [{ category: "fetch", data: { url: kept } }],
+      }),
+    ).toEqual({ breadcrumbs: [{ category: "fetch", data: { url: marker } }] });
+    close();
+  });
+
+  it("keeps a signed previewed address's signature out", () => {
+    const signature = "sigval-core-9";
+    const signed = `https://files.example.test/doc/signed.pdf?X-Amz-Signature=${signature}&version=s9`;
+    const close = linkEvents.notePreviewedDocument(signed);
+    const span = sentryOptions().beforeSendSpan(fetchSpan(signed));
+    close();
+    expect(JSON.stringify(span)).not.toContain(signature);
   });
 
   it("keeps at most KEEP_CLOSED_PREVIEWS closed addresses, oldest out first", () => {
@@ -275,7 +312,7 @@ describe("previewed document addresses in the configured Sentry callbacks", () =
       options.beforeSendSpan({ description: address }).description;
     const addresses = Array.from(
       { length: 25 },
-      (_, n) => `https://files.example.test/doc/kept-${n}.pdf?sig=kept-sig-${n}`,
+      (_, n) => `https://files.example.test/doc/kept-${n}.pdf?version=k${n}`,
     );
     addresses.forEach((address, n) => {
       linkEvents.notePreviewedDocument(address)();
@@ -291,6 +328,52 @@ describe("previewed document addresses in the configured Sentry callbacks", () =
     // The last 20 are kept, and nothing older.
     expect(addresses.slice(0, 5).map(sent)).toEqual(addresses.slice(0, 5));
     expect(addresses.slice(5).map(sent)).toEqual(Array(20).fill(marker));
+  });
+});
+
+describe("addresses the document preview does not record", () => {
+  const marker = linkEvents.FILTERED_URL_MARKER;
+
+  it("does not record a data: URL", () => {
+    const options = sentryOptions();
+    const dataUrl = "data:application/pdf;base64,JVBERi0xLjQKJcOkw7zDtsOf";
+    const count = linkEvents.closedPreviewCount();
+    expect(linkEvents.notePreviewedDocument(dataUrl)).toBeUndefined();
+    expect(linkEvents.closedPreviewCount()).toBe(count);
+    expect(options.beforeSendSpan({ description: dataUrl })).toEqual({
+      description: dataUrl,
+    });
+  });
+
+  it("does not record an address longer than 2048 characters", () => {
+    const options = sentryOptions();
+    const long = `https://files.example.test/doc/${"a".repeat(2048)}.pdf?version=l1`;
+    expect(linkEvents.notePreviewedDocument(long)).toBeUndefined();
+    expect(options.beforeSendSpan({ description: long })).toEqual({
+      description: long,
+    });
+  });
+
+  it("records an address that cannot be percent-encoded without throwing", () => {
+    const options = sentryOptions();
+    // A lone surrogate, which encodeURIComponent cannot encode.
+    const lone = String.fromCharCode(0xd800);
+    const address = `https://files.example.test/doc/odd${lone}.pdf?version=u1`;
+    let close;
+    expect(() => {
+      close = linkEvents.notePreviewedDocument(address);
+    }).not.toThrow();
+    // Matched as written, and every hook still returns a value.
+    expect(options.beforeSendSpan({ description: address })).toEqual({
+      description: marker,
+    });
+    expect(options.beforeSend({ message: `failed: ${address}` })).toEqual({
+      message: `failed: ${marker}`,
+    });
+    expect(
+      options.beforeSendTransaction({ type: "transaction", spans: [] }),
+    ).toEqual({ type: "transaction", spans: [] });
+    expect(() => close()).not.toThrow();
   });
 });
 
